@@ -11,6 +11,13 @@ enum Startup {
     Ready,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdleProbe {
+    Healthy,
+    Outage,
+    RepeatedFailure,
+}
+
 /// What the reply-driven publications last showed. Within a run the face
 /// keeps its mouth: closed (Connected) whenever reply audio is not playing.
 /// Only the run's end, or a pause with no run, returns the screen to Ready.
@@ -37,8 +44,7 @@ pub(super) struct View<'a> {
     mouth: MouthActivity,
     startup: Startup,
     account: Option<Account>,
-    probe_outage: bool,
-    repeated_probe_failure: bool,
+    idle_probe: IdleProbe,
 }
 
 impl<'a> View<'a> {
@@ -89,13 +95,16 @@ impl<'a> View<'a> {
             mouth: MouthActivity::AwaitingReady,
             startup: Startup::Pending,
             account: None,
-            probe_outage: false,
-            repeated_probe_failure: false,
+            idle_probe: IdleProbe::Healthy,
         }
     }
 
-    pub(super) fn borrow_voice(&mut self) {
-        self.repeated_probe_failure = false;
+    pub(super) fn start_generation(&mut self) {
+        // A repeat classifies only the departing borrower. The outage stays
+        // open until an idle probe succeeds in any subsequent borrower.
+        if self.idle_probe == IdleProbe::RepeatedFailure {
+            self.idle_probe = IdleProbe::Outage;
+        }
     }
 
     pub(super) fn with_screen_account(mut self, account: Option<Account>) -> Self {
@@ -137,13 +146,17 @@ impl<'a> View<'a> {
                 self.closed(reason)
             }
             ServeNotice::Probe => {
-                if std::mem::take(&mut self.probe_outage) {
+                if std::mem::replace(&mut self.idle_probe, IdleProbe::Healthy) != IdleProbe::Healthy {
                     self.trace.record("wyoming.probe_ok", Some("connection-1"), json!({}))?;
                 }
                 Ok(())
             }
             ServeNotice::ProbeFailed => {
-                self.repeated_probe_failure = std::mem::replace(&mut self.probe_outage, true);
+                self.idle_probe = if self.idle_probe == IdleProbe::Healthy {
+                    IdleProbe::Outage
+                } else {
+                    IdleProbe::RepeatedFailure
+                };
                 Ok(())
             }
             ServeNotice::Device(event) => self.device(&event),
@@ -426,7 +439,7 @@ impl<'a> View<'a> {
             self.screen
                 .publish(crate::bridge_runtime::bridge_screen::failure_state(false))?;
         }
-        if !self.repeated_probe_failure {
+        if self.idle_probe != IdleProbe::RepeatedFailure {
             self.trace.record(
                 "bridge.recovering",
                 run.as_deref(),

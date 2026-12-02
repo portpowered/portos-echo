@@ -1,5 +1,6 @@
 //! T3 through the prebuilt configured bridge with a paused clock and loopback peer.
 use super::*;
+use std::{future::Future, task::Poll};
 use tokio::net::{TcpListener, TcpStream};
 
 async fn start() -> (Fixture, TcpListener, Process, TcpStream) {
@@ -18,7 +19,11 @@ async fn start() -> (Fixture, TcpListener, Process, TcpStream) {
 }
 
 async fn ready(listener: &TcpListener, process: &mut Process) -> TcpStream {
-    let mut peer = listener.accept().await.unwrap().0;
+    let mut peer = tokio::time::timeout(Duration::from_secs(4), listener.accept())
+        .await
+        .expect("configured bridge opens its first Wyoming connection")
+        .unwrap()
+        .0;
     assert_eq!(bridge_short::read(&mut peer).await.0["type"], "run-satellite");
     assert_describe(&mut peer).await;
     info(&mut peer).await;
@@ -48,6 +53,17 @@ async fn advance(process: &mut Process, milliseconds: u64) {
         serde_json::from_str::<Value>(&receipt).unwrap(),
         json!({"event":"bridge.clock_advanced","milliseconds":milliseconds})
     );
+}
+
+async fn clock_until<F: Future>(process: &mut Process, phase: &str, event: F) -> F::Output {
+    tokio::pin!(event);
+    for _ in 0..250 {
+        if let Poll::Ready(result) = std::future::poll_fn(|cx| Poll::Ready(event.as_mut().poll(cx))).await {
+            return result;
+        }
+        advance(process, 25).await;
+    }
+    panic!("no progress during {phase}");
 }
 
 #[tokio::test]
@@ -114,26 +130,34 @@ async fn configured_outages() {
     let path = fixture.directory.path().join("trace");
     let startup = &rows(&path, "bridge.started")[0];
     let address = startup["health_addr"].as_str().unwrap();
-    for (attempt, backoff, failures, recoveries) in [(1, 1001, 1, 0), (2, 2001, 1, 0), (3, 4001, 2, 1)] {
-        advance(&mut process, 1001).await;
-        assert_describe(&mut peer).await;
+    for (attempt, delay, failures, recoveries) in [(1, 1000, 1, 0), (2, 2000, 1, 0), (3, 4000, 2, 1)] {
+        clock_until(&mut process, "idle describe before timeout", assert_describe(&mut peer)).await;
         advance(&mut process, 5001).await;
         // A retry drops the connection holding the unanswered describe.
-        assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
-        while !health(address, "GET", "/healthz").await.contains(r#""live":"error""#) {
-            tokio::task::yield_now().await;
-        }
+        assert_eq!(
+            clock_until(&mut process, "expired peer closes", peer.read(&mut [0]))
+                .await
+                .unwrap(),
+            0
+        );
+        clock_until(&mut process, "retry reports unhealthy", recovering(address)).await;
         if attempt != 2 {
             let row = wait_rows(&path, "bridge.recovering", failures).await;
             assert_eq!(row["attempt"], attempt);
             assert_eq!(row["reason"], "deadline");
+            assert_eq!(row["delay_ms"], delay);
         }
         assert_counts(&path, failures, recoveries);
-        advance(&mut process, backoff).await;
-        peer = ready(&listener, &mut process).await;
+        peer = clock_until(&mut process, "retry connects", listener.accept())
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(bridge_short::read(&mut peer).await.0["type"], "run-satellite");
+        clock_until(&mut process, "replacement startup describe", assert_describe(&mut peer)).await;
+        info(&mut peer).await;
+        assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
         if attempt >= 2 {
-            advance(&mut process, 1001).await;
-            assert_describe(&mut peer).await;
+            clock_until(&mut process, "first probe after outage", assert_describe(&mut peer)).await;
             info(&mut peer).await;
             let row = wait_rows(&path, "wyoming.probe_ok", recoveries + 1).await;
             assert_eq!(row["run_id"], "connection-1");
@@ -141,8 +165,12 @@ async fn configured_outages() {
             assert_eq!(row.as_object().unwrap().len(), 4);
         }
     }
-    advance(&mut process, 1001).await;
-    assert_describe(&mut peer).await;
+    clock_until(
+        &mut process,
+        "pending probe before shutdown",
+        assert_describe(&mut peer),
+    )
+    .await;
     process.finish(0).await;
     fixture.children_released().await;
     assert_counts(&path, 2, 2);
@@ -152,6 +180,12 @@ async fn configured_outages() {
         "configured timeout outages=2 failure=2 recovery=2 pending_shutdown_edges=0 exit=0"
     )
     .unwrap();
+}
+
+async fn recovering(address: &str) {
+    while !health(address, "GET", "/healthz").await.contains(r#""live":"error""#) {
+        tokio::task::yield_now().await;
+    }
 }
 
 async fn wait_rows(path: &Path, event: &str, count: usize) -> Value {
