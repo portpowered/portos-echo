@@ -28,6 +28,7 @@ pub(crate) fn snapshot_archive(release: &Release, root: PathBuf) -> Result<Offli
     Ok(OfflineBundle {
         root,
         version: verified.version,
+        native: verified.format == 2,
     })
 }
 

@@ -48,7 +48,14 @@ fn main() -> io::Result<()> {
         let devices = fs::read_to_string(root.join("devices"))?;
         write!(io::stdout(), "List of devices attached\r\n{devices}\r\n")?;
     } else if args.first().is_some_and(|v| v == "shell") && args.get(1).is_some_and(|v| v == "-T") {
-        wifi(&root, &args[2..])?;
+        let stage = args
+            .get(2)
+            .is_some_and(|value| value.to_string_lossy().contains(" install --receive-stage "));
+        if stage {
+            a2::receive_stage(&root, &args[2].to_string_lossy())?;
+        } else {
+            wifi(&root, &args[2..])?;
+        }
     } else if args.first().is_some_and(|v| v == "shell") {
         let command = args
             .get(1)
@@ -69,7 +76,7 @@ fn main() -> io::Result<()> {
 
 fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
     #[cfg(target_os = "linux")]
-    if std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER").is_some() && target.starts_with("/data/local/echo-setup-") {
+    if target.starts_with("/data/local/echo-setup-") && a2::driver::find(root).is_some() {
         return a2::driver::push(root, source, target);
     }
     if !target.ends_with("/bundle") {

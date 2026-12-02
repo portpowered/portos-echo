@@ -54,6 +54,33 @@ pub(crate) fn launch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     super::result(run(args))
 }
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) fn prepare_paired_screen(
+    slot: Slot,
+    config: &str,
+    pairing: &echo_contracts::secret::Secret<String>,
+) -> Result<()> {
+    let config = echo_config::BridgeConfig::from_toml_str(config).map_err(|_| "invalid screen configuration")?;
+    let listen = config.screen.listen;
+    let token = pairing.expose().trim();
+    if listen.ip() != std::net::Ipv4Addr::LOCALHOST
+        || listen.port() == 0
+        || config.screen.pairing_token_file != Path::new(layout::ROOT).join("private/screen-pairing.txt")
+        || token.is_empty()
+        || token.chars().any(char::is_control)
+    {
+        return Err("invalid installed screen pairing");
+    }
+    let url = echo_screen_server::page_url(
+        &format!("http://{listen}"),
+        &echo_contracts::secret::Secret::new(token.to_owned()),
+    )
+    .map_err(|_| "build paired screen URL")?;
+    let (_, binary) = super::layout_io::candidate(slot)?;
+    let apk = crate::screen_apk::selected(binary)?.ok_or("missing selected screen APK")?;
+    super::device_io::DeviceIo::open()?.prepare_paired_screen(apk, &url, super::device_io::log)
+}
+
 fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     require_root()?;
     let args = args

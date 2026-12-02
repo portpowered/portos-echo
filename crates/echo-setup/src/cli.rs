@@ -18,7 +18,7 @@ echo-setup wifi join --ssid NAME [--password-file FILE] [WIFI OPTIONS]
 OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N --release-base URL
 WIFI OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N
 Default release matches this executable; never latest. Versions omit leading v.
-A2 requires an already rooted Athena. Fresh installs default to legacy unless --install-path a2 is given.
+Native releases use A2 and require an already rooted Athena. Verified format 1 releases default to legacy.
 Install --force requires a readable --config FILE and replaces only the base config.
 --openai-api-key-file writes the key to live.credential_file and skips ChatGPT sign-in;
 the installed config must set [live] mode = api_key. The key is never printed.

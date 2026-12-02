@@ -7,13 +7,31 @@ Read [why and how it works](https://portoperatingsystem.com/blog/chatgpt-on-alex
 Say **"Computer"** and talk: ChatGPT Live answers out loud, a delegated Codex agent handles requests that need tools
 or live data, Port OS controls your home, and an animated character shows what the assistant is doing.
 
-Everything runs on the Echo. The community firmware's `hassmic` handles the wake word, microphone and speaker.
-`echo-bridge` and OpenAI's Codex app server run beside it and carry the conversation and the tool calls. The screen
-app shows the bridge's page. Your PC only installs and maintains these components.
+Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app, and the Codex app server
+handles the conversation. Your PC installs and maintains the release.
 
 > [!CAUTION]
-> **Early software.** v0.1.0 has been tested on one Echo Show 8. Rooting wipes the Echo, unlocks its bootloader and
-> can brick it. Read what you run; there is no warranty. See [Known limits](#known-limits).
+> Rooting wipes the Echo, unlocks its bootloader and can brick it. See [Known limits](#known-limits).
+
+## Quick start
+
+Use a rooted Echo Show 8 (2nd generation, 2021, codename `athena`) with Wi-Fi and a Linux or Windows x86_64
+PC with Android platform-tools. The [Athena rooting guide][athena] covers the supported firmware and root steps.
+
+1. Connect the rooted Echo over USB with root adb enabled. Download the matching `echo-setup` executable and
+   `SHA256SUMS` from the [release assets](https://github.com/portpowered/portos-echo/releases).
+2. Check the executable's SHA-256 against its row in `SHA256SUMS`. Run the downloaded executable with
+   `install`, for example `./echo-setup-<version>-linux-x86_64 install` on Linux or
+   `.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell. On Linux, make the download executable
+   first with `chmod u+x`. The installer verifies the bundle, pushes the bridge, and waits for the Echo to reboot.
+3. Open the ChatGPT URL shown by setup and enter its code. Use a ChatGPT account with access to Codex and the
+   ChatGPT Live preview.
+4. Open the Port OS URL and enter the next code. Review the permissions requested for home control.
+5. When setup asks, say **"Computer"** near the Echo. Setup confirms the fresh wake and prints the doctor summary.
+
+If setup is interrupted or a code expires, run the same installer with `install` again.
+
+[athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
 
 **See it working:** [demo video on YouTube](https://youtube.com/shorts/Dgh7j3M_-kc).
 
@@ -49,143 +67,40 @@ Captured from the Echo's own screen. For the assistant in motion, watch the
 </table>
 <!-- markdownlint-enable MD033 -->
 
-## What you need
+## Advanced
 
-- An Echo Show 8, 2nd generation (2021, model A8H3N2). Other Echo models are not supported.
-- A Linux PC with direct USB access for the unlock (no VM or WSL), as the firmware fork requires. The fork can also
-  finish from Windows once the Echo is unlocked.
-- A Windows or Linux x86_64 PC with Android platform-tools (`adb`) for the installer. It can be the same PC.
-- A ChatGPT account with access to Codex and to the ChatGPT Live preview (step 3).
-- A [Port OS](https://portoperatingsystem.com) account for home control (step 5).
-- Wi-Fi with internet access for the Echo.
+### 1. Root your Echo and install hassmic
 
-## 1. Root your Echo and install hassmic
+The fork-managed route remains available with a verified format 1 release. Follow the
+[echo-dot-assist fork's README](https://github.com/portpowered/echo-dot-assist#readme) and the
+[Athena device guide][athena] to unlock and root, then use the fork's `scripts/setup.sh athena` to install
+`hassmic`. Skip integration with Home Assistant.
 
-The Echo needs the community **echo-dot-assist** firmware, from
-[our fork](https://github.com/portpowered/echo-dot-assist) of
-[Gamer92000/echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist). It replaces Alexa with `hassmic` and
-firewalls the Echo off from Amazon. Use the fork's `main` branch: its boot service starts the bridge and gives it
-the camera shutter access that snapshots need.
+For that route, set the following in `/data/local/hassmic/hassmic.conf` over root adb and reboot.
 
-Follow the fork's own instructions; this repository does not restate the flashing steps:
+```sh
+PROTO=wyoming
+ARGS="-D"
+LISTEN_FROM="127.0.0.1"
+```
 
-1. Read the fork's [README](https://github.com/portpowered/echo-dot-assist#readme) (requirements, install, undo).
-   Then read its [`athena` device page][athena], which covers the pinned Fire OS firmware, the by-hand unlock and
-   root, and the install.
-2. Run its guided setup, `scripts/setup.sh athena`, on the Linux PC. It stops for the unlock and root, which you do by
-   hand as the linked XDA thread says, then installs `hassmic` with `scripts/install-system.sh`. To develop or build
-   the fork, see its [DEVELOPMENT.md](https://github.com/portpowered/echo-dot-assist/blob/main/DEVELOPMENT.md).
-3. You do not need Home Assistant. Skip the setup's final step of adding the Echo to Home Assistant.
-4. Switch `hassmic` to Wyoming mode for a realtime client on the Echo itself. Set these lines in
-   `/data/local/hassmic/hassmic.conf` over root adb, then reboot
-   ([hassmic.conf reference](https://github.com/portpowered/echo-dot-assist/blob/main/docs/GUIDE.md#hassmicconf)):
+Use the installer from the same format 1 release and run `echo-setup install --install-path legacy`.
+The [advanced quickstart](docs/quickstart.md) documents the fork's configuration and troubleshooting.
 
-   ```sh
-   PROTO=wyoming
-   ARGS="-D"
-   LISTEN_FROM="127.0.0.1"
-   ```
+### Release assets and maintenance
 
-   `-D` keeps the microphone open while a reply plays, so you can interrupt. `LISTEN_FROM="127.0.0.1"` refuses
-   Wyoming connections from the network: Wyoming is unauthenticated and only the bridge on the Echo needs it.
-
-Before you continue, check that `adb devices` lists exactly one ready device and that `adb shell id` reports root.
-
-[athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
-
-## 2. Install the package
-
-Each [GitHub release](https://github.com/portpowered/portos-echo/releases) publishes these assets:
-
-| Asset | What it is |
+| Asset | What it contains |
 | --- | --- |
-| `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | The installer for your PC |
-| `install.sh`, `install.ps1` | Bootstraps that download the matching installer, verify it, then run it |
-| `echo-<version>-armv7.tar.gz` | The Echo bundle: bridge, Codex app server, CA bundle, screen app, example config |
-| `default-<version>.screenpack.tar.gz`, `companion-0.2.2.screenpack.tar.gz` | Character packs (step 4) |
-| `SHA256SUMS` | SHA-256 digests of all of the above |
+| `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | Native host installers |
+| `install.sh`, `install.ps1` | Bootstraps that verify and run the matching installer |
+| `echo-<version>-armv7.tar.gz` | The bridge with the embedded screen APK, Codex app server, CA bundle and examples |
+| `default-<version>.screenpack.tar.gz`, `companion-0.2.2.screenpack.tar.gz` | Character packs |
+| `SHA256SUMS` | Release digests |
 
-Connect the Echo over adb, then run one of the following.
-
-**Linux, one line.** `install.sh` checks the installer against `SHA256SUMS` before it runs it. Read it first:
-
-```sh
-curl -fsSLO https://github.com/portpowered/portos-echo/releases/latest/download/install.sh
-sh install.sh
-```
-
-**Windows PowerShell, one line.** `install.ps1` does the same check:
-
-```powershell
-irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex
-```
-
-**Manual download with your own checksum check.** Set `VERSION` to the latest release's version:
-
-```sh
-VERSION=0.1.0
-base=https://github.com/portpowered/portos-echo/releases/latest/download
-curl -fLO "$base/echo-setup-$VERSION-linux-x86_64"
-curl -fLO "$base/SHA256SUMS"
-sha256sum --check --ignore-missing SHA256SUMS
-chmod u+x "echo-setup-$VERSION-linux-x86_64"
-"./echo-setup-$VERSION-linux-x86_64" install
-```
-
-```powershell
-$Version = "0.1.0"
-$Base = "https://github.com/portpowered/portos-echo/releases/latest/download"
-$Exe = "echo-setup-$Version-windows-x86_64.exe"
-Invoke-WebRequest "$Base/$Exe" -OutFile $Exe
-Invoke-WebRequest "$Base/SHA256SUMS" -OutFile SHA256SUMS
-(Get-FileHash -Algorithm SHA256 ".\$Exe").Hash.ToLower()
-Select-String -SimpleMatch $Exe SHA256SUMS
-& ".\$Exe" install
-```
-
-The two digests printed by the last two PowerShell lines must match.
-
-The installer downloads and verifies the Echo bundle and copies it to `/data/local/echo-bridge`. It installs the
-screen app and starts the bridge as the unprivileged user `nobody`. It then shows two approval codes: ChatGPT
-(step 3) and Port OS (step 5). Finally it asks you to say **"Computer"**. If a code expires or setup times out, run the
-same `install` command again: it resumes where it stopped.
-
-Without `--config`, the installer uses the release's example configuration, which uses the public Port OS endpoints and
-installs the default character pack. To set your time zone or change other settings, prepare a `bridge.toml` and pass
-`--config ./bridge.toml` (`$env:ECHO_SETUP_CONFIG` for the PowerShell one-liner). The
-[quickstart](docs/quickstart.md#prepare-and-install-configuration) explains how, and the
-[configuration guide](docs/configuration.md) lists every key.
-
-Afterwards, `echo-setup status --json` shows what is installed and `doctor` runs read-only checks.
-`update --version VERSION`, `rollback` and `uninstall` (add `--purge` to delete credentials too) maintain the
-installation. Settings such as voice, listening window and daily cap are on the Echo screen under **Settings**.
-
-**A2 rooted Athena path.** A release built with the A2 installer can use
-`echo-setup install --install-path a2` on an already rooted Echo Show 8 (2nd gen) with root adb.
-The installer verifies the release and downloads the pinned Magisk policy tool separately, then installs the A2
-boot hook and guides account linking and wake confirmation after reboot. Fresh installs continue to use the
-fork-managed path by default before A2 device validation. Use `--install-path legacy` to select that path
-explicitly. Running `echo-setup install` again without release options resumes a verified A2 installation
-without downloading the release or policy tool again. On an active A2 install, `echo-setup update` verifies
-and promotes a compatible release. `echo-setup rollback` restores the verified previous release or the
-recorded fork installation. `echo-setup uninstall` retains private and home data unless you pass
-`--purge`. See the [A2 installer ADR](docs/adr/0041-a2-rooted-install.md) for rollback and compatibility details.
-
-## 3. Sign in to ChatGPT
-
-The voice conversation and the delegated agent share one ChatGPT sign-in, held by the Codex app server on the Echo.
-The installer starts it for you: the terminal and the Echo screen show a URL and a code. Open the URL on your phone
-or computer, sign in to ChatGPT, enter the code and wait for the installer to continue. The code is valid for five
-minutes; if it expires, run `install` again for a fresh one.
-
-To sign in again later, choose **Link OpenAI** under **Settings > Accounts > OpenAI (GPT Live)** on the Echo screen,
-or run `echo-bridge signin` on
-the Echo as described in the [quickstart](docs/quickstart.md#sign-in-start-link-and-speak).
-
-You need a ChatGPT account with access to Codex and to the ChatGPT Live preview. A successful sign-in does not prove
-Live access. OpenAI may change who can use the preview and on what terms; see
-[voice agent access](docs/configuration.md#voice-agent-access-and-what-it-may-do). Your credentials stay in private
-files on the Echo.
+Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Use
+`echo-setup update --version VERSION` to install a compatible release, `echo-setup rollback` to restore a
+verified previous slot, and `echo-setup uninstall` to remove the runtime. Add `--purge` to delete private data
+during uninstall. The [installer ADR](docs/adr/0041-a2-rooted-install.md) describes compatibility and recovery.
 
 ### Or use an OpenAI API key
 
@@ -198,7 +113,7 @@ Port OS.
 **Linux:**
 
 ```sh
-sh install.sh --config ./bridge.toml --openai-api-key-file ./openai-key.txt
+./echo-setup-<version>-linux-x86_64 install --config ./bridge.toml --openai-api-key-file ./openai-key.txt
 ```
 
 **Windows PowerShell:**
@@ -214,7 +129,7 @@ To switch an installed Echo from ChatGPT, run the installer directly:
 key later, use **Save key** under **Settings > Accounts > OpenAI (GPT Live)**, or run `update --openai-api-key-file`
 again. The [configuration guide](docs/configuration.md) has the details.
 
-## 4. Upload character packs
+## Character packs
 
 Character packs are downloadable layouts and animated characters for the screen. The default pack installs with the
 release. These packs are published as GitHub release assets:
@@ -245,7 +160,7 @@ sh scripts/echo-screen-pack.sh push orange-kitten@0.1.0
 The helper validates the pack before it touches the device and prints `screen-pack: pushed orange-kitten@0.1.0`.
 To make your own pack, see [screen packs](docs/screen-packs.md): the format, the validation rules and the generators.
 
-## 5. Connect Port OS
+## Port OS
 
 [Port OS](https://portoperatingsystem.com) lets the assistant control your smart home. It also lets Port OS reach
 the Echo as a device.
@@ -270,8 +185,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 
 ## Known limits
 
-- **Firmware fork required.** Port OS Echo runs only on an Echo Show 8 (2nd gen) rooted with the echo-dot-assist fork
-  in Wyoming mode with `-D` (step 1).
+- **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) on the supported Athena firmware.
 - **ChatGPT Live preview.** Voice depends on preview access through the Codex app server. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
 - **Remote volume.** Port OS volume and mute commands are acknowledged, but the current hassmic firmware does not
@@ -286,7 +200,7 @@ Building, testing and running from source is supported on Linux only; `echo-setu
 Install Rust through rustup (`rust-toolchain.toml` pins the toolchain), then follow
 [Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo`, `make build-codex-armv7`,
 `make build-echo-screen` and `scripts/echo-install.sh`. `make dist DIST_VERSION=X.Y.Z` builds the release assets
-listed in step 2. Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate; locally, run
+listed under [Release assets and maintenance](#release-assets-and-maintenance). Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate; locally, run
 focused targets such as `make test-unit`, `make test-sim` or `make lint-docs` for the paths you change.
 Device operations are operator-run only.
 

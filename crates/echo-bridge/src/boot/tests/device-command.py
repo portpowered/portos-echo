@@ -54,6 +54,9 @@ elif tool.name == "pm":
             installed.parent.mkdir(exist_ok=True)
             installed.write_bytes(candidate)
             print("Success")
+    elif stage == "grant":
+        assert args[1:] == ["--user", "0", "org.portos.echoscreen", "android.permission.CAMERA"]
+        assert installed.exists()
     else:
         assert args[1:3] == ["--user", "0"]
         packages[args[-1]] = {"disable-user": 3, "default-state": 0, "enable": 1}[stage]
@@ -81,7 +84,9 @@ elif tool.name == "am":
         assert args[-1] in ("true", "false")
         print("Broadcast completed: result=0")
     else:
-        assert args == ["start", "-W", "--user", "0", "-n", "org.portos.echoscreen/.MainActivity"]
+        assert args[:6] == ["start", "-W", "--user", "0", "-n", "org.portos.echoscreen/.MainActivity"]
+        if len(args) != 6:
+            assert args[6:8] == ["--es", "url"] and len(args) == 9
         assert installed.exists()
         print("Status: ok")
 else:

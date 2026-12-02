@@ -30,6 +30,8 @@ use super::{
 mod observations;
 #[path = "host/private.rs"]
 mod private;
+#[path = "host/stage.rs"]
+pub(super) mod stage;
 
 const ROOT: &str = layout::ROOT;
 const BOOT: &str = "/data/local/echo/bin/boot";
@@ -52,6 +54,10 @@ pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
         root_uid: 0,
         set_owner: android::set_owner,
     };
+    if let ["--receive-stage", path] = args.as_slice() {
+        stage::receive(&files, path, std::io::stdin().lock())?;
+        return output("release staged");
+    }
     let action = match args.as_slice() {
         ["update", stage] if super::absolute_path(stage) => Some(Action::Update(stage)),
         ["rollback"] => Some(Action::Rollback),
@@ -97,7 +103,16 @@ fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&str]) -> Resu
         [operation @ ("startup" | "status")] => output(&observations::status(files, receipt, *operation == "status")?),
         ["doctor"] => output(&observations::doctor(files)?),
         ["setup-config"] => private_read(files, layout::CONFIG, 1024 * 1024),
-        ["setup-pairing"] => private_read(files, "screen-pairing.txt", 16_384),
+        ["setup-pairing"] => private_read(files, payload::PAIRING, 16_384),
+        ["prepare-screen"] => {
+            let _account = account_lock(files)?;
+            private::parked(files)?;
+            let slot = transaction::selected_slot(files)?;
+            let config = files::read_text(private::read(files, layout::CONFIG)?, 1024 * 1024)?;
+            let pairing = files::read_text(private::read(files, payload::PAIRING)?, 16_384)?;
+            crate::boot::prepare_paired_screen(slot, &config, &Secret::new(pairing))?;
+            output("screen ready")
+        }
         ["confirm-cursor"] => output(&observations::cursor(files)?),
         ["confirm-check", cursor] => output(observations::confirm(files, cursor)?),
         ["stop"] => {

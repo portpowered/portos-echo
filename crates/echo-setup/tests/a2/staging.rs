@@ -2,6 +2,8 @@
 //! the same process/loopback boundaries as the native CLI fixture.
 use super::*;
 
+#[path = "recovery.rs"]
+mod recovery;
 #[path = "service.rs"]
 mod service;
 
@@ -63,8 +65,32 @@ fn ready(root: &Scratch) -> std::result::Result<service::Service, Box<dyn std::e
 
 #[tokio::test]
 async fn t3_a2_install_stages_bare_root_reboots_and_confirms_verified_version() -> Test {
+    fresh_journey(false, None).await
+}
+
+#[tokio::test]
+async fn t3_c1_install_stages_one_binary_then_reboots_and_guides_setup() -> Test {
+    fresh_journey(true, None).await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction() -> Test {
+    let executable = std::env::var_os("ECHO_SETUP_TEST_C1_DRIVER").ok_or("missing prebuilt echo-bridge test")?;
+    fresh_journey(true, Some(std::path::Path::new(&executable))).await
+}
+
+async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
     let (root, mut options) = fixture(&["--timeout-seconds", "8"])?;
+    if native {
+        make_native(&root)?;
+        options.install_path = None;
+    }
     let _service = ready(&root)?;
+    if let Some(driver) = driver {
+        seed_device(&root, driver)?;
+    }
     let server = serve_release(&mut options, bundle_archive(&root, None)?).await?;
     fs::write(root.0.join("no-hassmic"), "")?;
     fs::write(root.0.join("capture-a2"), "")?;
@@ -110,12 +136,106 @@ async fn t3_a2_install_stages_bare_root_reboots_and_confirms_verified_version() 
     );
     server.await??;
     accounts.await??;
-    assert_eq!(
-        messages.into_inner(),
-        [STEPS[0], STEPS[1], STEPS[2], "TEST-CODE", "TEST-LINK", STEPS[3]]
-    );
-    assert_eq!(fs::read(root.0.join("captured-core"))?, b"public fixture");
-    assert_fresh_dispatch(&root)?;
+    let mut expected = vec![STEPS[0], STEPS[1], STEPS[2], "TEST-CODE", "TEST-LINK", STEPS[3]];
+    if native {
+        expected.push("Doctor: 5/5 device checks passed.");
+        assert_c1_dispatch(&root)?;
+        if driver.is_some() {
+            let remote = root.0.join("data/local/echo");
+            assert_eq!(fs::read(root.0.join("selected-screen"))?, b"fixture-apk:native-c1");
+            assert_eq!(
+                fs::read(remote.join("bin/current"))?,
+                fs::read(root.0.join("bundle/bin/echo-bridge"))?
+            );
+            assert!(!remote.join("bin/echo-screen.apk").exists());
+            assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+        }
+    } else {
+        assert_eq!(fs::read(root.0.join("captured-core"))?, b"public fixture");
+        assert_fresh_dispatch(&root)?;
+    }
+    assert_eq!(messages.into_inner(), expected);
+    Ok(())
+}
+
+fn seed_device(root: &Scratch, driver: &std::path::Path) -> Test {
+    let driver = driver.to_str().ok_or("driver path is not UTF-8")?;
+    for (path, bytes) in [
+        ("native-driver", driver.as_bytes()),
+        ("boot-count", b"0"),
+        ("vendor/etc/selinux/precompiled_sepolicy", b"original policy"),
+        (
+            "system/local/models/keyword/en-US/COMPUTER/pryon.manifest",
+            b"stock model manifest",
+        ),
+    ] {
+        let path = root.0.join(path);
+        fs::create_dir_all(path.parent().ok_or("fixture path missing parent")?)?;
+        fs::write(path, bytes)?;
+    }
+    fs::create_dir_all(root.0.join("system/etc/init"))?;
+    fs::create_dir_all(root.0.join("data/local"))?;
+    Ok(())
+}
+
+fn make_native(root: &Scratch) -> Test {
+    let source = root.0.join("bundle");
+    let path = source.join("MANIFEST");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let members = manifest["files"].as_object_mut().ok_or("missing files")?;
+    for name in integrity::LEGACY_MEMBERS {
+        fs::remove_file(source.join(name))?;
+        members.remove(*name);
+    }
+    use sha2::{Digest as _, Sha256};
+    let apk = b"fixture-apk:native-c1";
+    let tag = b"PORTOS_ECHO_APK_PAYLOAD_1!".map(|byte| byte ^ 0xa5);
+    let bridge = [
+        tag.as_slice(),
+        Sha256::digest(apk).as_slice(),
+        &(apk.len() as u32).to_le_bytes(),
+        apk,
+    ]
+    .concat();
+    fs::write(source.join("bin/echo-bridge"), &bridge)?;
+    members.insert("bin/echo-bridge".to_owned(), integrity::digest(&bridge).into());
+    manifest["format"] = 2.into();
+    manifest["components"] = serde_json::json!({"echo_screen":{"sha256":integrity::digest(apk)}});
+    fs::write(path, serde_json::to_vec(&manifest)?)?;
+    fs::write(root.0.join("native-release"), "")?;
+    Ok(())
+}
+
+fn assert_c1_dispatch(root: &Scratch) -> Test {
+    let commands: Vec<Vec<String>> = fs::read_to_string(root.0.join("ledger"))?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    assert_eq!(commands[0], ["devices"]);
+    assert!(commands[1..].iter().all(|args| args[..2] == ["-s", "SYNTHETIC-DEVICE"]));
+    let pushes: Vec<_> = commands
+        .iter()
+        .filter(|args| args.get(2).is_some_and(|arg| arg == "push"))
+        .collect();
+    assert_eq!(pushes.len(), 1);
+    assert!(pushes[0][4].ends_with("/bundle/bin/echo-bridge"));
+    let position = |fragment: &str| {
+        commands
+            .iter()
+            .position(|command| command.last().is_some_and(|arg| arg.contains(fragment)))
+            .ok_or("missing operation")
+    };
+    assert!(position("--receive-stage")? < position("install --magiskpolicy")?);
+    let reboot = commands
+        .iter()
+        .position(|command| command.last().is_some_and(|arg| arg == "reboot"))
+        .ok_or("missing reboot")?;
+    assert!(position("install --magiskpolicy")? < reboot);
+    assert!(position("getprop sys.boot_completed")? < position("--host prepare-screen")?);
+    assert!(position("--host prepare-screen")? < position("--host ensure-signin")?);
+    assert!(position("--host ensure-signin")? < position("--host link")?);
+    assert!(position("--host confirm-check")? < position("--host doctor")?);
+    assert_eq!(fs::read(root.0.join("forwards.json"))?, b"[]");
     Ok(())
 }
 
@@ -248,6 +368,9 @@ fn bundle_archive(root: &Scratch, invalid: Option<&str>) -> Test<Vec<u8>> {
     let mut tar = tar::Builder::new(gzip);
     let source = root.0.join("bundle");
     for name in integrity::REQUIRED.iter().copied().chain(["MANIFEST"]) {
+        if !source.join(name).is_file() {
+            continue;
+        }
         let bytes = fs::read(source.join(name))?;
         let mut header = tar::Header::new_ustar();
         header.set_mode(0o644);

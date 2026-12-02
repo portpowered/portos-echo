@@ -84,6 +84,11 @@ pub(super) fn slot(files: &Files<'_>, p: &Paths, name: &str) -> Result<String> {
     Ok(expected)
 }
 
+pub(in crate::install) fn selected_slot(files: &Files<'_>) -> Result<Slot> {
+    let digest = slot(files, &Paths::new(files), layout::CURRENT)?;
+    Ok(super::lifecycle::selection(files, &digest)?.map_or(Slot::Current, |(slot, _)| slot))
+}
+
 impl Receipt {
     pub(in crate::install) fn versions(&self, selected: Slot) -> (Option<&str>, Option<&str>) {
         let current = self.current_release.as_deref();

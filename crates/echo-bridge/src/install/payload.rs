@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsStr,
     fs::File,
+    io::Read,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
 };
@@ -16,6 +17,7 @@ const CONFIG_LIMIT: u64 = 1024 * 1024;
 const CANDIDATE: &str = "bin/echo-bridge";
 const DEFAULT_CONFIG: &str = "examples/bridge.echo.toml";
 const HOST_CONFIG: &str = ".host-config";
+pub(super) const PAIRING: &str = "screen-pairing.txt";
 pub(super) const ASSETS: [(&str, &str, u32); 3] = [
     ("bin/codex-app-server", "codex-app-server", 0o755),
     ("bin/cacert.pem", "cacert.pem", 0o644),
@@ -27,10 +29,22 @@ struct Manifest {
     format: u32,
     version: String,
     files: BTreeMap<String, String>,
+    components: Option<Components>,
+}
+
+#[derive(Deserialize)]
+struct Components {
+    echo_screen: Screen,
+}
+
+#[derive(Deserialize)]
+struct Screen {
+    sha256: Option<String>,
 }
 
 pub(super) struct Release {
     pub version: String,
+    pub native: bool,
     stage: PathBuf,
 }
 
@@ -38,49 +52,28 @@ impl Release {
     pub(super) fn verify(files: &Files<'_>, stage: &Path, next: &Path) -> Result<Self> {
         let manifest = read_text(files.trusted_file(&stage.join("MANIFEST"))?, 64 * 1024)?;
         let manifest: Manifest = serde_json::from_str(&manifest).map_err(|_| "invalid install manifest")?;
-        if manifest.format != 1 || !valid_version(&manifest.version) {
+        if !matches!(manifest.format, 1 | 2) || !valid_version(&manifest.version) {
             return Err("invalid install manifest");
         }
-        for (name, path) in ASSETS.iter().map(|(name, _, _)| (*name, stage.join(name))).chain([
-            (DEFAULT_CONFIG, stage.join(DEFAULT_CONFIG)),
-            (CANDIDATE, next.to_path_buf()),
-        ]) {
-            let expected = manifest.files.get(name).ok_or("install manifest member missing")?;
-            Digest::parse(expected.clone())?;
-            let file = files.trusted_file(&path)?;
-            if file.metadata().map_err(|_| "inspect release member")?.len() == 0 || files::digest(file)? != *expected {
-                return Err("install manifest checksum mismatch");
-            }
+        let native = manifest.format == 2;
+        if native {
+            verify_embedded(files, next, &manifest)?;
         }
-        let host_config = stage.join(HOST_CONFIG);
-        if files::exists(&host_config)?
-            && files
-                .trusted_file(&host_config)?
-                .metadata()
-                .map_err(|_| "inspect staged host configuration")?
-                .len()
-                > CONFIG_LIMIT
-        {
-            return Err("staged host configuration exceeds limit");
-        }
-        if files
-            .trusted_file(next)?
-            .metadata()
-            .map_err(|_| "inspect staged candidate")?
-            .mode()
-            & 0o7777
-            != 0o755
-        {
-            return Err("invalid staged candidate permissions");
-        }
-        Ok(Self {
+        let release = Self {
             version: manifest.version,
+            native,
             stage: stage.to_path_buf(),
-        })
+        };
+        verify_members(files, stage, next, release.assets(), &manifest.files)?;
+        Ok(release)
+    }
+
+    pub(super) fn assets(&self) -> &[(&str, &str, u32)] {
+        if self.native { &ASSETS[..2] } else { &ASSETS }
     }
 
     pub(super) fn prepare_slots(&self, files: &Files<'_>, work: &Path, next: &Path) -> Result<()> {
-        for (source, name, mode) in ASSETS {
+        for &(source, name, mode) in self.assets() {
             files.copy(
                 files.trusted_file(&self.stage.join(source))?,
                 &work.join(name),
@@ -94,6 +87,69 @@ impl Release {
     pub(super) fn default_config(&self, files: &Files<'_>) -> Result<String> {
         read_text(files.trusted_file(&self.stage.join(DEFAULT_CONFIG))?, CONFIG_LIMIT)
     }
+}
+
+fn verify_embedded(files: &Files<'_>, candidate: &Path, manifest: &Manifest) -> Result<()> {
+    use sha2::{Digest as _, Sha256};
+    if manifest
+        .files
+        .keys()
+        .any(|name| name.starts_with("apk/") || name.starts_with("scripts/"))
+    {
+        return Err("mixed native and legacy install manifest");
+    }
+    let expected = manifest
+        .components
+        .as_ref()
+        .and_then(|value| value.echo_screen.sha256.as_deref())
+        .ok_or("missing screen APK digest")?;
+    let apk = crate::screen_apk::selected(files.trusted_file(candidate)?)?.ok_or("missing embedded screen APK")?;
+    if format!("{:x}", Sha256::digest(&apk)) != expected {
+        return Err("embedded screen APK digest mismatch");
+    }
+    Ok(())
+}
+
+fn verify_members(
+    files: &Files<'_>,
+    stage: &Path,
+    next: &Path,
+    assets: &[(&str, &str, u32)],
+    hashes: &BTreeMap<String, String>,
+) -> Result<()> {
+    for (name, path) in assets.iter().map(|(name, _, _)| (*name, stage.join(name))).chain([
+        (DEFAULT_CONFIG, stage.join(DEFAULT_CONFIG)),
+        (CANDIDATE, next.to_path_buf()),
+    ]) {
+        let expected = hashes.get(name).ok_or("install manifest member missing")?;
+        Digest::parse(expected.clone())?;
+        let file = files.trusted_file(&path)?;
+        if file.metadata().map_err(|_| "inspect release member")?.len() == 0 || files::digest(file)? != *expected {
+            return Err("install manifest checksum mismatch");
+        }
+    }
+    let host_config = stage.join(HOST_CONFIG);
+    if files::exists(&host_config)?
+        && files
+            .trusted_file(&host_config)?
+            .metadata()
+            .map_err(|_| "inspect staged host configuration")?
+            .len()
+            > CONFIG_LIMIT
+    {
+        return Err("staged host configuration exceeds limit");
+    }
+    if files
+        .trusted_file(next)?
+        .metadata()
+        .map_err(|_| "inspect staged candidate")?
+        .mode()
+        & 0o7777
+        != 0o755
+    {
+        return Err("invalid staged candidate permissions");
+    }
+    Ok(())
 }
 
 pub(super) fn valid_version(version: &str) -> bool {
@@ -124,6 +180,9 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
         _ if files::exists(&staged_config)? => read_text(files.trusted_file(&staged_config)?, CONFIG_LIMIT)?,
         _ => release.default_config(files)?,
     };
+    if release.native {
+        seed_pairing(files, &private)?;
+    }
     files.write(
         &private.join(layout::CONFIG),
         migrate_config(&config)?.as_bytes(),
@@ -131,6 +190,24 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
         0o600,
     )?;
     files.directory(&private.join(layout::RUN), CORE, 0o700)
+}
+
+fn seed_pairing(files: &Files<'_>, private: &Path) -> Result<()> {
+    use std::fmt::Write as _;
+    let path = private.join(PAIRING);
+    if files::exists(&path)? {
+        return Ok(());
+    }
+    let mut bytes = [0; 32];
+    File::open("/dev/urandom")
+        .and_then(|mut entropy| entropy.read_exact(&mut bytes))
+        .map_err(|_| "generate screen pairing")?;
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(encoded, "{byte:02x}").map_err(|_| "encode screen pairing")?;
+    }
+    let token = echo_contracts::secret::Secret::new(encoded);
+    files.write(&path, token.expose().as_bytes(), CORE, 0o600)
 }
 
 pub(super) fn prepare_home(files: &Files<'_>, work: &Path, target: &Path) -> Result<()> {

@@ -200,6 +200,7 @@ class CompanionPack(unittest.TestCase):
               f"archive_bytes={self.archive.stat().st_size} repeat=identical", flush=True)
 
     def test_release_allows_only_approved_stylesheet(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
         spec = importlib.util.spec_from_file_location("package_dist", ROOT / "scripts/package-dist.py")
         package = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(package)

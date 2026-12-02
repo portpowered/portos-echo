@@ -55,6 +55,10 @@ pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     {
         return report(host::dispatch(head == "--host-child", tail), std::io::stderr());
     }
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    if args.first().is_some_and(|arg| arg == "--receive-stage") {
+        return report(host::dispatch(false, &args), std::io::stderr());
+    }
     if let [help] = args.as_slice()
         && (help == "--help" || help == "-h")
     {

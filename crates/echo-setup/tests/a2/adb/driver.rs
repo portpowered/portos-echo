@@ -3,16 +3,26 @@
 
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 const INSTALL: &str = "data/local/echo/bin/.install";
 
+pub(crate) fn find(root: &Path) -> Option<PathBuf> {
+    std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER")
+        .map(PathBuf::from)
+        .or_else(|| fs::read_to_string(root.join("native-driver")).ok().map(PathBuf::from))
+}
+
 fn transport(root: &Path, harness: &Path, operation: &str) -> io::Result<()> {
-    let output = Command::new(harness)
+    transact(root, harness, operation, None)
+}
+
+fn transact(root: &Path, harness: &Path, operation: &str, input: Option<&[u8]>) -> io::Result<()> {
+    let mut child = Command::new(harness)
         .args([
             "--exact",
             "install::tests::lifecycle::native::transaction_child",
@@ -20,7 +30,17 @@ fn transport(root: &Path, harness: &Path, operation: &str) -> io::Result<()> {
         ])
         .env("ECHO_SETUP_TEST_A2_OP", operation)
         .env("ECHO_SETUP_TEST_ROOT", root)
-        .output()?;
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .spawn()?;
+    if let Some(input) = input {
+        child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("missing fixture stdin"))?
+            .write_all(input)?;
+    }
+    let output = child.wait_with_output()?;
     if !output.status.success() {
         return Err(io::Error::other(String::from_utf8_lossy(&output.stdout).into_owned()));
     }
@@ -37,14 +57,35 @@ fn transport(root: &Path, harness: &Path, operation: &str) -> io::Result<()> {
     }
 }
 
+pub(crate) fn stage_input(root: &Path, harness: &Path, command: &str) -> io::Result<()> {
+    let path = quoted(root, command)?;
+    let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+    let mut input = Vec::new();
+    io::stdin().read_to_end(&mut input)?;
+    transact(root, harness, &format!("receive /{}", relative.display()), Some(&input))
+}
+
 pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bool> {
     if command.starts_with("for p in /data/local/echo/bin/.install ") {
         let owner = if root.join(INSTALL).exists() { "a2" } else { "legacy" };
         writeln!(io::stdout(), "{owner}")?;
     } else if command.starts_with("set -e; test ! -L /data/local; ") {
-        fs::create_dir(quoted(root, command)?)?;
+        private_dir(&quoted(root, command)?)?;
+    } else if command.starts_with("umask 077; mkdir -p '/data/local/echo-setup-") {
+        let bin = quoted(root, command)?;
+        private_dir(bin.parent().ok_or_else(|| io::Error::other("missing fixture parent"))?)?;
+        private_dir(&bin)?;
     } else if command.starts_with("chmod 755 '/data/local/echo-setup-") {
         fs::set_permissions(quoted(root, command)?, fs::Permissions::from_mode(0o755))?;
+    } else if command.contains(" install --magiskpolicy ") {
+        let stage = command
+            .split_once(" --stage ")
+            .ok_or_else(|| io::Error::other("missing stage"))?
+            .1
+            .split('\'')
+            .nth(1)
+            .ok_or_else(|| io::Error::other("missing stage path"))?;
+        transport(root, harness, &format!("activate {stage}"))?;
     } else if command.starts_with("rm -rf '/data/local/echo-setup-") {
         fs::remove_dir_all(quoted(root, command)?)?;
     } else if command == "cat /proc/sys/kernel/random/boot_id" {
@@ -52,6 +93,9 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
         writeln!(io::stdout(), "00000000-0000-0000-0000-{boot:012x}")?;
     } else if command == "reboot" {
         fs::write(root.join("boot-count"), (boot_count(root)? + 1).to_string())?;
+    } else if command.starts_with("if test -f /data/local/echo/bin/echo-screen.apk;") {
+        let legacy = root.join("data/local/echo/bin/echo-screen.apk").is_file();
+        writeln!(io::stdout(), "{}", if legacy { 1 } else { 2 })?;
     } else if let Some((_, operation)) = command.split_once("/data/local/echo/bin/boot install --host ") {
         if matches!(
             operation,
@@ -63,6 +107,8 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
                 | "uninstall"
                 | "uninstall --purge"
                 | "finish-retirement"
+                | "request-park"
+                | "prepare-screen"
         ) || operation.starts_with("update ")
         {
             transport(root, harness, operation)?;
@@ -73,6 +119,11 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
         return Ok(false);
     }
     Ok(true)
+}
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(path)
 }
 
 fn boot_count(root: &Path) -> io::Result<u64> {
@@ -108,7 +159,12 @@ fn stage(root: &Path, path: &str) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
-    copy_tree(source, &stage(root, target)?)
+    let target = stage(root, target)?;
+    if source.is_file() {
+        fs::copy(source, &target).map(drop)
+    } else {
+        copy_tree(source, &target)
+    }
 }
 
 fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {

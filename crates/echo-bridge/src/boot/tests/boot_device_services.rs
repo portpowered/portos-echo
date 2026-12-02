@@ -83,6 +83,26 @@ fn restore(device: &DeviceIo) {
 }
 
 #[test]
+fn t3_c1_paired_screen_grants_camera_and_launches_current_embedded_apk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (filter, device) = fixture(dir.path());
+    let url = echo_screen_server::page_url(
+        "http://127.0.0.1:16900",
+        &echo_contracts::secret::Secret::new("synthetic-pair".into()),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        device
+            .prepare_paired_screen(CANDIDATE.as_bytes().to_vec(), &url, |stage| panic!("{stage}"))
+            .unwrap();
+    }
+    assert_eq!(filter.read("installed/base.apk"), CANDIDATE);
+    assert_eq!(actions(&filter, "pm install -r"), 1);
+    assert_eq!(actions(&filter, "pm grant --user 0"), 2);
+    assert_eq!(actions(&filter, &format!("--es url {}", url.expose())), 2);
+}
+
+#[test]
 fn boot_device_services_restore_without_journal_runs_no_android_commands() {
     let dir = tempfile::tempdir().unwrap();
     let (filter, device) = fixture(dir.path());

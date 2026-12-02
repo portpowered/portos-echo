@@ -12,7 +12,7 @@ mod wake;
 pub use account::AccountCommand;
 pub use confirmation::{ConfirmationEvidence, WakeConfirmation};
 pub use connection::InstalledConnection;
-pub(crate) use connection::installed_auth_mode;
+pub(crate) use connection::{installed_auth_mode, screen_ready};
 pub use forward::ForwardSession;
 pub use http::{Health, ScreenEvents, health, link_required};
 pub use prompt::{Prompt, Provider};

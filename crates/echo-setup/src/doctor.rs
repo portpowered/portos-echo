@@ -112,6 +112,21 @@ fn probes(output: &str, now: Option<u64>) -> Option<[bool; 5]> {
     ])
 }
 
+pub(crate) fn summary(checks: &[bool; 5]) -> String {
+    let failed: Vec<_> = CHECKS[2..]
+        .iter()
+        .zip(checks)
+        .filter_map(|((name, _), ok)| (!ok).then_some(*name))
+        .collect();
+    let mut summary = format!("Doctor: {}/5 device checks passed.", checks.len() - failed.len());
+    if !failed.is_empty() {
+        summary.push_str(" Failed: ");
+        summary.push_str(&failed.join(", "));
+        summary.push('.');
+    }
+    summary
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

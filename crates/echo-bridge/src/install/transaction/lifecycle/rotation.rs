@@ -4,8 +4,7 @@ use echo_boot::Slot;
 
 use super::{
     Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, files, layout, park,
-    payload::{ASSETS, Release},
-    save, selection, slot,
+    payload::Release, save, selection, slot,
 };
 
 const ITEMS: [(&str, u32); 4] = [
@@ -28,6 +27,7 @@ pub(super) fn update(
     let digest = files::digest(files.trusted_file(&candidate)?)?;
     let current = slot(files, p, layout::CURRENT)?;
     let selected = selection(files, &current)?;
+    check_assets(files, p, &stage, &release)?;
     if active.current_release.as_deref() == Some(&release.version) {
         return if digest == current && selected == Some((Slot::Current, true)) {
             Ok(Outcome::Unchanged(release.version))
@@ -35,7 +35,6 @@ pub(super) fn update(
             Err("requested version is not the stable installed release")
         };
     }
-    check_assets(files, p, &stage)?;
     let Some((good, true)) = selected else {
         return Err("no stable A2 release to retain");
     };
@@ -58,10 +57,13 @@ pub(super) fn update(
     rotate(files, ops, p, active, &rotation)
 }
 
-fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path) -> Result<()> {
+fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path, release: &Release) -> Result<()> {
+    if release.native == files::exists(&p.bin.join(layout::SCREEN_APK))? {
+        return Err("release format differs from the installed runtime");
+    }
     // Both slots consume the same runtime paths. Equality is the compatibility
     // proof while boot can switch executables without switching auxiliary files.
-    for (source, name, _) in ASSETS {
+    for &(source, name, _) in release.assets() {
         if files::digest(files.trusted_file(&stage.join(source))?)?
             != files::digest(files.trusted_file(&p.bin.join(name))?)?
         {

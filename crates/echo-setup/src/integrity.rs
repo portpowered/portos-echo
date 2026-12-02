@@ -30,6 +30,13 @@ pub const REQUIRED: &[&str] = &[
     "licenses/ca/NOTICE",
 ];
 
+pub(crate) const LEGACY_MEMBERS: &[&str] = &[
+    "apk/echo-screen.apk",
+    "scripts/echo-install.sh",
+    "scripts/echo-install-release.sh",
+    "scripts/echo-install-setup.sh",
+];
+
 #[must_use]
 pub fn digest(bytes: &[u8]) -> String {
     hex_digest(&Sha256::digest(bytes))
@@ -73,11 +80,23 @@ struct Manifest {
     format: u32,
     version: String,
     files: BTreeMap<String, String>,
+    components: Option<Components>,
+}
+
+#[derive(Deserialize)]
+struct Components {
+    echo_screen: Screen,
+}
+
+#[derive(Deserialize)]
+struct Screen {
+    sha256: Option<String>,
 }
 
 pub struct OfflineBundle {
     pub root: PathBuf,
     pub version: String,
+    pub(crate) native: bool,
 }
 
 /// Validate and snapshot the entire tree before any device effect.
@@ -98,12 +117,28 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
     Ok(OfflineBundle {
         root: snapshot,
         version: manifest.version,
+        native: manifest.format == 2,
     })
 }
 
 fn read_manifest(encoded: &[u8]) -> Result<Manifest> {
     let manifest: Manifest = serde_json::from_slice(encoded).map_err(|_| Failure("invalid_bundle"))?;
-    if manifest.format != 1 || !REQUIRED.iter().all(|name| manifest.files.contains_key(*name)) {
+    let native = manifest.format == 2;
+    if !matches!(manifest.format, 1 | 2)
+        || !REQUIRED.iter().all(|name| {
+            if native && LEGACY_MEMBERS.contains(name) {
+                !manifest.files.contains_key(*name)
+            } else {
+                manifest.files.contains_key(*name)
+            }
+        })
+        || (native
+            && !manifest
+                .components
+                .as_ref()
+                .and_then(|component| component.echo_screen.sha256.as_deref())
+                .is_some_and(valid_digest))
+    {
         return Err(Failure("invalid_bundle"));
     }
     let version = crate::cli::version(&manifest.version)?;

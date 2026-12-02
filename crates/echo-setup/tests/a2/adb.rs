@@ -12,9 +12,22 @@ pub(super) mod driver;
 
 pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     #[cfg(target_os = "linux")]
-    if let Some(harness) = std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER")
-        && driver::shell(root, Path::new(&harness), command)?
+    if let Some(harness) = driver::find(root)
+        && driver::shell(root, &harness, command)?
     {
+        return Ok(true);
+    }
+    if command.starts_with("umask 077; mkdir -p '/data/local/echo-setup-")
+        || command.starts_with("chmod 755 '/data/local/echo-setup-")
+    {
+        return Ok(true);
+    }
+    if command.starts_with("if test -f /data/local/echo/bin/echo-screen.apk;") {
+        writeln!(
+            io::stdout(),
+            "{}",
+            if root.join("native-release").exists() { 2 } else { 1 }
+        )?;
         return Ok(true);
     }
     if command.starts_with("for p in /data/local/echo/bin/.install ") {
@@ -63,6 +76,18 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     Ok(true)
 }
 
+pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(harness) = driver::find(root) {
+        return driver::stage_input(root, &harness, command);
+    }
+    let _ = command;
+    let mut bytes = Vec::new();
+    io::stdin().read_to_end(&mut bytes)?;
+    fs::write(root.join("staged-input"), bytes)?;
+    writeln!(io::stdout(), "release staged")
+}
+
 fn installed(root: &Path, operation: &str) -> io::Result<()> {
     match operation {
         "owner" => io::stdout().write_all(&fs::read(root.join("a2-installed"))?),
@@ -72,6 +97,8 @@ fn installed(root: &Path, operation: &str) -> io::Result<()> {
         ),
         "startup" | "status" => status_reply(root),
         "start" | "request-park" => Ok(()),
+        "prepare-screen" if root.join("screen-prepare-fails").exists() => std::process::exit(1),
+        "prepare-screen" => writeln!(io::stdout(), "screen ready"),
         "ensure-signin" | "signin" | "link" | "api-key-status" | "stop" => {
             account_reply(root, &format!("sh -s -- --device {operation}"))?;
             Ok(())

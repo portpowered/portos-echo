@@ -7,6 +7,32 @@ status: proposed
 
 # A2 rooted Athena installation
 
+## C1 native release
+
+Format 2 releases use the A2 transaction by default. The signed screen APK is embedded in the bridge.
+Release assembly compares the exact bytes against the signed APK input, records its SHA-256 in the manifest
+and verifies the archived bridge before publishing. The stand-alone APK and device-side scripts are absent
+from format 2 releases. Verified format 1 releases keep the fork path and their matched native installer.
+
+The host pushes only the bridge into a protected stage. It streams the manifest, compatible runtime members
+and the separately verified policy tool on bounded stdin. The native installer verifies the candidate again
+before publishing `bin/next` under the existing transaction lock. Format 2 updates require the same shared
+runtime assets and retain the selected previous bridge and its embedded screen.
+
+- `echo-install.sh` maps to `echo-bridge install` and the boot supervisor for transaction and lifecycle work.
+- `echo-install-release.sh` maps to native archive verification and private staging with `echo-setup`.
+- `echo-install-setup.sh` maps to the boot role's screen installation and the native account, wake and doctor
+  operations. The host confirms a changed boot ID before preparing the paired screen and starting account setup.
+
+### Deferred
+
+- Screen Presentation in World and the simulated lip-sync and pacing goldens remain at C1-WORLD.
+- In-process Codex and `tools: parity ok` remain at B2-PARITY. The installer prints the observed device checks.
+- Android package signing continuity, HOME behavior and fresh setup with real accounts remain at C1-T5.
+- Public index and asset publication are verified at TAG-RELEASE.
+
+## Format 1 and A2 compatibility
+
 The native installer on Windows and Linux offers `install --install-path a2` for an already rooted Athena.
 The default on an unowned or fork-managed device remains the legacy bundle through coordinator A2 T5.
 An active A2 receipt resumes through the A2 owner. Conflicting ownership stops setup before either installer

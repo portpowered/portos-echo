@@ -90,6 +90,47 @@ fn stage_upgrade(fixture: &Fixture, version: &str) {
     fs::write(manifest, serde_json::to_vec(&sums).unwrap()).unwrap();
 }
 
+fn stage_c1(fixture: &Fixture, version: &str, apk: &[u8]) {
+    use sha2::{Digest as _, Sha256};
+    stage_upgrade(fixture, version);
+    let stage = fixture.path("data/local/stage");
+    let bridge = stage.join("bin/echo-bridge");
+    fs::write(&bridge, crate::screen_apk::fixture_record(apk)).unwrap();
+    let manifest = stage.join("MANIFEST");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    data["format"] = 2.into();
+    data["components"] = serde_json::json!({"echo_screen":{"sha256":format!("{:x}", Sha256::digest(apk))}});
+    data["files"].as_object_mut().unwrap().remove("apk/echo-screen.apk");
+    data["files"]["bin/echo-bridge"] = files::digest(File::open(bridge).unwrap()).unwrap().into();
+    fs::write(manifest, serde_json::to_vec(&data).unwrap()).unwrap();
+    let _ = fs::remove_file(stage.join("apk/echo-screen.apk"));
+}
+
+#[test]
+fn t3_c1_lifecycle_retains_screen_with_the_previous_executable() {
+    let mut fixture = Fixture::new(false);
+    fs::remove_file(fixture.path(format!("{START}/bin/next"))).unwrap();
+    stage_c1(&fixture, "0.2.0", b"first screen");
+    assert_eq!(fixture.call_staged(false, true), Ok("installed"));
+    assert!(!fixture.path(format!("{START}/bin/echo-screen.apk")).exists());
+    seed_selection(fixture.root.path(), "current", false, 0);
+    stage_c1(&fixture, "0.2.1", b"second screen");
+    let update = Action::Update("/data/local/stage");
+    assert_eq!(public_action(&mut fixture, update, false), Ok("promoted 0.2.1".into()));
+    let screen = |slot: &str| {
+        let file = File::open(fixture.path(format!("{START}/bin/{slot}"))).unwrap();
+        crate::screen_apk::selected(file).unwrap().unwrap()
+    };
+    assert_eq!(screen("current"), b"second screen");
+    assert_eq!(screen("previous"), b"first screen");
+    assert_eq!(
+        public_action(&mut fixture, Action::Rollback, false),
+        Ok("promoted 0.2.0".into())
+    );
+    let file = File::open(fixture.path(format!("{START}/bin/current"))).unwrap();
+    assert_eq!(crate::screen_apk::selected(file).unwrap().unwrap(), b"first screen");
+}
+
 #[test]
 fn t3_a2_device_lifecycle_public_rotation_releases_park_and_honors_reboot() {
     let mut fixture = Fixture::new(false);

@@ -26,6 +26,8 @@ mod tests;
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub(super) use launcher::launch;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(super) use launcher::prepare_paired_screen;
 
 const USAGE: &str = "Usage: echo-bridge boot <firewall|run>";
 

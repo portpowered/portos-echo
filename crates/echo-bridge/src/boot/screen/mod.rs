@@ -22,6 +22,35 @@ impl DeviceIo {
         apk: Result<Option<Vec<u8>>>,
         log: impl FnMut(&'static str),
     ) -> Result<()> {
+        self.reconcile_apk(apk, || self.launch_screen(None), log)
+    }
+
+    pub(in crate::boot) fn prepare_paired_screen(
+        &self,
+        apk: Vec<u8>,
+        url: &echo_contracts::secret::Secret<String>,
+        log: impl FnMut(&'static str),
+    ) -> Result<()> {
+        self.reconcile_apk(
+            Ok(Some(apk)),
+            || {
+                self.command(
+                    "pm",
+                    &["grant", "--user", "0", SCREEN, "android.permission.CAMERA"],
+                    "grant installed screen camera permission",
+                )?;
+                self.launch_screen(Some(url.expose()))
+            },
+            log,
+        )
+    }
+
+    fn reconcile_apk(
+        &self,
+        apk: Result<Option<Vec<u8>>>,
+        launch: impl FnOnce() -> Result<()>,
+        log: impl FnMut(&'static str),
+    ) -> Result<()> {
         let journal_dir = self.journal.parent().ok_or("missing screen state directory")?;
         let _lock = ScreenLock::acquire(journal_dir)?;
         let stage = stage_path(&self.apk);
@@ -42,7 +71,7 @@ impl DeviceIo {
                 }
                 None => self.install_screen(&self.apk),
             },
-            || self.launch_screen(),
+            launch,
             log,
         )
     }
@@ -108,20 +137,20 @@ impl DeviceIo {
             .ok_or("confirm installed screen APK digest")
     }
 
-    fn launch_screen(&self) -> Result<()> {
+    fn launch_screen(&self, url: Option<&str>) -> Result<()> {
         const LAUNCH: &str = "launch installed screen activity";
-        let output = self.command(
-            "am",
-            &[
-                "start",
-                "-W",
-                "--user",
-                "0",
-                "-n",
-                "org.portos.echoscreen/.MainActivity",
-            ],
-            LAUNCH,
-        )?;
+        let mut args = vec![
+            "start",
+            "-W",
+            "--user",
+            "0",
+            "-n",
+            "org.portos.echoscreen/.MainActivity",
+        ];
+        if let Some(url) = url {
+            args.extend(["--es", "url", url]);
+        }
+        let output = self.command("am", &args, LAUNCH)?;
         output
             .lines()
             .any(|line| line == "Status: ok")
