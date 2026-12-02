@@ -62,11 +62,7 @@ fn process_generation(
     retained: Option<Box<SettingsHost>>,
     local: bool,
 ) -> Result<super::RuntimeCompletion, Error> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|_| Error::Unavailable)?;
+    let runtime = crate::bridge_runtime::owner_runtime()?;
     runtime.block_on(async {
         let shutdown = settings_process::shutdown()?;
         let clean_stop = Cell::new(true);

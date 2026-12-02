@@ -35,6 +35,19 @@ pub struct Control {
     pub shutdown: oneshot::Receiver<bool>,
 }
 
+/// Build the threaded runtime used by the voice and operator entry points.
+/// # Errors
+/// Returns a fixed diagnostic if the runtime cannot start.
+pub fn owner_runtime() -> Result<tokio::runtime::Runtime, Error> {
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder.worker_threads(2).enable_all();
+    if cfg!(feature = "codex-embed") {
+        // Embedded Codex startup exceeds Tokio's default worker stack in debug builds.
+        builder.thread_stack_size(8 * 1024 * 1024);
+    }
+    builder.build().map_err(|_| Error::Unavailable)
+}
+
 /// # Errors
 /// All failures use fixed categories. EOF closes owned tasks and sockets.
 pub async fn execute_wyoming(settings: Settings) -> Result<(), Error> {

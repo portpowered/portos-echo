@@ -110,7 +110,9 @@ fn bridge(args: &[String]) -> ExitCode {
     if bridge_runtime::configured(&settings) {
         return outcome(echo_bridge::bridge_voice::execute_process(settings));
     }
-    outcome(runtime().and_then(|runtime| runtime.block_on(bridge_runtime::execute_wyoming(settings))))
+    outcome(
+        bridge_runtime::owner_runtime().and_then(|runtime| runtime.block_on(bridge_runtime::execute_wyoming(settings))),
+    )
 }
 
 fn state(args: impl Iterator<Item = OsString>) -> ExitCode {
@@ -130,15 +132,9 @@ fn mcp_operator(command: bridge_mcp::Command) -> ExitCode {
         Ok(command) => command,
         Err(error) => return input_error(&error),
     };
-    outcome(runtime().and_then(|runtime| runtime.block_on(command.execute(&mut std::io::stdout()))))
-}
-
-fn runtime() -> Result<tokio::runtime::Runtime, Error> {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|_| Error::Unavailable)
+    outcome(
+        bridge_runtime::owner_runtime().and_then(|runtime| runtime.block_on(command.execute(&mut std::io::stdout()))),
+    )
 }
 
 fn operator(command: bridge_operator::Command) -> ExitCode {
@@ -149,7 +145,10 @@ fn operator(command: bridge_operator::Command) -> ExitCode {
     if let Err(error) = operation.prepare_process_ca() {
         return input_error(&error);
     }
-    outcome(runtime().and_then(|runtime| runtime.block_on(bridge_operator::execute(operation, &mut std::io::stdout()))))
+    outcome(
+        bridge_runtime::owner_runtime()
+            .and_then(|runtime| runtime.block_on(bridge_operator::execute(operation, &mut std::io::stdout()))),
+    )
 }
 
 fn input_error(error: &Error) -> ExitCode {
