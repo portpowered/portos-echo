@@ -85,7 +85,7 @@ jobs:
           [ -n "$needed" ]
           for soname in $needed; do
             case $soname in
-              libc.so|libm.so|libdl.so|liblog.so|libandroid.so) ;;
+              libc.so|libm.so|libdl.so|liblog.so|libandroid.so|libz.so|libpryon.so|libOpenSLES.so) ;;
               *) printf 'Unexpected Android dependency: %s\n' "$soname" >&2; exit 1 ;;
             esac
           done
