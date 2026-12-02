@@ -38,7 +38,7 @@ pub(super) async fn install(
         (bundle.version.clone(), bundle.native)
     };
     if options.force || key.is_some() {
-        configure_private(&adb, options, key, deadline).await?;
+        configure_private(&adb, scratch, options, key, deadline).await?;
     }
     startup(&adb, &version, deadline).await?;
     if native {
@@ -128,7 +128,7 @@ async fn activate(
     if bundle.native {
         let stage = create_stage(adb, scratch).await?;
         let result = async {
-            super::stage::native(adb, bundle, &stage, Some(&policy), config).await?;
+            super::stage::native(adb, &bundle.root, &scratch.0, &stage, Some(&policy), config).await?;
             run_installer(adb, &stage).await
         }
         .await;
@@ -205,10 +205,10 @@ pub(super) async fn update(
         }
     }
     let stage = create_stage(adb, scratch).await?;
-    let operation = apply_update(adb, bundle, &stage).await;
+    let operation = apply_update(adb, bundle, scratch, &stage).await;
     clean_stage(adb, &stage).await.and(operation)?;
     if key.is_some() {
-        configure_private(adb, options, key, deadline).await?;
+        configure_private(adb, scratch, options, key, deadline).await?;
     }
     resume_supervisor(adb).await?;
     started(adb, &bundle.version, deadline).await?;
@@ -216,10 +216,10 @@ pub(super) async fn update(
     Ok(bundle.version.clone())
 }
 
-async fn apply_update(adb: &Adb, bundle: &OfflineBundle, stage: &str) -> Result<()> {
+async fn apply_update(adb: &Adb, bundle: &OfflineBundle, scratch: &Scratch, stage: &str) -> Result<()> {
     let staged = format!("{stage}/bundle");
     if bundle.native {
-        super::stage::native(adb, bundle, stage, None, None).await?;
+        super::stage::native(adb, &bundle.root, &scratch.0, stage, None, None).await?;
     } else {
         adb.push(&bundle.root, &staged).await?;
         adb.shell(&format!("chmod 755 '{staged}/bin/echo-bridge'")).await?;
@@ -336,6 +336,7 @@ async fn wait_for_process(
 
 async fn configure_private(
     adb: &Adb,
+    scratch: &Scratch,
     options: &Options,
     key: Option<&Secret<String>>,
     deadline: Instant,
@@ -343,10 +344,10 @@ async fn configure_private(
     crate::setup::stop(adb, deadline).await?;
     if options.force {
         let path = options.config.as_deref().ok_or(Failure("config_unreadable"))?;
-        let config = fs::read(path).map_err(|_| Failure("config_unreadable"))?;
-        adb.shell_input(&crate::adb::a2_command("config-write"), &config)
-            .await
-            .map_err(|_| Failure("setup_config_invalid"))?;
+        let file = fs::File::open(path).map_err(|_| Failure("config_unreadable"))?;
+        let stage = create_stage(adb, scratch).await?;
+        let result = super::stage::configure(adb, path, file, &stage).await;
+        clean_stage(adb, &stage).await.and(result)?;
     }
     if let Some(key) = key {
         let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;

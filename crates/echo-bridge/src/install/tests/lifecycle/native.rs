@@ -87,6 +87,11 @@ fn response(root: &Path, operation: &str) -> Result<String> {
         Lifecycle::park(&mut host, &files)?;
         return Ok(String::new());
     }
+    if operation == "config-write" {
+        let receipt = transaction::active_receipt(&files)?;
+        super::super::super::host::run(&files, &receipt, &[operation])?;
+        return Ok(String::new());
+    }
     let mut transaction = |action| transaction::lifecycle::run(&files, &mut host, action);
     match operation {
         "owner" => transaction::active_receipt(&files)?
@@ -248,6 +253,11 @@ fn bundle(fixture: &Fixture, version: &str) -> PathBuf {
 fn installed_fixture() -> (Fixture, service::Service) {
     let mut fixture = Fixture::new(true);
     assert_eq!(fixture.call(false), Ok("installed"));
+    let service = setup_service(&fixture);
+    (fixture, service)
+}
+
+fn setup_service(fixture: &Fixture) -> service::Service {
     let service = service::Service::new(fixture.root.path()).unwrap();
     fixture.write("fork-fixture", b"");
     fixture.write("devices", b"SYNTHETIC-DEVICE\tdevice\n");
@@ -264,8 +274,10 @@ fn installed_fixture() -> (Fixture, service::Service) {
         "doctor",
         format!("hassmic=ok\negress=ok\nclock={epoch}\ndisk_free=262144\nprocess_user=nobody\n").as_bytes(),
     );
-    (fixture, service)
+    service
 }
+
+mod windows_stage;
 
 #[test]
 #[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]

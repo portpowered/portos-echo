@@ -45,7 +45,7 @@ pub fn digest(bytes: &[u8]) -> String {
     hex_digest(&Sha256::digest(bytes))
 }
 
-fn hex_digest(bytes: &[u8]) -> String {
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     let mut result = String::with_capacity(64);
     for byte in bytes {
         let _ = write!(result, "{byte:02x}");

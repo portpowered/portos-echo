@@ -2,7 +2,7 @@
 use super::{account_reply, notify, projection_read, status_reply};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
 };
 
@@ -74,14 +74,16 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
 }
 
 pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
+    let input = super::read_input(root)?;
     #[cfg(target_os = "linux")]
     if let Some(harness) = driver::find(root) {
-        return driver::stage_input(root, &harness, command);
+        return driver::stage_input(root, &harness, command, &input);
     }
-    let _ = command;
-    let mut bytes = Vec::new();
-    io::stdin().read_to_end(&mut bytes)?;
-    fs::write(root.join("staged-input"), bytes)?;
+    if command.contains("--host config-write") {
+        fs::copy(root.join("staged-config"), root.join("last-private-input"))?;
+    } else if !command.contains(" stage_file '") {
+        fs::write(root.join("staged-input"), input)?;
+    }
     writeln!(io::stdout(), "release staged")
 }
 
@@ -120,9 +122,7 @@ fn installed(root: &Path, operation: &str) -> io::Result<()> {
             io::stdout().write_all(&fs::read(root.join("confirm-evidence"))?)
         }
         value if value.starts_with("api-key-write ") || value == "config-write" => {
-            let mut input = Vec::new();
-            io::stdin().read_to_end(&mut input)?;
-            fs::write(root.join("last-private-input"), input)
+            fs::write(root.join("last-private-input"), super::read_input(root)?)
         }
         _ => Err(io::Error::other("unknown A2 operation")),
     }

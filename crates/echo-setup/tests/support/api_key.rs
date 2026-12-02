@@ -5,6 +5,7 @@ const KEY: &str = "dummy-local-only";
 
 fn api_key_fixture(mode: &str) -> Result<(Fixture, PathBuf)> {
     let fixture = Fixture::new()?;
+    fs::write(fixture.0.join("windows-text-mode"), b"")?;
     let base = include_str!("../../../../examples/bridge.echo.toml");
     fs::write(
         fixture.0.join("setup-config"),
@@ -96,16 +97,18 @@ fn t3_api_key_refuses_chatgpt_configs_and_invalid_keys_with_fixed_guidance() -> 
         .output()?;
     assert_eq!(private_output(&local)?["error"], "api_key_config_mode_chatgpt");
     assert_eq!(fixture.ledger()?, Vec::<Vec<String>>::new());
-    fs::write(&key, "\n")?;
-    let invalid = fixture
-        .install()
-        .arg("--from-dir")
-        .arg(fixture.bundle()?)
-        .arg("--openai-api-key-file")
-        .arg(&key)
-        .output()?;
-    assert_eq!(private_output(&invalid)?["error"], "api_key_file_invalid");
-    assert_eq!(fixture.ledger()?, Vec::<Vec<String>>::new());
+    for contents in [b"\n".as_slice(), b"invalid\x1akey\r\n"] {
+        fs::write(&key, contents)?;
+        let invalid = fixture
+            .install()
+            .arg("--from-dir")
+            .arg(fixture.bundle()?)
+            .arg("--openai-api-key-file")
+            .arg(&key)
+            .output()?;
+        assert_eq!(private_output(&invalid)?["error"], "api_key_file_invalid");
+        assert_eq!(fixture.ledger()?, Vec::<Vec<String>>::new());
+    }
     fs::write(&key, KEY)?;
     let installed = fixture
         .install()
