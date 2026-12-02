@@ -75,8 +75,8 @@ pub(super) fn parked(files: &Files<'_>) -> Result<()> {
     for leaf in [layout::STOP, layout::FINISHED] {
         check_file(&files::read_at(&run, Path::new(leaf))?)?;
     }
-    if super::observations::core_running(files)? {
-        return Err("core is still active");
+    if super::observations::children_running(files)? {
+        return Err("A2 children are still active");
     }
     Ok(())
 }

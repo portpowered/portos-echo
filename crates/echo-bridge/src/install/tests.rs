@@ -43,6 +43,7 @@ const CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
 const STOCK: &str = "system/local/models/keyword/en-US/COMPUTER";
 const START: &str = "data/local/echo";
 
+mod lifecycle;
 mod migration;
 
 thread_local! {
@@ -229,7 +230,7 @@ impl System for Fake {
     }
 
     fn service(&mut self, name: &'static str) -> Result<Service> {
-        Ok(self.services[name])
+        Ok(self.services.get(name).copied().unwrap_or(Service::Absent))
     }
 
     fn set_service(&mut self, name: &'static str, state: Service) -> Result<()> {

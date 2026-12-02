@@ -68,6 +68,10 @@ fn main() -> io::Result<()> {
 }
 
 fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER").is_some() && target.starts_with("/data/local/echo-setup-") {
+        return a2::driver::push(root, source, target);
+    }
     if !target.ends_with("/bundle") {
         return Ok(());
     }

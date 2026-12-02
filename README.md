@@ -166,7 +166,10 @@ The installer verifies the release and downloads the pinned Magisk policy tool s
 boot hook and guides account linking and wake confirmation after reboot. Fresh installs continue to use the
 fork-managed path by default before A2 device validation. Use `--install-path legacy` to select that path
 explicitly. Running `echo-setup install` again without release options resumes a verified A2 installation
-without downloading the release or policy tool again.
+without downloading the release or policy tool again. On an active A2 install, `echo-setup update` verifies
+and promotes a compatible release. `echo-setup rollback` restores the verified previous release or the
+recorded fork installation. `echo-setup uninstall` retains private and home data unless you pass
+`--purge`. See the [A2 installer ADR](docs/adr/0041-a2-rooted-install.md) for rollback and compatibility details.
 
 ## 3. Sign in to ChatGPT
 

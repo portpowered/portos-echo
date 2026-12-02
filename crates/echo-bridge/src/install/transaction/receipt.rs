@@ -8,7 +8,7 @@ pub(super) fn save(files: &Files<'_>, p: &Paths, receipt: &Receipt) -> Result<()
     files::rename(&temporary, &p.work.join("receipt.json"))
 }
 
-pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<String> {
+pub(super) fn read(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
     if files::mode(
         &files
             .protected(&p.work)?
@@ -22,26 +22,53 @@ pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<String> {
         return Err("install recovery pending; retain installer recovery record");
     };
     let raw = files::read_text(file, 4096)?;
-    let receipt: Receipt = serde_json::from_str(&raw).map_err(|_| "invalid install receipt")?;
+    serde_json::from_str(&raw).map_err(|_| "invalid install receipt")
+}
+
+pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
+    let receipt = read(files, p)?;
     if receipt.version != 1
+        || receipt.purge
         || receipt.phase != Phase::Active
         || receipt.in_flight.is_some()
         || receipt.completed != STEPS
-        || receipt.previous_release.is_some()
+        || receipt.operation == super::Operation::Uninstall
+        || receipt
+            .previous_release
+            .as_deref()
+            .is_some_and(|value| !payload::valid_version(value))
         || !receipt.current_release.as_deref().is_some_and(payload::valid_version)
     {
         return Err("install recovery pending; retain installer recovery record");
     }
     let hook = files::read_text(files.trusted_file(&p.hook)?, 4096)?;
-    let expected = files::read_text(files.trusted_file(&p.work.join("current.sha256"))?, 64)?;
-    let current = files::digest(files.trusted_file(&p.bin.join(layout::CURRENT))?)?;
+    slot(files, p, layout::CURRENT)?;
     if hook != HOOK
-        || current != expected
         || files::exists(&p.legacy_hook)?
         || !files::exists(&p.saved_policy)?
         || files::exists(&p.saved_hook)? != receipt.fork.hook_present
     {
         return Err("conflicting active install ownership");
     }
-    receipt.current_release.ok_or("missing active release")
+    files.trusted_file(&p.saved_policy)?;
+    if receipt.fork.hook_present {
+        files.trusted_file(&p.saved_hook)?;
+    }
+    if receipt.previous_release.is_some() {
+        slot(files, p, layout::PREVIOUS)?;
+    } else if files::exists(&p.bin.join(layout::PREVIOUS))? || files::exists(&p.work.join("previous.sha256"))? {
+        return Err("unrecorded previous release");
+    }
+    Ok(receipt)
+}
+
+pub(super) fn slot(files: &Files<'_>, p: &Paths, name: &str) -> Result<String> {
+    let expected = files::read_text(files.trusted_file(&p.work.join(format!("{name}.sha256")))?, 64)?;
+    let file = files.trusted_file(&p.bin.join(name))?;
+    if files::mode(&file.metadata().map_err(|_| "inspect installed release")?) != 0o755
+        || files::digest(file)? != expected
+    {
+        return Err("unverified installed release");
+    }
+    Ok(expected)
 }

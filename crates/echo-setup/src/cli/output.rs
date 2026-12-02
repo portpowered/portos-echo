@@ -105,6 +105,9 @@ fn a2_fix(error: &str) -> &'static str {
     match error {
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
         "a2_root_required" => "Select an already rooted Athena with root adb.",
+        "a2_update_failed" => {
+            "A2 could not promote the verified release. Check device status and the installer recovery record."
+        }
         "a2_owner_active" => "Roll back or uninstall the active A2 installation before selecting legacy.",
         "a2_owner_unverified" => "Inspect the A2 installer recovery record before retrying.",
         "a2_version_mismatch" => "The running or installed A2 release differs from the requested version.",

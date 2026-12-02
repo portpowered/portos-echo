@@ -12,6 +12,7 @@ use super::{
 };
 
 mod effects;
+pub(super) mod lifecycle;
 mod receipt;
 
 use effects::{install_hook, install_policy, restore_hook, restore_mounts, restore_policy, set_fork};
@@ -49,6 +50,11 @@ pub(super) enum Step {
     ForkServices,
     InitHook,
     Mounts,
+    Rotation,
+    Handback,
+    BootServices,
+    BootEffects,
+    Retire,
 }
 
 const STEPS: [Step; 8] = [
@@ -70,10 +76,13 @@ enum Phase {
     Restoring,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Operation {
     Install,
+    Update,
+    Rollback,
+    Uninstall,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -90,17 +99,19 @@ struct Fork {
     services: Services,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
+pub(super) struct Receipt {
     version: u8,
     phase: Phase,
     operation: Operation,
     in_flight: Option<Step>,
     completed: Vec<Step>,
-    current_release: Option<String>,
-    previous_release: Option<String>,
+    pub(super) current_release: Option<String>,
+    pub(super) previous_release: Option<String>,
     fork: Fork,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    purge: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,6 +222,7 @@ fn activate(
         current_release: Some(plan.release.version.clone()),
         previous_release: None,
         fork: plan.fork,
+        purge: false,
     };
     let outcome = apply(files, ops, paths, plan, &mut receipt, tool);
     if let Err(failed) = outcome {
@@ -382,9 +394,16 @@ fn apply_step(files: &Files<'_>, ops: &mut impl System, p: &Paths, plan: &Plan, 
         }
         Step::Policy => install_policy(files, ops, p, tool),
         Step::Slots => promote(files, p, plan),
-        Step::ForkServices => set_fork(ops, plan.fork.services, false),
+        Step::ForkServices => {
+            set_fork(ops, plan.fork.services, false)?;
+            if plan.fork.hook_present {
+                lifecycle::record_fork_data(files, &p.work)?;
+            }
+            Ok(())
+        }
         Step::InitHook => install_hook(files, ops, p, plan.fork.hook_present),
         Step::Mounts => restore_mounts(ops, plan),
+        _ => Err("invalid activation step"),
     }
 }
 
@@ -439,6 +458,7 @@ fn undo_steps(ops: &mut impl System, p: &Paths, plan: &Plan, receipt: &Receipt) 
             }
             Step::WakeAssets => plan.wake.undo()?,
             Step::Layout => files::remove(&p.bin.join(layout::BOOT_STATE))?,
+            _ => return Err("invalid activation step"),
         }
         ops.step(step, true)?;
     }
@@ -460,7 +480,6 @@ fn restore_slots(p: &Paths, host_stage: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-pub(super) fn active_release(files: &Files<'_>) -> Result<String> {
+pub(super) fn active_receipt(files: &Files<'_>) -> Result<Receipt> {
     read_active(files, &Paths::new(files))
 }

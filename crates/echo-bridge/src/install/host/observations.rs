@@ -7,35 +7,54 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use echo_boot::{Result, Role, layout};
+use echo_boot::{Result, Role, Slot, layout};
 use echo_core_api::{Clock, SystemClock};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::super::files::Files;
+use super::super::{
+    files::{self, Files},
+    transaction::{Receipt, lifecycle},
+};
 use super::{CONFIG, child_succeeded, private};
 
 const TRACE_LIMIT: u64 = 64 * 1024 * 1024;
 const READY: &str = "wake=confirmed\nlink=connected\nrun=started";
 const PENDING: &str = "wake=pending\nlink=pending\nrun=pending";
 
-pub(super) fn status(files: &Files<'_>, version: &str) -> Result<String> {
-    let (core, device) = roles(files)?;
-    let (process, user) = match core {
-        Some(true) => ("running", "nobody"),
-        Some(false) => ("running", "unavailable"),
-        None => ("stopped", "unavailable"),
+pub(super) fn status(files: &Files<'_>, receipt: &Receipt) -> Result<String> {
+    let roles = roles(files)?;
+    let ready = ready_slot(files)?;
+    let (process, user) = match roles.core {
+        Some((slot, true)) if ready == Some(slot) => ("running", "nobody"),
+        Some((_, false)) => ("running", "unavailable"),
+        _ => ("stopped", "unavailable"),
     };
-    let link = match (core, device) {
-        (Some(true), true) if fs::read_to_string("/proc/net/unix").is_ok_and(|table| satellite_connected(&table)) => {
+    let link = match (user, roles.satellite()) {
+        ("nobody", true) if fs::read_to_string("/proc/net/unix").is_ok_and(|table| satellite_connected(&table)) => {
             "client connected"
         }
         (_, true) => "unavailable",
         (_, false) => "no Home Assistant link",
     };
+    let (current, previous) = if user == "nobody" && ready == Some(Slot::Previous) {
+        (&receipt.previous_release, &receipt.current_release)
+    } else {
+        (&receipt.current_release, &receipt.previous_release)
+    };
+    let current = current.as_deref().unwrap_or("null");
+    let previous = previous.as_deref().unwrap_or("null");
     Ok(format!(
-        "process={process}\nprocess_user={user}\nuptime_seconds=unavailable\nhassmic_link={link}\nversion_current={version}\nversion_previous=null"
+        "process={process}\nprocess_user={user}\nuptime_seconds=unavailable\nhassmic_link={link}\nversion_current={current}\nversion_previous={previous}"
     ))
+}
+
+fn ready_slot(files: &Files<'_>) -> Result<Option<Slot>> {
+    let digest = files::read_text(
+        files.trusted_file(&files.path("/data/local/echo/bin/.install/current.sha256"))?,
+        64,
+    )?;
+    Ok(lifecycle::selection(files, &digest)?.and_then(|(slot, stable)| stable.then_some(slot)))
 }
 
 fn satellite_connected(table: &str) -> bool {
@@ -48,38 +67,78 @@ fn satellite_connected(table: &str) -> bool {
 }
 
 pub(super) fn core_running(files: &Files<'_>) -> Result<bool> {
-    match roles(files)?.0 {
-        Some(false) => Err("unsafe running A2 core"),
+    match roles(files)?.core {
+        Some((_, false)) => Err("unsafe running A2 core"),
         value => Ok(value.is_some()),
     }
 }
 
-fn roles(files: &Files<'_>) -> Result<(Option<bool>, bool)> {
-    let image = files
-        .trusted_file(&files.path("/data/local/echo/bin/current"))?
-        .metadata()
-        .map_err(|_| "inspect current image")?;
-    let mut core = None;
-    let mut device = false;
+pub(super) fn children_running(files: &Files<'_>) -> Result<bool> {
+    let roles = roles(files)?;
+    Ok(roles.core.is_some() || roles.device)
+}
+
+#[derive(Default)]
+struct Running {
+    core: Option<(Slot, bool)>,
+    device: bool,
+    verified_device: bool,
+}
+
+impl Running {
+    fn satellite(&self) -> bool {
+        self.verified_device
+            && fs::symlink_metadata(echo_device::WYOMING_SOCKET).is_ok_and(|file| file.file_type().is_socket())
+    }
+
+    fn nobody(&self) -> bool {
+        self.core.is_some_and(|(_, verified)| verified)
+    }
+}
+
+fn roles(files: &Files<'_>) -> Result<Running> {
+    let current = slot_image(files, Slot::Current)?;
+    let previous = slot_image(files, Slot::Previous)?;
+    let mut running = Running::default();
     for entry in fs::read_dir("/proc").map_err(|_| "read A2 processes")? {
         let Ok(entry) = entry else { continue };
         if !entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit) {
             continue;
         }
         let path = entry.path();
-        if !fs::metadata(path.join("exe")).is_ok_and(|exe| identity(&exe) == identity(&image)) {
+        let Ok(exe) = fs::metadata(path.join("exe")) else {
             continue;
-        }
+        };
+        let image = Some(identity(&exe));
+        let slot = if image == current {
+            Slot::Current
+        } else if image == previous {
+            Slot::Previous
+        } else {
+            continue;
+        };
         match role(&path) {
-            Some((Role::Core, allowed)) => {
-                core = Some(core.is_none() && allowed);
+            Some((Role::Core, allowed)) => running.core = Some((slot, running.core.is_none() && allowed)),
+            Some((Role::Device, allowed)) => {
+                running.verified_device = !running.device && allowed;
+                running.device = true;
             }
-            Some((Role::Device, true)) => device = true,
             _ => (),
         }
     }
-    let socket = fs::symlink_metadata(echo_device::WYOMING_SOCKET).is_ok_and(|file| file.file_type().is_socket());
-    Ok((core, device && socket))
+    Ok(running)
+}
+
+fn slot_image(files: &Files<'_>, slot: Slot) -> Result<Option<(u64, u64)>> {
+    let path = files.path(layout::ROOT).join(layout::BIN).join(slot.name());
+    if !files::exists(&path)? {
+        return Ok(None);
+    }
+    let meta = files
+        .trusted_file(&path)?
+        .metadata()
+        .map_err(|_| "inspect selected image")?;
+    Ok(Some(identity(&meta)))
 }
 
 fn role(path: &Path) -> Option<(Role, bool)> {
@@ -125,7 +184,7 @@ fn role(path: &Path) -> Option<(Role, bool)> {
 }
 
 pub(super) fn doctor(files: &Files<'_>) -> Result<String> {
-    let (core, device) = roles(files)?;
+    let roles = roles(files)?;
     let status = |passed| if passed { "ok" } else { "failed" };
     let epoch = SystemClock
         .now()
@@ -136,10 +195,10 @@ pub(super) fn doctor(files: &Files<'_>) -> Result<String> {
     let free = rustix::fs::statvfs(layout::ROOT).map_err(|_| "read Athena disk")?;
     let space = free.f_bavail.saturating_mul(free.f_frsize) / 1024;
     let egress = child_succeeded("egress", Duration::from_secs(7))?;
-    let user = if core == Some(true) { "nobody" } else { "unavailable" };
+    let user = if roles.nobody() { "nobody" } else { "unavailable" };
     Ok(format!(
         "hassmic={}\negress={}\nclock={epoch}\ndisk_free={space}\nprocess_user={user}",
-        status(device),
+        status(roles.satellite()),
         status(egress)
     ))
 }
@@ -178,8 +237,8 @@ pub(super) fn confirm(files: &Files<'_>, cursor: &str) -> Result<&'static str> {
     {
         return Err("wake trace changed");
     }
-    let (core, device) = roles(files)?;
-    Ok(if candidate && core == Some(true) && device {
+    let roles = roles(files)?;
+    Ok(if candidate && roles.nobody() && roles.satellite() {
         READY
     } else {
         PENDING

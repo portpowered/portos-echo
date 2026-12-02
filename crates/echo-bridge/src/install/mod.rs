@@ -83,15 +83,7 @@ fn parse(args: Vec<OsString>) -> Option<Install> {
             _ => return None,
         };
         let path = args.next()?.into_string().ok()?;
-        if !path.starts_with('/')
-            || path[1..].split('/').any(|part| {
-                part.is_empty()
-                    || matches!(part, "." | "..")
-                    || !part
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-            })
-        {
+        if !absolute_path(&path) {
             return None;
         }
         *slot = Some(PathBuf::from(path));
@@ -104,6 +96,18 @@ fn parse(args: Vec<OsString>) -> Option<Install> {
         stage,
         reboot,
         host_stage,
+    })
+}
+
+fn absolute_path(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|parts| {
+        parts.split('/').all(|part| {
+            !part.is_empty()
+                && !matches!(part, "." | "..")
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        })
     })
 }
 

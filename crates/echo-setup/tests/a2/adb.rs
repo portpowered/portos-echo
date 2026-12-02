@@ -6,7 +6,17 @@ use std::{
     path::Path,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "adb/driver.rs"]
+pub(super) mod driver;
+
 pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    if let Some(harness) = std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER")
+        && driver::shell(root, Path::new(&harness), command)?
+    {
+        return Ok(true);
+    }
     if command.starts_with("for p in /data/local/echo/bin/.install ") {
         let owner = if root.join("a2-installed").exists() {
             "a2"

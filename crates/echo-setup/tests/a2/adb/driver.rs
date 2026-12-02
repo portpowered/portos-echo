@@ -1,0 +1,119 @@
+//! Fake transport for the Linux transaction witness. Paths resolve into a
+//! per-test fixture. The real installer test process decides mutation results.
+
+use std::{
+    fs,
+    io::{self, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const INSTALL: &str = "data/local/echo/bin/.install";
+
+fn transport(root: &Path, harness: &Path, operation: &str) -> io::Result<()> {
+    let output = Command::new(harness)
+        .args([
+            "--exact",
+            "install::tests::lifecycle::native::transaction_child",
+            "--nocapture",
+        ])
+        .env("ECHO_SETUP_TEST_A2_OP", operation)
+        .env("ECHO_SETUP_TEST_ROOT", root)
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(String::from_utf8_lossy(&output.stdout).into_owned()));
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(io::Error::other)?;
+    let response = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("TRANSACTION="))
+        .ok_or_else(|| io::Error::other("missing transaction response"))?;
+    let response: Result<String, String> = serde_json::from_str(response)?;
+    match response {
+        Ok(value) if value.is_empty() => Ok(()),
+        Ok(value) => writeln!(io::stdout(), "{value}"),
+        Err(_) => std::process::exit(1),
+    }
+}
+
+pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bool> {
+    if command.starts_with("for p in /data/local/echo/bin/.install ") {
+        let owner = if root.join(INSTALL).exists() { "a2" } else { "legacy" };
+        writeln!(io::stdout(), "{owner}")?;
+    } else if command.starts_with("set -e; test ! -L /data/local; ") {
+        fs::create_dir(quoted(root, command)?)?;
+    } else if command.starts_with("chmod 755 '/data/local/echo-setup-") {
+        fs::set_permissions(quoted(root, command)?, fs::Permissions::from_mode(0o755))?;
+    } else if command.starts_with("rm -rf '/data/local/echo-setup-") {
+        fs::remove_dir_all(quoted(root, command)?)?;
+    } else if command == "cat /proc/sys/kernel/random/boot_id" {
+        let boot = boot_count(root)?;
+        writeln!(io::stdout(), "00000000-0000-0000-0000-{boot:012x}")?;
+    } else if command == "reboot" {
+        fs::write(root.join("boot-count"), (boot_count(root)? + 1).to_string())?;
+    } else if let Some((_, operation)) = command.split_once("/data/local/echo/bin/boot install --host ") {
+        if matches!(
+            operation,
+            "owner" | "status" | "start" | "rollback" | "uninstall" | "uninstall --purge" | "finish-retirement"
+        ) || operation.starts_with("update ")
+        {
+            transport(root, harness, operation)?;
+        } else {
+            return Ok(false);
+        }
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn boot_count(root: &Path) -> io::Result<u64> {
+    fs::read_to_string(root.join("boot-count"))?
+        .parse()
+        .map_err(io::Error::other)
+}
+
+fn quoted(root: &Path, command: &str) -> io::Result<PathBuf> {
+    let path = command
+        .rsplit_once('\'')
+        .and_then(|(prefix, _)| prefix.rsplit_once('\''))
+        .map(|(_, path)| path)
+        .ok_or_else(|| io::Error::other("missing fake stage"))?;
+    stage(root, path)
+}
+
+fn stage(root: &Path, path: &str) -> io::Result<PathBuf> {
+    let value = path
+        .strip_prefix("/data/local/echo-setup-")
+        .ok_or_else(|| io::Error::other("unexpected stage"))?;
+    if !value.split('/').all(|part| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    }) {
+        return Err(io::Error::other("invalid stage"));
+    }
+    Ok(root.join("data/local").join(format!("echo-setup-{value}")))
+}
+
+pub(crate) fn push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
+    copy_tree(source, &stage(root, target)?)
+}
+
+fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
+    fs::create_dir(target)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &path)?;
+        } else {
+            fs::copy(entry.path(), path)?;
+        }
+    }
+    Ok(())
+}

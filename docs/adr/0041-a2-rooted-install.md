@@ -27,8 +27,25 @@ core credentials and park acknowledgement for account and credential operations.
 forward owners handle ChatGPT, Port OS and API-key mode. A2 wake confirmation uses a fresh run from the local
 satellite and the existing paired setup observations.
 
+An A2 update verifies the staged release, waits for the supervisor to park, and promotes the candidate
+while retaining the last stable release and the original boot executable. The current and previous slots
+share the Codex executable, CA bundle and screen APK. Updates require those assets to match byte for byte
+so boot can switch slots without changing their dependencies. Boot owns candidate readiness and the
+three-tries policy. Setup checks the boot journal and observed core identity before reporting the
+requested version as running.
+
+Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
+fork hook and hands back the latest private state and home data if the fork copy still matches its
+takeover preimage. The original fork configuration and launcher are retained. Uninstall leaves private
+and home data in place unless asked to purge the A2 copy. Retirement restores the on-device policy and
+boot effects, reboots, verifies the hook, policy and service state, then completes cleanup. A pending or
+corrupt receipt stops native operations and preserves the recovery record for inspection.
+
 ## Deferred
 
+- Slot-specific auxiliary assets require changes to the boot role and its fallback contract. A2 updates
+  preserve the installed shared assets.
+- The shared A1 wake model and selection stay available to the fork after rollback or uninstall.
 - B2 and C1 own tool parity and the complete quickstart doctor verdict.
 - The coordinator's A2 T5 owns physical USB, reboot, SELinux, Wi-Fi and acoustic wake on a rooted Echo.
 - Fork retirement follows A2 T5. The legacy installer stays available during the rollout.

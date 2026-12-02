@@ -28,7 +28,7 @@ use super::{
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
 
-struct Android {
+pub(super) struct Android {
     runtime: Runtime,
 }
 
@@ -42,22 +42,7 @@ pub(super) fn run(input: Install) -> Result<&'static str> {
         root_uid: 0,
         set_owner,
     };
-    let mut android = Android {
-        runtime: Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| "open installer command loop")?,
-    };
-    let model = android.property("ro.product.device")?;
-    let build = android.property("ro.build.display.id")?;
-    if model != "athena" || !matches!(build.trim(), "PS75751.7809N" | "PS75741.7080N") {
-        return Err("unsupported Athena firmware");
-    }
-    let enforcing = fs::read_to_string("/sys/fs/selinux/enforce").map_err(|_| "inspect SELinux enforcement")?;
-    if enforcing.trim() != "1" {
-        return Err("A2 requires enforcing SELinux");
-    }
-    transaction::run(&files, &mut android, &input)
+    transaction::run(&files, &mut Android::open()?, &input)
 }
 
 pub(super) fn set_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
@@ -65,6 +50,37 @@ pub(super) fn set_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
 }
 
 impl Android {
+    pub(super) fn open() -> Result<Self> {
+        let android = Self {
+            runtime: Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "open installer command loop")?,
+        };
+        let model = android.property("ro.product.device")?;
+        let build = android.property("ro.build.display.id")?;
+        if model != "athena" || !matches!(build.trim(), "PS75751.7809N" | "PS75741.7080N") {
+            return Err("unsupported Athena firmware");
+        }
+        let enforcing = fs::read_to_string("/sys/fs/selinux/enforce").map_err(|_| "inspect SELinux enforcement")?;
+        if enforcing.trim() != "1" {
+            return Err("A2 requires enforcing SELinux");
+        }
+        Ok(android)
+    }
+
+    pub(super) fn restore_alexa(&self) -> Result<()> {
+        let boot = Path::new("/data/local/echo/bin/boot");
+        self.command(
+            boot,
+            &[Path::new("__boot-launch"), Path::new("restore-alexa")],
+            4096,
+            POLICY_DEADLINE,
+            "restore A2 Alexa and Wi-Fi effects",
+        )
+        .map(drop)
+    }
+
     fn property(&self, key: &str) -> Result<String> {
         let value = self.command(
             Path::new("/system/bin/getprop"),

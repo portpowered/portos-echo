@@ -23,6 +23,7 @@ use super::{
     android,
     files::{self, Files},
     payload, transaction,
+    transaction::lifecycle::{Action, Lifecycle},
 };
 
 #[path = "host/observations.rs"]
@@ -51,16 +52,45 @@ pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
         root_uid: 0,
         set_owner: android::set_owner,
     };
+    let action = match args.as_slice() {
+        ["update", stage] if super::absolute_path(stage) => Some(Action::Update(stage)),
+        ["rollback"] => Some(Action::Rollback),
+        ["uninstall"] => Some(Action::Uninstall { purge: false }),
+        ["uninstall", "--purge"] => Some(Action::Uninstall { purge: true }),
+        ["finish-retirement"] => Some(Action::FinishRetirement),
+        _ => None,
+    };
+    if let Some(action) = action {
+        return output(&transaction::lifecycle::run(
+            &files,
+            &mut android::Android::open()?,
+            action,
+        )?);
+    }
     let lock = files.protected(&files.path("/data/local"))?;
     lock.try_lock_shared().map_err(|_| "installer already running")?;
-    let version = transaction::active_release(&files)?;
-    run(&files, &version, &args)
+    let receipt = transaction::active_receipt(&files)?;
+    run(&files, &receipt, &args)
 }
 
-fn run(files: &Files<'_>, version: &str, args: &[&str]) -> Result<()> {
+impl Lifecycle for android::Android {
+    fn park(&mut self, files: &Files<'_>) -> Result<()> {
+        private::park(files)
+    }
+
+    fn resume(&mut self, files: &Files<'_>) -> Result<()> {
+        private::resume(files)
+    }
+
+    fn restore_boot_effects(&mut self, _files: &Files<'_>) -> Result<()> {
+        self.restore_alexa()
+    }
+}
+
+fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&str]) -> Result<()> {
     match args {
-        ["owner"] => output(version),
-        ["status"] => output(&observations::status(files, version)?),
+        ["owner"] => output(receipt.current_release.as_deref().ok_or("missing active release")?),
+        ["status"] => output(&observations::status(files, receipt)?),
         ["doctor"] => output(&observations::doctor(files)?),
         ["setup-config"] => private_read(files, layout::CONFIG, 1024 * 1024),
         ["setup-pairing"] => private_read(files, "screen-pairing.txt", 16_384),

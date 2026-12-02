@@ -1,0 +1,174 @@
+use std::process::{Command, Output};
+
+use super::*;
+
+#[path = "../../../../../echo-setup/tests/a2/service.rs"]
+mod service;
+
+#[test]
+fn transaction_child() {
+    let Ok(operation) = std::env::var("ECHO_SETUP_TEST_A2_OP") else {
+        return;
+    };
+    let root = PathBuf::from(std::env::var_os("ECHO_SETUP_TEST_ROOT").unwrap());
+    let response = response(&root, &operation);
+    use std::io::Write as _;
+    writeln!(
+        std::io::stdout(),
+        "\nTRANSACTION={}",
+        serde_json::to_string(&response).unwrap()
+    )
+    .unwrap();
+}
+
+fn response(root: &Path, operation: &str) -> Result<String> {
+    let files = files(root);
+    let mut host = Fake::new(root.join("fork-fixture").exists());
+    let mut transaction = |action| transaction::lifecycle::run(&files, &mut host, action);
+    match operation {
+        "owner" => transaction::active_receipt(&files)?
+            .current_release
+            .ok_or("missing active release"),
+        "status" => status(root, &files),
+        "start" => {
+            let stop = root.join(START).join("private/run/stop");
+            if stop.exists() {
+                let fallback = root.join("reject-candidate").exists();
+                Lifecycle::resume(&mut host, &files)?;
+                seed_selection(root, if fallback { "previous" } else { "current" }, false, 0);
+            }
+            Ok(String::new())
+        }
+        "rollback" => transaction(Action::Rollback),
+        "uninstall" => transaction(Action::Uninstall { purge: false }),
+        "uninstall --purge" => transaction(Action::Uninstall { purge: true }),
+        "finish-retirement" => transaction(Action::FinishRetirement),
+        update => transaction(Action::Update(
+            update.strip_prefix("update ").ok_or("unknown test operation")?,
+        )),
+    }
+}
+
+fn status(root: &Path, files: &Files<'_>) -> Result<String> {
+    let receipt = transaction::active_receipt(files)?;
+    let current = root.join(START).join("bin/current");
+    let digest = files::digest(File::open(current).unwrap())?;
+    let selected = transaction::lifecycle::selection(files, &digest)?;
+    let (current, previous) = match selected {
+        Some((echo_boot::Slot::Previous, true)) => (receipt.previous_release, receipt.current_release),
+        _ => (receipt.current_release, receipt.previous_release),
+    };
+    let parked = root.join(START).join("private/run/stop").exists();
+    let process = if parked { "stopped" } else { "running" };
+    let user = if parked { "unavailable" } else { "nobody" };
+    Ok(format!(
+        "process={process}\nprocess_user={user}\nuptime_seconds=1\nhassmic_link=client connected\nversion_current={}\nversion_previous={}",
+        current.as_deref().unwrap_or("null"),
+        previous.as_deref().unwrap_or("null"),
+    ))
+}
+
+fn cli(fixture: &Fixture, verb: &str, extra: &[&std::ffi::OsStr]) -> Output {
+    let harness = std::env::current_exe().unwrap();
+    let artifact = |name: &str| {
+        harness
+            .ancestors()
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+            .unwrap()
+    };
+    Command::new(artifact("echo-setup"))
+        .env("ECHO_SETUP_TEST_ROOT", fixture.root.path())
+        .env("ECHO_SETUP_TEST_A2_DRIVER", &harness)
+        .args([verb, "--json", "--timeout-seconds", "5", "--adb"])
+        .arg(artifact("echo-setup-test-adb"))
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn assert_result(output: &Output, code: i32) -> serde_json::Value {
+    let body = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(code), "{body}");
+    serde_json::from_str(body.lines().last().unwrap()).unwrap()
+}
+
+fn bundle(fixture: &Fixture, version: &str) -> PathBuf {
+    stage_upgrade(fixture, version);
+    let root = fixture.path("data/local/stage");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(root.join("MANIFEST")).unwrap()).unwrap();
+    fs::remove_file(root.join("magiskpolicy")).ok();
+    for name in [
+        "scripts/echo-install.sh",
+        "scripts/echo-install-release.sh",
+        "scripts/echo-install-setup.sh",
+        "examples/prompts/voice.md",
+        "examples/prompts/runner.md",
+        "LICENSE",
+        "NOTICE",
+        "licenses/codex/LICENSE",
+        "licenses/codex/NOTICE",
+        "licenses/ca/MPL-2.0.txt",
+        "licenses/ca/NOTICE",
+    ] {
+        fixture.write(&format!("data/local/stage/{name}"), b"synthetic release member");
+        manifest["files"][name] = files::digest(File::open(root.join(name)).unwrap()).unwrap().into();
+    }
+    fs::write(root.join("MANIFEST"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    root
+}
+
+#[test]
+#[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
+fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
+    let mut fixture = Fixture::new(true);
+    assert_eq!(fixture.call(false), Ok("installed"));
+    let _service = service::Service::new(fixture.root.path()).unwrap();
+    fixture.write("fork-fixture", b"");
+    fixture.write("devices", b"SYNTHETIC-DEVICE\tdevice\n");
+    fixture.write("boot-count", b"0");
+    fixture.write("link-state", b"linked");
+    fixture.write(
+        "setup-config",
+        CONFIG
+            .replace("/data/local/echo-bridge/", "/data/local/echo/")
+            .as_bytes(),
+    );
+    let epoch = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    fixture.write(
+        "doctor",
+        format!("hassmic=ok\negress=ok\nclock={epoch}\ndisk_free=262144\nprocess_user=nobody\n").as_bytes(),
+    );
+    seed_selection(fixture.root.path(), "current", false, 0);
+    assert_eq!(assert_result(&cli(&fixture, "install", &[]), 0)["version"], "0.2.0");
+    let release = bundle(&fixture, "0.2.1");
+    let extra = ["--from-dir".as_ref(), release.as_os_str()];
+    assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
+    assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
+    fixture.write("reject-candidate", b"");
+    let release = bundle(&fixture, "0.2.2");
+    let extra = ["--from-dir".as_ref(), release.as_os_str()];
+    assert_eq!(
+        assert_result(&cli(&fixture, "update", &extra), 1)["error"],
+        "a2_version_mismatch"
+    );
+    let status = assert_result(&cli(&fixture, "status", &[]), 0);
+    assert_eq!(status["versions"]["current"], "0.2.1");
+    assert_eq!(status["process_user"], "nobody");
+    fs::remove_file(fixture.path("reject-candidate")).unwrap();
+    assert_eq!(assert_result(&cli(&fixture, "rollback", &[]), 0)["ok"], true);
+    let status = assert_result(&cli(&fixture, "status", &[]), 0);
+    assert_eq!(status["versions"]["current"], "0.2.1");
+    assert!(status["versions"]["previous"].is_null());
+    assert_eq!(
+        assert_result(&cli(&fixture, "uninstall", &["--purge".as_ref()]), 0)["purged"],
+        true
+    );
+    assert_eq!(fs::read(fixture.path("boot-count")).unwrap(), b"1");
+    assert!(!fixture.path(format!("{START}/private")).exists());
+    assert_eq!(
+        fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),
+        LEGACY_HOOK.as_bytes()
+    );
+    assert_eq!(fs::read(fixture.path("forwards.json")).unwrap(), b"[]");
+}

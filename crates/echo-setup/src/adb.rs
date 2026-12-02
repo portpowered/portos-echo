@@ -53,13 +53,17 @@ impl Adb {
     pub(crate) async fn installed_owner(&mut self) -> Result<InstallPath> {
         const PROBE: &str = "for p in /data/local/echo/bin/.install /data/local/echo/bin/boot /data/local/echo/bin/current /data/local/echo/bin/previous /system/etc/init/portos-echo.rc; do if test -e \"$p\" || test -L \"$p\"; then echo a2; exit; fi; done; echo legacy";
         match self.shell(PROBE).await?.as_str() {
-            "legacy\n" => Ok(InstallPath::Legacy),
+            "legacy\n" => {
+                self.owner = InstallPath::Legacy;
+                Ok(InstallPath::Legacy)
+            }
             "a2\n" => {
                 self.set_a2();
                 self.script("owner")
                     .await
-                    .and_then(|(ok, _)| {
-                        if ok {
+                    .and_then(|(ok, version)| {
+                        let version = version.strip_suffix('\n').unwrap_or_default();
+                        if ok && crate::version::normalized(version).as_deref() == Some(version) {
                             Ok(InstallPath::A2)
                         } else {
                             Err(Failure("a2_owner_unverified"))

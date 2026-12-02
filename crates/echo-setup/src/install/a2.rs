@@ -31,9 +31,7 @@ pub(super) async fn install(
     if adb.shell(ROOTED).await?.trim() != "0\n0" {
         return Err(Failure("a2_root_required"));
     }
-    let deadline = Instant::now()
-        .checked_add(Duration::from_secs(options.timeout_seconds))
-        .ok_or(Failure("setup_timeout"))?;
+    let deadline = deadline(options)?;
     instruct("2. Stage and install A2, then wait for reboot.")?;
     let configure = options.force || key.is_some();
     let version = if owner == InstallPath::A2 {
@@ -101,6 +99,12 @@ async fn activate(
     let policy = policy.ok_or(Failure("magiskpolicy_download_failed"))?;
     let local_tool = scratch.0.join("magiskpolicy");
     fs::write(&local_tool, policy).map_err(|_| Failure("temporary_files_failed"))?;
+    let stage = create_stage(adb, scratch).await?;
+    let result = prepare_install(adb, bundle, &stage, (&local_tool, config)).await;
+    clean_stage(adb, &stage).await.and(result)
+}
+
+async fn create_stage(adb: &Adb, scratch: &Scratch) -> Result<String> {
     let name = scratch
         .0
         .file_name()
@@ -110,8 +114,7 @@ async fn activate(
     adb.shell(&format!("set -e; {PROTECTED_LOCAL}; umask 077; mkdir '{stage}'"))
         .await
         .map_err(|_| Failure("a2_stage_failed"))?;
-    let result = prepare_install(adb, bundle, &stage, (&local_tool, config)).await;
-    clean_stage(adb, &stage).await.and(result)
+    Ok(stage)
 }
 
 async fn prepare_install(
@@ -141,6 +144,92 @@ async fn run_installer(adb: &Adb, stage: &str) -> Result<()> {
         return Ok(());
     }
     Err(Failure("a2_install_failed"))
+}
+
+pub(super) async fn update(
+    adb: &Adb,
+    scratch: &Scratch,
+    bundle: &OfflineBundle,
+    options: &Options,
+    key: Option<&Secret<String>>,
+    setup: (impl FnMut(&Prompt) -> Result<()>, impl FnMut() -> Result<()>),
+    cancelled: &Cancellation,
+) -> Result<String> {
+    cancelled.until(async { Ok(()) }).await?;
+    if adb.shell(ROOTED).await?.trim() != "0\n0" {
+        return Err(Failure("a2_root_required"));
+    }
+    let deadline = deadline(options)?;
+    if key.is_some() {
+        let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
+        if connection.auth_mode() != super::api_key::AuthMode::ApiKey {
+            return Err(Failure("api_key_mode_required"));
+        }
+    }
+    let stage = create_stage(adb, scratch).await?;
+    let operation = apply_update(adb, bundle, &stage).await;
+    clean_stage(adb, &stage).await.and(operation)?;
+    if key.is_some() {
+        configure_private(adb, options, key, deadline).await?;
+    } else {
+        resume_supervisor(adb).await?;
+    }
+    started(adb, &bundle.version, deadline).await?;
+    guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
+    Ok(bundle.version.clone())
+}
+
+async fn apply_update(adb: &Adb, bundle: &OfflineBundle, stage: &str) -> Result<()> {
+    let staged = format!("{stage}/bundle");
+    adb.push(&bundle.root, &staged).await?;
+    adb.shell(&format!("chmod 755 '{staged}/bin/echo-bridge'")).await?;
+    let (success, output) = adb.script(&format!("update {staged}")).await?;
+    if success
+        && (output == format!("parked {}\n", bundle.version) || output == format!("unchanged {}\n", bundle.version))
+    {
+        return Ok(());
+    }
+    Err(Failure("a2_update_failed"))
+}
+
+pub(crate) async fn lifecycle(adb: &mut Adb, options: &Options, operation: &str) -> Result<()> {
+    if adb.shell(ROOTED).await?.trim() != "0\n0" {
+        return Err(Failure("a2_root_required"));
+    }
+    let deadline = deadline(options)?;
+    let before = boot_id(adb).await?;
+    let failure = if operation == "rollback" {
+        Failure("rollback_failed")
+    } else {
+        Failure("uninstall_failed")
+    };
+    let (success, output) = adb.script(operation).await?;
+    if !success {
+        return Err(failure);
+    }
+    if let Some(version) = output.strip_prefix("parked ").and_then(|line| line.strip_suffix('\n')) {
+        if operation != "rollback" || crate::version::normalized(version).as_deref() != Some(version) {
+            return Err(failure);
+        }
+        resume_supervisor(adb).await?;
+        return started(adb, version, deadline).await;
+    }
+    if output != "reboot to finish retirement\n" {
+        return Err(failure);
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
+    rebooted(adb, &before, deadline).await?;
+    let (success, receipt) = adb.script("finish-retirement").await?;
+    if !success || receipt != "retired\n" || adb.installed_owner().await? != InstallPath::Legacy {
+        return Err(failure);
+    }
+    Ok(())
+}
+
+fn deadline(options: &Options) -> Result<Instant> {
+    Instant::now()
+        .checked_add(Duration::from_secs(options.timeout_seconds))
+        .ok_or(Failure("setup_timeout"))
 }
 
 async fn boot_id(adb: &Adb) -> Result<String> {

@@ -101,7 +101,7 @@ pub(super) fn restore_mounts(ops: &mut impl System, plan: &Plan) -> Result<()> {
     system.and(vendor)
 }
 
-fn mount(ops: &mut impl System, volume: Volume, readonly: bool) -> Result<()> {
+pub(super) fn mount(ops: &mut impl System, volume: Volume, readonly: bool) -> Result<()> {
     if ops.readonly(volume)? != readonly {
         ops.remount(volume, readonly)?;
     }

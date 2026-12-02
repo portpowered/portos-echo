@@ -94,7 +94,21 @@ async fn install_with_policy(
             return Err(Failure("a2_owner_active"));
         }
         if options.command == "update" {
-            return Err(Failure("command_not_implemented"));
+            let bundle = match input {
+                Some(Input::Offline(bundle)) => bundle,
+                Some(Input::Remote(release)) => integrity::snapshot_archive(&release, scratch.0.join("bundle"))?,
+                None => return Err(Failure("invalid_bundle")),
+            };
+            return a2::update(
+                &adb,
+                &scratch,
+                &bundle,
+                options,
+                key.as_ref(),
+                (&mut present, &mut ask_wake),
+                cancelled,
+            )
+            .await;
         }
         return a2::install(
             adb,

@@ -10,10 +10,9 @@ use std::collections::BTreeMap;
 pub async fn execute(options: &Options) -> Result<Value> {
     let mut adb = Adb::discover(options.adb.as_deref())?;
     adb.select_ready(options.serial.as_deref()).await?;
-    if adb.installed_owner().await? == InstallPath::Legacy {
+    let owner = adb.installed_owner().await?;
+    if owner == InstallPath::Legacy {
         adb.require_legacy().await?;
-    } else if options.command != "status" {
-        return Err(Failure("command_not_implemented"));
     }
     let operation = match options.command.as_str() {
         "status" => "status",
@@ -22,6 +21,10 @@ pub async fn execute(options: &Options) -> Result<Value> {
         "uninstall" => "uninstall",
         _ => return Err(Failure("command_not_implemented")),
     };
+    if owner == InstallPath::A2 && operation != "status" {
+        crate::install::a2::lifecycle(&mut adb, options, operation).await?;
+        return Ok(lifecycle_result(options));
+    }
     let (success, output) = adb.script(operation).await?;
     if options.command == "status" {
         let mut result = status(&output)?;
@@ -44,9 +47,16 @@ pub async fn execute(options: &Options) -> Result<Value> {
             return Err(Failure("start_failed"));
         }
         require_started(&adb, None).await?;
-        return Ok(json!({"type":"result", "command":"rollback", "ok":true}));
     }
-    Ok(json!({"type":"result", "command":"uninstall", "ok":true, "purged":options.purge}))
+    Ok(lifecycle_result(options))
+}
+
+fn lifecycle_result(options: &Options) -> Value {
+    if options.command == "rollback" {
+        json!({"type":"result", "command":"rollback", "ok":true})
+    } else {
+        json!({"type":"result", "command":"uninstall", "ok":true, "purged":options.purge})
+    }
 }
 
 // A successful launcher exit is not an observation of the resulting process.

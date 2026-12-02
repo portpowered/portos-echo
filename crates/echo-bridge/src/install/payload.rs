@@ -114,7 +114,7 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
     let source = legacy_dir(files, layout::PRIVATE)?;
     if let Some(source) = &source {
         migrate_private(files, source, &private)?;
-        migrate_saved_configs(files, &private, work)?;
+        migrate_saved_configs(files, &private, work, true)?;
     }
     let staged_config = release.stage.join(HOST_CONFIG);
     let config = match &source {
@@ -144,7 +144,7 @@ pub(super) fn prepare_home(files: &Files<'_>, work: &Path, target: &Path) -> Res
     }
 }
 
-fn legacy_dir(files: &Files<'_>, name: &str) -> Result<Option<File>> {
+pub(super) fn legacy_dir(files: &Files<'_>, name: &str) -> Result<Option<File>> {
     let root = files.path(LEGACY);
     if !files::exists(&root)? {
         return Ok(None);
@@ -157,7 +157,7 @@ fn legacy_dir(files: &Files<'_>, name: &str) -> Result<Option<File>> {
     })
 }
 
-fn check_private_dir(files: &Files<'_>, path: &Path) -> Result<File> {
+pub(super) fn check_private_dir(files: &Files<'_>, path: &Path) -> Result<File> {
     let dir = files::open_dir(path)?;
     let meta = dir.metadata().map_err(|_| "inspect private data")?;
     let expected_uid = if files.root_uid == 0 { CORE.0 } else { files.root_uid };
@@ -206,7 +206,7 @@ fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()
     Ok(())
 }
 
-fn migrate_saved_configs(files: &Files<'_>, private: &Path, work: &Path) -> Result<()> {
+pub(super) fn migrate_saved_configs(files: &Files<'_>, private: &Path, work: &Path, forward: bool) -> Result<()> {
     for group in ["last-good", "snapshots"] {
         let directory = private.join(group);
         if !files::exists(&directory)? {
@@ -222,7 +222,12 @@ fn migrate_saved_configs(files: &Files<'_>, private: &Path, work: &Path) -> Resu
             let config = entry.path().join(layout::CONFIG);
             if files::exists(&config)? {
                 let source = read_at(&files::open_dir(&entry.path())?, Path::new(layout::CONFIG))?;
-                let migrated = migrate_config(&read_text(source, CONFIG_LIMIT)?)?;
+                let (from, to) = if forward {
+                    (LEGACY, layout::ROOT)
+                } else {
+                    (layout::ROOT, LEGACY)
+                };
+                let migrated = map_config(&read_text(source, CONFIG_LIMIT)?, from, to)?;
                 let staged = work.join("saved-config");
                 files.write(&staged, migrated.as_bytes(), CORE, 0o600)?;
                 files::rename(&staged, &config)?;
@@ -241,6 +246,10 @@ fn present(dir: &File, name: &Path) -> Result<bool> {
 }
 
 pub(super) fn migrate_config(source: &str) -> Result<String> {
+    map_config(source, LEGACY, layout::ROOT)
+}
+
+fn map_config(source: &str, from: &str, to: &str) -> Result<String> {
     let mut table: toml::Table = source.parse().map_err(|_| "invalid install configuration")?;
     for (section, key, path) in [
         ("live", "credential_file", "private/live.json"),
@@ -258,10 +267,16 @@ pub(super) fn migrate_config(source: &str) -> Result<String> {
             .and_then(|part| part.get_mut(key))
             && let Some(old) = value
                 .as_str()
-                .and_then(|old| old.strip_prefix("/data/local/echo-bridge/"))
+                .and_then(|old| old.strip_prefix(from))
+                .and_then(|old| old.strip_prefix('/'))
             && (old == path || (section == "codex" && path.strip_prefix("bin/") == Some(old)))
         {
-            *value = toml::Value::String(format!("{}/{path}", layout::ROOT));
+            let target = if to == LEGACY && section == "codex" {
+                path.strip_prefix("bin/").unwrap_or(path)
+            } else {
+                path
+            };
+            *value = toml::Value::String(format!("{to}/{target}"));
         }
     }
     let encoded = toml::to_string(&table).map_err(|_| "encode install configuration")?;
