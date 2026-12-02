@@ -11,13 +11,7 @@ use std::{
 pub(super) mod driver;
 
 pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
-    if capacity(root, command)? {
-        return Ok(true);
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(harness) = driver::find(root)
-        && driver::shell(root, &harness, command)?
-    {
+    if fixture_transport(root, command)? {
         return Ok(true);
     }
     if command.starts_with("umask 077; mkdir -p '/data/local/echo-setup-")
@@ -74,6 +68,17 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     };
     installed(root, operation)?;
     Ok(true)
+}
+
+fn fixture_transport(root: &Path, command: &str) -> io::Result<bool> {
+    if capacity(root, command)? {
+        return Ok(true);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(harness) = driver::find(root) {
+        return driver::shell(root, &harness, command);
+    }
+    Ok(false)
 }
 
 fn capacity(root: &Path, command: &str) -> io::Result<bool> {
