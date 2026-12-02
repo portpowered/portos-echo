@@ -91,11 +91,13 @@ fn t3_c1_paired_screen_grants_camera_and_launches_current_embedded_apk() {
         &echo_contracts::secret::Secret::new("synthetic-pair".into()),
     )
     .unwrap();
+    let mut diagnostics = Vec::new();
     for _ in 0..2 {
         device
-            .prepare_paired_screen(CANDIDATE.as_bytes().to_vec(), &url, |stage| panic!("{stage}"))
+            .prepare_paired_screen(CANDIDATE.as_bytes().to_vec(), &url, |stage| diagnostics.push(stage))
             .unwrap();
     }
+    assert_eq!(diagnostics, []);
     assert_eq!(filter.read("installed/base.apk"), CANDIDATE);
     assert_eq!(actions(&filter, "pm install -r"), 1);
     assert_eq!(actions(&filter, "pm grant --user 0"), 2);
