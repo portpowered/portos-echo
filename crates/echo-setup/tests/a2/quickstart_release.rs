@@ -259,9 +259,10 @@ async fn t3_quickstart_release_compat_prefers_verified_native_and_reaches_policy
     assert_eq!(result["error"], "magiskpolicy_download_failed");
     let ledger = fixture.ledger()?;
     assert_eq!(ledger[0], ["devices"]);
+    assert_eq!(ledger[2].last().map(String::as_str), Some(ROOT_CHECK));
     assert_eq!(
         ledger.last().and_then(|call| call.last()).map(String::as_str),
-        Some(ROOT_CHECK)
+        Some("sh -s -- --device install-capacity a2")
     );
     assert!(!ledger.iter().flatten().any(|arg| arg == RUNAS));
     assert_eq!(pushes(&ledger).len(), 0);

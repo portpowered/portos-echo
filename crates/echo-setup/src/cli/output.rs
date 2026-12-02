@@ -97,12 +97,14 @@ fn fix(error: &str) -> &'static str {
             "The bridge could not authenticate with the API key. Run install again with --openai-api-key-file and a valid key."
         }
         "command_not_implemented" => "This installer command is still under development.",
-        _ => a2_fix(error),
+        _ => install_fix(error),
     }
 }
 
-fn a2_fix(error: &str) -> &'static str {
+fn install_fix(error: &str) -> &'static str {
     match error {
+        "insufficient_device_space" => "Free space on /data and run install again.",
+        "device_space_unverified" => "Check the selected device and /data access, then run install again.",
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
         "a2_root_required" => "Select an already rooted Athena with root adb.",
         "native_release_requires_a2" => "Use the native install path or select a verified format 1 release.",

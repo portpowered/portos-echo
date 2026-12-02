@@ -14,6 +14,11 @@ setup_observation() {
       setup_confirmation "$@" 2>/dev/null || exit 1
       exit 0
       ;;
+    install-capacity)
+      [ "$#" = 2 ] || exit 1
+      setup_install_capacity /data/local "$2" 2>/dev/null || exit 1
+      exit 0
+      ;;
   esac
 }
 
@@ -133,6 +138,137 @@ setup_confirmation() {
   fi
 }
 
+setup_disk_command() {
+  cat <<'DISK'
+report=$(df -k /data/local 2>/dev/null) || exit 1
+printf '%s\n' "$report" | awk 'NR > 1 { value=$4 } END {
+  if (value !~ /^[0-9]+$/) exit 1
+  print value
+}'
+DISK
+}
+
+setup_capacity_sum() {
+  # Stay within awk's exactly representable integer range.
+  awk '
+    $0 == "complete" { complete++; next }
+    $0 !~ /^[0-9]+$/ || complete { bad=1; next }
+    { bytes += $0 }
+    END {
+      if (complete != 1 || bad || bytes >= 9007199254740992) exit 1
+      printf "%.0f\n", bytes
+    }'
+}
+
+setup_capacity_tree() (
+  root=$1
+  shift
+  test ! -L "$root" || return 1
+  if [ ! -e "$root" ]; then
+    printf '0\n'
+    return
+  fi
+  {
+    find "$root" \( -name '' "$@" \) -prune -o ! -type d -exec sh -c '
+      for entry do
+        if test ! -L "$entry" && test -f "$entry"; then
+          stat -c %s "$entry" || printf "invalid\n"
+        else
+          printf "invalid\n"
+        fi
+      done' sh {} + &&
+      printf 'complete\n'
+  } | setup_capacity_sum
+)
+
+setup_capacity_files() {
+  {
+    for entry; do
+      if [ ! -L "$entry" ] && [ -f "$entry" ]; then
+        stat -c %s "$entry" || return 1
+      fi
+    done
+    printf 'complete\n'
+  } | setup_capacity_sum
+}
+
+setup_capacity_cache() {
+  if [ ! -L "$1" ] && [ -d "$1" ]; then
+    setup_capacity_tree "$1"
+  else
+    printf '0\n'
+  fi
+}
+
+setup_capacity_carry() (
+  local_data=$1
+  route=$2
+  source=$local_data/echo-bridge
+  private=$source/private
+  case $route in
+    legacy)
+      # The legacy installer retains private/home in place and snapshots the old release.
+      set -- "$source/bin" "$source/apk" "$source/scripts" "$source/MANIFEST"
+      ;;
+    a2)
+      # A2 reuses target trees left in place by retirement.
+      set --
+      target=$local_data/echo
+      for root in "$target" "$target/home" "$target/private"; do
+        if [ -e "$root" ] || [ -L "$root" ]; then
+          test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
+        fi
+      done
+      if [ ! -e "$target/home" ] && [ ! -L "$target/home" ]; then
+        set -- "$source/home"
+      fi
+      if [ ! -e "$target/private" ] && [ ! -L "$target/private" ]; then
+        copied=$(setup_capacity_tree "$private" \
+          -o -path "$private/run" -o -path "$private/bridge.pid" -o -path "$private/bridge.trace" \
+          -o -path "$private/stop" -o -path "$private/finished") || return 1
+        printf '%s\n' "$copied"
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  for entry; do
+    setup_capacity_tree "$entry" || return 1
+  done
+  printf 'complete\n'
+)
+
+setup_install_capacity() (
+  local_data=$1 route=$2
+  source=$local_data/echo-bridge
+  private=$source/private
+  home=$private/codex-home
+  test ! -L "$local_data" && test -d "$local_data" && test -r "$local_data" && test -x "$local_data" || return 1
+  for root in "$source" "$private" "$home"; do
+    if [ -e "$root" ] || [ -L "$root" ]; then
+      test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
+    fi
+  done
+  free=$(sh -c "$(setup_disk_command)") || return 1
+  carry=$(setup_capacity_carry "$local_data" "$route" | setup_capacity_sum) || return 1
+  tmp=$(setup_capacity_cache "$home/.tmp") || return 1
+  cache=$(setup_capacity_cache "$home/cache") || return 1
+  sqlite=$(setup_capacity_files "$home"/logs_*.sqlite "$home"/logs_*.sqlite-wal "$home"/logs_*.sqlite-shm) || return 1
+  logs=$(setup_capacity_files "$private/bridge.log.1" "$private/bridge.log.2") || return 1
+  trace=$(setup_capacity_files "$private/bridge.trace.1" "$private/bridge.trace.2") || return 1
+  filtered=$carry
+  if [ "$route" = a2 ] && [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
+    filtered=$(awk -v carry="$carry" -v tmp="$tmp" -v cache="$cache" -v sqlite="$sqlite" -v logs="$logs" -v trace="$trace" '
+      BEGIN {
+        bytes = carry - tmp - cache - sqlite - logs - trace
+        if (bytes < 0) exit 1
+        printf "%.0f\n", bytes
+      }') || return 1
+  fi
+  printf 'disk_free_kib=%s\ncarry_present_bytes=%s\ncarry_filtered_bytes=%s\n' "$free" "$carry" "$filtered"
+  printf 'codex-home/.tmp_bytes=%s\ncodex-home/cache_bytes=%s\ncodex-home/logs_*.sqlite_bytes=%s\n' "$tmp" "$cache" "$sqlite"
+  printf 'bridge.log_rotations_bytes=%s\nbridge.trace_rotations_bytes=%s\n' "$logs" "$trace"
+)
+
 setup_doctor() {
   # Read-only, bounded probes. Only fixed labels and numeric observations escape.
   run_adb shell "
@@ -145,8 +281,7 @@ else printf 'hassmic=failed\\negress=failed\\n'; fi
 epoch=\$(date +%s 2>/dev/null) || epoch=unavailable
 case \$epoch in '' | *[!0-9]*) epoch=unavailable ;; esac
 printf 'clock=%s\\n' \"\$epoch\"
-free=\$(df -k /data/local 2>/dev/null | awk 'NR > 1 { value=\$4 } END { print value }') || free=unavailable
-case \$free in '' | *[!0-9]*) free=unavailable ;; esac
+free=\$($(setup_disk_command)) || free=unavailable
 printf 'disk_free=%s\\n' \"\$free\"
 users=\$(ps -A -o PID,USER,NAME 2>/dev/null) || users=''
 user=\$(printf '%s\\n' \"\$users\" | awk '\$3 == \"echo-bridge\" { count++; user=\$2 } END { if (count == 1) print user }')
