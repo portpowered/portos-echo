@@ -30,6 +30,8 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let stream: Events;
     let urls: ReturnType<typeof endpoints>;
     let pending: AbortController | undefined;
+    let pendingFocus: Element | null = null;
+    let errorDismiss: HTMLButtonElement | undefined;
     let disposed = false;
     let cancelPending: (() => void) | undefined;
     let stopAnimation: (() => void) | undefined;
@@ -51,6 +53,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const controller = new AbortController();
         const focused = document.activeElement;
         pending = controller;
+        pendingFocus = focused;
         for (const button of content.querySelectorAll("button"))
             button.disabled = true;
         clearFailure();
@@ -75,6 +78,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         } finally {
             clearTimeout(timer!);
             pending = undefined;
+            pendingFocus = null;
             cancelPending = undefined;
             if (!disposed)
                 for (const button of content.querySelectorAll("button"))
@@ -156,6 +160,13 @@ export function startPage(root: HTMLElement, href: string): () => void {
             (previous === "open_ai_relink" || previous === "open_ai_signin") &&
             content.contains(document.activeElement);
         const idle = state.state === "ready" || state.state === "connected";
+        const restoreDismissFocus =
+            state.state === "ready" &&
+            errorDismiss !== undefined &&
+            (document.activeElement === errorDismiss ||
+                (document.activeElement === document.body &&
+                    pendingFocus === errorDismiss));
+        errorDismiss = undefined;
         const retained = content.querySelectorAll(
             ":scope > [data-pack-persistent]",
         );
@@ -193,6 +204,10 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 tap.className = "home-tap";
                 tap.setAttribute("aria-label", "Begin session");
                 content.append(tap);
+                if (restoreDismissFocus && !content.hidden) {
+                    tap.disabled = false;
+                    tap.focus();
+                }
                 break;
             }
             case "link_code":
@@ -256,9 +271,8 @@ export function startPage(root: HTMLElement, href: string): () => void {
                     controls.append(
                         button("Relink", { action: "relink" }, frame),
                     );
-                controls.append(
-                    button("Dismiss", { action: "dismiss" }, frame),
-                );
+                errorDismiss = button("Dismiss", { action: "dismiss" }, frame);
+                controls.append(errorDismiss);
                 break;
             case "emotion":
                 details.append(text("p", state.name));
