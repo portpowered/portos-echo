@@ -120,8 +120,7 @@ async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: 
                 }
                 if command["drain"] == true {
                     server.shutdown_gracefully().await?;
-                    emit(&json!({"drained":true}))?;
-                    continue;
+                    return Ok(());
                 }
                 if let Some(batch) = command.get("mouth") {
                     // A lip-sync batch, as the bridge offers one: how many streams took it.

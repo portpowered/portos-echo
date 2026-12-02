@@ -30,18 +30,11 @@ export async function open(
 ) {
     const root = await mkdtemp(join(tmpdir(), "companion-journey-"));
     const home = join(root, "home");
-    let peer, child, browser, next, ready, exited;
+    let peer, child, browser, next, ready, exited, completion;
     t.after(async () => {
         try {
             await browser?.close();
-            if (ready) {
-                child.stdin.write('{"stop":true}\n');
-                assert.deepEqual(await next(), {
-                    stopped: true,
-                    restart_requested: false,
-                });
-                assert.deepEqual(await exited, [0, null]);
-            }
+            if (ready) await finish({ stop: true });
         } finally {
             child?.kill();
             await peer?.close();
@@ -68,6 +61,17 @@ export async function open(
     ]();
     next = async () => JSON.parse((await lines.next()).value);
     const command = (value) => child.stdin.write(JSON.stringify(value) + "\n");
+    function finish(request) {
+        completion ??= (async () => {
+            command(request);
+            assert.deepEqual(await next(), {
+                stopped: true,
+                restart_requested: false,
+            });
+            assert.deepEqual(await exited, [0, null]);
+        })();
+        return completion;
+    }
     command({
         home,
         ca: join(root, "ca.pem"),
@@ -87,10 +91,6 @@ export async function open(
     async function revoke() {
         command({ revoke: true });
         assert.deepEqual(await next(), { revoked: true });
-    }
-    async function drain() {
-        command({ drain: true });
-        assert.deepEqual(await next(), { drained: true });
     }
     await send(initialState);
     const origin = `http://127.0.0.1:${ready}`;
@@ -166,7 +166,7 @@ export async function open(
         update,
         mouth,
         revoke,
-        drain,
+        drain: () => finish({ drain: true }),
         api,
         next,
         outside,
