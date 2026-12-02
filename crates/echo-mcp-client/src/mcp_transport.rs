@@ -7,7 +7,7 @@ impl<P: TokenProvider> McpClient<P> {
     pub(crate) async fn post(&self, body: Value, id: Option<u64>) -> Result<Value, McpError> {
         let tool_call = body["method"] == "tools/call";
         let bytes = serde_json::to_vec(&body).map_err(|_| McpError::Protocol)?;
-        if bytes.len() > mcp_wire::BODY_LIMIT {
+        if bytes.len() > mcp_wire::REQUEST_LIMIT {
             return Err(McpError::Capacity);
         }
         let token = self.provider.token().await.map_err(|_| McpError::TokenUnavailable)?;
@@ -135,7 +135,7 @@ async fn read(response: &mut reqwest::Response, id: u64) -> Result<Value, McpErr
     };
     if response
         .content_length()
-        .is_some_and(|n| n > mcp_wire::BODY_LIMIT as u64)
+        .is_some_and(|n| n > mcp_wire::RESPONSE_LIMIT as u64)
     {
         return Err(McpError::Capacity);
     }
@@ -147,7 +147,7 @@ async fn read(response: &mut reqwest::Response, id: u64) -> Result<Value, McpErr
                 return Ok(value);
             }
         } else {
-            if bytes.len() + chunk.len() > mcp_wire::BODY_LIMIT {
+            if bytes.len() + chunk.len() > mcp_wire::RESPONSE_LIMIT {
                 return Err(McpError::Capacity);
             }
             bytes.extend_from_slice(&chunk);

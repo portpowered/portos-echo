@@ -4,7 +4,10 @@ use echo_agent_api::{ToolResult, ToolSpec};
 use serde::Deserialize;
 use serde_json::Value;
 
-pub(crate) const BODY_LIMIT: usize = 1_048_576;
+/// Bound on one serialized JSON-RPC request we send.
+pub(crate) const REQUEST_LIMIT: usize = 1_048_576;
+/// Bound on one response body. Broad Port OS queries return over 1 MiB of tool text.
+pub(crate) const RESPONSE_LIMIT: usize = 8_388_608;
 pub(crate) const CATALOG_LIMIT: usize = 1024;
 pub(crate) const PAGE_LIMIT: usize = 32;
 
@@ -86,6 +89,8 @@ pub(crate) fn result(value: &Value) -> Result<ToolResult, McpError> {
 #[derive(Default)]
 pub(crate) struct Sse {
     pending: Vec<u8>,
+    /// Bytes of `pending` already known to hold no newline.
+    scanned: usize,
     data: String,
     event: String,
     used: usize,
@@ -94,11 +99,14 @@ pub(crate) struct Sse {
 impl Sse {
     pub(crate) fn push(&mut self, chunk: &[u8], id: u64) -> Result<Option<Value>, McpError> {
         self.used = self.used.checked_add(chunk.len()).ok_or(McpError::Capacity)?;
-        if self.used > BODY_LIMIT {
+        if self.used > RESPONSE_LIMIT {
             return Err(McpError::Capacity);
         }
         self.pending.extend_from_slice(chunk);
-        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+        // Scan only new bytes, so a multi-MiB data line stays linear in its chunks.
+        while let Some(offset) = self.pending[self.scanned..].iter().position(|b| *b == b'\n') {
+            let end = self.scanned + offset;
+            self.scanned = 0;
             let mut bytes: Vec<u8> = self.pending.drain(..=end).collect();
             bytes.pop();
             if bytes.last() == Some(&b'\r') {
@@ -109,6 +117,7 @@ impl Sse {
                 return Ok(Some(value));
             }
         }
+        self.scanned = self.pending.len();
         Ok(None)
     }
 
