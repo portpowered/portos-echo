@@ -7,13 +7,13 @@ use std::{
 use super::*;
 use tokio::io::AsyncReadExt;
 
-pub(super) fn apk_signer_fixture(signer: u8, content: &[u8]) -> Vec<u8> {
+pub(super) fn apk_signer_fixture(certificate_id: u8, content: &[u8]) -> Vec<u8> {
     fn prefix(bytes: &[u8]) -> Vec<u8> {
         [u32::try_from(bytes.len()).unwrap().to_le_bytes().as_slice(), bytes].concat()
     }
-    let certificate = prefix(&prefix(&[0x30, 0x01, signer]));
-    let signed = prefix(&[prefix(&[]), certificate, prefix(&[])].concat());
-    let value = prefix(&prefix(&signed));
+    let certificate = prefix(&prefix(&[0x30, 0x01, certificate_id]));
+    let payload = prefix(&[prefix(&[]), certificate, prefix(&[])].concat());
+    let value = prefix(&prefix(&payload));
     let size = u64::try_from(value.len() + 4).unwrap();
     let block_len = (size + 8 + 24).to_le_bytes();
     let mut apk = content.to_vec();

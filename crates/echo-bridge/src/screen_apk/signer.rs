@@ -67,8 +67,8 @@ fn leaf(block: &[u8]) -> Option<&[u8]> {
     if !trailing.is_empty() || !other_signers.is_empty() {
         return None;
     }
-    let (signed, _) = prefixed(signer)?;
-    let (_, rest) = prefixed(signed)?; // Content digests.
+    let (payload, _) = prefixed(signer)?;
+    let (_, rest) = prefixed(payload)?; // Content digests.
     let (certificates, _) = prefixed(rest)?;
     let (leaf, _) = prefixed(certificates)?;
     (leaf.first() == Some(&0x30)).then_some(leaf)
