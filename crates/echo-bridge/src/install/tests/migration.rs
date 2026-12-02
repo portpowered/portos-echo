@@ -1,0 +1,82 @@
+use super::*;
+
+#[test]
+fn t3_a2_device_install_restores_absent_host_layout_on_failure() {
+    for step in [Step::Layout, Step::Slots, Step::InitHook, Step::Mounts] {
+        let mut fixture = Fixture::new(true);
+        host_stage(&fixture);
+        let before = snapshot(fixture.root.path());
+        fixture.host.fail = Some(step);
+        assert_eq!(fixture.call_staged(false, true), Err("seeded install failure"));
+        assert_restored(&fixture, &before);
+    }
+
+    let mut fixture = Fixture::new(false);
+    host_stage(&fixture);
+    assert_eq!(fixture.call_staged(false, true), Ok("installed"));
+    for path in [START, &format!("{START}/bin")] {
+        let metadata = fs::metadata(fixture.path(path)).unwrap();
+        assert_eq!(files::mode(&metadata), 0o755);
+        OWNERS.with(|owners| assert_eq!(owners.lock().unwrap()[&metadata.ino()], (0, 0)));
+    }
+    assert!(!fixture.path(format!("{START}/bin/next")).exists());
+    assert_eq!(
+        fs::read(fixture.path(format!("{START}/bin/current"))).unwrap(),
+        b"verified bridge"
+    );
+}
+
+fn host_stage(fixture: &Fixture) {
+    fs::rename(
+        fixture.path(format!("{START}/bin/next")),
+        fixture.path("data/local/stage/bin/echo-bridge"),
+    )
+    .unwrap();
+    fs::remove_dir(fixture.path(format!("{START}/bin"))).unwrap();
+    fs::remove_dir(fixture.path(START)).unwrap();
+}
+
+#[test]
+fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
+    let mut fixture = Fixture::new(true);
+    let sets = [
+        "last-good/current",
+        "last-good/20231114T221320Z",
+        "snapshots/before-install",
+    ];
+    for set in sets {
+        fixture.write(
+            &format!("data/local/echo-bridge/private/{set}/bridge.toml"),
+            CONFIG.as_bytes(),
+        );
+        fixture.write(
+            &format!("data/local/echo-bridge/private/{set}/preferences"),
+            b"opaque saved data",
+        );
+    }
+    assert_eq!(fixture.call(false), Ok("installed"));
+
+    let private = fixture.path(format!("{START}/private"));
+    for set in sets {
+        let config = private.join(set).join("bridge.toml");
+        let parsed = echo_config::BridgeConfig::load(&config).unwrap();
+        assert_eq!(
+            parsed.codex.binary.as_deref(),
+            Some(Path::new("/data/local/echo/bin/codex-app-server"))
+        );
+        assert_eq!(files::mode(&fs::metadata(&config).unwrap()), 0o600);
+        assert_eq!(
+            fs::read(private.join(set).join("preferences")).unwrap(),
+            b"opaque saved data"
+        );
+        let old = fixture.path(format!("data/local/echo-bridge/private/{set}/bridge.toml"));
+        assert_eq!(fs::read(old).unwrap(), CONFIG.as_bytes());
+    }
+    let live = private.join("bridge.toml");
+    fs::write(&live, "invalid config").unwrap();
+    echo_bridge::bridge_state::boot(&["--config".to_owned(), live.to_str().unwrap().to_owned()]);
+    assert_eq!(
+        fs::read(live).unwrap(),
+        fs::read(private.join("last-good/current/bridge.toml")).unwrap()
+    );
+}
