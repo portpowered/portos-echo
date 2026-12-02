@@ -136,6 +136,11 @@ path = "crates/echo-codex"
 kind = "lib"
 
 [[crate]]
+name = "echo-codex-embed"
+path = "crates/echo-codex-embed"
+kind = "lib"
+
+[[crate]]
 name = "echo-media"
 path = "crates/echo-media"
 kind = "lib"

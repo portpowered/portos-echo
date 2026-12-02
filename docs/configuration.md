@@ -444,8 +444,8 @@ a manual base edit still needs reload/restart. Prompt editing is independent of 
 | `codex` | Optional app-server table in decoder; current voice runtime requires home. | restart / no |
 | `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. | restart / no |
 | `codex.binary` | Default unset (pinned host helper resolves multi-tool); if set absolute path. Device must name installed standalone app server. | restart / no |
-| `codex.launch` | `subcommand` default (`app-server --listen stdio://`) or `standalone` (`--listen stdio://`); standalone requires binary. | restart / no |
-| `codex.ca_file` | Default unset; absolute PEM path, child SSL_CERT_FILE and bridge Port OS OAuth/MCP additional trust roots. | restart / no |
+| `codex.launch` | `subcommand` default (`app-server --listen stdio://`), `standalone` (`--listen stdio://`, requires binary), or `embedded` (requires a build with `codex-embed`, uses the private home in the bridge process). | restart / no |
+| `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. Child launches receive it as `SSL_CERT_FILE`. For embedded launch, set `CODEX_CA_CERTIFICATE` to the same path in the bridge launch environment. | restart / no |
 | `codex.web_search` | `live` default (also with table/key omitted), `cached` or `disabled`. Provider-backed search only (hosted or native `web.run`); all other tool restrictions stay intact. Invalid type/value: `codex.web_search: invalid type or value`, exit 2 before runtime effects. Set disabled and restart to turn off; remove key before restoring an older binary. | boundary / yes |
 | `codex.voice` | Default unset; overrides live.voice. `default` omits outgoing field; other choices below, nonblank. | boundary / yes |
 | `codex.model` | Optional nonblank legacy runner-model alias; overrides agent.model. | restart / no |

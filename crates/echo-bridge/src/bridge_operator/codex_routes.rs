@@ -78,9 +78,32 @@ impl LocalRoutes {
         }
         Ok(())
     }
+
+    #[cfg(feature = "codex-embed")]
+    pub(super) fn check_embedded_environment(&self) -> Result<(), Error> {
+        let token = format!("{}/token", self.live);
+        let expected = [
+            ("CODEX_REFRESH_TOKEN_URL_OVERRIDE", token.as_str()),
+            ("HTTP_PROXY", self.live.as_str()),
+            ("HTTPS_PROXY", self.live.as_str()),
+            ("ALL_PROXY", self.live.as_str()),
+            ("http_proxy", self.live.as_str()),
+            ("https_proxy", self.live.as_str()),
+            ("all_proxy", self.live.as_str()),
+            ("NO_PROXY", "127.0.0.1"),
+            ("no_proxy", "127.0.0.1"),
+        ];
+        if expected
+            .iter()
+            .any(|(key, value)| std::env::var(key).as_deref() != Ok(*value))
+        {
+            return Err(Error::Input);
+        }
+        Ok(())
+    }
 }
 
-fn restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
+pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
     for key in [
         "features.plugins",
         "features.recommended_plugins",

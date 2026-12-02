@@ -48,7 +48,12 @@ impl Case {
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
         let mut command = Command::new(options.bridge.as_deref().ok_or("m2: missing bridge")?);
         config::configure(&mut command, root, port, origin, &root.join("trace"))?;
-        self.binary = binary().await?;
+        self.binary = if config::embedded() {
+            // Home provisioning uses the common lease and never launches this path.
+            root.join("unused-child")
+        } else {
+            binary().await?
+        };
         provision(root, &self.binary, case, &mut self.auth)?;
         crate::lab_run::sim::process::witness::attach(&mut command)?;
         self.child = Some(
