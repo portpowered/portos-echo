@@ -72,7 +72,8 @@ jobs:
       - name: Cross-build the Windows release executable
         run: |
           python3 - <<'PY'
-          import hashlib, importlib.util, os, pathlib, shutil, subprocess, tempfile
+          import hashlib, importlib.util, os, pathlib, shutil, subprocess, sys, tempfile
+          sys.path.insert(0, "scripts")
           spec = importlib.util.spec_from_file_location("kit", "scripts/package-dist.py")
           kit = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(kit)
