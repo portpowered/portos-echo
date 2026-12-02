@@ -49,6 +49,13 @@ DISPATCH = (
 )
 GATED = DISPATCH.replace("    crate::mxc_engine::run::", f"    #[cfg({HOSTS})]\n    crate::mxc_engine::run::")
 MXC = "git+https://github.com/microsoft/mxc?rev=abc#abc"
+TOOL_PLAN_PATH = "codex-rs/core/src/tools/spec_plan.rs"
+TOOL_PLAN = (
+    "    if !matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly) {\n"
+    "        return (BTreeMap::new(), None);\n"
+    "    }\n\n"
+    "    let mut code_mode_tool_names = BTreeMap::new();\n"
+)
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -61,6 +68,7 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/Cargo.lock": LOCK,
             "codex-rs/core/Cargo.toml": MANIFEST,
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
+            TOOL_PLAN_PATH: TOOL_PLAN,
         }
 
     def prepare(self, *flags, **changed):
@@ -129,6 +137,26 @@ class PrepareSourceTests(unittest.TestCase):
         self.assert_refused(result, "embedded path dependency leaves the prepared workspace: ../other")
         self.assertEqual(self.read("codex-rs/Cargo.lock"), LOCK)
         self.assertEqual(self.read("codex-rs/Cargo.toml"), manifest)
+
+    def test_only_embedded_preparation_gates_code_mode_wrappers(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertEqual(self.read(TOOL_PLAN_PATH), TOOL_PLAN)
+        result = self.prepare("--embed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read(TOOL_PLAN_PATH), TOOL_PLAN.replace(
+            "ToolMode::CodeModeOnly) {",
+            "ToolMode::CodeModeOnly)\n"
+            "        || !turn_context.config.features.enabled(Feature::CodeModeHost)\n"
+            "    {",
+        ))
+
+    def test_embedded_wrapper_gate_refuses_zero_or_multiple_anchors(self):
+        for source in ("", TOOL_PLAN * 2):
+            with self.subTest(source=source):
+                result = self.prepare("--embed", **{TOOL_PLAN_PATH: source})
+                self.assert_refused(result, "code-mode wrapper anchor must occur exactly once in core/src/tools/spec_plan.rs")
+                self.assertEqual(self.read(TOOL_PLAN_PATH), source)
+                self.assertEqual(self.read("codex-rs/Cargo.lock"), LOCK)
 
     def test_shifted_lines_and_an_already_aligned_lock_still_apply(self):
         result = self.prepare(**{
