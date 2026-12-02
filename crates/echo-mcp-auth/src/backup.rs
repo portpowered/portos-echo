@@ -16,6 +16,9 @@ pub trait GrantBackup: Send + Sync {
 
     /// Copy the exact durable live record. A failed copy must leave it usable.
     fn committed(&self, generation: u64, record: &Secret<Vec<u8>>, pairing: bool);
+
+    /// Save an admitted live record observed at bridge Ready.
+    fn ready(&self, _record: &Secret<Vec<u8>>) {}
 }
 
 pub(super) enum Commit {
@@ -34,14 +37,25 @@ impl AuthClient {
         self
     }
 
+    /// Offer the committed grant to the backup owner at Ready. A concurrent
+    /// mutation owns its own backup and must not delay bridge readiness.
+    pub fn save_grant_at_ready(&self) {
+        if let Some(backup) = &self.backup
+            && let Ok(state) = self.state.try_lock()
+            && !state.uncertain
+            && state.record.grant.is_some()
+            && let Some(bytes) = self.store.read_bytes()
+        {
+            backup.ready(&bytes);
+        }
+    }
+
     pub(super) fn publish(
         &self,
         state: &mut State,
         grant: Option<Secret<Grant>>,
         commit: Commit,
     ) -> Result<(), AuthError> {
-        self.linked.store(false, Ordering::Release);
-        state.uncertain = true;
         let current = &state.record;
         let pairing = matches!(commit, Commit::Pairing(..));
         let reset_endpoint = pairing || matches!(commit, Commit::Unlink);
@@ -58,6 +72,8 @@ impl AuthClient {
         if pairing {
             self.fence(current)?;
         }
+        self.linked.store(false, Ordering::Release);
+        state.uncertain = true;
         let (client_id, registration, key) = match commit {
             Commit::Pairing(identity, key) => (Some(identity.client_id), identity.registration, key),
             _ => (

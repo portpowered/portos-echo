@@ -207,7 +207,13 @@ The MCP and endpoint audiences share one rotating refresh token. `AuthClient` ho
 fences the previous generation, submits the refresh, commits the live grant and copies the committed bytes
 to last-good. Pairing starts at generation zero and later commits advance the durable high-water generation.
 Each audience retains its own access token. An unsuccessful backup write leaves the live commit usable and
-the old copy fenced. The guard lives beside `current`, so snapshot replacement cannot reset it.
+the old copy fenced. If the pairing fence cannot be persisted, the already admitted grant stays usable.
+The guard lives beside `current`, so snapshot replacement cannot reset it. Its private binding digest covers
+the configured store path, resource and client selection. A switch to another store preserves the previous
+store's fence outside the replaceable sets. An unbound guard cannot authorize recovery or discard.
+
+At Ready the grant owner can copy an admitted live record and trace the changed Port OS item. A Ready copy
+does not establish recovery eligibility. Only the pairing and rotation commits can establish it.
 
 Port OS recovery requires the configured destination, a current generation and the exact saved grant bytes.
 An explicit null grant signals relink, including after an uncertain refresh. The CLI and automatic recovery

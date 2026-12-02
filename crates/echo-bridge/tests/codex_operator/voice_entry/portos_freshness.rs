@@ -1,7 +1,7 @@
 //! T3: prebuilt bridge, rotating Port OS loopback issuer and real state CLI.
 use super::super::settings_link::{operate, operator_url};
 use super::{
-    auth_mode_isolation::{await_ready, installation},
+    auth_mode_isolation::{await_ready as ready, installation},
     *,
 };
 use echo_mcp_auth::{
@@ -14,7 +14,7 @@ use tokio_tungstenite::{
     WebSocketStream, accept_hdr_async,
     tungstenite::{
         Message,
-        handshake::server::{Request, Response},
+        handshake::server::{Callback, ErrorResponse, Request, Response},
         protocol::{CloseFrame, frame::coding::CloseCode},
     },
 };
@@ -91,25 +91,32 @@ impl Issuer {
     }
 
     async fn upgrade(&self, generation: u64, trace_path: &Path) -> WebSocketStream<tokio::net::TcpStream> {
-        let (socket, _) = tokio::time::timeout(Duration::from_secs(8), self.gateway.accept())
-            .await
-            .unwrap_or_else(|_| panic!("gateway upgrade timed out: {:?}", endpoint_observations(trace_path)))
+        let accepted = tokio::time::timeout(Duration::from_secs(8), self.gateway.accept()).await;
+        assert!(
+            accepted.is_ok(),
+            "gateway upgrade timed out: {:?}",
+            endpoint_observations(trace_path)
+        );
+        let (socket, _) = accepted.unwrap().unwrap();
+        accept_hdr_async(socket, Upgrade(&self.mock, generation)).await.unwrap()
+    }
+}
+
+struct Upgrade<'a>(&'a Mock, u64);
+
+impl Callback for Upgrade<'_> {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        let token = request.headers()["authorization"]
+            .to_str()
+            .unwrap()
+            .strip_prefix("Bearer ")
             .unwrap();
-        accept_hdr_async(socket, |request: &Request, response: Response| {
-            let token = request.headers()["authorization"]
-                .to_str()
-                .unwrap()
-                .strip_prefix("Bearer ")
-                .unwrap();
-            assert!(
-                token == format!("endpoint-access-{generation}"),
-                "wrong gateway audience or generation"
-            );
-            assert!(self.mock.state.lock().unwrap().admits_gateway(token));
-            Ok(response)
-        })
-        .await
-        .unwrap()
+        assert!(
+            token == format!("endpoint-access-{}", self.1),
+            "wrong gateway audience or generation"
+        );
+        assert!(self.0.state.lock().unwrap().admits_gateway(token));
+        Ok(response)
     }
 }
 
@@ -178,16 +185,6 @@ fn endpoint_observations(trace_path: &Path) -> Vec<(String, Value)> {
         .collect()
 }
 
-async fn ready(satellite: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
-    if let Ok(stream) = tokio::time::timeout(Duration::from_secs(8), await_ready(satellite, process)).await {
-        return stream;
-    }
-    if process.child.try_wait().unwrap().is_some() {
-        panic!("bridge exited before ready: {}", process.stderr().await);
-    }
-    panic!("bridge did not reach ready");
-}
-
 fn copied(root: &Path, generation: u64) -> Vec<u8> {
     let live = fs::read(root.join(LIVE)).unwrap();
     assert!(
@@ -203,16 +200,38 @@ fn copied(root: &Path, generation: u64) -> Vec<u8> {
 async fn linked(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer) -> (Process, tokio::net::TcpStream) {
     let root = fixture.directory.path();
     configure_portos(root, issuer);
-    let mut process = Process::spawn(&mut command(fixture));
+    let mut process = pairing_process(fixture);
     let connected = ready(satellite, &mut process).await;
-    let op = operator_url(&root.join("trace"));
-    tokio::time::timeout(
-        Duration::from_secs(8),
-        operate(&reqwest::Client::new(), &op, "link", "linked"),
-    )
-    .await
-    .expect("Port OS pairing did not complete");
+    assert_pair(&mut process, &root.join("trace"), 200, json!({"outcome":"linked"})).await;
     (process, connected)
+}
+
+fn pairing_process(fixture: &Fixture) -> Process {
+    let unused = "http://127.0.0.1:1";
+    Process::spawn(command(fixture).args(["--live-loopback", unused, "--model-loopback", unused, "--sim-clock"]))
+}
+
+async fn assert_pair(process: &mut Process, path: &Path, status: u16, outcome: Value) {
+    let screen = crate::codex_operator::fixture::screen_address(path, 0).await;
+    let mut states = bridge_wire_screen::stream(&screen.to_string()).await;
+    let request = reqwest::Client::new()
+        .post(operator_url(path))
+        .bearer_auth("synthetic-screen-pair")
+        .json(&json!({"operation":"link"}));
+    let approve = async {
+        while bridge_wire_screen::state(&mut states).await["state"] != "link_code" {}
+        let advance = process
+            .command(r#"{"action":"advance_clock","milliseconds":5000}"#)
+            .await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&advance).unwrap(),
+            json!({"event":"bridge.clock_advanced","milliseconds":5000})
+        );
+    };
+    let (response, ()) = tokio::join!(request.send(), approve);
+    let response = response.unwrap();
+    assert_eq!(response.status().as_u16(), status);
+    assert_eq!(response.json::<Value>().await.unwrap(), outcome);
 }
 
 #[tokio::test]
@@ -362,7 +381,7 @@ async fn assert_live_token_usable(root: &Path, base: &str, live: &[u8]) {
         .build()
         .unwrap();
     let response = mcp
-        .post(format!("{}/mcp", base))
+        .post(format!("{base}/mcp"))
         .bearer_auth(grant["grant"]["access_token"].as_str().unwrap())
         .send()
         .await

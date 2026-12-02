@@ -50,6 +50,10 @@ struct ScopeStatus {
 }
 
 impl Grant {
+    pub(crate) fn save_at_ready(&self) {
+        self.client.save_grant_at_ready();
+    }
+
     pub(crate) fn endpoint_grant(&self, api_base: &str) -> Result<echo_mcp_auth::EndpointGrant<'_>, AuthError> {
         self.client.endpoint_grant(api_base)
     }

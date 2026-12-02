@@ -20,5 +20,5 @@ test-group = 'echo-lab-process-heavy'
 slow-timeout = { period = "120s", terminate-after = 1, grace-period = "0s" }
 
 [[profile.ci.overrides]]
-filter = 'package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)'
+filter = 'package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/) & not test(voice_entry::portos_freshness::)'
 test-group = 'bridge-codex-operator'

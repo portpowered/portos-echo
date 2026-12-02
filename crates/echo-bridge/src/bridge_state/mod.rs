@@ -119,9 +119,6 @@ fn changed_items(store: &Store, only: Option<Item>) -> std::io::Result<Vec<&'sta
         changed.push(entry.item.name());
     }
     if !changed.is_empty() {
-        if changed.contains(&Item::Config.name()) {
-            portos::before_config_save(layout, &previous)?;
-        }
         store_io::publish(&layout.last_good(), &next, crate::bridge_time::now())?;
     }
     Ok(changed)

@@ -124,12 +124,26 @@ async fn t3_portos_grant_restart_upgrades_legacy_and_admits_offline_and_automati
     let journey = Journey::paired().await;
     let legacy = legacy_record(&journey.path(LIVE));
     fs::write(journey.path(LIVE), &legacy).unwrap();
-    fs::write(journey.path(COPY), &legacy).unwrap();
+    fs::remove_file(journey.path(COPY)).unwrap();
     fs::remove_file(journey.path(GUARD)).unwrap();
     let mut process = journey.spawn();
     let connected = ready(&journey.satellite, &mut process).await;
     journey.status("linked").await;
-    assert!(journey.refreshes().is_empty());
+    assert_eq!(journey.refreshes().len(), 0);
+    assert!(
+        fs::read(journey.path(COPY)).unwrap() == legacy,
+        "Ready copy differs from live"
+    );
+    assert_eq!(
+        trace(&journey.path("trace"))
+            .iter()
+            .filter(|row| row["event"] == "state.saved"
+                && row["trigger"] == "ready"
+                && row["items"] == json!(["portos_grant"]))
+            .count(),
+        1
+    );
+    assert!(!journey.path(GUARD).exists());
     journey.operate("refresh", "refreshed").await;
     copied(journey.fixture.directory.path(), 0);
     process.finish(0).await;
@@ -168,7 +182,7 @@ async fn t3_portos_grant_restart_untracked_backup_requires_link() {
         .await;
     journey.cycle("link_required").await;
     journey.restore_events(0, 0);
-    assert!(journey.refreshes().is_empty());
+    assert_eq!(journey.refreshes().len(), 0);
     assert!(!journey.path(LIVE).exists());
 }
 
@@ -185,7 +199,7 @@ async fn t3_portos_grant_restart_refuses_changed_staged_bytes() {
     fs::write(journey.path(LIVE), record).unwrap();
     journey.cycle("link_required").await;
     journey.restore_events(0, 0);
-    assert!(journey.refreshes().is_empty());
+    assert_eq!(journey.refreshes().len(), 0);
 }
 
 #[tokio::test]
@@ -227,9 +241,10 @@ async fn t3_portos_grant_restart_refuses_once_then_repairs_by_fresh_pairing() {
 }
 
 async fn assert_relinked(journey: &Journey) {
-    let mut process = journey.spawn();
+    fs::remove_file(journey.path("trace")).unwrap();
+    let mut process = pairing_process(&journey.fixture);
     let _connected = ready(&journey.satellite, &mut process).await;
-    journey.operate("link", "linked").await;
+    assert_pair(&mut process, &journey.path("trace"), 200, json!({"outcome":"linked"})).await;
     journey.status("linked").await;
     copied(journey.fixture.directory.path(), 1);
     journey.operate("refresh", "refreshed").await;
@@ -290,9 +305,10 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
 }
 
 async fn assert_newer_live_wins(journey: &Journey, attempted: Vec<u8>) {
-    let mut process = journey.spawn();
+    fs::remove_file(journey.path("trace")).unwrap();
+    let mut process = pairing_process(&journey.fixture);
     let connected = ready(&journey.satellite, &mut process).await;
-    journey.operate("link", "linked").await;
+    assert_pair(&mut process, &journey.path("trace"), 200, json!({"outcome":"linked"})).await;
     let committed = copied(journey.fixture.directory.path(), 1);
     process.finish(0).await;
     drop(connected);
@@ -305,4 +321,104 @@ async fn assert_newer_live_wins(journey: &Journey, attempted: Vec<u8>) {
         "newer grant changed"
     );
     assert_eq!(journey.refreshes(), [200]);
+}
+
+#[tokio::test]
+#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
+    let journey = Journey::paired().await;
+    let live = fs::read(journey.path(LIVE)).unwrap();
+    let guard_path = journey.path(GUARD);
+    let mut blocked: Value = serde_json::from_slice(&fs::read(&guard_path).unwrap()).unwrap();
+    blocked["state"] = json!("blocked");
+    blocked["grant_sha256"] = Value::Null;
+    let blocked = serde_json::to_vec(&blocked).unwrap();
+    fs::write(&guard_path, &blocked).unwrap();
+
+    let config_path = journey.path("bridge.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    let alternate = journey.path("portos-other");
+    fs::write(
+        &config_path,
+        config.replace(
+            &format!("state_dir='{}'", journey.path("portos").display()),
+            &format!("state_dir='{}'", alternate.display()),
+        ),
+    )
+    .unwrap();
+    fs::remove_file(journey.path("trace")).unwrap();
+    let mut process = pairing_process(&journey.fixture);
+    let connected = ready(&journey.satellite, &mut process).await;
+    assert_pair(&mut process, &journey.path("trace"), 200, json!({"outcome":"linked"})).await;
+    process.finish(0).await;
+    drop(connected);
+
+    let other_guard = fs::read(&guard_path).unwrap();
+    let other_path = alternate.join("grant.json");
+    let other_live = fs::read(&other_path).unwrap();
+    assert_eq!(
+        echo_mcp_auth::GrantRecord::read(&other_live).unwrap().generation,
+        Some(0)
+    );
+    fs::write(&guard_path, blocked).unwrap();
+    journey.cycle("linked").await;
+    assert!(
+        fs::read(other_path).unwrap() == other_live,
+        "an unrelated guard changed the live grant"
+    );
+    journey.restore_events(0, 0);
+
+    fs::write(&guard_path, other_guard).unwrap();
+    fs::write(&config_path, config).unwrap();
+    assert!(
+        fs::read(journey.path(LIVE)).unwrap() == live,
+        "switching stores changed the fenced grant"
+    );
+    journey.cycle("link_required").await;
+    journey.restore_events(0, 0);
+    assert!(
+        !echo_mcp_auth::GrantRecord::read(&fs::read(journey.path(LIVE)).unwrap())
+            .unwrap()
+            .linked
+    );
+    assert_eq!(journey.refreshes().len(), 0);
+    writeln!(
+        std::io::stdout().lock(),
+        "independent generation 0 remained linked; original fence survived switch-back with zero replays"
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+async fn t3_portos_grant_restart_pairing_fence_failure_keeps_live_admission() {
+    let journey = Journey::paired().await;
+    let original = fs::read(journey.path(LIVE)).unwrap();
+    fs::remove_file(journey.path("trace")).unwrap();
+    let mut process = pairing_process(&journey.fixture);
+    let _connected = ready(&journey.satellite, &mut process).await;
+    let obstruction = journey
+        .path(GUARD)
+        .with_file_name(format!(".portos-freshness.json.tmp-{}", process.child.id().unwrap()));
+    fs::write(obstruction, b"injected collision").unwrap();
+    assert_pair(&mut process, &journey.path("trace"), 422, json!({"error":"storage"})).await;
+    journey.status("linked").await;
+    assert!(
+        fs::read(journey.path(LIVE)).unwrap() == original,
+        "failed re-pair replaced the admitted grant"
+    );
+    assert_eq!(journey.refreshes().len(), 0);
+    assert_eq!(
+        trace(&journey.path("trace"))
+            .iter()
+            .filter(|row| row["event"] == "mcp.link.approved")
+            .count(),
+        0
+    );
+    process.finish(0).await;
+    writeln!(
+        std::io::stdout().lock(),
+        "pairing fence failure returned storage, kept the live grant linked and published zero approvals"
+    )
+    .unwrap();
 }

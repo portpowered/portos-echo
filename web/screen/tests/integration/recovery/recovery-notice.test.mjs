@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { chromium } from "playwright";
 
 const bridge = fileURLToPath(
-    new URL("../../../../target/debug/echo-bridge", import.meta.url),
+    new URL("../../../../../target/debug/echo-bridge", import.meta.url),
 );
 const exec = promisify(execFile);
 const token = "synthetic-screen-pair";

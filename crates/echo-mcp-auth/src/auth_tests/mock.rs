@@ -107,7 +107,7 @@ impl Mock {
     pub async fn behind_tls(port: u16) -> std::io::Result<(Self, u16)> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let backend = listener.local_addr()?.port();
-        let base = format!("https://127.0.0.1:{port}");
+        let base = format!("https://127.0.0.1:{port}"); // lint-rules: allow-literal loopback TLS peer
         Ok((Self::serve(listener, base, wall_now(&State::default())?), backend))
     }
 

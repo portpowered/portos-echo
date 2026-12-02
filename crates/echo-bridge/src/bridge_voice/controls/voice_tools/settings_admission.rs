@@ -11,7 +11,7 @@ async fn t3_settings_v2_live_narrowing() {
     drive(async {
         let scopes = vec!["endpoint:read".into(), "message:send".into()];
         let mut peer = TlsPeer::start_with_catalog(false, scopes, true).await;
-        let (service, mut screen, mut tools) = open_paired_portos(&mut peer).await;
+        let (service, mut screen, mut tools) = Box::pin(open_paired_portos(&mut peer)).await;
         let owner = tools.runtime.as_ref().unwrap();
         relink(owner).await;
         relink(owner).await;

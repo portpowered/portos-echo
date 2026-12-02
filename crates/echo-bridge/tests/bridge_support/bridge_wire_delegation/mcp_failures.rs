@@ -195,7 +195,7 @@ async fn mcp_link_failed_rotation_storage_or_transport_blocks_use_and_replay() {
             let mock = Mock::bind().await.unwrap();
             let mut session = Session::start(directory.path(), &mock, true).await;
             journey::link(&mut session, &mock, directory.path()).await;
-            let original = record(directory.path());
+            let mut durable = record(directory.path());
             let path = directory.path().join("portos/grant.json");
             let retained = directory.path().join("retained.private.json");
             let message = if storage {
@@ -209,17 +209,19 @@ async fn mcp_link_failed_rotation_storage_or_transport_blocks_use_and_replay() {
             completed(&operator(directory.path(), "--refresh-now").await.unwrap(), 1, "", &format!("echo-bridge: {message}\n"));
             assert_eq!(bridge_wire_screen::state(&mut session.screen).await, json!({"state":"error","message":message,"relink":true}));
             if storage {
-                assert_eq!(mock.state.lock().unwrap().generation, 2);
+                assert_eq!(mock.state.lock().unwrap().generation, 1);
                 // Repair only the fixture's filesystem obstacle. This must not
                 // clear the running owner's uncertain mutation latch.
                 std::fs::remove_dir(&path).unwrap();
                 std::fs::rename(retained, &path).unwrap();
+            } else {
+                durable["grant"] = Value::Null;
             }
-            assert!(record(directory.path()) == original, "uncommitted grant replaced durable state");
+            assert!(record(directory.path()) == durable, "unexpected durable grant after failed refresh");
             completed(&operator(directory.path(), "--refresh-now").await.unwrap(), 1, "", "echo-bridge: Grant requires relinking\n");
             assert_eq!(bridge_wire_screen::state(&mut session.screen).await, json!({"state":"error","message":"Run echo-bridge link with your config to relink Port OS MCP.","relink":true}));
             session.process.finish(0).await;
-            assert_uncertain(&mock, directory.path());
+            assert_uncertain(&mock, directory.path(), usize::from(!storage));
         }
     }).await;
 }
@@ -232,7 +234,8 @@ async fn mcp_link_cancelled_rotated_response_never_replays_or_publishes() {
         let mock = Mock::bind().await.unwrap();
         let mut session = Session::start(directory.path(), &mock, true).await;
         journey::link(&mut session, &mock, directory.path()).await;
-        let original = record(directory.path());
+        let mut durable = record(directory.path());
+        durable["grant"] = Value::Null;
         mock.state.lock().unwrap().hold = Some("/custom/token".into());
         let address: std::net::SocketAddr = session.control.parse().unwrap();
         assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);
@@ -247,13 +250,13 @@ async fn mcp_link_cancelled_rotated_response_never_replays_or_publishes() {
         assert_eq!(bridge_wire_screen::state(&mut session.screen).await, json!({"state":"error","message":"Run echo-bridge link with your config to relink Port OS MCP.","relink":true}));
         mock.release.notify_one();
         completed(&operator(directory.path(), "--refresh-now").await.unwrap(), 1, "", "echo-bridge: Grant requires relinking\n");
-        assert!(record(directory.path()) == original, "cancelled mutation published grant");
+        assert!(record(directory.path()) == durable, "cancelled refresh did not preserve the durable null");
         session.process.finish(0).await;
-        assert_uncertain(&mock, directory.path());
+        assert_uncertain(&mock, directory.path(), 1);
     }).await;
 }
 
-fn assert_uncertain(mock: &Mock, directory: &Path) {
+fn assert_uncertain(mock: &Mock, directory: &Path, refreshes: usize) {
     let state = mock.state.lock().unwrap();
     assert_eq!(state.requests.iter().filter(|r| r.path == "/custom/link").count(), 1);
     assert_eq!(
@@ -262,7 +265,7 @@ fn assert_uncertain(mock: &Mock, directory: &Path) {
             .iter()
             .filter(|r| r.form.get("grant_type").is_some_and(|v| v == "refresh_token"))
             .count(),
-        1
+        refreshes
     );
     assert_eq!(state.requests.iter().filter(|r| r.path == "/mcp").count(), 0);
     let events = trace(&directory.join("trace"));

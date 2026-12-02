@@ -36,6 +36,27 @@ impl Binding {
     fn matches(&self, record: &GrantRecord) -> bool {
         record.resource == self.resource && self.client_id.as_ref().is_none_or(|id| *id == record.client_id)
     }
+
+    fn scope(&self) -> String {
+        let destination = self
+            .path
+            .parent()
+            .and_then(|dir| fs::canonicalize(dir).ok())
+            .map(|dir| dir.join(GRANT));
+        let path = digest(
+            destination
+                .as_deref()
+                .unwrap_or(&self.path)
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+        let resource = digest(self.resource.as_bytes());
+        let client = self
+            .client_id
+            .as_ref()
+            .map_or_else(String::new, |id| digest(id.as_bytes()));
+        digest(format!("{path}:{resource}:{client}").as_bytes())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -53,6 +74,7 @@ struct Guard {
     version: u8,
     generation: u64,
     state: Status,
+    scope_sha256: String,
     #[serde(deserialize_with = "required_digest")]
     grant_sha256: Option<String>,
 }
@@ -62,39 +84,60 @@ fn required_digest<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<
 }
 
 impl Guard {
-    fn blocked(generation: u64) -> Self {
+    fn blocked(generation: u64, binding: &Binding) -> Self {
         Self {
             version: 1,
             generation,
             state: Status::Blocked,
+            scope_sha256: binding.scope(),
             grant_sha256: None,
         }
     }
 
     fn read(layout: &Layout) -> Option<Self> {
-        let bytes = read_backup(layout, &guard_path(layout)).ok()??;
+        let scope = layout.portos.as_ref()?.scope();
+        let active = Self::read_at(layout, &guard_path(layout))?;
+        if active.scope_sha256 == scope {
+            Some(active)
+        } else {
+            Self::read_at(layout, &retained_guard_path(layout, &scope)).filter(|guard| guard.scope_sha256 == scope)
+        }
+    }
+
+    fn read_at(layout: &Layout, path: &Path) -> Option<Self> {
+        let bytes = read_backup(layout, path).ok()??;
         let guard: Self = serde_json::from_slice(&bytes).ok()?;
         let digest_valid = match &guard.grant_sha256 {
-            Some(digest) => {
-                guard.state != Status::Blocked
-                    && digest.len() == 64
-                    && digest.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-            }
+            Some(digest) => guard.state != Status::Blocked && valid_digest(digest),
             None => guard.state == Status::Blocked,
         };
-        (guard.version == 1 && digest_valid).then_some(guard)
+        (guard.version == 1 && digest_valid && valid_digest(&guard.scope_sha256)).then_some(guard)
     }
 
     fn save(&self, layout: &Layout) -> io::Result<()> {
         let path = guard_path(layout);
-        store_io::check_parents(&layout.private, &path)?;
-        store_io::write_atomic(&path, &serde_json::to_vec(self)?, 0o600)?;
-        sync_directories(&path, &layout.private)
+        if let Some(previous) = Self::read_at(layout, &path)
+            && previous.scope_sha256 != self.scope_sha256
+        {
+            // Keep a staged or spent grant fenced if the operator later switches back.
+            previous.write(layout, &retained_guard_path(layout, &previous.scope_sha256))?;
+        }
+        self.write(layout, &path)
+    }
+
+    fn write(&self, layout: &Layout, path: &Path) -> io::Result<()> {
+        store_io::check_parents(&layout.private, path)?;
+        store_io::write_atomic(path, &serde_json::to_vec(self)?, 0o600)?;
+        sync_directories(path, &layout.private)
     }
 
     fn matches(&self, bytes: &[u8], generation: Option<u64>) -> bool {
         generation == Some(self.generation) && self.grant_sha256.as_deref() == Some(digest(bytes).as_str())
     }
+}
+
+fn valid_digest(hex: &str) -> bool {
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -108,6 +151,10 @@ fn digest(bytes: &[u8]) -> String {
 
 fn guard_path(layout: &Layout) -> PathBuf {
     layout.last_good().join("portos-freshness.json")
+}
+
+fn retained_guard_path(layout: &Layout, scope: &str) -> PathBuf {
+    layout.last_good().join("portos-fences").join(scope)
 }
 
 fn read_backup(layout: &Layout, path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -138,25 +185,6 @@ fn saved_binding(bytes: &[u8]) -> Option<Binding> {
 
 fn current_binding(layout: &Layout) -> Option<Binding> {
     saved_binding(&read_backup(layout, &layout.current().join("bridge.toml")).ok()??)
-}
-
-// A later Ready must not associate an unchanged grant copy with a different destination.
-pub(super) fn before_config_save(layout: &Layout, previous: &store_io::Set) -> io::Result<()> {
-    let Some(guard) = Guard::read(layout) else {
-        return Ok(());
-    };
-    let saved = previous.get("bridge.toml").and_then(|bytes| saved_binding(bytes));
-    if guard.state != Status::Eligible || saved == layout.portos {
-        return Ok(());
-    }
-    if let Some((live, key)) = layout.portos.as_ref().zip(key(layout))
-        && let Some(bytes) = store_io::read_file(&live.path).ok().flatten()
-        && previous.get(&key) == Some(&bytes)
-        && guard.matches(&bytes, Some(guard.generation))
-    {
-        return Ok(());
-    }
-    Guard::blocked(guard.generation).save(layout)
 }
 
 enum Policy {
@@ -285,9 +313,9 @@ impl Backup {
         let record = live.as_deref().and_then(|bytes| GrantRecord::read(bytes).ok());
         let outcome = match guard.state {
             Status::Blocked | Status::Attempted
-                if record
-                    .as_ref()
-                    .is_some_and(|record| record.linked && record.generation <= generation) =>
+                if record.as_ref().is_some_and(|record| {
+                    record.linked && binding.matches(record) && record.generation <= generation
+                }) =>
             {
                 Boot::Discard
             }
@@ -306,16 +334,14 @@ impl Backup {
         if !record.linked || !binding.matches(&record) {
             return Ok(Boot::Ordinary);
         }
-        let exact = guard.matches(bytes, record.generation);
-        match (current_binding(layout).as_ref() == Some(binding), exact) {
-            (true, true) => {
-                guard.state = Status::Attempted;
-                guard.save(layout)?;
-                Ok(Boot::Confirm)
-            }
-            (false, true) => Ok(Boot::Discard),
-            (true, false) if record.generation <= Some(guard.generation) => Ok(Boot::Discard),
-            _ => Ok(Boot::Ordinary),
+        if guard.matches(bytes, record.generation) {
+            guard.state = Status::Attempted;
+            guard.save(layout)?;
+            Ok(Boot::Confirm)
+        } else if record.generation <= Some(guard.generation) {
+            Ok(Boot::Discard)
+        } else {
+            Ok(Boot::Ordinary)
         }
     }
 
@@ -340,17 +366,40 @@ impl Backup {
 }
 
 fn copy_committed(layout: &Layout, generation: u64, bytes: &[u8]) -> io::Result<()> {
+    write_copy(layout, bytes)?;
+    let binding = layout.portos.as_ref().ok_or(io::ErrorKind::NotFound)?;
+    let guard = Guard {
+        state: Status::Eligible,
+        grant_sha256: Some(digest(bytes)),
+        ..Guard::blocked(generation, binding)
+    };
+    guard.save(layout)
+}
+
+fn write_copy(layout: &Layout, bytes: &[u8]) -> io::Result<()> {
     let key = key(layout).ok_or(io::ErrorKind::NotFound)?;
     let path = layout.current().join(key);
     store_io::check_parents(&layout.private, &path)?;
     store_io::write_atomic(&path, bytes, 0o600)?;
-    sync_directories(&path, &layout.last_good())?;
-    let guard = Guard {
-        state: Status::Eligible,
-        grant_sha256: Some(digest(bytes)),
-        ..Guard::blocked(generation)
-    };
-    guard.save(layout)
+    sync_directories(&path, &layout.last_good())
+}
+
+fn save_ready(store: &Store, bytes: &[u8]) -> io::Result<bool> {
+    let _updates = store.updates.lock().map_err(|_| io::Error::other("state lock"))?;
+    let layout = &store.layout;
+    let key = key(layout).ok_or(io::ErrorKind::NotFound)?;
+    let path = layout.current().join(key);
+    let record = GrantRecord::read(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+    if !record.linked
+        || !layout.portos.as_ref().is_some_and(|binding| binding.matches(&record))
+        || read_backup(layout, &path)?.as_deref() == Some(bytes)
+    {
+        return Ok(false);
+    }
+    // Ready can copy an admitted grant but cannot make an untracked or fenced
+    // copy eligible. Only the owner's pairing and rotation commits do that.
+    write_copy(layout, bytes)?;
+    Ok(true)
 }
 
 impl GrantBackup for Backup {
@@ -360,7 +409,10 @@ impl GrantBackup for Backup {
         if Guard::read(layout).is_some_and(|guard| guard.state == Status::Attempted && guard.generation == generation) {
             return Ok(());
         }
-        Guard::blocked(generation).save(layout).map_err(|_| AuthError::Storage)
+        let binding = layout.portos.as_ref().ok_or(AuthError::Storage)?;
+        Guard::blocked(generation, binding)
+            .save(layout)
+            .map_err(|_| AuthError::Storage)
     }
 
     fn committed(&self, generation: u64, record: &Secret<Vec<u8>>, pairing: bool) {
@@ -375,126 +427,19 @@ impl GrantBackup for Backup {
         };
         emit(self.store, Some(&mut self.trace.clone()), event, fields);
     }
+
+    fn ready(&self, record: &Secret<Vec<u8>>) {
+        let (event, fields) = match save_ready(self.store, record.expose()) {
+            Ok(false) => return,
+            Ok(true) => (
+                "state.saved",
+                json!({"trigger": "ready", "items": [Item::PortosGrant.name()]}),
+            ),
+            Err(_) => ("state.save_failed", json!({"trigger": "ready", "reason": "io"})),
+        };
+        emit(self.store, Some(&mut self.trace.clone()), event, fields);
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
-    fn record(generation: Option<u64>, linked: bool) -> Vec<u8> {
-        let key = p256::ecdsa::SigningKey::from_slice(&[1; 32]).unwrap();
-        let point = key.verifying_key().to_sec1_point(false);
-        let encode = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
-        let mut value = json!({
-            "version": 1, "client_id": "synthetic-client", "issuer": "http://127.0.0.1:1",
-            "resource": "http://127.0.0.1:1/mcp", "private_key_jwk": {
-                "kty": "EC", "crv": "P-256", "d": encode(&key.to_bytes()),
-                "x": encode(point.x().unwrap()), "y": encode(point.y().unwrap())
-            },
-            "grant": linked.then(|| json!({"access_token":"synthetic-access", "refresh_token":"synthetic-refresh",
-                "expires_at_unix": 123, "scope": "endpoint:read"})),
-        });
-        if let Some(generation) = generation {
-            value["grant_generation"] = json!(generation);
-        }
-        serde_json::to_vec(&value).unwrap()
-    }
-
-    fn configured(private: &Path) -> Layout {
-        let config = format!(
-            "[echo]\nhost='127.0.0.1'\n[live]\nmode='chatgpt'\ncredential_file='{p}/live.json'\n[agent]\n\
-             [screen]\npairing_token_file='{p}/screen-pairing.txt'\n[audit]\nlog_dir='{p}/logs'\n\
-             [mcp]\nstate_dir='{p}/portos'\nclient_id='synthetic-client'\nscopes=['endpoint:read']\n[[mcp.server]]\n\
-             name='portos'\nurl='http://127.0.0.1:1/mcp'\nauth='portos_device_code'\n",
-            p = private.display()
-        );
-        let layout = Layout::new(
-            &private.join("bridge.toml"),
-            &BridgeConfig::from_toml_str(&config).unwrap(),
-        );
-        store_io::write_atomic(&layout.current().join("bridge.toml"), config.as_bytes(), 0o600).unwrap();
-        layout
-    }
-
-    #[test]
-    fn portos_grant_policy_uses_tracked_generation_and_exact_bytes() {
-        let root = tempfile::tempdir().unwrap();
-        let layout = configured(root.path());
-        let binding = layout.portos.as_ref().unwrap();
-        let current = record(Some(3), true);
-        let old = record(Some(2), true);
-        let legacy = record(None, true);
-        let unlinked = record(Some(3), false);
-        copy_committed(&layout, 3, &current).unwrap();
-        assert!(matches!(policy(&layout, binding, &old, Some(&current)), Policy::Older));
-        assert!(matches!(
-            policy(&layout, binding, &old, Some(&unlinked)),
-            Policy::Unlinked
-        ));
-        assert!(matches!(
-            policy(&layout, binding, &current, Some(&current)),
-            Policy::Current
-        ));
-        assert!(matches!(
-            policy(&layout, binding, &current, Some(&legacy)),
-            Policy::Unverified
-        ));
-        assert!(matches!(policy(&layout, binding, &old, None), Policy::Unverified));
-        assert!(matches!(
-            policy(&layout, binding, &current, Some(b"{}")),
-            Policy::Restore(_)
-        ));
-        let mut edited = current.clone();
-        edited.push(b'\n');
-        assert!(matches!(policy(&layout, binding, &edited, None), Policy::Unverified));
-    }
-
-    #[test]
-    fn portos_grant_policy_failed_backup_and_replaced_set_do_not_rearm_fenced_bytes() {
-        let root = tempfile::tempdir().unwrap();
-        let layout = configured(root.path());
-        let binding = layout.portos.as_ref().unwrap();
-        let copy = layout.current().join(key(&layout).unwrap());
-        let old = record(Some(2), true);
-        copy_committed(&layout, 2, &old).unwrap();
-        Guard::blocked(2).save(&layout).unwrap();
-        let new = record(Some(3), true);
-        store_io::write_atomic(&binding.path, &new, 0o600).unwrap();
-        fs::write(
-            copy.with_file_name(format!(".grant.json.tmp-{}", std::process::id())),
-            b"injected collision",
-        )
-        .unwrap();
-        assert_eq!(
-            copy_committed(&layout, 3, &new).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
-        assert_eq!(fs::read(&binding.path).unwrap(), new);
-        assert_eq!(fs::read(&copy).unwrap(), old);
-        assert!(matches!(policy(&layout, binding, &old, None), Policy::Unverified));
-        let replacement = store_io::read_set(&layout.current(), &layout).unwrap();
-        store_io::publish(&layout.last_good(), &replacement, std::time::UNIX_EPOCH).unwrap();
-        assert!(matches!(policy(&layout, binding, &old, None), Policy::Unverified));
-        assert_eq!(Guard::read(&layout).unwrap().generation, 2);
-    }
-
-    #[test]
-    fn portos_grant_schema_rejects_ambiguous_guards() {
-        let root = tempfile::tempdir().unwrap();
-        let layout = configured(root.path());
-        for (state, sha, valid) in [
-            ("eligible", json!("1".repeat(64)), true),
-            ("staged", json!("a".repeat(64)), true),
-            ("attempted", json!("z".repeat(64)), false),
-            ("blocked", json!(null), true),
-            ("blocked", json!("a".repeat(64)), false),
-            ("eligible", json!(null), false),
-            ("unknown", json!(null), false),
-        ] {
-            let row = json!({"version":1, "generation":u64::MAX, "state":state, "grant_sha256":sha});
-            store_io::write_atomic(&guard_path(&layout), &serde_json::to_vec(&row).unwrap(), 0o600).unwrap();
-            assert_eq!(Guard::read(&layout).is_some(), valid, "state: {state}");
-        }
-    }
-}
+mod tests;

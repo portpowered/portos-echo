@@ -123,6 +123,10 @@ impl Store {
         }
     }
 
+    pub fn read_bytes(&self) -> Option<Secret<Vec<u8>>> {
+        fs::read(&self.path).ok().map(Secret::new)
+    }
+
     pub fn save(&self, record: &Record) -> Result<Secret<Vec<u8>>, AuthError> {
         #[derive(Serialize)]
         struct Stored<'a> {
