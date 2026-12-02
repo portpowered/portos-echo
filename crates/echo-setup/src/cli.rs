@@ -42,6 +42,12 @@ pub enum InstallPath {
     Legacy,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReclaimCaches {
+    Skip,
+    Requested,
+}
+
 pub struct Options {
     pub command: String,
     pub(crate) requested_version: Option<String>,
@@ -49,7 +55,7 @@ pub struct Options {
     pub from_dir: Option<PathBuf>,
     pub config: Option<PathBuf>,
     pub force: bool,
-    pub reclaim_caches: bool,
+    pub reclaim_caches: ReclaimCaches,
     /// Local key file path only; the key itself is read later into `Secret`.
     pub openai_api_key_file: Option<PathBuf>,
     pub adb: Option<PathBuf>,
@@ -99,7 +105,7 @@ impl Options {
                 "--json" => result.json = true,
                 "--purge" => result.purge = true,
                 "--force" => result.force = true,
-                "--reclaim-caches" => result.reclaim_caches = true,
+                "--reclaim-caches" => result.reclaim_caches = ReclaimCaches::Requested,
                 _ => result.value(flag, arguments.next().ok_or(Failure("usage"))?)?,
             }
         }
@@ -115,7 +121,7 @@ impl Options {
             from_dir: None,
             config: None,
             force: false,
-            reclaim_caches: false,
+            reclaim_caches: ReclaimCaches::Skip,
             openai_api_key_file: None,
             adb: None,
             serial: None,
@@ -168,7 +174,7 @@ impl Options {
         if (self.purge && self.command != "uninstall")
             || (self.install_path.is_some() && self.command != "install")
             || (self.force && (self.command != "install" || self.config.is_none()))
-            || (self.reclaim_caches && self.command != "install")
+            || (self.reclaim_caches == ReclaimCaches::Requested && self.command != "install")
             || (!install
                 && [
                     "--version",

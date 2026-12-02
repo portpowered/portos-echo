@@ -205,7 +205,7 @@ async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
     }
     fs::remove_file(root.0.join("ledger"))?;
     options.from_dir = Some(root.0.join("bundle"));
-    options.reclaim_caches = true;
+    options.reclaim_caches = crate::cli::ReclaimCaches::Requested;
     let _service = ready(&root)?;
     let messages = run_setup(&root, &options).await?;
     let totals = "Reclaimed caches: codex-home/logs_*.sqlite 15 bytes, bridge.log rotations 10 bytes, bridge.trace rotations 10 bytes, codex-home/.tmp 5 bytes, codex-home/cache 5 bytes.";

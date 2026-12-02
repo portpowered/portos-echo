@@ -3,7 +3,7 @@ use super::{Scratch, clean_stage, guide_installed};
 use crate::{
     Cancellation, Failure, Result,
     adb::Adb,
-    cli::{InstallPath, Options},
+    cli::{InstallPath, Options, ReclaimCaches},
     integrity::OfflineBundle,
     setup::Prompt,
 };
@@ -31,13 +31,7 @@ pub(super) async fn install(
     let deadline = deadline(options)?;
     instruct("2. Stage and install A2, then wait for reboot.")?;
     let (version, native) = if owner == InstallPath::A2 {
-        let installed = resume(&adb, input).await?;
-        if options.reclaim_caches {
-            super::disk_preflight::free(&adb, options, cancelled).await?;
-            super::reclaim::run(&adb, &mut instruct, cancelled).await?;
-            super::disk_preflight::free(&adb, options, cancelled).await?;
-        }
-        installed
+        resume_for_install(&adb, input, options, &mut instruct, cancelled).await?
     } else {
         let bundle = input.ok_or(Failure("invalid_bundle"))?;
         fresh(&mut adb, scratch, bundle, options.config.as_deref(), policy, deadline).await?;
@@ -61,6 +55,22 @@ pub(super) async fn install(
         return Err(Failure("a2_doctor_failed"));
     }
     Ok(version)
+}
+
+async fn resume_for_install(
+    adb: &Adb,
+    input: Option<&OfflineBundle>,
+    options: &Options,
+    instruct: impl FnMut(&str) -> Result<()>,
+    cancelled: &Cancellation,
+) -> Result<(String, bool)> {
+    let installed = resume(adb, input).await?;
+    if options.reclaim_caches == ReclaimCaches::Requested {
+        super::disk_preflight::free(adb, options, cancelled).await?;
+        super::reclaim::run(adb, instruct, cancelled).await?;
+        super::disk_preflight::free(adb, options, cancelled).await?;
+    }
+    Ok(installed)
 }
 
 async fn fresh(

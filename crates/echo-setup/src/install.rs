@@ -1,6 +1,6 @@
 //! Stage verified inputs for the selected device installer.
 use crate::adb::Adb;
-use crate::cli::{InstallPath, Options};
+use crate::cli::{InstallPath, Options, ReclaimCaches};
 use crate::integrity::{self, OfflineBundle};
 use crate::{Failure, Result};
 use echo_contracts::secret::Secret;
@@ -98,7 +98,7 @@ async fn install_with_policy(
     let implicit = can_resume_without_release(options);
     let input = prepared_input(options, &scratch, cancelled, implicit).await?;
     let bundle = input.as_ref().map(Input::bundle);
-    let (mut policy, mut deferred_policy) = if options.install_path == Some(InstallPath::A2) {
+    let policy = if options.install_path == Some(InstallPath::A2) {
         (Some(cancelled.until(fetch_policy).await?), None)
     } else {
         (None, Some(fetch_policy))
@@ -129,17 +129,7 @@ async fn install_with_policy(
         return a2::update(&adb, &scratch, release, options, key.as_ref(), setup, cancelled).await;
     }
     let staging = input.as_ref().filter(|_| owner != InstallPath::A2);
-    if options.reclaim_caches
-        && staging.is_some()
-        && let Some(fetch) = deferred_policy.take()
-    {
-        policy = Some(cancelled.until(fetch).await?);
-    }
-    ready_to_install(&adb, InstallPath::A2, staging, options, &mut instruct, cancelled).await?;
-    let policy = match deferred_policy {
-        Some(fetch) if owner != InstallPath::A2 => Some(cancelled.until(fetch).await?),
-        _ => policy,
-    };
+    let policy = prepare_a2(&adb, staging, options, policy, &mut instruct, cancelled).await?;
     let release = bundle.filter(|_| owner != InstallPath::A2 || !implicit);
     a2::install(
         adb,
@@ -151,6 +141,27 @@ async fn install_with_policy(
         cancelled,
     )
     .await
+}
+
+async fn prepare_a2(
+    adb: &Adb,
+    staging: Option<&Input>,
+    options: &Options,
+    (mut policy, mut deferred): (Option<Vec<u8>>, Option<impl Future<Output = Result<Vec<u8>>>>),
+    instruct: impl FnMut(&str) -> Result<()>,
+    cancelled: &crate::Cancellation,
+) -> Result<Option<Vec<u8>>> {
+    if options.reclaim_caches == ReclaimCaches::Requested
+        && staging.is_some()
+        && let Some(fetch) = deferred.take()
+    {
+        policy = Some(cancelled.until(fetch).await?);
+    }
+    ready_to_install(adb, InstallPath::A2, staging, options, instruct, cancelled).await?;
+    match deferred {
+        Some(fetch) if adb.owner() != InstallPath::A2 => cancelled.until(fetch).await.map(Some),
+        _ => Ok(policy),
+    }
 }
 
 async fn ready_to_install(
@@ -165,7 +176,7 @@ async fn ready_to_install(
         InstallPath::Legacy => adb.require_legacy().await?,
         InstallPath::A2 => a2::require_root(adb).await?,
     }
-    if options.reclaim_caches && staging.is_some() {
+    if options.reclaim_caches == ReclaimCaches::Requested && staging.is_some() {
         disk_preflight::free(adb, options, cancelled).await?;
         reclaim::run(adb, &mut instruct, cancelled).await?;
     }
@@ -242,7 +253,7 @@ async fn legacy(
     ready_to_install(adb, InstallPath::Legacy, Some(input), options, instruct, cancelled).await?;
     let adapter = scratch.0.join("adapter.sh");
     fs::write(&adapter, ADAPTER).map_err(|_| Failure("temporary_files_failed"))?;
-    if !options.reclaim_caches {
+    if options.reclaim_caches == ReclaimCaches::Skip {
         let (stopped, output) = adb.script("stop").await?;
         if !stopped || output != "echo-install: stopped\n" {
             return Err(Failure("stop_failed"));
