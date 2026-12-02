@@ -301,7 +301,6 @@ done
     )?;
     fs::set_permissions(&stat, fs::Permissions::from_mode(0o700))?;
     assert_device_probe(&fixture, "a2", 200, 125, 15)?;
-    println!("A2 growth during the probe: 200 bytes present, 125 retained, cache grew from 5 to 15 bytes");
     Ok(())
 }
 
