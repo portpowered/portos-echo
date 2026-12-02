@@ -283,12 +283,21 @@ async fn shutdown_and_restart(mut journey: Journey, mut events: bridge_wire_scre
         EPOCH,
     ]));
     journey.screen = screen_address(&journey.trace, 1).await;
+    prior_attempts_are_ignored(journey, prior.iter().chain([&fourth]), login_count).await;
+}
+
+/// A fresh process must not honour Cancel or Renew for any attempt the previous process issued.
+async fn prior_attempts_are_ignored<'a>(
+    mut journey: Journey,
+    prior: impl Iterator<Item = &'a String>,
+    login_count: usize,
+) {
     let mut reconnected = journey.events().await;
     terminal(&mut reconnected, "Relink to sign in to ChatGPT.").await;
     assert_eq!(journey.login_count(), login_count);
     journey.relink().await;
     let fresh = restarted_challenge(&journey, &mut reconnected).await;
-    for stale in prior.iter().chain([&fourth]) {
+    for stale in prior {
         assert_ne!(*stale, fresh);
         journey.screen_action("cancel_open_ai_signin", stale).await;
         journey.screen_action("renew_open_ai_signin", stale).await;
