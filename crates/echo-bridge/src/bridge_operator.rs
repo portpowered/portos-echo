@@ -205,14 +205,7 @@ pub async fn execute_controlled(
             .and_then(|()| writer.flush())
             .map_err(|_| Error::Control);
     }
-    codex_operator::execute(
-        command,
-        writer,
-        cancelled,
-        #[cfg(test)]
-        None,
-    )
-    .await
+    codex_operator::execute(command, writer, cancelled).await
 }
 
 #[cfg(test)]

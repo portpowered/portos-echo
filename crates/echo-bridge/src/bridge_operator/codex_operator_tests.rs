@@ -1,4 +1,4 @@
-//! T3: real operator/screen/supervisor with a controlled loopback account child.
+//! T3: real operator/screen/supervisor with a controlled in-process account generation.
 use super::*;
 use crate::bridge_operator::parse;
 use std::{
@@ -41,11 +41,12 @@ fn prepare(fixture: &Fixture) -> Prepared {
     .unwrap()
 }
 
-async fn released(fixture: &Fixture, actions: &mut tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>) {
-    drop(fixture.owner());
-    tokio::time::timeout(OBSERVATION_TIMEOUT, fixture.children_released())
-        .await
-        .unwrap();
+fn released(
+    fixture: &Fixture,
+    actions: &mut tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>,
+    generations: usize,
+) {
+    fixture.assert_released(generations);
     // All action senders belong to this listener's router and accepted tasks.
     // Their destruction follows the explicit listener drop in screen_listener.
     assert_eq!(
@@ -57,13 +58,14 @@ async fn released(fixture: &Fixture, actions: &mut tokio::sync::mpsc::Receiver<e
 
 #[tokio::test]
 async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
-    let fixture = Fixture::new("chatgpt");
+    let fixture = Fixture::new();
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     let (observe, observed) = tokio::sync::oneshot::channel();
     let operation = async {
         let mut output = Vec::new();
-        let result = execute(
+        let result = execute_with_supervisor(
             prepare(&fixture),
+            fixture.owner(),
             &mut output,
             async {
                 let _ = cancelled.await;
@@ -76,7 +78,6 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
     let monitor = async {
         let mut actions = observed.await.unwrap();
         assert_eq!(actions.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty));
-        let control = fixture.control().await;
         let mut socket = tokio::net::TcpStream::connect(fixture.screen).await.unwrap();
         socket
             .write_all(b"GET /events?token=synthetic-screen-pair HTTP/1.1\r\nHost: local\r\n\r\n")
@@ -95,13 +96,12 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
         }
         assert_eq!(actions.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty));
         cancel.send(()).unwrap();
-        drop(control);
         (actions, screen)
     };
     let ((result, output), (mut actions, mut screen)) = tokio::join!(operation, monitor);
     assert_eq!(result, Err(Error::Control));
     assert_eq!(output, b"code: TEST-CODE\nurl: http://127.0.0.1:12345/verify\n");
-    released(&fixture, &mut actions).await;
+    released(&fixture, &mut actions, 1);
     tokio::time::timeout(OBSERVATION_TIMEOUT, async {
         while let Some(line) = screen.next_line().await.unwrap() {
             assert!(!line.starts_with("data: "));
@@ -116,7 +116,14 @@ async fn output_failure(fixture: &Fixture) {
     let (observe, observed) = tokio::sync::oneshot::channel();
     let operation = async {
         let mut writer = std::io::Cursor::new([0_u8; 0]);
-        execute(prepare(fixture), &mut writer, std::future::pending(), Some(observe)).await
+        execute_with_supervisor(
+            prepare(fixture),
+            fixture.owner(),
+            &mut writer,
+            std::future::pending(),
+            Some(observe),
+        )
+        .await
     };
     let monitor = async {
         let mut actions = observed.await.unwrap();
@@ -125,5 +132,5 @@ async fn output_failure(fixture: &Fixture) {
     };
     let (result, mut actions) = tokio::join!(operation, monitor);
     assert_eq!(result, Err(Error::Control));
-    released(fixture, &mut actions).await;
+    released(fixture, &mut actions, 2);
 }
