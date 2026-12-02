@@ -75,7 +75,7 @@ pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
 
 impl Lifecycle for android::Android {
     fn park(&mut self, files: &Files<'_>) -> Result<()> {
-        private::park(files)
+        private::park_fresh(files)
     }
 
     fn resume(&mut self, files: &Files<'_>) -> Result<()> {

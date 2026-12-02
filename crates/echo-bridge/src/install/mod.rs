@@ -118,6 +118,6 @@ fn execute(install: Install) -> echo_boot::Result<&'static str> {
 
 #[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
 fn execute(install: Install) -> echo_boot::Result<&'static str> {
-    let _input = (install.magiskpolicy, install.stage, install.reboot, install.host_stage);
+    drop((install.magiskpolicy, install.stage, install.reboot, install.host_stage));
     Err("requires Android root")
 }

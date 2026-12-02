@@ -57,10 +57,27 @@ pub(super) fn request_park(files: &Files<'_>) -> Result<()> {
 }
 
 pub(super) fn park(files: &Files<'_>) -> Result<()> {
+    wait_for_park(files, None)
+}
+
+pub(super) fn park_fresh(files: &Files<'_>) -> Result<()> {
+    let run = run_dir(files)?;
+    let previous = match unix::statat(&run, layout::FINISHED, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Some(files::read_at(&run, Path::new(layout::FINISHED))?),
+        Err(rustix::io::Errno::NOENT) => None,
+        Err(_) => return Err("inspect previous park acknowledgement"),
+    };
+    // Keep the old file open until the new acknowledgement is verified so
+    // inode reuse cannot make an earlier park look like the current one.
+    wait_for_park(files, previous.as_ref())
+}
+
+fn wait_for_park(files: &Files<'_>, previous: Option<&File>) -> Result<()> {
+    let old = previous.map(marker_identity).transpose()?;
     request_park(files)?;
     let deadline = SystemClock.now().monotonic + Duration::from_secs(8);
     loop {
-        if parked(files).is_ok() {
+        if parked_identity(files).is_ok_and(|current| Some(current) != old) {
             return Ok(());
         }
         if SystemClock.now().monotonic >= deadline {
@@ -71,14 +88,23 @@ pub(super) fn park(files: &Files<'_>) -> Result<()> {
 }
 
 pub(super) fn parked(files: &Files<'_>) -> Result<()> {
+    parked_identity(files).map(drop)
+}
+
+fn parked_identity(files: &Files<'_>) -> Result<(u64, u64)> {
     let run = run_dir(files)?;
-    for leaf in [layout::STOP, layout::FINISHED] {
-        check_file(&files::read_at(&run, Path::new(leaf))?)?;
-    }
+    check_file(&files::read_at(&run, Path::new(layout::STOP))?)?;
+    let finished = files::read_at(&run, Path::new(layout::FINISHED))?;
+    check_file(&finished)?;
     if super::observations::children_running(files)? {
         return Err("A2 children are still active");
     }
-    Ok(())
+    marker_identity(&finished)
+}
+
+fn marker_identity(file: &File) -> Result<(u64, u64)> {
+    let meta = file.metadata().map_err(|_| "inspect park acknowledgement")?;
+    Ok((meta.dev(), meta.ino()))
 }
 
 pub(super) fn resume(files: &Files<'_>) -> Result<()> {
