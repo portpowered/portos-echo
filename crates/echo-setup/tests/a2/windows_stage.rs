@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write as _;
 
 #[cfg(target_os = "linux")]
 #[tokio::test]

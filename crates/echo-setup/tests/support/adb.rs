@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 #[path = "../a2/adb.rs"]
 mod a2;
+#[path = "../a2/adb/text_mode.rs"]
+mod text_mode;
 
 fn main() -> io::Result<()> {
     #[cfg(target_os = "linux")]
@@ -110,16 +112,9 @@ fn read_input(root: &Path) -> io::Result<Vec<u8>> {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
     if root.join("windows-text-mode").exists() {
-        if let Some(offset) = input.iter().position(|byte| *byte == 0x1a) {
+        let (delivered, eof) = text_mode::translate(input);
+        if let Some(offset) = eof {
             fs::write(root.join("text-eof-offset"), offset.to_string())?;
-            input.truncate(offset);
-        }
-        let mut bytes = input.into_iter().peekable();
-        let mut delivered = Vec::new();
-        while let Some(byte) = bytes.next() {
-            if byte != b'\r' || bytes.peek() != Some(&b'\n') {
-                delivered.push(byte);
-            }
         }
         return Ok(delivered);
     }
