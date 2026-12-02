@@ -261,4 +261,18 @@ cat >/dev/null
         assert!(!config.home.clone().unwrap().exists());
         assert_eq!(Error::CodexCaFile.to_string(), "codex.ca_file: unavailable");
     }
+
+    #[cfg(feature = "codex-embed")]
+    #[tokio::test]
+    async fn embedded_ca_bundle_requires_the_same_path_at_process_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = device(root.path());
+        config.launch = CodexLaunch::Embedded;
+        config.binary = None;
+        assert!(matches!(
+            routed_supervisor(&config, LiveMode::Chatgpt, None, None).await,
+            Err(Error::CodexCaFile)
+        ));
+        assert!(!config.home.unwrap().exists());
+    }
 }
