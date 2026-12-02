@@ -1,4 +1,6 @@
 //! Bounded typed dispatch. The bridge owns validation, persistence and restart.
+mod receipt;
+
 use crate::{
     cancelled,
     screen_core::{Core, PackObservation},
@@ -36,6 +38,8 @@ pub enum SettingsOperation {
     /// Settled local files, resolved by the same accepted settings owner.
     PackWatch(crate::PackCatalog, u64),
     PackSelection(crate::PackCatalog, String),
+    /// A verified release identity and whether its installed tree is new.
+    PackActivation(crate::PackCatalog, String, bool),
     /// Settled fixed-home file read; the host rechecks its identity at commit.
     PackRefresh(crate::PackCatalog, crate::PackSettings),
     Save(SettingsPatchV1),
@@ -66,6 +70,8 @@ pub enum SettingsReply {
     Saved(SaveResultV1),
     /// Durable pack-only save, resolved against the same validated catalog.
     PackSaved(SaveResultV1, crate::PackCatalog, bool),
+    /// The replacement may reference the new pack, but durability is unconfirmed.
+    PackActivationUncertain,
     PackRefreshed(crate::PackCatalog, bool),
     Invalid(SettingsErrorV1),
     Persistence(SettingsErrorV1),
@@ -80,6 +86,7 @@ impl SettingsReply {
                 Json(serde_json::json!({"version":1,"reason":"invalid_selection"})),
             )
                 .into_response(),
+            Self::PackActivationUncertain => StatusCode::CONFLICT.into_response(),
             Self::Snapshot(value) => Json(value).into_response(),
             Self::SnapshotV2(value) => Json(value).into_response(),
             Self::SavedV2(value) => Json(value).into_response(),
@@ -187,14 +194,17 @@ impl SettingsRequest {
             || matches!(&self.operation, SettingsOperation::PackWatch(_, revision) if *revision != core.pack_revision)
             || (matches!(
                 &self.operation,
-                SettingsOperation::PackSelection(..) | SettingsOperation::PackRefresh(..)
+                SettingsOperation::PackSelection(..)
+                    | SettingsOperation::PackActivation(..)
+                    | SettingsOperation::PackRefresh(..)
             ) && core.pack_revision == 9_007_199_254_740_991)
         {
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         } else {
             let watching = matches!(&self.operation, SettingsOperation::PackWatch(..));
+            let installed = self.installed || matches!(&self.operation, SettingsOperation::PackActivation(_, _, true));
             let mut reply = transaction(self.operation);
-            publish_reply(&mut core, &mut reply, self.installed, watching);
+            publish_reply(&mut core, &mut reply, installed, watching);
             reply.into_response()
         };
         let _ = self.reply.send(response);
@@ -206,11 +216,13 @@ impl SettingsRequest {
 fn publish_reply(core: &mut Core, reply: &mut SettingsReply, installed: bool, watching: bool) {
     match reply {
         SettingsReply::PackSaved(_, catalog, changed) | SettingsReply::PackRefreshed(catalog, changed) => {
-            if *changed {
+            let publication = (catalog.signature(), catalog.active().map(str::to_owned));
+            let changed = *changed || (installed && core.pack_publication.as_ref() != Some(&publication));
+            if changed {
                 core.pack_reload(catalog.active());
-                core.pack_publication = Some((catalog.signature(), catalog.active().map(str::to_owned)));
+                core.pack_publication = Some(publication);
             }
-            if *changed || core.pack_identity == PackObservation::Unobserved {
+            if changed || core.pack_identity == PackObservation::Unobserved {
                 core.pack_identity = PackObservation::Current(catalog.identity());
             }
             catalog.set_revision(core.pack_revision);
@@ -251,6 +263,10 @@ impl SettingsDispatch {
         self.dispatch(Some(uri), operation, false).await
     }
 
+    pub(crate) async fn activate(self, operation: SettingsOperation) -> StatusCode {
+        self.dispatch(None, operation, false).await.status()
+    }
+
     // Only the lifetime-owned installer can create this notification. It reads
     // the accepted selection through the existing host, never through TOML or a
     // retained browser credential. Commit still serializes revocation/shutdown.
@@ -286,6 +302,7 @@ impl SettingsDispatch {
         let Some(host) = self.host else {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
+        let activation = matches!(&operation, SettingsOperation::PackActivation(..));
         let (reply, response) = oneshot::channel();
         let request = SettingsRequest {
             operation,
@@ -307,12 +324,13 @@ impl SettingsDispatch {
         } else if host.try_send(request).is_err() {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
-        tokio::select! {
-            biased;
-            () = cancelled(self.stop) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            () = crate::draining(self.drain) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            response = response => response.unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response()),
-        }
+        receipt::wait(
+            response,
+            self.stop,
+            self.drain,
+            activation.then_some(self.core.as_ref()),
+        )
+        .await
     }
 }
 

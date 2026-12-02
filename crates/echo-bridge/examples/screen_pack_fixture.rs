@@ -6,7 +6,7 @@ use echo_screen_contract::{
     UiState,
     settings_v1::{LinkStatusV1, PromptTextsV1},
 };
-use echo_screen_server::{ScreenServer, serve_with_settings};
+use echo_screen_server::{ScreenServer, WifiRelay, serve_with_wifi};
 use serde_json::{Value, json};
 use std::{error::Error, io::Write, path::PathBuf};
 use tokio::{
@@ -44,7 +44,13 @@ async fn run() -> Result {
     let start: Value = serde_json::from_str(&input.next_line().await?.ok_or("missing start")?)?;
     let home = path(&start, "home")?;
     let ca = path(&start, "ca")?;
-    let (owner, mut server, states) = open(home.clone()).await?;
+    let gallery_peer = start["gallery_peer"].as_str().map(str::parse).transpose()?;
+    let (owner, mut server, states) = open(home.clone(), gallery_peer.is_some()).await?;
+    if let Some(peer) = gallery_peer
+        && !server.set_pack_gallery_test_peer(peer)
+    {
+        return Err("invalid gallery peer".into());
+    }
     let _jobs = server.install_configured_packs(home, Some(ca), vec![]);
     emit(&json!({"ready":server.bound_addr.port()}))?;
     let (result, completion) = owner
@@ -61,7 +67,7 @@ async fn run() -> Result {
     emit(&json!({"stopped":true,"restart_requested":completion.restart_requested}))
 }
 
-async fn open(home: PathBuf) -> Result<(SettingsService, ScreenServer, mpsc::Sender<UiState>)> {
+async fn open(home: PathBuf, wifi_enabled: bool) -> Result<(SettingsService, ScreenServer, mpsc::Sender<UiState>)> {
     let mut base = BridgeConfig::from_toml_str(BASE)?;
     base.home = Some(HomeConfig {
         dir: home,
@@ -78,14 +84,26 @@ async fn open(home: PathBuf) -> Result<(SettingsService, ScreenServer, mpsc::Sen
     )?;
     let (owner, send) = SettingsService::resume(Box::new(host));
     let (states, receiver) = mpsc::channel(32);
-    let server = serve_with_settings(
+    let server = serve_with_wifi(
         "127.0.0.1:0".parse()?,
         Secret::new("synthetic-pack-pair".into()),
         receiver,
         Some(send),
+        false,
+        wifi_enabled.then(|| WifiRelay::new(|body| std::future::ready(wifi(&body)))),
     )
     .await?;
     Ok((owner, server, states))
+}
+
+fn wifi(body: &[u8]) -> Option<Vec<u8>> {
+    let request: Value = serde_json::from_slice(body).ok()?;
+    let data = match request["data"]["op"].as_str()? {
+        "status" => json!({"version":1,"op":"status","ok":true,"reachable":true}),
+        "scan" => json!({"version":1,"op":"scan","ok":true,"networks":[]}),
+        _ => return None,
+    };
+    serde_json::to_vec(&json!({"type":"wifi-result","data":data})).ok()
 }
 
 async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: &mut Input) -> Result {
@@ -95,6 +113,15 @@ async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: 
                 let Some(line) = line? else { return Err("unexpected eof".into()); };
                 let command: Value = serde_json::from_str(&line)?;
                 if command["stop"] == true { return Ok(()); }
+                if command["revoke"] == true {
+                    server.revoke_pairing().await?;
+                    emit(&json!({"revoked":true}))?;
+                    continue;
+                }
+                if command["drain"] == true {
+                    server.shutdown_gracefully().await?;
+                    return Ok(());
+                }
                 if let Some(batch) = command.get("mouth") {
                     // A lip-sync batch, as the bridge offers one: how many streams took it.
                     let taken = server.mouth().send(&serde_json::from_value(batch.clone())?);

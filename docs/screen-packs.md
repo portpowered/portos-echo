@@ -34,7 +34,9 @@ installed identity or fixed failure reason in the bridge trace. Configured and
 interactive downloads share one serial worker. The catalog exposes safe job
 status, available through Settings > Load screen packs.
 
-The installer requires `codex.ca_file` and trusts only those PEM roots. It disables
+The configured and Advanced installers require `codex.ca_file` and trust only
+those PEM roots. The gallery uses the configured bundle if present and the
+system roots otherwise. The installers disable
 proxy use, retries and HTTP downgrade, permits at most three HTTPS redirects and
 bounds each operation to 60 seconds. Missing or unreadable roots fail the download
 without stopping the bridge. A sha256 mismatch is refused before archive parsing
@@ -52,7 +54,16 @@ An installed template activates automatically when selection is omitted.
 
 ## Paired controls
 
-Open Settings and choose **Load screen packs**. This explicit request keeps a
+Open **Settings > Screen packs** to search the latest release by pack name or
+version and see its preview and license. The bridge serves those previews to
+the paired screen. Choose **Install** on a card to download its archive, verify
+the release digest, and switch to that version without restarting the bridge.
+The gallery marks the selected version **Active** after the setting is saved.
+A checksum mismatch keeps the current appearance. If the release is
+unreachable, use **Open Wi-Fi settings**, then **Retry**. Older releases may
+have no gallery index.
+
+Choose **Load screen packs** to manage installed packs. This explicit request keeps a
 pack-hosting failure independent of conversation settings. The panel lists valid
 installed identities and their authenticated rest previews (layout-only packs have
 no preview). Select **Disable screen packs** or an installed pack,
@@ -450,8 +461,8 @@ before computing `MANIFEST`. For source installs, use a published pack URL and
 its digest from the same release's `SHA256SUMS`, or set `packs = []`.
 The runtime archive keeps the pack media separate. Packaging refuses full generated
 payloads embedded in the real bridge binary or the built JavaScript. The release
-workflow uploads the default and Companion archives and publishes both on tag releases;
-workers use manual workflow runs, never create release tags.
+workflow publishes the Default and Companion archives, `screenpacks.json`,
+and each pack's archived rest still on tag releases.
 
 For a local installation without device access, place the generated
 `template@0.2.0` directory under a fresh bridge home's `screens/` directory, then
@@ -558,7 +569,7 @@ sha256sum --check companion-0.2.2.screenpack.tar.gz.sha256
 
 For a released build, use the HTTPS URL for
 `companion-0.2.2.screenpack.tar.gz` and that file's digest from the same
-release's `SHA256SUMS`. Enter both in **Settings > Load screen packs**. After
+release's `SHA256SUMS`. Enter both in **Settings > Presentation > Advanced**. After
 installation, select **companion 0.2.2**, choose **Use screen pack**, then
 choose **Back** to see the new appearance. The release example pins the release's
 default pack. To roll back, select the installed default pack or **Disable screen packs**,

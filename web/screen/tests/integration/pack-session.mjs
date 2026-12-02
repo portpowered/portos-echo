@@ -19,22 +19,22 @@ const packStyles = 'link[rel="stylesheet"][href*="/screen-packs/v1/"]';
 // Each journey owns its local home, listener, browser context and shutdown.
 export async function open(
     t,
-    { archivePath, template, viewport, initialState },
+    {
+        archivePath,
+        template,
+        viewport,
+        initialState,
+        gallery,
+        installedRoot = process.env.SCREEN_PACK_FIXTURE,
+    },
 ) {
     const root = await mkdtemp(join(tmpdir(), "companion-journey-"));
     const home = join(root, "home");
-    let peer, child, browser, next, ready, exited;
+    let peer, child, browser, next, ready, exited, completion;
     t.after(async () => {
         try {
             await browser?.close();
-            if (ready) {
-                child.stdin.write('{"stop":true}\n');
-                assert.deepEqual(await next(), {
-                    stopped: true,
-                    restart_requested: false,
-                });
-                assert.deepEqual(await exited, [0, null]);
-            }
+            if (ready) await finish({ stop: true });
         } finally {
             child?.kill();
             await peer?.close();
@@ -42,14 +42,12 @@ export async function open(
         }
     });
     await mkdir(join(home, "screens"), { recursive: true });
-    await cp(
-        join(process.env.SCREEN_PACK_FIXTURE, template),
-        join(home, "screens", template),
-        { recursive: true },
-    );
+    await cp(join(installedRoot, template), join(home, "screens", template), {
+        recursive: true,
+    });
     const archive = await readFile(archivePath);
     const sha256 = createHash("sha256").update(archive).digest("hex");
-    peer = await archivePeer(root, archive, basename(archivePath));
+    peer = await archivePeer(root, archive, basename(archivePath), gallery);
     const executable = fileURLToPath(
         new URL(
             "../../../../target/debug/examples/screen_pack_fixture",
@@ -63,7 +61,22 @@ export async function open(
     ]();
     next = async () => JSON.parse((await lines.next()).value);
     const command = (value) => child.stdin.write(JSON.stringify(value) + "\n");
-    command({ home, ca: join(root, "ca.pem") });
+    function finish(request) {
+        completion ??= (async () => {
+            command(request);
+            assert.deepEqual(await next(), {
+                stopped: true,
+                restart_requested: false,
+            });
+            assert.deepEqual(await exited, [0, null]);
+        })();
+        return completion;
+    }
+    command({
+        home,
+        ca: join(root, "ca.pem"),
+        gallery_peer: gallery ? peer.addr : undefined,
+    });
     ({ ready } = await next());
     assert.ok(Number.isInteger(ready));
     async function send(state) {
@@ -74,6 +87,10 @@ export async function open(
     async function mouth(batch) {
         command({ mouth: batch });
         return (await next()).mouth;
+    }
+    async function revoke() {
+        command({ revoke: true });
+        assert.deepEqual(await next(), { revoked: true });
     }
     await send(initialState);
     const origin = `http://127.0.0.1:${ready}`;
@@ -148,9 +165,12 @@ export async function open(
         sha256,
         update,
         mouth,
+        revoke,
+        drain: () => finish({ drain: true }),
         api,
         next,
         outside,
+        origin,
     };
 }
 

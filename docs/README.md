@@ -111,6 +111,7 @@ Add each new tracked documentation page to this index in the same change.
 - [Codex local fake: S5](spikes/codex-local-fake.md)
 - [Frame-based Codex media peer](adr/0027-echo-media.md)
 - [Screen-pack archive decoding](adr/0029-screen-pack-archives.md)
+- [Release screen-pack gallery](adr/0042-release-screen-pack-gallery.md)
 - [Vendored Port OS design tokens](adr/0031-portos-tokens.md)
 - [Port OS endpoint WebSocket transport](adr/0032-portos-endpoint-websocket.md)
 

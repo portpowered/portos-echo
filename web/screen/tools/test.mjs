@@ -74,6 +74,25 @@ try {
             );
         }
     }
+    const companionArchive =
+        stagedCompanion ??
+        join(companionDir, "companion-0.2.2.screenpack.tar.gz");
+    const galleryAssets = join(packRoot, "gallery");
+    const gallery = spawnSync(
+        "python3",
+        [
+            "-B",
+            "tests/test_screenpacks_index.py",
+            "--fixture",
+            join(packRoot, "0.3.0", "default-0.3.0.screenpack.tar.gz"),
+            companionArchive,
+            "--browse-assets",
+            galleryAssets,
+        ],
+        { cwd: new URL("../../../", import.meta.url), stdio: "inherit" },
+    );
+    if (gallery.error) throw gallery.error;
+    if (gallery.status !== 0) throw new Error("Release gallery fixture failed");
     result = spawnSync(
         process.execPath,
         [
@@ -81,7 +100,7 @@ try {
             "--test-timeout=30000",
             "--test-concurrency=2",
             "tests/*.test.mjs",
-            "tests/integration/*.test.mjs",
+            "tests/integration/**/*.test.mjs",
             "tests/render-snapshots/*.test.mjs",
         ],
         {
@@ -91,9 +110,8 @@ try {
                 SCREEN_PACK_FIXTURE: join(packRoot, "0.1.0"),
                 SCREEN_PACK_EYES_FIXTURE: join(packRoot, "0.2.0"),
                 SCREEN_PACK_DEFAULT_FIXTURE: join(packRoot, "0.3.0"),
-                SCREEN_COMPANION_ARCHIVE:
-                    stagedCompanion ??
-                    join(companionDir, "companion-0.2.2.screenpack.tar.gz"),
+                SCREEN_COMPANION_ARCHIVE: companionArchive,
+                SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
             },
         },
     );

@@ -3,6 +3,7 @@ mod archive;
 mod catalog;
 mod css;
 mod download;
+pub(crate) mod gallery;
 pub(crate) mod http;
 mod manifest;
 #[cfg(test)]
@@ -18,11 +19,14 @@ pub(crate) use worker::{Downloads, start};
 pub(crate) struct Files {
     pub root: std::sync::OnceLock<std::path::PathBuf>,
     pub busy: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub tree: std::sync::Arc<tokio::sync::RwLock<()>>,
     #[cfg(test)]
     pub waiting: tokio::sync::Notify,
     pub jobs: tokio::sync::Mutex<jobs::Jobs>,
     pub requests: std::sync::OnceLock<tokio::sync::mpsc::Sender<jobs::Request>>,
     pub settings: std::sync::OnceLock<tokio::sync::mpsc::WeakSender<crate::SettingsRequest>>,
+    pub gallery: std::sync::OnceLock<gallery::Gallery>,
+    pub gallery_peer: std::sync::OnceLock<std::net::SocketAddr>,
 }
 
 const MIB: u64 = 1024 * 1024;

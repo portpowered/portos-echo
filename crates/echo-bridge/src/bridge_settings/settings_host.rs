@@ -148,7 +148,8 @@ impl SettingsHost {
                 SettingsReply::Packs(catalog.with_selection(self.store.overlay.screen_pack())),
             ),
             SettingsOperation::PackRefresh(catalog, snapshot) => self.refresh_pack(catalog, &snapshot),
-            SettingsOperation::PackSelection(catalog, selection) => self.select_pack(catalog, &selection),
+            SettingsOperation::PackSelection(catalog, selection) => self.select_pack(catalog, &selection, false),
+            SettingsOperation::PackActivation(catalog, selection, _) => self.select_pack(catalog, &selection, true),
             SettingsOperation::Snapshot => self.snapshot(link).map(SettingsReply::Snapshot),
             SettingsOperation::SnapshotV2 { include_muse } => {
                 return self.snapshot_v2(link, grant, include_muse).map_or_else(
@@ -203,6 +204,7 @@ impl SettingsHost {
         &mut self,
         catalog: echo_screen_server::PackCatalog,
         selection: &str,
+        activation: bool,
     ) -> Result<SettingsReply, SettingsError> {
         if !catalog.accepts(selection) {
             return Ok(SettingsReply::InvalidPackSelection);
@@ -210,7 +212,19 @@ impl SettingsHost {
         let catalog = catalog.with_selection(self.store.overlay.screen_pack());
         let changed = catalog.selection_changes(selection);
         let patch = SettingsOverlay::from_toml_str(&format!("screen_pack='{selection}'"))?;
-        self.persist(&patch)?;
+        if activation {
+            if self.store.uncertain {
+                return Err(SettingsError::Unavailable);
+            }
+            match self.persist_with(&patch, SettingsStore::save_confirmed) {
+                Err(SettingsError::Durability) => return Ok(SettingsReply::PackActivationUncertain),
+                result => {
+                    result?;
+                }
+            }
+        } else {
+            self.persist(&patch)?;
+        }
         Ok(SettingsReply::PackSaved(
             save_result(self.restart_pending),
             catalog.with_selection(Some(selection)),

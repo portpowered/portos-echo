@@ -308,7 +308,8 @@ fn commit(
     grant: (LinkStatusV1, GrantView, Option<&Grant>),
 ) -> SettingsReply {
     let (link, view, owner) = grant;
-    let pack_only = matches!(&operation, SettingsOperation::PackSelection(..));
+    let activation = matches!(&operation, SettingsOperation::PackActivation(..));
+    let pack_only = activation || matches!(&operation, SettingsOperation::PackSelection(..));
     let prompt = match &operation {
         SettingsOperation::Prompt(echo_screen_server::PromptKind::Voice, _) => Some("voice"),
         SettingsOperation::Prompt(echo_screen_server::PromptKind::Runner, _) => Some("runner"),
@@ -349,21 +350,19 @@ fn commit(
     if pending {
         restart.request();
     }
-    if recorded.is_err() {
-        let message = "settings: trace unavailable after commit".into();
-        return if v2 {
-            SettingsReply::PersistenceV2(SettingsErrorV2 {
-                version: SettingsVersionV2,
-                message,
-            })
-        } else {
-            SettingsReply::Persistence(SettingsErrorV1 {
-                version: SettingsVersionV1,
-                message,
-            })
-        };
+    let error = || "settings: trace unavailable after commit".into();
+    match (recorded, activation, v2) {
+        (Ok(()), _, _) => reply,
+        (Err(_), true, _) => SettingsReply::PackActivationUncertain,
+        (Err(_), false, true) => SettingsReply::PersistenceV2(SettingsErrorV2 {
+            version: SettingsVersionV2,
+            message: error(),
+        }),
+        (Err(_), false, false) => SettingsReply::Persistence(SettingsErrorV1 {
+            version: SettingsVersionV1,
+            message: error(),
+        }),
     }
-    reply
 }
 
 fn legacy_v1_cap_only(operation: &SettingsOperation) -> bool {

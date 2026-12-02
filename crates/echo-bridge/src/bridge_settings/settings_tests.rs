@@ -359,3 +359,19 @@ fn screen_pack_store_failed_selection_save_retains_previous_file_and_accepted_ch
         assert_eq!(files(&store.home), ["settings.toml"]);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn screen_pack_activation_confirms_its_own_replacement_after_sync_failure() {
+    let (_root, mut store) = setup();
+    store.save(&patch("screen_pack='default@0.3.0'")).unwrap();
+    store.fail_next_directory_sync = true;
+    assert!(!store.save_confirmed(&patch("screen_pack='companion@0.2.2'")).unwrap());
+    assert_eq!(store.overlay.screen_pack(), Some("companion@0.2.2"));
+    assert_eq!(
+        fs::read_to_string(store.home.join("settings.toml")).unwrap(),
+        "screen_pack = \"companion@0.2.2\"\n"
+    );
+    assert!(!store.uncertain);
+    assert_eq!(files(&store.home), ["settings.toml"]);
+}

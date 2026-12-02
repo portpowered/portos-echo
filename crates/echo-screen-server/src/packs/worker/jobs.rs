@@ -11,15 +11,30 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub(crate) struct Request {
-    pub id: String,
-    pub url: String,
-    pub digest: String,
+    pub(in crate::packs) id: String,
+    pub(in crate::packs) digest: String,
+    pub(in crate::packs) source: Source,
+}
+
+pub(in crate::packs) enum Source {
+    Url(String),
+    Gallery { id: String, url: reqwest::Url },
 }
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Job {
     id: String,
     status: &'static str,
+    reason: Option<&'static str>,
+    #[serde(skip)]
+    gallery: Option<Receipt>,
+}
+
+#[derive(Clone, Serialize)]
+pub(in crate::packs) struct Receipt {
+    version: u8,
+    status: &'static str,
+    active: Option<String>,
     reason: Option<&'static str>,
 }
 
@@ -31,10 +46,14 @@ pub(crate) struct Jobs {
 
 impl Jobs {
     pub(in crate::packs) fn snapshot(&self) -> Vec<Job> {
-        self.entries.iter().cloned().collect()
+        self.entries
+            .iter()
+            .filter(|job| job.gallery.is_none())
+            .cloned()
+            .collect()
     }
 
-    pub(in crate::packs) fn admit(&mut self) -> Option<String> {
+    pub(in crate::packs) fn admit(&mut self, gallery: bool) -> Option<String> {
         if self
             .entries
             .iter()
@@ -44,7 +63,16 @@ impl Jobs {
         {
             return None;
         }
-        self.configured()
+        let id = self.configured()?;
+        if gallery {
+            self.entries.back_mut()?.gallery = Some(Receipt {
+                version: 1,
+                status: "queued",
+                active: None,
+                reason: None,
+            });
+        }
+        Some(id)
     }
 
     pub(in crate::packs) fn configured(&mut self) -> Option<String> {
@@ -61,6 +89,7 @@ impl Jobs {
             id: id.clone(),
             status: "queued",
             reason: None,
+            gallery: None,
         });
         Some(id)
     }
@@ -69,7 +98,33 @@ impl Jobs {
         if let Some(job) = self.entries.iter_mut().find(|job| job.id == id) {
             job.status = status;
             job.reason = error.map(reason);
+            if let Some(receipt) = &mut job.gallery {
+                receipt.status = status;
+            }
         }
+    }
+
+    pub(in crate::packs) fn finish_gallery(&mut self, id: &str, result: Result<String, &'static str>) {
+        if let Some(job) = self.entries.iter_mut().find(|job| job.id == id)
+            && let Some(receipt) = &mut job.gallery
+        {
+            match result {
+                Ok(active) => {
+                    job.status = "installed";
+                    receipt.status = "applied";
+                    receipt.active = Some(active);
+                }
+                Err(reason) => {
+                    job.status = "failed";
+                    receipt.status = "failed";
+                    receipt.reason = Some(reason);
+                }
+            }
+        }
+    }
+
+    pub(in crate::packs) fn receipt(&self, id: &str) -> Option<Receipt> {
+        self.entries.iter().find(|job| job.id == id)?.gallery.clone()
     }
 }
 
@@ -130,31 +185,37 @@ pub(crate) async fn install(State(state): State<HttpState>, request: HttpRequest
         )
             .into_response();
     }
-    // Reserve queue capacity before creating a public job; serialize the final
-    // admission with revoke/drain, as for the settings writer's commit boundary.
-    let Some(sender) = state.packs.requests.get() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    let Ok(permit) = sender.try_reserve() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
+    admit(&state, &uri, Source::Url(input.url), input.sha256)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+// Serialize queue admission with revocation and drain, as at commit.
+pub(in crate::packs) async fn admit(
+    state: &HttpState,
+    uri: &axum::http::Uri,
+    source: Source,
+    digest: String,
+) -> Result<Response, StatusCode> {
+    let sender = state.packs.requests.get().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let permit = sender.try_reserve().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let core = state.core.lock().await;
-    if !authorized(&core, &uri) {
-        return StatusCode::UNAUTHORIZED.into_response();
+    if !authorized(&core, uri) {
+        return Err(StatusCode::UNAUTHORIZED);
     }
     let mut jobs = state.packs.jobs.lock().await;
     if !core.accepting() || *state.stop.borrow() || state.drain.borrow().is_some() {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let Some(id) = jobs.admit() else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
+    let id = jobs
+        .admit(matches!(source, Source::Gallery { .. }))
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     permit.send(Request {
         id: id.clone(),
-        url: input.url,
-        digest: input.sha256,
+        digest,
+        source,
     });
-    (StatusCode::ACCEPTED, Json(serde_json::json!({"version":1,"job":id}))).into_response()
+    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({"version":1,"job":id}))).into_response())
 }
 
 #[cfg(test)]
@@ -164,22 +225,22 @@ mod tests {
     #[test]
     fn jobs_bound_pending_and_history_without_evicting_live_work() {
         let mut jobs = Jobs::default();
-        let first = jobs.admit().unwrap();
+        let first = jobs.admit(false).unwrap();
         jobs.update(&first, "downloading", None);
         for _ in 0..3 {
-            assert!(jobs.admit().is_some());
+            assert!(jobs.admit(true).is_some());
         }
-        assert_eq!(jobs.admit(), None);
+        assert_eq!(jobs.admit(false), None);
         for _ in 0..40 {
             let id = jobs.configured().unwrap();
             jobs.update(&id, "failed", Some(Error::Digest));
         }
-        assert_eq!(jobs.snapshot().len(), 32);
+        assert_eq!(jobs.snapshot().len(), 29);
         assert_eq!(jobs.snapshot()[0].id, first);
         assert_eq!(jobs.snapshot()[0].status, "downloading");
-        assert_eq!(jobs.snapshot()[31].reason, Some("checksum_mismatch"));
+        assert_eq!(jobs.snapshot()[28].reason, Some("checksum_mismatch"));
         jobs.update(&first, "installed", None);
-        assert!(jobs.admit().is_some());
-        assert_eq!(jobs.admit(), None);
+        assert!(jobs.admit(false).is_some());
+        assert_eq!(jobs.admit(false), None);
     }
 }

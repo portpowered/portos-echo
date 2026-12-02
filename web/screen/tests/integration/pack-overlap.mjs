@@ -75,6 +75,7 @@ export async function checkTemplateLayout(
     });
     await settings.click();
     await refresh(page);
+    await page.getByText("Advanced", { exact: true }).click();
     await page
         .getByLabel("Pack HTTPS URL", { exact: true })
         .fill(fixture.peer.url);

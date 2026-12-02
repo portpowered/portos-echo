@@ -196,8 +196,9 @@ async fn read(state: &HttpState, uri: &Uri) -> Result<PackCatalog, StatusCode> {
     // Observe completion before scanning: an installed job must never accompany
     // a catalog captured before that job's atomic directory publication.
     let jobs = state.packs.jobs.lock().await.snapshot();
+    let tree = state.packs.tree.clone().read_owned().await;
     let mut catalog = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _permits = (permit, tree);
         scan(&root)
     })
     .await

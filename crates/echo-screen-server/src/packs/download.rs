@@ -33,16 +33,19 @@ pub(super) async fn client(ca: Option<&Path>) -> Result<Client, Error> {
     if roots.is_empty() {
         return Err(Error::Ca);
     }
-    let mut builder = Client::builder()
-        .no_proxy()
-        .tls_built_in_root_certs(false)
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never());
+    let mut builder = client_builder().tls_built_in_root_certs(false);
     for root in roots {
         builder = builder.add_root_certificate(root);
     }
     builder.build().map_err(|_| Error::Ca)
+}
+
+pub(super) fn client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
 }
 
 pub(super) async fn fetch(client: &Client, initial: &str, destination: &Path) -> Result<(), Error> {
@@ -70,7 +73,7 @@ pub(super) async fn fetch(client: &Client, initial: &str, destination: &Path) ->
     Err(Error::Download)
 }
 
-async fn body(mut response: reqwest::Response, destination: &Path) -> Result<(), Error> {
+pub(super) async fn body(mut response: reqwest::Response, destination: &Path) -> Result<(), Error> {
     if response.content_length().is_some_and(|n| n > TRANSFER_LIMIT) {
         return Err(Error::Transfer);
     }

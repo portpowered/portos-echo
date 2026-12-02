@@ -31,6 +31,16 @@ pub(super) fn replace(
     directory: &Path,
     filename: &str,
     bytes: &[u8],
+    check: impl FnMut(Stage) -> std::io::Result<()>,
+) -> Result<(), SettingsError> {
+    replace_with_confirmation(directory, filename, bytes, false, check)
+}
+
+pub(super) fn replace_with_confirmation(
+    directory: &Path,
+    filename: &str,
+    bytes: &[u8],
+    confirm: bool,
     mut check: impl FnMut(Stage) -> std::io::Result<()>,
 ) -> Result<(), SettingsError> {
     let parent = File::open(directory).map_err(|_| SettingsError::Persistence)?;
@@ -44,16 +54,34 @@ pub(super) fn replace(
         .open(&path)
         .map_err(|_| SettingsError::Persistence)?;
     let temporary = Temporary(path);
+    let target = directory.join(filename);
     let before_rename = (|| -> std::io::Result<()> {
         check(Stage::Write)?;
         file.write_all(bytes)?;
         check(Stage::FileSync)?;
         file.sync_all()?;
         check(Stage::Rename)?;
-        std::fs::rename(&temporary.0, directory.join(filename))
+        std::fs::rename(&temporary.0, &target)
     })();
     before_rename.map_err(|_| SettingsError::Persistence)?;
-    check(Stage::DirectorySync)
-        .and_then(|()| parent.sync_all())
-        .map_err(|_| SettingsError::Durability)
+    let synced = check(Stage::DirectorySync).and_then(|()| parent.sync_all());
+    if synced.is_ok() || (confirm && confirms(&file, &target, &parent)) {
+        return Ok(());
+    }
+    Err(SettingsError::Durability)
+}
+
+// Retry the directory sync only while the exact replacement is still there.
+#[cfg(unix)]
+fn confirms(file: &File, target: &Path, parent: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(written), Ok(current)) = (file.metadata(), std::fs::symlink_metadata(target)) else {
+        return false;
+    };
+    written.dev() == current.dev() && written.ino() == current.ino() && parent.sync_all().is_ok()
+}
+
+#[cfg(not(unix))]
+fn confirms(_: &File, _: &Path, _: &File) -> bool {
+    false
 }

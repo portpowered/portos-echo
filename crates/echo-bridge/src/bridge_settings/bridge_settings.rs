@@ -111,9 +111,17 @@ impl SettingsStore {
     /// # Errors
     /// Returns echo-config's validation error or a fixed persistence diagnostic.
     pub fn save(&mut self, patch: &SettingsOverlay) -> Result<bool, SettingsError> {
+        self.save_patch(patch, false)
+    }
+
+    fn save_confirmed(&mut self, patch: &SettingsOverlay) -> Result<bool, SettingsError> {
+        self.save_patch(patch, true)
+    }
+
+    fn save_patch(&mut self, patch: &SettingsOverlay, confirm: bool) -> Result<bool, SettingsError> {
         #[cfg(test)]
         if std::mem::take(&mut self.fail_next_directory_sync) {
-            return self.save_with(patch, |stage| {
+            return self.save_with_confirmation(patch, confirm, |stage| {
                 if stage == settings_atomic::Stage::DirectorySync {
                     Err(std::io::Error::other("injected sync failure"))
                 } else {
@@ -121,12 +129,22 @@ impl SettingsStore {
                 }
             });
         }
-        self.save_with(patch, |_| Ok(()))
+        self.save_with_confirmation(patch, confirm, |_| Ok(()))
     }
 
+    #[cfg(test)]
     fn save_with(
         &mut self,
         patch: &SettingsOverlay,
+        check: impl FnMut(settings_atomic::Stage) -> std::io::Result<()>,
+    ) -> Result<bool, SettingsError> {
+        self.save_with_confirmation(patch, false, check)
+    }
+
+    fn save_with_confirmation(
+        &mut self,
+        patch: &SettingsOverlay,
+        confirm: bool,
         check: impl FnMut(settings_atomic::Stage) -> std::io::Result<()>,
     ) -> Result<bool, SettingsError> {
         if self.uncertain {
@@ -140,7 +158,13 @@ impl SettingsStore {
         }
         if candidate != self.overlay {
             let text = candidate.to_toml_string()?;
-            let result = settings_atomic::replace(&self.home, "settings.toml", text.as_bytes(), check);
+            let result = settings_atomic::replace_with_confirmation(
+                &self.home,
+                "settings.toml",
+                text.as_bytes(),
+                confirm,
+                check,
+            );
             self.uncertain = matches!(result, Err(SettingsError::Durability));
             result?;
             self.overlay = candidate;

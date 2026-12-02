@@ -41,6 +41,7 @@ impl Worker {
     }
 
     async fn watch_step(&self, watch: &mut Watch) {
+        let _tree = self.files.tree.read().await;
         // A scan reads and hashes every installed pack, which is seconds of
         // CPU on the Echo. Run it only when a name, size or file identity
         // under the root has changed since the last settled scan.

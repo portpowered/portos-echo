@@ -60,6 +60,7 @@ const save = (page) =>
     page.getByRole("button", { name: "Use screen pack", exact: true });
 
 async function download(f, sha256) {
+    await f.page.getByText("Advanced", { exact: true }).click();
     await f.page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
     await f.page.getByLabel("Pack SHA-256", { exact: true }).fill(sha256);
     await f.page

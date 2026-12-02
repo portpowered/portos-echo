@@ -118,6 +118,7 @@ impl Worker {
     }
 
     async fn refresh_settings(&self, snapshot: PackSettings) -> bool {
+        let _tree = self.files.tree.read().await;
         let Some(host) = self
             .files
             .settings

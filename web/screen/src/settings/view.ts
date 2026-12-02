@@ -87,6 +87,7 @@ export function mountSettings(
         ? wifiExchange(actions)
         : undefined;
     let wifi: ReturnType<typeof mountWifi> | undefined;
+    let packView = new AbortController();
     // Set by Relink until the bridge answers with its relink error frame.
     let relinkAsked = false;
     let relinkShown = false;
@@ -133,6 +134,7 @@ export function mountSettings(
         gear.hidden = false;
         gear.setAttribute("aria-expanded", "false");
         pending?.abort();
+        packView.abort();
         wifi?.stop();
         wifi = undefined;
         portos?.stop();
@@ -346,7 +348,7 @@ export function mountSettings(
         if (endpoint) portosRow.section.append(endpoint);
         fields.append(
             accounts,
-            packControls(actions, perform, track),
+            presentation(),
             settingsSection(
                 "OpenAI",
                 settingsForm(data, saveV2, track, openAIOptions(data.settings)),
@@ -383,7 +385,7 @@ export function mountSettings(
             },
             track,
         );
-        fields.append(form, packControls(actions, perform, track));
+        fields.append(form, presentation());
         renderShared(data);
         fields.append(
             element("h2", "Bridge"),
@@ -408,6 +410,15 @@ export function mountSettings(
         });
         fields.append(link);
     }
+    function presentation() {
+        return packControls(
+            actions,
+            perform,
+            track,
+            packView.signal,
+            wifi ? () => wifi?.open(true) : undefined,
+        );
+    }
     function open(wifiOutage = false) {
         if (disposed || !panel.hidden) return;
         panel.hidden = false;
@@ -417,6 +428,7 @@ export function mountSettings(
         gear.hidden = true;
         gear.setAttribute("aria-expanded", "true");
         fields.replaceChildren();
+        packView = new AbortController();
         if (exchangeWifi) {
             wifi = mountWifi(exchangeWifi);
             fields.append(wifi.element);
@@ -467,6 +479,7 @@ export function mountSettings(
             disposed = true;
             stopWatching?.();
             pending?.abort();
+            packView.abort();
             wifi?.stop();
             portos?.stop();
             openai?.stop();
