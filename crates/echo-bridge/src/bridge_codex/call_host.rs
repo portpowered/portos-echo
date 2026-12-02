@@ -170,7 +170,9 @@ async fn admit(
     let retried = async {
         timeout_at(deadline, supervisor.restart()).await.ok()?.ok()?;
         let io = supervisor.io().ok()?;
-        timeout_at(deadline, signin_codex::authenticate(io, mode, api_key)).await.ok()
+        timeout_at(deadline, signin_codex::authenticate(io, mode, api_key))
+            .await
+            .ok()
     }
     .await;
     attempt.settle(retried.is_some_and(|retried| retried.is_ok()), None);

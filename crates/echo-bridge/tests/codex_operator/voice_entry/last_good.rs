@@ -46,7 +46,11 @@ async fn install(agent_home: bool) -> (Fixture, TcpListener) {
     fs::create_dir(&home).unwrap();
     fs::write(home.join("settings.toml"), "").unwrap();
     let base = root.join("bridge.toml");
-    let text = format!("{}\n[home]\ndir='{}'\n", fs::read_to_string(&base).unwrap(), home.display());
+    let text = format!(
+        "{}\n[home]\ndir='{}'\n",
+        fs::read_to_string(&base).unwrap(),
+        home.display()
+    );
     fs::write(base, text).unwrap();
     (fixture, listener)
 }
@@ -82,7 +86,10 @@ fn events<'a>(rows: &'a [Value], event: &str) -> Vec<&'a Value> {
 }
 
 fn launches(fixture: &Fixture) -> usize {
-    fs::read_to_string(fixture.home.join("launches")).unwrap().lines().count()
+    fs::read_to_string(fixture.home.join("launches"))
+        .unwrap()
+        .lines()
+        .count()
 }
 
 fn mode(path: &Path) -> u32 {
@@ -104,10 +111,22 @@ async fn last_good_copies_boot_state_after_ready_and_follows_a_token_rewrite() {
         saved[0]["items"],
         json!(["config", "launch", "screen_pairing", "chatgpt_auth", "settings"])
     );
-    assert!(current(&fixture, "codex-home/auth.json") == CHATGPT_AUTH, "auth copy differs");
-    assert_eq!(current(&fixture, "bridge.toml"), fs::read(root.join("bridge.toml")).unwrap());
-    assert_eq!(current(&fixture, "launch.sh"), fs::read(root.join("launch.sh")).unwrap());
-    assert_eq!(current(&fixture, "screen-token"), fs::read(root.join("screen-token")).unwrap());
+    assert!(
+        current(&fixture, "codex-home/auth.json") == CHATGPT_AUTH,
+        "auth copy differs"
+    );
+    assert_eq!(
+        current(&fixture, "bridge.toml"),
+        fs::read(root.join("bridge.toml")).unwrap()
+    );
+    assert_eq!(
+        current(&fixture, "launch.sh"),
+        fs::read(root.join("launch.sh")).unwrap()
+    );
+    assert_eq!(
+        current(&fixture, "screen-token"),
+        fs::read(root.join("screen-token")).unwrap()
+    );
     assert_eq!(current(&fixture, "home/settings.toml"), b"");
     assert_eq!(mode(&root.join("last-good")), 0o700);
     assert_eq!(mode(&root.join("last-good/current/codex-home/auth.json")), 0o600);
@@ -119,8 +138,14 @@ async fn last_good_copies_boot_state_after_ready_and_follows_a_token_rewrite() {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0]["trigger"], "admission");
     assert_eq!(saved[0]["items"], json!(["chatgpt_auth"]));
-    assert!(fs::read(fixture.home.join("auth.json")).unwrap() == ROTATED, "fake rewrite missing");
-    assert!(current(&fixture, "codex-home/auth.json") == ROTATED, "copy did not follow the rewrite");
+    assert!(
+        fs::read(fixture.home.join("auth.json")).unwrap() == ROTATED,
+        "fake rewrite missing"
+    );
+    assert!(
+        current(&fixture, "codex-home/auth.json") == ROTATED,
+        "copy did not follow the rewrite"
+    );
     let generations: Vec<_> = fs::read_dir(root.join("last-good"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -129,7 +154,11 @@ async fn last_good_copies_boot_state_after_ready_and_follows_a_token_rewrite() {
     assert_eq!(generations.len(), 1);
     assert!(fs::read(generations[0].join("codex-home/auth.json")).unwrap() == CHATGPT_AUTH);
     recorded.assert_no_secret();
-    writeln!(std::io::stdout().lock(), "last-good: ready saved 5 items; rewrite saved chatgpt_auth").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "last-good: ready saved 5 items; rewrite saved chatgpt_auth"
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -156,7 +185,11 @@ async fn last_good_config_restores_invalid_toml_at_startup() {
     assert_eq!(rejected.len(), 1);
     assert_eq!(fs::read(root.join(&rejected[0])).unwrap(), b"invalid [ toml\n");
     recorded.assert_no_secret();
-    writeln!(std::io::stdout().lock(), "last-good: invalid config restored, rejected copy kept").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "last-good: invalid config restored, rejected copy kept"
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -168,16 +201,27 @@ async fn last_good_auth_restores_after_an_api_key_overwrite_without_relink() {
     fs::write(fixture.home.join("auth.json"), API_SHAPED).unwrap();
     let started = launches(&fixture);
     let rows = cycle(&fixture, &listener, "", &mut recorded).await;
-    assert_eq!(launches(&fixture) - started, 2, "restore must retry admission exactly once");
+    assert_eq!(
+        launches(&fixture) - started,
+        2,
+        "restore must retry admission exactly once"
+    );
     let restored = events(&rows, "state.restored");
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0]["item"], "chatgpt_auth");
     assert_eq!(events(&rows, "state.restore_failed").len(), 0);
     assert_eq!(events(&rows, "auth.relink_required").len(), 0);
     assert_eq!(events(&rows, "bridge.ready").len(), 1);
-    assert!(fs::read(fixture.home.join("auth.json")).unwrap() == CHATGPT_AUTH, "auth not restored");
+    assert!(
+        fs::read(fixture.home.join("auth.json")).unwrap() == CHATGPT_AUTH,
+        "auth not restored"
+    );
     recorded.assert_no_secret();
-    writeln!(std::io::stdout().lock(), "last-good: chatgpt_auth restored, launches=2, relink=0").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "last-good: chatgpt_auth restored, launches=2, relink=0"
+    )
+    .unwrap();
 }
 
 #[tokio::test]
@@ -209,10 +253,17 @@ async fn last_good_stale_auth_fails_then_falls_through_to_relink() {
     assert_eq!(events(&rows, "state.restored").len(), 0);
     assert_eq!(events(&rows, "bridge.ready").len(), 0);
     assert_eq!(launches(&fixture) - started, 2);
-    assert!(fs::read(fixture.home.join("auth.json")).unwrap() == API_SHAPED, "live file not put back");
+    assert!(
+        fs::read(fixture.home.join("auth.json")).unwrap() == API_SHAPED,
+        "live file not put back"
+    );
     assert!(current(&fixture, "codex-home/auth.json") == STALE);
     recorded.assert_no_secret();
-    writeln!(std::io::stdout().lock(), "last-good: stale copy restore_failed, then relink").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "last-good: stale copy restore_failed, then relink"
+    )
+    .unwrap();
 }
 
 /// Poll the trace until the relink row is written; partial lines are skipped.
@@ -267,31 +318,62 @@ async fn state_cli_snapshot_list_restore_round_trip_and_lock_refusal() {
     assert_eq!(code, Some(0));
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines.len(), 2, "{stdout}");
-    assert!(lines[0].starts_with("last-good current ") && lines[0].ends_with(" config,launch,screen_pairing,chatgpt_auth,settings"));
+    assert!(
+        lines[0].starts_with("last-good current ")
+            && lines[0].ends_with(" config,launch,screen_pairing,chatgpt_auth,settings")
+    );
     assert!(lines[1].starts_with("snapshot t3-before ") && lines[1].ends_with(&format!(" {items}")));
 
-    let originals: Vec<_> = ["bridge.toml", "launch.sh", "screen-token", "home/auth.json", "home/installation_id"]
-        .iter()
-        .map(|name| (*name, fs::read(root.join(name)).unwrap()))
-        .collect();
+    let originals: Vec<_> = [
+        "bridge.toml",
+        "launch.sh",
+        "screen-token",
+        "home/auth.json",
+        "home/installation_id",
+    ]
+    .iter()
+    .map(|name| (*name, fs::read(root.join(name)).unwrap()))
+    .collect();
     fs::write(fixture.home.join("auth.json"), API_SHAPED).unwrap();
     fs::write(root.join("screen-token"), "changed").unwrap();
     fs::write(root.join("launch.sh"), "changed").unwrap();
     // A running bridge holds the run lock: restore refuses and changes nothing.
-    let lock = fs::OpenOptions::new().write(true).open(root.join("bridge.run.lock")).unwrap();
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(root.join("bridge.run.lock"))
+        .unwrap();
     lock.lock().unwrap();
     let (code, stdout, stderr) = state(&fixture, &["restore", "--tag", "t3-before"], &mut recorded).await;
-    assert_eq!((code, stdout.as_str(), stderr.as_str()), (Some(2), "", "echo-bridge: state: a bridge holds the run lock\n"));
+    assert_eq!(
+        (code, stdout.as_str(), stderr.as_str()),
+        (Some(2), "", "echo-bridge: state: a bridge holds the run lock\n")
+    );
     assert!(fs::read(fixture.home.join("auth.json")).unwrap() == API_SHAPED);
     drop(lock);
     let (code, stdout, _) = state(&fixture, &["restore", "--tag", "t3-before"], &mut recorded).await;
-    assert_eq!((code, stdout), (Some(0), format!("restored: {}\n", items.replace(',', " "))));
+    assert_eq!(
+        (code, stdout),
+        (Some(0), format!("restored: {}\n", items.replace(',', " ")))
+    );
     for (name, bytes) in &originals {
-        assert!(fs::read(root.join(name)).unwrap() == *bytes, "{name} not byte-identical");
+        assert!(
+            fs::read(root.join(name)).unwrap() == *bytes,
+            "{name} not byte-identical"
+        );
     }
     assert_eq!(mode(&root.join("launch.sh")), 0o700);
     let (code, stdout, _) = state(&fixture, &["restore", "--last-good"], &mut recorded).await;
-    assert_eq!((code, stdout.as_str()), (Some(0), "restored: config launch screen_pairing chatgpt_auth settings\n"));
+    assert_eq!(
+        (code, stdout.as_str()),
+        (
+            Some(0),
+            "restored: config launch screen_pairing chatgpt_auth settings\n"
+        )
+    );
     recorded.assert_no_secret();
-    writeln!(std::io::stdout().lock(), "state cli: snapshot/list/restore byte-identical; locked restore exit=2").unwrap();
+    writeln!(
+        std::io::stdout().lock(),
+        "state cli: snapshot/list/restore byte-identical; locked restore exit=2"
+    )
+    .unwrap();
 }

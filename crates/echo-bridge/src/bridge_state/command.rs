@@ -82,7 +82,10 @@ impl Command {
 
     fn snapshot(&self, tag: &str, out: &mut impl Write) -> Result<(), Error> {
         let private = self.private();
-        let layout = layout_from(&self.config, &[&self.config, &private.join("last-good/current/bridge.toml")])?;
+        let layout = layout_from(
+            &self.config,
+            &[&self.config, &private.join("last-good/current/bridge.toml")],
+        )?;
         let snapshots = layout.snapshots();
         let target = snapshots.join(tag);
         if target.exists() {
@@ -123,7 +126,8 @@ impl Command {
         for entry in &layout.entries {
             let files: Vec<_> = store_io::part(&set, entry).collect();
             // An API-key file is never put back as ChatGPT auth.
-            let refused = entry.item == layout::Item::ChatgptAuth && files.iter().any(|(_, bytes)| !chatgpt_shaped(bytes));
+            let refused =
+                entry.item == layout::Item::ChatgptAuth && files.iter().any(|(_, bytes)| !chatgpt_shaped(bytes));
             if files.is_empty() || refused {
                 continue;
             }
@@ -150,7 +154,9 @@ impl Command {
         }
         let mut listed = 0;
         for (kind, name, path) in sets {
-            let Ok(metadata) = std::fs::metadata(&path) else { continue };
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
             let layout = layout_for(&self.config, &path)?;
             let set = store_io::read_set(&path, &layout).map_err(|_| READ)?;
             let time = metadata.modified().map_or_else(|_| "-".into(), store_io::display_time);

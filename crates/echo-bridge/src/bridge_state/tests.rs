@@ -129,7 +129,10 @@ fn publish_keeps_the_latest_set_and_two_dated_generations_owner_only() {
         ["20231114T221320Z-1", "20231114T221320Z-2"]
     );
     assert_eq!(fs::read(last_good.join("current/codex-home/auth.json")).unwrap(), [3]);
-    assert_eq!(fs::read(last_good.join("20231114T221320Z-2/codex-home/auth.json")).unwrap(), [2]);
+    assert_eq!(
+        fs::read(last_good.join("20231114T221320Z-2/codex-home/auth.json")).unwrap(),
+        [2]
+    );
     assert_eq!(mode(&last_good.join("current")), 0o700);
     assert_eq!(mode(&last_good.join("current/codex-home")), 0o700);
     assert_eq!(mode(&last_good.join("current/codex-home/auth.json")), 0o600);
@@ -144,7 +147,11 @@ fn publish_keeps_the_latest_set_and_two_dated_generations_owner_only() {
 fn snapshot_list_and_restore_round_trip_byte_identically() {
     let install = Install::new("api_key");
     let layout = install.layout();
-    let before: Vec<_> = layout.entries.iter().map(|entry| store_io::read_live(entry).unwrap()).collect();
+    let before: Vec<_> = layout
+        .entries
+        .iter()
+        .map(|entry| store_io::read_live(entry).unwrap())
+        .collect();
     assert_eq!(
         install.run(&["snapshot", "--tag", "before-trial"]).unwrap(),
         "snapshot before-trial: config,launch,screen_pairing,portos_grant,chatgpt_auth,codex_installation,\
@@ -162,7 +169,11 @@ fn snapshot_list_and_restore_round_trip_byte_identically() {
     fs::write(install.private.join("launch.sh"), "changed\n").unwrap();
     let restored = install.run(&["restore", "--tag", "before-trial"]).unwrap();
     assert!(restored.starts_with("restored: config launch "), "{restored}");
-    let after: Vec<_> = layout.entries.iter().map(|entry| store_io::read_live(entry).unwrap()).collect();
+    let after: Vec<_> = layout
+        .entries
+        .iter()
+        .map(|entry| store_io::read_live(entry).unwrap())
+        .collect();
     assert!(before == after, "restore was not byte-identical");
     assert_eq!(mode(&install.private.join("launch.sh")), 0o700);
     assert_eq!(mode(&install.private.join("codex-home/auth.json")), 0o600);
@@ -183,10 +194,16 @@ fn restore_refuses_while_a_bridge_holds_the_run_lock() {
         install.run(&["restore", "--tag", "held"]),
         Err(Error::State("state: a bridge holds the run lock"))
     );
-    assert_eq!(fs::read(install.private.join("screen-pairing.txt")).unwrap(), b"changed");
+    assert_eq!(
+        fs::read(install.private.join("screen-pairing.txt")).unwrap(),
+        b"changed"
+    );
     drop(lock);
     install.run(&["restore", "--tag", "held"]).unwrap();
-    assert_eq!(fs::read(install.private.join("screen-pairing.txt")).unwrap(), b"synthetic-unit-pair");
+    assert_eq!(
+        fs::read(install.private.join("screen-pairing.txt")).unwrap(),
+        b"synthetic-unit-pair"
+    );
 }
 
 #[test]
@@ -206,14 +223,18 @@ fn coordinator_snapshot_restores_known_items_and_ignores_the_binary() {
     fs::write(install.private.join("codex-home/auth.json"), API_AUTH).unwrap();
     let listed = install.run(&["list"]).unwrap();
     assert!(
-        listed.contains("snapshot 20261123-signedin ") && listed.ends_with(" config,screen_pairing,chatgpt_auth,prompts\n"),
+        listed.contains("snapshot 20261123-signedin ")
+            && listed.ends_with(" config,screen_pairing,chatgpt_auth,prompts\n"),
         "{listed}"
     );
     assert_eq!(
         install.run(&["restore", "--tag", "20261123-signedin"]).unwrap(),
         "restored: config screen_pairing chatgpt_auth prompts\n"
     );
-    assert_eq!(fs::read(install.private.join("codex-home/auth.json")).unwrap(), CHATGPT_AUTH);
+    assert_eq!(
+        fs::read(install.private.join("codex-home/auth.json")).unwrap(),
+        CHATGPT_AUTH
+    );
     assert!(!install.private.join("echo-bridge.bin").exists());
 }
 
@@ -225,7 +246,10 @@ fn an_api_key_file_is_never_restored_as_chatgpt_auth() {
     fs::write(install.private.join("codex-home/auth.json"), CHATGPT_AUTH).unwrap();
     let restored = install.run(&["restore", "--tag", "api-shaped"]).unwrap();
     assert!(!restored.contains("chatgpt_auth"), "{restored}");
-    assert_eq!(fs::read(install.private.join("codex-home/auth.json")).unwrap(), CHATGPT_AUTH);
+    assert_eq!(
+        fs::read(install.private.join("codex-home/auth.json")).unwrap(),
+        CHATGPT_AUTH
+    );
 }
 
 #[test]

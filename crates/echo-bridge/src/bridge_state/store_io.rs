@@ -56,11 +56,18 @@ fn walk(directory: &Path, prefix: &str, depth: usize, files: &mut Set) -> io::Re
     }
     for child in fs::read_dir(directory)? {
         let child = child?;
-        let name = child.file_name().into_string().map_err(|_| io::ErrorKind::InvalidData)?;
+        let name = child
+            .file_name()
+            .into_string()
+            .map_err(|_| io::ErrorKind::InvalidData)?;
         if name.starts_with(".tmp-") {
             continue;
         }
-        let key = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+        let key = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
         let kind = child.file_type()?;
         if kind.is_dir() {
             walk(&child.path(), &key, depth + 1, files)?;
@@ -94,7 +101,11 @@ pub(crate) fn read_live(entry: &Entry) -> io::Result<Option<Set>> {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     };
-    let name = entry.live.file_name().and_then(|name| name.to_str()).ok_or(io::ErrorKind::InvalidInput)?;
+    let name = entry
+        .live
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(io::ErrorKind::InvalidInput)?;
     Ok(read_entry(parent, name, entry)?.map(|files| {
         files
             .into_iter()
@@ -105,7 +116,10 @@ pub(crate) fn read_live(entry: &Entry) -> io::Result<Option<Set>> {
 
 /// Where a file a set holds for this entry lives on disk.
 pub(crate) fn live_path(entry: &Entry, name: &str) -> PathBuf {
-    match name.strip_prefix(entry.key.as_str()).and_then(|rest| rest.strip_prefix('/')) {
+    match name
+        .strip_prefix(entry.key.as_str())
+        .and_then(|rest| rest.strip_prefix('/'))
+    {
         Some(rest) => entry.live.join(rest),
         None => entry.live.clone(),
     }

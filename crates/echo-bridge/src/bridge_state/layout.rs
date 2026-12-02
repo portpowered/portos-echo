@@ -80,21 +80,41 @@ impl Layout {
             entry(Item::Launch, "launch.sh".into(), private.join("launch.sh")),
         ];
         let pairing = &config.screen.pairing_token_file;
-        entries.push(entry(Item::ScreenPairing, key(&private, pairing, "screen-pairing.txt"), pairing.clone()));
+        entries.push(entry(
+            Item::ScreenPairing,
+            key(&private, pairing, "screen-pairing.txt"),
+            pairing.clone(),
+        ));
         if let Some(state) = &config.mcp.state_dir {
             entries.push(entry(Item::PortosGrant, key(&private, state, "portos"), state.clone()));
         }
         if let Some(home) = &config.codex.home {
-            entries.push(entry(Item::ChatgptAuth, "codex-home/auth.json".into(), home.join("auth.json")));
+            entries.push(entry(
+                Item::ChatgptAuth,
+                "codex-home/auth.json".into(),
+                home.join("auth.json"),
+            ));
             let installation = home.join("installation_id");
-            entries.push(entry(Item::CodexInstallation, "codex-home/installation_id".into(), installation));
+            entries.push(entry(
+                Item::CodexInstallation,
+                "codex-home/installation_id".into(),
+                installation,
+            ));
         }
         if config.live.mode == LiveMode::ApiKey {
             let credential = &config.live.credential_file;
-            entries.push(entry(Item::LiveCredential, key(&private, credential, "live-credential"), credential.clone()));
+            entries.push(entry(
+                Item::LiveCredential,
+                key(&private, credential, "live-credential"),
+                credential.clone(),
+            ));
         }
         if let Some(home) = &config.home {
-            entries.push(entry(Item::Settings, "home/settings.toml".into(), home.dir.join("settings.toml")));
+            entries.push(entry(
+                Item::Settings,
+                "home/settings.toml".into(),
+                home.dir.join("settings.toml"),
+            ));
             entries.push(entry(Item::Prompts, "home/prompts".into(), home.dir.join("prompts")));
         }
         Self {

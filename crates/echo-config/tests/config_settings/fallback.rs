@@ -8,9 +8,9 @@ fn check_overlay_accepts_valid_and_missing_files_and_matches_the_effective_warni
     let base = BridgeConfig::from_toml_str(&input).unwrap();
     let live = directory.0.join("settings.toml");
     let candidate = directory.0.join("candidate.toml");
-    assert_eq!(base.check_overlay(&live), Ok(()));
+    assert!(base.check_overlay(&live).is_ok());
     std::fs::write(&candidate, "[agent]\nmax_tool_calls=2\n").unwrap();
-    assert_eq!(base.check_overlay(&candidate), Ok(()));
+    assert!(base.check_overlay(&candidate).is_ok());
     std::fs::write(&live, "invalid [").unwrap();
     let error = base.check_overlay(&live).unwrap_err();
     assert_eq!(error.to_string(), "settings.toml: invalid TOML syntax");

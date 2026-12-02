@@ -29,7 +29,7 @@ pub use command::{Command, parse};
 use echo_config::{BridgeConfig, LiveMode};
 pub use layout::Item;
 use layout::{Layout, chatgpt_shaped, granted};
-pub(crate) use restore::{Attempt, chatgpt_auth, portos_grant};
+pub(crate) use restore::{chatgpt_auth, portos_grant};
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
 use store_io::Set;
@@ -131,7 +131,9 @@ fn gather(store: &Store, entry: &layout::Entry) -> Option<Set> {
         Item::Config => BridgeConfig::load(live).is_ok(),
         Item::Settings => store.base.check_overlay(live).is_ok(),
         Item::ChatgptAuth => store.layout.mode == LiveMode::Chatgpt && bytes.is_some_and(|bytes| chatgpt_shaped(bytes)),
-        Item::PortosGrant => files.get(&format!("{}/grant.json", entry.key)).is_some_and(|bytes| granted(bytes)),
+        Item::PortosGrant => files
+            .get(&format!("{}/grant.json", entry.key))
+            .is_some_and(|bytes| granted(bytes)),
         _ => !files.is_empty(),
     };
     usable.then_some(files)

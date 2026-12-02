@@ -8,7 +8,8 @@ use std::{
 
 const KEY: &str = "synthetic-nominated-key";
 const KEY_FILE: &[u8] = b"synthetic-nominated-key\r\n";
-pub(super) const CHATGPT_AUTH: &[u8] = b"{\"auth_mode\":\"chatgpt\", \"tokens\":{\"access_token\":\"synthetic-chat-session\"}}\n";
+pub(super) const CHATGPT_AUTH: &[u8] =
+    b"{\"auth_mode\":\"chatgpt\", \"tokens\":{\"access_token\":\"synthetic-chat-session\"}}\n";
 
 #[tokio::test]
 #[ignore = "T3 requires prebuilt echo-bridge and local Python"]

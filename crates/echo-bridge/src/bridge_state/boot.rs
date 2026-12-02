@@ -31,7 +31,10 @@ pub fn boot(args: &[String]) {
     let mut restored = Vec::new();
     let mut failed = Vec::new();
     match repair_config(&config_path, &private) {
-        Ok(true) => restored.push(Restored { item: "config", file: "bridge.toml" }),
+        Ok(true) => restored.push(Restored {
+            item: "config",
+            file: "bridge.toml",
+        }),
         Ok(false) => (),
         Err(reason) => failed.push(("config", reason)),
     }
@@ -44,7 +47,10 @@ pub fn boot(args: &[String]) {
     };
     let layout = layout::Layout::new(&config_path, &base);
     match repair_settings(&layout, &base) {
-        Ok(true) => restored.push(Restored { item: "settings", file: "settings.toml" }),
+        Ok(true) => restored.push(Restored {
+            item: "settings",
+            file: "settings.toml",
+        }),
         Ok(false) => (),
         Err(reason) => failed.push(("settings", reason)),
     }
