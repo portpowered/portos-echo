@@ -22,7 +22,9 @@ pub(super) async fn read(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> (V
     let length = usize::try_from(header["payload_length"].as_u64().unwrap_or(0)).unwrap();
     (header, bytes[bytes.len() - length..].to_vec())
 }
-async fn frame(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Result<Option<(Value, Vec<u8>)>> {
+pub(super) async fn frame(
+    stream: &mut (impl tokio::io::AsyncRead + Unpin),
+) -> std::io::Result<Option<(Value, Vec<u8>)>> {
     let mut bytes = Vec::new();
     loop {
         let mut byte = [0];

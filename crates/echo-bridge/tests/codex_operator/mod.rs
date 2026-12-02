@@ -4,6 +4,8 @@ mod configured;
 mod device;
 mod fixture;
 mod host;
+#[path = "voice_entry/idle_probe.rs"]
+mod idle_probe;
 mod recovery;
 mod settings_link;
 mod tools;

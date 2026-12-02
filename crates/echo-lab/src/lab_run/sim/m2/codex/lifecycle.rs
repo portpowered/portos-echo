@@ -143,20 +143,30 @@ impl Owner {
 #[ignore = "T3 requires prebuilt production echo-bridge and offline Codex pin"]
 async fn codex_lifecycle_idle_probe_completes_before_first_wake() {
     tokio::time::timeout(DEADLINE, async {
-        let mut owner = Owner::start(120, false).await;
-        loop {
-            let trace = owner.trace();
-            assert!(
-                !owner.bridge.exited().unwrap(),
-                "idle bridge exited: {:?}",
-                trace.records
-            );
-            assert_eq!(trace.records.iter().filter(|r| r["event"] == "run.started").count(), 0);
-            if trace.records.iter().any(|r| r["event"] == "wyoming.probe_ok") {
-                break;
-            }
-            tokio::task::yield_now().await;
+        let (observe, mut events) = mpsc::unbounded_channel();
+        let (release, resume) = mpsc::channel(1);
+        let observer = peer::Observer {
+            events: observe,
+            resume,
+        };
+        let mut owner = Owner::start_observed(120, false, Some(observer)).await;
+        // The second idle describe proves the owner consumed the first Info.
+        for _ in 0..2 {
+            assert_eq!(events.recv().await, Some(peer::Phase::Control("describe".into())));
         }
+        let trace = owner.trace();
+        assert!(!owner.bridge.exited().unwrap());
+        assert_eq!(trace.records.iter().filter(|r| r["event"] == "run.started").count(), 0);
+        assert_eq!(
+            trace
+                .records
+                .iter()
+                .filter(|r| r["event"] == "wyoming.probe_ok")
+                .count(),
+            0
+        );
+        // Release the peer's final EOF checkpoint after collecting the bridge.
+        release.send(()).await.unwrap();
         owner.run(1).await;
         owner.close(1).await;
     })

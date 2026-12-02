@@ -154,9 +154,15 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
 
 fn trace(value: Value<'_>) -> Result<crate::TraceConfig, ConfigError> {
     let mut fields = Fields::new(value, "trace")?;
-    let result = crate::TraceConfig {
-        payloads: fields.optional("payloads")?.unwrap_or(true),
-    };
+    let mut result = crate::TraceConfig::default();
+    result.payloads = fields.optional("payloads")?.unwrap_or(result.payloads);
+    let max_file_mib: Option<u64> = fields.optional("max_file_mib")?;
+    if let Some(mib) = max_file_mib {
+        result.max_file_bytes = mib
+            .checked_mul(crate::MIB)
+            .filter(|bytes| *bytes > 0)
+            .ok_or_else(|| ConfigError::new("trace.max_file_mib", "invalid type or value"))?;
+    }
     fields.finish()?;
     Ok(result)
 }

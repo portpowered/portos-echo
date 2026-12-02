@@ -34,7 +34,6 @@ async fn t3_a1_socket_unix_audio_and_precedence() {
         let mut bridge = setup.bridge(&live.url);
         let pid = bridge.child.id().unwrap();
         assert_eq!(bridge.line().await, r#"{"event":"bridge.ready"}"#);
-        wait_trace(&setup.trace, "wyoming.probe_ok", 1).await;
         satellite.signal("-USR1").await;
         wait_trace(&setup.trace, "mic.frames", 1).await;
         timeout(LIMIT, async {
@@ -157,7 +156,7 @@ async fn t3_a1_socket_absent_rolls_back_to_tcp() {
 #[ignore = "T3 uses prebuilt Linux bridge and a private loopback namespace"]
 async fn t3_a1_socket_refused_rolls_back_then_prefers_unix() {
     isolated("t3_a1_socket_refused_rolls_back_then_prefers_unix", async {
-        let setup = Fixture::new();
+        let mut setup = Fixture::new();
         drop(UnixListener::bind(&setup.socket).unwrap());
         let stale = identity(&setup.socket);
         let tcp = TcpListener::bind(TCP).await.unwrap();
@@ -169,7 +168,7 @@ async fn t3_a1_socket_refused_rolls_back_then_prefers_unix() {
         let mut satellite = setup.start().await;
         drop(peer);
         satellite.wait_for_log("client connected").await;
-        wait_trace(&setup.trace, "wyoming.probe_ok", 1).await;
+        observe_mute_window(&mut setup, &mut satellite).await;
         assert_eq!(bridge.child.id(), Some(pid));
         assert_eq!(listener_counts(&setup.socket), (1, 1));
         assert_no_tcp(&tcp).await;
@@ -212,7 +211,7 @@ async fn t3_a1_socket_outage_recovers_without_restart() {
 #[ignore = "T3 uses prebuilt Linux bridge and a private loopback namespace"]
 async fn t3_a1_socket_duplicate_and_restart_lifecycle() {
     isolated("t3_a1_socket_duplicate_and_restart_lifecycle", async {
-        let setup = Fixture::new();
+        let mut setup = Fixture::new();
         let mut satellite = setup.start().await;
         let live = bridge_peer::Live::bind_frames(0).await;
         let mut bridge = setup.bridge(&live.url);
@@ -225,8 +224,9 @@ async fn t3_a1_socket_duplicate_and_restart_lifecycle() {
         reject_endpoint(&setup, "Wyoming socket already owned").await;
         assert_eq!(identity(&setup.socket), inode);
         assert_eq!(listener_counts(&setup.socket), (1, 0));
-        let probes = event_count(&setup.trace, "wyoming.probe_ok");
-        wait_trace(&setup.trace, "wyoming.probe_ok", probes + 1).await;
+        // Exercise the original socket after the duplicate owner is refused.
+        // The native satellite must deliver both mute edges to the same bridge.
+        observe_mute_window(&mut setup, &mut satellite).await;
         writeln!(io::stdout(), "duplicate exit=1 inode={inode:?} Unix listeners=1 TCP listeners=0 directory={directory_mode:04o} socket={socket_mode:04o}").unwrap();
         for (generation, signal) in ["-TERM", "-KILL"].into_iter().enumerate() {
             let old = identity(&setup.socket);
@@ -385,6 +385,13 @@ async fn reject_endpoint(setup: &Fixture, expected: &str) {
 fn identity(path: &Path) -> (u64, u64) {
     let metadata = path.symlink_metadata().unwrap();
     (metadata.dev(), metadata.ino())
+}
+
+async fn observe_mute_window(setup: &mut Fixture, satellite: &mut fixture::Satellite) {
+    setup.toggle_mic();
+    satellite.wait_for_log("mic mute button: 1").await;
+    setup.toggle_mic();
+    wait_trace(&setup.trace, "mic.mute_window", 1).await;
 }
 
 async fn tcp_describe(listener: &TcpListener) -> Peer<TcpStream> {

@@ -437,8 +437,9 @@ a manual base edit still needs reload/restart. Prompt editing is independent of 
 | `screen_pack` | Sparse settings.toml root only: omitted chooses highest installed template, empty string disables packs, exact local name or name@version selects installed data. Never triggers a voice restart. | selection save / no |
 | `audit` | Required audit table. | restart / no |
 | `audit.log_dir` | Required literal directory path; runtime creates private audit files. | restart / no |
-| `trace` | Optional private delegation trace table; omitted or empty uses defaults. Remove before restoring an older binary. | restart / no |
+| `trace` | Optional private trace table. Omission or an empty table uses defaults. | restart / no |
 | `trace.payloads` | Boolean, default `true`; `false` disables task/request/response/answer capture while retaining lifecycle metadata. Credentials and account/installation identifiers are redacted; captured objects are capped at 64 KiB. Invalid types and unknown trace keys fail offline with sanitized diagnostics. | restart / no |
+| `trace.max_file_mib` | Positive integer per file, default 16 MiB. Its byte equivalent must fit in an unsigned 64-bit integer. The bridge keeps up to two rotated files. | restart / no |
 | `chatgpt_auth` | Optional legacy endpoint table, all defaults from config_auth.rs; current app-server ChatGPT path owns its own endpoints and ignores these overrides. | restart / no |
 | `chatgpt_auth.issuer` | Default `https://auth.openai.com`; safe endpoint URL as below. | restart / no |
 | `chatgpt_auth.client_id` | Default `app_EMoamEEZ73f0CkXaXp7hrann` (public Codex OAuth client); nonblank text, no controls. Not an account identifier or secret. | restart / no |
@@ -490,6 +491,18 @@ is `true` for a named match, `false` for a miss or default selection with a usab
 when no usable V3 list was returned. When a usable list rejects a named voice, `call.voice_dropped`
 records `configured_voice` and `listed_count` before the start marker. These events describe the request
 that left the bridge.
+
+## Private trace files
+
+Read private trace history oldest first as `bridge.trace.2`, `bridge.trace.1`, then `bridge.trace`, skipping
+missing archives. An explicit trace filename uses the same suffixes. The bridge creates new trace files with
+mode 0600. Retained files keep their existing modes through startup and rotation. Startup retires files over
+the configured cap and removes incomplete final rows. A live reader must reopen the active filename when
+its inode changes to see rows after rotation.
+
+Before downgrading to a binary that predates trace rotation, remove `trace.max_file_mib` from each base
+configuration the old binary might load, including any saved copy selected for rollback. If the binary
+predates the trace table itself, remove the whole table.
 
 ## Camera snapshots
 

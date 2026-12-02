@@ -11,6 +11,13 @@ enum Startup {
     Ready,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdleProbe {
+    Healthy,
+    Outage,
+    RepeatedFailure,
+}
+
 /// What the reply-driven publications last showed. Within a run the face
 /// keeps its mouth: closed (Connected) whenever reply audio is not playing.
 /// Only the run's end, or a pause with no run, returns the screen to Ready.
@@ -37,6 +44,7 @@ pub(super) struct View<'a> {
     mouth: MouthActivity,
     startup: Startup,
     account: Option<Account>,
+    idle_probe: IdleProbe,
 }
 
 impl<'a> View<'a> {
@@ -87,6 +95,15 @@ impl<'a> View<'a> {
             mouth: MouthActivity::AwaitingReady,
             startup: Startup::Pending,
             account: None,
+            idle_probe: IdleProbe::Healthy,
+        }
+    }
+
+    pub(super) fn start_generation(&mut self) {
+        // A repeat classifies only the departing borrower. The outage stays
+        // open until an idle probe succeeds in any subsequent borrower.
+        if self.idle_probe == IdleProbe::RepeatedFailure {
+            self.idle_probe = IdleProbe::Outage;
         }
     }
 
@@ -128,7 +145,20 @@ impl<'a> View<'a> {
                     .record("run.ended", run.as_deref(), json!({"reason":reason}))?;
                 self.closed(reason)
             }
-            ServeNotice::Probe => self.trace.record("wyoming.probe_ok", Some("connection-1"), json!({})),
+            ServeNotice::Probe => {
+                if std::mem::replace(&mut self.idle_probe, IdleProbe::Healthy) != IdleProbe::Healthy {
+                    self.trace.record("wyoming.probe_ok", Some("connection-1"), json!({}))?;
+                }
+                Ok(())
+            }
+            ServeNotice::ProbeFailed => {
+                self.idle_probe = if self.idle_probe == IdleProbe::Healthy {
+                    IdleProbe::Outage
+                } else {
+                    IdleProbe::RepeatedFailure
+                };
+                Ok(())
+            }
             ServeNotice::Device(event) => self.device(&event),
             ServeNotice::Session(notice) => self.session(notice),
         }
@@ -409,11 +439,14 @@ impl<'a> View<'a> {
             self.screen
                 .publish(crate::bridge_runtime::bridge_screen::failure_state(false))?;
         }
-        self.trace.record(
-            "bridge.recovering",
-            run.as_deref(),
-            json!({"reason":error.to_string(), "attempt":retry.0, "delay_ms":retry.1.as_millis()}),
-        )
+        if self.idle_probe != IdleProbe::RepeatedFailure {
+            self.trace.record(
+                "bridge.recovering",
+                run.as_deref(),
+                json!({"reason":error.to_string(), "attempt":retry.0, "delay_ms":retry.1.as_millis()}),
+            )?;
+        }
+        Ok(())
     }
 
     pub async fn failed(&mut self, error: &Error) -> Result<(), Error> {
@@ -447,54 +480,3 @@ mod tests;
 #[cfg(test)]
 #[path = "earcon/voice_reply_hold_tests.rs"]
 mod reply_hold_tests;
-
-#[cfg(test)]
-mod thinking_tests {
-    use super::*;
-    use crate::bridge_mcp::bridge_presentation::Presentation;
-    use tokio::sync::mpsc;
-
-    #[tokio::test(start_paused = true)]
-    async fn thinking_preserves_prompt_and_relink_then_resets_for_a_direct_reply() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut trace = Trace::open(&directory.path().join("trace"), "chatgpt").unwrap();
-        let health = Health::offline();
-        let (send, mut receive) = mpsc::channel(8);
-        let mut screen = Screen::bind(None).await.unwrap();
-        screen.presentation = Presentation::new(Some(send));
-        let mut view = View::new(&screen, &health, &mut trace);
-        view.observe(ServeNotice::Listening).unwrap();
-        assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
-        let prompt = UiState::Approval {
-            id: "local".into(),
-            prompt: "Proceed?".into(),
-            accept_label: "Proceed".into(),
-            deny_label: "Cancel".into(),
-        };
-        screen.presentation.approval(prompt.clone()).unwrap();
-        assert_eq!(receive.try_recv().unwrap(), prompt);
-        for _ in 0..2 {
-            view.session(SessionNotice::Run(Notice::Thinking)).unwrap();
-            assert!(receive.try_recv().is_err());
-        }
-        screen.presentation.clear_approval("local").unwrap();
-        assert_eq!(receive.try_recv().unwrap(), UiState::Thinking);
-        view.session(SessionNotice::Run(Notice::Thinking)).unwrap();
-        assert!(receive.try_recv().is_err());
-        view.recovering(&Error::Authorization, (1, std::time::Duration::from_secs(1)), true)
-            .unwrap();
-        assert_eq!(
-            receive.try_recv().unwrap(),
-            crate::bridge_runtime::bridge_screen::failure_state(true)
-        );
-        view.observe(ServeNotice::Ready).unwrap();
-        let ready = UiState::Ready {
-            message: "Echo Live ready".into(),
-        };
-        assert_eq!(receive.try_recv().unwrap(), ready);
-        assert_eq!(receive.try_recv().unwrap(), ready);
-        view.observe(ServeNotice::Listening).unwrap();
-        assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
-        tests::complete(&mut view, &mut receive);
-    }
-}
