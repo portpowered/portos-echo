@@ -8,6 +8,7 @@ const CODE: &str = "TEST-CODE";
 const DEVICE: &str = "synthetic-device";
 const AUTHORIZATION: &str = "synthetic-authorization";
 const VERIFIER: &str = "synthetic-verifier";
+const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
 const ISSUER_TIMEOUT: Duration = Duration::from_secs(8);
 
 struct Issuer {
@@ -105,8 +106,13 @@ impl Issuer {
         assert_eq!(fields["code_verifier"], VERIFIER);
         assert_eq!(fields["redirect_uri"], format!("{}/deviceauth/callback", self.origin));
         let claims = json!({"exp": 4_000_000_000_u64, "email": "local@example.invalid",
-            "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
-        let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
+            "https://api.openai.com/auth":{"chatgpt_account_id":ACCOUNT,"chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
+        let token = format!(
+            "{}.{}.{}",
+            URL_SAFE_NO_PAD.encode(br#"{"alg":"none","typ":"JWT"}"#),
+            URL_SAFE_NO_PAD.encode(claims.to_string()),
+            URL_SAFE_NO_PAD.encode(b"synthetic-signature")
+        );
         let issued = json!({"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh"});
         respond(stream, 200, issued.clone()).await;
         issued
@@ -115,6 +121,35 @@ impl Issuer {
     async fn assert_idle(&self) {
         assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(self.listener.poll_accept(cx).is_pending())).await);
     }
+}
+
+async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!("chatgpt_base_url = \"http://{address}/backend-api\"\n"),
+    )
+    .unwrap();
+    tokio::spawn(async move {
+        // A successful login refreshes managed configuration before publishing
+        // completion. These routes keep that reload on the same test boundary.
+        loop {
+            let mut stream = listener.accept().await.unwrap().0;
+            let request = bridge_wire_auth::request(&mut stream).await;
+            let route = request.lines().next().unwrap();
+            let reply = match route {
+                "GET /backend-api/wham/config/bundle HTTP/1.1" => json!({}),
+                "GET /backend-api/wham/settings/user HTTP/1.1" => json!({"commit_attribution_enabled":false}),
+                "GET /backend-api/wham/accounts/check HTTP/1.1" | "GET /api/codex/accounts/check HTTP/1.1" => {
+                    json!({"accounts":[{"id":ACCOUNT,"workspace_backend_origin":"https://chatgpt.com",
+                        "account_routing_override":"NO_CONSTRAINT"}]}) // lint-rules: allow-literal inert workspace routing value
+                }
+                _ => panic!("unexpected managed account route: {route}"),
+            };
+            respond(stream, 200, reply).await;
+        }
+    })
 }
 
 async fn respond(mut stream: TcpStream, status: u16, reply: Value) {
@@ -130,6 +165,9 @@ fn operator_config(root: &Path) -> PathBuf {
     std::fs::create_dir(root.join("credentials")).unwrap();
     std::fs::write(root.join("credentials/screen-pairing.txt"), "synthetic-screen-pair\n").unwrap();
     let home = root.join("codex-home");
+    let mut owner = SupervisorConfig::new(PathBuf::new(), home.clone());
+    owner.home_mode = HomeMode::Chatgpt;
+    drop(LocalHome::reserve(&owner).unwrap());
     let config_text = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
         &config,
@@ -148,6 +186,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     let root = tempfile::tempdir().unwrap();
     let auth = operator_config(root.path());
     let issuer = Issuer::bind().await;
+    let managed = managed_backend(auth.parent().unwrap()).await;
     let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
     let prompt = issuer.prompt(&mut process).await;
     let address = signin_screen(&mut process).await;
@@ -186,6 +225,8 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     assert_eq!(std::fs::read(&auth).unwrap(), before);
     assert!(!root.path().join("credential").exists());
     issuer.assert_idle().await;
+    managed.abort();
+    assert!(managed.await.unwrap_err().is_cancelled());
 }
 
 #[tokio::test]
@@ -193,12 +234,8 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
 async fn t3_embedded_device_code_signin_refusal_keeps_existing_auth() {
     let root = tempfile::tempdir().unwrap();
     let auth = operator_config(root.path());
-    let mut config = SupervisorConfig::new(PathBuf::new(), auth.parent().unwrap().to_path_buf());
-    config.home_mode = HomeMode::Chatgpt;
-    let owner = LocalHome::reserve(&config).unwrap();
     let prior = b"synthetic prior state";
     std::fs::write(&auth, prior).unwrap();
-    drop(owner);
     let issuer = Issuer::bind().await;
     let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
     let prompt = issuer.prompt(&mut process).await;
