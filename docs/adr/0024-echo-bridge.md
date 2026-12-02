@@ -210,10 +210,12 @@ Each audience retains its own access token. An unsuccessful backup write leaves 
 the old copy fenced. The guard lives beside `current`, so snapshot replacement cannot reset it.
 
 Port OS recovery requires the configured destination, a current generation and the exact saved grant bytes.
-An explicit null grant signals relink, including after an uncertain refresh. A known-current copy for a missing
-or damaged live file is staged and marked attempted before one issuer refresh. An issuer-approved replacement
-is the success signal. A failed attempt requires a fresh link. The existing ChatGPT recovery uses the app
-server's account read and can put back the original file after a failed attempt.
+An explicit null grant signals relink, including after an uncertain refresh. The CLI and automatic recovery
+can stage a known-current copy for a missing or damaged live file. Startup verifies the installed bytes and
+marks the attempt durably before the issuer refresh. An issuer-approved replacement is the success signal.
+If the attempt fails or the process exits before committing the replacement, the old grant stays fenced.
+A newly approved pairing advances past that fence. The existing ChatGPT recovery uses the app server's
+account read and can put back the original file after a failed attempt.
 
 ## M5 simulated epoch amendment (2026-11-16)
 
