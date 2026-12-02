@@ -159,7 +159,6 @@ fn reconcile(path: &Path, stat: Option<Metadata>, cap: u64) -> io::Result<Option
         if (stat.dev(), stat.ino()) != (opened.dev(), opened.ino()) {
             return Err(io::Error::other("trace file changed during open"));
         }
-        restrict_permissions(&file, &opened)?;
     }
     let len = complete_len(&mut file, opened.len())?;
     if len != opened.len() {

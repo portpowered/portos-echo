@@ -39,8 +39,10 @@ async fn t3_trace_rotation_retains_forty_mib_and_configured_bridge_continues() {
         next - 1,
     )
     .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
     let listener = configure_peer(&fixture).await;
     boot_ready(&fixture, &listener).await;
+    assert_eq!(mode(&path), 0o640);
     let rows = trace(&path);
     assert_eq!(rows[2047]["id"], "10239");
     assert_eq!(rows[2048]["event"], "bridge.started");
@@ -87,7 +89,7 @@ async fn t3_trace_rotation_restart_retires_over_cap_files_and_repairs_tail() {
     assert!(!older.exists());
     assert_eq!(fs::read(&recent).unwrap(), eligible);
     assert_eq!(trace(&path)[0]["event"], "bridge.started");
-    assert_eq!(mode(&recent), 0o600);
+    assert_eq!(mode(&recent), 0o640);
     assert_eq!(mode(&path), 0o600);
     assert_eq!(fs::read_to_string(&sentinel).unwrap(), "unrelated");
     assert_eq!(mode(&sentinel), sentinel_mode);
@@ -95,7 +97,7 @@ async fn t3_trace_rotation_restart_retires_over_cap_files_and_repairs_tail() {
     assert!(active_bytes <= MIB);
     writeln!(
         std::io::stdout(),
-        "startup_cap_mib=1 active_bytes={active_bytes} recent_bytes={} oldest_retired=true active_mode=0600 recent_mode=0600",
+        "startup_cap_mib=1 active_bytes={active_bytes} recent_bytes={} oldest_retired=true active_mode=0600 recent_mode=0640",
         eligible.len(),
     )
     .unwrap();

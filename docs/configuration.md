@@ -486,9 +486,10 @@ that left the bridge.
 ## Private trace files
 
 Read private trace history oldest first as `bridge.trace.2`, `bridge.trace.1`, then `bridge.trace`, skipping
-missing archives. An explicit trace filename uses the same suffixes. Each file is private (mode 0600).
-Startup retires files over the configured cap and removes incomplete final rows. A live reader must reopen
-the active filename when its inode changes to see rows after rotation.
+missing archives. An explicit trace filename uses the same suffixes. The bridge creates new trace files with
+mode 0600. Retained files keep their existing modes through startup and rotation. Startup retires files over
+the configured cap and removes incomplete final rows. A live reader must reopen the active filename when
+its inode changes to see rows after rotation.
 
 Before downgrading to a binary that predates trace rotation, remove `trace.max_file_mib` from each base
 configuration the old binary might load, including any saved copy selected for rollback. If the binary
