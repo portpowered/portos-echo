@@ -87,7 +87,7 @@ impl AccountPeer {
 
 impl LocalTransport for AccountPeer {
     fn step<'a>(&'a mut self, outgoing: Option<&'a Value>) -> LocalFuture<'a, LocalProgress> {
-        Box::pin(async {
+        Box::pin(async move {
             if let Some(request) = outgoing {
                 self.handle(request)?;
                 Ok(LocalProgress::Sent)
