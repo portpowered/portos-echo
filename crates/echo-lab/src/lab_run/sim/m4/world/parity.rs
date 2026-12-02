@@ -3,6 +3,10 @@ use super::*;
 use std::io::Write;
 use tokio::process::Command;
 
+pub(super) fn declaration_path(root: &Path) -> std::path::PathBuf {
+    root.join("model-declarations.json")
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Fixture {
     pub(super) configured: bool,
@@ -36,12 +40,7 @@ impl Fixture {
         mcp: &echo_spoof_mcp::Snapshot,
     ) -> Result<(), String> {
         if self.configured {
-            let mut ordinary = snapshot.clone();
-            ordinary
-                .as_object_mut()
-                .ok_or("B0: malformed provider snapshot")?
-                .remove("declarations");
-            return receipts::merge_mode(trace, &ordinary, mcp, false, false);
+            return receipts::merge_mode(trace, snapshot, mcp, false, false);
         }
         if snapshot["external"] != 0
             || snapshot["appends"] != json!(["delegation-local"])

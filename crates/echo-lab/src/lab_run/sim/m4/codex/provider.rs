@@ -41,9 +41,18 @@ impl Provider {
     }
 
     #[cfg(all(test, feature = "codex-embed"))]
-    pub(super) async fn start_parity(python: &str, configured: bool) -> Result<Self, String> {
+    pub(super) async fn start_parity(
+        python: &str,
+        configured: bool,
+        declarations: &std::path::Path,
+    ) -> Result<Self, String> {
         let tools = if configured { catalog() } else { json!([]) };
-        Self::start(python, json!({"tools":tools,"parity":configured}), (false, false)).await
+        Self::start(
+            python,
+            json!({"tools":tools,"parity":configured,"declarations":declarations}),
+            (false, false),
+        )
+        .await
     }
 
     async fn start(python: &str, configuration: Value, mode: (bool, bool)) -> Result<Self, String> {

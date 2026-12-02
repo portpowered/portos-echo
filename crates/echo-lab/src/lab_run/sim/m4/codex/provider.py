@@ -163,7 +163,8 @@ try:
             elif command.get('mcp'):
                 delegation = tools_provider.McpDelegation(command['tools'])
             elif 'parity' in command:
-                delegation = tools_provider.ParityDelegation(command['tools'], command['parity'])
+                delegation = tools_provider.ParityDelegation(command['tools'], command['parity'],
+                                                             command['declarations'])
             else:
                 delegation = tools_provider.Delegation(command['tools'], command['negative'],
                                                        command.get('exhausted', False), command.get('emotion', False))

@@ -184,7 +184,8 @@ impl Case {
     async fn provider(&self, options: &Options, negative: bool) -> Result<Provider, String> {
         #[cfg(all(test, feature = "codex-embed"))]
         if let Some(fixture) = self.parity {
-            return Provider::start_parity(&options.python, fixture.configured).await;
+            let root = &self.root.as_ref().ok_or("B0: missing fixture root")?.0;
+            return Provider::start_parity(&options.python, fixture.configured, &parity::declaration_path(root)).await;
         }
         Provider::start_mode(&options.python, negative, self.emotion, self.hold_model).await
     }
@@ -284,12 +285,25 @@ impl Case {
             errors.extend(closed.err());
         }
         self.snapshot = snapshot;
+        #[cfg(all(test, feature = "codex-embed"))]
+        if self.parity.is_some() {
+            errors.extend(self.read_declarations().err());
+        }
         errors.extend(self.remove_root().err());
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors.join("; "))
         }
+    }
+    #[cfg(all(test, feature = "codex-embed"))]
+    fn read_declarations(&mut self) -> Result<(), String> {
+        let root = &self.root.as_ref().ok_or("B0: missing fixture root")?.0;
+        let declarations =
+            std::fs::File::open(parity::declaration_path(root)).map_err(|_| "B0: missing observed declarations")?;
+        self.snapshot["declarations"] =
+            serde_json::from_reader(declarations).map_err(|_| "B0: invalid observed declarations")?;
+        Ok(())
     }
     async fn collect_screen(&mut self) -> Result<(), String> {
         if let Some(mut screen) = self.screen.take() {
