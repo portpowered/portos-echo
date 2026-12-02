@@ -297,17 +297,21 @@ async fn prior_attempts_are_ignored<'a>(
     assert_eq!(journey.login_count(), login_count);
     journey.relink().await;
     let fresh = restarted_challenge(&journey, &mut reconnected).await;
-    for stale in prior {
-        assert_ne!(*stale, fresh);
-        journey.screen_action("cancel_open_ai_signin", stale).await;
-        journey.screen_action("renew_open_ai_signin", stale).await;
-    }
+    send_stale(&journey, prior, &fresh).await;
     assert_eq!(restarted_challenge(&journey, &mut journey.events().await).await, fresh);
     assert_eq!(journey.login_count(), login_count + 1);
     journey.screen_action("cancel_open_ai_signin", &fresh).await;
     terminal(&mut reconnected, CANCELLED).await;
     drop(reconnected);
     journey.finish(1).await;
+}
+
+async fn send_stale<'a>(journey: &Journey, prior: impl Iterator<Item = &'a String>, fresh: &str) {
+    for stale in prior {
+        assert_ne!(stale, fresh);
+        journey.screen_action("cancel_open_ai_signin", stale).await;
+        journey.screen_action("renew_open_ai_signin", stale).await;
+    }
 }
 
 /// The trace keeps the first process's health and operator rows, so check the screen only.
