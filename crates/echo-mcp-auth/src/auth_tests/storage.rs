@@ -102,6 +102,11 @@ fn t2_portos_grant_schema_roundtrip_and_invalid_versions_or_keys() {
     let (_, reloaded) = Store::open(&mock_options, "https://example.invalid").unwrap(); // lint-rules: allow-literal offline store reload
     assert!(reloaded.grant.is_none());
     assert_eq!(reloaded.grant_generation, Some(u64::MAX));
+    assert_invalid_grant_records(&validator, &mock_options, &linked);
+}
+
+fn assert_invalid_grant_records(validator: &jsonschema::Validator, options: &AuthOptions<LinkClient>, linked: &Value) {
+    let path = options.storage_dir.join("grant.json");
     for bad in [
         json!({"version":2}),
         json!({"private_key_jwk":{"kty":"EC"}}),
@@ -114,12 +119,12 @@ fn t2_portos_grant_schema_roundtrip_and_invalid_versions_or_keys() {
         }
         assert!(!validator.is_valid(&value));
         let bytes = serde_json::to_vec(&value).unwrap();
-        std::fs::write(dir.path().join("grant.json"), &bytes).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
         error(
-            Store::open(&mock_options, "https://example.invalid"), // lint-rules: allow-literal store identity fixture serialized locally without network access
+            Store::open(options, "https://example.invalid"), // lint-rules: allow-literal store identity fixture serialized locally without network access
             AuthError::Storage,
         );
-        assert_eq!(std::fs::read(dir.path().join("grant.json")).unwrap(), bytes);
+        assert!(std::fs::read(&path).unwrap() == bytes, "invalid record was replaced");
     }
 }
 
