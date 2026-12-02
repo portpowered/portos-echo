@@ -7,6 +7,7 @@ checked against the SHA-256 digest GitHub publishes for it.
 
     codex_release.py resolve <root>   print tag=, version= and commit= lines
     codex_release.py host <root>      provision the Linux x86_64 app server, print its path
+    codex_release.py embed <root>     provision the reviewed embedded Cargo source
 """
 import datetime
 import email.utils
@@ -18,6 +19,7 @@ import pathlib
 import platform
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -158,10 +160,11 @@ def minimum(root):
     return floor
 
 
-def resolve(root):
+def resolve(root, requested=None):
     """The release to use: its tag, version, commit and published asset digests."""
     floor = minimum(root)
-    requested = os.environ.get('CODEX_RELEASE', '').strip()
+    if requested is None:
+        requested = os.environ.get('CODEX_RELEASE', '').strip()
     if requested:
         if version(requested) is None:
             raise ValueError('CODEX_RELEASE must name a stable rust-v release tag')
@@ -331,12 +334,76 @@ def host(root):
     return binary
 
 
+def embedded_release(root, refresh):
+    if refresh:
+        # Prefer the newest permitted release even if the child is using an override.
+        return resolve(root, requested='')
+    record = tomllib.loads((root / 'third_party/codex/embedded-source.toml').read_text())
+    tag, commit = record.get('tag'), record.get('commit')
+    release = version(tag) if isinstance(tag, str) else None
+    if release is None or release < minimum(root) or not re.fullmatch(r'[0-9a-f]{40}', str(commit)):
+        raise ValueError('invalid embedded source identity')
+    return {'tag': tag, 'version': '.'.join(map(str, release)), 'commit': commit}
+
+
+def fetch_embedded_source(checkout, commit):
+    def git(*args):
+        return subprocess.run(['git', '-c', 'core.autocrlf=false', '-C', str(checkout), *args],
+                              check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+
+    git('init', '--quiet')
+    git('fetch', '--quiet', '--depth=1', REPOSITORY + '.git', commit)
+    if git('rev-parse', 'FETCH_HEAD') != commit:
+        raise ValueError('wrong embedded source identity')
+    git('checkout', '--quiet', '--detach', commit)
+
+
+def stage_embedded_release(root, release):
+    cache = root / '.cache'
+    helper = root / 'third_party/codex/prepare_source.py'
+    source = cache / f"codex-embed-{release['commit']}-{digest(helper)}"
+    active = cache / 'codex-embed'
+    cache.mkdir(exist_ok=True)
+    if active.exists() and not active.is_symlink():
+        raise ValueError('embedded source path exists and is not a managed symlink')
+    with tempfile.TemporaryDirectory(prefix='prepare-codex-', dir=cache) as temp:
+        work = pathlib.Path(temp)
+        if not source.is_dir():
+            checkout = work / 'source'
+            checkout.mkdir()
+            fetch_embedded_source(checkout, release['commit'])
+            manifest = tomllib.loads((checkout / 'codex-rs/Cargo.toml').read_text())
+            if manifest['workspace']['package']['version'] != release['version']:
+                raise ValueError('embedded workspace version differs from release')
+            subprocess.run([sys.executable, str(helper), '--embed', str(checkout)], check=True)
+            # Publish only after preparation. A concurrent restore can win this rename.
+            try:
+                checkout.rename(source)
+            except OSError:
+                if not source.is_dir():
+                    raise
+        link = work / 'active'
+        # The link's relative path is interpreted after it moves next to the source.
+        link.symlink_to(source.name, target_is_directory=True)
+        os.replace(link, active)
+    return active
+
+
+def embedded(root):
+    release = embedded_release(root, os.environ.get('CODEX_EMBED_REFRESH') == '1')
+    source = stage_embedded_release(root, release)
+    print(f"tag={release['tag']}\ncommit={release['commit']}\nsource={source / 'codex-rs'}")
+
+
 def main(arguments):
-    if len(arguments) != 2 or arguments[0] not in ('resolve', 'host'):
-        raise ValueError('usage: codex_release.py resolve|host <repository root>')
+    if len(arguments) != 2 or arguments[0] not in ('resolve', 'host', 'embed'):
+        raise ValueError('usage: codex_release.py resolve|host|embed <repository root>')
     root = pathlib.Path(arguments[1]).resolve()
     if arguments[0] == 'host':
         print(host(root))
+        return
+    if arguments[0] == 'embed':
+        embedded(root)
         return
     release = resolve(root)
     for key in ('tag', 'version', 'commit'):

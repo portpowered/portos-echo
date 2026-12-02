@@ -22,6 +22,11 @@ on:
         type: boolean
         required: false
         default: true
+      codex_embed_source:
+        description: Restore and verify the recorded embedded Codex source on Linux
+        type: boolean
+        required: false
+        default: false
       release_bundle:
         description: Build and verify the distributable release bundle
         type: boolean
@@ -31,7 +36,7 @@ permissions:
   contents: read
 jobs:
   targeted:
-    if: ${{ !inputs.release_bundle || inputs.nextest_filter != '' || inputs.scenarios != '' }}
+    if: ${{ inputs.nextest_filter != '' || inputs.scenarios != '' || (!inputs.release_bundle && !inputs.codex_embed_source) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -109,6 +114,19 @@ jobs:
           path: ${{ steps.selections.outputs.report_root }}
           if-no-files-found: ignore
           retention-days: 3
+  codex-embed-source:
+    if: ${{ inputs.codex_embed_source }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Restore the prepared release and check cache behavior
+        run: |
+          make prepare-codex-embed
+          python3 -B -m unittest discover -v -s scripts -p test_codex_release.py -k EmbeddedReleaseTests
+          python3 -B third_party/codex/test_prepare_source.py
   release-bundle:
     if: ${{ inputs.release_bundle }}
     runs-on: ubuntu-24.04
