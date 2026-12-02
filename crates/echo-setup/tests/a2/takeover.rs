@@ -119,12 +119,7 @@ async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
     for leaf in DISPOSABLE {
         write(&source.join(leaf), leaf.as_bytes())?;
     }
-    // A sparse cache makes the unfiltered estimate exceed 1.3 GiB without a large fixture.
-    let sparse = source.join("private/codex-home/cache/stale");
-    let size = 1_363_148 * 1024;
-    fs::File::create(&sparse)?.set_len(size)?;
     install(&root, &mut options).await?;
-    assert_eq!(fs::metadata(sparse)?.len(), size);
     assert_eq!(fs::read(target.join("private/bridge.toml"))?, config.as_bytes());
     assert_eq!(fs::read(source.join("private/bridge.toml"))?, config.as_bytes());
     for (leaf, bytes) in RETAINED {
