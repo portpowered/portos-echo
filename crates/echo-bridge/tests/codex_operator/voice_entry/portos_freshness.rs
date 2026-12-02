@@ -88,6 +88,16 @@ impl Issuer {
         ]))
     }
 
+    async fn advance(&self, process: &mut Process, milliseconds: u64, elapsed: u64) {
+        self.mock.state.lock().unwrap().elapsed = Some(elapsed);
+        let command = json!({"action":"advance_clock","milliseconds":milliseconds});
+        let receipt = process.command(&command.to_string()).await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&receipt).unwrap(),
+            json!({"event":"bridge.clock_advanced","milliseconds":milliseconds})
+        );
+    }
+
     /// Start from a previously claimed endpoint, so the observed rotations are
     /// the two installation refreshes and the gateway's fresh-token retry.
     async fn claim(&self, root: &Path) {
@@ -243,14 +253,7 @@ async fn assert_pair(issuer: &Issuer, process: &mut Process, path: &Path, outcom
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let challenge = operator_event(&mut response).await;
     assert_eq!(challenge["state"]["state"], "link_code", "{challenge}");
-    issuer.mock.state.lock().unwrap().elapsed = Some(5);
-    let advance = process
-        .command(r#"{"action":"advance_clock","milliseconds":5000}"#)
-        .await;
-    assert_eq!(
-        serde_json::from_str::<Value>(&advance).unwrap(),
-        json!({"event":"bridge.clock_advanced","milliseconds":5000})
-    );
+    issuer.advance(process, 5000, 5).await;
     assert_eq!(operator_event(&mut response).await, outcome);
 }
 
@@ -301,9 +304,23 @@ async fn t3_portos_grant_freshness() {
     )
     .unwrap();
     fs::remove_file(&path).unwrap();
+    let final_record = rotate_gateway(&fixture, &satellite, &issuer, &path).await;
+    fs::write(root.join(COPY), initial).unwrap();
+    assert_stale_restore(&fixture, &final_record).await;
+    writeln!(
+        std::io::stdout().lock(),
+        "three issuer rotations; generation 3 live equals last-good; portos_grant: skipped (older than live)"
+    )
+    .unwrap();
+}
 
-    let mut process = issuer.spawn(&fixture);
-    let (_connected, mut gateway) = tokio::join!(ready(&satellite, &mut process), issuer.upgrade(3, &path));
+async fn rotate_gateway(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer, trace: &Path) -> Vec<u8> {
+    let root = fixture.directory.path();
+    let mut process = issuer.spawn(fixture);
+    let _connected = ready(satellite, &mut process).await;
+    // The endpoint may have started waiting before the startup grant was admitted.
+    issuer.advance(&mut process, 500, 0).await;
+    let mut gateway = issuer.upgrade(3, trace).await;
     copied(root, 2);
     gateway
         .send(Message::Close(Some(CloseFrame {
@@ -312,18 +329,14 @@ async fn t3_portos_grant_freshness() {
         })))
         .await
         .unwrap();
-    let _fresh = issuer.upgrade(4, &path).await;
+    bridge_wire_auth_failure::wait_event(trace, "endpoint.gateway_closed", &mut process).await;
+    // Cover the one-second retry and its maximum 250 ms jitter.
+    issuer.advance(&mut process, 1251, 1).await;
+    let _fresh = issuer.upgrade(4, trace).await;
     let final_record = copied(root, 3);
     process.finish(0).await;
-    assert_rotations(&issuer, &path);
-
-    fs::write(root.join(COPY), initial).unwrap();
-    assert_stale_restore(&fixture, &final_record).await;
-    writeln!(
-        std::io::stdout().lock(),
-        "three issuer rotations; generation 3 live equals last-good; portos_grant: skipped (older than live)"
-    )
-    .unwrap();
+    assert_rotations(issuer, trace);
+    final_record
 }
 
 async fn assert_stale_restore(fixture: &Fixture, final_record: &[u8]) {
