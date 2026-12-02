@@ -1,4 +1,5 @@
 //! T3: prebuilt bridge, rotating Port OS loopback issuer and real state CLI.
+use super::super::settings_link::{operate, operator_url};
 use super::{
     auth_mode_isolation::{await_ready, installation},
     *,
@@ -112,7 +113,7 @@ impl Issuer {
             .remember_endpoint(AUTH_LINK, ECHO_ENDPOINT_ID.into())
             .await
             .unwrap();
-        self.mock.state.lock().unwrap().endpoint.device_id = Some(device);
+        self.mock.already_claimed(device).unwrap();
     }
 
     async fn upgrade(&self, generation: u64) -> WebSocketStream<tokio::net::TcpStream> {
@@ -159,19 +160,24 @@ fn copied(root: &Path, generation: u64) -> Vec<u8> {
     live
 }
 
+async fn linked(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer) -> (Process, tokio::net::TcpStream) {
+    let root = fixture.directory.path();
+    configure_portos(root, issuer);
+    let mut process = Process::spawn(&mut command(fixture));
+    let connected = await_ready(satellite, &mut process).await;
+    let op = operator_url(&root.join("trace"));
+    operate(&reqwest::Client::new(), &op, "link", "linked").await;
+    (process, connected)
+}
+
 #[tokio::test]
 #[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_freshness() {
     let (fixture, satellite) = installation().await;
     let root = fixture.directory.path();
     let issuer = Issuer::start(root).await;
-    configure_portos(root, &issuer);
-    let mut process = Process::spawn(&mut command(&fixture));
-    let connected = await_ready(&satellite, &mut process).await;
+    let (mut process, connected) = linked(&fixture, &satellite, &issuer).await;
     let path = root.join("trace");
-    let client = reqwest::Client::new();
-    let op = super::super::settings_link::operator_url(&path);
-    super::super::settings_link::operate(&client, &op, "link", "linked").await;
     let initial = copied(root, 0);
     process.finish(0).await;
     drop(connected);
@@ -220,6 +226,76 @@ async fn t3_portos_grant_freshness() {
         "three issuer rotations; generation 3 live equals last-good; portos_grant: skipped (older than live)"
     )
     .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
+    let (fixture, satellite) = installation().await;
+    let root = fixture.directory.path();
+    let issuer = Issuer::start(root).await;
+    let (mut process, connected) = linked(&fixture, &satellite, &issuer).await;
+    let old = copied(root, 0);
+    let file = root
+        .join(COPY)
+        .with_file_name(format!(".grant.json.tmp-{}", process.child.id().unwrap()));
+    fs::write(file, b"injected collision").unwrap();
+    let path = root.join("trace");
+    let client = reqwest::Client::new();
+    operate(&client, &operator_url(&path), "refresh", "refreshed").await;
+    let live = fs::read(root.join(LIVE)).unwrap();
+    assert_eq!(echo_mcp_auth::GrantRecord::read(&live).unwrap().generation, Some(1));
+    assert!(fs::read(root.join(COPY)).unwrap() == old, "old backup was replaced");
+    let grant: Value = serde_json::from_slice(&live).unwrap();
+    let cert = reqwest::Certificate::from_pem(&fs::read(root.join("portos.crt")).unwrap()).unwrap();
+    let mcp = reqwest::Client::builder()
+        .no_proxy()
+        .add_root_certificate(cert)
+        .build()
+        .unwrap();
+    let response = mcp
+        .post(format!("{}/mcp", issuer.mock.base))
+        .bearer_auth(grant["grant"]["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    process.finish(0).await;
+    drop(connected);
+    assert_eq!(
+        trace(&path)
+            .iter()
+            .filter(|row| row["event"] == "state.save_failed"
+                && row["trigger"] == "portos_rotation"
+                && row["reason"] == "io")
+            .count(),
+        1
+    );
+
+    fs::remove_file(root.join(LIVE)).unwrap();
+    fs::remove_file(&path).unwrap();
+    let mut process = Process::spawn(&mut command(&fixture));
+    let _connected = await_ready(&satellite, &mut process).await;
+    process.finish(0).await;
+    assert!(!root.join(LIVE).exists());
+    assert_eq!(
+        trace(&path)
+            .iter()
+            .filter(|row| row["event"] == "state.restored" && row["item"] == "portos_grant")
+            .count(),
+        0
+    );
+    let requests = &issuer.mock.state.lock().unwrap().requests;
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request
+                .form
+                .get("grant_type")
+                .is_some_and(|kind| kind == "refresh_token"))
+            .count(),
+        1
+    );
 }
 
 fn assert_rotations(issuer: &Issuer, path: &Path) {

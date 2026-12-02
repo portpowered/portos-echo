@@ -14,7 +14,7 @@ use std::path::PathBuf;
 pub(crate) struct Attempt {
     item: Item,
     live: PathBuf,
-    original: Option<Vec<u8>>,
+    original: Vec<u8>,
 }
 
 /// Restore the `ChatGPT` `auth.json` after admission failed with authorization.
@@ -49,11 +49,7 @@ fn begin(store: &Store) -> Option<Attempt> {
         failed(store, None, item, "write");
         return None;
     }
-    Some(Attempt {
-        item,
-        live,
-        original: Some(original),
-    })
+    Some(Attempt { item, live, original })
 }
 
 impl Attempt {
@@ -64,10 +60,7 @@ impl Attempt {
             emit(store, trace, "state.restored", json!({"item": self.item.name()}));
             return;
         }
-        let _ = match &self.original {
-            Some(bytes) => store_io::write_atomic(&self.live, bytes, 0o600),
-            None => std::fs::remove_file(&self.live),
-        };
+        let _ = store_io::write_atomic(&self.live, &self.original, 0o600);
         failed(store, trace, self.item, "not_admitted");
     }
 }

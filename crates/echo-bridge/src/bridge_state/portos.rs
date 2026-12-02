@@ -73,7 +73,7 @@ impl Guard {
     }
 
     fn read(layout: &Layout) -> Option<Self> {
-        let bytes = store_io::read_file(&guard_path(layout)).ok()??;
+        let bytes = read_backup(layout, &guard_path(layout)).ok()??;
         let guard: Self = serde_json::from_slice(&bytes).ok()?;
         let digest_valid = match &guard.grant_sha256 {
             Some(digest) => {
@@ -88,6 +88,7 @@ impl Guard {
 
     fn save(&self, layout: &Layout) -> io::Result<()> {
         let path = guard_path(layout);
+        store_io::check_parents(&layout.private, &path)?;
         store_io::write_atomic(&path, &serde_json::to_vec(self)?, 0o600)?;
         sync_directories(&path, &layout.private)
     }
@@ -108,6 +109,11 @@ fn digest(bytes: &[u8]) -> String {
 
 fn guard_path(layout: &Layout) -> PathBuf {
     layout.last_good().join("portos-freshness.json")
+}
+
+fn read_backup(layout: &Layout, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    store_io::check_parents(&layout.private, path)?;
+    store_io::read_file(path)
 }
 
 fn sync_directories(file: &Path, root: &Path) -> io::Result<()> {
@@ -132,7 +138,7 @@ fn saved_binding(bytes: &[u8]) -> Option<Binding> {
 }
 
 fn current_binding(layout: &Layout) -> Option<Binding> {
-    Binding::new(&BridgeConfig::load(layout.current().join("bridge.toml")).ok()?)
+    saved_binding(&read_backup(layout, &layout.current().join("bridge.toml")).ok()??)
 }
 
 // A later Ready must not associate an unchanged grant copy with a different destination.
@@ -279,11 +285,12 @@ impl Backup {
         let live = store_io::read_file(&binding.path)?;
         let record = live.as_deref().and_then(|bytes| GrantRecord::read(bytes).ok());
         let outcome = match guard.state {
-            Status::Blocked => Boot::Ordinary,
-            Status::Attempted if record.is_some_and(|record| record.linked && record.generation <= generation) => {
+            Status::Blocked | Status::Attempted
+                if record.is_some_and(|record| record.linked && record.generation <= generation) =>
+            {
                 Boot::Discard
             }
-            Status::Attempted => Boot::Ordinary,
+            Status::Blocked | Status::Attempted => Boot::Ordinary,
             Status::Staged => Self::staged(layout, binding, guard, live.as_deref())?,
             Status::Eligible => Self::eligible(layout, binding, live.as_deref())?,
         };
@@ -309,7 +316,7 @@ impl Backup {
         let Some(key) = key(layout) else {
             return Ok(Boot::Ordinary);
         };
-        let Some(candidate) = store_io::read_file(&layout.current().join(key)).ok().flatten() else {
+        let Some(candidate) = read_backup(layout, &layout.current().join(key)).ok().flatten() else {
             return Ok(Boot::Ordinary);
         };
         if let Policy::Restore(guard) = policy(layout, binding, &candidate, live) {
@@ -328,6 +335,7 @@ impl Backup {
 fn copy_committed(layout: &Layout, generation: u64, bytes: &[u8]) -> io::Result<()> {
     let key = key(layout).ok_or(io::ErrorKind::NotFound)?;
     let path = layout.current().join(key);
+    store_io::check_parents(&layout.private, &path)?;
     store_io::write_atomic(&path, bytes, 0o600)?;
     sync_directories(&path, &layout.last_good())?;
     let guard = Guard {
