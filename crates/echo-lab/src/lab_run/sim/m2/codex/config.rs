@@ -119,6 +119,13 @@ pub(super) fn configure(
     Ok(())
 }
 
+pub(super) fn disable_earcon(root: &Path) -> Result<(), String> {
+    let path = root.join("bridge.toml");
+    let text = std::fs::read_to_string(&path).map_err(|_| "m2: missing private config")?;
+    std::fs::write(path, text.replace("wake_earcon = true", "wake_earcon = false"))
+        .map_err(|_| "m2: cannot disable fixture earcon".into())
+}
+
 pub(in crate::lab_run::sim) fn embedded_environment(command: &mut Command, origin: &str) {
     command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
     for key in [

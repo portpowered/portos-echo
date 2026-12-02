@@ -91,10 +91,7 @@ impl Case {
         config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
-            let path = root.0.join("bridge.toml");
-            let text = std::fs::read_to_string(&path).map_err(|_| "m2: missing private config")?;
-            std::fs::write(path, text.replace("wake_earcon = true", "wake_earcon = false"))
-                .map_err(|_| "m2: cannot disable fixture earcon")?;
+            config::disable_earcon(&root.0)?;
         }
         self.bridge
             .insert(Process::start_bridge(&mut command, false)?)
