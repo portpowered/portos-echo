@@ -28,7 +28,7 @@ on:
         required: false
         default: false
       codex_embed_m2:
-        description: Build the embedded bridge and run the canonical M2 simulation
+        description: Build the embedded bridge and run M2 and the B0 declaration witness
         type: boolean
         required: false
         default: false
@@ -161,6 +161,14 @@ jobs:
             --features echo-bridge/codex-embed --config-file .github/nextest.toml --profile ci \
             --no-tests fail -E 'test(embedded_io_correlates_typed_envelopes_and_retires_the_generation) | test(cancelled_embedded_start_keeps_the_home_until_shutdown_then_reopens) | test(event_queue_full_retires_with_the_generation_high_water_mark) | test(embedded_ca_bundle_requires_the_same_path_at_process_launch)' || exit "$?"
           exit "$status"
+      - name: Verify the declaration CLI and real same-release turns
+        shell: bash
+        run: |
+          set -o pipefail
+          target/debug/echo-bridge codex tools --json | jq -e 'type == "array"'
+          cargo nextest run --locked -p echo-lab --bin echo-lab --features codex-embed \
+            --run-ignored only --config-file .github/nextest.toml --profile ci --no-tests fail \
+            --success-output immediate -E 'test(t3_b0_codex_tool_declarations_match_same_release_child)'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

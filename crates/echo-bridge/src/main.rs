@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         #[cfg(any(target_os = "android", target_os = "linux"))]
         Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1)),
         Some("wifi") => return ExitCode::from(echo_bridge::device_wifi::usb_command(args.skip(1))),
+        Some("codex") => return outcome(bridge_operator::codex_tools(args.skip(1), &mut std::io::stdout())),
         Some("notices") => {
             if args.nth(1).is_some() {
                 return input_error(&Error::Input);

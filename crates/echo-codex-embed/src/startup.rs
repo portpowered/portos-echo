@@ -7,11 +7,12 @@ use codex_feedback::CodexFeedback;
 use codex_protocol::protocol::SessionSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cli::CliConfigOverrides;
-use echo_codex::{codex_rpc::RpcError, codex_supervisor::LocalHome};
-use std::sync::Arc;
+use echo_codex::codex_rpc::RpcError;
+use std::{path::Path, sync::Arc};
 
 pub(crate) async fn start(
-    home: &LocalHome,
+    home: &Path,
+    cwd: &Path,
     config_overrides: Vec<(String, String)>,
     capacity: usize,
 ) -> Result<InProcessAppServerClient, RpcError> {
@@ -24,13 +25,13 @@ pub(crate) async fn start(
     .parse_overrides()
     .map_err(|_| RpcError::Malformed)?;
     let loader_overrides = LoaderOverrides {
-        default_cwd: Some(AbsolutePathBuf::from_absolute_path(home.cwd()).map_err(|_| RpcError::Malformed)?),
+        default_cwd: Some(AbsolutePathBuf::from_absolute_path(cwd).map_err(|_| RpcError::Malformed)?),
         ignore_project_config: true,
         ignore_user_and_project_exec_policy_rules: true,
         ..LoaderOverrides::default()
     };
     let mut config = ConfigBuilder::default()
-        .codex_home(home.path().to_path_buf())
+        .codex_home(home.to_path_buf())
         .cli_overrides(cli_overrides.clone())
         .loader_overrides(loader_overrides.clone())
         .without_project_context()

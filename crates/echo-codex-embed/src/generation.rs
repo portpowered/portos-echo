@@ -31,7 +31,7 @@ impl LocalLauncher for Embedded {
         let pending = config.max_pending_requests;
         let deadline = config.request_timeout;
         let worker = tokio::spawn(async move {
-            let Ok(client) = startup::start(&home, overrides, capacity).await else {
+            let Ok(client) = startup::start(home.path(), &home.cwd(), overrides, capacity).await else {
                 return Err(RpcError::Disconnected);
             };
             let (events, events_rx) = mpsc::channel(capacity);

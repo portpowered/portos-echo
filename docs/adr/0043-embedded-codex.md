@@ -154,3 +154,18 @@ and [runtime overflow handling](https://github.com/openai/codex/blob/fcff6f6317b
   `exec` and `wait`. Provide a supported option to omit these two
   declarations while preserving the model mode and its direct tools, or
   let embedded clients supply a per-thread `ToolPolicy`.”
+
+## Default declaration inspection
+
+`echo-bridge codex tools --json` uses the default delegate model, search mode
+and bridge session catalogue in a temporary Codex home. Embedded source
+preparation adds a private in-process reader that invokes Codex's speculative
+step planner and its provider serializers. The CLI opens an ephemeral thread
+and reads its declaration plan before admitting a turn. The reader adds no
+RPC method. Replace these anchored additions when upstream exposes a
+read-only declaration accessor with the same model-facing serialization.
+
+The eighth coordinator ruling splits TOOL-ON into an exact three-way
+comparison on the default policy and an exact child/embedded comparison on
+the M4 fixture with its synthetic MCP catalogue and one direct receipt.
+Configuration input for the diagnostic is deferred to B2.

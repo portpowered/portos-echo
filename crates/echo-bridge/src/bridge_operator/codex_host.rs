@@ -108,13 +108,24 @@ fn embedded(
     if let Some(routes) = routes {
         routes.configure(&mut local, config.web_search);
         routes.check_embedded_environment()?;
+        disable_embedded_hosts(&mut local);
     } else {
-        super::codex_routes::restrictions(&mut local, config.web_search);
-    }
-    for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
-        local.config_overrides.push((feature.into(), "false".into()));
+        embedded_restrictions(&mut local, config.web_search);
     }
     Supervisor::new_local(local, echo_codex_embed::Embedded).map_err(process_error)
+}
+
+#[cfg(feature = "codex-embed")]
+pub(super) fn embedded_restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
+    super::codex_routes::restrictions(config, web_search);
+    disable_embedded_hosts(config);
+}
+
+#[cfg(feature = "codex-embed")]
+fn disable_embedded_hosts(config: &mut SupervisorConfig) {
+    for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
+        config.config_overrides.push((feature.into(), "false".into()));
+    }
 }
 
 fn supervisor_config(

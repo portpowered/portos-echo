@@ -56,6 +56,12 @@ TOOL_PLAN = (
     "    }\n\n"
     "    let mut code_mode_tool_names = BTreeMap::new();\n"
 )
+DECLARATION_SOURCES = {
+    "codex-rs/core/src/codex_thread.rs": "    /// Resolves the model selected for future turns\n",
+    "codex-rs/app-server/src/in_process.rs": "impl ThreadPermissionsReader {\n",
+    "codex-rs/app-server-client/src/lib.rs":
+        "    /// Reads effective permissions for a thread loaded in this embedded server.\n",
+}
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -69,6 +75,7 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/core/Cargo.toml": MANIFEST,
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
             TOOL_PLAN_PATH: TOOL_PLAN,
+            **DECLARATION_SOURCES,
         }
 
     def prepare(self, *flags, **changed):
@@ -82,6 +89,16 @@ class PrepareSourceTests(unittest.TestCase):
 
     def read(self, name):
         return (self.root / name).read_text()
+
+    def test_declaration_reader_is_embedded_only_and_uses_the_production_router(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        for name, original in DECLARATION_SOURCES.items():
+            self.assertEqual(self.read(name), original)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertIn("capture_speculative_step_context", self.read("codex-rs/core/src/codex_thread.rs"))
+        for name in DECLARATION_SOURCES:
+            self.assertEqual(self.read(name).count("pub async fn echo_tool_declarations"), 1)
 
     def assert_refused(self, result, diagnostic):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
