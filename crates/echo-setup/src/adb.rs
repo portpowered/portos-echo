@@ -185,6 +185,10 @@ impl Adb {
                 )
                 .await;
         }
+        self.adapter(operation).await
+    }
+
+    pub(crate) async fn adapter(&self, operation: &str) -> Result<(bool, String)> {
         self.execute(
             &[
                 OsString::from("shell"),

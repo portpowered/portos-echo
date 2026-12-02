@@ -67,6 +67,9 @@ fn transaction_child() {
 fn response(root: &Path, operation: &str) -> Result<String> {
     let files = files(root);
     let mut host = Fake::new(root.join("fork-fixture").exists());
+    if operation == "reclaim-caches" {
+        return reclaim_fixture(&files, &mut host);
+    }
     if let Some(stage) = operation.strip_prefix("receive ") {
         super::super::super::host::stage::receive(&files, stage, std::io::stdin().lock())?;
         return Ok("release staged".into());
@@ -116,6 +119,20 @@ fn response(root: &Path, operation: &str) -> Result<String> {
             update.strip_prefix("update ").ok_or("unknown test operation")?,
         )),
     }
+}
+
+fn reclaim_fixture(files: &Files<'_>, host: &mut Fake) -> Result<String> {
+    let mut frame = String::new();
+    super::super::super::host::reclaim_active(
+        files,
+        |files| Lifecycle::park(host, files),
+        |files| super::super::super::files::open_dir(&files.path("/data/local/echo/private")),
+        |output| {
+            frame.push_str(output);
+            Ok(())
+        },
+    )?;
+    Ok(frame)
 }
 
 fn simulated_screen(files: &Files<'_>) -> Result<String> {

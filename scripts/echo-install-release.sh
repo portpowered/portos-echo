@@ -1,5 +1,78 @@
 #!/bin/sh
 # Shell-owned release bookkeeping, sourced by the lifecycle driver.
+release_reclaim_entry() (
+  entry=$1 action=$2 class=$3 device_id=$4 depth=$5
+  [ "$depth" -lt 64 ] && [ ! -L "$entry" ] || return 1
+  info=$(stat -c %d:%h:%s "$entry") || return 1
+  [ "${info%%:*}" = "$device_id" ] || return 1
+  if [ -d "$entry" ]; then
+    for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+      if [ -e "$child" ] || [ -L "$child" ]; then
+        release_reclaim_entry "$child" "$action" "$class" "$device_id" "$((depth + 1))" || return 1
+      fi
+    done
+    [ "$action" != remove ] || rmdir "$entry"
+  else
+    file=${info#*:}
+    [ -f "$entry" ] && [ "${file%%:*}" = 1 ] || return 1
+    if [ "$action" = remove ]; then
+      rm -- "$entry" || return 1
+      printf '%s %s\n' "$class" "${file#*:}"
+    fi
+  fi
+)
+
+release_reclaim_walk() (
+  private=$1 action=$2
+  device_id=$(stat -c %d /data/local) || return 1
+  test ! -L /data/local || return 1
+  for root in "${private%/*}" "$private" "$private/codex-home"; do
+    test ! -L "$root" || return 1
+    test -e "$root" || continue
+    test -d "$root" && test -r "$root" && test -x "$root" &&
+      [ "$(stat -c %d "$root")" = "$device_id" ] || return 1
+  done
+  setup_private_carry_policy | while read -r kind class pattern; do
+    parent=$private
+    case $pattern in */*) parent=$private/${pattern%/*} ;; esac
+    leaf=${pattern##*/}
+    prefix=${leaf%%"*"*}
+    suffix=${leaf#*"*"}
+    for entry in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
+      name=${entry##*/}
+      if [ "$leaf" = "$prefix" ]; then
+        [ "$name" = "$leaf" ] || continue
+      else
+        case $name in "$prefix"*"$suffix") ;; *) continue ;; esac
+      fi
+      if [ -e "$entry" ] || [ -L "$entry" ]; then
+        case $kind in d) test -d "$entry" ;; f) test -f "$entry" ;; *) return 1 ;; esac || return 1
+        release_reclaim_entry "$entry" "$action" "$class" "$device_id" 0 || return 1
+      fi
+    done
+  done
+)
+
+release_reclaim() {
+  (stop_bridge) || {
+    printf 'stop_failed\n'
+    return 1
+  }
+  # Check every candidate before deleting the first. Report successful unlinks
+  # even if a later unlink or directory removal fails.
+  release_reclaim_walk "$1" inspect 2>/dev/null || return 1
+  {
+    release_reclaim_walk "$1" remove 2>/dev/null && printf 'complete\n'
+  } | awk '
+    $0 == "complete" { complete++; next }
+    { bytes[$1] += $2 }
+    END {
+      printf "codex-home/.tmp=%.0f\ncodex-home/cache=%.0f\ncodex-home/logs_*.sqlite=%.0f\n", bytes["tmp"], bytes["cache"], bytes["sqlite"]
+      printf "bridge.log rotations=%.0f\nbridge.trace rotations=%.0f\n", bytes["logs"], bytes["trace"]
+      if (complete != 1) exit 1
+    }'
+}
+
 release_metadata() {
   run_adb shell "if test -e '${device:?}/release.json' || test -L '${device:?}/release.json'; then
   test ! -L '${device:?}/release.json' && test -f '${device:?}/release.json' || exit 1

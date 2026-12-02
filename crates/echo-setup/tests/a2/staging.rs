@@ -13,6 +13,9 @@ mod windows_stage;
 use native_fixture::{make_native, seed_device};
 #[path = "service.rs"]
 mod service;
+#[cfg(target_os = "linux")]
+#[path = "takeover.rs"]
+mod takeover;
 
 type Test<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -88,17 +91,13 @@ async fn t3_c1_install_stages_one_binary_then_reboots_and_guides_setup() -> Test
 #[tokio::test]
 #[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
 async fn t3_c1_install_native_transaction() -> Test {
-    let executable = std::env::var_os("ECHO_SETUP_TEST_C1_DRIVER").ok_or("missing prebuilt echo-bridge test")?;
-    fresh_journey(true, Some(std::path::Path::new(&executable))).await
+    let executable = takeover::driver()?;
+    fresh_journey(true, Some(&executable)).await
 }
 
 async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
     let (root, mut options) = if native {
-        let argv = quickstart_readme::install_command(quickstart_readme::quick_start()?, crate::cli::VERSION)?;
-        let mut parsed = Options::parse(argv.into_iter().skip(1).map(std::ffi::OsString::from))
-            .map_err(|_| "invalid README invocation")?;
-        parsed.timeout_seconds = 8;
-        let (root, options) = fixture_for(parsed)?;
+        let (root, options) = quickstart_fixture()?;
         make_native(&root)?;
         (root, options)
     } else {
@@ -135,6 +134,14 @@ async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
     }
     assert_eq!(messages, expected);
     Ok(())
+}
+
+fn quickstart_fixture() -> Test<(Scratch, Options)> {
+    let argv = quickstart_readme::install_command(quickstart_readme::quick_start()?, crate::cli::VERSION)?;
+    let mut parsed = Options::parse(argv.into_iter().skip(1).map(std::ffi::OsString::from))
+        .map_err(|_| "invalid README invocation")?;
+    parsed.timeout_seconds = 8;
+    fixture_for(parsed)
 }
 
 async fn run_setup(root: &Scratch, options: &Options) -> Test<Vec<String>> {

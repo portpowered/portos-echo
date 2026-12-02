@@ -11,10 +11,7 @@ use std::{
 pub(super) mod driver;
 
 pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
-    #[cfg(target_os = "linux")]
-    if let Some(harness) = driver::find(root)
-        && driver::shell(root, &harness, command)?
-    {
+    if fixture_transport(root, command)? {
         return Ok(true);
     }
     if command.starts_with("umask 077; mkdir -p '/data/local/echo-setup-")
@@ -73,6 +70,51 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     Ok(true)
 }
 
+fn fixture_transport(root: &Path, command: &str) -> io::Result<bool> {
+    if capacity(root, command)? {
+        return Ok(true);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(harness) = driver::find(root) {
+        return driver::shell(root, &harness, command);
+    }
+    Ok(false)
+}
+
+fn capacity(root: &Path, command: &str) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    if matches!(
+        command,
+        "sh -s -- --device install-free" | "sh -s -- --device reclaim-caches"
+    ) {
+        driver::adapter(root, command)?;
+        return Ok(true);
+    }
+    if !command.starts_with("sh -s -- --device install-capacity ") {
+        return Ok(false);
+    }
+    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+    notify(root, "capacity-barrier", b"ready")?;
+    if root.join("capacity-failed").exists() {
+        std::process::exit(1);
+    }
+    let report = root.join("capacity");
+    if report.exists() {
+        io::stdout().write_all(&fs::read(report)?)?;
+        return Ok(true);
+    }
+    #[cfg(target_os = "linux")]
+    if root.join("free-kib").is_file() {
+        driver::capacity(root, command)?;
+        return Ok(true);
+    }
+    writeln!(
+        io::stdout(),
+        "disk_free_kib=2097152\ncarry_present_bytes=0\ncarry_filtered_bytes=0\ncodex-home/.tmp_bytes=0\ncodex-home/cache_bytes=0\ncodex-home/logs_*.sqlite_bytes=0\nbridge.log_rotations_bytes=0\nbridge.trace_rotations_bytes=0"
+    )?;
+    Ok(true)
+}
+
 pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
     let input = super::read_input(root)?;
     #[cfg(target_os = "linux")]
@@ -90,6 +132,7 @@ pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
 fn installed(root: &Path, operation: &str) -> io::Result<()> {
     match operation {
         "owner" => io::stdout().write_all(&fs::read(root.join("a2-installed"))?),
+        "reclaim-caches" => std::process::exit(1),
         "startup" | "status" if root.join("needs-signin").exists() => writeln!(
             io::stdout(),
             "process=stopped\nprocess_user=unavailable\nuptime_seconds=unavailable\nhassmic_link=unavailable\nversion_current=0.2.0\nversion_previous=null"

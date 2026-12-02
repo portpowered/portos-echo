@@ -82,9 +82,13 @@ fn assert_guided_start(ledger: &[Vec<String>], links: bool) -> Result {
         .filter_map(|args| args.last())
         .filter(|arg| arg.contains("--device") && !arg.starts_with("sh -s -- --device setup-"))
         .collect();
-    assert_eq!(dispatch[0], "sh -s -- --device stop");
-    assert!(dispatch[1].contains("--device prepare-archive"));
-    assert!(dispatch[3].ends_with("--device screen-setup"));
+    let [capacity, stop, prepare, _, screen, ..] = dispatch.as_slice() else {
+        return Err(format!("incomplete legacy dispatch: {dispatch:?}").into());
+    };
+    assert_eq!(*capacity, "sh -s -- --device install-capacity legacy");
+    assert_eq!(*stop, "sh -s -- --device stop");
+    assert!(prepare.contains("--device prepare-archive"));
+    assert!(screen.ends_with("--device screen-setup"));
     let start = dispatch
         .iter()
         .position(|call| call.ends_with("--device start"))

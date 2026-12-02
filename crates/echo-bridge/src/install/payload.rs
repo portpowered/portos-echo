@@ -262,7 +262,11 @@ pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result
     check_private_dir(files, target).map(|_| ())
 }
 
+#[path = "payload/private_carry.rs"]
+pub(super) mod private_carry;
+
 fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()> {
+    private_carry::retain_capability();
     let entries = rustix::fs::Dir::read_from(source).map_err(|_| "read legacy private data")?;
     for entry in entries {
         let entry = entry.map_err(|_| "read legacy private entry")?;
@@ -274,8 +278,24 @@ fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()
             continue;
         }
         let name = Path::new(OsStr::from_bytes(name));
+        let meta = rustix::fs::statat(source, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|_| "inspect legacy private entry")?;
+        let kind = rustix::fs::FileType::from_raw_mode(meta.st_mode);
+        if private_carry::disposable(name, kind) {
+            continue;
+        }
         let target = target.join(name);
-        if entry.file_type() == rustix::fs::FileType::Directory {
+        if name == Path::new("codex-home") && kind == rustix::fs::FileType::Directory {
+            files::copy_tree_filtered(
+                files,
+                &source_dir(source, name)?,
+                &target,
+                CORE,
+                0o700,
+                32,
+                |child, kind| private_carry::disposable(&name.join(child), kind),
+            )?;
+        } else if kind == rustix::fs::FileType::Directory {
             files::copy_tree(files, &source_dir(source, name)?, &target, CORE, 0o700, 32)?;
         } else {
             files.copy(read_at(source, name)?, &target, CORE, 0o600)?;

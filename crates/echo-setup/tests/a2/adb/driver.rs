@@ -12,6 +12,61 @@ use std::{
 
 const INSTALL: &str = "data/local/echo/bin/.install";
 
+pub(crate) fn adapter(root: &Path, command: &str) -> io::Result<()> {
+    let operation = command
+        .rsplit(' ')
+        .next()
+        .ok_or_else(|| io::Error::other("missing operation"))?;
+    let mut source = String::new();
+    io::stdin().read_to_string(&mut source)?;
+    if operation == "reclaim-caches" {
+        let local = root.join("data/local");
+        let local = local.to_str().ok_or_else(|| io::Error::other("invalid fixture path"))?;
+        source = source.replace("/data/local", local);
+    }
+    let mut path = root.as_os_str().to_owned();
+    path.push(":/usr/bin:/bin");
+    let mut child = Command::new("sh")
+        .args(["-s", "--", "--device", operation])
+        .env("PATH", path)
+        .env("TMPDIR", root)
+        .env("ECHO_SETUP_TEST_ROOT", root)
+        .env("ECHO_SETUP_TEST_FREE_KIB", fs::read_to_string(root.join("free-kib"))?)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("missing adapter stdin"))?
+        .write_all(source.as_bytes())?;
+    if !child.wait()?.success() {
+        std::process::exit(1);
+    }
+    if operation == "reclaim-caches" && root.join("after-free-kib").exists() {
+        fs::copy(root.join("after-free-kib"), root.join("free-kib"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn capacity(root: &Path, command: &str) -> io::Result<()> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/echo-install-setup.sh");
+    let mut path = root.as_os_str().to_owned();
+    path.push(":/usr/bin:/bin");
+    let output = Command::new("sh")
+        .env("PATH", path)
+        .env("ECHO_SETUP_TEST_FREE_KIB", fs::read_to_string(root.join("free-kib"))?)
+        .args(["-ec", ". \"$1\"; setup_install_capacity \"$2\" \"$3\"", "sh"])
+        .arg(script)
+        .arg(root.join("data/local"))
+        .arg(command.rsplit(' ').next().unwrap_or_default())
+        .output()?;
+    if output.status.success() {
+        io::stdout().write_all(&output.stdout)
+    } else {
+        Err(io::Error::other("fixture capacity probe failed"))
+    }
+}
+
 pub(crate) fn find(root: &Path) -> Option<PathBuf> {
     std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER")
         .map(PathBuf::from)
@@ -218,6 +273,7 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
                 | "uninstall --purge"
                 | "finish-retirement"
                 | "request-park"
+                | "reclaim-caches"
                 | "prepare-screen"
         ) || operation.starts_with("update ")
         {

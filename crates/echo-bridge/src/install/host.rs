@@ -30,6 +30,7 @@ use super::{
 mod observations;
 #[path = "host/private.rs"]
 mod private;
+mod reclaim;
 #[path = "host/stage.rs"]
 pub(super) mod stage;
 
@@ -73,10 +74,35 @@ pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
             action,
         )?);
     }
+    if args == ["reclaim-caches"] {
+        return reclaim_active(&files, private::park, private::private, output);
+    }
     let lock = files.protected(&files.path("/data/local"))?;
     lock.try_lock_shared().map_err(|_| "installer already running")?;
     let receipt = transaction::active_receipt(&files)?;
     run(&files, &receipt, &args)
+}
+
+pub(super) fn reclaim_active(
+    files: &Files<'_>,
+    park: impl FnOnce(&Files<'_>) -> Result<()>,
+    open_private: impl FnOnce(&Files<'_>) -> Result<File>,
+    emit: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    let lock = files.protected(&files.path("/data/local"))?;
+    lock.try_lock_shared().map_err(|_| "installer already running")?;
+    transaction::active_receipt(files)?;
+    let _account = account_lock(files)?;
+    let root = open_private(files)?;
+    if park(files).is_err() {
+        emit("stop_failed")?;
+        return Err("bridge did not stop");
+    }
+    reclaim::remove(
+        &root,
+        unix::fstat(&lock).map_err(|_| "inspect data directory")?.st_dev,
+        emit,
+    )
 }
 
 impl Lifecycle for android::Android {

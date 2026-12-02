@@ -1,6 +1,6 @@
 //! Stage verified inputs for the selected device installer.
 use crate::adb::Adb;
-use crate::cli::{InstallPath, Options};
+use crate::cli::{InstallPath, Options, ReclaimCaches};
 use crate::integrity::{self, OfflineBundle};
 use crate::{Failure, Result};
 use echo_contracts::secret::Secret;
@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod a2;
 pub mod api_key;
+mod disk_preflight;
 mod policy;
+mod reclaim;
 mod stage;
 
 /// The pinned policy digest used in public integrity diagnostics.
@@ -86,7 +88,7 @@ async fn install_with_policy(
     options: &Options,
     present: impl FnMut(&crate::setup::Prompt) -> Result<()>,
     ask_wake: impl FnMut() -> Result<()>,
-    instruct: impl FnMut(&str) -> Result<()>,
+    mut instruct: impl FnMut(&str) -> Result<()>,
     cancelled: &crate::Cancellation,
     fetch_policy: impl Future<Output = Result<Vec<u8>>>,
 ) -> Result<String> {
@@ -96,7 +98,7 @@ async fn install_with_policy(
     let implicit = can_resume_without_release(options);
     let input = prepared_input(options, &scratch, cancelled, implicit).await?;
     let bundle = input.as_ref().map(Input::bundle);
-    let (policy, deferred_policy) = if options.install_path == Some(InstallPath::A2) {
+    let policy = if options.install_path == Some(InstallPath::A2) {
         (Some(cancelled.until(fetch_policy).await?), None)
     } else {
         (None, Some(fetch_policy))
@@ -113,7 +115,7 @@ async fn install_with_policy(
             &input.ok_or(Failure("download_failed"))?,
             options,
             key.as_ref(),
-            (present, ask_wake),
+            (present, ask_wake, instruct),
             cancelled,
         )
         .await;
@@ -126,16 +128,9 @@ async fn install_with_policy(
         let setup = (present, ask_wake);
         return a2::update(&adb, &scratch, release, options, key.as_ref(), setup, cancelled).await;
     }
-    a2::require_root(&adb).await?;
-    let policy = match deferred_policy {
-        Some(fetch) if owner != InstallPath::A2 => Some(cancelled.until(fetch).await?),
-        _ => policy,
-    };
-    let release = if owner == InstallPath::A2 && implicit {
-        None
-    } else {
-        bundle
-    };
+    let staging = input.as_ref().filter(|_| owner != InstallPath::A2);
+    let policy = prepare_a2(&adb, staging, options, policy, &mut instruct, cancelled).await?;
+    let release = bundle.filter(|_| owner != InstallPath::A2 || !implicit);
     a2::install(
         adb,
         owner,
@@ -146,6 +141,51 @@ async fn install_with_policy(
         cancelled,
     )
     .await
+}
+
+async fn prepare_a2(
+    adb: &Adb,
+    staging: Option<&Input>,
+    options: &Options,
+    (mut policy, mut deferred): (Option<Vec<u8>>, Option<impl Future<Output = Result<Vec<u8>>>>),
+    instruct: impl FnMut(&str) -> Result<()>,
+    cancelled: &crate::Cancellation,
+) -> Result<Option<Vec<u8>>> {
+    if options.reclaim_caches == ReclaimCaches::Requested
+        && staging.is_some()
+        && let Some(fetch) = deferred.take()
+    {
+        policy = Some(cancelled.until(fetch).await?);
+    }
+    ready_to_install(adb, InstallPath::A2, staging, options, instruct, cancelled).await?;
+    match deferred {
+        Some(fetch) if adb.owner() != InstallPath::A2 => cancelled.until(fetch).await.map(Some),
+        _ => Ok(policy),
+    }
+}
+
+async fn ready_to_install(
+    adb: &Adb,
+    path: InstallPath,
+    staging: Option<&Input>,
+    options: &Options,
+    mut instruct: impl FnMut(&str) -> Result<()>,
+    cancelled: &crate::Cancellation,
+) -> Result<()> {
+    match path {
+        InstallPath::Legacy => adb.require_legacy().await?,
+        InstallPath::A2 => a2::require_root(adb).await?,
+    }
+    if options.reclaim_caches == ReclaimCaches::Requested && staging.is_some() {
+        disk_preflight::free(adb, options, cancelled).await?;
+        reclaim::run(adb, &mut instruct, cancelled).await?;
+    }
+    if options.command == "install"
+        && let Some(input) = staging
+    {
+        disk_preflight::check(adb, input, path, options, instruct, cancelled).await?;
+    }
+    Ok(())
 }
 
 fn can_resume_without_release(options: &Options) -> bool {
@@ -203,18 +243,21 @@ async fn legacy(
     input: &Input,
     options: &Options,
     key: Option<&Secret<String>>,
-    setup: (
+    (present, ask_wake, instruct): (
         impl FnMut(&crate::setup::Prompt) -> Result<()>,
         impl FnMut() -> Result<()>,
+        impl FnMut(&str) -> Result<()>,
     ),
     cancelled: &crate::Cancellation,
 ) -> Result<String> {
-    adb.require_legacy().await?;
+    ready_to_install(adb, InstallPath::Legacy, Some(input), options, instruct, cancelled).await?;
     let adapter = scratch.0.join("adapter.sh");
     fs::write(&adapter, ADAPTER).map_err(|_| Failure("temporary_files_failed"))?;
-    let (stopped, output) = adb.script("stop").await?;
-    if !stopped || output != "echo-install: stopped\n" {
-        return Err(Failure("stop_failed"));
+    if options.reclaim_caches == ReclaimCaches::Skip {
+        let (stopped, output) = adb.script("stop").await?;
+        if !stopped || output != "echo-install: stopped\n" {
+            return Err(Failure("stop_failed"));
+        }
     }
     let name = scratch
         .0
@@ -229,7 +272,15 @@ async fn legacy(
     let result = async {
         let version = stage_install(adb, scratch, &stage, &adapter, input, options).await?;
         let start = format!("sh '{stage}/bundle/scripts/echo-install.sh' --device start");
-        guide_installed(adb, (&stage, key), (Some(start), &version), options, setup, cancelled).await?;
+        guide_installed(
+            adb,
+            (&stage, key),
+            (Some(start), &version),
+            options,
+            (present, ask_wake),
+            cancelled,
+        )
+        .await?;
         Ok(version)
     }
     .await;

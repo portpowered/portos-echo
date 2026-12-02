@@ -24,8 +24,9 @@ fn retained() -> Result<Fixture> {
 }
 
 #[test]
-fn t3_a2_install_resumes_the_retained_release_and_runs_the_four_steps() -> Result {
+fn t3_install_disk_preflight_resumes_the_retained_release_and_runs_the_four_steps() -> Result {
     let fixture = retained()?;
+    fs::write(fixture.0.join("capacity-failed"), b"")?;
     let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
     let result = private_output(&output)?;
     assert_eq!(output.status.code(), Some(0), "{result}");
@@ -43,7 +44,13 @@ fn t3_a2_install_resumes_the_retained_release_and_runs_the_four_steps() -> Resul
     let calls = fixture.ledger()?;
     assert!(calls[1..].iter().all(|argv| argv[..2] == ["-s", "SYNTHETIC-DEVICE"]));
     let operations: Vec<_> = calls.iter().filter_map(|argv| argv.last()).collect();
-    for forbidden in ["/runas", "--magiskpolicy", "--host link", "--host signin"] {
+    for forbidden in [
+        "/runas",
+        "--magiskpolicy",
+        "--host link",
+        "--host signin",
+        "install-capacity",
+    ] {
         assert!(!operations.iter().any(|command| command.contains(forbidden)));
     }
     let index = |operation: &str| {

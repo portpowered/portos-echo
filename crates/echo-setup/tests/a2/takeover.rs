@@ -1,0 +1,237 @@
+//! Native takeover through a prebuilt Linux transaction and synthetic rooted device.
+use super::*;
+use std::{
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+};
+
+const FORK: &str = "data/local/echo-bridge";
+const A2: &str = "data/local/echo";
+const CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
+const CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
+
+const DISPOSABLE: [&str; 9] = [
+    "private/codex-home/.tmp/partial",
+    "private/codex-home/cache/remote_plugin_catalog/index",
+    "private/codex-home/logs_2.sqlite",
+    "private/codex-home/logs_2.sqlite-wal",
+    "private/codex-home/logs_2.sqlite-shm",
+    "private/bridge.log.1",
+    "private/bridge.log.2",
+    "private/bridge.trace.1",
+    "private/bridge.trace.2",
+];
+const RETAINED: [(&str, &[u8]); 8] = [
+    ("private/codex-home/auth.json", b"synthetic Codex auth"),
+    ("private/codex-home/installation_id", b"synthetic Codex installation"),
+    ("private/portos/grant.json", b"synthetic grant"),
+    ("private/credentials/logs_2.sqlite", b"synthetic credential lookalike"),
+    ("private/bridge.log", b"active log contents"),
+    ("private/screen-pairing.txt", &[b'a'; 64]),
+    ("home/settings.toml", b"# synthetic user settings"),
+    ("home/prompts/voice.md", b"synthetic prompt"),
+];
+
+pub(super) fn driver() -> Test<PathBuf> {
+    std::env::var_os("ECHO_SETUP_TEST_C1_DRIVER")
+        .map(PathBuf::from)
+        .ok_or_else(|| "missing prebuilt echo-bridge test".into())
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Test {
+    fs::create_dir_all(path.parent().ok_or("missing fixture parent")?)?;
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+fn seed_fork(root: &Scratch, free_kib: u64) -> Test {
+    write(&root.0.join("fork-fixture"), b"")?;
+    write(
+        &root.0.join("system/etc/init/hassmic.rc"),
+        b"service hassmic /system/bin/sh /system/hassmic/boot.sh satellite\nservice hassmic_fw /system/bin/sh /system/hassmic/boot.sh firewall\n",
+    )?;
+    fs::write(root.0.join("free-kib"), free_kib.to_string())?;
+    let df = root.0.join("df");
+    fs::write(
+        &df,
+        "#!/bin/sh\ntest \"$1 $2\" = '-k /data/local' || exit 1\nprintf 'header\ndata 2000000 0 %s 0%% /data\n' \"${ECHO_SETUP_TEST_FREE_KIB:?}\"\n",
+    )?;
+    fs::set_permissions(df, fs::Permissions::from_mode(0o700))?;
+    for leaf in ["private", "home"] {
+        let dir = root.0.join(FORK).join(leaf);
+        fs::create_dir_all(&dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+async fn install(root: &Scratch, options: &mut Options) -> Test {
+    let _service = ready(root)?;
+    let server = serve_release(options, bundle_archive(root, None)?).await?;
+    let messages = run_setup(root, options).await?;
+    server.await??;
+    assert_c1_dispatch(root)?;
+    assert_eq!(
+        messages,
+        [
+            STEPS[0],
+            STEPS[1],
+            STEPS[2],
+            "TEST-CODE",
+            "TEST-LINK",
+            STEPS[3],
+            "Doctor: 5/5 device checks passed."
+        ]
+    );
+    assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
+    let executable = driver()?;
+    let (root, mut options) = quickstart_fixture()?;
+    let image = fs::read(&executable)?;
+    let capability = image
+        .windows(CAPABILITY.len())
+        .find(|part| *part == CAPABILITY)
+        .ok_or("driver filter capability was not linked")?;
+    native_fixture::make_native_with(&root, capability)?;
+    seed_device(&root, &executable)?;
+    seed_fork(&root, 1_363_148)?;
+    let source = root.0.join(FORK);
+    let target = root.0.join(A2);
+    let canonical = CONFIG
+        .replace("/data/local/echo-bridge/", "/data/local/echo/")
+        .replace(
+            "/data/local/echo/codex-app-server",
+            "/data/local/echo/bin/codex-app-server",
+        )
+        .replace("/data/local/echo/cacert.pem", "/data/local/echo/bin/cacert.pem");
+    let config: toml::Table = canonical.parse()?;
+    let config = toml::to_string(&config)?;
+    write(&source.join("private/bridge.toml"), config.as_bytes())?;
+    for (leaf, bytes) in RETAINED {
+        write(&source.join(leaf), bytes)?;
+    }
+    for leaf in DISPOSABLE {
+        write(&source.join(leaf), leaf.as_bytes())?;
+    }
+    install(&root, &mut options).await?;
+    assert_eq!(fs::read(target.join("private/bridge.toml"))?, config.as_bytes());
+    assert_eq!(fs::read(source.join("private/bridge.toml"))?, config.as_bytes());
+    for (leaf, bytes) in RETAINED {
+        assert_eq!(fs::read(source.join(leaf))?, bytes, "{leaf}");
+        assert_eq!(fs::read(target.join(leaf))?, bytes, "{leaf}");
+    }
+    for leaf in DISPOSABLE {
+        assert_eq!(fs::read(source.join(leaf))?, leaf.as_bytes());
+        assert!(!target.join(leaf).exists(), "{leaf}");
+    }
+    for leaf in ["codex-home/.tmp", "codex-home/cache"] {
+        assert!(!target.join("private").join(leaf).exists(), "{leaf}");
+    }
+    writeln!(
+        std::io::stdout(),
+        "F05: free_kib=1363148, disposable classes copied=0/9, retained byte matches=9/9, fork unchanged"
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
+    let executable = driver()?;
+    let (root, mut options) = quickstart_fixture()?;
+    make_native(&root)?;
+    seed_device(&root, &executable)?;
+    seed_fork(&root, 1_363_148)?;
+    let configs = [
+        "bridge.toml",
+        "last-good/current/bridge.toml",
+        "snapshots/before/bridge.toml",
+    ];
+    let legacy = root.0.join(FORK).join("private");
+    for leaf in configs {
+        write(&legacy.join(leaf), CONFIG.as_bytes())?;
+    }
+    install(&root, &mut options).await?;
+    for leaf in configs {
+        let bytes = fs::read_to_string(root.0.join(A2).join("private").join(leaf))?;
+        let config: toml::Table = bytes.parse()?;
+        for (section, key, expected) in [
+            ("live", "credential_file", "/data/local/echo/private/live.json"),
+            ("codex", "home", "/data/local/echo/private/codex-home"),
+            ("codex", "binary", "/data/local/echo/bin/codex-app-server"),
+            ("codex", "ca_file", "/data/local/echo/bin/cacert.pem"),
+            ("mcp", "state_dir", "/data/local/echo/private/portos"),
+            (
+                "screen",
+                "pairing_token_file",
+                "/data/local/echo/private/screen-pairing.txt",
+            ),
+            ("audit", "log_dir", "/data/local/echo/private/audit"),
+            ("home", "dir", "/data/local/echo/home"),
+        ] {
+            assert_eq!(config[section][key].as_str(), Some(expected), "{leaf}: {section}.{key}");
+        }
+        assert_eq!(fs::read(legacy.join(leaf))?, CONFIG.as_bytes());
+    }
+    writeln!(
+        std::io::stdout(),
+        "F07: live, last-good and snapshot installer paths migrated; all three source configurations unchanged"
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
+    let executable = driver()?;
+    let (root, mut options) = quickstart_fixture()?;
+    make_native(&root)?;
+    seed_device(&root, &executable)?;
+    seed_fork(&root, 1_363_148)?;
+    install(&root, &mut options).await?;
+    let active = root.0.join(A2);
+    let config = fs::read(active.join("private/bridge.toml"))?;
+    for leaf in DISPOSABLE {
+        write(&active.join(leaf), b"cache")?;
+    }
+    for (leaf, bytes) in RETAINED {
+        write(&active.join(leaf), bytes)?;
+    }
+    fs::remove_file(root.0.join("ledger"))?;
+    options.from_dir = Some(root.0.join("bundle"));
+    options.reclaim_caches = crate::cli::ReclaimCaches::Requested;
+    let _service = ready(&root)?;
+    let messages = run_setup(&root, &options).await?;
+    let totals = "Reclaimed caches: codex-home/logs_*.sqlite 15 bytes, bridge.log rotations 10 bytes, bridge.trace rotations 10 bytes, codex-home/.tmp 5 bytes, codex-home/cache 5 bytes.";
+    assert_eq!(messages.iter().filter(|message| message.as_str() == totals).count(), 1);
+    for leaf in DISPOSABLE {
+        assert!(!active.join(leaf).exists(), "{leaf}");
+    }
+    for (leaf, bytes) in RETAINED {
+        assert_eq!(fs::read(active.join(leaf))?, bytes, "{leaf}");
+    }
+    assert_eq!(fs::read(active.join("private/bridge.toml"))?, config);
+    let ledger = fs::read_to_string(root.0.join("ledger"))?;
+    let probes: Vec<_> = ledger
+        .match_indices("--device install-free")
+        .map(|(index, _)| index)
+        .collect();
+    let reclaim = ledger.find("--host reclaim-caches").ok_or("missing guarded reclaim")?;
+    let startup = ledger.find("--host startup").ok_or("missing resumed startup")?;
+    assert_eq!(probes.len(), 2);
+    assert!(probes[0] < reclaim && reclaim < probes[1] && probes[1] < startup);
+    assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
+    assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+    assert!(!active.join("private/run/stop").exists());
+    writeln!(
+        std::io::stdout(),
+        "F12 active: 9 exact removals, 45 bytes; 9 retained byte matches; two probes; resumed with 0 new stages or reboots"
+    )?;
+    Ok(())
+}
