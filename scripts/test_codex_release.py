@@ -95,6 +95,55 @@ class DownloadPolicyTests(unittest.TestCase):
                 self.assertTrue(request.get_header('Authorization') == header, 'unexpected bearer scope or precedence')
 
 
+class EmbeddedReleaseTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / 'codex.release').write_text('repo = "https://github.com/openai/codex"\nminimum = "0.172.0"\n')
+        self.codex = self.root / 'third_party/codex'
+        self.codex.mkdir(parents=True)
+        self.record = self.codex / 'embedded-source.toml'
+        self.record.write_text(f'tag = "rust-v0.173.0"\ncommit = "{COMMIT}"\n')
+
+    def test_restore_uses_checked_in_identity_and_refresh_uses_newest_stable(self):
+        candidate = {'tag': 'rust-v0.174.0', 'version': '0.174.0', 'commit': 'b' * 40}
+        with mock.patch.dict(os.environ, CODEX_RELEASE='rust-v0.172.0'), \
+                mock.patch.object(codex_release, 'resolve', return_value=candidate) as resolve:
+            self.assertEqual(codex_release.embedded_release(self.root, False),
+                             {'tag': 'rust-v0.173.0', 'version': '0.173.0', 'commit': COMMIT})
+            resolve.assert_not_called()
+            self.assertEqual(codex_release.embedded_release(self.root, True), candidate)
+            resolve.assert_called_once_with(self.root, requested='')
+
+    @unittest.skipUnless(os.name == 'posix', 'Embedded builds use Linux symlinks')
+    def test_stage_publishes_prepared_source_and_keeps_it_on_failed_refresh(self):
+        codex = self.codex / 'prepare_source.py'
+        codex.write_text(
+            'from pathlib import Path\nimport sys\n'
+            'assert sys.argv[1] == "--embed"\n'
+            'Path(sys.argv[2], "codex-rs/ready").write_text("prepared")\n'
+        )
+        version = '0.173.0'
+
+        def fetch(checkout, commit):
+            self.assertEqual(commit, COMMIT)
+            workspace = checkout / 'codex-rs'
+            workspace.mkdir()
+            (workspace / 'Cargo.toml').write_text(f'[workspace.package]\nversion = "{version}"\n')
+
+        review = codex_release.embedded_release(self.root, False)
+        with mock.patch.object(codex_release, 'fetch_embedded_source', side_effect=fetch) as fetch_source:
+            source = codex_release.stage_embedded_release(self.root, review)
+            self.assertEqual((source / 'codex-rs/ready').read_text(), 'prepared')
+            self.assertEqual(codex_release.stage_embedded_release(self.root, review), source)
+            fetch_source.assert_called_once()
+            codex.write_text('import sys\nsys.exit(1)\n')
+            with self.assertRaises(subprocess.CalledProcessError):
+                codex_release.stage_embedded_release(self.root, review)
+            self.assertEqual((source / 'codex-rs/ready').read_text(), 'prepared')
+
+
 def loopback_open(port):
     def open_request(handler, request):
         # Keep the original URL, Host and redirect behavior. Replace only the socket destination.

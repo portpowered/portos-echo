@@ -199,6 +199,10 @@ ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-do
 build-codex-armv7:
 	nice -n 10 sh scripts/build-codex-armv7.sh
 
+.PHONY: prepare-codex-embed
+prepare-codex-embed:
+	python3 scripts/codex_release.py embed .
+
 DIST_VERSION ?= 0.0.0-dev.$(shell git rev-parse --short=12 HEAD)
 
 .PHONY: dist test-release-screen
