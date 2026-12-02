@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 23
+last modified: 2026, december, 1
 status: active; accepted bridge configuration reference
 ---
 
@@ -30,6 +30,9 @@ this is not a dedicated per-agent sandbox. The screen app receives public state 
 | `private/screen-pairing.txt` | Screen/control pairing credential, private 0600. Never embed it in a public guide or share a paired URL. |
 | `private/audit/` | Audit directory 0700 with private 0600 records and `bridge-kill` state. Keep operational data private. |
 | `private/bridge.trace`, `private/bridge.log` | Installer launcher trace and process output; private diagnostics, not microphone recordings. |
+| `private/last-good/` | Last-known-good copies of the boot state (0700, files 0600) the bridge writes after each ready; `current/` plus two dated generations. See [last-known-good state](#last-known-good-state-and-snapshots). |
+| `private/snapshots/` | Operator snapshots from `echo-bridge state snapshot`, same modes and layout. |
+| `private/bridge.run.lock` | Held by a running bridge; `state restore` refuses while it is held. |
 | `home/notes/` | Optional local notes exposed through the bridge's scoped home tools; keep credentials out. |
 | `home/skills/` | Optional owner skills exposed to the delegated runner through its `read_skill` tool. |
 
@@ -63,7 +66,8 @@ and puts Template eyes first. Omitting `screen_pack` uses the installed template
 Unknown keys, bad types, unreadable/oversized files or invalid effective values reject the **whole overlay**;
 the validated base remains active. The startup warning appears on the paired screen and on stderr
 (`private/bridge.log` with the installer launcher). `private/bridge.trace` records `settings.ignored`.
-An invalid base remains a startup error.
+An overlay that is rejected at startup is replaced by its last-known-good copy when one exists and validates.
+An invalid base is a startup error unless its last-known-good copy validates; then the bridge starts from the copy.
 The operator account/link commands load base directly; the voice runtime loads the effective configuration.
 
 Settings edits persist first, then request replacement at an idle boundary between calls.
@@ -501,6 +505,39 @@ The bridge admits a single on-demand JPEG only with a fresh open shutter
 observation. A closed shutter returns `SHUTTERED`. A missing or unreliable
 switch returns `CAMERA_ERROR`. Microphone mute allows capture. The exchange
 holds the image in memory and the full request expires after three seconds.
+
+## Last-known-good state and snapshots
+
+After each ready, the bridge copies its boot state into `private/last-good/current/`: `bridge.toml`,
+`launch.sh`, the screen pairing file, the Port OS grant store, `codex-home/auth.json` and `installation_id`,
+the `live.credential_file` (API-key mode only), and `home/settings.toml` and `home/prompts/`. It writes only when
+something changed, atomically, keeps the two previous sets as dated generations, and copies `auth.json` again
+after an account read in which the app server refreshed it. A broken `bridge.toml` or overlay at startup, a
+ChatGPT sign-in the app server refuses and a Port OS store without a grant are restored from these copies, once
+each; see [architecture](architecture.md#last-known-good-boot-state). An Unlink or sign-out removes the copies of
+that account. The copies never leave the device.
+
+Before a device experiment, take a snapshot from the install root. Run as the bridge user or as root; as root,
+written files are given to the owner of `private/`. The tag is 1 to 64 letters, digits, `.`, `_` or `-`.
+
+```sh
+bin/echo-bridge state snapshot --config private/bridge.toml --tag before-trial
+bin/echo-bridge state list --config private/bridge.toml
+```
+
+`list` prints one line per set with its time and item names, never contents. To go back, stop the bridge with
+the installer, restore a snapshot or the last-good set, and start it again:
+
+```sh
+bin/echo-bridge state restore --config private/bridge.toml --tag before-trial
+bin/echo-bridge state restore --config private/bridge.toml --last-good
+```
+
+Restore writes each item the set holds back to the path its own `bridge.toml` names, with mode 0600 (0700 for
+`launch.sh`), and prints `restored:` and the items. It ignores other files in the set, such as a copied binary.
+It refuses with `state: a bridge holds the run lock` while a bridge runs, and never writes an API-key file as
+ChatGPT `auth.json`. Snapshots are not pruned; delete old ones by hand. The commands do not roll back binaries,
+copy anything off the device or include the Codex SQLite databases.
 
 ## Checking changes
 
