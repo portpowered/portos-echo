@@ -7,6 +7,9 @@ fail() {
   exit 1
 }
 [ -n "${ANDROID_HOME:-}" ] || fail 'ANDROID_HOME is required (no SDK packages are installed)'
+if [ -n "${ECHO_SCREEN_SIGNER_SHA256:-}" ] && [ -z "${ECHO_SCREEN_KEYSTORE:-}" ]; then
+  fail 'pinned signing requires an operator keystore'
+fi
 tools="$ANDROID_HOME/build-tools/35.0.0"
 android_jar="$ANDROID_HOME/platforms/android-34/android.jar"
 [ -r "$android_jar" ] || fail 'platform android-34 is required'
@@ -60,9 +63,16 @@ run 'zip alignment' "$tools/zipalign" -f 4 "$work/base.apk" "$work/aligned.apk"
 
 if [ -n "${ECHO_SCREEN_KEYSTORE:-}" ]; then
   [ -f "$ECHO_SCREEN_KEYSTORE" ] && [ -r "$ECHO_SCREEN_KEYSTORE" ] || fail 'operator keystore is not readable'
-  # apksigner prompts on the terminal; passwords are never passed in argv.
-  apksigner sign --ks "$ECHO_SCREEN_KEYSTORE" \
-    --out "$work/signed.apk" "$work/aligned.apk" || fail 'operator signing failed'
+  if [ -n "${ECHO_SCREEN_KEYSTORE_PASSWORD:-}" ]; then
+    run 'operator signing' apksigner sign --v2-signing-enabled true --v3-signing-enabled true \
+      --ks "$ECHO_SCREEN_KEYSTORE" \
+      --ks-pass env:ECHO_SCREEN_KEYSTORE_PASSWORD --key-pass env:ECHO_SCREEN_KEYSTORE_PASSWORD \
+      --out "$work/signed.apk" "$work/aligned.apk"
+  else
+    # Interactive operators enter the password at apksigner's prompt.
+    apksigner sign --v2-signing-enabled true --v3-signing-enabled true --ks "$ECHO_SCREEN_KEYSTORE" \
+      --out "$work/signed.apk" "$work/aligned.apk" || fail 'operator signing failed'
+  fi
 else
   keystore="$build/build-only.keystore"
   if [ ! -f "$keystore" ]; then
@@ -72,10 +82,15 @@ else
       -keyalg RSA -keysize 2048 -validity 3650
     mv "$work/build-only.keystore" "$keystore"
   fi
-  run 'build signing' apksigner sign --ks "$keystore" --ks-pass pass:android \
+  run 'build signing' apksigner sign --v2-signing-enabled true --v3-signing-enabled true \
+    --ks "$keystore" --ks-pass pass:android \
     --out "$work/signed.apk" "$work/aligned.apk"
 fi
-run 'signature verification' apksigner verify "$work/signed.apk"
+run 'signature verification' apksigner verify --print-certs "$work/signed.apk"
+if [ -n "${ECHO_SCREEN_SIGNER_SHA256:-}" ]; then
+  signer=$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' "$work/tool.log")
+  [ "$signer" = "$ECHO_SCREEN_SIGNER_SHA256" ] || fail 'APK signer differs from the pinned release certificate'
+fi
 run 'alignment verification' "$tools/zipalign" -c 4 "$work/signed.apk"
 # Only publish a fully signed/verified replacement. Failed builds leave the old APK.
 mv "$work/signed.apk" "$build/echo-screen.apk"

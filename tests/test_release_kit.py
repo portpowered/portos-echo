@@ -24,6 +24,9 @@ from test_echo_install import Sandbox, fake_adb, require, SENTINEL
 from test_screen_pack_assets import exclusion_cases, generate, independent_bundle, push_cases
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from package_screen import APK_TAG
+
 SPEC = importlib.util.spec_from_file_location("package_dist", ROOT / "scripts/package-dist.py")
 PACK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACK)
@@ -130,13 +133,17 @@ def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, p
         (codex / name).write_text("synthetic public " + name)
     if private_binary:
         (codex / "codex-app-server").write_bytes(private_binary)
-    PACK.assemble(assets, version, "a" * 40, "b" * 40, codex, bridge, apk,
+    screen = apk.read_bytes()
+    executable = assets.parent / "embedded-bridge"
+    executable.write_bytes(bridge.read_bytes() + APK_TAG + hashlib.sha256(screen).digest()
+                           + struct.pack("<I", len(screen)) + screen)
+    PACK.assemble(assets, version, "a" * 40, "b" * 40, codex, executable, apk,
                   {"licenses/ca/MPL-2.0.txt": b"synthetic license", "licenses/ca/NOTICE": b"CA attribution"},
                   installers)
 
 
 def verify_delivered_assets(assets):
-    from test_release_delivery import delivered_journey
+    from test_release_delivery import delivered_journey, delivered_native
 
     require((assets / "companion-0.2.2.screenpack.tar.gz").is_file(), "current dist requires Companion")
     manifest = independent_bundle(assets, PACK, asset_names)
@@ -159,7 +166,11 @@ def verify_delivered_assets(assets):
         result = subprocess.run([str(executable), "--version"], capture_output=True, text=True, timeout=5)
         require((result.returncode, result.stdout, result.stderr) == (0, f"echo-setup {release}\n", ""),
                 "embedded installer version differs")
-        delivered_journey(executable, assets, assets / f"echo-{release}-armv7.tar.gz", manifest)
+        archive = assets / f"echo-{release}-armv7.tar.gz"
+        if manifest["format"] == 2:
+            delivered_native(executable, assets, archive, manifest)
+        else:
+            delivered_journey(executable, assets, archive, manifest)
     print("release-kit: manifest=PASS checksums=PASS ELF-x86_64=PASS PE-x86_64=PASS embedded-version=PASS")
 
 
@@ -279,7 +290,8 @@ def package_cases(default_pack, companion, witness):
         require(parsed == original, "projection changed unrelated config")
     for name, content, update in (("licenses/extra.txt", b"/home/example/private/file", True),
                                   ("licenses/secret.txt", b"seed", True),
-                                  ("bin/cacert.pem", b"changed", False)):
+                                  ("bin/cacert.pem", b"changed", False),
+                                  ("scripts/echo-install.sh", b"legacy", True)):
         with ReleaseBox(default_pack=default_pack, companion=companion) as box:
             with tarfile.open(box.archive) as bundle:
                 files = {m.name: bundle.extractfile(m).read() for m in bundle.getmembers()}

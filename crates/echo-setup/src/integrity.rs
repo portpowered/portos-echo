@@ -5,11 +5,14 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs::{self, File};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 mod archive;
 pub(crate) use archive::snapshot_archive;
+
+// The release manifest includes the redistributed dependencies' full attribution inventory.
+pub(crate) const MANIFEST_LIMIT: u64 = 1024 * 1024;
 
 pub const REQUIRED: &[&str] = &[
     "bin/echo-bridge",
@@ -28,6 +31,13 @@ pub const REQUIRED: &[&str] = &[
     "licenses/codex/NOTICE",
     "licenses/ca/MPL-2.0.txt",
     "licenses/ca/NOTICE",
+];
+
+pub(crate) const LEGACY_MEMBERS: &[&str] = &[
+    "apk/echo-screen.apk",
+    "scripts/echo-install.sh",
+    "scripts/echo-install-release.sh",
+    "scripts/echo-install-setup.sh",
 ];
 
 #[must_use]
@@ -73,11 +83,23 @@ struct Manifest {
     format: u32,
     version: String,
     files: BTreeMap<String, String>,
+    components: Option<Components>,
+}
+
+#[derive(Deserialize)]
+struct Components {
+    echo_screen: Screen,
+}
+
+#[derive(Deserialize)]
+struct Screen {
+    sha256: Option<String>,
 }
 
 pub struct OfflineBundle {
     pub root: PathBuf,
     pub version: String,
+    pub(crate) native: bool,
 }
 
 /// Validate and snapshot the entire tree before any device effect.
@@ -87,7 +109,10 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
     let root = directory.canonicalize().map_err(|_| Failure("invalid_bundle"))?;
     let manifest_path = root.join("MANIFEST");
     regular(&manifest_path)?;
-    let encoded = fs::read(&manifest_path).map_err(|_| Failure("invalid_bundle"))?;
+    let mut encoded = Vec::new();
+    File::open(&manifest_path)
+        .and_then(|file| file.take(MANIFEST_LIMIT + 1).read_to_end(&mut encoded))
+        .map_err(|_| Failure("invalid_bundle"))?;
     let manifest = read_manifest(&encoded)?;
     let mut observed = BTreeMap::new();
     inspect(&root, &root, &snapshot, &mut observed)?;
@@ -98,12 +123,31 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
     Ok(OfflineBundle {
         root: snapshot,
         version: manifest.version,
+        native: manifest.format == 2,
     })
 }
 
 fn read_manifest(encoded: &[u8]) -> Result<Manifest> {
+    if encoded.len() as u64 > MANIFEST_LIMIT {
+        return Err(Failure("invalid_bundle"));
+    }
     let manifest: Manifest = serde_json::from_slice(encoded).map_err(|_| Failure("invalid_bundle"))?;
-    if manifest.format != 1 || !REQUIRED.iter().all(|name| manifest.files.contains_key(*name)) {
+    let native = manifest.format == 2;
+    if !matches!(manifest.format, 1 | 2)
+        || !REQUIRED.iter().all(|name| {
+            if native && LEGACY_MEMBERS.contains(name) {
+                !manifest.files.contains_key(*name)
+            } else {
+                manifest.files.contains_key(*name)
+            }
+        })
+        || (native
+            && !manifest
+                .components
+                .as_ref()
+                .and_then(|component| component.echo_screen.sha256.as_deref())
+                .is_some_and(valid_digest))
+    {
         return Err(Failure("invalid_bundle"));
     }
     let version = crate::cli::version(&manifest.version)?;

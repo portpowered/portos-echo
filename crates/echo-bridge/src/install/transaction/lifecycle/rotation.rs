@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 
 use echo_boot::Slot;
 
+use crate::screen_apk;
+
 use super::{
     Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, files, layout, park,
-    payload::{ASSETS, Release},
-    save, selection, slot,
+    payload::Release, save, selection, slot,
 };
 
 const ITEMS: [(&str, u32); 4] = [
@@ -28,6 +29,7 @@ pub(super) fn update(
     let digest = files::digest(files.trusted_file(&candidate)?)?;
     let current = slot(files, p, layout::CURRENT)?;
     let selected = selection(files, &current)?;
+    check_assets(files, p, &stage, &release)?;
     if active.current_release.as_deref() == Some(&release.version) {
         return if digest == current && selected == Some((Slot::Current, true)) {
             Ok(Outcome::Unchanged(release.version))
@@ -35,7 +37,6 @@ pub(super) fn update(
             Err("requested version is not the stable installed release")
         };
     }
-    check_assets(files, p, &stage)?;
     let Some((good, true)) = selected else {
         return Err("no stable A2 release to retain");
     };
@@ -48,6 +49,11 @@ pub(super) fn update(
         Slot::Previous => active.previous_release.clone(),
     }
     .ok_or("missing stable release version")?;
+    if release.native {
+        let signer = slot_signer(files, &candidate)?;
+        require_signer(signer, slot_signer(files, &p.bin.join(good.name()))?)?;
+        check_installed_signer(files, ops, signer)?;
+    }
     let rotation = Rotation {
         candidate,
         digest,
@@ -58,10 +64,13 @@ pub(super) fn update(
     rotate(files, ops, p, active, &rotation)
 }
 
-fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path) -> Result<()> {
+fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path, release: &Release) -> Result<()> {
+    if release.native == files::exists(&p.bin.join(layout::SCREEN_APK))? {
+        return Err("release format differs from the installed runtime");
+    }
     // Both slots consume the same runtime paths. Equality is the compatibility
     // proof while boot can switch executables without switching auxiliary files.
-    for (source, name, _) in ASSETS {
+    for &(source, name, _) in release.assets() {
         if files::digest(files.trusted_file(&stage.join(source))?)?
             != files::digest(files.trusted_file(&p.bin.join(name))?)?
         {
@@ -73,14 +82,36 @@ fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path) -> Result<()> {
 
 pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, active: &Receipt) -> Result<Outcome> {
     let version = active.previous_release.clone().ok_or("missing previous version")?;
+    let candidate = p.bin.join(layout::PREVIOUS);
+    if !files::exists(&p.bin.join(layout::SCREEN_APK))? {
+        check_installed_signer(files, ops, slot_signer(files, &candidate)?)?;
+    }
     let rotation = Rotation {
-        candidate: p.bin.join(layout::PREVIOUS),
+        candidate,
         digest: slot(files, p, layout::PREVIOUS)?,
         version,
         retain: None,
         operation: Operation::Rollback,
     };
     rotate(files, ops, p, active, &rotation)
+}
+
+fn slot_signer(files: &Files<'_>, slot: &Path) -> Result<[u8; 32]> {
+    let apk = screen_apk::selected(files.trusted_file(slot)?)?.ok_or("missing embedded screen APK")?;
+    screen_apk::screen_signer(&apk)
+}
+
+fn check_installed_signer(files: &Files<'_>, ops: &impl Lifecycle, candidate: [u8; 32]) -> Result<()> {
+    if let Some(installed) = ops.installed_screen_signer(files)? {
+        require_signer(candidate, installed)?;
+    }
+    Ok(())
+}
+
+fn require_signer(candidate: [u8; 32], expected: [u8; 32]) -> Result<()> {
+    (candidate == expected)
+        .then_some(())
+        .ok_or("incompatible screen APK signer")
 }
 
 struct Rotation {

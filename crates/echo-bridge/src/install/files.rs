@@ -87,6 +87,14 @@ impl Files<'_> {
         self.publish_file(&target, path, owner, mode)
     }
 
+    pub(super) fn stage(&self, source: &mut impl Read, size: u64, path: &Path, mode: u32) -> Result<()> {
+        let mut target = create(path)?;
+        if io::copy(&mut source.take(size), &mut target).map_err(|_| "read staged release input")? != size {
+            return Err("truncated staged release input");
+        }
+        self.publish_file(&target, path, ROOT, mode)
+    }
+
     pub(super) fn write(&self, path: &Path, bytes: &[u8], owner: Owner, mode: u32) -> Result<()> {
         let mut target = create(path)?;
         target.write_all(bytes).map_err(|_| "write install file")?;

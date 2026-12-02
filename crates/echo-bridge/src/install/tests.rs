@@ -154,6 +154,7 @@ impl Fixture {
 
 pub(super) struct Fake {
     fork: bool,
+    policy_bytes: &'static str,
     mounts: (bool, bool),
     services: BTreeMap<&'static str, Service>,
     pub(super) calls: Vec<String>,
@@ -175,6 +176,7 @@ impl Fake {
         };
         Self {
             fork,
+            policy_bytes: "fake tool",
             mounts: (true, true),
             services: BTreeMap::from([("hassmic", initial.0), ("hassmic_fw", initial.1)]),
             calls: Vec::new(),
@@ -194,7 +196,9 @@ impl Tool for Fake {
         if self.verify_pinned_policy {
             return policy::verify_policy_tool(files, tool);
         }
-        assert_eq!(files::read_text(files.trusted_file(tool)?, 100)?, "fake tool");
+        if files::read_text(files.trusted_file(tool)?, 100)? != self.policy_bytes {
+            return Err("unexpected synthetic policy input");
+        }
         Ok(())
     }
 

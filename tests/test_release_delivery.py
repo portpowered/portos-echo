@@ -322,6 +322,22 @@ def delivered_journey(binary, assets, archive, manifest):
     print("F33 delivered native install/setup/update/status/doctor/rollback: PASS")
 
 
+def delivered_native(binary, assets, archive, manifest):
+    with DeliveryBox(binary, assets, archive, manifest["version"]) as box:
+        (box.root / "devices").write_text("")
+        with local_endpoint(box) as port:
+            command = [str(binary), "install", "--adb", str(box.tools / "adb"), "--json",
+                       "--release-base", f"http://127.0.0.1:{port}"]
+            result = subprocess.run(command, env=box.env, capture_output=True, text=True, timeout=75)
+        require(result.returncode == 1 and result.stderr == "", "native integrity smoke failed")
+        error = json.loads(result.stdout)["error"]
+        require(error == "exactly_one_device_required", f"verified kit stopped before selection ({error})")
+        require((box.root / "downloads").read_text().splitlines() == ["SHA256SUMS", archive.name],
+                "native release asset requests differ")
+        require(delivery_calls(box.root) == [["devices"]], "native installer modified an unavailable device")
+    print("C1 delivered format 2: verified release before device selection, pushes=0")
+
+
 if __name__ == "__main__":
     require(sys.argv[1:2] == ["--fake"], "only a test boundary entry point")
     base = Path(os.environ["FAKE_ROOT"])

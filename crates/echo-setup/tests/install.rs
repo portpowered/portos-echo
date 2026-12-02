@@ -233,7 +233,7 @@ fn t3_offline_manifest_mismatch_and_missing_member_call_no_adb() -> Result {
     Ok(())
 }
 #[test]
-fn t3_device_archive_refusal_cleans_stage_without_running_bundled_script() -> Result {
+fn t3_archive_refusal_never_invokes_adb() -> Result {
     let fixture = Fixture::new()?;
     fs::write(fixture.0.join("unsafe-archive"), b"")?;
     let bytes = b"controlled invalid archive".to_vec();
@@ -241,23 +241,8 @@ fn t3_device_archive_refusal_cleans_stage_without_running_bundled_script() -> Re
     let output = fixture.install().args(["--release-base", &base]).output()?;
     handle.join().map_err(|_| "server panicked")??;
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        private_output(&output)?["error"],
-        "unsafe_archive_or_missing_device_tools"
-    );
-    let ledger = fixture.ledger()?;
-    assert!(
-        !ledger
-            .iter()
-            .flat_map(|args| args.iter())
-            .any(|arg| arg.contains("/bundle/scripts/echo-install.sh"))
-    );
-    assert!(
-        ledger
-            .last()
-            .and_then(|args| args.last())
-            .is_some_and(|arg| arg.starts_with("rm -rf '/data/local/tmp/echo-setup-"))
-    );
+    assert_eq!(private_output(&output)?["error"], "unsafe_release_archive");
+    assert_eq!(fixture.ledger()?.len(), 0);
     Ok(())
 }
 #[test]

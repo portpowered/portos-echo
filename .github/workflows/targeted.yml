@@ -146,12 +146,62 @@ jobs:
         run: |
           actionlint .github/workflows/release.yml .github/workflows/targeted.yml
           python3 tests/test_release_kit.py --configure-native
+      - name: Prepare signed screen fixtures
+        shell: bash
+        run: |
+          set -o pipefail
+          umask 077
+          fixture=$(mktemp -d "$RUNNER_TEMP/echo-screen-fixture.XXXXXXXX")
+          echo "ECHO_C1_SIGNER_FIXTURES=$fixture" >> "$GITHUB_ENV"
+          apk=target/echo-screen/echo-screen.apk
+          make build-echo-screen
+          cp "$apk" "$fixture/foreign.apk"
+          export ECHO_SCREEN_KEYSTORE="$fixture/screen.p12"
+          # The fixture key and password are disposable.
+          export ECHO_SCREEN_KEYSTORE_PASSWORD=android
+          keytool -genkeypair -keystore "$ECHO_SCREEN_KEYSTORE" -storepass:env ECHO_SCREEN_KEYSTORE_PASSWORD \
+            -alias echo-screen -dname 'CN=Echo Screen Release Fixture' -keyalg RSA -keysize 2048
+          signer=$(keytool -exportcert -keystore "$ECHO_SCREEN_KEYSTORE" -storepass:env ECHO_SCREEN_KEYSTORE_PASSWORD \
+            -alias echo-screen | sha256sum | cut -d ' ' -f 1)
+          ECHO_SCREEN_SIGNER_SHA256="$signer" make build-echo-screen
+          cp "$apk" "$fixture/first.apk"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$apksigner" sign --ks "$ECHO_SCREEN_KEYSTORE" --ks-pass env:ECHO_SCREEN_KEYSTORE_PASSWORD \
+            --v2-signing-enabled true --v3-signing-enabled false --out "$fixture/second.apk" "$apk"
+          "$apksigner" verify "$fixture/second.apk"
+          "$apksigner" verify "$fixture/foreign.apk"
+          if ECHO_SCREEN_SIGNER_SHA256="$(printf '%064d' 0)" make build-echo-screen > "$fixture/pin.log" 2>&1; then
+            echo 'An APK with the wrong release signer was accepted' >&2
+            exit 1
+          fi
+          grep -Fx 'echo-screen: APK signer differs from the pinned release certificate' "$fixture/pin.log"
+          cmp "$apk" "$fixture/first.apk"
+          echo 'C1 pinned signer witness: accepted matching pin, rejected wrong pin, preserved signed APK'
+      - name: Verify the native install transaction
+        shell: bash
+        run: |
+          cargo build --locked -p echo-setup --bins
+          cargo test --locked -p echo-bridge --bin echo-bridge --no-run --message-format=json > "$RUNNER_TEMP/echo-bridge-test"
+          ECHO_SETUP_TEST_C1_DRIVER=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "echo-bridge" and .profile.test) | .executable' "$RUNNER_TEMP/echo-bridge-test")
+          export ECHO_SETUP_TEST_C1_DRIVER
+          test -x "$ECHO_SETUP_TEST_C1_DRIVER"
+          cargo test --locked -p echo-setup t3_c1_install_native_transaction -- --ignored --nocapture
+          cargo test --locked -p echo-bridge --bin echo-bridge t3_a2_lifecycle_native_cli -- --ignored --nocapture
+          cargo test --locked -p echo-bridge --bin echo-bridge t3_c1_lifecycle_checks_real_apk_signers -- --ignored --nocapture
       - name: Build and verify release bundle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          make dist
+          ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk" make dist
           python3 tests/test_release_kit.py --assets dist
+      - name: Verify the embedded APK
+        shell: bash
+        run: |
+          export ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk"
+          cargo build --locked -p echo-bridge --bin echo-bridge
+          apk_digest=$(sha256sum "$ECHO_SCREEN_APK" | cut -d ' ' -f 1)
+          target/debug/echo-bridge --version | tee "$RUNNER_TEMP/echo-bridge-version"
+          grep -Fx "screen APK SHA-256: $apk_digest" "$RUNNER_TEMP/echo-bridge-version"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: targeted-release-${{ github.sha }}

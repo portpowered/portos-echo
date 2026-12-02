@@ -54,6 +54,34 @@ pub(crate) fn launch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     super::result(run(args))
 }
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) fn prepare_paired_screen(
+    slot: Slot,
+    config: &str,
+    pairing: &echo_contracts::secret::Secret<String>,
+) -> Result<()> {
+    let config = echo_config::BridgeConfig::from_toml_str(config).map_err(|_| "invalid screen configuration")?;
+    let listen = config.screen.listen;
+    let token = pairing.expose().trim();
+    if listen.ip() != std::net::Ipv4Addr::LOCALHOST
+        || listen.port() == 0
+        || config.screen.pairing_token_file != Path::new(layout::ROOT).join("private/screen-pairing.txt")
+        || token.is_empty()
+        || token.chars().any(char::is_control)
+    {
+        return Err("invalid installed screen pairing");
+    }
+    let mut origin = reqwest::Url::parse("http://127.0.0.1").map_err(|_| "build paired screen origin")?;
+    origin
+        .set_port(Some(listen.port()))
+        .map_err(|()| "build paired screen origin")?;
+    let token = echo_contracts::secret::Secret::new(token.to_owned());
+    let url = echo_screen_server::page_url(origin.as_str(), &token).map_err(|_| "build paired screen URL")?;
+    let (_, binary) = super::layout_io::candidate(slot)?;
+    let apk = crate::screen_apk::selected(binary)?.ok_or("missing selected screen APK")?;
+    super::device_io::DeviceIo::open()?.prepare_paired_screen(apk, &url, super::device_io::log)
+}
+
 fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     require_root()?;
     let args = args
@@ -66,10 +94,16 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             let _lock = super::layout_io::Layout::open()?;
             super::device_io::DeviceIo::open()?.restore(super::device_io::log)
         }
-        [action, parent] if action == "prepare-device" => {
+        [action, parent, candidate] if ["prepare-device", "refresh-screen"].contains(&action.as_str()) => {
             guard_parent(parent)?;
-            super::device_io::DeviceIo::open()?.prepare(super::device_io::log);
-            Ok(())
+            let device = super::device_io::DeviceIo::open()?;
+            let slot = parse_slot(candidate)?;
+            let (_, binary) = super::layout_io::candidate(slot)?;
+            device.prepare(
+                crate::screen_apk::selected(binary),
+                action == "prepare-device",
+                super::device_io::log,
+            )
         }
         [action, parent] if action == "clock" => clock(parent),
         [action, parent] if ["finish", "resume"].contains(&action.as_str()) => {
@@ -82,14 +116,17 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 "core" => Role::Core,
                 _ => return Err("invalid private role"),
             };
-            let slot = match candidate.as_str() {
-                layout::CURRENT => Slot::Current,
-                layout::PREVIOUS => Slot::Previous,
-                _ => return Err("invalid private slot"),
-            };
-            enter(role, slot, parent)
+            enter(role, parse_slot(candidate)?, parent)
         }
         _ => Err("invalid private launch"),
+    }
+}
+
+fn parse_slot(candidate: &str) -> Result<Slot> {
+    match candidate {
+        layout::CURRENT => Ok(Slot::Current),
+        layout::PREVIOUS => Ok(Slot::Previous),
+        _ => Err("invalid private slot"),
     }
 }
 

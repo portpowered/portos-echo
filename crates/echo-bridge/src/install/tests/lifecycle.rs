@@ -7,6 +7,14 @@ use echo_boot::layout;
 mod native;
 
 impl Lifecycle for Fake {
+    fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>> {
+        match fs::read(files.root.join("installed-screen.apk")) {
+            Ok(apk) => crate::screen_apk::screen_signer(&apk).map(Some),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("read installed screen fixture"),
+        }
+    }
+
     fn park(&mut self, files: &Files<'_>) -> Result<()> {
         self.calls.push("park acknowledged".to_owned());
         if self.fail_stop {
@@ -88,6 +96,87 @@ fn stage_upgrade(fixture: &Fixture, version: &str) {
         .unwrap()
         .into();
     fs::write(manifest, serde_json::to_vec(&sums).unwrap()).unwrap();
+}
+
+fn stage_c1(fixture: &Fixture, version: &str, apk: &[u8]) {
+    use sha2::{Digest as _, Sha256};
+    stage_upgrade(fixture, version);
+    let stage = fixture.path("data/local/stage");
+    let bridge = stage.join("bin/echo-bridge");
+    fs::write(&bridge, crate::screen_apk::fixture_record(apk)).unwrap();
+    let manifest = stage.join("MANIFEST");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    data["format"] = 2.into();
+    let digest = files::hex_digest(&Sha256::digest(apk)).unwrap();
+    data["components"] = serde_json::json!({"echo_screen":{"sha256":digest}});
+    data["files"].as_object_mut().unwrap().remove("apk/echo-screen.apk");
+    data["files"]["bin/echo-bridge"] = files::digest(File::open(bridge).unwrap()).unwrap().into();
+    fs::write(manifest, serde_json::to_vec(&data).unwrap()).unwrap();
+    let _ = fs::remove_file(stage.join("apk/echo-screen.apk"));
+}
+
+#[test]
+fn t3_c1_lifecycle_retains_screen_with_the_previous_executable() {
+    assert_screen_rotation(
+        &native::apk_signer_fixture(1, b"first screen"),
+        &native::apk_signer_fixture(1, b"second screen"),
+        &native::apk_signer_fixture(2, b"other screen"),
+    );
+}
+
+fn assert_screen_rotation(first: &[u8], second: &[u8], foreign: &[u8]) {
+    let mut fixture = Fixture::new(false);
+    fs::remove_file(fixture.path(format!("{START}/bin/next"))).unwrap();
+    stage_c1(&fixture, "0.2.0", first);
+    assert_eq!(fixture.call_staged(false, true), Ok("installed"));
+    assert!(!fixture.path(format!("{START}/bin/echo-screen.apk")).exists());
+    seed_selection(fixture.root.path(), "current", false, 0);
+    fixture.write("installed-screen.apk", first);
+    stage_c1(&fixture, "0.2.1", second);
+    let update = Action::Update("/data/local/stage");
+    assert_eq!(public_action(&mut fixture, update, false), Ok("promoted 0.2.1".into()));
+    assert_slot_screen(&fixture, "current", second);
+    assert_slot_screen(&fixture, "previous", first);
+    seed_selection(fixture.root.path(), "current", false, 0);
+    stage_c1(&fixture, "0.2.2", foreign);
+    assert_signer_refusal(&mut fixture, update);
+    stage_c1(&fixture, "0.2.2", first);
+    fixture.write("installed-screen.apk", foreign);
+    assert_signer_refusal(&mut fixture, update);
+    assert_signer_refusal(&mut fixture, Action::Rollback);
+    fixture.write("installed-screen.apk", second);
+    assert_eq!(
+        public_action(&mut fixture, Action::Rollback, false),
+        Ok("promoted 0.2.0".into())
+    );
+    assert_slot_screen(&fixture, "current", first);
+}
+
+fn assert_slot_screen(fixture: &Fixture, slot: &str, apk: &[u8]) {
+    let file = File::open(fixture.path(format!("{START}/bin/{slot}"))).unwrap();
+    assert_eq!(crate::screen_apk::selected(file).unwrap().unwrap(), apk);
+}
+
+fn assert_signer_refusal(fixture: &mut Fixture, action: Action<'_>) {
+    let paths = [
+        "current",
+        "previous",
+        ".install/receipt.json",
+        ".install/current.sha256",
+        ".install/previous.sha256",
+        ".boot/selection.json",
+    ]
+    .map(|file| fixture.path(format!("{START}/bin/{file}")));
+    let before = paths.each_ref().map(|path| fs::read(path).unwrap());
+    let calls = fixture.host.calls.len();
+    assert_public_result(
+        public_action(fixture, action, true),
+        ExitCode::FAILURE,
+        "",
+        "echo-bridge install: incompatible screen APK signer\n",
+    );
+    assert_eq!(paths.map(|path| fs::read(path).unwrap()), before);
+    assert_eq!(fixture.host.calls.len(), calls);
 }
 
 #[test]

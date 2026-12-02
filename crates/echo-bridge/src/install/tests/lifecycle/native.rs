@@ -7,6 +7,45 @@ use std::{
 use super::*;
 use tokio::io::AsyncReadExt;
 
+pub(super) fn apk_signer_fixture(certificate_id: u8, content: &[u8]) -> Vec<u8> {
+    fn prefix(bytes: &[u8]) -> Vec<u8> {
+        [u32::try_from(bytes.len()).unwrap().to_le_bytes().as_slice(), bytes].concat()
+    }
+    let certificate = prefix(&prefix(&[0x30, 0x01, certificate_id]));
+    let payload = prefix(&[prefix(&[]), certificate, prefix(&[])].concat());
+    let value = prefix(&prefix(&payload));
+    let size = u64::try_from(value.len() + 4).unwrap();
+    let block_len = (size + 8 + 24).to_le_bytes();
+    let mut apk = content.to_vec();
+    apk.extend(block_len);
+    apk.extend(size.to_le_bytes());
+    apk.extend(0x7109_871a_u32.to_le_bytes());
+    apk.extend(value);
+    apk.extend(block_len);
+    apk.extend(b"APK Sig Block 42");
+    let directory = u32::try_from(apk.len()).unwrap();
+    apk.extend(b"PK\x05\x06");
+    apk.extend([0; 12]);
+    apk.extend(directory.to_le_bytes());
+    apk.extend([0; 2]);
+    apk
+}
+
+#[test]
+#[ignore = "requires three signed APK fixtures built by the hosted release witness"]
+fn t3_c1_lifecycle_checks_real_apk_signers_before_rotation() {
+    let fixtures = PathBuf::from(std::env::var_os("ECHO_C1_SIGNER_FIXTURES").unwrap());
+    let [first, second, foreign] =
+        ["first.apk", "second.apk", "foreign.apk"].map(|name| fs::read(fixtures.join(name)).unwrap());
+    assert_ne!(first, second);
+    assert_screen_rotation(&first, &second, &foreign);
+    writeln!(
+        std::io::stdout(),
+        "C1 signer witness: same-signer update and rollback promoted; foreign signer rejected before park, slots and receipt preserved"
+    )
+    .unwrap();
+}
+
 #[path = "../../../../../echo-setup/tests/a2/service.rs"]
 mod service;
 
@@ -28,12 +67,33 @@ fn transaction_child() {
 fn response(root: &Path, operation: &str) -> Result<String> {
     let files = files(root);
     let mut host = Fake::new(root.join("fork-fixture").exists());
+    if let Some(stage) = operation.strip_prefix("receive ") {
+        super::super::super::host::stage::receive(&files, stage, std::io::stdin().lock())?;
+        return Ok("release staged".into());
+    }
+    if let Some(stage) = operation.strip_prefix("activate ") {
+        let parent = Path::new(stage).parent().ok_or("missing fixture stage")?;
+        let input = Install {
+            magiskpolicy: parent.join("magiskpolicy"),
+            stage: Some(stage.into()),
+            reboot: false,
+            host_stage: true,
+        };
+        host.policy_bytes = "controlled ARM32 policy asset";
+        let receipt = transaction::run(&files, &mut host, input)?;
+        return Ok(format!("echo-bridge install: {receipt}"));
+    }
+    if operation == "request-park" {
+        Lifecycle::park(&mut host, &files)?;
+        return Ok(String::new());
+    }
     let mut transaction = |action| transaction::lifecycle::run(&files, &mut host, action);
     match operation {
         "owner" => transaction::active_receipt(&files)?
             .current_release
             .ok_or("missing active release"),
         "startup" | "status" => status(root, &files, operation == "status"),
+        "prepare-screen" => simulated_screen(&files),
         "start" => {
             let stop = root.join(START).join("private/run/stop");
             if stop.exists() {
@@ -51,6 +111,20 @@ fn response(root: &Path, operation: &str) -> Result<String> {
             update.strip_prefix("update ").ok_or("unknown test operation")?,
         )),
     }
+}
+
+fn simulated_screen(files: &Files<'_>) -> Result<String> {
+    transaction::active_receipt(files)?;
+    let slot = transaction::selected_slot(files)?;
+    let image = files.trusted_file(&files.path(&format!("/data/local/echo/bin/{}", slot.name())))?;
+    let screen = crate::screen_apk::selected(image)?.ok_or("missing embedded screen")?;
+    let private = &files.path("/data/local/echo/private");
+    let pairing = files::read_at(&files::open_dir(private)?, Path::new("screen-pairing.txt"))?;
+    if files::read_text(pairing, 64)?.len() != 64 || !private.join("run/finished").is_file() {
+        return Err("missing screen setup prerequisites");
+    }
+    fs::write(files.root.join("selected-screen"), screen).map_err(|_| "write screen fixture")?;
+    Ok("screen ready".to_owned())
 }
 
 fn status(root: &Path, files: &Files<'_>, require_stable: bool) -> Result<String> {
@@ -198,7 +272,9 @@ fn installed_fixture() -> (Fixture, service::Service) {
 fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
     let (fixture, service) = installed_fixture();
     seed_selection(fixture.root.path(), "current", false, 0);
-    assert_eq!(assert_result(&cli(&fixture, "install", &[]), 0)["version"], "0.2.0");
+    let original = bundle(&fixture, "0.2.0");
+    let install = cli(&fixture, "install", &["--from-dir".as_ref(), original.as_os_str()]);
+    assert_eq!(assert_result(&install, 0)["version"], "0.2.0");
     let release = bundle(&fixture, "0.2.1");
     let extra = ["--from-dir".as_ref(), release.as_os_str()];
     for _ in 0..2 {
@@ -286,6 +362,8 @@ async fn cancel_first_signin(fixture: &Fixture) -> Output {
     );
     let mut command = tokio::process::Command::from(setup_cli(fixture, "install"));
     let child = command
+        .arg("--from-dir")
+        .arg(bundle(fixture, "0.2.0"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)

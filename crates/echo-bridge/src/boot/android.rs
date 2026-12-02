@@ -181,11 +181,11 @@ impl HostOps for Android {
         self.firewall.usb_adb_only(&self.signals, enforce)
     }
 
-    fn prepare_device(&mut self) -> Result<()> {
-        self.jobs.prepare_device()
+    fn prepare_device(&mut self, slot: Slot, first: bool) -> Result<()> {
+        self.jobs.prepare_device(slot, first)
     }
 
-    fn poll_device(&mut self) -> Result<()> {
+    fn poll_device(&mut self) -> Result<bool> {
         self.jobs.poll_device()
     }
 

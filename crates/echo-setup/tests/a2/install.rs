@@ -26,7 +26,7 @@ fn retained() -> Result<Fixture> {
 #[test]
 fn t3_a2_install_resumes_the_retained_release_and_runs_the_four_steps() -> Result {
     let fixture = retained()?;
-    let output = fixture.install().output()?;
+    let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
     let result = private_output(&output)?;
     assert_eq!(output.status.code(), Some(0), "{result}");
     let messages: Vec<_> = String::from_utf8(output.stdout)?
@@ -262,7 +262,7 @@ fn t3_a2_install_refuses_wrong_running_identity_or_release_before_signin() -> Re
 fn t3_a2_install_missing_cursor_does_not_request_a_wake() -> Result {
     let fixture = retained()?;
     fs::write(fixture.0.join("confirm-cursor"), "")?;
-    let output = fixture.install().output()?;
+    let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(private_output(&output)?["error"], "setup_wake_unavailable");
     assert!(!String::from_utf8(output.stdout)?.contains("Say Computer"));

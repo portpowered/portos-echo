@@ -117,8 +117,14 @@ def pre_setup_cases(assets, archive, verify):
         payload = {member.name: (member, source.extractfile(member).read()) for member in source.getmembers()}
     manifest_entry, manifest_data = payload.pop('MANIFEST')
     manifest = json.loads(manifest_data)
-    for name in ('scripts/echo-install-release.sh', 'scripts/echo-install-setup.sh'):
-        del payload[name], manifest['files'][name]
+    manifest['format'] = 1
+    del manifest['components']['echo_screen']['sha256']
+    for name, data in (('scripts/echo-install.sh', b'legacy script'), ('apk/echo-screen.apk', b'legacy apk')):
+        member = tarfile.TarInfo(name)
+        member.size = len(data)
+        member.mode = 0o644
+        payload[name] = member, data
+        manifest['files'][name] = hashlib.sha256(data).hexdigest()
     with tarfile.open(archive, 'w:gz') as target:
         for member, data in payload.values():
             target.addfile(member, io.BytesIO(data))

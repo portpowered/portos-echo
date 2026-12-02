@@ -18,12 +18,18 @@ mod layout_io;
 mod processes;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod receipt;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod screen;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "tests/boot_supervision.rs"]
 mod tests;
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub(super) use launcher::launch;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(super) use launcher::prepare_paired_screen;
+#[cfg(target_os = "android")]
+pub(super) use screen::installed_screen_signer;
 
 const USAGE: &str = "Usage: echo-bridge boot <firewall|run>";
 

@@ -16,6 +16,7 @@ pub(super) mod lifecycle;
 mod receipt;
 
 use effects::{install_hook, install_policy, restore_hook, restore_mounts, restore_policy, set_fork};
+pub(super) use receipt::selected_slot;
 use receipt::{read_active, save};
 
 const HOOK: &str = "\
@@ -422,7 +423,13 @@ fn promote(files: &Files<'_>, p: &Paths, plan: &Plan) -> Result<()> {
     plan.release.prepare_slots(files, &p.work, &next)?;
     let digest = files::digest(files.trusted_file(&next)?)?;
     files.write(&p.work.join("current.sha256"), digest.as_bytes(), ROOT, 0o600)?;
-    for name in ASSETS.iter().map(|(_, name, _)| *name).chain([layout::BOOT]) {
+    for name in plan
+        .release
+        .assets()
+        .iter()
+        .map(|(_, name, _)| *name)
+        .chain([layout::BOOT])
+    {
         files::rename(&p.work.join(name), &p.bin.join(name))?;
     }
     files::rename(&next, &p.bin.join(layout::CURRENT))

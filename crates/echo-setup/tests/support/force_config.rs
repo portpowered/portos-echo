@@ -35,7 +35,18 @@ pub(super) fn assert_config_dispatch(ledger: &[Vec<String>], config: &Path, forc
 
 #[test]
 fn t3_verified_release_dispatches_force_and_resumes_plain_install() -> Result {
-    let bytes = b"controlled archive boundary".to_vec();
+    let source = Fixture::new()?;
+    let bundle = source.bundle()?;
+    let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut archive = tar::Builder::new(gzip);
+    for name in echo_setup::integrity::REQUIRED
+        .iter()
+        .copied()
+        .chain(["licenses/dependencies/example/NOTICE", "MANIFEST"])
+    {
+        archive.append_path_with_name(bundle.join(name), name)?;
+    }
+    let bytes = archive.into_inner()?.finish()?;
     let sums = format!("{}  echo-0.2.0-armv7.tar.gz\r\n", digest(&bytes));
     let (base, handle) = server(sums, bytes, 4)?;
     for force in [true, false] {

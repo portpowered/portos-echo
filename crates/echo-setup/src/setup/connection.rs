@@ -203,6 +203,22 @@ async fn private_read(adb: &Adb, operation: &str) -> Result<Secret<String>> {
     Ok(Secret::new(output))
 }
 
+pub(crate) async fn screen_ready(adb: &Adb, deadline: Instant) -> Result<()> {
+    bounded(deadline, async {
+        let pairing = private_read(adb, "setup-pairing").await?;
+        if pairing.expose().trim().is_empty() || pairing.expose().trim().chars().any(char::is_control) {
+            return Err(Failure("setup_pairing_invalid"));
+        }
+        let (success, receipt) = adb.script("prepare-screen").await?;
+        if success && receipt == "screen ready\n" {
+            Ok(())
+        } else {
+            Err(Failure("screen_setup_failed"))
+        }
+    })
+    .await
+}
+
 fn screen_port(raw: &str, a2: bool) -> Result<u16> {
     // Reuse the bridge's locked TOML decoder, but never run its host-native
     // Path::is_absolute checks against Android paths on a Windows computer.

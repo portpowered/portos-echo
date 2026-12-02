@@ -38,17 +38,25 @@ elif tool.name == "pm":
     elif stage == "path":
         assert args[1:] == ["--user", "0", "org.portos.echoscreen"]
         assert installed.exists()
+        if (root / "bad-path").exists():
+            print("fixture invalid package path")
+            sys.exit(0)
         print("package:" + str(installed))
         print("package:" + str(installed.with_name("split_config.apk")))
     elif stage == "install":
         assert args[1] == "-r"
         candidate = Path(args[2]).read_bytes()
-        if not candidate.startswith(b"fixture-apk:"):
+        if (root / "install-fails").exists() or not candidate.startswith((b"fixture-apk:", b"PK\x03\x04")):
             print("Failure [invalid fixture APK]")
+        elif (root / "install-noop").exists():
+            print("Success")
         else:
             installed.parent.mkdir(exist_ok=True)
             installed.write_bytes(candidate)
             print("Success")
+    elif stage == "grant":
+        assert args[1:] == ["--user", "0", "org.portos.echoscreen", "android.permission.CAMERA"]
+        assert installed.exists()
     else:
         assert args[1:3] == ["--user", "0"]
         packages[args[-1]] = {"disable-user": 3, "default-state": 0, "enable": 1}[stage]
@@ -76,7 +84,9 @@ elif tool.name == "am":
         assert args[-1] in ("true", "false")
         print("Broadcast completed: result=0")
     else:
-        assert args == ["start", "-W", "--user", "0", "-n", "org.portos.echoscreen/.MainActivity"]
+        assert args[:6] == ["start", "-W", "--user", "0", "-n", "org.portos.echoscreen/.MainActivity"]
+        if len(args) != 6:
+            assert args[6:8] == ["--es", "url"] and len(args) == 9
         assert installed.exists()
         print("Status: ok")
 else:

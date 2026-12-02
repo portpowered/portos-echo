@@ -1,6 +1,5 @@
 """Build and independently read back the explicit Linux release payload."""
 import argparse
-import hashlib
 import io
 import json
 import os
@@ -16,27 +15,23 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+from package_screen import BundleError, digest, embedded_screen, screen_bundle, screen_proof
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?"
 COMPANION_VERSION = "0.2.2"
 COMPANION_ASSET = f"companion-{COMPANION_VERSION}.screenpack.tar.gz"
+MANIFEST_LIMIT = 1024**2
 REQUIRED = {
-    "bin/echo-bridge", "bin/codex-app-server", "bin/cacert.pem", "apk/echo-screen.apk",
-    "scripts/echo-install.sh", "examples/bridge.echo.toml", "examples/prompts/voice.md",
+    "bin/echo-bridge", "bin/codex-app-server", "bin/cacert.pem",
+    "examples/bridge.echo.toml", "examples/prompts/voice.md",
     "examples/prompts/runner.md", "LICENSE", "NOTICE", "licenses/codex/LICENSE",
     "licenses/codex/NOTICE", "licenses/ca/MPL-2.0.txt", "licenses/ca/NOTICE",
 }
 SETUP_SCRIPTS = {"scripts/echo-install-release.sh", "scripts/echo-install-setup.sh"}
+LEGACY_MEMBERS = {"apk/echo-screen.apk", "scripts/echo-install.sh"}
 PERSONAL = re.compile(rb'''(?:^|[\s\x00"'=])(?:/home/[^/\s]+/|/Users/[^/\s]+/|[A-Za-z]:[\\/]Users[\\/])''', re.I)
 PRIVATE = re.compile(PERSONAL.pattern + rb"|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.I)
-
-
-class BundleError(ValueError):
-    """Only fixed diagnostics and validated public member names reach the CLI."""
-
-
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def private_path_counts(data):
@@ -76,7 +71,8 @@ def safe_name(name):
     path = PurePosixPath(name)
     return (name == str(path) and not path.is_absolute() and ".." not in path.parts
             and re.fullmatch(r"[A-Za-z0-9_./-]+", name)
-            and (name in REQUIRED or name in SETUP_SCRIPTS or name == "MANIFEST" or name.startswith("licenses/"))
+            and (name in REQUIRED or name in LEGACY_MEMBERS or name in SETUP_SCRIPTS
+                 or name == "MANIFEST" or name.startswith("licenses/"))
             and not re.search(r"token|secret|credential|auth\.json|hassmic", name, re.I))
 
 
@@ -172,14 +168,14 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
     companion = out / COMPANION_ASSET
     if companion.is_symlink() or not companion.is_file() or companion.stat().st_size > 65 * 1024**2:
         raise BundleError("invalid companion asset membership")
+    executable = bridge.read_bytes()
+    signed = apk.read_bytes()
+    if embedded_screen(executable) != signed:
+        raise BundleError("embedded screen APK differs from the signed build input")
     payload = {
-        "bin/echo-bridge": bridge.read_bytes(),
+        "bin/echo-bridge": executable,
         "bin/codex-app-server": (codex / "codex-app-server").read_bytes(),
         "bin/cacert.pem": (codex / "cacert.pem").read_bytes(),
-        "apk/echo-screen.apk": apk.read_bytes(),
-        "scripts/echo-install-setup.sh": (ROOT / "scripts/echo-install-setup.sh").read_bytes(),
-        "scripts/echo-install-release.sh": (ROOT / "scripts/echo-install-release.sh").read_bytes(),
-        "scripts/echo-install.sh": (ROOT / "scripts/echo-install.sh").read_bytes(),
         "examples/bridge.echo.toml": config_projection((ROOT / "examples/bridge.echo.toml").read_bytes(), release, digest(default_pack.read_bytes())),
         "examples/prompts/voice.md": (ROOT / "examples/prompts/voice.md").read_bytes(),
         "examples/prompts/runner.md": (ROOT / "examples/prompts/runner.md").read_bytes(),
@@ -189,22 +185,27 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         **licenses,
     }
     manifest = {
-        "format": 1, "version": release, "source_commit": source,
+        "format": 2, "version": release, "source_commit": source,
         "components": {
             "echo_bridge": {"version": tomllib.loads((ROOT / "crates/echo-bridge/Cargo.toml").read_text())["package"]["version"], "source_commit": source},
             "codex": {"source_commit": codex_commit},
-            "echo_screen": {"version": ET.parse(ROOT / "apps/echo-screen/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"]},
+            "echo_screen": {
+                "version": ET.parse(ROOT / "apps/echo-screen/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"],
+                "sha256": digest(signed),
+            },
             "ca_bundle": {"sha256": digest(payload["bin/cacert.pem"])},
         },
         "files": {name: digest(data) for name, data in sorted(payload.items())},
     }
     payload["MANIFEST"] = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+    if len(payload["MANIFEST"]) > MANIFEST_LIMIT:
+        raise BundleError("release manifest exceeds the installer limit")
     archive = out / f"echo-{release}-armv7.tar.gz"
     with tarfile.open(archive, "w:gz", format=tarfile.USTAR_FORMAT) as target:
         for name, data in sorted(payload.items()):
             info = tarfile.TarInfo(name)
             info.size = len(data)
-            info.mode = 0o755 if name in ("bin/echo-bridge", "bin/codex-app-server", "scripts/echo-install.sh") else 0o644
+            info.mode = 0o755 if name in ("bin/echo-bridge", "bin/codex-app-server") else 0o644
             target.addfile(info, io.BytesIO(data))
     for name, binary in zip(installer_names(release), installers, strict=True):
         shutil.copyfile(binary, out / name)
@@ -226,16 +227,23 @@ def verify(archive, checksums, *, require_companion=False):
             raise BundleError("unsafe archive member")
         payload = {m.name: source.extractfile(m).read() for m in members}
     encoded = payload.pop("MANIFEST")
+    if len(encoded) > MANIFEST_LIMIT:
+        raise BundleError("release manifest exceeds the installer limit")
     if PRIVATE.search(encoded):
         raise BundleError("private manifest data")
     manifest = json.loads(encoded)
-    if set(manifest) != {"format", "version", "source_commit", "components", "files"} or manifest["format"] != 1:
+    if set(manifest) != {"format", "version", "source_commit", "components", "files"} or manifest["format"] not in (1, 2):
         raise BundleError("invalid manifest format")
+    native = manifest["format"] == 2
     release = version(manifest["version"])
     if archive.name != f"echo-{release}-armv7.tar.gz" or not re.fullmatch(r"[0-9a-f]{40}", manifest["source_commit"]):
         raise BundleError("invalid bundle identity")
     if not REQUIRED <= payload.keys() or manifest["files"] != {name: digest(data) for name, data in payload.items()}:
         raise BundleError("manifest membership or digest mismatch")
+    if native and any(name.startswith(("apk/", "scripts/")) for name in payload):
+        raise BundleError("mixed native and legacy archive members")
+    if not native and not LEGACY_MEMBERS <= payload.keys():
+        raise BundleError("incomplete legacy runtime")
     if SETUP_SCRIPTS & payload.keys() and not SETUP_SCRIPTS <= payload.keys():
         raise BundleError("incomplete setup runtime")
     components = manifest["components"]
@@ -243,7 +251,8 @@ def verify(archive, checksums, *, require_companion=False):
         raise BundleError("invalid component provenance")
     if components["echo_bridge"]["source_commit"] != manifest["source_commit"] or not re.fullmatch(r"[0-9a-f]{40}", components["codex"]["source_commit"]):
         raise BundleError("invalid source provenance")
-    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) != {"source_commit"} or set(components["echo_screen"]) != {"version"}:
+    screen_keys = {"version", "sha256"} if native else {"version"}
+    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) != {"source_commit"} or set(components["echo_screen"]) != screen_keys:
         raise BundleError("invalid component fields")
     if not all(isinstance(components[key]["version"], str) and components[key]["version"] for key in ("echo_bridge", "echo_screen")):
         raise BundleError("missing component version")
@@ -258,7 +267,10 @@ def verify(archive, checksums, *, require_companion=False):
             raise BundleError("private path or key in " + name)
         if not binary and re.search(rb'(?:Bearer\s+[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,})', data):
             raise BundleError("credential-shaped payload")
-    has_setup = SETUP_SCRIPTS <= payload.keys()
+    apk = embedded_screen(payload["bin/echo-bridge"]) if native else payload["apk/echo-screen.apk"]
+    if native and components["echo_screen"]["sha256"] != digest(apk):
+        raise BundleError("embedded screen APK digest mismatch")
+    has_setup = native or SETUP_SCRIPTS <= payload.keys()
     pack_name, pack_path, pack_sha, companion = verify_asset_digests(archive, checksums, release, has_setup, require_companion)
     config = tomllib.loads(payload["examples/bridge.echo.toml"].decode())
     if config["screen"]["packs"] != [screen_pack_pin(pack_path.name, release, pack_sha)]:
@@ -267,7 +279,7 @@ def verify(archive, checksums, *, require_companion=False):
     if companion is not None:
         art = screen_pack_payload(companion, "companion", COMPANION_VERSION)
         exclude_screen_pack("companion", art, (payload["bin/echo-bridge"],))
-        exclude_companion_from_apk(art, payload["apk/echo-screen.apk"])
+        exclude_companion_from_apk(art, apk)
     for name in (("install.sh", "install.ps1") if has_setup else ("install.sh",)):
         if PRIVATE.search((checksums.parent / name).read_bytes()):
             raise BundleError("private path in installer")
@@ -359,42 +371,6 @@ def build_environment(work):
     return env
 
 
-def screen_bundle(env):
-    directory = ROOT / "web/screen"
-    # Provision locked packages explicitly; the project's normal npm mode is offline.
-    subprocess.run(["npm", "ci", "--ignore-scripts", "--offline=false"], cwd=directory, env=env, check=True)
-    subprocess.run(["npm", "run", "build"], cwd=directory, env=env, check=True)
-    env["ECHO_SCREEN_BUNDLE"] = str(directory / "dist/screen.js")
-
-
-def screen_proof():
-    """Compile once, then exercise prebuilt HTTP witnesses outside the checkout."""
-    env = dict(os.environ)
-    # Keep the ordinary developer path covered before compiling the embedded form.
-    env.pop("ECHO_SCREEN_BUNDLE", None)
-    subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "echo-screen-server"],
-                   cwd=ROOT, env=env, check=True)
-    screen_bundle(env)
-    result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "echo-screen-server",
-                             "--no-run", "--message-format=json"],
-                            cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
-    artifacts = [json.loads(line) for line in result.stdout.splitlines()]
-    binaries = [(item["target"]["name"], Path(item["executable"]).resolve()) for item in artifacts
-                if item.get("reason") == "compiler-artifact" and item.get("executable")
-                and item["profile"]["test"]]
-    if not any(name == "screen_t3" for name, _ in binaries):
-        raise BundleError("missing prebuilt screen witnesses")
-    with tempfile.TemporaryDirectory(prefix="echo-screen-proof-", dir="/tmp") as temporary:
-        env["ECHO_SCREEN_TEST_CWD"] = temporary
-        for name, binary in binaries:
-            observed = subprocess.run([str(binary)], cwd=temporary, env=env, check=True,
-                                      timeout=60, stdout=subprocess.PIPE, text=True)
-            print(observed.stdout, end="", flush=True)
-            if name == "screen_t3" and "test t3_embedded_javascript_is_served_outside_the_checkout ... ok" not in observed.stdout:
-                raise BundleError("embedded screen HTTP witness did not execute")
-    print("release-kit: developer_screen=PASS embedded_screen_http_outside_checkout=PASS", flush=True)
-
-
 def build_installers(work, release, env):
     target = work / "setup-target"
     setup_env = dict(env, ECHO_SETUP_RELEASE_VERSION=release, CARGO_TARGET_DIR=str(target),
@@ -442,20 +418,25 @@ def build(args):
         # build-echo deliberately builds offline. Provision this fresh cache,
         # rather than relying on CI setup's separate default Cargo home.
         subprocess.run(["cargo", "+1.100.0", "fetch", "--locked"], cwd=ROOT, env=env, check=True)
-        subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT, env=env, check=True)
+        if "ECHO_SCREEN_APK" in env:
+            apk = (ROOT / env["ECHO_SCREEN_APK"]).resolve()
+        else:
+            apk = ROOT / "target/echo-screen/echo-screen.apk"
+            subprocess.run(["make", "build-echo-screen"], cwd=ROOT, env=env, check=True)
+        subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py", str(apk)], cwd=ROOT, env=env, check=True)
+        subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
+                       env={**env, "ECHO_SCREEN_APK": str(apk)}, check=True)
         result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
         identity = re.findall(r"(?m)^source_commit=([0-9a-f]{40})$", result.stdout)
         if len(identity) != 1:
             raise BundleError("missing Codex build identity")
-        subprocess.run(["make", "build-echo-screen"], cwd=ROOT, env=env, check=True)
-        subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py"], cwd=ROOT, env=env, check=True)
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
         print("release-kit: collecting license texts", flush=True)
         licenses = license_inputs(work / "codex-work", env)
         print("release-kit: assembling and verifying bundle", flush=True)
         assemble(stage, args.version, source, identity[0], work / "codex-out",
-                 target / "armv7-linux-androideabi/release/echo-bridge", ROOT / "target/echo-screen/echo-screen.apk",
+                 target / "armv7-linux-androideabi/release/echo-bridge", apk,
                  licenses, installers)
         os.rename(stage, out)
         # TemporaryDirectory tolerates the moved stage on exit.

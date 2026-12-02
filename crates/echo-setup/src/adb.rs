@@ -100,6 +100,16 @@ impl Adb {
         Ok(())
     }
 
+    pub(crate) async fn stage_input(&self, command: &str, input: &[u8]) -> Result<()> {
+        let args = ["shell".into(), "-T".into(), command.into()];
+        let (success, output) = self.execute(&args, Some(input), Duration::from_secs(120)).await?;
+        if success && output == "release staged\n" {
+            Ok(())
+        } else {
+            Err(Failure("a2_stage_failed"))
+        }
+    }
+
     pub(crate) async fn wifi(&self, command: &str, input: Option<&[u8]>) -> Result<(bool, String)> {
         let mut args = vec![OsString::from("shell"), OsString::from("-T")];
         if input.is_none() {
