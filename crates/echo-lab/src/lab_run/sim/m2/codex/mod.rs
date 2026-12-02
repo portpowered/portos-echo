@@ -12,7 +12,10 @@ pub(in crate::lab_run::sim) mod tone;
 #[cfg(test)]
 mod wake;
 
-use super::{DEADLINE, oracle, process_trace::ProcessTrace};
+use super::{
+    DEADLINE, oracle,
+    process_trace::{self, ProcessTrace},
+};
 use crate::lab_run::{
     run_options::Options,
     sim::{
@@ -80,12 +83,8 @@ impl Case {
             self.provider = Some(provider::Provider::start(&options.python).await?);
         }
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
-        let binary = options.bridge.as_deref().ok_or("m2: missing bridge")?;
-        self.process_trace = ProcessTrace::requested()?;
-        let mut command = match &self.process_trace {
-            Some(trace) => trace.command(binary),
-            None => tokio::process::Command::new(binary),
-        };
+        let (mut command, trace) = ProcessTrace::command_for(options.bridge.as_deref().ok_or("m2: missing bridge")?)?;
+        self.process_trace = trace;
         let address = ([127, 0, 0, 1], port).into();
         let relay = if let Some(fixture) = self.fixture.clone() {
             crate::lab_run::sim::m4::wire::Relay::bind_fixture(address, fixture).await?
@@ -218,26 +217,18 @@ impl Case {
         }
     }
 
-    async fn close_bridge(&mut self) -> Result<(), String> {
-        if let Some(mut bridge) = self.bridge.take() {
-            bridge.close().await?;
-        }
-        if let Some(trace) = self.process_trace.take() {
-            let count = trace.count()?;
-            self.codex_children = Some(count);
-            if count != 0 {
-                return Err("m2: bridge created a child process".into());
-            }
-        }
-        Ok(())
-    }
-
     async fn close(&mut self) -> Result<Value, String> {
         let mut errors = vec![];
         if let Some(provider) = &self.provider {
             errors.extend(provider.quiesce().await.err());
         }
-        errors.extend(self.close_bridge().await.err());
+        let bridge = self.bridge.take();
+        let trace = self.process_trace.take();
+        errors.extend(
+            process_trace::close_bridge(bridge, trace, &mut self.codex_children)
+                .await
+                .err(),
+        );
         if let Some(collector) = self.collector.take() {
             errors.extend(
                 collector

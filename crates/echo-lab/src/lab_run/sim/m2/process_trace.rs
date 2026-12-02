@@ -1,4 +1,5 @@
 //! Observe bridge process creation from exec through teardown on Linux.
+use super::super::process::Process;
 use std::{
     collections::HashSet,
     fs::{File, Permissions},
@@ -14,7 +15,15 @@ const LOG: &str = "process.trace";
 pub(super) struct ProcessTrace(tempfile::TempDir);
 
 impl ProcessTrace {
-    pub(super) fn requested() -> Result<Option<Self>, String> {
+    pub(super) fn command_for(binary: &Path) -> Result<(Command, Option<Self>), String> {
+        let trace = Self::requested()?;
+        let command = trace
+            .as_ref()
+            .map_or_else(|| Command::new(binary), |trace| trace.command(binary));
+        Ok((command, trace))
+    }
+
+    fn requested() -> Result<Option<Self>, String> {
         match std::env::var("ECHO_LAB_M2_TRACE_PROCESS").as_deref() {
             Err(std::env::VarError::NotPresent) => Ok(None),
             Ok("1") => Self::new().map(Some),
@@ -31,7 +40,7 @@ impl ProcessTrace {
             .map_err(|_| "m2: cannot create private process trace directory".into())
     }
 
-    pub(super) fn command(&self, binary: &Path) -> Command {
+    fn command(&self, binary: &Path) -> Command {
         let mut command = Command::new("strace");
         // Follow threads as well as children. Raw exec arguments keep paths and
         // environment contents out of the trace. Kill tracees if cleanup kills strace.
@@ -44,10 +53,28 @@ impl ProcessTrace {
         command
     }
 
-    pub(super) fn count(&self) -> Result<usize, String> {
+    fn count(&self) -> Result<usize, String> {
         let trace = File::open(self.0.path().join(LOG)).map_err(|_| INCOMPLETE)?;
         count_processes(BufReader::new(trace)).map_err(str::to_owned)
     }
+}
+
+pub(super) async fn close_bridge(
+    bridge: Option<Process>,
+    trace: Option<ProcessTrace>,
+    children: &mut Option<usize>,
+) -> Result<(), String> {
+    if let Some(mut bridge) = bridge {
+        bridge.close().await?;
+    }
+    if let Some(trace) = trace {
+        let count = trace.count()?;
+        *children = Some(count);
+        if count != 0 {
+            return Err("m2: bridge created a child process".into());
+        }
+    }
+    Ok(())
 }
 
 fn count_processes(trace: impl BufRead) -> Result<usize, &'static str> {
