@@ -5,6 +5,7 @@ use echo_boot::Result;
 
 use super::Files;
 use crate::install::files::{self, ROOT};
+use crate::install::payload::MANIFEST_LIMIT;
 
 pub(in crate::install) fn receive(files: &Files<'_>, stage: &str, mut input: impl Read) -> Result<()> {
     let leaf = stage
@@ -26,7 +27,7 @@ pub(in crate::install) fn receive(files: &Files<'_>, stage: &str, mut input: imp
     files.trusted_file(&stage.join("bin/echo-bridge"))?;
     files.directory(&stage.join("examples"), ROOT, 0o700)?;
     for (name, limit, mode) in [
-        ("MANIFEST", 64 * 1024, 0o600),
+        ("MANIFEST", MANIFEST_LIMIT, 0o600),
         ("bin/codex-app-server", 384 * 1024 * 1024, 0o700),
         ("bin/cacert.pem", 1024 * 1024, 0o600),
         ("examples/bridge.echo.toml", 1024 * 1024, 0o600),

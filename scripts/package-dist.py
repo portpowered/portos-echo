@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?"
 COMPANION_VERSION = "0.2.2"
 COMPANION_ASSET = f"companion-{COMPANION_VERSION}.screenpack.tar.gz"
+MANIFEST_LIMIT = 1024**2
 REQUIRED = {
     "bin/echo-bridge", "bin/codex-app-server", "bin/cacert.pem",
     "examples/bridge.echo.toml", "examples/prompts/voice.md",
@@ -197,6 +198,8 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         "files": {name: digest(data) for name, data in sorted(payload.items())},
     }
     payload["MANIFEST"] = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+    if len(payload["MANIFEST"]) > MANIFEST_LIMIT:
+        raise BundleError("release manifest exceeds the installer limit")
     archive = out / f"echo-{release}-armv7.tar.gz"
     with tarfile.open(archive, "w:gz", format=tarfile.USTAR_FORMAT) as target:
         for name, data in sorted(payload.items()):
@@ -224,6 +227,8 @@ def verify(archive, checksums, *, require_companion=False):
             raise BundleError("unsafe archive member")
         payload = {m.name: source.extractfile(m).read() for m in members}
     encoded = payload.pop("MANIFEST")
+    if len(encoded) > MANIFEST_LIMIT:
+        raise BundleError("release manifest exceeds the installer limit")
     if PRIVATE.search(encoded):
         raise BundleError("private manifest data")
     manifest = json.loads(encoded)

@@ -1,5 +1,5 @@
 //! Materialize the authenticated release in the host's private scratch tree.
-use super::{OfflineBundle, allowed_file, hex_digest, new_member, read_manifest, safe_name};
+use super::{MANIFEST_LIMIT, OfflineBundle, allowed_file, hex_digest, new_member, read_manifest, safe_name};
 use crate::{Failure, Result, release::Release};
 use flate2::bufread::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -10,7 +10,6 @@ use std::{
 };
 
 const TAR_LIMIT: u64 = 1024 * 1024 * 1024;
-const MANIFEST_LIMIT: u64 = 64 * 1024; // The device reads the same manifest.
 const INVALID: Failure = Failure("unsafe_release_archive");
 
 pub(crate) fn snapshot_archive(release: &Release, root: PathBuf) -> Result<OfflineBundle> {

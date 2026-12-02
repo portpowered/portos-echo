@@ -49,7 +49,10 @@ pub(super) fn make_native(root: &Scratch) -> Test {
     members.insert(name.to_owned(), integrity::digest(config).into());
     manifest["format"] = 2.into();
     manifest["components"] = serde_json::json!({"echo_screen":{"sha256":integrity::digest(apk)}});
-    fs::write(path, serde_json::to_vec(&manifest)?)?;
+    let mut encoded = serde_json::to_vec(&manifest)?;
+    // Match the published v0.1.1 manifest's full attribution inventory size.
+    encoded.resize(451_429, b' ');
+    fs::write(path, encoded)?;
     fs::write(root.0.join("native-release"), "")?;
     Ok(())
 }

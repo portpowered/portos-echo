@@ -5,11 +5,14 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs::{self, File};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 mod archive;
 pub(crate) use archive::snapshot_archive;
+
+// The release manifest includes the redistributed dependencies' full attribution inventory.
+pub(crate) const MANIFEST_LIMIT: u64 = 1024 * 1024;
 
 pub const REQUIRED: &[&str] = &[
     "bin/echo-bridge",
@@ -106,7 +109,10 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
     let root = directory.canonicalize().map_err(|_| Failure("invalid_bundle"))?;
     let manifest_path = root.join("MANIFEST");
     regular(&manifest_path)?;
-    let encoded = fs::read(&manifest_path).map_err(|_| Failure("invalid_bundle"))?;
+    let mut encoded = Vec::new();
+    File::open(&manifest_path)
+        .and_then(|file| file.take(MANIFEST_LIMIT + 1).read_to_end(&mut encoded))
+        .map_err(|_| Failure("invalid_bundle"))?;
     let manifest = read_manifest(&encoded)?;
     let mut observed = BTreeMap::new();
     inspect(&root, &root, &snapshot, &mut observed)?;
@@ -122,6 +128,9 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
 }
 
 fn read_manifest(encoded: &[u8]) -> Result<Manifest> {
+    if encoded.len() as u64 > MANIFEST_LIMIT {
+        return Err(Failure("invalid_bundle"));
+    }
     let manifest: Manifest = serde_json::from_slice(encoded).map_err(|_| Failure("invalid_bundle"))?;
     let native = manifest.format == 2;
     if !matches!(manifest.format, 1 | 2)

@@ -1,5 +1,9 @@
 //! C1 stages the executable through adb sync, with fixed auxiliary files on stdin.
-use crate::{Failure, Result, adb::Adb, integrity::OfflineBundle};
+use crate::{
+    Failure, Result,
+    adb::Adb,
+    integrity::{MANIFEST_LIMIT, OfflineBundle},
+};
 use std::{fs::File, io::Read, path::Path};
 
 pub(super) async fn native(
@@ -29,7 +33,7 @@ fn payload(
 ) -> Result<echo_contracts::secret::Secret<Vec<u8>>> {
     let mut input = Vec::new();
     for (name, limit) in [
-        ("MANIFEST", 64 * 1024),
+        ("MANIFEST", MANIFEST_LIMIT),
         ("bin/codex-app-server", 384 * 1024 * 1024),
         ("bin/cacert.pem", 1024 * 1024),
         ("examples/bridge.echo.toml", 1024 * 1024),

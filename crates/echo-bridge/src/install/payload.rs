@@ -17,6 +17,7 @@ const CONFIG_LIMIT: u64 = 1024 * 1024;
 const CANDIDATE: &str = "bin/echo-bridge";
 const DEFAULT_CONFIG: &str = "examples/bridge.echo.toml";
 const HOST_CONFIG: &str = ".host-config";
+pub(super) const MANIFEST_LIMIT: u64 = 1024 * 1024;
 pub(super) const PAIRING: &str = "screen-pairing.txt";
 pub(super) const ASSETS: [(&str, &str, u32); 3] = [
     ("bin/codex-app-server", "codex-app-server", 0o755),
@@ -50,7 +51,7 @@ pub(super) struct Release {
 
 impl Release {
     pub(super) fn verify(files: &Files<'_>, stage: &Path, next: &Path) -> Result<Self> {
-        let manifest = read_text(files.trusted_file(&stage.join("MANIFEST"))?, 64 * 1024)?;
+        let manifest = read_text(files.trusted_file(&stage.join("MANIFEST"))?, MANIFEST_LIMIT)?;
         let manifest: Manifest = serde_json::from_str(&manifest).map_err(|_| "invalid install manifest")?;
         if !matches!(manifest.format, 1 | 2) || !valid_version(&manifest.version) {
             return Err("invalid install manifest");

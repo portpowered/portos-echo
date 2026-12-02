@@ -330,7 +330,8 @@ def delivered_native(binary, assets, archive, manifest):
                        "--release-base", f"http://127.0.0.1:{port}"]
             result = subprocess.run(command, env=box.env, capture_output=True, text=True, timeout=75)
         require(result.returncode == 1 and result.stderr == "", "native integrity smoke failed")
-        require(json.loads(result.stdout)["error"] == "exactly_one_device_required", "verified kit was not selected")
+        error = json.loads(result.stdout)["error"]
+        require(error == "exactly_one_device_required", f"verified kit stopped before selection ({error})")
         require((box.root / "downloads").read_text().splitlines() == ["SHA256SUMS", archive.name],
                 "native release asset requests differ")
         require(delivery_calls(box.root) == [["devices"]], "native installer modified an unavailable device")
