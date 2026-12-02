@@ -136,6 +136,19 @@ impl Mock {
         Ok(())
     }
 
+    /// Seed an already completed exchange for a restarted endpoint fixture.
+    /// # Errors
+    /// Reports unavailable mock state.
+    pub fn already_claimed(&self, device_id: String) -> std::io::Result<()> {
+        let mut state = self.state.lock().map_err(|_| invalid())?;
+        state.endpoint.device_id = Some(device_id);
+        state
+            .endpoint
+            .exchanges
+            .insert("prior-exchange".into(), Some(json!({"authLinkId": AUTH_LINK})));
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn set_epoch(&self, epoch: u64) {
         let mut state = self.state.lock().unwrap();
