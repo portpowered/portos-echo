@@ -1,4 +1,6 @@
-use super::super::{Action, transaction::lifecycle::Lifecycle};
+use std::process::ExitCode;
+
+use super::super::{Action, report_install, transaction::lifecycle::Lifecycle};
 use super::*;
 use echo_boot::layout;
 
@@ -13,6 +15,15 @@ impl Lifecycle for Fake {
         let run = files.path(layout::ROOT).join(layout::PRIVATE).join(layout::RUN);
         files.write(&run.join(layout::STOP), b"", super::super::files::CORE, 0o600)?;
         files.write(&run.join(layout::FINISHED), b"", super::super::files::CORE, 0o600)
+    }
+
+    fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()> {
+        let run = files::open_dir(&files.path(layout::ROOT).join(layout::PRIVATE).join(layout::RUN))?;
+        files::read_text(files::read_at(&run, Path::new(layout::FINISHED))?, 0)?;
+        if self.fail_stop {
+            return Err("A2 children are still active");
+        }
+        Ok(())
     }
 
     fn resume(&mut self, files: &Files<'_>) -> Result<()> {
@@ -42,6 +53,14 @@ fn action(fixture: &mut Fixture, operation: Action<'_>) -> Result<String> {
 
 fn public_action(fixture: &mut Fixture, operation: Action<'_>, reboot: bool) -> Result<String> {
     transaction::lifecycle::run_public(&files(fixture.root.path()), &mut fixture.host, operation, reboot)
+}
+
+fn assert_public_result(result: Result<String>, code: ExitCode, stdout: &str, stderr: &str) {
+    let mut actual_stdout = Vec::new();
+    let mut actual_stderr = Vec::new();
+    assert_eq!(report_install(result, &mut actual_stdout, &mut actual_stderr), code);
+    assert_eq!(actual_stdout, stdout.as_bytes());
+    assert_eq!(actual_stderr, stderr.as_bytes());
 }
 
 fn seed_selection(root: &Path, selected: &str, attempt: bool, failed: u8) {
@@ -109,28 +128,94 @@ fn t3_a2_device_lifecycle_public_rotation_releases_park_and_honors_reboot() {
 
 #[test]
 fn t3_a2_device_lifecycle_public_uninstall_finishes_after_reboot_with_matching_purge() {
+    for (reboot, diagnostic) in [
+        (
+            false,
+            "echo-bridge install: retirement pending. Reboot, then repeat the same install command.\n",
+        ),
+        (
+            true,
+            "echo-bridge install: retirement pending. After reboot, repeat the same install command.\n",
+        ),
+    ] {
+        let mut fixture = Fixture::new(true);
+        assert_eq!(fixture.call(false), Ok("installed"));
+        let boot = "proc/sys/kernel/random/boot_id";
+        fixture.write(boot, b"00000000-0000-0000-0000-000000000001\n");
+        let purge = Action::Uninstall { purge: true };
+        assert_public_result(
+            public_action(&mut fixture, purge, reboot),
+            ExitCode::FAILURE,
+            "",
+            diagnostic,
+        );
+        assert_eq!(
+            fixture.host.calls.iter().filter(|call| *call == "reboot").count(),
+            usize::from(reboot)
+        );
+        assert!(fixture.path(format!("{START}/private/bridge.toml")).exists());
+        assert_public_result(
+            public_action(&mut fixture, purge, reboot),
+            ExitCode::FAILURE,
+            "",
+            "echo-bridge install: reboot into the restored install before finishing\n",
+        );
+        fixture.write(boot, b"00000000-0000-0000-0000-000000000002\n");
+        assert_eq!(
+            public_action(&mut fixture, Action::Uninstall { purge: false }, false),
+            Err("repeat the same install command to finish retirement")
+        );
+        assert_public_result(
+            public_action(&mut fixture, purge, reboot),
+            ExitCode::SUCCESS,
+            "echo-bridge install: retired\n",
+            "",
+        );
+        check_retired_tree(&fixture, true, true);
+        assert_eq!(
+            fixture.host.calls.iter().filter(|call| *call == "reboot").count(),
+            usize::from(reboot)
+        );
+    }
+}
+
+#[test]
+fn t3_a2_device_lifecycle_retirement_requires_an_idle_acknowledged_onboarding_park() {
     let mut fixture = Fixture::new(true);
     assert_eq!(fixture.call(false), Ok("installed"));
-    let boot = "proc/sys/kernel/random/boot_id";
-    fixture.write(boot, b"00000000-0000-0000-0000-000000000001\n");
-    let purge = Action::Uninstall { purge: true };
-    assert_eq!(
-        public_action(&mut fixture, purge, true),
-        Ok("reboot to finish retirement".to_owned())
-    );
-    assert_eq!(fixture.host.calls.last().map(String::as_str), Some("reboot"));
-    assert!(fixture.path(format!("{START}/private/bridge.toml")).exists());
-    assert_eq!(
-        public_action(&mut fixture, purge, false),
-        Err("reboot into the restored install before finishing")
-    );
-    fixture.write(boot, b"00000000-0000-0000-0000-000000000002\n");
-    assert_eq!(
-        public_action(&mut fixture, Action::Uninstall { purge: false }, false),
-        Err("repeat the same install command to finish retirement")
-    );
-    assert_eq!(public_action(&mut fixture, purge, false), Ok("retired".to_owned()));
-    check_retired_tree(&fixture, true, true);
+    let run = fixture.path(format!("{START}/private/run"));
+    let stop = run.join(layout::STOP);
+    let finished = run.join(layout::FINISHED);
+    let operation = Action::Uninstall { purge: false };
+    fs::write(&stop, b"").unwrap();
+    let before = snapshot(fixture.root.path());
+    assert_eq!(action(&mut fixture, operation), Err("open install file"));
+    assert_eq!(snapshot(fixture.root.path()), before);
+
+    fs::remove_file(&stop).unwrap();
+    Lifecycle::park(&mut fixture.host, &files(fixture.root.path())).unwrap();
+    let lock_path = fixture.path(format!("{START}/bin/.install/account.lock"));
+    let account = File::create(lock_path).unwrap();
+    account.try_lock().unwrap();
+    let before = snapshot(fixture.root.path());
+    assert_eq!(action(&mut fixture, operation), Err("account operation still active"));
+    assert_eq!(snapshot(fixture.root.path()), before);
+    drop(account);
+
+    fixture.host.fail_stop = true;
+    assert_eq!(action(&mut fixture, operation), Err("A2 children are still active"));
+    assert_eq!(snapshot(fixture.root.path()), before);
+    fixture.host.fail_stop = false;
+    fixture.host.fail = Some(Step::InitHook);
+    assert_eq!(action(&mut fixture, operation), Err("seeded install failure"));
+    assert_eq!(snapshot(fixture.root.path()), before);
+    assert!(stop.is_file() && finished.is_file());
+
+    fixture.host.fail = None;
+    seed_selection(fixture.root.path(), "current", false, 0);
+    let before = snapshot(fixture.root.path());
+    assert_eq!(action(&mut fixture, operation), Err("supervisor already parked"));
+    assert_eq!(snapshot(fixture.root.path()), before);
 }
 
 #[test]
@@ -302,4 +387,12 @@ fn check_retired_tree(fixture: &Fixture, has_fork: bool, purge: bool) {
     );
     assert!(!fixture.path(format!("{START}/bin/.install")).exists());
     assert!(fixture.host.calls.contains(&"restored boot effects".to_owned()));
+    if has_fork {
+        assert_eq!(
+            fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),
+            LEGACY_HOOK.as_bytes()
+        );
+        assert_eq!(fixture.host.services["hassmic"], Service::Running);
+        assert_eq!(fixture.host.services["hassmic_fw"], Service::Stopped);
+    }
 }

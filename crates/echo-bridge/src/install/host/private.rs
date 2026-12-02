@@ -93,9 +93,16 @@ pub(super) fn parked(files: &Files<'_>) -> Result<()> {
 
 fn parked_identity(files: &Files<'_>) -> Result<(u64, u64)> {
     let run = run_dir(files)?;
-    check_file(&files::read_at(&run, Path::new(layout::STOP))?)?;
-    let finished = files::read_at(&run, Path::new(layout::FINISHED))?;
-    check_file(&finished)?;
+    let marker = |leaf| {
+        let file = files::read_at(&run, Path::new(leaf))?;
+        check_file(&file)?;
+        if file.metadata().map_err(|_| "inspect park marker")?.len() != 0 {
+            return Err("invalid park marker");
+        }
+        Ok(file)
+    };
+    marker(layout::STOP)?;
+    let finished = marker(layout::FINISHED)?;
     if super::observations::children_running(files)? {
         return Err("A2 children are still active");
     }

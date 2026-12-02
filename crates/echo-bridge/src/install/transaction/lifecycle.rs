@@ -13,6 +13,7 @@ mod rotation;
 
 pub(in crate::install) trait Lifecycle: System {
     fn park(&mut self, files: &Files<'_>) -> Result<()>;
+    fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()>;
     fn resume(&mut self, files: &Files<'_>) -> Result<()>;
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()>;
 }
@@ -104,14 +105,29 @@ fn finish_public_retirement(
 }
 
 fn complete_public(files: &Files<'_>, ops: &mut impl Lifecycle, outcome: Outcome, reboot: bool) -> Result<String> {
+    if matches!(outcome, Outcome::RebootToRetire) {
+        return Err(if reboot {
+            match ops.reboot() {
+                Ok(()) => "retirement pending. After reboot, repeat the same install command.",
+                Err(RebootFailure::Rejected(_)) => {
+                    "retirement pending. Reboot request failed. Reboot manually, then repeat the same install command."
+                }
+                Err(RebootFailure::Unknown) => {
+                    "retirement pending. Verify the reboot, then repeat the same install command."
+                }
+            }
+        } else {
+            "retirement pending. Reboot, then repeat the same install command."
+        });
+    }
     if matches!(outcome, Outcome::Rotated(_)) {
         ops.resume(files)?;
-    }
-    if reboot && matches!(outcome, Outcome::Rotated(_) | Outcome::RebootToRetire) {
-        ops.reboot().map_err(|failure| match failure {
-            RebootFailure::Rejected(message) => message,
-            RebootFailure::Unknown => "reboot outcome unknown; inspect installer receipt",
-        })?;
+        if reboot {
+            ops.reboot().map_err(|failure| match failure {
+                RebootFailure::Rejected(message) => message,
+                RebootFailure::Unknown => "reboot outcome unknown; inspect installer receipt",
+            })?;
+        }
     }
     match outcome {
         Outcome::Rotated(version) => Ok(format!("promoted {version}")),

@@ -40,14 +40,16 @@ Manual rollback promotes a verified previous slot when available. On a first tak
 fork hook and hands back the latest private state and home data if the fork copy still matches its
 takeover preimage. The original fork configuration and launcher are retained. Uninstall leaves private
 and home data in place unless asked to purge the A2 copy. Retirement restores the on-device policy and
-boot effects, reboots, verifies the hook, policy and service state, then completes cleanup. A pending or
-corrupt receipt stops native operations and preserves the recovery record for inspection.
+boot effects, reboots, verifies the hook, policy and service state, then completes cleanup. After cancelled
+first sign-in, retirement can reuse the acknowledged onboarding park once account work has stopped.
+A pending or corrupt receipt stops native operations and preserves the recovery record for inspection.
 
 On the device, `echo-bridge install --update --stage ABSOLUTE_PATH`, `echo-bridge install --rollback`, and
 `echo-bridge install --uninstall [--purge]` require Android root and request a reboot after a mutation unless
-given `--no-reboot`. After a rollback to the fork or an uninstall, repeat the same command from a retained
-release executable after reboot to verify restoration and finish cleanup. Native `echo-setup` performs that
-confirmation as part of its command.
+given `--no-reboot`. A rollback to the fork or an uninstall first reports pending with exit 1. Reboot manually
+if using `--no-reboot`, then repeat the same command from a retained release executable. Exit 0 confirms that
+restoration was verified and cleanup finished. Native `echo-setup` performs the reboot and confirmation as part
+of its command.
 
 ## Deferred
 

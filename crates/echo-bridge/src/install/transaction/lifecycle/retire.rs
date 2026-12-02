@@ -3,8 +3,9 @@ use std::{fs, path::PathBuf};
 use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::ASSETS};
 use super::{
     Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, files, handback,
-    layout, park, save,
+    layout, park, parked_path, save,
 };
+use crate::install::host;
 
 const A2: [&str; 2] = ["portos_echo", "portos_echo_fw"];
 
@@ -14,6 +15,7 @@ struct Retirement {
     handback: bool,
     mounts: Mounts,
     a2_services: [Service; 2],
+    onboarding_park: bool,
 }
 
 pub(super) fn run(
@@ -25,6 +27,18 @@ pub(super) fn run(
     purge: bool,
     record_boot: bool,
 ) -> Result<Outcome> {
+    let _account = host::lock_existing_account(files, &p.work)?;
+    let onboarding_park = files::exists(&parked_path(files))?;
+    if onboarding_park {
+        // Boot writes a selection before starting a child. A fresh install
+        // parked before its first start has no selection or rotation receipt.
+        if active.operation != Operation::Install
+            || files::exists(&p.bin.join(layout::BOOT_STATE).join(layout::SELECTION))?
+        {
+            return Err("supervisor already parked");
+        }
+        ops.verify_onboarding_park(files)?;
+    }
     let work = p.work.join("retirement");
     let retirement = Retirement {
         work,
@@ -35,11 +49,14 @@ pub(super) fn run(
             vendor_readonly: ops.readonly(Volume::Vendor)?,
         },
         a2_services: [ops.service(A2[0])?, ops.service(A2[1])?],
+        onboarding_park,
     };
-    park(files, ops)?;
+    if !onboarding_park {
+        park(files, ops)?;
+    }
     if let Err(error) = retirement.prepare(files, p, record_boot) {
         files::remove(&retirement.work)?;
-        ops.resume(files)?;
+        retirement.release_park(files, ops)?;
         return Err(error);
     }
     let first = if handback { Step::Handback } else { Step::BootServices };
@@ -52,7 +69,7 @@ pub(super) fn run(
         Ok(pending) => pending,
         Err(failure) => {
             files::remove(&retirement.work)?;
-            ops.resume(files)?;
+            retirement.release_park(files, ops)?;
             return Err(failure);
         }
     };
@@ -134,8 +151,15 @@ impl Retirement {
             }
         }
         files::remove(&self.work)?;
-        ops.resume(files)?;
+        self.release_park(files, ops)?;
         save(files, p, active)
+    }
+
+    fn release_park(&self, files: &Files<'_>, ops: &mut impl Lifecycle) -> Result<()> {
+        if !self.onboarding_park {
+            ops.resume(files)?;
+        }
+        Ok(())
     }
 
     fn restore_mounts(&self, ops: &mut impl Lifecycle) -> Result<()> {

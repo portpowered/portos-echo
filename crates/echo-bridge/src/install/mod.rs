@@ -53,7 +53,7 @@ pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     if let Some((head, tail)) = args.split_first()
         && (head == "--host" || head == "--host-child")
     {
-        return report(host::dispatch(head == "--host-child", tail));
+        return report(host::dispatch(head == "--host-child", tail), std::io::stderr());
     }
     if let [help] = args.as_slice()
         && (help == "--help" || help == "-h")
@@ -68,16 +68,22 @@ pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         let _ = writeln!(std::io::stderr(), "{USAGE}");
         return ExitCode::from(2);
     };
-    report(execute(request).and_then(|outcome| {
-        writeln!(std::io::stdout(), "echo-bridge install: {outcome}").map_err(|_| "write install result")
-    }))
+    report_install(execute(request), std::io::stdout(), std::io::stderr())
 }
 
-fn report(result: echo_boot::Result<()>) -> ExitCode {
+fn report_install(result: echo_boot::Result<String>, mut stdout: impl Write, stderr: impl Write) -> ExitCode {
+    report(
+        result
+            .and_then(|outcome| writeln!(stdout, "echo-bridge install: {outcome}").map_err(|_| "write install result")),
+        stderr,
+    )
+}
+
+fn report(result: echo_boot::Result<()>, mut stderr: impl Write) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            let _ = writeln!(std::io::stderr(), "echo-bridge install: {failure}");
+            let _ = writeln!(stderr, "echo-bridge install: {failure}");
             ExitCode::FAILURE
         }
     }

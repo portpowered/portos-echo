@@ -78,6 +78,10 @@ impl Lifecycle for android::Android {
         private::park_fresh(files)
     }
 
+    fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()> {
+        private::parked(files)
+    }
+
     fn resume(&mut self, files: &Files<'_>) -> Result<()> {
         private::resume(files)
     }
@@ -147,19 +151,34 @@ fn output(line: &str) -> Result<()> {
 }
 
 fn account_lock(files: &Files<'_>) -> Result<File> {
-    let dir = files.protected(&files.path("/data/local/echo/bin/.install"))?;
+    let work = files.path("/data/local/echo/bin/.install");
+    let lock = lock_account_file(files, &work, OFlags::CREATE)?;
+    // Hold through any child cleanup. An interrupted adb process cannot let
+    // another account owner enter while a child still has the lock.
+    rustix::io::fcntl_setfd(&lock, rustix::io::FdFlags::empty()).map_err(|_| "inherit account lock")?;
+    Ok(lock)
+}
+
+pub(super) fn lock_existing_account(files: &Files<'_>, work: &Path) -> Result<Option<File>> {
+    // The caller holds the exclusive installer lock. A missing file means no
+    // account operation can have opened it, and no new owner can enter.
+    if files::exists(&work.join("account.lock"))? {
+        return lock_account_file(files, work, OFlags::empty()).map(Some);
+    }
+    Ok(None)
+}
+
+fn lock_account_file(files: &Files<'_>, work: &Path, flags: OFlags) -> Result<File> {
+    let dir = files.protected(work)?;
     let lock = unix::openat(
         &dir,
         "account.lock",
-        OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        flags | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::RUSR | Mode::WUSR,
     )
     .map(File::from)
     .map_err(|_| "open account lock")?;
     lock.try_lock().map_err(|_| "account operation still active")?;
-    // Hold through any child cleanup. An interrupted adb process cannot let
-    // another account owner enter while a child still has the lock.
-    rustix::io::fcntl_setfd(&lock, rustix::io::FdFlags::empty()).map_err(|_| "inherit account lock")?;
     Ok(lock)
 }
 

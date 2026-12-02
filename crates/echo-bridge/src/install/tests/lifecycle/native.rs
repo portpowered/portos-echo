@@ -1,9 +1,11 @@
 use std::{
     io::Write as _,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    time::Duration,
 };
 
 use super::*;
+use tokio::io::AsyncReadExt;
 
 #[path = "../../../../../echo-setup/tests/a2/service.rs"]
 mod service;
@@ -80,15 +82,18 @@ fn artifact(name: &str) -> PathBuf {
         .unwrap()
 }
 
-fn cli(fixture: &Fixture, verb: &str, extra: &[&std::ffi::OsStr]) -> Output {
-    Command::new(artifact("echo-setup"))
+fn setup_cli(fixture: &Fixture, verb: &str) -> Command {
+    let mut command = Command::new(artifact("echo-setup"));
+    command
         .env("ECHO_SETUP_TEST_ROOT", fixture.root.path())
         .env("ECHO_SETUP_TEST_A2_DRIVER", std::env::current_exe().unwrap())
         .args([verb, "--json", "--timeout-seconds", "5", "--adb"])
-        .arg(artifact("echo-setup-test-adb"))
-        .args(extra)
-        .output()
-        .unwrap()
+        .arg(artifact("echo-setup-test-adb"));
+    command
+}
+
+fn cli(fixture: &Fixture, verb: &str, extra: &[&std::ffi::OsStr]) -> Output {
+    setup_cli(fixture, verb).args(extra).output().unwrap()
 }
 
 #[test]
@@ -166,7 +171,7 @@ fn bundle(fixture: &Fixture, version: &str) -> PathBuf {
     root
 }
 
-fn linked_fixture() -> (Fixture, service::Service) {
+fn installed_fixture() -> (Fixture, service::Service) {
     let mut fixture = Fixture::new(true);
     assert_eq!(fixture.call(false), Ok("installed"));
     let service = service::Service::new(fixture.root.path()).unwrap();
@@ -185,14 +190,14 @@ fn linked_fixture() -> (Fixture, service::Service) {
         "doctor",
         format!("hassmic=ok\negress=ok\nclock={epoch}\ndisk_free=262144\nprocess_user=nobody\n").as_bytes(),
     );
-    seed_selection(fixture.root.path(), "current", false, 0);
     (fixture, service)
 }
 
 #[test]
 #[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
 fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
-    let (fixture, service) = linked_fixture();
+    let (fixture, service) = installed_fixture();
+    seed_selection(fixture.root.path(), "current", false, 0);
     assert_eq!(assert_result(&cli(&fixture, "install", &[]), 0)["version"], "0.2.0");
     let release = bundle(&fixture, "0.2.1");
     let extra = ["--from-dir".as_ref(), release.as_os_str()];
@@ -222,6 +227,77 @@ fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
         std::io::stdout(),
         "A2 native witness: install=0.2.0 update=0.2.1 fallback=0.2.1 failed_update=1 rollback=0.2.1 purged=true reboot=1 forwards=0 stages=0"
     ).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
+async fn t3_a2_lifecycle_native_cli_retires_after_cancelled_first_signin() {
+    for verb in ["uninstall", "rollback"] {
+        let (mut fixture, _service) = installed_fixture();
+        Lifecycle::park(&mut fixture.host, &files(fixture.root.path())).unwrap();
+        fixture.write("needs-signin", b"");
+        fixture.write(&format!("{START}/private/preferences"), b"retained private data");
+        fixture.write(&format!("{START}/home/prompts/voice.md"), b"retained home data");
+
+        let result = tokio::time::timeout(Duration::from_secs(10), cancel_first_signin(&fixture))
+            .await
+            .unwrap();
+        assert_eq!(assert_result(&result, 1)["error"], "setup_cancelled");
+        assert!(fixture.path(format!("{START}/private/run/stop")).is_file());
+        assert!(fixture.path(format!("{START}/private/run/finished")).is_file());
+        assert_eq!(fs::read(fixture.path("forwards.json")).unwrap(), b"[]");
+        assert_eq!(fs::read(fixture.path("boot-count")).unwrap(), b"0");
+
+        let retired = assert_result(&cli(&fixture, verb, &[]), 0);
+        assert_eq!(retired["ok"], true);
+        assert_eq!(fs::read(fixture.path("boot-count")).unwrap(), b"1");
+        assert!(!fixture.path("system/etc/init/portos-echo.rc").exists());
+        assert!(!fixture.path(format!("{START}/bin/.install")).exists());
+        assert!(!fixture.path(format!("{START}/private/run/stop")).exists());
+        assert_eq!(
+            fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),
+            LEGACY_HOOK.as_bytes()
+        );
+        assert_eq!(
+            fs::read(fixture.path(format!("{START}/private/preferences"))).unwrap(),
+            b"retained private data"
+        );
+        assert_eq!(
+            fs::read(fixture.path(format!("{START}/home/prompts/voice.md"))).unwrap(),
+            b"retained home data"
+        );
+        let fork_data = if verb == "rollback" {
+            b"retained private data".as_slice()
+        } else {
+            b"legacy bytes"
+        };
+        assert_eq!(
+            fs::read(fixture.path("data/local/echo-bridge/private/preferences")).unwrap(),
+            fork_data
+        );
+    }
+}
+
+async fn cancel_first_signin(fixture: &Fixture) -> Output {
+    let barrier = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    fixture.write(
+        "account-barrier",
+        barrier.local_addr().unwrap().port().to_string().as_bytes(),
+    );
+    let mut command = tokio::process::Command::from(setup_cli(fixture, "install"));
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut account, _) = barrier.accept().await.unwrap();
+    let mut ready = [0; 5];
+    account.read_exact(&mut ready).await.unwrap();
+    assert_eq!(&ready, b"ready");
+    let pid = rustix::process::Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
+    child.wait_with_output().await.unwrap()
 }
 
 fn check_failed_candidate_and_rollback(fixture: &Fixture) {
