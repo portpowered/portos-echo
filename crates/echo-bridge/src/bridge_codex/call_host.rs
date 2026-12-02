@@ -207,6 +207,7 @@ mod tests {
     use echo_codex::{
         codex_io::{LocalFuture, LocalProgress, LocalTransport},
         codex_protocol::{Message, decode_value},
+        codex_rpc::RpcError,
         codex_supervisor::{HomeMode, LocalGeneration, LocalHome, LocalLauncher, ProcessError, SupervisorConfig},
     };
     use serde_json::{Value, json};
@@ -306,7 +307,7 @@ mod tests {
                         json!({"account":account,"requiresOpenaiAuth":true})
                     }
                     "thread/realtime/listVoices" => json!({"voices":{"v3":["cove"]}}),
-                    _ => panic!("unexpected request {method}"),
+                    _ => return Err(RpcError::Disconnected),
                 };
                 self.replies
                     .push_back(decode_value(json!({"id":request["id"],"result":result}))?);
@@ -360,7 +361,7 @@ mod tests {
         assert_eq!(observed.try_recv(), Err(mpsc::error::TryRecvError::Disconnected));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn codex_host_admission_uses_only_the_requested_account_mode() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
@@ -411,7 +412,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn codex_host_cancels_startup_and_account_wait_before_releasing_ownership() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
@@ -444,7 +445,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn codex_host_joins_failed_and_cancelled_sessions_before_readmission() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
@@ -452,7 +453,12 @@ mod tests {
         drop(LocalHome::reserve(&owner_config(&home, mode)).unwrap());
         let auth = b"synthetic unchanged auth bytes\n";
         std::fs::write(home.join("auth.json"), auth).unwrap();
-        for expected in [Err(Error::Audio), Err(Error::Control), Ok(42)] {
+        for (session_result, expected) in [
+            (Err(Error::Audio), Err(Error::Audio)),
+            (Ok(42), Err(Error::Control)),
+            (Ok(42), Ok(42)),
+        ] {
+            let cancel_session = expected == Err(Error::Control);
             let (supervisor, mut observed) = owner(&home, mode, Some("chatgpt"), None);
             let (entered, entering) = tokio::sync::oneshot::channel();
             let result = with_supervisor(
@@ -461,7 +467,7 @@ mod tests {
                 None,
                 Instant::now() + Duration::from_secs(5),
                 async {
-                    if expected == Err(Error::Control) {
+                    if cancel_session {
                         entering.await.unwrap();
                     } else {
                         std::future::pending::<()>().await;
@@ -469,10 +475,10 @@ mod tests {
                 },
                 async |_| {
                     entered.send(()).unwrap();
-                    if expected == Err(Error::Control) {
+                    if cancel_session {
                         std::future::pending::<()>().await;
                     }
-                    expected
+                    session_result
                 },
             )
             .await;
