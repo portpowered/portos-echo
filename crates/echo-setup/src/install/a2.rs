@@ -1,0 +1,315 @@
+//! Host-side orchestration for the Android install transaction.
+use super::{Input, Scratch, clean_stage, guide_installed};
+use crate::{
+    Cancellation, Failure, Result,
+    adb::Adb,
+    cli::{InstallPath, Options},
+    integrity::OfflineBundle,
+    setup::Prompt,
+};
+use echo_contracts::secret::Secret;
+use std::{fs, path::Path, time::Duration};
+use tokio::time::Instant;
+
+const LOCAL: &str = "/data/local";
+const PROTECTED_LOCAL: &str =
+    "test ! -L /data/local; case \"$(stat -c %u:%g:%a /data/local)\" in 0:0:751|0:0:755) ;; *) exit 1;; esac";
+const ROOTED: &str = "id -ru && id -u";
+const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
+const WAIT: Duration = Duration::from_millis(250);
+
+pub(super) async fn install(
+    mut adb: Adb,
+    owner: InstallPath,
+    (scratch, input): (&Scratch, Option<&Input>),
+    options: &Options,
+    (key, policy): (Option<&Secret<String>>, Option<Vec<u8>>),
+    (present, mut instruct): (impl FnMut(&Prompt) -> Result<()>, impl FnMut(&str) -> Result<()>),
+    cancelled: &Cancellation,
+) -> Result<String> {
+    instruct("1. Verify the release and select one rooted Echo.")?;
+    if adb.shell(ROOTED).await?.trim() != "0\n0" {
+        return Err(Failure("a2_root_required"));
+    }
+    let deadline = deadline(options)?;
+    instruct("2. Stage and install A2, then wait for reboot.")?;
+    let version = if owner == InstallPath::A2 {
+        resume(&adb, input).await?
+    } else {
+        let Some(Input::Offline(bundle)) = input else {
+            return Err(Failure("invalid_bundle"));
+        };
+        let boot = boot_id(&adb).await?;
+        activate(&adb, scratch, bundle, options.config.as_deref(), policy).await?;
+        adb.set_a2();
+        // Keep the unauthenticated core from spending boot attempts while setup
+        // waits for sign-in. The boot owner will acknowledge the park on reboot.
+        if !adb.script("request-park").await?.0 {
+            return Err(Failure("stop_failed"));
+        }
+        // Reboot can close adb before it returns. A different boot ID and a
+        // completed boot on the retained device are the authoritative receipt.
+        let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
+        rebooted(&adb, &boot, deadline).await?;
+        bundle.version.clone()
+    };
+    if options.force || key.is_some() {
+        configure_private(&adb, options, key, deadline).await?;
+    }
+    startup(&adb, &version, deadline).await?;
+    instruct("3. Complete ChatGPT sign-in, then Port OS linking when required.")?;
+    let wake = || instruct("4. Say Computer. Confirm a fresh wake and run doctor.");
+    guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await?;
+    let doctor = cancelled.until(crate::doctor::selected(&adb)).await?;
+    if !doctor.0.iter().all(|check| *check) {
+        return Err(Failure("a2_doctor_failed"));
+    }
+    Ok(version)
+}
+
+async fn resume(adb: &Adb, input: Option<&Input>) -> Result<String> {
+    let installed = owner_version(adb).await?;
+    let expected = match input {
+        Some(Input::Offline(bundle)) => Some(bundle.version.as_str()),
+        Some(Input::Remote(release)) => Some(release.version.as_str()),
+        None => None,
+    };
+    if expected.is_some_and(|expected| expected != installed) {
+        return Err(Failure("a2_version_mismatch"));
+    }
+    Ok(installed)
+}
+
+async fn resume_supervisor(adb: &Adb) -> Result<()> {
+    if adb.script("start").await?.0 {
+        Ok(())
+    } else {
+        Err(Failure("setup_account_unsettled"))
+    }
+}
+
+async fn activate(
+    adb: &Adb,
+    scratch: &Scratch,
+    bundle: &OfflineBundle,
+    config: Option<&Path>,
+    policy: Option<Vec<u8>>,
+) -> Result<()> {
+    let policy = policy.ok_or(Failure("magiskpolicy_download_failed"))?;
+    let local_tool = scratch.0.join("magiskpolicy");
+    fs::write(&local_tool, policy).map_err(|_| Failure("temporary_files_failed"))?;
+    let stage = create_stage(adb, scratch).await?;
+    let result = prepare_install(adb, bundle, &stage, (&local_tool, config)).await;
+    clean_stage(adb, &stage).await.and(result)
+}
+
+async fn create_stage(adb: &Adb, scratch: &Scratch) -> Result<String> {
+    let name = scratch
+        .0
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Failure("temporary_files_failed"))?;
+    let stage = format!("{LOCAL}/{name}");
+    adb.shell(&format!("set -e; {PROTECTED_LOCAL}; umask 077; mkdir '{stage}'"))
+        .await
+        .map_err(|_| Failure("a2_stage_failed"))?;
+    Ok(stage)
+}
+
+async fn prepare_install(
+    adb: &Adb,
+    bundle: &OfflineBundle,
+    stage: &str,
+    (tool, config): (&Path, Option<&Path>),
+) -> Result<()> {
+    adb.push(&bundle.root, &format!("{stage}/bundle")).await?;
+    adb.push(tool, &format!("{stage}/magiskpolicy")).await?;
+    if let Some(config) = config {
+        adb.push(config, &format!("{stage}/bundle/.host-config")).await?;
+    }
+    run_installer(adb, stage).await
+}
+
+async fn run_installer(adb: &Adb, stage: &str) -> Result<()> {
+    let bundle = format!("{stage}/bundle");
+    let output = adb
+        .shell(&format!(
+            "set -e; chmod 700 '{stage}/magiskpolicy'; chmod 755 '{bundle}/bin/echo-bridge'; \
+        '{bundle}/bin/echo-bridge' install --magiskpolicy '{stage}/magiskpolicy' --stage '{bundle}' --host-stage --no-reboot"
+        ))
+        .await
+        .map_err(|_| Failure("a2_install_failed"))?;
+    if output == "echo-bridge install: installed\n" {
+        return Ok(());
+    }
+    Err(Failure("a2_install_failed"))
+}
+
+pub(super) async fn update(
+    adb: &Adb,
+    scratch: &Scratch,
+    bundle: &OfflineBundle,
+    options: &Options,
+    key: Option<&Secret<String>>,
+    setup: (impl FnMut(&Prompt) -> Result<()>, impl FnMut() -> Result<()>),
+    cancelled: &Cancellation,
+) -> Result<String> {
+    cancelled.until(async { Ok(()) }).await?;
+    if adb.shell(ROOTED).await?.trim() != "0\n0" {
+        return Err(Failure("a2_root_required"));
+    }
+    let deadline = deadline(options)?;
+    if key.is_some() {
+        let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
+        if connection.auth_mode() != super::api_key::AuthMode::ApiKey {
+            return Err(Failure("api_key_mode_required"));
+        }
+    }
+    let stage = create_stage(adb, scratch).await?;
+    let operation = apply_update(adb, bundle, &stage).await;
+    clean_stage(adb, &stage).await.and(operation)?;
+    if key.is_some() {
+        configure_private(adb, options, key, deadline).await?;
+    }
+    resume_supervisor(adb).await?;
+    started(adb, &bundle.version, deadline).await?;
+    guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
+    Ok(bundle.version.clone())
+}
+
+async fn apply_update(adb: &Adb, bundle: &OfflineBundle, stage: &str) -> Result<()> {
+    let staged = format!("{stage}/bundle");
+    adb.push(&bundle.root, &staged).await?;
+    adb.shell(&format!("chmod 755 '{staged}/bin/echo-bridge'")).await?;
+    let (success, output) = adb.script(&format!("update {staged}")).await?;
+    if success
+        && (output == format!("parked {}\n", bundle.version) || output == format!("unchanged {}\n", bundle.version))
+    {
+        return Ok(());
+    }
+    Err(Failure("a2_update_failed"))
+}
+
+pub(crate) async fn lifecycle(adb: &mut Adb, options: &Options, operation: &str) -> Result<()> {
+    if adb.shell(ROOTED).await?.trim() != "0\n0" {
+        return Err(Failure("a2_root_required"));
+    }
+    let deadline = deadline(options)?;
+    let before = boot_id(adb).await?;
+    let failure = if operation == "rollback" {
+        Failure("rollback_failed")
+    } else {
+        Failure("uninstall_failed")
+    };
+    let (success, output) = adb.script(operation).await?;
+    if !success {
+        return Err(failure);
+    }
+    if let Some(version) = output.strip_prefix("parked ").and_then(|line| line.strip_suffix('\n')) {
+        if operation != "rollback" || crate::version::normalized(version).as_deref() != Some(version) {
+            return Err(failure);
+        }
+        resume_supervisor(adb).await?;
+        return started(adb, version, deadline).await;
+    }
+    if output != "reboot to finish retirement\n" {
+        return Err(failure);
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
+    rebooted(adb, &before, deadline).await?;
+    let (success, receipt) = adb.script("finish-retirement").await?;
+    if !success || receipt != "retired\n" || adb.installed_owner().await? != InstallPath::Legacy {
+        return Err(failure);
+    }
+    Ok(())
+}
+
+fn deadline(options: &Options) -> Result<Instant> {
+    Instant::now()
+        .checked_add(Duration::from_secs(options.timeout_seconds))
+        .ok_or(Failure("setup_timeout"))
+}
+
+async fn boot_id(adb: &Adb) -> Result<String> {
+    let value = adb.shell(BOOT_ID).await?;
+    let id = value.trim();
+    if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+        return Err(Failure("a2_boot_unconfirmed"));
+    }
+    Ok(id.to_owned())
+}
+
+async fn rebooted(adb: &Adb, before: &str, deadline: Instant) -> Result<()> {
+    tokio::time::timeout_at(deadline, async {
+        loop {
+            if boot_id(adb).await.is_ok_and(|id| id != before)
+                && adb
+                    .shell("getprop sys.boot_completed")
+                    .await
+                    .is_ok_and(|value| value == "1\n")
+            {
+                return;
+            }
+            tokio::time::sleep(WAIT).await;
+        }
+    })
+    .await
+    .map_err(|_| Failure("a2_boot_timeout"))
+}
+
+async fn owner_version(adb: &Adb) -> Result<String> {
+    let (success, output) = adb.script("owner").await?;
+    let version = output.trim_end_matches('\n');
+    if success && crate::version::normalized(version).as_deref() == Some(version) {
+        Ok(version.to_owned())
+    } else {
+        Err(Failure("a2_owner_unverified"))
+    }
+}
+
+pub(crate) async fn started(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
+    wait_for_process(adb, version, deadline, crate::lifecycle::ProcessCheck::Running).await
+}
+
+pub(crate) async fn startup(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
+    wait_for_process(adb, version, deadline, crate::lifecycle::ProcessCheck::Installed).await
+}
+
+async fn wait_for_process(
+    adb: &Adb,
+    version: &str,
+    deadline: Instant,
+    check: crate::lifecycle::ProcessCheck,
+) -> Result<()> {
+    tokio::time::timeout_at(deadline, async {
+        loop {
+            match crate::lifecycle::require_process(adb, check, Some(version)).await {
+                Err(Failure("start_failed")) => tokio::time::sleep(WAIT).await,
+                outcome => return outcome,
+            }
+        }
+    })
+    .await
+    .map_err(|_| Failure("a2_boot_timeout"))?
+}
+
+async fn configure_private(
+    adb: &Adb,
+    options: &Options,
+    key: Option<&Secret<String>>,
+    deadline: Instant,
+) -> Result<()> {
+    crate::setup::stop(adb, deadline).await?;
+    if options.force {
+        let path = options.config.as_deref().ok_or(Failure("config_unreadable"))?;
+        let config = fs::read(path).map_err(|_| Failure("config_unreadable"))?;
+        adb.shell_input(&crate::adb::a2_command("config-write"), &config)
+            .await
+            .map_err(|_| Failure("setup_config_invalid"))?;
+    }
+    if let Some(key) = key {
+        let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
+        connection.install_api_key("", key).await?;
+    }
+    Ok(())
+}

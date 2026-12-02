@@ -1,0 +1,199 @@
+use echo_boot::{Selection, Slot};
+
+use super::{
+    Files, Operation, Paths, Phase, ROOT, RebootFailure, Receipt, Result, Step, System, files, layout, payload,
+    receipt::{self, read_active, save, slot},
+};
+use crate::install::Action;
+
+mod handback;
+mod retire;
+pub(super) use handback::record_fork_data;
+mod rotation;
+
+pub(in crate::install) trait Lifecycle: System {
+    fn park(&mut self, files: &Files<'_>) -> Result<()>;
+    fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()>;
+    fn resume(&mut self, files: &Files<'_>) -> Result<()>;
+    fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()>;
+}
+
+enum Outcome {
+    Rotated(String),
+    Unchanged(String),
+    RebootToRetire,
+    Retired,
+}
+
+impl Outcome {
+    fn host_reply(self) -> String {
+        match self {
+            Self::Rotated(version) => format!("parked {version}"),
+            Self::Unchanged(version) => format!("unchanged {version}"),
+            Self::RebootToRetire => "reboot to finish retirement".to_owned(),
+            Self::Retired => "retired".to_owned(),
+        }
+    }
+}
+
+pub(in crate::install) fn run(files: &Files<'_>, ops: &mut impl Lifecycle, action: Action<'_>) -> Result<String> {
+    run_mode(files, ops, action, None)
+}
+
+pub(in crate::install) fn run_public(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    action: Action<'_>,
+    reboot: bool,
+) -> Result<String> {
+    run_mode(files, ops, action, Some(reboot))
+}
+
+fn run_mode(files: &Files<'_>, ops: &mut impl Lifecycle, action: Action<'_>, reboot: Option<bool>) -> Result<String> {
+    let lock = files.protected(&files.path("/data/local"))?;
+    lock.try_lock().map_err(|_| "installer already running")?;
+    let paths = Paths::new(files);
+    if matches!(action, Action::FinishRetirement) {
+        retire::finish(files, ops, &paths, &receipt::read(files, &paths)?, false)?;
+        return Ok(Outcome::Retired.host_reply());
+    }
+    if reboot.is_some() {
+        let pending = receipt::read(files, &paths)?;
+        if pending.in_flight == Some(Step::Retire) {
+            return finish_public_retirement(files, ops, &paths, action, &pending);
+        }
+    }
+    let outcome = apply(files, ops, action, &paths, reboot.is_some())?;
+    if let Some(reboot) = reboot {
+        return complete_public(files, ops, outcome, reboot);
+    }
+    Ok(outcome.host_reply())
+}
+
+fn apply(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    action: Action<'_>,
+    paths: &Paths,
+    public: bool,
+) -> Result<Outcome> {
+    let receipt = read_active(files, paths)?;
+    match action {
+        Action::Update(stage) => rotation::update(files, ops, paths, &receipt, stage),
+        Action::Rollback if receipt.previous_release.is_some() => rotation::rollback(files, ops, paths, &receipt),
+        Action::Rollback if receipt.fork.hook_present => retire::run(files, ops, paths, &receipt, true, false, public),
+        Action::Rollback => Err("no verified rollback target"),
+        Action::Uninstall { purge } => retire::run(files, ops, paths, &receipt, false, purge, public),
+        Action::FinishRetirement => Err("invalid installer lifecycle"),
+    }
+}
+
+fn finish_public_retirement(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    paths: &Paths,
+    action: Action<'_>,
+    pending: &Receipt,
+) -> Result<String> {
+    match action {
+        Action::Rollback if pending.operation == Operation::Rollback => (),
+        Action::Uninstall { purge } if pending.operation == Operation::Uninstall && purge == pending.purge => (),
+        _ => return Err("repeat the same install command to finish retirement"),
+    }
+    retire::finish(files, ops, paths, pending, true)?;
+    Ok(Outcome::Retired.host_reply())
+}
+
+fn complete_public(files: &Files<'_>, ops: &mut impl Lifecycle, outcome: Outcome, reboot: bool) -> Result<String> {
+    if matches!(outcome, Outcome::RebootToRetire) {
+        return Err(if reboot {
+            match ops.reboot() {
+                Ok(()) => "retirement pending. After reboot, repeat the same install command.",
+                Err(RebootFailure::Rejected(_)) => {
+                    "retirement pending. Reboot request failed. Reboot manually, then repeat the same install command."
+                }
+                Err(RebootFailure::Unknown) => {
+                    "retirement pending. Verify the reboot, then repeat the same install command."
+                }
+            }
+        } else {
+            "retirement pending. Reboot, then repeat the same install command."
+        });
+    }
+    if matches!(outcome, Outcome::Rotated(_)) {
+        ops.resume(files)?;
+        if reboot {
+            ops.reboot().map_err(|failure| match failure {
+                RebootFailure::Rejected(message) => message,
+                RebootFailure::Unknown => "reboot outcome unknown; inspect installer receipt",
+            })?;
+        }
+    }
+    match outcome {
+        Outcome::Rotated(version) => Ok(format!("promoted {version}")),
+        outcome => Ok(outcome.host_reply()),
+    }
+}
+
+fn begin(files: &Files<'_>, p: &Paths, active: &Receipt, operation: Operation, step: Step) -> Result<Receipt> {
+    let mut pending = active.clone();
+    pending.phase = Phase::Applying;
+    pending.operation = operation;
+    pending.completed.clear();
+    pending.in_flight = Some(step);
+    save(files, p, &pending)?;
+    Ok(pending)
+}
+
+fn checkpoint(files: &Files<'_>, ops: &mut impl System, p: &Paths, pending: &mut Receipt, next: Step) -> Result<()> {
+    if let Some(step) = pending.in_flight {
+        ops.step(step, false)?;
+        pending.completed.push(step);
+    }
+    pending.in_flight = Some(next);
+    save(files, p, pending)
+}
+
+pub(in crate::install) fn selection(files: &Files<'_>, current: &str) -> Result<Option<(Slot, bool)>> {
+    let path = files
+        .path(layout::ROOT)
+        .join(layout::BIN)
+        .join(layout::BOOT_STATE)
+        .join(layout::SELECTION);
+    if !files::exists(&path)? {
+        return Ok(None);
+    }
+    let document = files::read_text(files.trusted_file(&path)?, 1024)?;
+    let selection = Selection::decode(document.as_bytes())?;
+    let generation: BootGeneration = serde_json::from_str(&document).map_err(|_| "invalid boot generation")?;
+    Ok((generation.current_sha256 == current).then_some((
+        selection.slot(),
+        !generation.attempt_in_progress && selection.failed_tries() == 0,
+    )))
+}
+
+// Read the boot journal without rewriting its selection or attempts.
+#[derive(serde::Deserialize)]
+struct BootGeneration {
+    current_sha256: String,
+    attempt_in_progress: bool,
+}
+
+fn parked_path(files: &Files<'_>) -> std::path::PathBuf {
+    files
+        .path(layout::ROOT)
+        .join(layout::PRIVATE)
+        .join(layout::RUN)
+        .join(layout::STOP)
+}
+
+fn park(files: &Files<'_>, ops: &mut impl Lifecycle) -> Result<()> {
+    if files::exists(&parked_path(files))? {
+        return Err("supervisor already parked");
+    }
+    if let Err(error) = ops.park(files) {
+        ops.resume(files)?;
+        return Err(error);
+    }
+    Ok(())
+}

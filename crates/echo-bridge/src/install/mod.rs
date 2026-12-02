@@ -1,0 +1,175 @@
+use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod android;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod files;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod host;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod payload;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod policy;
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod tests;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod transaction;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod wake;
+
+const USAGE: &str = "\
+Usage: echo-bridge install --magiskpolicy ABSOLUTE_PATH [--stage ABSOLUTE_PATH] [--no-reboot]
+       echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]
+       echo-bridge install --rollback [--no-reboot]
+       echo-bridge install --uninstall [--purge] [--no-reboot]";
+
+struct Install {
+    magiskpolicy: PathBuf,
+    stage: Option<PathBuf>,
+    reboot: bool,
+    host_stage: bool,
+}
+
+enum Request<'a> {
+    Activate(Install),
+    Lifecycle(Action<'a>, bool),
+}
+
+#[derive(Clone, Copy)]
+enum Action<'a> {
+    Update(&'a str),
+    Rollback,
+    Uninstall {
+        purge: bool,
+    },
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    FinishRetirement,
+}
+
+pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
+    let args: Vec<_> = args.into_iter().collect();
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+    if let Some((head, tail)) = args.split_first()
+        && (head == "--host" || head == "--host-child")
+    {
+        return report(host::dispatch(head == "--host-child", tail), std::io::stderr());
+    }
+    if let [help] = args.as_slice()
+        && (help == "--help" || help == "-h")
+    {
+        return if writeln!(std::io::stdout(), "{USAGE}").is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    let Some(request) = parse(&args) else {
+        let _ = writeln!(std::io::stderr(), "{USAGE}");
+        return ExitCode::from(2);
+    };
+    report_install(execute(request), std::io::stdout(), std::io::stderr())
+}
+
+fn report_install(result: echo_boot::Result<String>, mut stdout: impl Write, stderr: impl Write) -> ExitCode {
+    report(
+        result
+            .and_then(|outcome| writeln!(stdout, "echo-bridge install: {outcome}").map_err(|_| "write install result")),
+        stderr,
+    )
+}
+
+fn report(result: echo_boot::Result<()>, mut stderr: impl Write) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            let _ = writeln!(stderr, "echo-bridge install: {failure}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse(args: &[OsString]) -> Option<Request<'_>> {
+    let mut args = args.iter();
+    let mut magiskpolicy = None;
+    let mut stage = None;
+    let mut action = None;
+    let mut purge = false;
+    let mut reboot = true;
+    let mut host_stage = false;
+    while let Some(argument) = args.next() {
+        let slot = match argument.to_str()? {
+            "--magiskpolicy" if magiskpolicy.is_none() => &mut magiskpolicy,
+            "--stage" if stage.is_none() => &mut stage,
+            flag @ ("--update" | "--rollback" | "--uninstall") if action.is_none() => {
+                action = Some(flag);
+                continue;
+            }
+            "--purge" if !purge => {
+                purge = true;
+                continue;
+            }
+            "--no-reboot" if reboot => {
+                reboot = false;
+                continue;
+            }
+            "--host-stage" if !host_stage => {
+                host_stage = true;
+                continue;
+            }
+            _ => return None,
+        };
+        let path = args.next()?.to_str()?;
+        if !absolute_path(path) {
+            return None;
+        }
+        *slot = Some(path);
+    }
+    if host_stage && (action.is_some() || stage.is_none() || reboot) {
+        return None;
+    }
+    match (action, magiskpolicy, stage, purge) {
+        (None, Some(tool), stage, false) => Some(Request::Activate(Install {
+            magiskpolicy: PathBuf::from(tool),
+            stage: stage.map(PathBuf::from),
+            reboot,
+            host_stage,
+        })),
+        (Some("--update"), None, Some(stage), false) => Some(Request::Lifecycle(Action::Update(stage), reboot)),
+        (Some("--rollback"), None, None, false) => Some(Request::Lifecycle(Action::Rollback, reboot)),
+        (Some("--uninstall"), None, None, purge) => Some(Request::Lifecycle(Action::Uninstall { purge }, reboot)),
+        _ => None,
+    }
+}
+
+fn absolute_path(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|parts| {
+        parts.split('/').all(|part| {
+            !part.is_empty()
+                && !matches!(part, "." | "..")
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        })
+    })
+}
+
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn execute(request: Request<'_>) -> echo_boot::Result<String> {
+    android::run(request)
+}
+
+#[cfg(not(any(target_os = "android", all(test, target_os = "linux"))))]
+fn execute(request: Request<'_>) -> echo_boot::Result<String> {
+    match request {
+        Request::Activate(install) => drop((install.magiskpolicy, install.stage, install.reboot, install.host_stage)),
+        Request::Lifecycle(Action::Update(stage), reboot) => {
+            let _ = (stage, reboot);
+        }
+        Request::Lifecycle(Action::Uninstall { purge }, reboot) => {
+            let _ = (purge, reboot);
+        }
+        Request::Lifecycle(Action::Rollback, _) => (),
+    }
+    Err("requires Android root")
+}

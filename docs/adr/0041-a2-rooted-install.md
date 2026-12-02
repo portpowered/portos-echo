@@ -1,0 +1,61 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, november, 23
+status: proposed
+---
+
+# A2 rooted Athena installation
+
+The native installer on Windows and Linux offers `install --install-path a2` for an already rooted Athena.
+The default on an unowned or fork-managed device remains the legacy bundle through coordinator A2 T5.
+An active A2 receipt resumes through the A2 owner. Conflicting ownership stops setup before either installer
+runs.
+
+The host verifies the release and downloads the Magisk policy tool separately. It pins the APK over HTTPS,
+extracts the bounded ARM32 deflate member, and verifies its digest. For A2, the native host checks archive
+members against the manifest and pushes the same verified snapshot used for an offline bundle.
+The device install command verifies the staged release again and publishes
+`bin/next` under the installer lock. The transaction creates the A2 layout and removes newly created
+directories when a deterministic failure restores the previous state. It retains the fork hook and policy
+preimages during takeover. Migration remaps installer-owned paths in the copied live and saved configurations.
+The release's A2 boot role owns screen installation and starts the core and local Wyoming device roles.
+
+Native setup retains the selected adb device over reboot. It parks the new install before reboot so a signed-out
+core cannot exhaust the boot attempts. Before account work it observes a different boot ID and verifies the
+installed release and the identity of any running core. A2's private transport uses the boot role's supplied
+core credentials and park acknowledgement for account and credential operations. The existing prompt and
+forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the requested release stabilized as nobody
+after account admission, then captures the local run cursor before asking the operator to wake the device.
+A2 wake confirmation uses a fresh run from the local satellite and the existing paired setup observations.
+
+An A2 update verifies the staged release, waits for the supervisor to park, and promotes the candidate
+while retaining the last stable release and the original boot executable. The current and previous slots
+share the Codex executable, CA bundle and screen APK. Updates require those assets to match byte for byte
+so boot can switch slots without changing their dependencies. Boot owns candidate readiness and the
+three-tries policy. Setup checks the boot journal and observed core identity before reporting the
+requested version as running.
+
+Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
+fork hook and hands back the latest private state and home data if the fork copy still matches its
+takeover preimage. The original fork configuration and launcher are retained. Uninstall leaves private
+and home data in place unless asked to purge the A2 copy. Retirement restores the on-device policy and
+boot effects, reboots, verifies the hook, policy and service state, then completes cleanup. After cancelled
+first sign-in, retirement can reuse the acknowledged onboarding park once account work has stopped.
+A pending or corrupt receipt stops native operations and preserves the recovery record for inspection.
+
+On the device, `echo-bridge install --update --stage ABSOLUTE_PATH`, `echo-bridge install --rollback`, and
+`echo-bridge install --uninstall [--purge]` require Android root and request a reboot after a mutation unless
+given `--no-reboot`. A rollback to the fork or an uninstall first reports pending with exit 1. Reboot manually
+if using `--no-reboot`, then repeat the same command from a retained release executable. Exit 0 confirms that
+restoration was verified and cleanup finished. Native `echo-setup` performs the reboot and confirmation as part
+of its command.
+
+## Deferred
+
+- Slot-specific auxiliary assets require changes to the boot role and its fallback contract. A2 updates
+  preserve the installed shared assets.
+- The shared A1 wake model and selection stay available to the fork after rollback or uninstall.
+- B2 and C1 own tool parity and the complete quickstart doctor verdict.
+- The coordinator's A2 T5 owns physical USB, reboot, SELinux, Wi-Fi and acoustic wake on a rooted Echo.
+- Fork retirement follows A2 T5. The legacy installer stays available during the rollout.

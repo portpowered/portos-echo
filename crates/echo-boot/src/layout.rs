@@ -2,6 +2,7 @@
 
 pub const ROOT: &str = "/data/local/echo";
 pub const BIN: &str = "bin";
+pub const BOOT: &str = "boot";
 pub const NEXT: &str = "next";
 pub const CURRENT: &str = "current";
 pub const PREVIOUS: &str = "previous";

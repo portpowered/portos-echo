@@ -4,6 +4,9 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::path::PathBuf;
 
+#[path = "../a2/adb.rs"]
+mod a2;
+
 fn main() -> io::Result<()> {
     if let Some(root) = std::env::var_os("ECHO_SETUP_TEST_BOOTSTRAP") {
         return bootstrap_child(Path::new(&root));
@@ -51,21 +54,38 @@ fn main() -> io::Result<()> {
             .get(1)
             .ok_or_else(|| io::Error::other("missing shell"))?
             .to_string_lossy();
-        shell(&root, &command)?;
+        if !a2::shell(&root, &command)? {
+            shell(&root, &command)?;
+        }
     } else if args.first().is_some_and(|v| v == "forward") {
         forward(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "push") {
-        if root.join("offline-source").is_file() && args[2].to_string_lossy().ends_with("/bundle") {
-            for (member, captured) in [
-                ("scripts/echo-install.sh", "script"),
-                ("MANIFEST", "manifest"),
-                ("licenses/dependencies/example/NOTICE", "attribution"),
-            ] {
-                fs::copy(Path::new(&args[1]).join(member), root.join(captured))?;
-            }
-        }
+        record_push(&root, Path::new(&args[1]), &args[2].to_string_lossy())?;
     } else {
         std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER").is_some() && target.starts_with("/data/local/echo-setup-") {
+        return a2::driver::push(root, source, target);
+    }
+    if !target.ends_with("/bundle") {
+        return Ok(());
+    }
+    if root.join("capture-a2").is_file() {
+        fs::copy(source.join("bin/echo-bridge"), root.join("captured-core"))?;
+    }
+    if root.join("offline-source").is_file() {
+        for (member, captured) in [
+            ("scripts/echo-install.sh", "script"),
+            ("MANIFEST", "manifest"),
+            ("licenses/dependencies/example/NOTICE", "attribution"),
+        ] {
+            fs::copy(source.join(member), root.join(captured))?;
+        }
     }
     Ok(())
 }
