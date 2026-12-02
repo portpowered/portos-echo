@@ -102,7 +102,9 @@ test-sim-scenarios: sim-prereqs
 	cargo run --locked -p echo-lab -- validate
 	cargo run --locked -p echo-lab -- run --all --driver sim $(SCENARIO_SHARD)
 
-test-sim-bridge: sim-prereqs
+# Nextest builds the bridge executable with the integration tests.
+test-sim-bridge: hassmic-host
+	cargo build --locked -p echo-lab -p echo-muse-bridge --bins
 	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
 
 test-sim-components: sim-prereqs
