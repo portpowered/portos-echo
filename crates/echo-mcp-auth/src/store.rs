@@ -22,7 +22,10 @@ pub(crate) struct Record {
     pub registration: Option<Registration>,
     #[serde(deserialize_with = "load_key")]
     pub private_key_jwk: Arc<Secret<PrivateJwk>>,
+    #[serde(deserialize_with = "load_grant")]
     pub grant: Option<Secret<Grant>>,
+    #[serde(default, deserialize_with = "load_generation")]
+    pub grant_generation: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +37,37 @@ pub(crate) struct Registration {
 
 fn load_key<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Arc<Secret<PrivateJwk>>, D::Error> {
     Secret::deserialize(input).map(Arc::new)
+}
+
+fn load_generation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(input).map(Some)
+}
+
+fn load_grant<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Secret<Grant>>, D::Error> {
+    Option::deserialize(input)
+}
+
+/// Non-secret facts for comparing a private grant record offline.
+pub struct GrantRecord {
+    pub resource: String,
+    pub client_id: String,
+    pub generation: Option<u64>,
+    pub linked: bool,
+}
+
+impl GrantRecord {
+    /// Read the private v1 format without contacting the issuer.
+    /// # Errors
+    /// Returns a storage or protocol error for damaged records.
+    pub fn read(bytes: &[u8]) -> Result<Self, AuthError> {
+        let record = decode(bytes)?;
+        Ok(Self {
+            resource: record.resource,
+            client_id: record.client_id.ok_or(AuthError::Storage)?,
+            generation: record.grant_generation,
+            linked: record.grant.is_some(),
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -62,8 +96,8 @@ impl Store {
         };
         match fs::read(&store.path) {
             Ok(bytes) => {
-                let record: Record = serde_json::from_slice(&bytes).map_err(|_| AuthError::Storage)?;
-                validate(&record, options, issuer)?;
+                let record = decode(&bytes)?;
+                validate_binding(&record, options, issuer)?;
                 Ok((store, record))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -78,6 +112,7 @@ impl Store {
                     registration: None,
                     private_key_jwk: Arc::new(proof::generate()),
                     grant: None,
+                    grant_generation: None,
                 };
                 if record.client_id.is_some() {
                     store.save(&record)?;
@@ -88,7 +123,7 @@ impl Store {
         }
     }
 
-    pub fn save(&self, record: &Record) -> Result<(), AuthError> {
+    pub fn save(&self, record: &Record) -> Result<Secret<Vec<u8>>, AuthError> {
         #[derive(Serialize)]
         struct Stored<'a> {
             version: u8,
@@ -99,6 +134,8 @@ impl Store {
             registration: Option<&'a Registration>,
             private_key_jwk: &'a PrivateJwk,
             grant: Option<&'a Grant>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            grant_generation: Option<u64>,
         }
         let value = Stored {
             version: record.version,
@@ -108,34 +145,37 @@ impl Store {
             registration: record.registration.as_ref(),
             private_key_jwk: record.private_key_jwk.expose(),
             grant: record.grant.as_ref().map(Secret::expose),
+            grant_generation: record.grant_generation,
         };
         let bytes = Secret::new(serde_json::to_vec(&value).map_err(|_| AuthError::Storage)?);
-        atomic_write(&self.path, bytes.expose())
+        atomic_write(&self.path, bytes.expose())?;
+        Ok(bytes)
     }
 }
 
-fn validate(record: &Record, options: &AuthOptions<LinkClient>, issuer: &str) -> Result<(), AuthError> {
+fn decode(bytes: &[u8]) -> Result<Record, AuthError> {
+    let record: Record = serde_json::from_slice(bytes).map_err(|_| AuthError::Storage)?;
     if record.version != 1 {
         return Err(AuthError::Storage);
     }
     proof::signing_key(record.private_key_jwk.expose())?;
-    let client_id = record
-        .client_id
-        .as_deref()
-        .filter(|id| crate::valid_text(id))
-        .ok_or(AuthError::Storage)?;
-    if record.issuer != issuer
-        || record.resource != options.resource_url
-        || matches!(&options.client_id, LinkClient::Explicit(id) if id != client_id)
-    {
-        return Err(AuthError::RelinkRequired);
-    }
-    if record
-        .grant
-        .as_ref()
-        .is_some_and(|g| g.expose().access_token.is_empty() || g.expose().refresh_token.is_empty())
+    if !record.client_id.as_deref().is_some_and(crate::valid_text)
+        || record
+            .grant
+            .as_ref()
+            .is_some_and(|g| g.expose().access_token.is_empty() || g.expose().refresh_token.is_empty())
     {
         return Err(AuthError::Storage);
+    }
+    Ok(record)
+}
+
+fn validate_binding(record: &Record, options: &AuthOptions<LinkClient>, issuer: &str) -> Result<(), AuthError> {
+    if record.issuer != issuer
+        || record.resource != options.resource_url
+        || matches!(&options.client_id, LinkClient::Explicit(id) if Some(id) != record.client_id.as_ref())
+    {
+        return Err(AuthError::RelinkRequired);
     }
     Ok(())
 }

@@ -2,7 +2,7 @@
 use super::{
     boot,
     command::parse,
-    layout::{Item, Layout, chatgpt_shaped, granted, lock_path},
+    layout::{Item, Layout, chatgpt_shaped, lock_path},
     store_io,
 };
 use crate::Error;
@@ -106,13 +106,11 @@ fn layout_keys_follow_the_private_directory_and_the_mode() {
 }
 
 #[test]
-fn only_chatgpt_shaped_credentials_and_granted_stores_are_restorable() {
+fn only_chatgpt_shaped_credentials_are_restorable_as_chatgpt_auth() {
     assert!(chatgpt_shaped(CHATGPT_AUTH));
     assert!(!chatgpt_shaped(API_AUTH));
     assert!(!chatgpt_shaped(b"{\"OPENAI_API_KEY\":\"synthetic-unit-key\"}"));
     assert!(!chatgpt_shaped(b"not json"));
-    assert!(granted(GRANT));
-    assert!(!granted(b"{\"version\":1,\"grant\":null}"));
 }
 
 #[test]
@@ -147,11 +145,15 @@ fn publish_keeps_the_latest_set_and_two_dated_generations_owner_only() {
 fn snapshot_list_and_restore_round_trip_byte_identically() {
     let install = Install::new("api_key");
     let layout = install.layout();
-    let before: Vec<_> = layout
-        .entries
-        .iter()
-        .map(|entry| store_io::read_live(entry).unwrap())
-        .collect();
+    let ordinary = || {
+        layout
+            .entries
+            .iter()
+            .filter(|entry| entry.item != Item::PortosGrant)
+            .map(|entry| store_io::read_live(entry).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = ordinary();
     assert_eq!(
         install.run(&["snapshot", "--tag", "before-trial"]).unwrap(),
         "snapshot before-trial: config,launch,screen_pairing,portos_grant,chatgpt_auth,codex_installation,\
@@ -168,13 +170,12 @@ fn snapshot_list_and_restore_round_trip_byte_identically() {
     fs::write(install.home.join("prompts/voice.md"), "changed\n").unwrap();
     fs::write(install.private.join("launch.sh"), "changed\n").unwrap();
     let restored = install.run(&["restore", "--tag", "before-trial"]).unwrap();
-    assert!(restored.starts_with("restored: config launch "), "{restored}");
-    let after: Vec<_> = layout
-        .entries
-        .iter()
-        .map(|entry| store_io::read_live(entry).unwrap())
-        .collect();
-    assert!(before == after, "restore was not byte-identical");
+    assert!(
+        restored.starts_with("portos_grant: skipped (freshness unverified)\nrestored: config launch "),
+        "{restored}"
+    );
+    assert!(before == ordinary(), "restore was not byte-identical");
+    assert_eq!(fs::read(install.private.join("portos/grant.json")).unwrap(), b"{}");
     assert_eq!(mode(&install.private.join("launch.sh")), 0o700);
     assert_eq!(mode(&install.private.join("codex-home/auth.json")), 0o600);
     assert_eq!(

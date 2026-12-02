@@ -12,6 +12,11 @@
     "grant"
   ],
   "properties": {
+    "grant_generation": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
     "version": {
       "const": 1
     },

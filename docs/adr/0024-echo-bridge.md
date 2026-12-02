@@ -201,6 +201,20 @@ The remaining lifecycle failure matrix and final quality proof stay
 in this lane. Until final assembly and quality proof are complete the lane is
 not ready for acceptance.
 
+## Port OS grant freshness amendment (2026-12-02)
+
+The MCP and endpoint audiences share one rotating refresh token. `AuthClient` holds the grant mutex while it
+fences the previous generation, submits the refresh, commits the live grant and copies the committed bytes
+to last-good. Pairing starts at generation zero and later commits advance the durable high-water generation.
+Each audience retains its own access token. An unsuccessful backup write leaves the live commit usable and
+the old copy fenced. The guard lives beside `current`, so snapshot replacement cannot reset it.
+
+Port OS recovery requires the configured destination, a current generation and the exact saved grant bytes.
+An explicit null grant signals relink, including after an uncertain refresh. A known-current copy for a missing
+or damaged live file is staged and marked attempted before one issuer refresh. An issuer-approved replacement
+is the success signal. A failed attempt requires a fresh link. The existing ChatGPT recovery uses the app
+server's account read and can put back the original file after a failed attempt.
+
 ## M5 simulated epoch amendment (2026-11-16)
 
 The operator approved a bounded clock hook for M5's exact independent expiry

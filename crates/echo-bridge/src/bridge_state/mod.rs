@@ -18,6 +18,7 @@
 mod boot;
 mod command;
 mod layout;
+pub(crate) mod portos;
 mod restore;
 mod store_io;
 #[cfg(test)]
@@ -28,8 +29,8 @@ pub use boot::boot;
 pub use command::{Command, parse};
 use echo_config::{BridgeConfig, LiveMode};
 pub use layout::Item;
-use layout::{Layout, chatgpt_shaped, granted};
-pub(crate) use restore::{chatgpt_auth, portos_grant};
+use layout::{Layout, chatgpt_shaped};
+pub(crate) use restore::chatgpt_auth;
 use serde_json::{Value, json};
 use std::sync::{Mutex, OnceLock};
 use store_io::Set;
@@ -43,6 +44,7 @@ struct Store {
     warning: Option<String>,
     /// Last-good copies already tried in this process, by item and digest.
     attempted: Mutex<Vec<(Item, [u8; 32])>>,
+    updates: Mutex<()>,
     /// The run lock: held for the process lifetime, released on exec or exit.
     _lock: std::fs::File,
 }
@@ -74,6 +76,7 @@ pub(crate) fn admitted() {
 pub(crate) fn forget(item: Item) {
     let Some(store) = STORE.get() else { return };
     let Some(entry) = store.layout.entry(item) else { return };
+    let Ok(_updates) = store.updates.lock() else { return };
     let last_good = store.layout.last_good();
     let mut sets = store_io::generations(&last_good).unwrap_or_default();
     sets.push("current".into());
@@ -97,13 +100,14 @@ fn save(store: &Store, trigger: &str, only: Option<Item>, trace: Option<&mut Tra
 }
 
 fn changed_items(store: &Store, only: Option<Item>) -> std::io::Result<Vec<&'static str>> {
+    let _updates = store.updates.lock().map_err(|_| std::io::Error::other("state lock"))?;
     let layout = &store.layout;
     let current = layout.current();
     let previous = store_io::read_set(&current, layout)?;
     let mut next = previous.clone();
     let mut changed = Vec::new();
     for entry in &layout.entries {
-        if only.is_some_and(|item| item != entry.item) {
+        if entry.item == Item::PortosGrant || only.is_some_and(|item| item != entry.item) {
             continue;
         }
         let Some(files) = gather(store, entry) else { continue };
@@ -115,6 +119,9 @@ fn changed_items(store: &Store, only: Option<Item>) -> std::io::Result<Vec<&'sta
         changed.push(entry.item.name());
     }
     if !changed.is_empty() {
+        if changed.contains(&Item::Config.name()) {
+            portos::before_config_save(layout, &previous)?;
+        }
         store_io::publish(&layout.last_good(), &next, crate::bridge_time::now())?;
     }
     Ok(changed)
@@ -122,7 +129,7 @@ fn changed_items(store: &Store, only: Option<Item>) -> std::io::Result<Vec<&'sta
 
 /// The live files of one item when they are usable boot state; `None` keeps the
 /// previous copy. Config and settings must validate, the `ChatGPT` credential must
-/// be ChatGPT-shaped in `ChatGPT` mode, and the Port OS store must hold a grant.
+/// be ChatGPT-shaped in `ChatGPT` mode. Port OS has its own commit hook.
 fn gather(store: &Store, entry: &layout::Entry) -> Option<Set> {
     let live = &entry.live;
     let files = store_io::read_live(entry).ok()??;
@@ -131,9 +138,6 @@ fn gather(store: &Store, entry: &layout::Entry) -> Option<Set> {
         Item::Config => BridgeConfig::load(live).is_ok(),
         Item::Settings => store.base.check_overlay(live).is_ok(),
         Item::ChatgptAuth => store.layout.mode == LiveMode::Chatgpt && bytes.is_some_and(|bytes| chatgpt_shaped(bytes)),
-        Item::PortosGrant => files
-            .get(&format!("{}/grant.json", entry.key))
-            .is_some_and(|bytes| granted(bytes)),
         _ => !files.is_empty(),
     };
     usable.then_some(files)
