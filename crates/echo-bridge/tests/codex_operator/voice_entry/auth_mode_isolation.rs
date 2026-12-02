@@ -213,6 +213,12 @@ async fn start_and_stop(fixture: &Fixture, listener: &TcpListener, home: &Path, 
 }
 
 pub(super) async fn await_ready(listener: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
+    let satellite = connect_satellite(listener).await;
+    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    satellite
+}
+
+pub(super) async fn connect_satellite(listener: &TcpListener) -> tokio::net::TcpStream {
     let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
         .await
         .unwrap()
@@ -224,7 +230,6 @@ pub(super) async fn await_ready(listener: &TcpListener, process: &mut Process) -
     );
     assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
     bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
     satellite
 }
 

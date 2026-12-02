@@ -1,4 +1,5 @@
 //! T3: one loopback issuer survives fresh bridge processes and offline restores.
+use super::super::auth_mode_isolation::connect_satellite;
 use super::*;
 use crate::codex_operator::{configured::settings_runtime_url, fixture::screen_address};
 
@@ -249,6 +250,7 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
     issuer.state.lock().unwrap().hold = Some(token_path.into());
     fs::remove_file(journey.path(LIVE)).unwrap();
     let mut process = journey.spawn();
+    let connected = connect_satellite(&journey.satellite).await;
     tokio::time::timeout(Duration::from_secs(8), async {
         while !issuer.state.lock().unwrap().held {
             tokio::task::yield_now().await;
@@ -261,6 +263,7 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
     let write_ahead = fs::read(journey.path(LIVE)).unwrap();
     assert!(!echo_mcp_auth::GrantRecord::read(&write_ahead).unwrap().linked);
     process.child.kill().await.unwrap();
+    drop(connected);
     issuer.state.lock().unwrap().hold = None;
     issuer.release.notify_one();
 
