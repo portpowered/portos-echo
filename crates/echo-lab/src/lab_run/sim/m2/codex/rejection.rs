@@ -43,7 +43,7 @@ impl Case {
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
         let (mut command, trace) = ProcessTrace::command_for(options.bridge.as_deref().ok_or("m2: missing bridge")?)?;
         self.process_trace = trace;
-        config::configure(&mut command, root, port, origin, &root.join("trace"), launch)?;
+        config::configure(&mut command, root, port, origin, &root.join("trace"), launch, None)?;
         provision(root, case, &mut self.auth)?;
         crate::lab_run::sim::process::witness::attach(&mut command)?;
         self.child = Some(

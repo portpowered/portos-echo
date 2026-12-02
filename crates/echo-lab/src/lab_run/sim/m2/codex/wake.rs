@@ -75,7 +75,7 @@ async fn exercise(enabled: bool) -> Value {
         earcon: enabled,
         ..Case::fixture()
     };
-    let started = state.start_bridge(&options, port).await;
+    let started = state.start_bridge(&options, port, None).await;
     if started.is_err() {
         let cleanup = state.close().await;
         satellite.abort();

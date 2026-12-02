@@ -4,6 +4,16 @@ use std::{
 };
 use tokio::process::Command;
 
+#[cfg(test)]
+impl super::Case {
+    pub(super) fn fixture() -> Self {
+        Self {
+            launch: Launch::for_fixture(),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::lab_run::sim::m2) enum Launch {
     #[default]
@@ -89,6 +99,7 @@ pub(super) fn configure(
     origin: &str,
     trace: &Path,
     launch: Launch,
+    ca_file: Option<&Path>,
 ) -> Result<(), String> {
     let template = include_str!("../../../../../../../examples/bridge.example.toml");
     let start = template
@@ -106,10 +117,14 @@ pub(super) fn configure(
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
     let launch = launch.fixture_config(command, root, origin);
+    let ca = ca_file.map_or_else(String::new, |path| format!("ca_file = '{}'\n", path.display()));
     for (name, contents) in [
         (
             "bridge.toml",
-            format!("{text}\n[codex]\n{launch}home = '{}'\n", root.join("home").display()),
+            format!(
+                "{text}\n[codex]\n{launch}{ca}home = '{}'\n",
+                root.join("home").display()
+            ),
         ),
         ("key", "dummy-local-only\n".into()),
         ("pairing", "synthetic-local-screen".into()),

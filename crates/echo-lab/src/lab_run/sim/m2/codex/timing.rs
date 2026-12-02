@@ -2,6 +2,61 @@
 use super::*;
 use tokio::{net::TcpListener, sync::oneshot};
 
+#[cfg(feature = "codex-embed")]
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local TLS tools"]
+async fn t3_m2_configured_ca_trusts_https_call_and_wss_sideband() {
+    let options = super::super::tests::options();
+    let trust = tempfile::tempdir().unwrap();
+    let certificate = tokio::process::Command::new("openssl")
+        .current_dir(trust.path())
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=synthetic",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+            "-addext",
+            "extendedKeyUsage=serverAuth",
+            "-out",
+            "ca.pem",
+            "-keyout",
+            "key.pem",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(certificate.status.success());
+    let fixture = Case {
+        provider: Some(
+            provider::Provider::start_tls(&options.python, trust.path())
+                .await
+                .unwrap(),
+        ),
+        ..Case::fixture()
+    };
+    tokio::time::timeout(
+        DEADLINE,
+        Box::pin(super::tests::exercise_playback(
+            &options,
+            fixture,
+            Some(&trust.path().join("ca.pem")),
+        )),
+    )
+    .await
+    .unwrap();
+}
+
 pub(super) async fn exercise(quiet_edges: bool, force_interleaving: bool) {
     let options = super::super::tests::options();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -12,7 +67,7 @@ pub(super) async fn exercise(quiet_edges: bool, force_interleaving: bool) {
     if quiet_edges {
         state.provider = Some(provider::Provider::start_quiet_edges(&options.python).await.unwrap());
     }
-    state.start_bridge(&options, port).await.unwrap();
+    state.start_bridge(&options, port, None).await.unwrap();
     wake.send(()).unwrap();
     let (pcm, states) = settle(&mut state, force_interleaving).await;
     assert_quiet_edges(&pcm, quiet_edges);

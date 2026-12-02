@@ -7,6 +7,7 @@ import os
 import queue
 import select
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -127,8 +128,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 server.daemon_threads = True
+scheme = 'http'
+if tls_root := os.environ.get('ECHO_LAB_M2_PROVIDER_TLS'):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(os.path.join(tls_root, 'ca.pem'), os.path.join(tls_root, 'key.pem'))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    scheme = 'https'
 threading.Thread(target=server.serve_forever, daemon=True).start()
-emit({'event': 'provider.ready', 'origin': f'http://127.0.0.1:{server.server_port}'})
+emit({'event': 'provider.ready', 'origin': f'{scheme}://127.0.0.1:{server.server_port}'})
 try:
     for line in sys.stdin:
         command = json.loads(line)

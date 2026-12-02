@@ -8,6 +8,7 @@ mod codex_operator;
 pub(crate) use codex_operator::screen_account;
 mod codex_routes;
 pub use codex_routes::LocalRoutes;
+pub(crate) use codex_routes::validate_configured_origin;
 use std::{io::Write, path::PathBuf};
 
 pub const HELP: &str = "echo-bridge --config PATH --trace PATH [--health-listen 127.0.0.1:PORT] [--live-loopback ORIGIN --model-loopback ORIGIN] [--sim-clock [--sim-epoch UNIX_SECONDS]]\n\

@@ -54,14 +54,6 @@ struct Case {
 }
 
 impl Case {
-    #[cfg(test)]
-    fn fixture() -> Self {
-        Self {
-            launch: config::Launch::for_fixture(),
-            ..Self::default()
-        }
-    }
-
     async fn start(&mut self, options: &Options) -> Result<(), String> {
         let mut command = process::host(&options.python);
         command.arg("--finite");
@@ -74,14 +66,14 @@ impl Case {
             process::connect,
         )
         .await?;
-        self.start_bridge(options, address.port()).await?;
+        self.start_bridge(options, address.port(), None).await?;
         let host = self.host.as_mut().ok_or("m2: missing host")?;
         host.send(&json!({"action":"registered"})).await?;
         host.expect("host.ack").await?;
         Ok(())
     }
 
-    async fn start_bridge(&mut self, options: &Options, port: u16) -> Result<(), String> {
+    async fn start_bridge(&mut self, options: &Options, port: u16, ca: Option<&Path>) -> Result<(), String> {
         self.root = Some(config::Root::new()?);
         let root = self.root.as_ref().ok_or("m2: missing private root")?;
         if self.trace_path.as_os_str().is_empty() {
@@ -101,7 +93,7 @@ impl Case {
         };
         let port = relay.address.port();
         self.relay = Some(relay);
-        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch)?;
+        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch, ca)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
             config::disable_earcon(&root.0)?;
