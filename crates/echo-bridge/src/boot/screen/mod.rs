@@ -25,6 +25,7 @@ impl DeviceIo {
         self.reconcile_apk(apk, || self.launch_screen(None), log)
     }
 
+    #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
     pub(in crate::boot) fn prepare_paired_screen(
         &self,
         apk: Vec<u8>,
