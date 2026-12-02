@@ -122,7 +122,7 @@ pub(crate) async fn preview(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let result = async {
+    let result: Result<Response, StatusCode> = async {
         let gallery = guard(&state, &uri, &headers).await?;
         let Query(query) = Query::<PreviewQuery>::try_from_uri(&uri).map_err(|_| StatusCode::BAD_REQUEST)?;
         validate(query.revision, &id)?;
