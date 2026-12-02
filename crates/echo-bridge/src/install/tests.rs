@@ -13,7 +13,7 @@ use super::{
     Install,
     files::{self, Files, Owner},
     parse,
-    policy::Tool,
+    policy::{self, Tool},
     transaction::{self, RebootFailure, Service, Step, System, Volume},
 };
 
@@ -61,13 +61,13 @@ fn record_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
     })
 }
 
-struct Fixture {
-    root: tempfile::TempDir,
-    host: Fake,
+pub(super) struct Fixture {
+    pub(super) root: tempfile::TempDir,
+    pub(super) host: Fake,
 }
 
 impl Fixture {
-    fn new(has_fork: bool) -> Self {
+    pub(super) fn new(has_fork: bool) -> Self {
         OWNERS.with(|owners| owners.lock().unwrap().clear());
         let root = tempfile::tempdir().unwrap();
         let host = Fake::new(has_fork);
@@ -121,7 +121,7 @@ impl Fixture {
         );
     }
 
-    fn call(&mut self, reboot: bool) -> Result<&'static str> {
+    pub(super) fn call(&mut self, reboot: bool) -> Result<&'static str> {
         self.call_staged(reboot, false)
     }
 
@@ -141,22 +141,24 @@ impl Fixture {
         transaction::run(&files, &mut self.host, input)
     }
 
-    fn path(&self, name: impl AsRef<Path>) -> PathBuf {
+    pub(super) fn path(&self, name: impl AsRef<Path>) -> PathBuf {
         self.root.path().join(name)
     }
 
-    fn write(&self, name: &str, bytes: &[u8]) {
+    pub(super) fn write(&self, name: &str, bytes: &[u8]) {
         let path = self.path(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
     }
 }
 
-struct Fake {
+pub(super) struct Fake {
     fork: bool,
     mounts: (bool, bool),
     services: BTreeMap<&'static str, Service>,
-    calls: Vec<String>,
+    pub(super) calls: Vec<String>,
+    pub(super) step_and_label_calls: usize,
+    pub(super) verify_pinned_policy: bool,
     rules: Vec<String>,
     undo: Vec<Step>,
     fail: Option<Step>,
@@ -176,6 +178,8 @@ impl Fake {
             mounts: (true, true),
             services: BTreeMap::from([("hassmic", initial.0), ("hassmic_fw", initial.1)]),
             calls: Vec::new(),
+            step_and_label_calls: 0,
+            verify_pinned_policy: false,
             rules: Vec::new(),
             undo: Vec::new(),
             fail: None,
@@ -187,6 +191,9 @@ impl Fake {
 
 impl Tool for Fake {
     fn verify_policy_tool(&self, files: &Files<'_>, tool: &Path) -> Result<()> {
+        if self.verify_pinned_policy {
+            return policy::verify_policy_tool(files, tool);
+        }
         assert_eq!(files::read_text(files.trusted_file(tool)?, 100)?, "fake tool");
         Ok(())
     }
@@ -244,6 +251,7 @@ impl System for Fake {
     }
 
     fn label(&mut self, _new: &Path, _: Option<&Path>) -> Result<()> {
+        self.step_and_label_calls += 1;
         Ok(())
     }
 
@@ -256,6 +264,7 @@ impl System for Fake {
     }
 
     fn step(&mut self, step: Step, restoring: bool) -> Result<()> {
+        self.step_and_label_calls += 1;
         if restoring {
             self.undo.push(step);
         }
@@ -458,9 +467,9 @@ fn t3_a2_device_install_keeps_receipt_when_reboot_is_ambiguous() {
     assert_eq!(fixture.host.calls, Vec::<String>::new());
 }
 
-type Snapshot = BTreeMap<PathBuf, (u32, u32, u32, Option<Vec<u8>>)>;
+pub(super) type Snapshot = BTreeMap<PathBuf, (u32, u32, u32, Option<Vec<u8>>)>;
 
-fn snapshot(root: &Path) -> Snapshot {
+pub(super) fn snapshot(root: &Path) -> Snapshot {
     fn walk(directory: &Path, result: &mut Snapshot) {
         for path in fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path()) {
             let meta = fs::symlink_metadata(&path).unwrap();

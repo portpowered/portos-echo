@@ -8,7 +8,13 @@ use echo_boot::Result;
 use super::files::{self, Files, ROOT};
 
 pub(super) const PATH: &str = "/vendor/etc/selinux/precompiled_sepolicy";
-pub(super) const SHA256: &str = "e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a";
+macro_rules! pin {
+    ($digest:literal) => {
+        const SHA256: &str = $digest;
+        const CHECKSUM_MISMATCH: &str = concat!("magiskpolicy checksum mismatch. Expected SHA-256 ", $digest, ".");
+    };
+}
+pin!("e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a");
 const MODEL_RULES: &str = "\
 allow init su process { transition siginh rlimitinh noatsecure }
 allow su shell_exec file { read getattr map execute entrypoint open }
@@ -40,6 +46,25 @@ allow su hassmic process { dyntransition transition siginh rlimitinh noatsecure 
 pub(super) trait Tool {
     fn policy(&mut self, tool: &Path, args: &[&Path], print: bool) -> Result<String>;
     fn verify_policy_tool(&self, files: &Files<'_>, tool: &Path) -> Result<()>;
+}
+
+pub(super) fn verify_policy_tool(files: &Files<'_>, path: &Path) -> Result<()> {
+    use std::{io::Read, os::unix::fs::MetadataExt};
+
+    let mut file = files.trusted_file(path)?;
+    let metadata = file.metadata().map_err(|_| "inspect policy tool")?;
+    if metadata.len() > 1024 * 1024 || metadata.mode() & 0o100 == 0 {
+        return Err("invalid policy tool");
+    }
+    let mut elf = [0; 20];
+    file.read_exact(&mut elf).map_err(|_| "read policy tool header")?;
+    if &elf[..6] != b"\x7fELF\x01\x01" || elf[18..] != [40, 0] {
+        return Err("policy tool requires ARM ELF32");
+    }
+    if files::digest(files.trusted_file(path)?)? != SHA256 {
+        return Err(CHECKSUM_MISMATCH);
+    }
+    Ok(())
 }
 
 pub(super) fn prepare(files: &Files<'_>, ops: &mut impl Tool, tool: &Path, work: &Path) -> Result<()> {
@@ -156,4 +181,60 @@ fn inbound_rules(rules: &str) -> Result<String> {
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::{fs, io::Write, os::unix::fs::PermissionsExt, process::ExitCode};
+
+    use super::super::{
+        report_install,
+        tests::{Fixture, snapshot},
+    };
+
+    // T1 exercises the installer with a scratch tree and in-process effects.
+    // Keep the existing selector for the activation suite and review witness.
+    #[test]
+    fn t3_a2_device_install_policy_digest_refusal_reports_pin() {
+        let mut fixture = Fixture::new(false);
+        fixture.host.verify_pinned_policy = true;
+        let tool = "data/local/stage/magiskpolicy";
+        let mut elf = [0; 20];
+        elf[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        elf[18..].copy_from_slice(&40_u16.to_le_bytes());
+        fixture.write(tool, &elf);
+        fs::set_permissions(fixture.path(tool), fs::Permissions::from_mode(0o700)).unwrap();
+        let before = snapshot(fixture.root.path());
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let exit = report_install(fixture.call(true).map(str::to_owned), &mut stdout, &mut stderr);
+        let stderr = String::from_utf8(stderr).unwrap();
+        let policy_calls = fixture
+            .host
+            .calls
+            .iter()
+            .filter(|call| call.as_str() == "policy")
+            .count();
+        let effect_calls = fixture.host.calls.len() + fixture.host.step_and_label_calls;
+        let after = snapshot(fixture.root.path());
+
+        assert_eq!(exit, ExitCode::from(1));
+        assert_eq!(stdout, b"");
+        assert_eq!(
+            stderr,
+            "echo-bridge install: magiskpolicy checksum mismatch. Expected SHA-256 \
+             e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a.\n"
+        );
+        assert_eq!(policy_calls, 0);
+        assert_eq!(effect_calls, 0);
+        assert_eq!(after, before);
+        writeln!(
+            std::io::stdout(),
+            "exit={exit:?} stdout={stdout:?} stderr={stderr:?} \
+             policy_calls={policy_calls} effect_calls={effect_calls} tree_unchanged={}",
+            after == before
+        )
+        .unwrap();
+    }
 }
