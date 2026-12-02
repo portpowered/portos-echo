@@ -466,6 +466,9 @@ a manual base edit still needs reload/restart. Prompt editing is independent of 
 | `codex.time_zone` | Default unset; IANA-name syntax (nonempty slash components using ASCII letters/digits/underscore/plus/minus). Not a lookup validating that zone exists. | restart / no |
 | `codex.skills` | Default []; ordered list of distinct owner skill names under `home.dir/skills`. Nonempty requires the configured Codex client runner and agent home. | restart / no |
 
+On builds with `codex-embed`, `echo-bridge codex tools --json` prints the model-facing tool declarations
+for the default Echo policy as a JSON array. The command takes no configuration input and runs no turn.
+
 Set `codex.time_zone` to the operator's IANA time zone for time answers.
 Run `adb shell getprop persist.sys.timezone` to see the device zone.
 
