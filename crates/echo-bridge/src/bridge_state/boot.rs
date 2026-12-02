@@ -32,14 +32,7 @@ pub fn boot(args: &[String]) {
     let private = layout::private_dir(&config_path);
     // A missing or broken config without a copy is the caller's start-up error:
     // nothing, not even the run lock, is created beside it.
-    let decoded = BridgeConfig::load_with_warnings(&config_path);
-    if let Ok((base, _)) = &decoded
-        && check_launch(base.codex.launch).is_err()
-    {
-        return;
-    }
-    let usable = decoded.is_ok();
-    if !config_path.is_file() || !(usable || private.join(LAST_GOOD_CONFIG).is_file()) {
+    if !can_boot(&config_path, &private) {
         return;
     }
     let Some(lock) = run_lock(&private) else { return };
@@ -90,6 +83,16 @@ pub fn boot(args: &[String]) {
         attempted: std::sync::Mutex::default(),
         _lock: lock,
     });
+}
+
+fn can_boot(config_path: &Path, private: &Path) -> bool {
+    if !config_path.is_file() {
+        return false;
+    }
+    match BridgeConfig::load_with_warnings(config_path) {
+        Ok((base, _)) => check_launch(base.codex.launch).is_ok(),
+        Err(_) => private.join(LAST_GOOD_CONFIG).is_file(),
+    }
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
