@@ -181,6 +181,21 @@ async fn t3_portos_grant_freshness() {
     let initial = copied(root, 0);
     process.finish(0).await;
     drop(connected);
+    fixture
+        .invoke(
+            &[
+                "state",
+                "snapshot",
+                "--config",
+                "bridge.toml",
+                "--tag",
+                "before-rotation",
+            ],
+            0,
+            "snapshot before-rotation: config,screen_pairing,portos_grant,chatgpt_auth\n",
+            "",
+        )
+        .await;
     issuer.claim(root).await;
     let config = root.join("bridge.toml");
     fs::write(
@@ -209,23 +224,33 @@ async fn t3_portos_grant_freshness() {
     assert_rotations(&issuer, &path);
 
     fs::write(root.join(COPY), initial).unwrap();
-    fixture
-        .invoke(
-            &["state", "restore", "--config", "bridge.toml", "--last-good"],
-            0,
-            "portos_grant: skipped (older than live)\nrestored: config screen_pairing chatgpt_auth\n",
-            "",
-        )
-        .await;
-    assert!(
-        fs::read(root.join(LIVE)).unwrap() == final_record,
-        "offline restore changed the current grant"
-    );
+    assert_stale_restore(&fixture, &final_record).await;
     writeln!(
         std::io::stdout().lock(),
         "three issuer rotations; generation 3 live equals last-good; portos_grant: skipped (older than live)"
     )
     .unwrap();
+}
+
+async fn assert_stale_restore(fixture: &Fixture, final_record: &[u8]) {
+    let root = fixture.directory.path();
+    for selector in [&["--last-good"][..], &["--tag", "before-rotation"][..]] {
+        let mut args = vec!["state", "restore", "--config", "bridge.toml"];
+        args.extend_from_slice(selector);
+        fixture
+            .invoke(
+                &args,
+                0,
+                "portos_grant: skipped (older than live)\nrestored: config screen_pairing chatgpt_auth\n",
+                "",
+            )
+            .await;
+        assert_eq!(
+            fs::read(root.join(LIVE)).unwrap().as_slice(),
+            final_record,
+            "offline restore changed the current grant"
+        );
+    }
 }
 
 #[tokio::test]

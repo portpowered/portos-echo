@@ -51,7 +51,7 @@ impl GrantBackup for ObserveCommits {
         assert!(!pairing);
         let live = std::fs::read(&self.live).unwrap();
         assert!(
-            live.as_slice() == record.expose(),
+            live.as_slice() == record.expose().as_slice(),
             "commit differs from the durable live grant"
         );
         assert_eq!(GrantRecord::read(&live).unwrap().generation, Some(generation));

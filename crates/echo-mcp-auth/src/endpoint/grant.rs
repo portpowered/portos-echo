@@ -66,9 +66,9 @@ impl AuthClient {
         if state.uncertain || state.record.grant.is_none() {
             return Err(AuthError::RelinkRequired);
         }
+        self.fence(&state.record)?;
         self.linked.store(false, Ordering::Release);
         state.uncertain = true;
-        self.fence(&state.record)?;
         if state.record.registration.is_some() || self.backup.is_some() {
             // A rotating refresh may be spent before the response reaches us.
             self.write_ahead(&mut state.record)?;
