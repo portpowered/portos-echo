@@ -251,6 +251,9 @@ jobs:
           - target: test-sim-scenarios
             partition: SCENARIO_PARTITION=2/2
           - target: test-sim-bridge
+            partition: NEXTEST_PARTITION=count:1/2
+          - target: test-sim-bridge
+            partition: NEXTEST_PARTITION=count:2/2
           - target: test-sim-components
           - target: test-sim-host
             partition: NEXTEST_PARTITION=count:1/3
