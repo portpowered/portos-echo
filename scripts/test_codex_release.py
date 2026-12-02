@@ -116,7 +116,6 @@ class EmbeddedReleaseTests(unittest.TestCase):
             self.assertEqual(codex_release.embedded_release(self.root, True), candidate)
             resolve.assert_called_once_with(self.root, requested='')
 
-    @unittest.skipUnless(os.name == 'posix', 'Embedded builds use Linux symlinks')
     def test_stage_publishes_prepared_source_and_keeps_it_on_failed_refresh(self):
         codex = self.codex / 'prepare_source.py'
         codex.write_text(

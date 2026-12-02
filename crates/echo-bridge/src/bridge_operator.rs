@@ -24,6 +24,16 @@ echo-bridge state list --config PATH\n\
 echo-bridge device [args...]\n\
 echo-bridge notices";
 
+/// Write the notices for components linked into this bridge.
+/// # Errors
+/// Return a fixed diagnostic if the writer fails.
+pub fn notices(out: &mut impl Write) -> Result<(), Error> {
+    echo_device::notices(out).map_err(|_| Error::Control)?;
+    #[cfg(feature = "codex-embed")]
+    echo_codex_embed::notices(out).map_err(|_| Error::Control)?;
+    Ok(())
+}
+
 pub struct Command {
     config: PathBuf,
     operation: OperatorCommand,

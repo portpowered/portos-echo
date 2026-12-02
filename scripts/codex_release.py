@@ -358,14 +358,35 @@ def fetch_embedded_source(checkout, commit):
     git('checkout', '--quiet', '--detach', commit)
 
 
+def publish_embedded_link(link, active, source):
+    if os.name == 'nt':
+        if active.is_junction() and active.resolve() == source:
+            return
+        if active.exists() or active.is_symlink() or active.is_junction():
+            raise ValueError('Windows installer manifest cache belongs to a different preparation')
+        # The Windows installer CI needs resolution only. A junction does not
+        # require the developer-mode privilege used by directory symlinks.
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                        '$ErrorActionPreference = "Stop"; '
+                        'New-Item -ItemType Junction -Path $env:ECHO_CODEX_EMBED_LINK '
+                        '-Target $env:ECHO_CODEX_EMBED_SOURCE | Out-Null'],
+                       check=True, env={**os.environ, 'ECHO_CODEX_EMBED_LINK': str(link),
+                                        'ECHO_CODEX_EMBED_SOURCE': str(source)})
+    else:
+        # The link's relative path is interpreted after it moves next to the source.
+        link.symlink_to(source.name, target_is_directory=True)
+    os.replace(link, active)
+
+
 def stage_embedded_release(root, release):
     cache = root / '.cache'
     helper = root / 'third_party/codex/prepare_source.py'
     source = cache / f"codex-embed-{release['commit']}-{digest(helper)}"
     active = cache / 'codex-embed'
     cache.mkdir(exist_ok=True)
-    if active.exists() and not active.is_symlink():
-        raise ValueError('embedded source path exists and is not a managed symlink')
+    managed = active.is_symlink() or (os.name == 'nt' and active.is_junction())
+    if active.exists() and not managed:
+        raise ValueError('embedded source path exists and is not a managed link')
     with tempfile.TemporaryDirectory(prefix='prepare-codex-', dir=cache) as temp:
         work = pathlib.Path(temp)
         if not source.is_dir():
@@ -383,9 +404,7 @@ def stage_embedded_release(root, release):
                 if not source.is_dir():
                     raise
         link = work / 'active'
-        # The link's relative path is interpreted after it moves next to the source.
-        link.symlink_to(source.name, target_is_directory=True)
-        os.replace(link, active)
+        publish_embedded_link(link, active, source)
     return active
 
 

@@ -7,7 +7,7 @@ COVERAGE_BASE ?= origin/main
 .NOTPARALLEL: lint ci
 
 fmt-check:
-	cargo fmt --all --check
+	cargo fmt --check
 	git ls-files -z -- '*.sh' ':(exclude)factory/' | xargs -0 shfmt -d -i 2 -ci --
 	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npx --offline prettier --check .; fi
 
@@ -20,7 +20,8 @@ lint-rust:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 
 lint-deps:
-	cargo xtask lint-deps && cargo deny --offline check
+	cargo xtask lint-deps
+	cargo deny --offline --locked $(if $(ECHO_DENY_TARGET),--target $(ECHO_DENY_TARGET)) $(if $(ECHO_CARGO_FEATURES),--features $(ECHO_CARGO_FEATURES)) check
 
 lint-rules:
 	cargo xtask lint-rules && python scripts/lint_secrets.py
