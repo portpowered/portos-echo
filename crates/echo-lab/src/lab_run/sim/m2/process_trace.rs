@@ -143,7 +143,7 @@ fn diagnostic(trace: impl BufRead) -> Result<(), &'static str> {
             && let Some((_, thread)) = creation(call)?
         {
             let call = call.split('(').next().ok_or(INCOMPLETE)?;
-            *creations.entry((call, thread)).or_insert(0) += 1;
+            *creations.entry((call.to_owned(), thread)).or_insert(0) += 1;
         }
     }
     writeln!(
