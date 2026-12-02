@@ -37,7 +37,7 @@ impl ProcessTrace {
         // environment contents out of the trace. Kill tracees if cleanup kills strace.
         command
             .args(["-f", "-z", "--kill-on-exit", "-e", "trace=process"])
-            .args(["-e", "raw=execve,execveat", "-e", "signal=none", "-o"])
+            .args(["-s", "0", "-e", "signal=none", "-o"])
             .arg(self.0.path().join(LOG))
             .arg("--")
             .arg(binary);
@@ -46,7 +46,10 @@ impl ProcessTrace {
 
     pub(super) fn count(&self) -> Result<usize, String> {
         let trace = File::open(self.0.path().join(LOG)).map_err(|_| INCOMPLETE)?;
-        count_processes(BufReader::new(trace)).map_err(str::to_owned)
+        let count = count_processes(BufReader::new(trace))?;
+        let file = File::open(self.0.path().join(LOG)).map_err(|_| INCOMPLETE)?;
+        diagnostic(BufReader::new(file))?;
+        Ok(count)
     }
 }
 
@@ -109,6 +112,45 @@ fn creation(call: &str) -> Result<Option<(u32, bool)>, &'static str> {
     };
     let child = result(call)?.parse().map_err(|_| INCOMPLETE)?;
     Ok(Some((child, thread)))
+}
+
+fn diagnostic(trace: impl BufRead) -> Result<(), &'static str> {
+    use std::io::Write;
+    let mut executables = std::collections::BTreeMap::new();
+    let mut creations = std::collections::BTreeMap::new();
+    for line in trace.lines() {
+        let line = line.map_err(|_| INCOMPLETE)?;
+        let (_, call) = entry(&line)?;
+        if let Some(path) = call
+            .strip_prefix("execve(\"")
+            .and_then(|args| args.split_ascii_whitespace().next())
+        {
+            let name = path.split('"').next().and_then(|path| path.rsplit('/').next());
+            let class = match name {
+                Some("git") => "git",
+                Some("bash" | "sh" | "zsh" | "dash") => "shell",
+                Some("echo-bridge" | "exe") => "bridge",
+                Some(
+                    "dirname" | "basename" | "id" | "uname" | "which" | "grep" | "sed" | "awk" | "cat" | "tr" | "cut"
+                    | "tput" | "stty" | "tty" | "env",
+                ) => "system-utils",
+                Some("codex" | "codex-app-server") => "codex",
+                _ => "other",
+            };
+            *executables.entry(class).or_insert(0) += 1;
+        }
+        if !call.starts_with("+++ ")
+            && let Some((_, thread)) = creation(call)?
+        {
+            let call = call.split('(').next().ok_or(INCOMPLETE)?;
+            *creations.entry((call, thread)).or_insert(0) += 1;
+        }
+    }
+    writeln!(
+        std::io::stderr().lock(),
+        "M2_PROCESS_DIAGNOSTIC executables={executables:?} creations={creations:?}"
+    )
+    .map_err(|_| INCOMPLETE)
 }
 
 #[cfg(test)]
