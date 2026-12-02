@@ -606,10 +606,10 @@ command's output on x86_64 Linux from the same release.
 Android has no Landlock or bubblewrap for us, and Codex picks no platform sandbox there, so we supply the outer
 sandbox and tell Codex it is `External`:
 
-- **A separate uid.** `echo-bridge exec` runs as a uid of its own, so it cannot read `private/` (0700, `nobody`) or
-  the device role's state. Which uid is open question 9.3.
-- **No network by default.** It lacks gid 3990, so the boot role's egress lock drops its traffic. Search and fetch
-  happen on the provider's side.
+- **A separate uid.** `echo-bridge exec` runs as the `shell` uid (owner, 2026-12-01), so it cannot read `private/`
+  (0700, `nobody`) or the device role's state.
+- **Network.** The owner allowed internet for shell tools (2026-12-01), so the boot role's egress lock admits the
+  exec role's uid. Search and fetch still also happen on the provider's side.
 - **A confined SELinux domain** added with the policy patch: its workspace, `/system` read, nothing else. It is not
   hassmic's `allow hassmic * * *` (fork `scripts/system/sepolicy-hassmic.rules`).
 - **Limits.** `setrlimit` on CPU, address space, processes and file size. Optionally a seccomp-bpf filter via
@@ -730,17 +730,15 @@ the phases' own:
    the boot hook and supervision ([decisions](../program/decisions.md)).
 2. **Rooting.** Answered 2026-11-22: our installer takes over everything from a bare rooted Echo, and ideally
    more of the fork's remaining steps move into it.
-3. **Exec uid.** Which uid should the tools run as: one from Android's OEM-reserved range, or `shell`? `shell` has
-   `pm install` power, which we would rather avoid.
+3. **Exec uid.** Answered 2026-12-01: the `shell` uid ([decisions](../program/decisions.md)).
 4. **Policy tool.** Answered 2026-11-22: yes, the installer may download `magiskpolicy` as a separate GPL
    asset, never linked.
 5. **Port OS through Codex's MCP client?** Codex's client does not do Port OS's DPoP device grant. Our
    recommendation keeps Port OS bridge-owned (policy, ledger, consent) and uses Codex's client for other servers.
-6. **Network for tools.** Do shell tools get internet (for `curl`, `git`), or does search and fetch stay on the
-   provider's side?
+6. **Network for tools.** Answered 2026-12-01: yes, shell tools get internet; the egress lock admits the exec role.
 7. **Approvals.** Answered 2026-11-22: no confirmations for now (10.3, answer 4).
-8. **Bridge notes tools.** Retire them once file tools work, or keep them as the safe default?
-9. **On-device updates.** Should the Echo fetch signed releases itself, or does `echo-setup update` stay the only path?
+8. **Bridge notes tools.** Answered 2026-12-01: retire them once Codex's file tools pass on the Echo.
+9. **On-device updates.** Answered 2026-12-01: `echo-setup update` stays the only path.
 
 ## 10. Evaluation against the owner's architecture draft
 
