@@ -254,7 +254,10 @@ async fn serve_release(options: &mut Options, bytes: Vec<u8>) -> Test<tokio::tas
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     options.from_dir = None;
     options.requested_version = Some("0.2.0".to_owned());
-    options.release_base = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+    let mut base = reqwest::Url::parse("http://127.0.0.1")?;
+    base.set_port(Some(listener.local_addr()?.port()))
+        .map_err(|()| "invalid fixture mirror port")?;
+    options.release_base = base.into();
     let sums = format!("{}  echo-0.2.0-armv7.tar.gz\n", integrity::digest(&bytes));
     Ok(tokio::spawn(async move {
         for (filename, body) in [("SHA256SUMS", sums.as_bytes()), ("echo-0.2.0-armv7.tar.gz", &bytes)] {
