@@ -19,6 +19,8 @@ use tokio_tungstenite::{
     },
 };
 
+mod restart;
+
 const NAME: &str = "Synthetic Echo";
 const LIVE: &str = "portos/grant.json";
 const COPY: &str = "last-good/current/portos/grant.json";

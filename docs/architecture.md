@@ -1245,9 +1245,12 @@ The owner asked on 2026-11-23 that the bridge keep copies of its state and crede
   auth, and an Unlink or sign-out removes the item from every last-good set.
 
 At Port OS startup, a missing or damaged live grant can use a known-current copy for the same configuration.
-The private recovery guard is updated before the one issuer refresh. A successful issuer response records
-`state.restored{item}` and replaces the grant. A rejected or uncertain attempt requires relink across later
-starts. Binary rollback, off-device backup and the Codex SQLite databases are outside these state sets.
+The offline restore command can stage that copy, and startup checks its exact bytes against the private guard.
+The bridge persists the attempt before sending a single issuer refresh. When the issuer accepts it, the grant
+owner commits the rotated credential and the bridge records `state.restored{item}`. A rejected or uncertain
+attempt leaves the candidate ineligible across restarts. Startup keeps any independently committed newer
+live grant. Otherwise the operator must link again. Binary rollback, off-device backup and the Codex SQLite
+databases are outside these state sets.
 
 ### Screen and mouth state
 

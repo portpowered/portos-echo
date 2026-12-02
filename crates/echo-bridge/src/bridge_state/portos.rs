@@ -10,7 +10,6 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-
 const GRANT: &str = "grant.json";
 
 #[derive(PartialEq, Eq)]
@@ -300,18 +299,24 @@ impl Backup {
     }
 
     fn staged(layout: &Layout, binding: &Binding, mut guard: Guard, live: Option<&[u8]>) -> io::Result<Boot> {
-        let record = live.and_then(|bytes| GrantRecord::read(bytes).ok());
-        if live.zip(record.as_ref()).is_some_and(|(bytes, record)| {
-            record.linked && binding.matches(record) && guard.matches(bytes, record.generation)
-        }) {
-            if current_binding(layout).as_ref() != Some(binding) {
-                return Ok(Boot::Discard);
-            }
-            guard.state = Status::Attempted;
-            guard.save(layout)?;
-            return Ok(Boot::Confirm);
+        let Some(bytes) = live else { return Ok(Boot::Ordinary) };
+        let Ok(record) = GrantRecord::read(bytes) else {
+            return Ok(Boot::Ordinary);
+        };
+        if !record.linked || !binding.matches(&record) {
+            return Ok(Boot::Ordinary);
         }
-        Ok(Boot::Ordinary)
+        let exact = guard.matches(bytes, record.generation);
+        match (current_binding(layout).as_ref() == Some(binding), exact) {
+            (true, true) => {
+                guard.state = Status::Attempted;
+                guard.save(layout)?;
+                Ok(Boot::Confirm)
+            }
+            (false, true) => Ok(Boot::Discard),
+            (true, false) if record.generation <= Some(guard.generation) => Ok(Boot::Discard),
+            _ => Ok(Boot::Ordinary),
+        }
     }
 
     fn eligible(layout: &Layout, binding: &Binding, live: Option<&[u8]>) -> io::Result<Boot> {
@@ -341,10 +346,9 @@ fn copy_committed(layout: &Layout, generation: u64, bytes: &[u8]) -> io::Result<
     store_io::write_atomic(&path, bytes, 0o600)?;
     sync_directories(&path, &layout.last_good())?;
     let guard = Guard {
-        version: 1,
-        generation,
         state: Status::Eligible,
         grant_sha256: Some(digest(bytes)),
+        ..Guard::blocked(generation)
     };
     guard.save(layout)
 }
