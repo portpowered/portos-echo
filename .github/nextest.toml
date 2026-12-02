@@ -7,6 +7,8 @@ max-threads = 2
 max-threads = 1
 
 [profile.ci]
+success-output = "immediate"
+fail-fast = false
 retries = 0
 slow-timeout = { period = "30s", terminate-after = 1, grace-period = "0s" }
 
