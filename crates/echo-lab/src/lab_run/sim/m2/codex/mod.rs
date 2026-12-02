@@ -12,7 +12,7 @@ pub(in crate::lab_run::sim) mod tone;
 #[cfg(test)]
 mod wake;
 
-use super::{DEADLINE, oracle};
+use super::{DEADLINE, oracle, process_trace::ProcessTrace};
 use crate::lab_run::{
     run_options::Options,
     sim::{
@@ -41,6 +41,7 @@ struct Case {
     clock: Value,
     bridge: Option<Process>,
     codex_children: Option<usize>,
+    process_trace: Option<ProcessTrace>,
     provider: Option<provider::Provider>,
     collector: Option<tokio::task::JoinHandle<Result<(), String>>>,
     frames: Arc<Mutex<Vec<Value>>>,
@@ -79,7 +80,12 @@ impl Case {
             self.provider = Some(provider::Provider::start(&options.python).await?);
         }
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
-        let mut command = tokio::process::Command::new(options.bridge.as_deref().ok_or("m2: missing bridge")?);
+        let binary = options.bridge.as_deref().ok_or("m2: missing bridge")?;
+        self.process_trace = ProcessTrace::requested()?;
+        let mut command = match &self.process_trace {
+            Some(trace) => trace.command(binary),
+            None => tokio::process::Command::new(binary),
+        };
         let address = ([127, 0, 0, 1], port).into();
         let relay = if let Some(fixture) = self.fixture.clone() {
             crate::lab_run::sim::m4::wire::Relay::bind_fixture(address, fixture).await?
@@ -97,9 +103,11 @@ impl Case {
             .insert(Process::start_bridge(&mut command, false)?)
             .expect("bridge.ready")
             .await?;
-        self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
-        if self.codex_children.is_some_and(|count| count != 0) {
-            return Err("m2: embedded bridge owns a child process".into());
+        if self.process_trace.is_none() {
+            self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
+            if self.codex_children.is_some_and(|count| count != 0) {
+                return Err("m2: embedded bridge owns a child process".into());
+            }
         }
         self.trace = read_trace(&self.trace_path)?;
         let address = self
@@ -210,14 +218,26 @@ impl Case {
         }
     }
 
+    async fn close_bridge(&mut self) -> Result<(), String> {
+        if let Some(mut bridge) = self.bridge.take() {
+            bridge.close().await?;
+        }
+        if let Some(trace) = self.process_trace.take() {
+            let count = trace.count()?;
+            self.codex_children = Some(count);
+            if count != 0 {
+                return Err("m2: bridge created a child process".into());
+            }
+        }
+        Ok(())
+    }
+
     async fn close(&mut self) -> Result<Value, String> {
         let mut errors = vec![];
         if let Some(provider) = &self.provider {
             errors.extend(provider.quiesce().await.err());
         }
-        if let Some(mut bridge) = self.bridge.take() {
-            errors.extend(bridge.close().await.err());
-        }
+        errors.extend(self.close_bridge().await.err());
         if let Some(collector) = self.collector.take() {
             errors.extend(
                 collector
