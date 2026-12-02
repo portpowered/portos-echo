@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::Path,
     process::Stdio,
     time::Duration,
@@ -140,21 +140,7 @@ impl Android {
 
 impl Tool for Android {
     fn verify_policy_tool(&self, files: &Files<'_>, path: &Path) -> Result<()> {
-        use std::os::unix::fs::MetadataExt;
-        let mut file = files.trusted_file(path)?;
-        let metadata = file.metadata().map_err(|_| "inspect policy tool")?;
-        if metadata.len() > 1024 * 1024 || metadata.mode() & 0o100 == 0 {
-            return Err("invalid policy tool");
-        }
-        let mut elf = [0; 20];
-        file.read_exact(&mut elf).map_err(|_| "read policy tool header")?;
-        if &elf[..6] != b"\x7fELF\x01\x01" || elf[18..] != [40, 0] {
-            return Err("policy tool requires ARM ELF32");
-        }
-        if files::digest(files.trusted_file(path)?)? != policy::SHA256 {
-            return Err("magiskpolicy checksum mismatch");
-        }
-        Ok(())
+        policy::verify_policy_tool(files, path)
     }
 
     fn policy(&mut self, tool: &Path, args: &[&Path], print: bool) -> Result<String> {

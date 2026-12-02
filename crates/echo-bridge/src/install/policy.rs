@@ -8,7 +8,13 @@ use echo_boot::Result;
 use super::files::{self, Files, ROOT};
 
 pub(super) const PATH: &str = "/vendor/etc/selinux/precompiled_sepolicy";
-pub(super) const SHA256: &str = "e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a";
+macro_rules! pin {
+    ($digest:literal) => {
+        const SHA256: &str = $digest;
+        const CHECKSUM_MISMATCH: &str = concat!("magiskpolicy checksum mismatch. Expected SHA-256 ", $digest, ".");
+    };
+}
+pin!("e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a");
 const MODEL_RULES: &str = "\
 allow init su process { transition siginh rlimitinh noatsecure }
 allow su shell_exec file { read getattr map execute entrypoint open }
@@ -40,6 +46,25 @@ allow su hassmic process { dyntransition transition siginh rlimitinh noatsecure 
 pub(super) trait Tool {
     fn policy(&mut self, tool: &Path, args: &[&Path], print: bool) -> Result<String>;
     fn verify_policy_tool(&self, files: &Files<'_>, tool: &Path) -> Result<()>;
+}
+
+pub(super) fn verify_policy_tool(files: &Files<'_>, path: &Path) -> Result<()> {
+    use std::{io::Read, os::unix::fs::MetadataExt};
+
+    let mut file = files.trusted_file(path)?;
+    let metadata = file.metadata().map_err(|_| "inspect policy tool")?;
+    if metadata.len() > 1024 * 1024 || metadata.mode() & 0o100 == 0 {
+        return Err("invalid policy tool");
+    }
+    let mut elf = [0; 20];
+    file.read_exact(&mut elf).map_err(|_| "read policy tool header")?;
+    if &elf[..6] != b"\x7fELF\x01\x01" || elf[18..] != [40, 0] {
+        return Err("policy tool requires ARM ELF32");
+    }
+    if files::digest(files.trusted_file(path)?)? != SHA256 {
+        return Err(CHECKSUM_MISMATCH);
+    }
+    Ok(())
 }
 
 pub(super) fn prepare(files: &Files<'_>, ops: &mut impl Tool, tool: &Path, work: &Path) -> Result<()> {

@@ -13,7 +13,7 @@ use super::{
     Install,
     files::{self, Files, Owner},
     parse,
-    policy::Tool,
+    policy::{self, Tool},
     transaction::{self, RebootFailure, Service, Step, System, Volume},
 };
 
@@ -157,6 +157,8 @@ struct Fake {
     mounts: (bool, bool),
     services: BTreeMap<&'static str, Service>,
     calls: Vec<String>,
+    step_and_label_calls: usize,
+    verify_pinned_policy: bool,
     rules: Vec<String>,
     undo: Vec<Step>,
     fail: Option<Step>,
@@ -176,6 +178,8 @@ impl Fake {
             mounts: (true, true),
             services: BTreeMap::from([("hassmic", initial.0), ("hassmic_fw", initial.1)]),
             calls: Vec::new(),
+            step_and_label_calls: 0,
+            verify_pinned_policy: false,
             rules: Vec::new(),
             undo: Vec::new(),
             fail: None,
@@ -187,6 +191,9 @@ impl Fake {
 
 impl Tool for Fake {
     fn verify_policy_tool(&self, files: &Files<'_>, tool: &Path) -> Result<()> {
+        if self.verify_pinned_policy {
+            return policy::verify_policy_tool(files, tool);
+        }
         assert_eq!(files::read_text(files.trusted_file(tool)?, 100)?, "fake tool");
         Ok(())
     }
@@ -244,6 +251,7 @@ impl System for Fake {
     }
 
     fn label(&mut self, _new: &Path, _: Option<&Path>) -> Result<()> {
+        self.step_and_label_calls += 1;
         Ok(())
     }
 
@@ -256,6 +264,7 @@ impl System for Fake {
     }
 
     fn step(&mut self, step: Step, restoring: bool) -> Result<()> {
+        self.step_and_label_calls += 1;
         if restoring {
             self.undo.push(step);
         }
