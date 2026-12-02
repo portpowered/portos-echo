@@ -1,0 +1,42 @@
+name: Dist Make proof
+on:
+  push:
+    branches: [scratch/release-prepare-codex-embed-make]
+permissions:
+  contents: read
+jobs:
+  make-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: acd4578987dbaf9b7a5b65f593e8ba9e011dcb6f
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run the candidate Release preflight
+        shell: sh
+        run: |
+          git rev-parse HEAD
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from textwrap import dedent
+
+          workflow = Path(".github/workflows/release.yml").read_text()
+          step = workflow.split("      - name: Verify dist prerequisites with controlled build tools\n", 1)[1]
+          body = step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
+          (Path(os.environ["RUNNER_TEMP"]) / "dist-make-proof.sh").write_text(dedent(body) + "\n")
+          PY
+          sh "$RUNNER_TEMP/dist-make-proof.sh"
+      - name: Verify detection of the missing preparation edge
+        shell: sh
+        run: |
+          git show HEAD^:Makefile > Makefile
+          if sh "$RUNNER_TEMP/dist-make-proof.sh" > "$RUNNER_TEMP/seed.log" 2>&1; then
+            echo 'seeded missing preparation edge unexpectedly passed'
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/seed.log"
+          grep -F 'Error 1' "$RUNNER_TEMP/seed.log"
+          echo 'seeded missing preparation edge: rejected'
