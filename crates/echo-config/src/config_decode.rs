@@ -156,7 +156,8 @@ fn trace(value: Value<'_>) -> Result<crate::TraceConfig, ConfigError> {
     let mut fields = Fields::new(value, "trace")?;
     let mut result = crate::TraceConfig::default();
     result.payloads = fields.optional("payloads")?.unwrap_or(result.payloads);
-    if let Some(mib) = fields.optional::<u64>("max_file_mib")? {
+    let max_file_mib: Option<u64> = fields.optional("max_file_mib")?;
+    if let Some(mib) = max_file_mib {
         result.max_file_bytes = mib
             .checked_mul(crate::MIB)
             .filter(|bytes| *bytes > 0)
