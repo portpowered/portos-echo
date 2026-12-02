@@ -3,6 +3,7 @@ pub mod auth;
 pub(super) mod codex;
 mod journey;
 mod oracle;
+mod process_trace;
 #[cfg(test)]
 mod tests;
 
