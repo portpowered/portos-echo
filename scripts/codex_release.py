@@ -358,6 +358,26 @@ def fetch_embedded_source(checkout, commit):
     git('checkout', '--quiet', '--detach', commit)
 
 
+def stage_locked_os_info(checkout, work):
+    lock = tomllib.loads((checkout / 'codex-rs/Cargo.lock').read_text())
+    packages = [package for package in lock['package'] if package['name'] == 'os_info']
+    if len(packages) != 1:
+        raise ValueError('expected one locked os_info package')
+    package = packages[0]
+    version, checksum = package.get('version', ''), package.get('checksum', '')
+    if (package.get('source') != 'registry+https://github.com/rust-lang/crates.io-index'
+            or not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'[0-9a-f]{64}', checksum)):
+        raise ValueError('invalid locked os_info identity')
+    name = f'os_info-{version}'
+    archive = work / f'{name}.crate'
+    fetch(f'https://static.crates.io/crates/os_info/{archive.name}', archive)
+    if digest(archive) != checksum:
+        raise ValueError('os_info archive differs from the locked checksum')
+    with tarfile.open(archive) as bundle:
+        bundle.extractall(work, filter='data')
+    (work / name).rename(checkout / 'os-info')
+
+
 def publish_embedded_link(link, active, source):
     if os.name == 'nt':
         if active.is_junction() and active.resolve() == source:
@@ -396,6 +416,7 @@ def stage_embedded_release(root, release):
             manifest = tomllib.loads((checkout / 'codex-rs/Cargo.toml').read_text())
             if manifest['workspace']['package']['version'] != release['version']:
                 raise ValueError('embedded workspace version differs from release')
+            stage_locked_os_info(checkout, work)
             subprocess.run([sys.executable, str(helper), '--embed', str(checkout)], check=True)
             # Publish only after preparation. A concurrent restore can win this rename.
             try:

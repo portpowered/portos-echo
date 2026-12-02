@@ -1,2 +1,5 @@
+# Prepared with the pinned embedded source and matched to its locked version.
+paths = [".cache/codex-embed/os-info"]
+
 [alias]
 xtask = "run --locked --quiet --package xtask --"

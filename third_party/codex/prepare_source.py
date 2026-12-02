@@ -282,6 +282,30 @@ def gate_code_mode_wrappers(workspace):
     return path, text.replace(anchor, gated)
 
 
+def linux_platform_probe(root):
+    """Keep the locked os_info API and detect platform metadata without forking."""
+    path = root / "os-info/src/linux/mod.rs"
+    text = path.read_text(encoding="utf-8")
+    replacements = (
+        ("mod lsb_release;\n", ""),
+        ("use crate::{architecture, bitness, Info, Type};", "use crate::{Bitness, Info, Type};"),
+        ("lsb_release::get()\n        .or_else(file_release::get)", "file_release::get()"),
+        ("info.bitness = bitness::get();", """info.bitness = if usize::BITS == 64 {
+        Bitness::X64
+    } else {
+        Bitness::X32
+    };"""),
+        ("info.architecture = architecture::get();", """info.architecture = nix::sys::utsname::uname()
+        .ok()
+        .and_then(|value| value.machine().to_str().map(str::to_owned));"""),
+    )
+    for original, prepared in replacements:
+        if text.count(original) != 1:
+            raise PrepareError("os_info Linux platform probe anchor changed")
+        text = text.replace(original, prepared)
+    return path, text
+
+
 def embedded_declaration_reader(workspace):
     """Project a speculative step through Codex's own router and serializers."""
     additions = (
@@ -401,7 +425,8 @@ def main(arguments):
     modes, widened = widen_modes(root)
     manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
     embedded_sources = (
-        (gate_code_mode_wrappers(root / "codex-rs"), *embedded_declaration_reader(root / "codex-rs"))
+        (linux_platform_probe(root), gate_code_mode_wrappers(root / "codex-rs"),
+         *embedded_declaration_reader(root / "codex-rs"))
         if embedded else ()
     )
     # Nothing is written unless every step found its anchor.

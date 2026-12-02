@@ -62,6 +62,19 @@ DECLARATION_SOURCES = {
     "codex-rs/app-server-client/src/lib.rs":
         "    /// Reads effective permissions for a thread loaded in this embedded server.\n",
 }
+LINUX_PROBE_PATH = "os-info/src/linux/mod.rs"
+LINUX_PROBE = """mod file_release;
+mod lsb_release;
+use crate::{architecture, bitness, Info, Type};
+pub fn current_platform() -> Info {
+    let mut info = lsb_release::get()
+        .or_else(file_release::get)
+        .unwrap_or_else(|| Info::with_type(Type::Linux));
+    info.bitness = bitness::get();
+    info.architecture = architecture::get();
+    info
+}
+"""
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -75,6 +88,7 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/core/Cargo.toml": MANIFEST,
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
             TOOL_PLAN_PATH: TOOL_PLAN,
+            LINUX_PROBE_PATH: LINUX_PROBE,
             **DECLARATION_SOURCES,
         }
 
@@ -107,6 +121,12 @@ class PrepareSourceTests(unittest.TestCase):
         # A refusal leaves every later file as the release shipped it.
         self.assertEqual(self.read("codex-rs/exec-server/src/no_follow/unix.rs"),
                          self.files["codex-rs/exec-server/src/no_follow/unix.rs"])
+
+    def test_embedded_platform_probe_rejects_a_changed_anchor_before_preparing(self):
+        changed = LINUX_PROBE.replace("bitness::get()", "read_bitness()")
+        result = self.prepare("--embed", **{LINUX_PROBE_PATH: changed})
+        self.assert_refused(result, "os_info Linux platform probe anchor changed")
+        self.assertEqual(self.read(LINUX_PROBE_PATH), changed)
 
     def test_any_release_is_prepared_by_content(self):
         result = self.prepare()
