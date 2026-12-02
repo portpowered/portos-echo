@@ -66,7 +66,7 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
 fn installed(root: &Path, operation: &str) -> io::Result<()> {
     match operation {
         "owner" => io::stdout().write_all(&fs::read(root.join("a2-installed"))?),
-        "status" if root.join("needs-signin").exists() => writeln!(
+        "startup" | "status" if root.join("needs-signin").exists() => writeln!(
             io::stdout(),
             "process=stopped\nprocess_user=unavailable\nuptime_seconds=unavailable\nhassmic_link=unavailable\nversion_current=0.2.0\nversion_previous=null"
         ),

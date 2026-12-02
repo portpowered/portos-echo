@@ -61,25 +61,32 @@ fn lifecycle_result(options: &Options) -> Value {
 
 // A successful launcher exit is not an observation of the resulting process.
 pub(crate) async fn require_started(adb: &Adb, version: Option<&str>) -> Result<()> {
-    require_process(adb, "status", version).await
+    require_process(adb, ProcessCheck::Running, version).await
 }
 
-pub(crate) async fn require_process(adb: &Adb, operation: &str, version: Option<&str>) -> Result<()> {
+#[derive(Clone, Copy)]
+pub(crate) enum ProcessCheck {
+    Installed,
+    Running,
+}
+
+pub(crate) async fn require_process(adb: &Adb, check: ProcessCheck, version: Option<&str>) -> Result<()> {
+    let operation = match check {
+        ProcessCheck::Installed => "startup",
+        ProcessCheck::Running => "status",
+    };
     let (success, output) = adb.script(operation).await.map_err(|_| Failure("start_failed"))?;
     let observed = status(&output).map_err(|_| Failure("start_failed"))?;
-    if observed["process"] == "running" && observed["process_user"] != "nobody" {
+    let running = observed["process"] == "running";
+    if running && observed["process_user"] != "nobody" {
         return Err(Failure("unsafe_process_user"));
     }
-    if adb.owner() == InstallPath::A2
-        && observed["process"] == "running"
-        && version.is_some_and(|version| observed["versions"]["current"] != version)
-    {
+    let mismatch = version.is_some_and(|version| observed["versions"]["current"] != version);
+    let available = running || matches!(check, ProcessCheck::Installed);
+    if available && mismatch && adb.owner() == InstallPath::A2 {
         return Err(Failure("a2_version_mismatch"));
     }
-    if !success
-        || observed["process"] != "running"
-        || version.is_some_and(|version| observed["versions"]["current"] != version)
-    {
+    if !success || !available || mismatch {
         return Err(Failure("start_failed"));
     }
     Ok(())

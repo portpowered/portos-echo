@@ -132,6 +132,12 @@ fn assert_fresh_dispatch(root: &Scratch) -> Test {
             .iter()
             .any(|call| call.contains("prepare-archive") || call.contains("/runas"))
     );
+    assert_fresh_order(&calls)?;
+    assert_eq!(fs::read_to_string(root.0.join("forwards.json"))?, "[]");
+    Ok(())
+}
+
+fn assert_fresh_order(calls: &[&String]) -> Test {
     let index = |expected: &str| {
         calls
             .iter()
@@ -145,13 +151,18 @@ fn assert_fresh_dispatch(root: &Scratch) -> Test {
         .position(|call| call.as_str() == "reboot")
         .ok_or("no reboot request")?;
     assert!(index("rm -rf '/data/local/echo-setup-")? < reboot);
+    assert!(index("--host request-park")? < reboot);
     assert!(reboot < index("getprop sys.boot_completed")?);
     assert!(index("getprop sys.boot_completed")? < index("--host startup")?);
     assert!(index("--host startup")? < index("--host ensure-signin")?);
+    let resume = calls
+        .iter()
+        .position(|call| call.ends_with("--host start"))
+        .ok_or("missing supervisor resume")?;
+    assert!(index("--host ensure-signin")? < resume);
     assert!(index("--host ensure-signin")? < index("--host status")?);
     assert!(index("--host status")? < index("--host confirm-cursor")?);
     assert!(index("--host confirm-check")? < index("--host doctor")?);
-    assert_eq!(fs::read_to_string(root.0.join("forwards.json"))?, "[]");
     Ok(())
 }
 

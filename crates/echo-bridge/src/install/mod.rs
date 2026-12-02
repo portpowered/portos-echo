@@ -119,22 +119,19 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
         }
         *slot = Some(path);
     }
+    if host_stage && (action.is_some() || stage.is_none() || reboot) {
+        return None;
+    }
     match (action, magiskpolicy, stage, purge) {
-        (None, Some(tool), stage, false) if !host_stage || (stage.is_some() && !reboot) => {
-            Some(Request::Activate(Install {
-                magiskpolicy: PathBuf::from(tool),
-                stage: stage.map(PathBuf::from),
-                reboot,
-                host_stage,
-            }))
-        }
-        (Some("--update"), None, Some(stage), false) if !host_stage => {
-            Some(Request::Lifecycle(Action::Update(stage), reboot))
-        }
-        (Some("--rollback"), None, None, false) if !host_stage => Some(Request::Lifecycle(Action::Rollback, reboot)),
-        (Some("--uninstall"), None, None, purge) if !host_stage => {
-            Some(Request::Lifecycle(Action::Uninstall { purge }, reboot))
-        }
+        (None, Some(tool), stage, false) => Some(Request::Activate(Install {
+            magiskpolicy: PathBuf::from(tool),
+            stage: stage.map(PathBuf::from),
+            reboot,
+            host_stage,
+        })),
+        (Some("--update"), None, Some(stage), false) => Some(Request::Lifecycle(Action::Update(stage), reboot)),
+        (Some("--rollback"), None, None, false) => Some(Request::Lifecycle(Action::Rollback, reboot)),
+        (Some("--uninstall"), None, None, purge) => Some(Request::Lifecycle(Action::Uninstall { purge }, reboot)),
         _ => None,
     }
 }

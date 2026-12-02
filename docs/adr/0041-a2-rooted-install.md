@@ -21,10 +21,11 @@ directories when a deterministic failure restores the previous state. It retains
 preimages during takeover. Migration remaps installer-owned paths in the copied live and saved configurations.
 The release's A2 boot role owns screen installation and starts the core and local Wyoming device roles.
 
-Native setup retains the selected adb device over reboot. Before account work it observes a different
-boot ID and the verified core release running as nobody. A2's private transport uses the boot role's supplied
+Native setup retains the selected adb device over reboot. It parks the new install before reboot so a signed-out
+core cannot exhaust the boot attempts. Before account work it observes a different boot ID and verifies the
+installed release and the identity of any running core. A2's private transport uses the boot role's supplied
 core credentials and park acknowledgement for account and credential operations. The existing prompt and
-forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the requested release stabilized
+forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the requested release stabilized as nobody
 after account admission, then captures the local run cursor before asking the operator to wake the device.
 A2 wake confirmation uses a fresh run from the local satellite and the existing paired setup observations.
 

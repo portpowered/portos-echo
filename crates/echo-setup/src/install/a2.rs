@@ -33,7 +33,6 @@ pub(super) async fn install(
     }
     let deadline = deadline(options)?;
     instruct("2. Stage and install A2, then wait for reboot.")?;
-    let configure = options.force || key.is_some();
     let version = if owner == InstallPath::A2 {
         resume(&adb, input).await?
     } else {
@@ -43,7 +42,9 @@ pub(super) async fn install(
         let boot = boot_id(&adb).await?;
         activate(&adb, scratch, bundle, options.config.as_deref(), policy).await?;
         adb.set_a2();
-        if configure && !adb.script("request-park").await?.0 {
+        // Keep the unauthenticated core from spending boot attempts while setup
+        // waits for sign-in. The boot owner will acknowledge the park on reboot.
+        if !adb.script("request-park").await?.0 {
             return Err(Failure("stop_failed"));
         }
         // Reboot can close adb before it returns. A different boot ID and a
@@ -52,10 +53,8 @@ pub(super) async fn install(
         rebooted(&adb, &boot, deadline).await?;
         bundle.version.clone()
     };
-    if configure {
+    if options.force || key.is_some() {
         configure_private(&adb, options, key, deadline).await?;
-    } else {
-        resume_supervisor(&adb).await?;
     }
     startup(&adb, &version, deadline).await?;
     instruct("3. Complete ChatGPT sign-in, then Port OS linking when required.")?;
@@ -171,9 +170,8 @@ pub(super) async fn update(
     clean_stage(adb, &stage).await.and(operation)?;
     if key.is_some() {
         configure_private(adb, options, key, deadline).await?;
-    } else {
-        resume_supervisor(adb).await?;
     }
+    resume_supervisor(adb).await?;
     started(adb, &bundle.version, deadline).await?;
     guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
     Ok(bundle.version.clone())
@@ -270,17 +268,22 @@ async fn owner_version(adb: &Adb) -> Result<String> {
 }
 
 pub(crate) async fn started(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
-    wait_for_process(adb, version, deadline, "status").await
+    wait_for_process(adb, version, deadline, crate::lifecycle::ProcessCheck::Running).await
 }
 
 pub(crate) async fn startup(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
-    wait_for_process(adb, version, deadline, "startup").await
+    wait_for_process(adb, version, deadline, crate::lifecycle::ProcessCheck::Installed).await
 }
 
-async fn wait_for_process(adb: &Adb, version: &str, deadline: Instant, operation: &str) -> Result<()> {
+async fn wait_for_process(
+    adb: &Adb,
+    version: &str,
+    deadline: Instant,
+    check: crate::lifecycle::ProcessCheck,
+) -> Result<()> {
     tokio::time::timeout_at(deadline, async {
         loop {
-            match crate::lifecycle::require_process(adb, operation, Some(version)).await {
+            match crate::lifecycle::require_process(adb, check, Some(version)).await {
                 Err(Failure("start_failed")) => tokio::time::sleep(WAIT).await,
                 outcome => return outcome,
             }
@@ -308,5 +311,5 @@ async fn configure_private(
         let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
         connection.install_api_key("", key).await?;
     }
-    resume_supervisor(adb).await
+    Ok(())
 }
