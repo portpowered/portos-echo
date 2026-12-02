@@ -40,7 +40,7 @@ impl Journey {
 
     fn spawn(&self) -> Process {
         fs::remove_file(self.path("trace")).unwrap();
-        Process::spawn(&mut command(&self.fixture))
+        self.issuer.spawn(&self.fixture)
     }
 
     async fn cycle(&self, expected: &str) {
@@ -241,10 +241,15 @@ async fn t3_portos_grant_restart_refuses_once_then_repairs_by_fresh_pairing() {
 }
 
 async fn assert_relinked(journey: &Journey) {
-    fs::remove_file(journey.path("trace")).unwrap();
-    let mut process = pairing_process(&journey.fixture);
+    let mut process = journey.spawn();
     let _connected = ready(&journey.satellite, &mut process).await;
-    assert_pair(&mut process, &journey.path("trace"), 200, json!({"outcome":"linked"})).await;
+    assert_pair(
+        &journey.issuer,
+        &mut process,
+        &journey.path("trace"),
+        json!({"outcome":"linked"}),
+    )
+    .await;
     journey.status("linked").await;
     copied(journey.fixture.directory.path(), 1);
     journey.operate("refresh", "refreshed").await;
@@ -305,10 +310,15 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
 }
 
 async fn assert_newer_live_wins(journey: &Journey, attempted: Vec<u8>) {
-    fs::remove_file(journey.path("trace")).unwrap();
-    let mut process = pairing_process(&journey.fixture);
+    let mut process = journey.spawn();
     let connected = ready(&journey.satellite, &mut process).await;
-    assert_pair(&mut process, &journey.path("trace"), 200, json!({"outcome":"linked"})).await;
+    assert_pair(
+        &journey.issuer,
+        &mut process,
+        &journey.path("trace"),
+        json!({"outcome":"linked"}),
+    )
+    .await;
     let committed = copied(journey.fixture.directory.path(), 1);
     process.finish(0).await;
     drop(connected);
@@ -346,10 +356,15 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
         ),
     )
     .unwrap();
-    fs::remove_file(journey.path("trace")).unwrap();
-    let mut process = pairing_process(&journey.fixture);
+    let mut process = journey.spawn();
     let connected = ready(&journey.satellite, &mut process).await;
-    assert_pair(&mut process, &journey.path("trace"), 200, json!({"outcome":"linked"})).await;
+    assert_pair(
+        &journey.issuer,
+        &mut process,
+        &journey.path("trace"),
+        json!({"outcome":"linked"}),
+    )
+    .await;
     process.finish(0).await;
     drop(connected);
 
@@ -394,14 +409,19 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
 async fn t3_portos_grant_restart_pairing_fence_failure_keeps_live_admission() {
     let journey = Journey::paired().await;
     let original = fs::read(journey.path(LIVE)).unwrap();
-    fs::remove_file(journey.path("trace")).unwrap();
-    let mut process = pairing_process(&journey.fixture);
+    let mut process = journey.spawn();
     let _connected = ready(&journey.satellite, &mut process).await;
     let obstruction = journey
         .path(GUARD)
         .with_file_name(format!(".portos-freshness.json.tmp-{}", process.child.id().unwrap()));
     fs::write(obstruction, b"injected collision").unwrap();
-    assert_pair(&mut process, &journey.path("trace"), 422, json!({"error":"storage"})).await;
+    assert_pair(
+        &journey.issuer,
+        &mut process,
+        &journey.path("trace"),
+        json!({"error":"storage"}),
+    )
+    .await;
     journey.status("linked").await;
     assert!(
         fs::read(journey.path(LIVE)).unwrap() == original,

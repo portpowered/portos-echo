@@ -1,7 +1,7 @@
 //! T3: prebuilt bridge, rotating Port OS loopback issuer and real state CLI.
 use super::super::settings_link::{operate, operator_url};
 use super::{
-    auth_mode_isolation::{await_ready as ready, installation},
+    auth_mode_isolation::{connect_satellite, installation},
     *,
 };
 use echo_mcp_auth::{
@@ -22,6 +22,7 @@ use tokio_tungstenite::{
 mod restart;
 
 const NAME: &str = "Synthetic Echo";
+const EPOCH: u64 = 1_800_000_000;
 const LIVE: &str = "portos/grant.json";
 const COPY: &str = "last-good/current/portos/grant.json";
 
@@ -50,7 +51,7 @@ impl Issuer {
             .unwrap()
             .parse()
             .unwrap();
-        let (mock, backend) = Mock::behind_tls(port).await.unwrap();
+        let (mock, backend) = Mock::behind_tls(port, EPOCH).await.unwrap();
         let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let setup = format!("{backend} {}\n", gateway.local_addr().unwrap().port());
         tls.stdin.take().unwrap().write_all(setup.as_bytes()).await.unwrap();
@@ -71,6 +72,20 @@ impl Issuer {
             mock,
             gateway,
         }
+    }
+
+    fn spawn(&self, fixture: &Fixture) -> Process {
+        self.mock.state.lock().unwrap().elapsed = Some(0);
+        let unused = "http://127.0.0.1:1";
+        Process::spawn(command(fixture).args([
+            "--live-loopback",
+            unused,
+            "--model-loopback",
+            unused,
+            "--sim-clock",
+            "--sim-epoch",
+            &EPOCH.to_string(),
+        ]))
     }
 
     /// Start from a previously claimed endpoint, so the observed rotations are
@@ -197,41 +212,57 @@ fn copied(root: &Path, generation: u64) -> Vec<u8> {
     live
 }
 
+async fn ready(listener: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
+    let connected = tokio::select! {
+        connected = tokio::time::timeout(Duration::from_secs(8), connect_satellite(listener)) =>
+            connected.map_err(|_| "bridge did not complete its satellite probe".to_owned()),
+        status = process.child.wait() => Err(format!("bridge exited {status:?} before the satellite probe: {}", process.stderr().await)),
+    }.unwrap();
+    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    connected
+}
+
 async fn linked(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer) -> (Process, tokio::net::TcpStream) {
     let root = fixture.directory.path();
     configure_portos(root, issuer);
-    let mut process = pairing_process(fixture);
+    let mut process = issuer.spawn(fixture);
     let connected = ready(satellite, &mut process).await;
-    assert_pair(&mut process, &root.join("trace"), 200, json!({"outcome":"linked"})).await;
+    assert_pair(issuer, &mut process, &root.join("trace"), json!({"outcome":"linked"})).await;
     (process, connected)
 }
 
-fn pairing_process(fixture: &Fixture) -> Process {
-    let unused = "http://127.0.0.1:1";
-    Process::spawn(command(fixture).args(["--live-loopback", unused, "--model-loopback", unused, "--sim-clock"]))
-}
-
-async fn assert_pair(process: &mut Process, path: &Path, status: u16, outcome: Value) {
-    let screen = crate::codex_operator::fixture::screen_address(path, 0).await;
-    let mut events = bridge_wire_screen::stream(&screen.to_string()).await;
-    let request = reqwest::Client::new()
+async fn assert_pair(issuer: &Issuer, process: &mut Process, path: &Path, outcome: Value) {
+    let mut response = reqwest::Client::new()
         .post(operator_url(path))
         .bearer_auth("synthetic-screen-pair")
-        .json(&json!({"operation":"link"}));
-    let approve = async {
-        while bridge_wire_screen::state(&mut events).await["state"] != "link_code" {}
-        let advance = process
-            .command(r#"{"action":"advance_clock","milliseconds":5000}"#)
-            .await;
-        assert_eq!(
-            serde_json::from_str::<Value>(&advance).unwrap(),
-            json!({"event":"bridge.clock_advanced","milliseconds":5000})
-        );
-    };
-    let (response, ()) = tokio::join!(request.send(), approve);
-    let response = response.unwrap();
-    assert_eq!(response.status().as_u16(), status);
-    assert_eq!(response.json::<Value>().await.unwrap(), outcome);
+        .header(reqwest::header::ACCEPT, "text/event-stream")
+        .json(&json!({"operation":"link"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let challenge = operator_event(&mut response).await;
+    assert_eq!(challenge["state"]["state"], "link_code", "{challenge}");
+    issuer.mock.state.lock().unwrap().elapsed = Some(5);
+    let advance = process
+        .command(r#"{"action":"advance_clock","milliseconds":5000}"#)
+        .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&advance).unwrap(),
+        json!({"event":"bridge.clock_advanced","milliseconds":5000})
+    );
+    assert_eq!(operator_event(&mut response).await, outcome);
+}
+
+async fn operator_event(response: &mut reqwest::Response) -> Value {
+    let mut event = Vec::new();
+    while !event.ends_with(b"\n\n") {
+        let chunk = tokio::time::timeout(Duration::from_secs(8), response.chunk())
+            .await
+            .unwrap();
+        event.extend(chunk.unwrap().unwrap());
+    }
+    serde_json::from_slice(event.strip_prefix(b"data: ").unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -271,7 +302,7 @@ async fn t3_portos_grant_freshness() {
     .unwrap();
     fs::remove_file(&path).unwrap();
 
-    let mut process = Process::spawn(&mut command(&fixture));
+    let mut process = issuer.spawn(&fixture);
     let (_connected, mut gateway) = tokio::join!(ready(&satellite, &mut process), issuer.upgrade(3, &path));
     copied(root, 2);
     gateway
@@ -348,7 +379,7 @@ async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
 
     fs::remove_file(root.join(LIVE)).unwrap();
     fs::remove_file(&path).unwrap();
-    let mut process = Process::spawn(&mut command(&fixture));
+    let mut process = issuer.spawn(&fixture);
     let _connected = ready(&satellite, &mut process).await;
     process.finish(0).await;
     assert!(!root.join(LIVE).exists());

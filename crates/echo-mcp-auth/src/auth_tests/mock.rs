@@ -49,6 +49,8 @@ pub enum MessageFault {
 #[derive(Default)]
 pub struct State {
     epoch: u64,
+    /// Optional elapsed seconds supplied by the child clock's test driver.
+    pub elapsed: Option<u64>,
     #[cfg(test)]
     pub(crate) raw_wall: Option<u64>,
     pub requests: Vec<Request>,
@@ -103,12 +105,12 @@ impl Mock {
 
     /// Expose the same fake over a loopback TLS terminator owned by the test.
     /// # Errors
-    /// Reports a local bind or clock failure.
-    pub async fn behind_tls(port: u16) -> std::io::Result<(Self, u16)> {
+    /// Reports a local bind failure.
+    pub async fn behind_tls(port: u16, epoch: u64) -> std::io::Result<(Self, u16)> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let backend = listener.local_addr()?.port();
         let base = format!("https://127.0.0.1:{port}"); // lint-rules: allow-literal loopback TLS peer
-        Ok((Self::serve(listener, base, wall_now(&State::default())?), backend))
+        Ok((Self::serve(listener, base, epoch), backend))
     }
 
     fn serve(listener: TcpListener, base: String, epoch: u64) -> Self {
@@ -243,6 +245,7 @@ async fn handle(
     let mut request = http::read(&mut stream, start).await?;
     let (status, body, hold) = {
         let mut state = shared.lock().map_err(|_| invalid())?;
+        request.time = state.elapsed.unwrap_or(request.time);
         let hold = state.hold.as_ref() == Some(&request.path);
         if hold {
             state.held = true;

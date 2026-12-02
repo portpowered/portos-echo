@@ -118,10 +118,7 @@ impl<'a> View<'a> {
                 });
                 self.screen.ready()?;
                 self.trace.record("bridge.ready", None, json!({}))?;
-                crate::bridge_state::ready(self.trace);
-                if let Some(grant) = self.health.mcp_grant() {
-                    grant.save_at_ready();
-                }
+                crate::bridge_state::ready(self.trace, self.health.mcp_grant().as_deref());
                 crate::bridge_runtime::publish("bridge.ready", None)
             }
             ServeNotice::Listening => self.begin(),

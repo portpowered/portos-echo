@@ -55,9 +55,12 @@ pub(crate) fn warning() -> Option<String> {
 }
 
 /// Copy the boot state after a successful `bridge.ready`.
-pub(crate) fn ready(trace: &mut Trace) {
+pub(crate) fn ready(trace: &mut Trace, grant: Option<&crate::bridge_mcp::Grant>) {
     if let Some(store) = STORE.get() {
         save(store, "ready", None, Some(trace));
+        if let Some(grant) = grant {
+            grant.save_at_ready();
+        }
     }
 }
 
