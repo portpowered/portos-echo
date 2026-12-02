@@ -10,8 +10,8 @@
 //! `prompt.reload_refused` adds a fixed reason; neither contains paths or text.
 //! `prompt.applied` names voice|runner at each call admission with an 8-hex
 //! SHA-256 prefix `digest` of the admitted text and `changed`; never the text.
-//! `wyoming.probe_ok` acknowledges each successful idle describe probe when its
-//! owner observes completion. It carries only the existing envelope, no payload.
+//! `wyoming.probe_ok` records the first successful configured idle describe
+//! after a failed idle probe. It carries only the existing envelope, no payload.
 //! `reply.cut` also reports `bridge_evicted` (prior capacity evictions) and
 //! `reply_frames` (complete decoded frames offered to the bridge queue). Neither
 //! prior evictions nor partial tails belong to the retained `dropped_frames`.

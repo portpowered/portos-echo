@@ -1,0 +1,175 @@
+//! T3 through the prebuilt configured bridge with a paused clock and loopback peer.
+use super::*;
+use tokio::net::{TcpListener, TcpStream};
+
+async fn start() -> (Fixture, TcpListener, Process, TcpStream) {
+    let fixture = Fixture::new("chatgpt");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    voice_entry::configure(&fixture, listener.local_addr().unwrap().port());
+    let mut process = Process::spawn(voice_entry::command(&fixture).args([
+        "--live-loopback",
+        "http://127.0.0.1:1",
+        "--model-loopback",
+        "http://127.0.0.1:1",
+        "--sim-clock",
+    ]));
+    let peer = ready(&listener, &mut process).await;
+    (fixture, listener, process, peer)
+}
+
+async fn ready(listener: &TcpListener, process: &mut Process) -> TcpStream {
+    let mut peer = listener.accept().await.unwrap().0;
+    assert_eq!(bridge_short::read(&mut peer).await.0["type"], "run-satellite");
+    assert_describe(&mut peer).await;
+    info(&mut peer).await;
+    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    peer
+}
+
+async fn assert_describe(peer: &mut TcpStream) {
+    assert_eq!(
+        bridge_short::read(peer).await,
+        (
+            json!({"type":"describe","data":null,"data_length":0,"payload_length":0}),
+            vec![]
+        )
+    );
+}
+
+async fn info(peer: &mut (impl tokio::io::AsyncWrite + Unpin)) {
+    bridge_short::send(peer, "info", json!({"satellite":{"name":"synthetic"}})).await;
+}
+
+async fn advance(process: &mut Process, milliseconds: u64) {
+    let receipt = process
+        .command(&json!({"action":"advance_clock","milliseconds":milliseconds}).to_string())
+        .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&receipt).unwrap(),
+        json!({"event":"bridge.clock_advanced","milliseconds":milliseconds})
+    );
+}
+
+#[tokio::test]
+#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+async fn t3_trace_idle_volume() {
+    tokio::time::timeout(Duration::from_secs(25), idle_volume())
+        .await
+        .unwrap();
+}
+
+async fn idle_volume() {
+    let (fixture, _, mut process, peer) = start().await;
+    let (reader, mut writer) = peer.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let mut serviced = 0;
+    for _ in 0..2400 {
+        let step = advance(&mut process, 250);
+        tokio::pin!(step);
+        loop {
+            tokio::select! {
+                biased;
+                line = lines.next_line() => {
+                    assert_eq!(serde_json::from_str::<Value>(&line.unwrap().unwrap()).unwrap()["type"], "describe");
+                    info(&mut writer).await;
+                    serviced += 1;
+                },
+                () = &mut step => break,
+            }
+        }
+    }
+    process.finish(0).await;
+    fixture.children_released().await;
+    let events = trace(&fixture.directory.path().join("trace"));
+    let mut counts = std::collections::BTreeMap::new();
+    for row in &events {
+        *counts.entry(row["event"].as_str().unwrap()).or_insert(0) += 1;
+    }
+    // Each subsequent describe is causally after completion of the previous
+    // one. A 250 ms clock step can round the one-second timer up one step.
+    let probes_completed = serviced - 1;
+    writeln!(
+        std::io::stdout(),
+        "idle_ms=600000 trace_lines={} probes_completed={probes_completed} events={counts:?}",
+        events.len()
+    )
+    .unwrap();
+    assert!((479..=599).contains(&probes_completed));
+    assert!(events.len() < 50);
+    for event in ["wyoming.probe_ok", "bridge.recovering", "run.started"] {
+        assert_eq!(counts.get(event), None, "unexpected idle event {event}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+async fn idle_probe_configured_timeout_reports_once_per_outage() {
+    tokio::time::timeout(Duration::from_secs(25), configured_outages())
+        .await
+        .unwrap();
+}
+
+async fn configured_outages() {
+    let (fixture, listener, mut process, mut peer) = start().await;
+    let path = fixture.directory.path().join("trace");
+    for (attempt, backoff, failures, recoveries) in [(1, 1001, 1, 0), (2, 2001, 1, 0), (3, 4001, 2, 1)] {
+        advance(&mut process, 1001).await;
+        assert_describe(&mut peer).await;
+        advance(&mut process, 5001).await;
+        // A retry drops the connection holding the unanswered describe.
+        assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+        if attempt != 2 {
+            let row = wait_rows(&path, "bridge.recovering", failures).await;
+            assert_eq!(row["attempt"], attempt);
+            assert_eq!(row["reason"], "deadline");
+        }
+        assert_counts(&path, failures, recoveries);
+        advance(&mut process, backoff).await;
+        peer = ready(&listener, &mut process).await;
+        if attempt >= 2 {
+            advance(&mut process, 1001).await;
+            assert_describe(&mut peer).await;
+            info(&mut peer).await;
+            let row = wait_rows(&path, "wyoming.probe_ok", recoveries + 1).await;
+            assert_eq!(row["run_id"], "connection-1");
+            assert_eq!(row["provider_auth_mode"], "chatgpt");
+            assert_eq!(row.as_object().unwrap().len(), 4);
+        }
+    }
+    advance(&mut process, 1001).await;
+    assert_describe(&mut peer).await;
+    process.finish(0).await;
+    fixture.children_released().await;
+    assert_counts(&path, 2, 2);
+    assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+    writeln!(
+        std::io::stdout(),
+        "configured timeout outages=2 failure=2 recovery=2 pending_shutdown_edges=0 exit=0"
+    )
+    .unwrap();
+}
+
+async fn wait_rows(path: &Path, event: &str, count: usize) -> Value {
+    loop {
+        if let Some(row) = rows(path, event).into_iter().nth(count - 1) {
+            return row;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+fn rows(path: &Path, event: &str) -> Vec<Value> {
+    let bytes = std::fs::read(path).unwrap();
+    bytes
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| line.ends_with(b"\n"))
+        .map(|line| serde_json::from_slice::<Value>(line).unwrap())
+        .filter(|row| row["event"] == event)
+        .collect()
+}
+
+fn assert_counts(path: &Path, failures: usize, recoveries: usize) {
+    assert_eq!(rows(path, "bridge.recovering").len(), failures);
+    assert_eq!(rows(path, "wyoming.probe_ok").len(), recoveries);
+    assert_eq!(rows(path, "run.started").len(), 0);
+}

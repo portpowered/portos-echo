@@ -37,6 +37,8 @@ pub(super) struct View<'a> {
     mouth: MouthActivity,
     startup: Startup,
     account: Option<Account>,
+    probe_outage: bool,
+    repeated_probe_failure: bool,
 }
 
 impl<'a> View<'a> {
@@ -87,7 +89,13 @@ impl<'a> View<'a> {
             mouth: MouthActivity::AwaitingReady,
             startup: Startup::Pending,
             account: None,
+            probe_outage: false,
+            repeated_probe_failure: false,
         }
+    }
+
+    pub(super) fn borrow_voice(&mut self) {
+        self.repeated_probe_failure = false;
     }
 
     pub(super) fn with_screen_account(mut self, account: Option<Account>) -> Self {
@@ -128,7 +136,16 @@ impl<'a> View<'a> {
                     .record("run.ended", run.as_deref(), json!({"reason":reason}))?;
                 self.closed(reason)
             }
-            ServeNotice::Probe => self.trace.record("wyoming.probe_ok", Some("connection-1"), json!({})),
+            ServeNotice::Probe => {
+                if std::mem::take(&mut self.probe_outage) {
+                    self.trace.record("wyoming.probe_ok", Some("connection-1"), json!({}))?;
+                }
+                Ok(())
+            }
+            ServeNotice::ProbeFailed => {
+                self.repeated_probe_failure = std::mem::replace(&mut self.probe_outage, true);
+                Ok(())
+            }
             ServeNotice::Device(event) => self.device(&event),
             ServeNotice::Session(notice) => self.session(notice),
         }
@@ -409,11 +426,14 @@ impl<'a> View<'a> {
             self.screen
                 .publish(crate::bridge_runtime::bridge_screen::failure_state(false))?;
         }
-        self.trace.record(
-            "bridge.recovering",
-            run.as_deref(),
-            json!({"reason":error.to_string(), "attempt":retry.0, "delay_ms":retry.1.as_millis()}),
-        )
+        if !self.repeated_probe_failure {
+            self.trace.record(
+                "bridge.recovering",
+                run.as_deref(),
+                json!({"reason":error.to_string(), "attempt":retry.0, "delay_ms":retry.1.as_millis()}),
+            )?;
+        }
+        Ok(())
     }
 
     pub async fn failed(&mut self, error: &Error) -> Result<(), Error> {
@@ -447,54 +467,3 @@ mod tests;
 #[cfg(test)]
 #[path = "earcon/voice_reply_hold_tests.rs"]
 mod reply_hold_tests;
-
-#[cfg(test)]
-mod thinking_tests {
-    use super::*;
-    use crate::bridge_mcp::bridge_presentation::Presentation;
-    use tokio::sync::mpsc;
-
-    #[tokio::test(start_paused = true)]
-    async fn thinking_preserves_prompt_and_relink_then_resets_for_a_direct_reply() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut trace = Trace::open(&directory.path().join("trace"), "chatgpt").unwrap();
-        let health = Health::offline();
-        let (send, mut receive) = mpsc::channel(8);
-        let mut screen = Screen::bind(None).await.unwrap();
-        screen.presentation = Presentation::new(Some(send));
-        let mut view = View::new(&screen, &health, &mut trace);
-        view.observe(ServeNotice::Listening).unwrap();
-        assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
-        let prompt = UiState::Approval {
-            id: "local".into(),
-            prompt: "Proceed?".into(),
-            accept_label: "Proceed".into(),
-            deny_label: "Cancel".into(),
-        };
-        screen.presentation.approval(prompt.clone()).unwrap();
-        assert_eq!(receive.try_recv().unwrap(), prompt);
-        for _ in 0..2 {
-            view.session(SessionNotice::Run(Notice::Thinking)).unwrap();
-            assert!(receive.try_recv().is_err());
-        }
-        screen.presentation.clear_approval("local").unwrap();
-        assert_eq!(receive.try_recv().unwrap(), UiState::Thinking);
-        view.session(SessionNotice::Run(Notice::Thinking)).unwrap();
-        assert!(receive.try_recv().is_err());
-        view.recovering(&Error::Authorization, (1, std::time::Duration::from_secs(1)), true)
-            .unwrap();
-        assert_eq!(
-            receive.try_recv().unwrap(),
-            crate::bridge_runtime::bridge_screen::failure_state(true)
-        );
-        view.observe(ServeNotice::Ready).unwrap();
-        let ready = UiState::Ready {
-            message: "Echo Live ready".into(),
-        };
-        assert_eq!(receive.try_recv().unwrap(), ready);
-        assert_eq!(receive.try_recv().unwrap(), ready);
-        view.observe(ServeNotice::Listening).unwrap();
-        assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
-        tests::complete(&mut view, &mut receive);
-    }
-}

@@ -406,6 +406,7 @@ struct Live<'a, 'v, 'w, F> {
 impl<C: LinkConnector, P: MediaPeer, F: AsyncFnMut() -> Result<P, Error>> Stage<C> for Live<'_, '_, '_, F> {
     async fn generation(&mut self, link: &Retained<C>, cancelled: Pin<&mut impl Future<Output = ()>>) -> Round {
         let (options, view, peer, requested) = (&self.options, &mut *self.view, &mut self.peer, self.requested);
+        view.borrow_voice();
         let grant = self.grant;
         let termination = super::voice_kill::Termination::default();
         let (ready, served) = (Cell::new(None), Cell::new(false));

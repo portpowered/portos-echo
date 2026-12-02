@@ -4,6 +4,7 @@ mod configured;
 mod device;
 mod fixture;
 mod host;
+mod idle_probe;
 mod recovery;
 mod settings_link;
 mod tools;

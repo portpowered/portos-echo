@@ -2,9 +2,9 @@
 //! Resource admission and the milestone scenario are separate retained witnesses.
 use super::*;
 use echo_mcp_auth::mock::Mock;
-use journey::{assert_restart_deadline, fresh_probe};
+use journey::assert_restart_deadline;
 use std::{future::Future, task::Poll, time::Instant};
-use strict::{observe_restart, wait_probe};
+use strict::observe_restart;
 #[path = "mcp_failures.rs"]
 mod faults;
 #[path = "mcp_journey.rs"]
@@ -105,35 +105,37 @@ impl Session {
         assert_eq!(bridge_short::read(&mut self.satellite).await.0["type"], "describe");
         self.answer_probe().await;
     }
-    #[allow(clippy::disallowed_methods, reason = "Host time for test")]
-    async fn answer_recovery_probe(&mut self) {
-        let cursor = std::fs::read(&self.trace_path).unwrap().len();
-        self.send_probe_reply().await;
-        strict::wait_records(
-            || tokio::fs::read(&self.trace_path),
-            cursor,
-            true,
-            Instant::now() + OBSERVATION_TIMEOUT,
-        )
-        .await;
-    }
     async fn answer_probe(&mut self) {
-        // Receiving this describe orders the cursor after the preceding probe's
-        // flushed success. Each Session owns one child and one trace generation.
         let cursor = std::fs::read(&self.trace_path).unwrap().len();
-        self.send_probe_reply().await;
-        self.release_at_probe_wait(cursor).await;
-        wait_probe(&self.trace_path, cursor).await;
+        let pending = strict::wait_record(&self.trace_path, cursor, "mic.mute_window");
+        tokio::pin!(pending);
+        if self.probe_schedule == Some(faults::ProbeSchedule::Held) {
+            std::future::poll_fn(|cx| {
+                assert!(pending.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            self.probe_schedule = Some(faults::ProbeSchedule::Waiting);
+        }
+        faults::send_info(&mut self.satellite).await;
+        // The adapter consumes Info before these ordered frames. The mute window
+        // receipt and restored screen prove progress while both clocks are frozen.
+        faults::send_probe_checkpoint(&mut self.satellite).await;
+        pending.await;
+        assert_eq!(bridge_wire_screen::state(&mut self.screen).await["state"], "muted");
+        let restored = bridge_wire_screen::state(&mut self.screen).await;
+        assert!(matches!(restored["state"].as_str(), Some("link_code" | "ready")));
     }
-}
-impl Session {
+
     #[allow(clippy::disallowed_methods, reason = "Host time for test")]
     async fn restart_probe(&mut self) {
         let deadline = Instant::now() + OBSERVATION_TIMEOUT;
-        let cursor = std::fs::read(&self.trace_path).unwrap().len();
+        let bytes = std::fs::read(&self.trace_path).unwrap();
+        let cursor = bytes.len();
         assert!(
-            fresh_probe(&std::fs::read(&self.trace_path).unwrap(), 0),
-            "retained old-process success required"
+            trace(&self.trace_path)
+                .iter()
+                .any(|row| row["event"] == "mic.mute_window")
         );
         let describe = observe_restart(
             bridge_short::read(&mut self.satellite),
@@ -145,23 +147,20 @@ impl Session {
         .unwrap();
         assert_eq!(describe.0["type"], "describe");
         self.probe_schedule = Some(faults::ProbeSchedule::Held);
-        observe_restart(self.answer_probe(), deadline, "fresh complete idle probe", cursor)
+        observe_restart(self.answer_probe(), deadline, "fresh idle probe checkpoint", cursor)
             .await
             .unwrap();
         assert_eq!(self.probe_schedule, Some(faults::ProbeSchedule::Waiting));
-        let bytes = std::fs::read(&self.trace_path).unwrap();
-        assert!(fresh_probe(&bytes, cursor));
-        let records: Vec<Value> = serde_json::Deserializer::from_slice(&bytes[cursor..])
-            .into_iter()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(
-            records.iter().find(|r| r["event"] == "wyoming.probe_ok").unwrap()["elapsed_ms"],
-            0
+        let record = strict::wait_record(&self.trace_path, cursor, "mic.mute_window").await;
+        assert_eq!(record["elapsed_ms"], 0);
+        assert!(
+            !trace(&self.trace_path)
+                .iter()
+                .any(|r| r["event"] == "wyoming.reconnecting")
         );
-        assert!(!records.iter().any(|r| r["event"] == "wyoming.reconnecting"));
     }
 }
+
 #[tokio::test(start_paused = true)]
 #[allow(clippy::disallowed_methods, reason = "Host time for test")]
 async fn restart_probe_observation_deadline() {
@@ -174,7 +173,13 @@ async fn restart_probe_observation_deadline() {
     let _peer = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
     let mut socket = listener.accept().await.unwrap().0;
     assert_restart_deadline(bridge_short::read(&mut socket), deadline, "missing describe", cursor).await;
-    assert_restart_deadline(wait_probe(&path, cursor), deadline, "fresh complete idle probe", cursor).await;
+    assert_restart_deadline(
+        strict::wait_record(&path, cursor, "mic.mute_window"),
+        deadline,
+        "fresh idle probe checkpoint",
+        cursor,
+    )
+    .await;
 }
 fn configure(directory: &Path, resource: &str, first: bool, port: u16) {
     if first {
@@ -454,38 +459,25 @@ fn wall_now() -> u64 {
 }
 #[tokio::test(start_paused = true)]
 #[ignore = "T3 requires prebuilt echo-bridge"]
-async fn idle_probe_success_is_once_per_completion_and_pending_eof_is_not_success() {
+async fn idle_probe_healthy_and_pending_shutdown_emit_no_edges() {
     drive(async {
         let directory = tempfile::tempdir().unwrap();
         let mock = Mock::bind().await.unwrap();
         let mut session = Session::start(directory.path(), &mock, true).await;
-        for count in 1..=2 {
+        for _ in 0..2 {
             assert_eq!(bridge_short::read(&mut session.satellite).await.0["type"], "describe");
-            let cursor = std::fs::read(&session.trace_path).unwrap().len();
-            bridge_short::send(
-                &mut session.satellite,
-                "info",
-                json!({"satellite":{"name":"synthetic"}}),
-            )
-            .await;
-            wait_probe(&session.trace_path, cursor).await;
-            let records = trace(&session.trace_path);
-            assert_eq!(
-                records.iter().filter(|r| r["event"] == "wyoming.probe_ok").count(),
-                count
-            );
-            assert_eq!(records.iter().filter(|r| r["event"] == "wyoming.connected").count(), 1);
-            session.advance(100).await;
+            session.answer_probe().await;
+            session.advance(101).await;
         }
-        // The third describe is genuinely outstanding when EOF cancels its owner.
+        // The third describe is outstanding when EOF cancels its owner.
         assert_eq!(bridge_short::read(&mut session.satellite).await.0["type"], "describe");
         session.process.finish(0).await;
         let records = trace(&session.trace_path);
-        assert_eq!(records.iter().filter(|r| r["event"] == "wyoming.probe_ok").count(), 2);
-        assert_eq!(
-            records.iter().filter(|r| r["event"] == "wyoming.reconnecting").count(),
-            0
-        );
+        let count = |event: &str| records.iter().filter(|r| r["event"] == event).count();
+        assert_eq!(count("wyoming.probe_ok"), 0);
+        assert_eq!(count("wyoming.connected"), 1);
+        assert_eq!(count("wyoming.reconnecting"), 0);
+        assert_eq!(count("mic.mute_window"), 2);
         let mut byte = [0];
         assert_eq!(session.satellite.read(&mut byte).await.unwrap(), 0);
         session.process.assert_collected();

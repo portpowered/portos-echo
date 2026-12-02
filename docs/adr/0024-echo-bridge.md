@@ -235,9 +235,18 @@ cursor, send Info, and wait for a fresh complete success before advancing clocks
 This replaces scheduling assumptions with observed readiness, without sleeps.
 
 Raw readers retain and validate these records. M4 golden normalization ignores
-only this exact payload-free envelope before assigning identity aliases; all
-other records and fields retain strict comparison. Revert the emitter, helper,
-consumer accommodation and this amendment together.
+only this exact payload-free envelope before assigning identity aliases. All
+other records and fields retain strict comparison.
+
+The coordinator revised the cadence on 2026-12-02 after steady probes made up
+most of the device trace. The legacy conversation reports its existing
+`wyoming.reconnecting` and `wyoming.connected` edges. Configured voice reports
+the first failed idle probe with the existing `bridge.recovering` event, then
+the first succeeding idle probe with the existing `wyoming.probe_ok` envelope.
+An outage remains open across supervised borrowers until an idle probe succeeds.
+The probe schedule and recovery policy stay in their existing owners. Tests
+observe describe and Info progress through the controlled peer, using existing
+wire or owner receipts to establish progress when fake time is held.
 
 ## Barge-in: one cut per user turn (2026-11-21)
 

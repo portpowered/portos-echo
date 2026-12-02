@@ -38,6 +38,8 @@ pub enum ServeNotice {
     Kill(bool),
     Listening,
     Probe,
+    /// An idle probe returned a failure before the borrower left its wait.
+    ProbeFailed,
     /// The run ended without a reply; the device was told and service continues.
     Unanswered {
         reason: &'static str,
@@ -431,7 +433,10 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 tokio::select! {
                     _ = poll.tick() => { gate.sync(observe)?; },
                     result = &mut probe => {
-                        result?;
+                        if let Err(error) = result {
+                            observe(ServeNotice::ProbeFailed)?;
+                            return Err(error);
+                        }
                         observe(ServeNotice::Probe)?;
                         probe.set(self::probe(client));
                     },
