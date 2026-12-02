@@ -177,19 +177,7 @@ async fn mcp_link_strict_signed_tools_after_crash_restart_and_refresh_replay() {
         // Relink is observable before the cut/Played handshake settles. Hold
         // both clocks fixed so instrumented I/O cannot consume the run deadline.
         journey::failed_without_clock_advance(&h.path()).await;
-        completed(
-            &operator(h.directory.path(), "--refresh-now").await.unwrap(),
-            1,
-            "",
-            "echo-bridge: Grant requires relinking\n",
-        );
-        completed(
-            &operator(h.directory.path(), "unlink").await.unwrap(),
-            0,
-            "MCP unlinked\n",
-            "",
-        );
-        assert_eq!(record(h.directory.path())["grant"], Value::Null);
+        unlink_replayed_grant(h.directory.path()).await;
         let cursor = std::fs::read(h.path()).unwrap().len();
         checkpoint.send(()).unwrap();
         faults::clock_until(
@@ -206,6 +194,17 @@ async fn mcp_link_strict_signed_tools_after_crash_restart_and_refresh_replay() {
     })
     .await;
 }
+async fn unlink_replayed_grant(directory: &Path) {
+    completed(
+        &operator(directory, "--refresh-now").await.unwrap(),
+        1,
+        "",
+        "echo-bridge: Grant requires relinking\n",
+    );
+    completed(&operator(directory, "unlink").await.unwrap(), 0, "MCP unlinked\n", "");
+    assert_eq!(record(directory)["grant"], Value::Null);
+}
+
 async fn wake_connected(session: &mut Session) {
     journey::wake(&mut session.satellite).await;
     bridge_wire_screen::listening_then_connected(&mut session.screen).await;

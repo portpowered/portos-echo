@@ -67,13 +67,14 @@ async fn advance(process: &mut Process, milliseconds: u64) {
 
 async fn clock_until<F: Future>(process: &mut Process, phase: &str, event: F) -> F::Output {
     tokio::pin!(event);
-    for _ in 0..250 {
+    let mut steps = 0..250;
+    loop {
+        assert!(steps.next().is_some(), "no progress during {phase}");
         if let Poll::Ready(result) = std::future::poll_fn(|cx| Poll::Ready(event.as_mut().poll(cx))).await {
             return result;
         }
         advance(process, 25).await;
     }
-    panic!("no progress during {phase}");
 }
 
 #[tokio::test]
@@ -88,24 +89,7 @@ async fn idle_volume() {
     const IDLE_MS: u64 = 600_000;
     const STEP_MS: u64 = 50;
     let (fixture, _, mut process, peer) = start().await;
-    let (reader, mut writer) = peer.into_split();
-    let mut lines = BufReader::new(reader).lines();
-    let mut serviced = 0_usize;
-    for _ in 0..IDLE_MS / STEP_MS {
-        let step = advance(&mut process, STEP_MS);
-        tokio::pin!(step);
-        loop {
-            tokio::select! {
-                biased;
-                line = lines.next_line() => {
-                    assert_eq!(serde_json::from_str::<Value>(&line.unwrap().unwrap()).unwrap()["type"], "describe");
-                    info(&mut writer).await;
-                    serviced += 1;
-                },
-                () = &mut step => break,
-            }
-        }
-    }
+    let serviced = service_idle_probes(&mut process, peer, IDLE_MS / STEP_MS, STEP_MS).await;
     process.finish(0).await;
     fixture.children_released().await;
     let events = trace(&fixture.directory.path().join("trace"));
@@ -129,6 +113,28 @@ async fn idle_volume() {
     }
 }
 
+async fn service_idle_probes(process: &mut Process, peer: TcpStream, steps: u64, step_ms: u64) -> usize {
+    let (reader, mut writer) = peer.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let mut serviced = 0;
+    for _ in 0..steps {
+        let step = advance(process, step_ms);
+        tokio::pin!(step);
+        loop {
+            tokio::select! {
+                biased;
+                line = lines.next_line() => {
+                    assert_eq!(serde_json::from_str::<Value>(&line.unwrap().unwrap()).unwrap()["type"], "describe");
+                    info(&mut writer).await;
+                    serviced += 1;
+                },
+                () = &mut step => break,
+            }
+        }
+    }
+    serviced
+}
+
 #[tokio::test]
 #[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
 async fn idle_probe_configured_timeout_reports_once_per_outage() {
@@ -143,16 +149,7 @@ async fn configured_outages() {
     let startup = &rows(&path, "bridge.started")[0];
     let address = startup["health_addr"].as_str().unwrap();
     for (attempt, delay, failures, recoveries) in [(1, 1000, 1, 0), (2, 2000, 1, 0), (3, 4000, 2, 1)] {
-        clock_until(&mut process, "idle describe before timeout", assert_describe(&mut peer)).await;
-        advance(&mut process, 5001).await;
-        // A retry drops the connection holding the unanswered describe.
-        assert_eq!(
-            clock_until(&mut process, "expired peer closes", peer.read(&mut [0]))
-                .await
-                .unwrap(),
-            0
-        );
-        clock_until(&mut process, "retry reports unhealthy", recovering(address)).await;
+        timeout_probe(&mut process, &mut peer, address).await;
         if attempt != 2 {
             let row = wait_rows(&path, "bridge.recovering", failures).await;
             assert_eq!(row["attempt"], attempt);
@@ -163,16 +160,15 @@ async fn configured_outages() {
         advance(&mut process, delay + 1).await;
         // The retry delay is simulated, but the replacement child starts on
         // host time. Leave its startup timeout untouched while it authenticates.
-        peer = tokio::time::timeout(Duration::from_secs(4), ready(&listener, &mut process))
-            .await
-            .unwrap_or_else(|_| panic!("retry {attempt} did not reach ready: {:?}", trace(&path)));
+        let replacement = tokio::time::timeout(Duration::from_secs(4), ready(&listener, &mut process)).await;
+        assert!(
+            replacement.is_ok(),
+            "retry {attempt} did not reach ready: {:?}",
+            trace(&path)
+        );
+        peer = replacement.unwrap();
         if attempt >= 2 {
-            clock_until(&mut process, "first probe after outage", assert_describe(&mut peer)).await;
-            info(&mut peer).await;
-            let row = wait_rows(&path, "wyoming.probe_ok", recoveries + 1).await;
-            assert_eq!(row["run_id"], "connection-1");
-            assert_eq!(row["provider_auth_mode"], "chatgpt");
-            assert_eq!(row.as_object().unwrap().len(), 4);
+            assert_probe_recovery(&mut process, &mut peer, &path, recoveries + 1).await;
         }
     }
     clock_until(
@@ -190,6 +186,28 @@ async fn configured_outages() {
         "configured timeout outages=2 failure=2 recovery=2 pending_shutdown_edges=0 exit=0"
     )
     .unwrap();
+}
+
+async fn timeout_probe(process: &mut Process, peer: &mut TcpStream, address: &str) {
+    clock_until(process, "idle describe before timeout", assert_describe(peer)).await;
+    advance(process, 5001).await;
+    // A retry drops the connection holding the unanswered describe.
+    assert_eq!(
+        clock_until(process, "expired peer closes", peer.read(&mut [0]))
+            .await
+            .unwrap(),
+        0
+    );
+    clock_until(process, "retry reports unhealthy", recovering(address)).await;
+}
+
+async fn assert_probe_recovery(process: &mut Process, peer: &mut TcpStream, path: &Path, recoveries: usize) {
+    clock_until(process, "first probe after outage", assert_describe(peer)).await;
+    info(peer).await;
+    let row = wait_rows(path, "wyoming.probe_ok", recoveries).await;
+    assert_eq!(row["run_id"], "connection-1");
+    assert_eq!(row["provider_auth_mode"], "chatgpt");
+    assert_eq!(row.as_object().unwrap().len(), 4);
 }
 
 async fn recovering(address: &str) {
