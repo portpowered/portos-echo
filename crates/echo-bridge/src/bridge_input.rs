@@ -315,21 +315,21 @@ fn configured_origins(
     loopback(&format!("{}:{}", config.echo.host, config.echo.wyoming_port), false)?;
     loopback(&config.screen.listen.to_string(), true)?;
     for server in &config.mcp.server {
-        loopback_endpoint(&server.url)?;
+        loopback_endpoint(&server.url, server.auth == echo_config::McpAuth::PortosDeviceCode)?;
     }
-    // Only the retained legacy path consumes this endpoint. Codex refresh uses
-    // the owned child's explicit LocalRoutes, never legacy auth configuration.
+    // Only the retained legacy path consumes this endpoint.
     if config.live.mode == echo_config::LiveMode::Chatgpt && config.codex.home.is_none() {
-        loopback_endpoint(&config.chatgpt_auth.token_endpoint)?;
+        loopback_endpoint(&config.chatgpt_auth.token_endpoint, false)?;
     }
     Ok((live.into(), Some(model.into())))
 }
 
-fn loopback_endpoint(url: &str) -> Result<(), Error> {
-    let rest = url.strip_prefix("http://").ok_or(Error::Input)?;
-    let authority = rest.split('/').next().ok_or(Error::Input)?;
-    loopback(authority, false)?;
-    Ok(())
+fn loopback_endpoint(url: &str, portos: bool) -> Result<(), Error> {
+    let plain = url.strip_prefix("http://");
+    let rest = plain
+        .or(url.strip_prefix("https://").filter(|_| portos))
+        .ok_or(Error::Input)?;
+    loopback(rest.split('/').next().ok_or(Error::Input)?, false).map(|_| ())
 }
 
 fn parse_epoch(value: &str) -> Result<u64, Error> {
