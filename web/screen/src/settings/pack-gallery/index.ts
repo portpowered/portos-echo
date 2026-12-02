@@ -1,5 +1,5 @@
-import { settingsUrl } from "./api";
-import { element } from "./forms";
+import { settingsUrl } from "../api";
+import { element } from "../forms";
 
 interface ReleasePack {
     id: string;
@@ -128,11 +128,15 @@ export function packGallery(
     section.className = "settings-section pack-gallery";
     const label = element("label", "Search screen packs");
     const search = element("input");
-    search.type = "search";
+    search.type = "text";
+    search.setAttribute("role", "searchbox");
+    search.autocomplete = "off";
+    search.spellcheck = false;
     label.append(search);
     label.hidden = true;
     const status = element("p");
-    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    status.setAttribute("aria-atomic", "true");
     const list = element("ul");
     list.className = "pack-gallery-list";
     list.setAttribute("aria-label", "Release screen packs");

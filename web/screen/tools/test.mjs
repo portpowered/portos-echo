@@ -100,7 +100,7 @@ try {
             "--test-timeout=30000",
             "--test-concurrency=2",
             "tests/*.test.mjs",
-            "tests/integration/*.test.mjs",
+            "tests/integration/**/*.test.mjs",
             "tests/render-snapshots/*.test.mjs",
         ],
         {

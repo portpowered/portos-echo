@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { open, token } from "./pack-session.mjs";
+import { open, refresh, token } from "../pack-session.mjs";
 
 const api = "/_screen/pack-gallery/v1";
 const releases = "/portpowered/portos-echo/releases";
@@ -94,6 +94,14 @@ test("B01/B02 paired release gallery loads and filters exact cards", async (t) =
     leave.release();
     behavior.hold = null;
     await status(page, "2 screen packs").waitFor();
+    const searchBox = page.getByRole("searchbox", {
+        name: "Search screen packs",
+    });
+    await searchBox.focus();
+    const keyboard = page.getByRole("group", { name: "On-screen keyboard" });
+    await button(keyboard, "c").click();
+    assert.equal(await searchBox.inputValue(), "c");
+    await button(keyboard, "Done").click();
     await search(page, "COMPa");
     await status(page, "1 screen pack").waitFor();
     assert.equal(await cards(page).count(), 1);
@@ -280,14 +288,34 @@ test("B08 the collapsed Advanced form keeps the manual request and refusal", asy
         page,
         `Download ${job} queued. Refresh packs to check progress.`,
     ).waitFor();
-    // Refresh after the worker has published its terminal receipt.
-    await page.waitForFunction(async (token) => {
-        const response = await fetch(`/screen-packs/v1?token=${token}`);
-        return (await response.json()).jobs.some(
-            (job) => job.reason === "checksum_mismatch",
-        );
-    }, token);
-    await button(page, "Load screen packs").click();
+    // Refresh only after the worker has published this job's terminal receipt.
+    const receipt = await page.evaluate(
+        async ({ token, job }) => {
+            const signal = AbortSignal.timeout(5000);
+            for (;;) {
+                const response = await fetch(
+                    `/screen-packs/v1?token=${token}`,
+                    {
+                        signal,
+                    },
+                );
+                if (!response.ok) throw new Error("Catalog unavailable");
+                const receipt = (await response.json()).jobs.find(
+                    ({ id, status }) =>
+                        id === job &&
+                        (status === "failed" || status === "installed"),
+                );
+                if (receipt) return receipt;
+            }
+        },
+        { token, job },
+    );
+    assert.deepEqual(receipt, {
+        id: job,
+        status: "failed",
+        reason: "checksum_mismatch",
+    });
+    await refresh(page);
     await status(page, `Download ${job}: failed (checksum mismatch)`).waitFor();
     assert.equal((await request("/screen-packs/v1")).active, active);
     assert.deepEqual(peer.requests, [new URL(peer.url).pathname]);
