@@ -119,12 +119,10 @@ fn bundle(fixture: &Fixture, version: &str) -> PathBuf {
     root
 }
 
-#[test]
-#[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
-fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
+fn linked_fixture() -> (Fixture, service::Service) {
     let mut fixture = Fixture::new(true);
     assert_eq!(fixture.call(false), Ok("installed"));
-    let _service = service::Service::new(fixture.root.path()).unwrap();
+    let service = service::Service::new(fixture.root.path()).unwrap();
     fixture.write("fork-fixture", b"");
     fixture.write("devices", b"SYNTHETIC-DEVICE\tdevice\n");
     fixture.write("boot-count", b"0");
@@ -141,11 +139,20 @@ fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
         format!("hassmic=ok\negress=ok\nclock={epoch}\ndisk_free=262144\nprocess_user=nobody\n").as_bytes(),
     );
     seed_selection(fixture.root.path(), "current", false, 0);
+    (fixture, service)
+}
+
+#[test]
+#[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
+fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
+    let (fixture, service) = linked_fixture();
     assert_eq!(assert_result(&cli(&fixture, "install", &[]), 0)["version"], "0.2.0");
     let release = bundle(&fixture, "0.2.1");
     let extra = ["--from-dir".as_ref(), release.as_os_str()];
-    assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
-    assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
+    for _ in 0..2 {
+        service::forward_replies(fixture.root.path(), service.screen_address, service.address).unwrap();
+        assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
+    }
     fixture.write("reject-candidate", b"");
     let release = bundle(&fixture, "0.2.2");
     let extra = ["--from-dir".as_ref(), release.as_os_str()];

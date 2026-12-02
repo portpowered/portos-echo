@@ -10,7 +10,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub struct Service {
     pub(crate) address: std::net::SocketAddr,
-    screen_address: std::net::SocketAddr,
+    pub(crate) screen_address: std::net::SocketAddr,
     screen_worker: Option<thread::JoinHandle<io::Result<()>>>,
     worker: Option<thread::JoinHandle<io::Result<()>>>,
 }
@@ -21,10 +21,7 @@ impl Service {
         let address = listener.local_addr()?;
         let screen = TcpListener::bind("127.0.0.1:0")?;
         let screen_address = screen.local_addr()?;
-        let replies: Vec<_> = (0..8)
-            .flat_map(|_| [Ok(screen_address.port().to_string()), Ok(address.port().to_string())])
-            .collect::<io::Result<_>>()?;
-        fs::write(root.join("forward-replies.json"), serde_json::to_vec(&replies)?)?;
+        forward_replies(root, screen_address, address)?;
         fs::write(root.join("forwards.json"), "[]")?;
         fs::write(root.join("forward-targets.json"), "{}")?;
         fs::write(root.join("stop-reply"), "echo-install: stopped\r\n")?;
@@ -58,6 +55,18 @@ impl Service {
             worker: Some(worker),
         })
     }
+}
+
+pub(crate) fn forward_replies(
+    root: &std::path::Path,
+    screen: std::net::SocketAddr,
+    health: std::net::SocketAddr,
+) -> Result<()> {
+    let replies: Vec<_> = (0..8)
+        .flat_map(|_| [screen.port().to_string(), health.port().to_string()])
+        .collect();
+    fs::write(root.join("forward-replies.json"), serde_json::to_vec(&replies)?)?;
+    Ok(())
 }
 
 fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
