@@ -16,6 +16,10 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 #[path = "a2/install.rs"]
 mod a2_install;
 
+#[cfg(target_os = "linux")]
+#[path = "a2/quickstart_release.rs"]
+mod quickstart_release;
+
 #[path = "support/api_key.rs"]
 mod api_key;
 #[path = "support/force_config.rs"]

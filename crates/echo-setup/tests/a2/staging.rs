@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "native_fixture.rs"]
 mod native_fixture;
+#[path = "quickstart_readme.rs"]
+mod quickstart_readme;
 #[path = "recovery.rs"]
 mod recovery;
 use native_fixture::{make_native, seed_device};
@@ -20,6 +22,14 @@ const STEPS: [&str; 4] = [
 ];
 
 fn fixture(options: &[&str]) -> std::result::Result<(Scratch, Options), Box<dyn std::error::Error>> {
+    let args = ["install", "--install-path", "a2"]
+        .into_iter()
+        .chain(options.iter().copied());
+    let parsed = Options::parse(args.map(std::ffi::OsString::from)).map_err(|_| "invalid A2 fixture invocation")?;
+    fixture_for(parsed)
+}
+
+fn fixture_for(mut parsed: Options) -> Test<(Scratch, Options)> {
     let file = format!("echo-setup-test-adb{}", std::env::consts::EXE_SUFFIX);
     let test = std::env::current_exe()?;
     let executable = test
@@ -43,13 +53,9 @@ fn fixture(options: &[&str]) -> std::result::Result<(Scratch, Options), Box<dyn 
         serde_json::to_vec(&serde_json::json!({"format":1,"version":"0.2.0","files":sums}))?,
     )?;
     fs::write(root.0.join("devices"), "SYNTHETIC-DEVICE\tdevice\n")?;
-    let args = ["install", "--install-path", "a2", "--adb"]
-        .into_iter()
-        .map(std::ffi::OsString::from)
-        .chain([adb.into_os_string(), "--from-dir".into(), release.into_os_string()])
-        .chain(options.iter().map(std::ffi::OsString::from));
-    let options = Options::parse(args).map_err(|_| "invalid fixture invocation")?;
-    Ok((root, options))
+    parsed.adb = Some(adb);
+    parsed.from_dir = Some(release);
+    Ok((root, parsed))
 }
 
 fn ready(root: &Scratch) -> std::result::Result<service::Service, Box<dyn std::error::Error>> {
@@ -85,11 +91,17 @@ async fn t3_c1_install_native_transaction() -> Test {
 }
 
 async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
-    let (root, mut options) = fixture(&["--timeout-seconds", "8"])?;
-    if native {
+    let (root, mut options) = if native {
+        let argv = quickstart_readme::install_command(quickstart_readme::quick_start()?, crate::cli::VERSION)?;
+        let mut parsed = Options::parse(argv.into_iter().skip(1).map(std::ffi::OsString::from))
+            .map_err(|_| "invalid README invocation")?;
+        parsed.timeout_seconds = 8;
+        let (root, options) = fixture_for(parsed)?;
         make_native(&root)?;
-        options.install_path = None;
-    }
+        (root, options)
+    } else {
+        fixture(&["--timeout-seconds", "8"])?
+    };
     let _service = ready(&root)?;
     if let Some(driver) = driver {
         seed_device(&root, driver)?;
