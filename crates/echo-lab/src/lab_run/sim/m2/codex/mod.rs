@@ -101,18 +101,7 @@ impl Case {
             .ok_or("m2: missing bridge")?
             .expect("bridge.ready")
             .await?;
-        if config::embedded() {
-            let pid = self
-                .bridge
-                .as_ref()
-                .and_then(Process::id)
-                .ok_or("m2: no embedded bridge process")?;
-            let children = config::child_count(pid)?;
-            self.codex_children = Some(children);
-            if children != 0 {
-                return Err("m2: embedded bridge owns a child process".into());
-            }
-        }
+        self.observe_embedded_launch()?;
         self.trace = read_trace(&self.trace_path)?;
         let address = self
             .trace
@@ -139,6 +128,24 @@ impl Case {
             }
         }));
         Ok(())
+    }
+
+    fn observe_embedded_launch(&mut self) -> Result<(), String> {
+        if !config::embedded() {
+            return Ok(());
+        }
+        let pid = self
+            .bridge
+            .as_ref()
+            .and_then(Process::id)
+            .ok_or("m2: no embedded bridge process")?;
+        let children = config::child_count(pid)?;
+        self.codex_children = Some(children);
+        if children == 0 {
+            Ok(())
+        } else {
+            Err("m2: embedded bridge owns a child process".into())
+        }
     }
 
     async fn exercise(&mut self, utterance: &Path) -> Result<(), String> {
