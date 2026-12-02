@@ -132,7 +132,7 @@ fn replace(live: &Path, copy: &[u8]) -> Result<(), &'static str> {
     let mode = std::fs::metadata(live).map_or(0o600, |metadata| {
         std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o700
     });
-    if let Some(broken) = std::fs::read(live).ok() {
+    if let Ok(broken) = std::fs::read(live) {
         store_io::keep_rejected(live, &broken, now).map_err(|_| "write")?;
     }
     store_io::write_atomic(live, copy, mode.max(0o600)).map_err(|_| "write")

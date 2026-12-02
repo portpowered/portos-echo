@@ -188,8 +188,8 @@ fn key(private: &Path, live: &Path, fallback: &str) -> String {
     }
 }
 
-/// A set holds a ChatGPT credential only when nothing in it names an API key.
-/// Restore is keyed to the mode: an API-key file is never ChatGPT auth.
+/// A set holds a `ChatGPT` credential only when nothing in it names an API key.
+/// Restore is keyed to the mode: an API-key file is never `ChatGPT` auth.
 pub(crate) fn chatgpt_shaped(bytes: &[u8]) -> bool {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return false;

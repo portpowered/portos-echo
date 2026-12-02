@@ -149,7 +149,7 @@ pub async fn with_host_options<T>(
     .await
 }
 
-/// Read the account once. When ChatGPT admission fails with authorization and a
+/// Read the account once. When `ChatGPT` admission fails with authorization and a
 /// last-good `auth.json` differs from the live one, put it back, restart the
 /// app server so it reads it, and read the account once more. Only a failed
 /// retry falls through to the relink flow.

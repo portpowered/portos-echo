@@ -17,8 +17,8 @@ pub(crate) struct Attempt {
     original: Option<Vec<u8>>,
 }
 
-/// Restore the ChatGPT `auth.json` after admission failed with authorization.
-/// ChatGPT mode only, only over an existing live file that differs from the
+/// Restore the `ChatGPT` `auth.json` after admission failed with authorization.
+/// `ChatGPT` mode only, only over an existing live file that differs from the
 /// last-good copy, and only from a copy that does not name an API key.
 pub(crate) fn chatgpt_auth() -> Option<Attempt> {
     let store = STORE.get()?;

@@ -1,5 +1,5 @@
 //! T3: the delivered bridge keeps last-good boot state and starts from it when
-//! the live config or ChatGPT credential breaks. Fake app server, loopback only.
+//! the live config or `ChatGPT` credential breaks. Fake app server, loopback only.
 use super::auth_mode_isolation::{CHATGPT_AUTH, await_ready, installation};
 use super::*;
 use std::fs;
@@ -34,7 +34,7 @@ impl Recorded {
     }
 }
 
-/// A ChatGPT installation with a launch script and, optionally, an agent home overlay.
+/// A `ChatGPT` installation with a launch script and, optionally, an agent home overlay.
 async fn install(agent_home: bool) -> (Fixture, TcpListener) {
     let (fixture, listener) = installation().await;
     let root = fixture.directory.path();

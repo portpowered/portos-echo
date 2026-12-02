@@ -1,7 +1,7 @@
 //! Last-known-good copies of the bridge's on-disk boot state, and booting from them.
 //!
 //! After each `bridge.ready`, and again when the app server rewrites the active
-//! ChatGPT `auth.json` after an admitted account read, the bridge copies its boot
+//! `ChatGPT` `auth.json` after an admitted account read, the bridge copies its boot
 //! state into `<private>/last-good/current`. The private directory is the
 //! directory holding the config file. Writes go to a temporary set renamed into
 //! place; the old set becomes one of two dated generations. Sets are compared by
@@ -59,7 +59,7 @@ pub(crate) fn ready(trace: &mut Trace) {
     }
 }
 
-/// Copy the ChatGPT credential again after an admitted account read: refresh
+/// Copy the `ChatGPT` credential again after an admitted account read: refresh
 /// tokens rotate, so an old copy goes stale. Only once a set exists.
 pub(crate) fn admitted() {
     if let Some(store) = STORE.get()
@@ -121,8 +121,8 @@ fn changed_items(store: &Store, only: Option<Item>) -> std::io::Result<Vec<&'sta
 }
 
 /// The live files of one item when they are usable boot state; `None` keeps the
-/// previous copy. Config and settings must validate, the ChatGPT credential must
-/// be ChatGPT-shaped in ChatGPT mode, and the Port OS store must hold a grant.
+/// previous copy. Config and settings must validate, the `ChatGPT` credential must
+/// be ChatGPT-shaped in `ChatGPT` mode, and the Port OS store must hold a grant.
 fn gather(store: &Store, entry: &layout::Entry) -> Option<Set> {
     let live = &entry.live;
     let files = store_io::read_live(entry).ok()??;
