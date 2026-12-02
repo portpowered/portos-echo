@@ -213,13 +213,13 @@ fn pairing_process(fixture: &Fixture) -> Process {
 
 async fn assert_pair(process: &mut Process, path: &Path, status: u16, outcome: Value) {
     let screen = crate::codex_operator::fixture::screen_address(path, 0).await;
-    let mut states = bridge_wire_screen::stream(&screen.to_string()).await;
+    let mut events = bridge_wire_screen::stream(&screen.to_string()).await;
     let request = reqwest::Client::new()
         .post(operator_url(path))
         .bearer_auth("synthetic-screen-pair")
         .json(&json!({"operation":"link"}));
     let approve = async {
-        while bridge_wire_screen::state(&mut states).await["state"] != "link_code" {}
+        while bridge_wire_screen::state(&mut events).await["state"] != "link_code" {}
         let advance = process
             .command(r#"{"action":"advance_clock","milliseconds":5000}"#)
             .await;

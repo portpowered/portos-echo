@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{EndpointTokenSource, GrantBackup, GrantRecord};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The endpoint scopes plus one read scope the bridge's MCP tools use.
 pub(super) const SCOPES: [&str; 4] = ["group:read", "message:send", "endpoint:write", "endpoint:read"];
@@ -36,6 +37,7 @@ pub(super) async fn linked(mock: &Mock, directory: &std::path::Path, scopes: &[&
 struct ObserveCommits {
     live: std::path::PathBuf,
     generations: Arc<std::sync::Mutex<Vec<u64>>>,
+    refuse_fence: Arc<AtomicBool>,
 }
 
 impl GrantBackup for ObserveCommits {
@@ -44,6 +46,9 @@ impl GrantBackup for ObserveCommits {
         let live = GrantRecord::read(&bytes).unwrap();
         assert!(live.linked);
         assert_eq!(live.generation, Some(generation));
+        if self.refuse_fence.load(Ordering::Relaxed) {
+            return Err(AuthError::Storage);
+        }
         Ok(())
     }
 
@@ -67,18 +72,39 @@ async fn t3_portos_grant_freshness_owner_observes_each_durable_commit() {
     let home = tempfile::tempdir().unwrap();
     let owner = Arc::try_unwrap(linked(&mock, home.path(), &SCOPES).await).ok().unwrap();
     let generations = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let owner = owner.with_grant_backup(
+    let refuse_fence = Arc::new(AtomicBool::new(false));
+    let live = home.path().join("grant.json");
+    let owner = Arc::new(owner.with_grant_backup(
         ObserveCommits {
-            live: home.path().join("grant.json"),
+            live: live.clone(),
             generations: generations.clone(),
+            refuse_fence: refuse_fence.clone(),
         },
         Some(0),
-    );
+    ));
     let endpoint = owner.endpoint_grant(&mock.base).unwrap();
     drive(endpoint.refresh_installation()).await.unwrap();
     assert_eq!(drive(owner.access_token()).await.unwrap().expose(), "access-2");
     assert_eq!(
         drive(endpoint.fresh_token()).await.unwrap().expose(),
+        "endpoint-access-4"
+    );
+    assert_eq!(*generations.lock().unwrap(), [1, 2, 3]);
+
+    let before = std::fs::read(&live).unwrap();
+    refuse_fence.store(true, Ordering::Relaxed);
+    let link = drive(owner.begin_link()).await.unwrap();
+    let approval = start_approval(owner.clone(), link).await;
+    advance(Duration::from_secs(5)).await;
+    assert_eq!(drive(approval).await.unwrap(), Err(AuthError::Storage));
+    assert!(
+        std::fs::read(live).unwrap() == before,
+        "failed pairing replaced the live record"
+    );
+    assert!(owner.has_grant());
+    assert_eq!(drive(owner.access_token()).await.unwrap().expose(), "access-2");
+    assert_eq!(
+        drive(endpoint.access_token()).await.unwrap().expose(),
         "endpoint-access-4"
     );
     assert_eq!(*generations.lock().unwrap(), [1, 2, 3]);
