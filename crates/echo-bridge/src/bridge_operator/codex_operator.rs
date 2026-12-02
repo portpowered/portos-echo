@@ -56,9 +56,6 @@ pub(super) async fn execute(
     command: Prepared,
     writer: &mut impl Write,
     cancelled: impl std::future::Future<Output = ()>,
-    #[cfg(test)] release: Option<
-        tokio::sync::oneshot::Sender<tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>>,
-    >,
 ) -> Result<(), Error> {
     if matches!(command.operation, OperatorCommand::Signin { .. }) && command.config.live.mode != LiveMode::Chatgpt {
         return Err(Error::Authorization);
@@ -66,6 +63,26 @@ pub(super) async fn execute(
     let live = &command.config.live;
     let supervisor =
         codex_host::routed_supervisor(&command.config.codex, live.mode, Some(&live.credential_file), None).await?;
+    execute_with_supervisor(
+        command,
+        supervisor,
+        writer,
+        cancelled,
+        #[cfg(test)]
+        None,
+    )
+    .await
+}
+
+async fn execute_with_supervisor(
+    command: Prepared,
+    supervisor: echo_codex::codex_supervisor::Supervisor,
+    writer: &mut impl Write,
+    cancelled: impl std::future::Future<Output = ()>,
+    #[cfg(test)] release: Option<
+        tokio::sync::oneshot::Sender<tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>>,
+    >,
+) -> Result<(), Error> {
     let mut screen =
         Screen::bind(matches!(command.operation, OperatorCommand::Signin { .. }).then_some(&command.config.screen))
             .await?;
