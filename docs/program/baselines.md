@@ -404,3 +404,17 @@ The A1b comparison used the same Linux toolchain, API and strip command.
 | Measurement | Coordinator observation (2026-11-22) |
 | --- | --- |
 | ARMv7 `echo-bridge` dependencies and bridge-role startup | The ELF listed `NEEDED libpryon.so` and `NEEDED libOpenSLES.so`. With those dependencies, the bridge role started as `nobody` on the Echo and completed a full voice turn. |
+
+### B0 embedded Codex
+
+The release build used Rust 1.100.0 and NDK 27.3.13750724 at Android API 24.
+The prepared Codex source was `rust-v0.173.0` at
+`fcff6f6317b59220fa4a928b10c8f75cc706960d`.
+
+| Measurement | Echo source `75c65190` on 2026-12-02 |
+| --- | ---: |
+| Stripped `armv7-linux-androideabi` release `echo-bridge` with `codex-embed` | 211,101,972 bytes |
+
+The downloaded [embedded bridge artifact](https://github.com/portpowered/portos-echo/actions/runs/46879972612)
+contained one ELF32 ARM EABI5 executable with interpreter `/system/bin/linker`.
+Its byte count matched the hosted build summary after NDK stripping.
