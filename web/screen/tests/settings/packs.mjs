@@ -379,6 +379,12 @@ test("packs: pending load disables writes, preserves keyboard focus and reports 
 test("packs: narrow and reference viewports retain scrollable native controls, contrast and touch targets", async (t) => {
     const page = await settingsPage(t);
     await load(page);
+    await page.getByText("Advanced", { exact: true }).click();
+    await page.getByLabel("Pack HTTPS URL", { exact: true }).waitFor();
+    await page.getByLabel("Pack SHA-256", { exact: true }).waitFor();
+    await page
+        .getByRole("button", { name: "Download pack", exact: true })
+        .waitFor();
     for (const viewport of [
         { width: 1280, height: 800 },
         { width: 640, height: 600 },
@@ -386,7 +392,7 @@ test("packs: narrow and reference viewports retain scrollable native controls, c
         await page.setViewportSize(viewport);
         for (const control of await page
             .locator(
-                ".settings-packs button, .settings-packs input, .settings-packs select",
+                ".settings-packs :is(button, input, select, summary):visible",
             )
             .all()) {
             await control.scrollIntoViewIfNeeded();
@@ -433,22 +439,26 @@ test("packs: narrow and reference viewports retain scrollable native controls, c
                 };
                 return [
                     ...root.querySelectorAll(
-                        "h2,h3,p,label,button,input,select",
+                        "h2,h3,p,label,button,input,select,summary",
                     ),
-                ].map((node) => {
-                    let background = node;
-                    while (
-                        getComputedStyle(background).backgroundColor ===
-                            "rgba(0, 0, 0, 0)" &&
-                        background.parentElement
-                    )
-                        background = background.parentElement;
-                    const a = luminance(getComputedStyle(node).color);
-                    const b = luminance(
-                        getComputedStyle(background).backgroundColor,
-                    );
-                    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-                });
+                ]
+                    .filter((node) => node.getClientRects().length)
+                    .map((node) => {
+                        let background = node;
+                        while (
+                            getComputedStyle(background).backgroundColor ===
+                                "rgba(0, 0, 0, 0)" &&
+                            background.parentElement
+                        )
+                            background = background.parentElement;
+                        const a = luminance(getComputedStyle(node).color);
+                        const b = luminance(
+                            getComputedStyle(background).backgroundColor,
+                        );
+                        return (
+                            (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+                        );
+                    });
             });
         for (const ratio of contrasts)
             assert.ok(ratio >= 4.5, `pack text contrast ${ratio}`);
