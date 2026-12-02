@@ -112,6 +112,8 @@ fn t3_install_disk_preflight_reserves_full_state_for_unmarked_native_bundle() ->
             "--from-dir",
         ])
         .arg(bundle)
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("NO_PROXY", "")
         .output()?;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
