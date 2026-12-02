@@ -133,6 +133,8 @@ test("settings V2 displays configured options and submits only changed requested
     );
     await unlink.press("Tab");
     await page.getByRole("button", { name: "Load screen packs" }).press("Tab");
+    await page.getByText("Screen packs", { exact: true }).press("Tab");
+    await page.getByText("Advanced", { exact: true }).press("Tab");
     assert.equal(
         await openai.evaluate((node) => node === document.activeElement),
         true,

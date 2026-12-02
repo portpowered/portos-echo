@@ -61,6 +61,21 @@ jobs:
           python3 -c 'import re,sys; sys.exit(not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?", sys.argv[1]))' "$RELEASE_VERSION"
           make dist DIST_VERSION="$RELEASE_VERSION"
           python3 tests/test_release_kit.py --assets dist
+      - name: Generate and validate the screen-pack release index
+        shell: sh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "$RELEASE_EVENT" = push ]; then
+            RELEASE_VERSION=${RELEASE_REF_NAME#v}
+          fi
+          python3 -B scripts/screenpacks-index.py --dist dist --tag "v$RELEASE_VERSION" \
+            --repository "$RELEASE_REPOSITORY" --out dist/screenpacks
+          python3 -B tests/test_screenpacks_index.py --verify dist/screenpacks --dist dist \
+            --tag "v$RELEASE_VERSION" --repository "$RELEASE_REPOSITORY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: echo-release-${{ github.sha }}
@@ -73,6 +88,8 @@ jobs:
             dist/install.sh
             dist/install.ps1
             dist/SHA256SUMS
+            dist/screenpacks/screenpacks.json
+            dist/screenpacks/*.preview.png
           if-no-files-found: error
           retention-days: 7
   publish:
@@ -100,4 +117,5 @@ jobs:
           gh release create "$RELEASE_TAG" dist/echo-*-armv7.tar.gz dist/default-*.screenpack.tar.gz \
             dist/companion-0.2.2.screenpack.tar.gz \
             dist/echo-setup-*-linux-x86_64 dist/echo-setup-*-windows-x86_64.exe \
-            dist/install.sh dist/install.ps1 dist/SHA256SUMS --verify-tag --notes-from-tag
+            dist/install.sh dist/install.ps1 dist/SHA256SUMS \
+            dist/screenpacks/screenpacks.json dist/screenpacks/*.preview.png --verify-tag --notes-from-tag

@@ -19,7 +19,7 @@ const packStyles = 'link[rel="stylesheet"][href*="/screen-packs/v1/"]';
 // Each journey owns its local home, listener, browser context and shutdown.
 export async function open(
     t,
-    { archivePath, template, viewport, initialState },
+    { archivePath, template, viewport, initialState, gallery },
 ) {
     const root = await mkdtemp(join(tmpdir(), "companion-journey-"));
     const home = join(root, "home");
@@ -49,7 +49,7 @@ export async function open(
     );
     const archive = await readFile(archivePath);
     const sha256 = createHash("sha256").update(archive).digest("hex");
-    peer = await archivePeer(root, archive, basename(archivePath));
+    peer = await archivePeer(root, archive, basename(archivePath), gallery);
     const executable = fileURLToPath(
         new URL(
             "../../../../target/debug/examples/screen_pack_fixture",
@@ -63,7 +63,11 @@ export async function open(
     ]();
     next = async () => JSON.parse((await lines.next()).value);
     const command = (value) => child.stdin.write(JSON.stringify(value) + "\n");
-    command({ home, ca: join(root, "ca.pem") });
+    command({
+        home,
+        ca: join(root, "ca.pem"),
+        gallery_peer: gallery ? peer.addr : undefined,
+    });
     ({ ready } = await next());
     assert.ok(Number.isInteger(ready));
     async function send(state) {
@@ -151,6 +155,7 @@ export async function open(
         api,
         next,
         outside,
+        origin,
     };
 }
 

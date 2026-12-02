@@ -42,6 +42,7 @@ test("packs: explicit empty catalog, queued install, safe failure and pairing st
         0,
     );
     assert.equal((await calls(page)).at(-1).url, base + token);
+    await page.getByText("Advanced", { exact: true }).click();
     const url = page.getByLabel("Pack HTTPS URL", { exact: true });
     const sha = page.getByLabel("Pack SHA-256", { exact: true });
     await url.fill("https://127.0.0.1/template.screenpack.tar.gz");

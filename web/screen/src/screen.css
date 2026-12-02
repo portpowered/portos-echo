@@ -651,6 +651,24 @@ main.settings-open {
     background: var(--color-muted);
     color: var(--color-muted-foreground);
 }
+.settings-packs .pack-gallery-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: var(--space-3);
+    margin: var(--space-3) 0;
+    padding: 0;
+    list-style: none;
+}
+.settings-packs .pack-gallery-list:empty {
+    display: none;
+}
+.settings-packs .pack-gallery .pack-card {
+    border: var(--portos-control-border-size) solid var(--color-border);
+}
+.settings-packs .pack-gallery .pack-card h3,
+.settings-packs .pack-gallery .pack-card p {
+    margin: 0;
+}
 .screen-pack {
     position: fixed;
     left: var(--pack-x);

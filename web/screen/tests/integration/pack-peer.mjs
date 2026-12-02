@@ -10,6 +10,7 @@ export async function archivePeer(
     root,
     archive,
     name = "template.screenpack.tar.gz",
+    handle,
 ) {
     const openssl = (...args) =>
         execFileSync("openssl", args, { cwd: root, stdio: "pipe" });
@@ -76,19 +77,28 @@ export async function archivePeer(
         },
         (request, response) => {
             requests.push(request.url);
+            if (handle?.(request, response)) return;
             response.writeHead(200, { "Content-Length": archive.length });
             response.end(archive);
         },
     );
-    peer.listen(0, "127.0.0.1");
-    await once(peer, "listening");
+    async function listen(port) {
+        peer.listen(port, "127.0.0.1");
+        await once(peer, "listening");
+    }
+    function close() {
+        return new Promise((resolve) => {
+            peer.closeAllConnections();
+            peer.close(resolve);
+        });
+    }
+    await listen(0);
+    const port = peer.address().port;
     return {
-        url: `https://127.0.0.1:${peer.address().port}/${name}`,
+        addr: `127.0.0.1:${port}`,
+        url: `https://127.0.0.1:${port}/${name}`,
         requests,
-        close: () =>
-            new Promise((resolve) => {
-                peer.closeAllConnections();
-                peer.close(resolve);
-            }),
+        close,
+        resume: () => listen(port),
     };
 }

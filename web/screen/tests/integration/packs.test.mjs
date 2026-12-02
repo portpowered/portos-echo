@@ -242,6 +242,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
             .count(),
         1,
     );
+    await page.getByText("Advanced", { exact: true }).click();
     await page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
     await page.getByLabel("Pack SHA-256", { exact: true }).fill(f.sha256);
     await page
@@ -360,6 +361,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
     await playing(page, "idle.webm");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await refresh(page);
+    await page.getByText("Advanced", { exact: true }).click();
     await page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
     await page.getByLabel("Pack SHA-256", { exact: true }).fill("0".repeat(64));
     await page

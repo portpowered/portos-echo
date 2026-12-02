@@ -1,5 +1,6 @@
 import { decodeSaved } from "./api";
 import { actions as actionRow, element } from "./forms";
+import { packGallery } from "./pack-gallery";
 import type { Section, Track } from "./forms";
 import {
     decodeJob,
@@ -140,6 +141,8 @@ export function packControls(
     actions: string,
     perform: Perform,
     track: Track,
+    lifetime: AbortSignal,
+    openWifi: (() => void) | undefined,
 ): HTMLElement {
     const section = element("section");
     section.className = "settings-packs";
@@ -147,7 +150,21 @@ export function packControls(
     const catalog = element("div");
     const refresh = element("button", "Load screen packs");
     refresh.type = "button";
-    section.append(element("h2", "Presentation"), refresh, catalog);
+    const advanced = element("details");
+    advanced.className = "settings-section";
+    const advancedSummary = element("summary", "Advanced");
+    advanced.append(advancedSummary, installForm(actions, perform));
+    const gallery = packGallery(actions, lifetime, openWifi, () => {
+        advanced.open = true;
+        advancedSummary.focus();
+    });
+    section.append(
+        element("h2", "Presentation"),
+        refresh,
+        catalog,
+        gallery,
+        advanced,
+    );
     // Every render builds a new selection; the panel tracks the current one.
     let selection: Section | undefined;
     track({
@@ -241,7 +258,7 @@ export function packControls(
                     "The selected pack is unavailable. Using the built-in appearance.",
                 ),
             );
-        catalog.append(form, installForm(actions, perform));
+        catalog.append(form);
         for (const job of data.jobs)
             catalog.append(
                 element(
@@ -277,12 +294,7 @@ function installForm(actions: string, perform: Perform) {
     const shaLabel = element("label", "Pack SHA-256");
     urlLabel.append(url);
     shaLabel.append(sha);
-    form.append(
-        element("h3", "Add from URL"),
-        urlLabel,
-        shaLabel,
-        element("button", "Download pack"),
-    );
+    form.append(urlLabel, shaLabel, element("button", "Download pack"));
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         const body = { version: 1, url: url.value, sha256: sha.value };

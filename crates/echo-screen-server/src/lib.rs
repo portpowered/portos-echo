@@ -71,6 +71,15 @@ impl ScreenServer {
         self.camera.clone()
     }
 
+    /// Route gallery HTTPS requests to the local release peer in the T3 fixture.
+    ///
+    /// Set this before starting pack downloads. The peer uses the configured
+    /// CA bundle and must be loopback.
+    #[doc(hidden)]
+    pub fn set_pack_gallery_test_peer(&mut self, peer: SocketAddr) -> bool {
+        !self.downloads_started && peer.ip().is_loopback() && self.pack_files.gallery_peer.set(peer).is_ok()
+    }
+
     /// Install configured pins serially outside the voice path. Listener lifetime
     /// owns cancellation and joins synchronous validation before shutdown returns.
     /// Failures retain existing installed directories and never stop the server.
@@ -85,6 +94,10 @@ impl ScreenServer {
             return receive;
         }
         self.downloads_started = true;
+        let _ = self.pack_files.gallery.set(packs::gallery::Gallery::new(
+            ca.clone(),
+            self.pack_files.gallery_peer.get().copied(),
+        ));
         let _ = self.pack_files.root.set(home.join("screens"));
         let (requests, inbox) = mpsc::channel(4);
         let _ = self.pack_files.requests.set(requests);

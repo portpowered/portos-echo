@@ -154,7 +154,7 @@ fn has_null(value: &serde_json::Value) -> bool {
     }
 }
 
-fn name(value: &str) -> bool {
+pub(super) fn name(value: &str) -> bool {
     value.len() <= 48
         && value.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
         && value
@@ -162,7 +162,7 @@ fn name(value: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn version(value: &str) -> bool {
+pub(super) fn version(value: &str) -> bool {
     let (release, pre) = value.split_once('-').map_or((value, None), |(v, p)| (v, Some(p)));
     let parts: Vec<_> = release.split('.').collect();
     parts.len() == 3
