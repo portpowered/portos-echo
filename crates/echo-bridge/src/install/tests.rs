@@ -51,13 +51,14 @@ thread_local! {
 }
 
 fn record_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
+    let inode = file.metadata().map_err(|_| "inspect fixture owner")?.ino();
     OWNERS.with(|owners| {
         owners
             .lock()
-            .unwrap()
-            .insert(file.metadata().unwrap().ino(), (uid, gid))
-    });
-    Ok(())
+            .map_err(|_| "lock fixture owners")?
+            .insert(inode, (uid, gid));
+        Ok(())
+    })
 }
 
 struct Fixture {
@@ -137,7 +138,7 @@ impl Fixture {
             root_uid: fs::metadata(root).unwrap().uid(),
             set_owner: record_owner,
         };
-        transaction::run(&files, &mut self.host, &input)
+        transaction::run(&files, &mut self.host, input)
     }
 
     fn path(&self, name: impl AsRef<Path>) -> PathBuf {
@@ -292,6 +293,16 @@ fn t3_a2_device_install_fork_takeover_and_repeat() {
         [Service::Stopped; 2]
     );
     assert!(!fixture.path("system/etc/init/hassmic.rc").exists());
+    check_takeover_data(&fixture);
+    check_metadata(&fixture);
+    let before = snapshot(fixture.root.path());
+    fixture.host.calls.clear();
+    assert_eq!(fixture.call(true), Ok("unchanged"));
+    assert_eq!(snapshot(fixture.root.path()), before);
+    assert_eq!(fixture.host.calls, Vec::<String>::new());
+}
+
+fn check_takeover_data(fixture: &Fixture) {
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture.path(format!("{START}/bin/.install/receipt.json"))).unwrap()).unwrap();
     assert_eq!(receipt["phase"], "active");
@@ -315,12 +326,6 @@ fn t3_a2_device_install_fork_takeover_and_repeat() {
         fs::read_to_string(fixture.path("data/local/echo-bridge/private/bridge.toml")).unwrap(),
         CONFIG
     );
-    check_metadata(&fixture);
-    let before = snapshot(fixture.root.path());
-    fixture.host.calls.clear();
-    assert_eq!(fixture.call(true), Ok("unchanged"));
-    assert_eq!(snapshot(fixture.root.path()), before);
-    assert_eq!(fixture.host.calls, Vec::<String>::new());
 }
 
 fn check_metadata(fixture: &Fixture) {

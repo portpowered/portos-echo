@@ -1,5 +1,5 @@
 //! Athena's model rules and confined domain are derived from the pinned
-//! echo-dot-assist installer (7e0c758, MIT, see third_party/hassmic/LICENSE).
+//! echo-dot-assist installer (7e0c758, MIT, see `third_party/hassmic/LICENSE`).
 
 use std::path::Path;
 

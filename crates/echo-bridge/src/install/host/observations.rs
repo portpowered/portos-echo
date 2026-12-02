@@ -274,13 +274,13 @@ fn prefix(source: &mut File, length: u64) -> Result<String> {
 }
 
 #[derive(Deserialize)]
-struct Run<'a> {
+struct TraceFrame<'a> {
     event: &'a str,
     run_id: Option<&'a str>,
     provider_auth_mode: Option<&'a str>,
 }
 
-impl Run<'_> {
+impl TraceFrame<'_> {
     fn sequence(&self) -> Option<u64> {
         self.run_id?
             .strip_prefix("run-")?
@@ -299,7 +299,7 @@ fn run_evidence(trace: impl Read) -> Result<bool> {
         if !frame.ends_with(b"\n") {
             return Ok(false);
         }
-        if let Ok(run) = serde_json::from_slice::<Run<'_>>(&frame)
+        if let Ok(run) = serde_json::from_slice::<TraceFrame<'_>>(&frame)
             && let Some(id) = run.sequence()
             && matches!(run.provider_auth_mode, Some("chatgpt" | "api_key"))
         {

@@ -277,11 +277,11 @@ fn restore_a2_policy(ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
     mount(ops, Volume::Vendor, false)?;
     let retired = p.saved_policy.with_file_name("a2.saved");
     if files::exists(&retired)? {
-        if !files::exists(&p.saved_policy)? {
+        if files::exists(&p.saved_policy)? {
+            files::remove(&retired)?;
+        } else {
             files::rename(&p.policy, &p.saved_policy)?;
             files::rename(&retired, &p.policy)?;
-        } else {
-            files::remove(&retired)?;
         }
     }
     Ok(())

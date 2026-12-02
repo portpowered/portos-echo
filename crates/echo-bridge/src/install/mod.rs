@@ -10,7 +10,8 @@ mod host;
 mod payload;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod policy;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod transaction;
@@ -29,10 +30,10 @@ struct Install {
 pub(super) fn dispatch(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let args: Vec<_> = args.into_iter().collect();
     #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
-    if let Some((head, tail)) = args.split_first() {
-        if head == "--host" || head == "--host-child" {
-            return report(host::dispatch(head == "--host-child", tail));
-        }
+    if let Some((head, tail)) = args.split_first()
+        && (head == "--host" || head == "--host-child")
+    {
+        return report(host::dispatch(head == "--host-child", tail));
     }
     if let [help] = args.as_slice()
         && (help == "--help" || help == "-h")

@@ -1,4 +1,7 @@
-use std::process::{Command, Output};
+use std::{
+    io::Write as _,
+    process::{Command, Output},
+};
 
 use super::*;
 
@@ -12,7 +15,6 @@ fn transaction_child() {
     };
     let root = PathBuf::from(std::env::var_os("ECHO_SETUP_TEST_ROOT").unwrap());
     let response = response(&root, &operation);
-    use std::io::Write as _;
     writeln!(
         std::io::stdout(),
         "\nTRANSACTION={}",
@@ -153,21 +155,7 @@ fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
         service::forward_replies(fixture.root.path(), service.screen_address, service.address).unwrap();
         assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
     }
-    fixture.write("reject-candidate", b"");
-    let release = bundle(&fixture, "0.2.2");
-    let extra = ["--from-dir".as_ref(), release.as_os_str()];
-    assert_eq!(
-        assert_result(&cli(&fixture, "update", &extra), 1)["error"],
-        "a2_version_mismatch"
-    );
-    let status = assert_result(&cli(&fixture, "status", &[]), 0);
-    assert_eq!(status["versions"]["current"], "0.2.1");
-    assert_eq!(status["process_user"], "nobody");
-    fs::remove_file(fixture.path("reject-candidate")).unwrap();
-    assert_eq!(assert_result(&cli(&fixture, "rollback", &[]), 0)["ok"], true);
-    let status = assert_result(&cli(&fixture, "status", &[]), 0);
-    assert_eq!(status["versions"]["current"], "0.2.1");
-    assert!(status["versions"]["previous"].is_null());
+    check_failed_candidate_and_rollback(&fixture);
     assert_eq!(
         assert_result(&cli(&fixture, "uninstall", &["--purge".as_ref()]), 0)["purged"],
         true
@@ -185,9 +173,26 @@ fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
             .map(|entry| entry.unwrap().file_name())
             .any(|name| name.to_string_lossy().starts_with("echo-setup-"))
     );
-    use std::io::Write as _;
     writeln!(
         std::io::stdout(),
         "A2 native witness: install=0.2.0 update=0.2.1 fallback=0.2.1 failed_update=1 rollback=0.2.1 purged=true reboot=1 forwards=0 stages=0"
     ).unwrap();
+}
+
+fn check_failed_candidate_and_rollback(fixture: &Fixture) {
+    fixture.write("reject-candidate", b"");
+    let release = bundle(fixture, "0.2.2");
+    let extra = ["--from-dir".as_ref(), release.as_os_str()];
+    assert_eq!(
+        assert_result(&cli(fixture, "update", &extra), 1)["error"],
+        "a2_version_mismatch"
+    );
+    let status = assert_result(&cli(fixture, "status", &[]), 0);
+    assert_eq!(status["versions"]["current"], "0.2.1");
+    assert_eq!(status["process_user"], "nobody");
+    fs::remove_file(fixture.path("reject-candidate")).unwrap();
+    assert_eq!(assert_result(&cli(fixture, "rollback", &[]), 0)["ok"], true);
+    let status = assert_result(&cli(fixture, "status", &[]), 0);
+    assert_eq!(status["versions"]["current"], "0.2.1");
+    assert!(status["versions"]["previous"].is_null());
 }

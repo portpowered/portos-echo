@@ -172,7 +172,7 @@ impl Paths {
     }
 }
 
-pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: &Install) -> Result<&'static str> {
+pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: Install) -> Result<&'static str> {
     let lock = files.protected(&files.path("/data/local"))?;
     lock.try_lock().map_err(|_| "installer already running")?;
     let paths = Paths::new(files);
@@ -180,12 +180,18 @@ pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: &Install) -> 
     if files::exists(&paths.work)? {
         return read_active(files, &paths).map(|_| "unchanged");
     }
-    let stage = input.stage.as_ref().ok_or("fresh install requires --stage")?;
-    let tool = files.path(input.magiskpolicy.to_str().ok_or("invalid policy tool path")?);
+    let Install {
+        magiskpolicy,
+        stage,
+        reboot,
+        host_stage,
+    } = input;
+    let stage = stage.ok_or("fresh install requires --stage")?;
+    let tool = files.path(magiskpolicy.to_str().ok_or("invalid policy tool path")?);
     ops.verify_policy_tool(files, &tool)?;
     let stage = files.path(stage.to_str().ok_or("invalid stage path")?);
     let next = paths.bin.join(layout::NEXT);
-    let candidate = if input.host_stage {
+    let candidate = if host_stage {
         if files::exists(&next)? {
             return Err("a staged candidate already exists");
         }
@@ -194,9 +200,9 @@ pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: &Install) -> 
         next.clone()
     };
     let release = Release::verify(files, &stage, &candidate)?;
-    let plan = Plan::inspect(files, ops, &paths, release, input.host_stage.then_some(candidate))?;
+    let plan = Plan::inspect(files, ops, &paths, release, host_stage.then_some(candidate))?;
     let result =
-        effects::create_layout(files, &missing).and_then(|()| activate(files, ops, &paths, &plan, &tool, input.reboot));
+        effects::create_layout(files, &missing).and_then(|()| activate(files, ops, &paths, &plan, &tool, reboot));
     if result.is_err() && !files::exists(&paths.work)? {
         for path in missing.into_iter().rev() {
             files::remove_empty_directory(path)?;

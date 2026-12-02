@@ -217,19 +217,23 @@ fn t3_a2_device_lifecycle_uninstall_restores_before_purge() {
         );
         fixture.host.services.remove("portos_echo");
         assert_eq!(action(&mut fixture, Action::FinishRetirement), Ok("retired".to_owned()));
-        assert_eq!(fixture.path("system/etc/init/hassmic.rc").exists(), has_fork);
-        assert!(!fixture.path("system/etc/init/portos-echo.rc").exists());
-        assert_eq!(
-            fs::read(fixture.path("vendor/etc/selinux/precompiled_sepolicy")).unwrap(),
-            b"original policy"
-        );
-        assert_eq!(fixture.path(format!("{START}/home")).exists(), !purge);
-        assert_eq!(fixture.path(format!("{START}/private")).exists(), !purge);
-        assert_eq!(
-            fixture.path("data/local/echo-bridge/private/preferences").exists(),
-            has_fork
-        );
-        assert!(!fixture.path(format!("{START}/bin/.install")).exists());
-        assert!(fixture.host.calls.contains(&"restored boot effects".to_owned()));
+        check_retired_tree(&fixture, has_fork, purge);
     }
+}
+
+fn check_retired_tree(fixture: &Fixture, has_fork: bool, purge: bool) {
+    assert_eq!(fixture.path("system/etc/init/hassmic.rc").exists(), has_fork);
+    assert!(!fixture.path("system/etc/init/portos-echo.rc").exists());
+    assert_eq!(
+        fs::read(fixture.path("vendor/etc/selinux/precompiled_sepolicy")).unwrap(),
+        b"original policy"
+    );
+    assert_eq!(fixture.path(format!("{START}/home")).exists(), !purge);
+    assert_eq!(fixture.path(format!("{START}/private")).exists(), !purge);
+    assert_eq!(
+        fixture.path("data/local/echo-bridge/private/preferences").exists(),
+        has_fork
+    );
+    assert!(!fixture.path(format!("{START}/bin/.install")).exists());
+    assert!(fixture.host.calls.contains(&"restored boot effects".to_owned()));
 }

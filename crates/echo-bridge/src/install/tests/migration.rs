@@ -44,7 +44,7 @@ fn t3_a2_device_install_rejects_untrusted_optional_config_before_effects() {
     symlink(config, fixture.path("data/local/stage/.host-config")).unwrap();
     assert_eq!(fixture.call_staged(false, true), Err("open install file"));
     assert!(!fixture.path(START).exists());
-    assert!(fixture.host.calls.is_empty());
+    assert_eq!(fixture.host.calls, Vec::<String>::new());
     assert_eq!(fixture.host.mounts, (true, true));
 }
 

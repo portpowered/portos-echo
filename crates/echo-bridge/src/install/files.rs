@@ -38,9 +38,8 @@ impl Files<'_> {
         let mut dir = open_dir(self.root)?;
         self.check_root_dir(&dir)?;
         for (index, segment) in relative.components().enumerate() {
-            let segment = match segment {
-                std::path::Component::Normal(segment) => segment,
-                _ => return Err("untrusted directory"),
+            let std::path::Component::Normal(segment) = segment else {
+                return Err("untrusted directory");
             };
             dir = unix::openat(&dir, segment, OPEN | OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())
                 .map(File::from)

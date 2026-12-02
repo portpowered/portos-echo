@@ -7,6 +7,7 @@ use std::{
 };
 
 use echo_boot::Result;
+use echo_core_api::{Clock, SystemClock};
 use rustix::{
     fs::{XattrFlags, fchown, fgetxattr, fsetxattr},
     mount::{MountFlags, mount_remount},
@@ -42,7 +43,7 @@ pub(super) fn run(input: Install) -> Result<&'static str> {
         root_uid: 0,
         set_owner,
     };
-    transaction::run(&files, &mut Android::open()?, &input)
+    transaction::run(&files, &mut Android::open()?, input)
 }
 
 pub(super) fn set_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {
@@ -123,12 +124,11 @@ impl Android {
                 }
                 Ok(buffer)
             };
-            match tokio::time::timeout(deadline, exchange).await {
-                Ok(Ok(buffer)) => Ok(buffer),
-                _ => {
-                    let _ = child.kill().await;
-                    Err(failure)
-                }
+            if let Ok(Ok(buffer)) = tokio::time::timeout(deadline, exchange).await {
+                Ok(buffer)
+            } else {
+                let _ = child.kill().await;
+                Err(failure)
             }
         })
     }
@@ -196,8 +196,8 @@ impl System for Android {
             DEADLINE,
             "change legacy init service",
         )?;
-        let deadline = std::time::Instant::now() + DEADLINE;
-        while std::time::Instant::now() < deadline {
+        let deadline = SystemClock.now().monotonic + DEADLINE;
+        while SystemClock.now().monotonic < deadline {
             if self.service(name) == Ok(state) {
                 return Ok(());
             }
