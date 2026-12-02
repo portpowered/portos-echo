@@ -40,7 +40,7 @@ impl Worker {
     async fn activate(&self, id: String, prepared: archive::Prepared) -> Result<String, &'static str> {
         // A new Default could otherwise be picked by a catalog reader while
         // its settings transaction is pending or after a precommit refusal.
-        let _tree = self.files.tree.lock().await;
+        let _tree = self.files.tree.write().await;
         let published = {
             let core = self.core.lock().await;
             if !core.accepting() || *self.stop.borrow() || self.drain.borrow().is_some() {

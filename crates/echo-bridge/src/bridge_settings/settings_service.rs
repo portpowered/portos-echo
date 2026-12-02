@@ -350,24 +350,19 @@ fn commit(
     if pending {
         restart.request();
     }
-    if recorded.is_err() {
-        if activation {
-            return SettingsReply::PackActivationUncertain;
-        }
-        let message = "settings: trace unavailable after commit".into();
-        return if v2 {
-            SettingsReply::PersistenceV2(SettingsErrorV2 {
-                version: SettingsVersionV2,
-                message,
-            })
-        } else {
-            SettingsReply::Persistence(SettingsErrorV1 {
-                version: SettingsVersionV1,
-                message,
-            })
-        };
+    let error = || "settings: trace unavailable after commit".into();
+    match (recorded, activation, v2) {
+        (Ok(()), _, _) => reply,
+        (Err(_), true, _) => SettingsReply::PackActivationUncertain,
+        (Err(_), false, true) => SettingsReply::PersistenceV2(SettingsErrorV2 {
+            version: SettingsVersionV2,
+            message: error(),
+        }),
+        (Err(_), false, false) => SettingsReply::Persistence(SettingsErrorV1 {
+            version: SettingsVersionV1,
+            message: error(),
+        }),
     }
-    reply
 }
 
 fn legacy_v1_cap_only(operation: &SettingsOperation) -> bool {

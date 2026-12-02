@@ -34,7 +34,9 @@ installed identity or fixed failure reason in the bridge trace. Configured and
 interactive downloads share one serial worker. The catalog exposes safe job
 status, available through Settings > Load screen packs.
 
-The installer requires `codex.ca_file` and trusts only those PEM roots. It disables
+The configured and Advanced installers require `codex.ca_file` and trust only
+those PEM roots. The gallery uses the configured bundle if present and the
+system roots otherwise. The installers disable
 proxy use, retries and HTTP downgrade, permits at most three HTTPS redirects and
 bounds each operation to 60 seconds. Missing or unreadable roots fail the download
 without stopping the bridge. A sha256 mismatch is refused before archive parsing

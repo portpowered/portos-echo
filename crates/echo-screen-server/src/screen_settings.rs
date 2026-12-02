@@ -1,4 +1,6 @@
 //! Bounded typed dispatch. The bridge owns validation, persistence and restart.
+mod receipt;
+
 use crate::{
     cancelled,
     screen_core::{Core, PackObservation},
@@ -301,7 +303,7 @@ impl SettingsDispatch {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         };
         let activation = matches!(&operation, SettingsOperation::PackActivation(..));
-        let (reply, mut response) = oneshot::channel();
+        let (reply, response) = oneshot::channel();
         let request = SettingsRequest {
             operation,
             uri,
@@ -322,20 +324,13 @@ impl SettingsDispatch {
         } else if host.try_send(request).is_err() {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
-        tokio::select! {
-            biased;
-            () = cancelled(self.stop) => {},
-            () = crate::draining(self.drain) => {},
-            result = &mut response => return result.unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response()),
-        }
-        // Read any completed commit before deciding whether to discard a new tree.
-        if activation {
-            let _core = self.core.lock().await;
-            return response
-                .try_recv()
-                .unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response());
-        }
-        StatusCode::SERVICE_UNAVAILABLE.into_response()
+        receipt::wait(
+            response,
+            self.stop,
+            self.drain,
+            activation.then_some(self.core.as_ref()),
+        )
+        .await
     }
 }
 

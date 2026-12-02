@@ -19,7 +19,7 @@ pub(crate) use worker::{Downloads, start};
 pub(crate) struct Files {
     pub root: std::sync::OnceLock<std::path::PathBuf>,
     pub busy: std::sync::Arc<tokio::sync::Mutex<()>>,
-    pub tree: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub tree: std::sync::Arc<tokio::sync::RwLock<()>>,
     #[cfg(test)]
     pub waiting: tokio::sync::Notify,
     pub jobs: tokio::sync::Mutex<jobs::Jobs>,
