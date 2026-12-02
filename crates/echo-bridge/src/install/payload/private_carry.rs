@@ -10,23 +10,30 @@ pub(super) fn retain_capability() {
 }
 
 pub(super) fn disposable(path: &Path, kind: FileType) -> bool {
-    let kind = match kind {
-        FileType::Directory => "d",
-        FileType::RegularFile => "f",
-        _ => return false,
-    };
-    let Some((_, table)) = ADAPTER.split_once("<<'PRIVATE_CARRY_POLICY'\n") else {
-        return false;
-    };
+    class(path).is_some_and(|(expected, _)| expected == kind)
+}
+
+pub(in crate::install) fn class(path: &Path) -> Option<(FileType, usize)> {
+    let (_, table) = ADAPTER.split_once("<<'PRIVATE_CARRY_POLICY'\n")?;
     table
         .lines()
         .take_while(|line| *line != "PRIVATE_CARRY_POLICY")
-        .filter_map(|line| {
-            let (entry_kind, entry) = line.split_once(' ')?;
-            let (_, pattern) = entry.split_once(' ')?;
-            (kind == entry_kind).then_some(Path::new(pattern))
+        .find_map(|line| {
+            let (kind, entry) = line.split_once(' ')?;
+            let (class, pattern) = entry.split_once(' ')?;
+            if !matches_leaf(path, Path::new(pattern)) {
+                return None;
+            }
+            let class = ["tmp", "cache", "sqlite", "logs", "trace"]
+                .iter()
+                .position(|label| *label == class)?;
+            let kind = match kind {
+                "d" => FileType::Directory,
+                "f" => FileType::RegularFile,
+                _ => return None,
+            };
+            Some((kind, class))
         })
-        .any(|pattern| matches_leaf(path, pattern))
 }
 
 fn matches_leaf(path: &Path, pattern: &Path) -> bool {

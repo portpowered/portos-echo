@@ -74,6 +74,14 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
 }
 
 pub(super) fn capacity(root: &Path, command: &str) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    if matches!(
+        command,
+        "sh -s -- --device install-free" | "sh -s -- --device reclaim-caches"
+    ) {
+        driver::adapter(root, command)?;
+        return Ok(true);
+    }
     if !command.starts_with("sh -s -- --device install-capacity ") {
         return Ok(false);
     }
@@ -114,6 +122,7 @@ pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
 fn installed(root: &Path, operation: &str) -> io::Result<()> {
     match operation {
         "owner" => io::stdout().write_all(&fs::read(root.join("a2-installed"))?),
+        "reclaim-caches" => std::process::exit(1),
         "startup" | "status" if root.join("needs-signin").exists() => writeln!(
             io::stdout(),
             "process=stopped\nprocess_user=unavailable\nuptime_seconds=unavailable\nhassmic_link=unavailable\nversion_current=0.2.0\nversion_previous=null"

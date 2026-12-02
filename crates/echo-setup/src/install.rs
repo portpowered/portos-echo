@@ -13,6 +13,7 @@ pub(crate) mod a2;
 pub mod api_key;
 mod disk_preflight;
 mod policy;
+mod reclaim;
 mod stage;
 
 /// The pinned policy digest used in public integrity diagnostics.
@@ -97,7 +98,7 @@ async fn install_with_policy(
     let implicit = can_resume_without_release(options);
     let input = prepared_input(options, &scratch, cancelled, implicit).await?;
     let bundle = input.as_ref().map(Input::bundle);
-    let (policy, deferred_policy) = if options.install_path == Some(InstallPath::A2) {
+    let (mut policy, mut deferred_policy) = if options.install_path == Some(InstallPath::A2) {
         (Some(cancelled.until(fetch_policy).await?), None)
     } else {
         (None, Some(fetch_policy))
@@ -128,6 +129,12 @@ async fn install_with_policy(
         return a2::update(&adb, &scratch, release, options, key.as_ref(), setup, cancelled).await;
     }
     let staging = input.as_ref().filter(|_| owner != InstallPath::A2);
+    if options.reclaim_caches
+        && staging.is_some()
+        && let Some(fetch) = deferred_policy.take()
+    {
+        policy = Some(cancelled.until(fetch).await?);
+    }
     ready_to_install(&adb, InstallPath::A2, staging, options, &mut instruct, cancelled).await?;
     let policy = match deferred_policy {
         Some(fetch) if owner != InstallPath::A2 => Some(cancelled.until(fetch).await?),
@@ -151,12 +158,16 @@ async fn ready_to_install(
     path: InstallPath,
     staging: Option<&Input>,
     options: &Options,
-    instruct: impl FnMut(&str) -> Result<()>,
+    mut instruct: impl FnMut(&str) -> Result<()>,
     cancelled: &crate::Cancellation,
 ) -> Result<()> {
     match path {
         InstallPath::Legacy => adb.require_legacy().await?,
         InstallPath::A2 => a2::require_root(adb).await?,
+    }
+    if options.reclaim_caches && staging.is_some() {
+        disk_preflight::free(adb, options, cancelled).await?;
+        reclaim::run(adb, &mut instruct, cancelled).await?;
     }
     if options.command == "install"
         && let Some(input) = staging
@@ -231,9 +242,11 @@ async fn legacy(
     ready_to_install(adb, InstallPath::Legacy, Some(input), options, instruct, cancelled).await?;
     let adapter = scratch.0.join("adapter.sh");
     fs::write(&adapter, ADAPTER).map_err(|_| Failure("temporary_files_failed"))?;
-    let (stopped, output) = adb.script("stop").await?;
-    if !stopped || output != "echo-install: stopped\n" {
-        return Err(Failure("stop_failed"));
+    if !options.reclaim_caches {
+        let (stopped, output) = adb.script("stop").await?;
+        if !stopped || output != "echo-install: stopped\n" {
+            return Err(Failure("stop_failed"));
+        }
     }
     let name = scratch
         .0

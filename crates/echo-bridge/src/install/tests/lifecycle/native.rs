@@ -87,6 +87,19 @@ fn response(root: &Path, operation: &str) -> Result<String> {
         Lifecycle::park(&mut host, &files)?;
         return Ok(String::new());
     }
+    if operation == "reclaim-caches" {
+        let mut frame = String::new();
+        super::super::super::host::reclaim_active(
+            &files,
+            |files| Lifecycle::park(&mut host, files),
+            |files| super::super::super::files::open_dir(&files.path("/data/local/echo/private")),
+            |output| {
+                frame.push_str(output);
+                Ok(())
+            },
+        )?;
+        return Ok(frame);
+    }
     let mut transaction = |action| transaction::lifecycle::run(&files, &mut host, action);
     match operation {
         "owner" => transaction::active_receipt(&files)?

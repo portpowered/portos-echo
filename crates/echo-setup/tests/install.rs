@@ -20,6 +20,10 @@ mod a2_install;
 mod disk_preflight;
 
 #[cfg(target_os = "linux")]
+#[path = "a2/reclaim/journeys.rs"]
+mod reclaim;
+
+#[cfg(target_os = "linux")]
 #[path = "a2/quickstart_release.rs"]
 mod quickstart_release;
 

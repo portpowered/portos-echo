@@ -145,9 +145,9 @@ if [ "$1" = --help ]; then
 fi
 command_name=$1
 shift
-case $command_name in signin | ensure-signin | link | screen-setup | api-key | api-key-status) [ "$device_mode" = true ] || usage ;;
+case $command_name in signin | ensure-signin | link | screen-setup | api-key | api-key-status | reclaim-caches) [ "$device_mode" = true ] || usage ;;
 esac
-case $command_name in install | start | stop | status | uninstall | doctor | rollback | signin | ensure-signin | link | screen-setup | api-key | api-key-status) ;; *) usage ;; esac
+case $command_name in install | start | stop | status | uninstall | doctor | rollback | signin | ensure-signin | link | screen-setup | api-key | api-key-status | reclaim-caches) ;; *) usage ;; esac
 config='' bridge='' codex='' ca='' force=false purge=false seen=' '
 while [ "$#" -gt 0 ]; do
   flag=$1
@@ -328,6 +328,10 @@ stop_bridge() {
   [ "$running" = 0 ] || fail 'bridge did not stop; no process was signalled'
   run_adb shell "rm -rf '$device/private/run'"
 }
+if [ "$command_name" = reclaim-caches ]; then
+  release_reclaim "$device/private"
+  exit
+fi
 if [ "$command_name" = stop ]; then
   stop_bridge
   printf '%s\n' 'echo-install: stopped'

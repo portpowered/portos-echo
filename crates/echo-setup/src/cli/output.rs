@@ -105,6 +105,7 @@ fn install_fix(error: &str) -> &'static str {
     match error {
         "insufficient_device_space" => "Free space on /data and run install again.",
         "device_space_unverified" => "Check the selected device and /data access, then run install again.",
+        "reclaim_failed" => "Inspect installer status and retry or free space manually.",
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
         "a2_root_required" => "Select an already rooted Athena with root adb.",
         "native_release_requires_a2" => "Use the native install path or select a verified format 1 release.",

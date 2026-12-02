@@ -41,10 +41,7 @@ impl Observation {
         for line in frame.lines() {
             let (name, value) = line.split_once('=')?;
             let index = FIELDS.iter().position(|field| *field == name)?;
-            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            if fields[index].replace(value.parse::<u64>().ok()?).is_some() {
+            if fields[index].replace(unsigned(value)?).is_some() {
                 return None;
             }
         }
@@ -99,6 +96,22 @@ impl Observation {
     }
 }
 
+pub(super) fn unsigned(value: &str) -> Option<u64> {
+    if value.bytes().all(|byte| byte.is_ascii_digit()) {
+        value.parse().ok()
+    } else {
+        None
+    }
+}
+
+pub(super) async fn free(adb: &Adb, options: &Options, cancelled: &Cancellation) -> Result<()> {
+    let frame = observe(adb, "install-free", options, cancelled).await?;
+    unsigned(frame.strip_suffix('\n').ok_or(UNVERIFIED)?)
+        .and_then(|kib| kib.checked_mul(1024))
+        .ok_or(UNVERIFIED)?;
+    Ok(())
+}
+
 pub(super) async fn check(
     adb: &Adb,
     input: &Input,
@@ -113,20 +126,26 @@ pub(super) async fn check(
         InstallPath::Legacy => "install-capacity legacy",
         InstallPath::A2 => "install-capacity a2",
     };
-    let observed = cancelled
+    let frame = observe(adb, operation, options, cancelled).await?;
+    Observation::parse(&frame, use_filtered)
+        .ok_or(UNVERIFIED)?
+        .admit(release, instruct)
+}
+
+async fn observe(adb: &Adb, operation: &str, options: &Options, cancelled: &Cancellation) -> Result<String> {
+    cancelled
         .until(async {
             let deadline = Duration::from_secs(options.timeout_seconds);
-            let (success, frame) = tokio::time::timeout(deadline, adb.script(operation))
+            let (success, frame) = tokio::time::timeout(deadline, adb.adapter(operation))
                 .await
                 .map_err(|_| UNVERIFIED)?
                 .map_err(|_| UNVERIFIED)?;
             if !success {
                 return Err(UNVERIFIED);
             }
-            Observation::parse(&frame, use_filtered).ok_or(UNVERIFIED)
+            Ok(frame)
         })
-        .await?;
-    observed.admit(release, instruct)
+        .await
 }
 
 fn has_filter(path: &Path) -> Result<bool> {

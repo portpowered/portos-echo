@@ -185,3 +185,53 @@ async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
     )?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
+    let executable = driver()?;
+    let (root, mut options) = quickstart_fixture()?;
+    make_native(&root)?;
+    seed_device(&root, &executable)?;
+    seed_fork(&root, 1_363_148)?;
+    install(&root, &mut options).await?;
+    let active = root.0.join(A2);
+    let config = fs::read(active.join("private/bridge.toml"))?;
+    for leaf in DISPOSABLE {
+        write(&active.join(leaf), b"cache")?;
+    }
+    for (leaf, bytes) in RETAINED {
+        write(&active.join(leaf), bytes)?;
+    }
+    fs::remove_file(root.0.join("ledger"))?;
+    options.from_dir = Some(root.0.join("bundle"));
+    options.reclaim_caches = true;
+    let _service = ready(&root)?;
+    let messages = run_setup(&root, &options).await?;
+    let totals = "Reclaimed caches: codex-home/logs_*.sqlite 15 bytes, bridge.log rotations 10 bytes, bridge.trace rotations 10 bytes, codex-home/.tmp 5 bytes, codex-home/cache 5 bytes.";
+    assert_eq!(messages.iter().filter(|message| message.as_str() == totals).count(), 1);
+    for leaf in DISPOSABLE {
+        assert!(!active.join(leaf).exists(), "{leaf}");
+    }
+    for (leaf, bytes) in RETAINED {
+        assert_eq!(fs::read(active.join(leaf))?, bytes, "{leaf}");
+    }
+    assert_eq!(fs::read(active.join("private/bridge.toml"))?, config);
+    let ledger = fs::read_to_string(root.0.join("ledger"))?;
+    let probes: Vec<_> = ledger
+        .match_indices("--device install-free")
+        .map(|(index, _)| index)
+        .collect();
+    let reclaim = ledger.find("--host reclaim-caches").ok_or("missing guarded reclaim")?;
+    let startup = ledger.find("--host startup").ok_or("missing resumed startup")?;
+    assert_eq!(probes.len(), 2);
+    assert!(probes[0] < reclaim && reclaim < probes[1] && probes[1] < startup);
+    assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
+    assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+    assert!(!active.join("private/run/stop").exists());
+    writeln!(
+        std::io::stdout(),
+        "F12 active: 9 exact removals, 45 bytes; 9 retained byte matches; two probes; resumed with 0 new stages or reboots"
+    )?;
+    Ok(())
+}

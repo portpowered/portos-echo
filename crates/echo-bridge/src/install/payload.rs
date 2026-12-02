@@ -263,7 +263,7 @@ pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result
 }
 
 #[path = "payload/private_carry.rs"]
-mod private_carry;
+pub(super) mod private_carry;
 
 fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()> {
     private_carry::retain_capability();

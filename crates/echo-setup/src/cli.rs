@@ -9,7 +9,7 @@ pub(crate) const RELEASE_BASE: &str = "https://github.com/portpowered/portos-ech
 pub mod output;
 
 pub const HELP: &str = "echo-setup --help | --version
-echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [OPTIONS]
+echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [--reclaim-caches] [OPTIONS]
 echo-setup update [--version VERSION | --from-dir DIR] [--config FILE] [--openai-api-key-file FILE] [OPTIONS]
 echo-setup status|rollback|doctor [OPTIONS]
 echo-setup uninstall [--purge] [OPTIONS]
@@ -20,6 +20,7 @@ WIFI OPTIONS: --adb PATH --serial DEVICE --json --timeout-seconds N
 Default release matches this executable; never latest. Versions omit leading v.
 Native releases use A2 and require an already rooted Athena. Verified format 1 releases default to legacy.
 Install --force requires a readable --config FILE and replaces only the base config.
+--reclaim-caches removes regenerable caches after a verified bridge stop and rechecks /data.
 --openai-api-key-file writes the key to live.credential_file and skips ChatGPT sign-in;
 the installed config must set [live] mode = api_key. The key is never printed.
 Downloads require HTTPS; explicit http://127.0.0.1:PORT mirrors are for local tests.
@@ -48,6 +49,7 @@ pub struct Options {
     pub from_dir: Option<PathBuf>,
     pub config: Option<PathBuf>,
     pub force: bool,
+    pub reclaim_caches: bool,
     /// Local key file path only; the key itself is read later into `Secret`.
     pub openai_api_key_file: Option<PathBuf>,
     pub adb: Option<PathBuf>,
@@ -97,6 +99,7 @@ impl Options {
                 "--json" => result.json = true,
                 "--purge" => result.purge = true,
                 "--force" => result.force = true,
+                "--reclaim-caches" => result.reclaim_caches = true,
                 _ => result.value(flag, arguments.next().ok_or(Failure("usage"))?)?,
             }
         }
@@ -112,6 +115,7 @@ impl Options {
             from_dir: None,
             config: None,
             force: false,
+            reclaim_caches: false,
             openai_api_key_file: None,
             adb: None,
             serial: None,
@@ -164,6 +168,7 @@ impl Options {
         if (self.purge && self.command != "uninstall")
             || (self.install_path.is_some() && self.command != "install")
             || (self.force && (self.command != "install" || self.config.is_none()))
+            || (self.reclaim_caches && self.command != "install")
             || (!install
                 && [
                     "--version",

@@ -31,7 +31,13 @@ pub(super) async fn install(
     let deadline = deadline(options)?;
     instruct("2. Stage and install A2, then wait for reboot.")?;
     let (version, native) = if owner == InstallPath::A2 {
-        resume(&adb, input).await?
+        let installed = resume(&adb, input).await?;
+        if options.reclaim_caches {
+            super::disk_preflight::free(&adb, options, cancelled).await?;
+            super::reclaim::run(&adb, &mut instruct, cancelled).await?;
+            super::disk_preflight::free(&adb, options, cancelled).await?;
+        }
+        installed
     } else {
         let bundle = input.ok_or(Failure("invalid_bundle"))?;
         fresh(&mut adb, scratch, bundle, options.config.as_deref(), policy, deadline).await?;

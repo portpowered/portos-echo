@@ -19,6 +19,11 @@ setup_observation() {
       setup_install_capacity /data/local "$2" 2>/dev/null || exit 1
       exit 0
       ;;
+    install-free)
+      [ "$#" = 1 ] || exit 1
+      sh -c "$(setup_disk_command)"
+      exit
+      ;;
   esac
 }
 

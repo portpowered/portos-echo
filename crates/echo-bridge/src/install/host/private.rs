@@ -6,7 +6,7 @@ use rustix::fs::{self as unix, AtFlags, Mode, OFlags};
 
 use super::super::files::{self, CORE, Files};
 
-fn private(files: &Files<'_>) -> Result<File> {
+pub(super) fn private(files: &Files<'_>) -> Result<File> {
     let root = files.protected(&files.path(layout::ROOT))?;
     let dir = files::source_dir(&root, Path::new(layout::PRIVATE))?;
     check_dir(&dir)?;
