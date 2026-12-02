@@ -4,6 +4,10 @@ use std::{
 };
 use tokio::process::Command;
 
+pub(super) fn embedded() -> bool {
+    std::env::var("ECHO_LAB_M2_CODEX_LAUNCH").as_deref() == Ok("embedded")
+}
+
 /// A private external fixture owner, never a repository credential directory.
 pub(in crate::lab_run::sim) struct Root(pub PathBuf);
 impl Root {
@@ -61,10 +65,16 @@ pub(super) fn configure(
         .replace("credentials/screen-pairing.txt", "pairing")
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
+    let launch = if embedded() {
+        embedded_environment(command, origin);
+        "launch = 'embedded'\n"
+    } else {
+        ""
+    };
     for (name, contents) in [
         (
             "bridge.toml",
-            format!("{text}\n[codex]\nhome = '{}'\n", root.join("home").display()),
+            format!("{text}\n[codex]\n{launch}home = '{}'\n", root.join("home").display()),
         ),
         ("key", "dummy-local-only\n".into()),
         ("pairing", "synthetic-local-screen".into()),
@@ -85,4 +95,19 @@ pub(super) fn configure(
     ]);
     command.arg(trace);
     Ok(())
+}
+
+fn embedded_environment(command: &mut Command, origin: &str) {
+    command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
+    for key in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ] {
+        command.env(key, origin);
+    }
+    command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
 }

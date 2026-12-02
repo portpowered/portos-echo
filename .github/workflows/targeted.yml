@@ -27,6 +27,11 @@ on:
         type: boolean
         required: false
         default: false
+      codex_embed_m2:
+        description: Build the embedded bridge and run the canonical M2 simulation
+        type: boolean
+        required: false
+        default: false
       release_bundle:
         description: Build and verify the distributable release bundle
         type: boolean
@@ -36,7 +41,7 @@ permissions:
   contents: read
 jobs:
   targeted:
-    if: ${{ inputs.nextest_filter != '' || inputs.scenarios != '' || (!inputs.release_bundle && !inputs.codex_embed_source) }}
+    if: ${{ inputs.nextest_filter != '' || inputs.scenarios != '' || (!inputs.release_bundle && !inputs.codex_embed_source && !inputs.codex_embed_m2) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -127,6 +132,39 @@ jobs:
           make prepare-codex-embed
           python3 -B -m unittest discover -v -s scripts -p test_codex_release.py -k EmbeddedReleaseTests
           python3 -B third_party/codex/test_prepare_source.py
+  codex-embed-m2:
+    if: ${{ inputs.codex_embed_m2 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: test-sim
+          sim: 'true'
+      - name: Build the embedded bridge and run M2
+        env:
+          ECHO_LAB_M2_CODEX_LAUNCH: embedded
+        run: |
+          cargo build --locked -p echo-lab -p echo-bridge -p echo-muse-bridge --bins --features echo-bridge/codex-embed
+          status=0
+          target/debug/echo-lab run tests/scenarios/m2-live-connect.yaml --driver sim \
+            --bridge "$PWD/target/debug/echo-bridge" --out "$RUNNER_TEMP/codex-embed-m2" || status=$?
+          echo "TARGETED_RESULT repeat=1 exit=$status"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: targeted-reports-${{ github.run_id }}-${{ github.run_attempt }}-codex-embed-m2
+          path: ${{ runner.temp }}/codex-embed-m2/report.json
+          if-no-files-found: ignore
+          retention-days: 3
   release-bundle:
     if: ${{ inputs.release_bundle }}
     runs-on: ubuntu-24.04
