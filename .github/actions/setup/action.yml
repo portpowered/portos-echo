@@ -21,6 +21,9 @@ runs:
       run: |
         channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
         rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
+    - name: Restore the workspace's prepared Codex manifests
+      shell: sh
+      run: make prepare-codex-embed
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
       with:
         # The virtual workspace root is absent from rust-cache's package manifests.

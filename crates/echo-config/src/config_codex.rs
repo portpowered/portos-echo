@@ -7,14 +7,15 @@ mod prompts;
 pub use delegate_speed::DelegateSpeed;
 pub use prompts::{LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE};
 
-/// How `binary` is asked to serve: the pinned multi-tool takes the `app-server`
-/// subcommand; a standalone app-server build (the armv7 one on the Echo) takes none.
+/// How the bridge starts Codex. The multi-tool takes the `app-server`
+/// subcommand, while a standalone app-server build takes none.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodexLaunch {
     #[default]
     Subcommand,
     Standalone,
+    Embedded,
 }
 
 /// Hosted read-only search modes admitted by the bridge at the pinned server.
@@ -296,6 +297,9 @@ mod tests {
             .codex;
         assert_eq!(device.launch, CodexLaunch::Standalone);
         assert_eq!(device.ca_file, Some(PathBuf::from("/absent/ca.pem")));
+        let embedded = load("launch = 'embedded'").unwrap().codex;
+        assert_eq!(embedded.launch, CodexLaunch::Embedded);
+        assert_eq!(embedded.binary, None);
         for (codex, expected) in [
             (
                 "launch = 'standalone'",

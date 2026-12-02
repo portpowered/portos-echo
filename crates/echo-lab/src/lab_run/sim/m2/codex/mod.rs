@@ -32,6 +32,7 @@ const LIVE_IDLE_ADVANCE_MS: u64 = 120_000;
 
 #[derive(Default)]
 struct Case {
+    launch: config::Launch,
     earcon: bool,
     fixture: Option<Vec<u8>>,
     host: Option<Process>,
@@ -39,6 +40,7 @@ struct Case {
     playback: Value,
     clock: Value,
     bridge: Option<Process>,
+    codex_children: Option<usize>,
     provider: Option<provider::Provider>,
     collector: Option<tokio::task::JoinHandle<Result<(), String>>>,
     frames: Arc<Mutex<Vec<Value>>>,
@@ -86,20 +88,19 @@ impl Case {
         };
         let port = relay.address.port();
         self.relay = Some(relay);
-        config::configure(&mut command, &root.0, port, origin, &self.trace_path)?;
+        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
-            let path = root.0.join("bridge.toml");
-            let text = std::fs::read_to_string(&path).map_err(|_| "m2: missing private config")?;
-            std::fs::write(path, text.replace("wake_earcon = true", "wake_earcon = false"))
-                .map_err(|_| "m2: cannot disable fixture earcon")?;
+            config::disable_earcon(&root.0)?;
         }
-        self.bridge = Some(Process::start_bridge(&mut command, false)?);
         self.bridge
-            .as_mut()
-            .ok_or("m2: missing bridge")?
+            .insert(Process::start_bridge(&mut command, false)?)
             .expect("bridge.ready")
             .await?;
+        self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
+        if self.codex_children.is_some_and(|count| count != 0) {
+            return Err("m2: embedded bridge owns a child process".into());
+        }
         self.trace = read_trace(&self.trace_path)?;
         let address = self
             .trace
@@ -248,8 +249,14 @@ impl Case {
     }
 }
 
-pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Value, Result<(), String>) {
+pub(super) async fn run(
+    options: &Options,
+    root: &Path,
+    utterance: &Path,
+    launch: config::Launch,
+) -> (Value, Result<(), String>) {
     let mut state = Case {
+        launch,
         earcon: true,
         fixture: finite_pcm(utterance).ok(),
         ..Case::default()
@@ -285,7 +292,7 @@ pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Va
         "calls":observed["calls"].as_array().map(Vec::len),
         "provider_wire":provider::valid(&observed), "refreshes":0, "provider":observed,
         "frames":state.frames.lock().ok().map(|f| f.clone()), "trace":state.trace.records,
-        "reply_pcm":state.playback, "playout_clock":state.clock});
+        "reply_pcm":state.playback, "playout_clock":state.clock, "codex_children":state.codex_children});
     let cleanup = if state.trace_path.is_file() {
         std::fs::remove_file(&state.trace_path)
             .and_then(|()| std::fs::remove_dir(&output))

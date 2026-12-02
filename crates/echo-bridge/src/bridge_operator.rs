@@ -22,7 +22,68 @@ echo-bridge state snapshot --config PATH --tag TAG\n\
 echo-bridge state restore --config PATH (--tag TAG | --last-good)\n\
 echo-bridge state list --config PATH\n\
 echo-bridge device [args...]\n\
+echo-bridge codex tools --json\n\
 echo-bridge notices";
+
+/// Write the default Echo model-facing declarations as one JSON array.
+/// # Errors
+/// Reject invalid grammar and builds without the embedded feature before startup.
+pub fn codex_tools(args: impl IntoIterator<Item = std::ffi::OsString>, out: &mut impl Write) -> Result<(), Error> {
+    if !args.into_iter().eq(["tools", "--json"]) {
+        return Err(Error::Input);
+    }
+    #[cfg(feature = "codex-embed")]
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| Error::Unavailable)?;
+        let declarations = runtime.block_on(default_declarations())?;
+        serde_json::to_writer(&mut *out, &declarations).map_err(|_| Error::Control)?;
+        writeln!(out).map_err(|_| Error::Control)
+    }
+    #[cfg(not(feature = "codex-embed"))]
+    {
+        let _ = out;
+        Err(Error::Prompt("codex tools requires the codex-embed feature"))
+    }
+}
+
+#[cfg(feature = "codex-embed")]
+async fn default_declarations() -> Result<Vec<serde_json::Value>, Error> {
+    let private = tempfile::tempdir().map_err(|_| Error::Unavailable)?;
+    let home = private.path().canonicalize().map_err(|_| Error::Unavailable)?;
+    let web_search = echo_config::WebSearch::default();
+    let mut config = echo_codex::codex_supervisor::SupervisorConfig::new(PathBuf::new(), home.clone());
+    codex_host::embedded_restrictions(&mut config, web_search);
+    // The declaration reader does not submit a turn. Disable provider warmup and
+    // auth here as well so initialization cannot use the operator's provider.
+    config.config_overrides.extend([
+        ("model_provider".into(), "\"declaration_preview\"".into()),
+        ("model_providers.declaration_preview".into(),
+         r#"{name="Declaration preview",base_url="http://127.0.0.1:1/v1",wire_api="responses",supports_websockets=false,supports_standalone_web_search=true}"#.into()),
+    ]);
+    let catalog = crate::bridge_voice::default_session_catalog()?;
+    let settings = echo_codex::ThreadSettings::new(catalog.tools().to_vec()).with_web_search(web_search.as_str());
+    echo_codex_embed::tool_declarations(
+        &home,
+        config.config_overrides,
+        settings,
+        echo_config::DEFAULT_DELEGATE_MODEL,
+    )
+    .await
+    .map_err(|_| Error::Unavailable)
+}
+
+/// Write the notices for components linked into this bridge.
+/// # Errors
+/// Return a fixed diagnostic if the writer fails.
+pub fn notices(out: &mut impl Write) -> Result<(), Error> {
+    echo_device::notices(out).map_err(|_| Error::Control)?;
+    #[cfg(feature = "codex-embed")]
+    echo_codex_embed::notices(out).map_err(|_| Error::Control)?;
+    Ok(())
+}
 
 pub struct Command {
     config: PathBuf,
@@ -92,8 +153,11 @@ impl Command {
         if matches!(self.operation, OperatorCommand::ImportCodex { .. }) {
             return Err(Error::CodexImport);
         }
-        if !matches!(self.operation, OperatorCommand::KillSwitch { .. }) && config.codex.home.is_none() {
-            return Err(Error::CodexHomeRequired);
+        if !matches!(self.operation, OperatorCommand::KillSwitch { .. }) {
+            codex_host::check_launch(config.codex.launch)?;
+            if config.codex.home.is_none() {
+                return Err(Error::CodexHomeRequired);
+            }
         }
         Ok(Prepared {
             config,
@@ -140,6 +204,30 @@ mod tests {
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn codex_tools_requires_exact_json_grammar() {
+        for text in ["", "tools", "tools --json extra", "tools --json --json", "--json"] {
+            let mut out = Vec::new();
+            assert_eq!(
+                codex_tools(args(text).into_iter().map(Into::into), &mut out),
+                Err(Error::Input)
+            );
+            assert_eq!(out, b"");
+        }
+    }
+
+    #[cfg(not(feature = "codex-embed"))]
+    #[test]
+    fn codex_tools_feature_off_rejects_before_writing_output() {
+        let mut out = Vec::new();
+        let result = codex_tools(args("tools --json").into_iter().map(Into::into), &mut out);
+        assert_eq!(
+            result,
+            Err(Error::Prompt("codex tools requires the codex-embed feature"))
+        );
+        assert_eq!(out, b"");
     }
 
     #[test]

@@ -9,6 +9,9 @@ default-run = "echo-lab"
 [lints]
 workspace = true
 
+[features]
+codex-embed = ["echo-bridge/codex-embed"]
+
 [dependencies]
 axum = "0.8"
 base64 = "0.22"

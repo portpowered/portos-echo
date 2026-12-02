@@ -276,7 +276,7 @@ async fn t3_m2_codex_missing_host_preserves_partial_evidence_and_removes_case_di
     let root = tempfile::tempdir().unwrap();
     options.python = root.path().join("missing-python").to_str().unwrap().into();
     let utterance = super::super::tests::utterance();
-    let (measured, result) = run(&options, root.path(), &utterance).await;
+    let (measured, result) = run(&options, root.path(), &utterance, config::Launch::Child).await;
     assert_eq!(result, Err("launch: cannot spawn owned process".into()));
     assert_eq!(measured["provider"], Value::Null);
     assert_eq!(measured["frames"], json!([]));
@@ -472,7 +472,7 @@ pub(super) async fn read(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> (V
 async fn m2_codex_negative_cases_reject_before_admission_and_release_private_homes() {
     for case in ["invalid", "expired"] {
         let options = super::super::tests::options();
-        let (measured, result) = tokio::time::timeout(DEADLINE, rejection::run(&options, case))
+        let (measured, result) = tokio::time::timeout(DEADLINE, rejection::run(&options, case, config::Launch::Child))
             .await
             .unwrap();
         assert_eq!(result, Ok(()), "{measured}");

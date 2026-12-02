@@ -5,7 +5,7 @@
 //! they fail to load or validate and the copy passes, keeps each broken file as
 //! `<name>.rejected-<stamp>`, and installs the store the runtime hooks use.
 use super::{STORE, Store, layout, store_io};
-use crate::bridge_trace::Trace;
+use crate::{bridge_operator::codex_host::check_launch, bridge_trace::Trace};
 use echo_config::BridgeConfig;
 use serde_json::json;
 use std::{
@@ -32,8 +32,7 @@ pub fn boot(args: &[String]) {
     let private = layout::private_dir(&config_path);
     // A missing or broken config without a copy is the caller's start-up error:
     // nothing, not even the run lock, is created beside it.
-    let usable = BridgeConfig::load_with_warnings(&config_path).is_ok();
-    if !config_path.is_file() || !(usable || private.join(LAST_GOOD_CONFIG).is_file()) {
+    if !can_boot(&config_path, &private) {
         return;
     }
     let Some(lock) = run_lock(&private) else { return };
@@ -54,6 +53,9 @@ pub fn boot(args: &[String]) {
         }
         return;
     };
+    if check_launch(base.codex.launch).is_err() {
+        return;
+    }
     let layout = layout::Layout::new(&config_path, &base);
     match repair_settings(&layout, &base) {
         Ok(true) => restored.push(Restored {
@@ -82,6 +84,16 @@ pub fn boot(args: &[String]) {
         updates: std::sync::Mutex::default(),
         _lock: lock,
     });
+}
+
+fn can_boot(config_path: &Path, private: &Path) -> bool {
+    if !config_path.is_file() {
+        return false;
+    }
+    match BridgeConfig::load_with_warnings(config_path) {
+        Ok((base, _)) => check_launch(base.codex.launch).is_ok(),
+        Err(_) => private.join(LAST_GOOD_CONFIG).is_file(),
+    }
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

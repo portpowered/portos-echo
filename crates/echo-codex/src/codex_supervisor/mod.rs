@@ -1,6 +1,7 @@
 //! Private child ownership. Restarts are explicit and never replay caller work.
 mod codex_config;
 mod codex_home;
+mod local;
 use crate::{
     codex_io::RpcIo,
     codex_protocol::initialize_params,
@@ -8,7 +9,8 @@ use crate::{
 };
 pub use codex_config::{HomeMode, Launch, SupervisorConfig};
 use codex_home::ReservedHome;
-use std::{collections::VecDeque, fmt, process::Stdio};
+pub use local::{LocalGeneration, LocalHome, LocalLauncher};
+use std::{collections::VecDeque, fmt, process::Stdio, sync::Arc};
 use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     time::{Instant, timeout},
@@ -47,7 +49,13 @@ pub struct Supervisor {
     launched: bool,
     ready: bool,
     environment: Vec<(String, String)>,
-    home: ReservedHome,
+    home: Arc<ReservedHome>,
+    local: Option<LocalOwner>,
+}
+
+struct LocalOwner {
+    launcher: Box<dyn LocalLauncher>,
+    generation: Option<Box<dyn LocalGeneration>>,
 }
 
 impl Supervisor {
@@ -55,11 +63,31 @@ impl Supervisor {
     /// # Errors
     /// Reject invalid bounds, unsafe paths, unavailable leases or failed auth cleanup.
     pub fn new(config: SupervisorConfig) -> Result<Self, ProcessError> {
-        RpcState::new(config.limits())?;
-        if config.restart_window.is_zero() || !config.binary.is_absolute() {
+        if !config.binary.is_absolute() {
             return Err(ProcessError::InvalidConfig);
         }
-        let home = config.prepare()?;
+        Self::prepare(config, None)
+    }
+
+    /// Reserve the same exclusive home for an in-process generation.
+    /// # Errors
+    /// Reject invalid bounds, unsafe paths, unavailable leases or failed auth cleanup.
+    pub fn new_local(config: SupervisorConfig, launcher: impl LocalLauncher + 'static) -> Result<Self, ProcessError> {
+        Self::prepare(
+            config,
+            Some(LocalOwner {
+                launcher: Box::new(launcher),
+                generation: None,
+            }),
+        )
+    }
+
+    fn prepare(config: SupervisorConfig, local: Option<LocalOwner>) -> Result<Self, ProcessError> {
+        RpcState::new(config.limits())?;
+        if config.restart_window.is_zero() {
+            return Err(ProcessError::InvalidConfig);
+        }
+        let home = Arc::new(config.prepare()?);
         Ok(Self {
             config,
             child: None,
@@ -69,6 +97,7 @@ impl Supervisor {
             ready: false,
             environment: Vec::new(),
             home,
+            local,
         })
     }
 
@@ -94,7 +123,11 @@ impl Supervisor {
             "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY" | "SSL_CERT_FILE"
         );
         let duplicate = self.environment.iter().any(|(name, _)| name == key);
-        if self.launched || !(allowed || refresh && refresh_target && !duplicate) || value.contains('\0') {
+        if self.launched
+            || self.local.is_some()
+            || !(allowed || refresh && refresh_target && !duplicate)
+            || value.contains('\0')
+        {
             return Err(ProcessError::InvalidConfig);
         }
         self.environment.push((key.into(), value));
@@ -128,15 +161,33 @@ impl Supervisor {
     }
 
     async fn launch(&mut self) -> Result<(), ProcessError> {
-        let mut command = self.command();
-        let mut child = command.spawn().map_err(|_| ProcessError::Spawn)?;
-        let pipes = child.stdout.take().zip(child.stdin.take());
-        self.child = Some(child);
-        let result = self.handshake(pipes).await;
+        let result = if self.local.is_some() {
+            self.launch_local().await
+        } else {
+            self.launch_child().await
+        };
         if result.is_err() {
             self.shutdown().await?;
         }
         result
+    }
+
+    async fn launch_local(&mut self) -> Result<(), ProcessError> {
+        let local = self.local.as_mut().ok_or(ProcessError::Unavailable)?;
+        let home = LocalHome(self.home.clone());
+        let generation = local.generation.insert(local.launcher.launch(&self.config, home));
+        let transport = generation.ready().await?;
+        self.io = Some(RpcIo::new_local(transport, self.config.limits())?);
+        self.ready = true;
+        Ok(())
+    }
+
+    async fn launch_child(&mut self) -> Result<(), ProcessError> {
+        let mut command = self.command();
+        let mut child = command.spawn().map_err(|_| ProcessError::Spawn)?;
+        let pipes = child.stdout.take().zip(child.stdin.take());
+        self.child = Some(child);
+        self.handshake(pipes).await
     }
 
     async fn handshake(&mut self, pipes: Option<(ChildStdout, ChildStdin)>) -> Result<(), ProcessError> {
@@ -200,6 +251,13 @@ impl Supervisor {
     pub async fn shutdown(&mut self) -> Result<(), ProcessError> {
         self.ready = false;
         self.io.take();
+        if let Some(local) = &mut self.local
+            && let Some(generation) = &mut local.generation
+        {
+            let result = generation.shutdown().await;
+            local.generation.take();
+            result?;
+        }
         if let Some(child) = &mut self.child {
             child.start_kill().map_err(|_| ProcessError::Reap)?;
             timeout(self.config.request_timeout, child.wait())
@@ -233,7 +291,7 @@ impl Drop for Supervisor {
             let _ = child.start_kill();
             matches!(child.try_wait(), Ok(Some(_)))
         });
-        if reaped {
+        if reaped && self.local.is_none() {
             // Unlock the shared open description before any inherited copy closes.
             self.home.unlock();
         }
@@ -243,6 +301,66 @@ impl Drop for Supervisor {
 #[cfg(test)]
 mod codex_restart_tests {
     use super::*;
+
+    struct PendingStart;
+
+    impl LocalLauncher for PendingStart {
+        fn launch(&self, _: &SupervisorConfig, home: LocalHome) -> Box<dyn LocalGeneration> {
+            Box::new(PendingGeneration { _home: home })
+        }
+    }
+
+    struct PendingGeneration {
+        _home: LocalHome,
+    }
+
+    impl LocalGeneration for PendingGeneration {
+        fn ready(&mut self) -> crate::codex_io::LocalFuture<'_, Box<dyn crate::codex_io::LocalTransport>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn shutdown(&mut self) -> crate::codex_io::LocalFuture<'_, ()> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelled_embedded_start_keeps_the_home_until_shutdown_then_reopens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::DirBuilderExt;
+        use std::task::{Context, Waker};
+
+        let nonce = echo_core_api::Clock::now(&echo_core_api::SystemClock)
+            .wall
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let parent = std::env::temp_dir().join(format!("echo-local-lease-{}-{nonce}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&parent)?;
+        let config = || SupervisorConfig::new(std::path::PathBuf::new(), parent.join("home"));
+        let mut owner = Supervisor::new_local(config(), PendingStart)?;
+        {
+            let mut starting = std::pin::pin!(owner.start());
+            assert!(
+                starting
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        assert!(owner.pid().is_none());
+        assert!(matches!(owner.io(), Err(ProcessError::Unavailable)));
+        assert!(matches!(
+            Supervisor::new_local(config(), PendingStart),
+            Err(ProcessError::PrivateHome)
+        ));
+        owner.shutdown().await?;
+        drop(owner);
+        drop(Supervisor::new_local(config(), PendingStart)?);
+        std::fs::remove_dir_all(parent)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn drop_releases_home_with_retained_open_description() -> Result<(), Box<dyn std::error::Error>> {

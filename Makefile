@@ -2,12 +2,14 @@
 SHELL := sh
 .SHELLFLAGS := -ec
 COVERAGE_BASE ?= origin/main
+# Select the bridge feature for the Rust quality and simulation entry points.
+ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARGO_FEATURES)")
 
 .PHONY: fmt-check lint-shape lint lint-rust lint-deps lint-rules lint-scripts-web lint-docs lint-docs-online lint-ci-parity lint-self-tests test-unit test-contract test-sim test-sim-suites test-sim-host test-concurrency coverage deps-fresh build-host ci
 .NOTPARALLEL: lint ci
 
 fmt-check:
-	cargo fmt --all --check
+	cargo fmt --check
 	git ls-files -z -- '*.sh' ':(exclude)factory/' | xargs -0 shfmt -d -i 2 -ci --
 	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npx --offline prettier --check .; fi
 
@@ -17,10 +19,11 @@ lint-shape:
 lint: fmt-check lint-rust lint-deps lint-rules lint-shape lint-scripts-web lint-docs lint-ci-parity lint-self-tests
 
 lint-rust:
-	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) -- -D warnings
 
 lint-deps:
-	cargo xtask lint-deps && cargo deny --offline check
+	cargo xtask lint-deps
+	cargo deny --offline --locked $(if $(ECHO_DENY_TARGET),--target $(ECHO_DENY_TARGET)) $(ECHO_FEATURE_ARGS) check
 
 lint-rules:
 	cargo xtask lint-rules && python scripts/lint_secrets.py
@@ -56,11 +59,11 @@ SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))
 test-unit: test-unit-rust test-unit-python test-unit-screen
 
 test-unit-rust:
-	cargo nextest run --workspace --all-targets --locked --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
+	cargo nextest run --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
 	if [ -z "$(NEXTEST_PARTITION)" ] || [ "$(NEXTEST_PARTITION)" = count:1/4 ]; then $(MAKE) test-alloc; fi
 
 test-alloc:
-	cargo nextest run --locked -p echo-bridge --test world_alloc_t3 --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate
+	cargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate
 
 test-unit-python:
 	python -m unittest discover -s crates/echo-lab/src/lab_run/sim/host_tests
@@ -88,7 +91,7 @@ test-sim: test-sim-suites test-sim-host
 
 .PHONY: sim-prereqs
 sim-prereqs: hassmic-host
-	cargo build --locked -p echo-bridge -p echo-muse-bridge --bins
+	cargo build --locked -p echo-bridge -p echo-muse-bridge --bins $(ECHO_FEATURE_ARGS)
 	cargo build --locked -p echo-lab --bins
 
 # CI runs the three parts of test-sim-suites as parallel jobs; `make test-sim-suites` runs all three.
@@ -99,8 +102,10 @@ test-sim-scenarios: sim-prereqs
 	cargo run --locked -p echo-lab -- validate
 	cargo run --locked -p echo-lab -- run --all --driver sim $(SCENARIO_SHARD)
 
-test-sim-bridge: sim-prereqs
-	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
+# Nextest builds the bridge executable with the integration tests.
+test-sim-bridge: hassmic-host
+	cargo build --locked -p echo-lab -p echo-muse-bridge --bins
+	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
 
 test-sim-components: sim-prereqs
 	sh tests/hassmic_host_smoke.sh
@@ -158,7 +163,7 @@ deps-fresh:
 build-host: build-host-workspace test-echo-install
 
 build-host-workspace:
-	cargo build --workspace --locked
+	cargo build --workspace --locked $(ECHO_FEATURE_ARGS)
 	git diff --exit-code HEAD -- Cargo.lock
 	$(MAKE) check-echo-screen
 
@@ -198,6 +203,10 @@ ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-do
 .PHONY: build-codex-armv7
 build-codex-armv7:
 	nice -n 10 sh scripts/build-codex-armv7.sh
+
+.PHONY: prepare-codex-embed
+prepare-codex-embed:
+	python3 scripts/codex_release.py embed .
 
 DIST_VERSION ?= 0.0.0-dev.$(shell git rev-parse --short=12 HEAD)
 

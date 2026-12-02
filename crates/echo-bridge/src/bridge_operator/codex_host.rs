@@ -45,35 +45,39 @@ pub(crate) fn process_error(error: ProcessError) -> Error {
     }
 }
 
+pub(crate) fn check_launch(launch: CodexLaunch) -> Result<(), Error> {
+    if launch == CodexLaunch::Embedded && !cfg!(feature = "codex-embed") {
+        return Err(Error::CodexEmbedUnavailable);
+    }
+    Ok(())
+}
+
 pub(crate) async fn routed_supervisor(
     config: &CodexConfig,
     mode: LiveMode,
     credential_source: Option<&Path>,
     routes: Option<&super::LocalRoutes>,
 ) -> Result<Supervisor, Error> {
+    check_launch(config.launch)?;
     let home = config.home.clone().ok_or(Error::CodexHomeRequired)?;
+    #[cfg(feature = "codex-embed")]
+    if config.launch == CodexLaunch::Embedded {
+        return embedded(config, home, mode, credential_source, routes);
+    }
     let binary = match &config.binary {
         Some(binary) => binary.clone(),
         None => resolve_binary().await?,
     };
     executable(&binary)?;
     let certificates = config.ca_file.as_deref().map(certificates).transpose()?;
-    let launch = match config.launch {
-        CodexLaunch::Subcommand => Launch::Subcommand,
-        CodexLaunch::Standalone => Launch::Standalone,
-    };
-    let web_search = config.web_search;
-    let mut config = SupervisorConfig::new(binary, home);
-    config.launch = launch;
-    config.home_mode = match mode {
-        LiveMode::Chatgpt => HomeMode::Chatgpt,
-        LiveMode::ApiKey => HomeMode::ApiKey,
-    };
-    config.credential_source = credential_source.map(Path::to_path_buf);
-    if let Some(routes) = routes {
-        routes.configure(&mut config, web_search);
+    let mut child = supervisor_config(binary, home, mode, credential_source);
+    if config.launch == CodexLaunch::Standalone {
+        child.launch = Launch::Standalone;
     }
-    let mut supervisor = Supervisor::new(config).map_err(process_error)?;
+    if let Some(routes) = routes {
+        routes.configure(&mut child, config.web_search);
+    }
+    let mut supervisor = Supervisor::new(child).map_err(process_error)?;
     if let Some(certificates) = certificates {
         // The child's environment is cleared, so it finds no system bundle by itself.
         supervisor
@@ -86,7 +90,60 @@ pub(crate) async fn routed_supervisor(
     Ok(supervisor)
 }
 
-/// Runtime admission of `codex.ca_file`: an absolute, existing regular file. Only the child reads it.
+#[cfg(feature = "codex-embed")]
+fn embedded(
+    config: &CodexConfig,
+    home: PathBuf,
+    mode: LiveMode,
+    credential_source: Option<&Path>,
+    routes: Option<&super::LocalRoutes>,
+) -> Result<Supervisor, Error> {
+    if let Some(path) = config.ca_file.as_deref() {
+        let bundle = certificates(path)?;
+        if std::env::var("CODEX_CA_CERTIFICATE").as_deref() != Ok(bundle.as_str()) {
+            return Err(Error::CodexCaFile);
+        }
+    }
+    let mut local = supervisor_config(PathBuf::new(), home, mode, credential_source);
+    if let Some(routes) = routes {
+        routes.configure(&mut local, config.web_search);
+        routes.check_embedded_environment()?;
+        disable_embedded_hosts(&mut local);
+    } else {
+        embedded_restrictions(&mut local, config.web_search);
+    }
+    Supervisor::new_local(local, echo_codex_embed::Embedded).map_err(process_error)
+}
+
+#[cfg(feature = "codex-embed")]
+pub(super) fn embedded_restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
+    super::codex_routes::restrictions(config, web_search);
+    disable_embedded_hosts(config);
+}
+
+#[cfg(feature = "codex-embed")]
+fn disable_embedded_hosts(config: &mut SupervisorConfig) {
+    for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
+        config.config_overrides.push((feature.into(), "false".into()));
+    }
+}
+
+fn supervisor_config(
+    binary: PathBuf,
+    home: PathBuf,
+    mode: LiveMode,
+    credential_source: Option<&Path>,
+) -> SupervisorConfig {
+    let mut config = SupervisorConfig::new(binary, home);
+    config.home_mode = match mode {
+        LiveMode::Chatgpt => HomeMode::Chatgpt,
+        LiveMode::ApiKey => HomeMode::ApiKey,
+    };
+    config.credential_source = credential_source.map(Path::to_path_buf);
+    config
+}
+
+/// Runtime admission of `codex.ca_file`: an absolute, existing regular file.
 fn certificates(path: &Path) -> Result<String, Error> {
     let metadata = path.metadata().map_err(|_| Error::CodexCaFile)?;
     if !path.is_absolute() || !metadata.is_file() {
@@ -214,5 +271,19 @@ cat >/dev/null
         }
         assert!(!config.home.clone().unwrap().exists());
         assert_eq!(Error::CodexCaFile.to_string(), "codex.ca_file: unavailable");
+    }
+
+    #[cfg(feature = "codex-embed")]
+    #[tokio::test]
+    async fn embedded_ca_bundle_requires_the_same_path_at_process_launch() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = device(root.path());
+        config.launch = CodexLaunch::Embedded;
+        config.binary = None;
+        assert!(matches!(
+            routed_supervisor(&config, LiveMode::Chatgpt, None, None).await,
+            Err(Error::CodexCaFile)
+        ));
+        assert!(!config.home.unwrap().exists());
     }
 }

@@ -43,6 +43,15 @@ pub enum Message {
 pub fn decode(bytes: &[u8]) -> Result<Message, super::codex_rpc::RpcError> {
     use super::codex_rpc::RpcError;
     let value: Value = serde_json::from_slice(bytes).map_err(|_| RpcError::Malformed)?;
+    decode_value(value)
+}
+
+/// Project an in-memory Codex envelope into the same request and event types.
+///
+/// # Errors
+/// Returns a payload-free error for malformed or ambiguous envelopes.
+pub fn decode_value(value: Value) -> Result<Message, super::codex_rpc::RpcError> {
+    use super::codex_rpc::RpcError;
     let object = value.as_object().ok_or(RpcError::Malformed)?;
     if object.contains_key("jsonrpc") {
         return Err(RpcError::Malformed);

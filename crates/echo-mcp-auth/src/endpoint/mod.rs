@@ -237,7 +237,9 @@ impl EndpointExchange {
             .query_pairs_mut()
             .append_pair("owner", "~caller")
             .append_pair("maxResults", "100");
+        // Keep the Rustls errors that the exchange classifies as TLS failures.
         let mut builder = Client::builder()
+            .use_rustls_tls()
             .redirect(Policy::none())
             .retry(reqwest::retry::never())
             .no_proxy()

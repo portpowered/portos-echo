@@ -107,6 +107,7 @@ Add each new tracked documentation page to this index in the same change.
 
 - [Protocol-neutral Echo link](adr/0025-echo-link.md)
 - [Codex Android ARM build](adr/0028-codex-armv7.md)
+- [Embedded Codex source and generation ownership](adr/0043-embedded-codex.md)
 - [Codex app-server client](adr/0026-codex-client.md)
 - [Native installer orchestration](adr/0030-echo-setup.md)
 - [Codex local fake: S5](spikes/codex-local-fake.md)

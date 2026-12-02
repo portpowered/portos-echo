@@ -45,6 +45,8 @@ pub enum Error {
     CodexHome,
     #[error("codex.binary: unavailable")]
     CodexBinary,
+    #[error("codex.launch: embedded requires the codex-embed feature")]
+    CodexEmbedUnavailable,
     #[error("codex.ca_file: unavailable")]
     CodexCaFile,
     #[error("use signin with the configured Codex home")]

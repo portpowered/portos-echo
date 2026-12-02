@@ -8,6 +8,9 @@ mod host_tests;
 #[cfg(test)]
 #[path = "world/lifecycle.rs"]
 mod lifecycle;
+#[cfg(all(test, feature = "codex-embed"))]
+#[path = "world/parity.rs"]
+mod parity;
 pub(in crate::lab_run::sim) mod provider;
 mod receipts;
 #[cfg(test)]
@@ -36,6 +39,8 @@ struct Case {
     negative: bool,
     emotion: bool,
     hold_model: bool,
+    #[cfg(all(test, feature = "codex-embed"))]
+    parity: Option<parity::Fixture>,
     ui_states: Vec<Value>,
     mouth: Vec<Value>,
     screen: Option<Screen>,
@@ -144,7 +149,7 @@ impl Case {
             .await
             .map_err(|_| "m4: spoof startup")?,
         );
-        self.provider = Some(Provider::start_mode(&options.python, negative, self.emotion, self.hold_model).await?);
+        self.provider = Some(self.provider(options, negative).await?);
         let root = &self.root.as_ref().ok_or("m4: missing root")?.0;
         world::configure(
             root,
@@ -160,13 +165,29 @@ impl Case {
             origin,
         );
         command.arg("--sim-clock");
-        self.bridge = Some(Process::start_bridge(&mut command, self.hold_model)?);
+        #[cfg(all(test, feature = "codex-embed"))]
+        if let Some(fixture) = self.parity {
+            fixture.configure(root, origin, &mut command)?;
+        }
+        let observed = self.hold_model;
+        #[cfg(all(test, feature = "codex-embed"))]
+        let observed = observed || self.parity.is_some();
+        self.bridge = Some(Process::start_bridge(&mut command, observed)?);
         self.bridge
             .as_mut()
             .ok_or("m4: missing bridge")?
             .expect("bridge.ready")
             .await?;
         Ok(())
+    }
+
+    async fn provider(&self, options: &Options, negative: bool) -> Result<Provider, String> {
+        #[cfg(all(test, feature = "codex-embed"))]
+        if let Some(fixture) = self.parity {
+            let root = &self.root.as_ref().ok_or("B0: missing fixture root")?.0;
+            return Provider::start_parity(&options.python, fixture.configured, &parity::declaration_path(root)).await;
+        }
+        Provider::start_mode(&options.python, negative, self.emotion, self.hold_model).await
     }
 
     async fn host_control(&mut self, value: Value) -> Result<Value, String> {
@@ -264,12 +285,25 @@ impl Case {
             errors.extend(closed.err());
         }
         self.snapshot = snapshot;
+        #[cfg(all(test, feature = "codex-embed"))]
+        if self.parity.is_some() {
+            errors.extend(self.read_declarations().err());
+        }
         errors.extend(self.remove_root().err());
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors.join("; "))
         }
+    }
+    #[cfg(all(test, feature = "codex-embed"))]
+    fn read_declarations(&mut self) -> Result<(), String> {
+        let root = &self.root.as_ref().ok_or("B0: missing fixture root")?.0;
+        let declarations =
+            std::fs::File::open(parity::declaration_path(root)).map_err(|_| "B0: missing observed declarations")?;
+        self.snapshot["declarations"] =
+            serde_json::from_reader(declarations).map_err(|_| "B0: invalid observed declarations")?;
+        Ok(())
     }
     async fn collect_screen(&mut self) -> Result<(), String> {
         if let Some(mut screen) = self.screen.take() {
@@ -299,13 +333,21 @@ impl Case {
             let checked = spoof
                 .snapshot()
                 .map_err(|_| "m4: missing MCP observation".to_owned())
-                .and_then(|mcp| receipts::merge_mode(&mut self.trace, snapshot, &mcp, self.negative, self.emotion));
+                .and_then(|mcp| self.check_mcp(snapshot, &mcp));
             errors.extend(checked.err());
             let closed = spoof.shutdown().await;
             #[cfg(test)]
             self.record_release("spoof", &closed);
             errors.extend(closed.err().map(|_| "m4: spoof shutdown".to_owned()));
         }
+    }
+
+    fn check_mcp(&mut self, snapshot: &Value, mcp: &echo_spoof_mcp::Snapshot) -> Result<(), String> {
+        #[cfg(all(test, feature = "codex-embed"))]
+        if let Some(fixture) = self.parity {
+            return fixture.check(&mut self.trace, snapshot, mcp);
+        }
+        receipts::merge_mode(&mut self.trace, snapshot, mcp, self.negative, self.emotion)
     }
 }
 

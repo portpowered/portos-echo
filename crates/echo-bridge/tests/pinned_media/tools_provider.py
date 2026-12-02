@@ -208,6 +208,48 @@ class Delegation:
         return {'delegations': self.delegations, 'models': self.models, 'appends': self.appends}
 
 
+class PageOpen(Delegation):
+    commands = {'open': [{'ref_id': 'https://page-open.example.invalid/fixture', 'lineno': 12}]}
+    heading = 'Synthetic page heading'
+    open_call = 'page-open-local'
+
+    def __init__(self, tools, model, mode):
+        super().__init__(tools, False, model=model, web_search=mode)
+        self.prompt = 'Open the fixture page, then call test_echo with text delegated echo.'
+        self.requested = False
+        self.receipt = None
+
+    def respond(self, body):
+        if not self.requested:
+            self.respond_catalog(body)
+            assert body['model'] == self.model, 'wrong page-open model'
+            search = self.native_declarations['web.run']
+            assert 'open' in search['parameters']['properties'], 'web.run has no open operation'
+            self.requested = True
+            return stream('response-open', [{'type': 'function_call', 'id': 'fc-open',
+                'call_id': self.open_call, 'namespace': 'web', 'name': 'run', 'status': 'completed',
+                'arguments': json.dumps(self.commands)}])
+        outputs = [item for item in body['input'] if item.get('type') == 'function_call_output'
+                   and item.get('call_id') == self.open_call]
+        assert len(outputs) == 1 and outputs[0]['output'] == [{'type': 'input_text', 'text': self.heading}], \
+            'missing correlated page-open result'
+        return super().respond({**body, 'input': [item for item in body['input'] if item not in outputs]})
+
+    def search(self, body):
+        assert self.receipt is None, 'duplicate page-open request'
+        assert body['model'] == self.model and body['commands'] == self.commands, 'wrong page-open request'
+        assert body['settings']['allowed_callers'] == ['direct'], 'page-open was not direct'
+        assert body['settings']['external_web_access'] is True, 'expected live provider search'
+        self.receipt = body['commands']
+        return {'output': self.heading}
+
+    def snapshot(self):
+        assert self.receipt == self.commands, 'provider received no page-open operation'
+        print(json.dumps({'provider_page_open': self.receipt, 'provider_result': self.heading}), file=sys.stderr,
+              flush=True)
+        return super().snapshot()
+
+
 class RunnerSkills(Delegation):
     names = ('brief', 'unused', 'unlisted', 'malformed')
     expected = ({'body': 'Summarize the answer in one sentence.\n'},

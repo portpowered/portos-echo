@@ -18,37 +18,38 @@ pub(super) struct Trust {
 impl Trust {
     /// `None` refuses a malformed or empty bundle. Without one, both clients keep
     /// their native roots.
-    pub(super) fn configured(ca_pem: Option<&[u8]>) -> Option<Self> {
-        let Some(pem) = ca_pem else {
-            return Some(Self {
-                rest: Vec::new(),
-                gateway: None,
-            });
-        };
-        let rest = reqwest::Certificate::from_pem_bundle(pem).ok()?;
-        let extra = CertificateDer::pem_slice_iter(pem)
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        if rest.is_empty() || extra.is_empty() {
-            return None;
-        }
+    pub(super) fn configured(ca_pem: Option<&[u8]>, encrypted: bool) -> Option<Self> {
+        let mut rest = Vec::new();
         let mut roots = RootCertStore::empty();
-        let (added, _) = roots.add_parsable_certificates(extra);
-        if added == 0 {
-            return None;
+        if let Some(pem) = ca_pem {
+            rest = reqwest::Certificate::from_pem_bundle(pem).ok()?;
+            let extra = CertificateDer::pem_slice_iter(pem)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            let (added, _) = roots.add_parsable_certificates(extra);
+            if rest.is_empty() || added == 0 {
+                return None;
+            }
         }
-        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .ok()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        Some(Self {
-            rest,
-            gateway: Some(Connector::Rustls(Arc::new(config))),
-        })
+        let gateway = if encrypted {
+            Some(gateway_connector(roots)?)
+        } else {
+            None
+        };
+        Some(Self { rest, gateway })
     }
+}
+
+fn gateway_connector(mut roots: RootCertStore) -> Option<Connector> {
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    // Codex can enable a second provider in the same process.
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Some(Connector::Rustls(Arc::new(config)))
 }
 
 /// A fixed reason for a gateway upgrade that did not reach an HTTP answer.

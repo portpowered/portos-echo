@@ -315,3 +315,36 @@ async fn web_search_invalid_cli_rejects_before_child_trace_home_or_connection() 
     assert!(!fixture.directory.path().join("trace").exists());
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }
+
+#[cfg(not(feature = "codex-embed"))]
+#[tokio::test]
+#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
+async fn codex_embed_disabled_rejects_voice_and_status_before_runtime() {
+    let fixture = Fixture::new("chatgpt");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    voice_entry::configure(&fixture, listener.local_addr().unwrap().port());
+    let path = fixture.directory.path().join("bridge.toml");
+    let absent = fixture.directory.path().join("absent-codex-home");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\n[codex]\n", "\n[codex]\nlaunch = 'embedded'\n")
+        .replace(&fixture.home.display().to_string(), &absent.display().to_string());
+    std::fs::write(path, text).unwrap();
+    for args in [
+        &["--config", "bridge.toml", "--trace", "trace"][..],
+        &["status", "--config", "bridge.toml"][..],
+    ] {
+        fixture
+            .invoke(
+                args,
+                2,
+                "",
+                "echo-bridge: codex.launch: embedded requires the codex-embed feature\n",
+            )
+            .await;
+    }
+    assert!(!absent.exists());
+    assert!(!fixture.home.join("launches").exists());
+    assert!(!fixture.directory.path().join("trace").exists());
+    assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
+}

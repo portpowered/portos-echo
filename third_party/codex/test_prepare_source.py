@@ -49,6 +49,19 @@ DISPATCH = (
 )
 GATED = DISPATCH.replace("    crate::mxc_engine::run::", f"    #[cfg({HOSTS})]\n    crate::mxc_engine::run::")
 MXC = "git+https://github.com/microsoft/mxc?rev=abc#abc"
+TOOL_PLAN_PATH = "codex-rs/core/src/tools/spec_plan.rs"
+TOOL_PLAN = (
+    "    if !matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly) {\n"
+    "        return (BTreeMap::new(), None);\n"
+    "    }\n\n"
+    "    let mut code_mode_tool_names = BTreeMap::new();\n"
+)
+DECLARATION_SOURCES = {
+    "codex-rs/core/src/codex_thread.rs": "    /// Resolves the model selected for future turns\n",
+    "codex-rs/app-server/src/in_process.rs": "impl ThreadPermissionsReader {\n",
+    "codex-rs/app-server-client/src/lib.rs":
+        "    /// Reads effective permissions for a thread loaded in this embedded server.\n",
+}
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -61,19 +74,31 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/Cargo.lock": LOCK,
             "codex-rs/core/Cargo.toml": MANIFEST,
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
+            TOOL_PLAN_PATH: TOOL_PLAN,
+            **DECLARATION_SOURCES,
         }
 
-    def prepare(self, **changed):
+    def prepare(self, *flags, **changed):
         self.files.update(changed)
         for name, text in self.files.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        return subprocess.run([sys.executable, str(SCRIPT), str(self.root)],
+        return subprocess.run([sys.executable, str(SCRIPT), *flags, str(self.root)],
                               text=True, capture_output=True, timeout=10)
 
     def read(self, name):
         return (self.root / name).read_text()
+
+    def test_declaration_reader_is_embedded_only_and_uses_the_production_router(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        for name, original in DECLARATION_SOURCES.items():
+            self.assertEqual(self.read(name), original)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertIn("capture_speculative_step_context", self.read("codex-rs/core/src/codex_thread.rs"))
+        for name in DECLARATION_SOURCES:
+            self.assertEqual(self.read(name).count("pub async fn echo_tool_declarations"), 1)
 
     def assert_refused(self, result, diagnostic):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -101,6 +126,54 @@ class PrepareSourceTests(unittest.TestCase):
         manifest = tomllib.loads(self.read("codex-rs/core/Cargo.toml"))
         self.assertEqual(sorted(manifest["target"]), ["armv7-linux-androideabi", "x86_64-unknown-linux-musl"])
         self.assertEqual(self.read("codex-rs/exec-server/src/no_follow/unix.rs"), WIDENED)
+
+    def test_embed_versions_only_private_dependencies(self):
+        root_manifest = self.files["codex-rs/Cargo.toml"] + (
+            '\n[workspace.dependencies]\ncodex-twin = { path = "twin", default-features = false }\n'
+            'serde = "1"\n')
+        core_manifest = MANIFEST + '\n[dev-dependencies.codex-twin]\npath = "../twin"\n'
+        result = self.prepare("--embed", **{
+            "codex-rs/Cargo.toml": root_manifest,
+            "codex-rs/core/Cargo.toml": core_manifest,
+            "codex-rs/twin/Cargo.toml": '[package]\nname = "codex-twin"\nversion.workspace = true\n',
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root = tomllib.loads(self.read("codex-rs/Cargo.toml"))
+        self.assertEqual(root["workspace"]["dependencies"], {
+            "codex-twin": {"path": "twin", "default-features": False, "version": "=0.200.1"},
+            "serde": "1",
+        })
+        core = tomllib.loads(self.read("codex-rs/core/Cargo.toml"))
+        self.assertEqual(core["dev-dependencies"]["codex-twin"], {"path": "../twin", "version": "=0.200.1"})
+        self.assertEqual(core["target"]["armv7-linux-androideabi"]["dependencies"]["openssl-sys"],
+                         {"workspace": True, "features": ["vendored"]})
+
+    def test_embed_rejects_paths_outside_the_prepared_workspace(self):
+        manifest = self.files["codex-rs/Cargo.toml"] + '\n[workspace.dependencies]\nother = { path = "../other" }\n'
+        result = self.prepare("--embed", **{"codex-rs/Cargo.toml": manifest})
+        self.assert_refused(result, "embedded path dependency leaves the prepared workspace: ../other")
+        self.assertEqual(self.read("codex-rs/Cargo.lock"), LOCK)
+        self.assertEqual(self.read("codex-rs/Cargo.toml"), manifest)
+
+    def test_only_embedded_preparation_gates_code_mode_wrappers(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertEqual(self.read(TOOL_PLAN_PATH), TOOL_PLAN)
+        result = self.prepare("--embed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read(TOOL_PLAN_PATH), TOOL_PLAN.replace(
+            "ToolMode::CodeModeOnly) {",
+            "ToolMode::CodeModeOnly)\n"
+            "        || !turn_context.config.features.enabled(Feature::CodeModeHost)\n"
+            "    {",
+        ))
+
+    def test_embedded_wrapper_gate_refuses_zero_or_multiple_anchors(self):
+        for source in ("", TOOL_PLAN * 2):
+            with self.subTest(source=source):
+                result = self.prepare("--embed", **{TOOL_PLAN_PATH: source})
+                self.assert_refused(result, "code-mode wrapper anchor must occur exactly once in core/src/tools/spec_plan.rs")
+                self.assertEqual(self.read(TOOL_PLAN_PATH), source)
+                self.assertEqual(self.read("codex-rs/Cargo.lock"), LOCK)
 
     def test_shifted_lines_and_an_already_aligned_lock_still_apply(self):
         result = self.prepare(**{

@@ -6,9 +6,14 @@ selected, and each stops the build when its anchor is gone. ADR 0028 rules:
 external locked dependencies are preserved, mode constants are only widened
 losslessly, and no filesystem behaviour changes.
 
+Embedded preparation also versions private Cargo paths so the combined
+workspace can keep denying wildcard dependency requirements.
+
     prepare_source.py <codex checkout>
+    prepare_source.py --embed <codex checkout>
     prepare_source.py --mxc <work directory>
 """
+import copy
 import json
 from pathlib import Path
 import re
@@ -22,9 +27,15 @@ ANDROID_TABLE = "[target.armv7-linux-androideabi.dependencies]"
 MODE_FILE = "codex-rs/exec-server/src/no_follow/unix.rs"
 BARE_MODE = re.compile(r"(?<!u32::from\()libc::(S_IF[A-Z]+)")
 MXC_SOURCE = "git+https://github.com/microsoft/mxc?rev="
+EMBEDDED_GIT_REQUIREMENTS = {
+    "mxc-sdk": MXC_SOURCE,
+    "nucleo": "git+https://github.com/helix-editor/nucleo.git?rev=",
+}
 MXC_HOSTS = 'any(target_os = "windows", target_os = "linux", target_os = "macos")'
 MXC_CALL = re.compile(r"^([ \t]*)crate::mxc_engine::run::\w+\(.*\);$")
 FUNCTION = re.compile(r"^(?:pub(?:\([a-z]+\))? )?(?:async )?fn ")
+PRIVATE_PATH = re.compile(r'(?P<key>\bpath\s*=\s*)"(?P<path>[^"\n]+)"')
+DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
 class PrepareError(Exception):
@@ -122,6 +133,201 @@ def widen_modes(root):
     return (path, widened), len(BARE_MODE.findall(text))
 
 
+def private_dependencies(manifest):
+    for section in (manifest, manifest.get("workspace", {}), *manifest.get("target", {}).values()):
+        for kind in DEPENDENCY_TABLES:
+            yield from section.get(kind, {}).values()
+
+
+def path_versions(workspace, path, text, release):
+    """Give private path dependencies explicit requirements without changing their source."""
+    original = tomllib.loads(text)
+    expected = copy.deepcopy(original)
+    versions = {}
+    for dependency in private_dependencies(expected):
+        if not isinstance(dependency, dict) or "path" not in dependency or "version" in dependency:
+            continue
+        relative = dependency["path"]
+        target = (path.parent / relative / "Cargo.toml").resolve()
+        if not target.is_relative_to(workspace):
+            raise PrepareError(f"embedded path dependency leaves the prepared workspace: {relative}")
+        if not target.is_file():
+            raise PrepareError(f"embedded path dependency has no manifest: {relative}")
+        package = tomllib.loads(target.read_text(encoding="utf-8")).get("package", {})
+        version = package.get("version")
+        if version == {"workspace": True}:
+            version = release
+        if not isinstance(version, str):
+            raise PrepareError(f"embedded path dependency has no concrete version: {relative}")
+        dependency["version"] = versions[relative] = "=" + version
+    if not versions:
+        return text
+    prepared = "\n".join(add_path_version(line, versions) for line in text.split("\n"))
+    if tomllib.loads(prepared) != expected:
+        raise PrepareError(f"embedded dependency path anchors changed: {path.relative_to(workspace)}")
+    return prepared
+
+
+def add_path_version(line, versions):
+    match = PRIVATE_PATH.search(line)
+    if not match or match["path"] not in versions or line.lstrip().startswith("#"):
+        return line
+    version = json.dumps(versions[match["path"]])
+    if line[:match.start()].strip().endswith(("{", ",")):
+        return f"{line[:match.end()]}, version = {version}{line[match.end():]}"
+    if not line[:match.start()].strip():
+        return f"{line}\nversion = {version}"
+    return line
+
+
+def version_private_paths(workspace, release, prepared_core):
+    core_path, core_text = prepared_core
+    edits = {}
+    for path in sorted(workspace.rglob("Cargo.toml")):
+        text = core_text if path == core_path else path.read_text(encoding="utf-8")
+        prepared = path_versions(workspace, path, text, release)
+        if path == core_path or text != prepared:
+            edits[path] = prepared
+    return edits
+
+
+def version_locked_git(text, lock_text):
+    """Keep the two reviewed Git sources and make their locked versions explicit."""
+    original = tomllib.loads(text)
+    expected = copy.deepcopy(original)
+    dependencies = expected["workspace"].get("dependencies", {})
+    for name, prefix in EMBEDDED_GIT_REQUIREMENTS.items():
+        declared = dependencies.get(name, {})
+        if not declared or "version" in declared:
+            continue
+        rev = declared.get("rev")
+        if not isinstance(rev, str) or "git+" + declared.get("git", "") + "?rev=" != prefix:
+            raise PrepareError(f"embedded Git dependency identity changed: {name}")
+        matched = [p["version"] for p in packages(lock_text) if p["name"] == name
+                   and p.get("source", "").startswith(prefix + rev + "#")]
+        anchor = re.compile(rf"^{re.escape(name)}\s*=\s*\{{", re.MULTILINE)
+        if len(matched) != 1 or len(anchor.findall(text)) != 1:
+            raise PrepareError(f"embedded Git dependency version anchor changed: {name}")
+        declared["version"] = "=" + matched[0]
+        text = anchor.sub(lambda match: match[0] + f' version = "={matched[0]}",', text)
+    if tomllib.loads(text) != expected:
+        raise PrepareError("embedded Git dependency preparation changed unrelated fields")
+    return text
+
+
+def version_locked_openssl(text, lock_text):
+    original = tomllib.loads(text)
+    dependencies = original["workspace"].get("dependencies", {})
+    if dependencies.get("openssl-sys") != "*":
+        return text
+    matched = [p["version"] for p in packages(lock_text) if p["name"] == "openssl-sys"
+               and p.get("source") == "registry+https://github.com/rust-lang/crates.io-index"]
+    anchor = 'openssl-sys = "*"'
+    if len(matched) != 1 or text.count(anchor) != 1:
+        raise PrepareError("embedded OpenSSL version anchor changed")
+    version = "=" + matched[0]
+    dependencies["openssl-sys"] = version
+    prepared = text.replace(anchor, f'openssl-sys = "{version}"')
+    if tomllib.loads(prepared) != original:
+        raise PrepareError("embedded OpenSSL preparation changed unrelated fields")
+    return prepared
+
+
+def update_etherparse(text):
+    """Select the compatible registry patch that fixes RUSTSEC-2026-0596."""
+    original = tomllib.loads(text)
+    linux = original.get("target", {}).get('cfg(target_os = "linux")', {})
+    dependency = linux.get("dependencies", {}).get("etherparse", {})
+    if dependency.get("version") != "=0.21.0":
+        return text
+    anchor = 'etherparse = { version = "=0.21.0",'
+    if text.count(anchor) != 1:
+        raise PrepareError("embedded etherparse version anchor changed")
+    dependency["version"] = "=0.21.1"
+    prepared = text.replace(anchor, 'etherparse = { version = "=0.21.1",')
+    if tomllib.loads(prepared) != original:
+        raise PrepareError("embedded etherparse preparation changed unrelated fields")
+    return prepared
+
+
+def embedded_manifests(workspace, version, lock_text, prepared_core):
+    manifests = version_private_paths(workspace, version, prepared_core)
+    root = workspace / "Cargo.toml"
+    root_text = manifests.get(root, root.read_text(encoding="utf-8"))
+    manifests[root] = version_locked_openssl(version_locked_git(root_text, lock_text), lock_text)
+    sandbox = workspace / "linux-sandbox/Cargo.toml"
+    if sandbox.is_file():
+        manifests[sandbox] = update_etherparse(manifests.get(sandbox, sandbox.read_text(encoding="utf-8")))
+    return manifests.items()
+
+
+def gate_code_mode_wrappers(workspace):
+    path = workspace / "core/src/tools/spec_plan.rs"
+    if not path.is_file():
+        raise PrepareError("code-mode wrapper anchor missing: core/src/tools/spec_plan.rs")
+    text = path.read_text(encoding="utf-8")
+    anchor = """    if !matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly) {
+        return (BTreeMap::new(), None);
+    }
+
+    let mut code_mode_tool_names = BTreeMap::new();"""
+    if text.count(anchor) != 1:
+        raise PrepareError("code-mode wrapper anchor must occur exactly once in core/src/tools/spec_plan.rs")
+    gated = anchor.replace(
+        "ToolMode::CodeModeOnly) {",
+        "ToolMode::CodeModeOnly)\n"
+        "        || !turn_context.config.features.enabled(Feature::CodeModeHost)\n"
+        "    {",
+    )
+    return path, text.replace(anchor, gated)
+
+
+def embedded_declaration_reader(workspace):
+    """Project a speculative step through Codex's own router and serializers."""
+    additions = (
+        ("core/src/codex_thread.rs", "    /// Resolves the model selected for future turns",
+         """    /// Read the model-facing tools without admitting a turn.
+    pub async fn echo_tool_declarations(&self) -> CodexResult<Vec<serde_json::Value>> {
+        let turn = self.session.new_default_turn().await;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let step = self.session.capture_speculative_step_context(turn, &cancel).await?;
+        let specs = step.tool_router.model_visible_specs();
+        let tools = if step.settings.model_info.use_responses_lite {
+            codex_tools::create_tools_json_for_responses_lite(specs.iter())
+        } else {
+            codex_tools::create_tools_json_for_responses_api(&specs)
+        }?;
+        Ok(tools)
+    }
+
+"""),
+        ("app-server/src/in_process.rs", "impl ThreadPermissionsReader {\n",
+         """    /// Read declarations from a thread owned by this embedded server.
+    pub async fn echo_tool_declarations(&self, id: ThreadId) -> IoResult<Vec<serde_json::Value>> {
+        let manager = self.thread_manager.get().and_then(Weak::upgrade)
+            .ok_or_else(|| IoError::new(ErrorKind::BrokenPipe, "embedded app server is closed"))?;
+        let thread = manager.get_thread(id).await.map_err(|err| IoError::new(ErrorKind::NotFound, err))?;
+        thread.echo_tool_declarations().await.map_err(IoError::other)
+    }
+
+"""),
+        ("app-server-client/src/lib.rs", "    /// Reads effective permissions for a thread loaded in this embedded server.",
+         """    /// Read model-facing declarations without sending an RPC or starting a turn.
+    pub async fn echo_tool_declarations(&self, id: ThreadId) -> IoResult<Vec<serde_json::Value>> {
+        self.thread_permissions_reader.echo_tool_declarations(id).await
+    }
+
+"""),
+    )
+    for relative, anchor, method in additions:
+        path = workspace / relative
+        text = path.read_text(encoding="utf-8")
+        if text.count(anchor) != 1:
+            raise PrepareError(f"embedded declaration reader anchor must occur exactly once in {relative}")
+        replacement = anchor + method if anchor.endswith("\n") else method + anchor
+        yield path, text.replace(anchor, replacement)
+
+
 def gate_mxc(sdk):
     """Configure out, on hosts without it, the engine's calls into its `run` module.
 
@@ -186,15 +392,21 @@ def vendor_mxc(work):
 def main(arguments):
     if len(arguments) == 2 and arguments[0] == "--mxc":
         return vendor_mxc(Path(arguments[1]))
-    if len(arguments) != 1:
-        raise PrepareError("usage: prepare_source.py <codex checkout> | --mxc <work directory>")
-    root = Path(arguments[0])
+    embedded = len(arguments) == 2 and arguments[0] == "--embed"
+    if not embedded and len(arguments) != 1:
+        raise PrepareError("usage: prepare_source.py [--embed] <codex checkout> | --mxc <work directory>")
+    root = Path(arguments[-1]).resolve()
     lock, version, local = align_lock(root)
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
+    manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
+    embedded_sources = (
+        (gate_code_mode_wrappers(root / "codex-rs"), *embedded_declaration_reader(root / "codex-rs"))
+        if embedded else ()
+    )
     # Nothing is written unless every step found its anchor.
-    for path, text in (lock, manifest, modes):
-        path.write_text(text)
+    for path, text in (lock, modes, *manifests, *embedded_sources):
+        path.write_text(text, encoding="utf-8")
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")
 
 

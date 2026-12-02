@@ -5,6 +5,60 @@ use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream, duplex, split};
 
 type TestIo = RpcIo<tokio::io::ReadHalf<DuplexStream>, tokio::io::WriteHalf<DuplexStream>>;
 
+struct LocalPeer {
+    expected: VecDeque<Value>,
+    inbound: VecDeque<Message>,
+}
+
+impl LocalTransport for LocalPeer {
+    fn step<'a>(&'a mut self, outgoing: Option<&'a Value>) -> LocalFuture<'a, LocalProgress> {
+        Box::pin(async move {
+            if let Some(value) = outgoing {
+                assert_eq!(Some(value), self.expected.pop_front().as_ref());
+                return Ok(LocalProgress::Sent);
+            }
+            self.inbound.pop_front().map_or(Err(RpcError::Disconnected), |message| {
+                Ok(LocalProgress::Received(message))
+            })
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn embedded_io_correlates_typed_envelopes_and_retires_the_generation() -> Result<(), RpcError> {
+    use crate::codex_protocol::decode_value;
+    let tool = RequestId::Text("tool".into());
+    let mut io = TestIo::new_local(
+        Box::new(LocalPeer {
+            expected: VecDeque::from([
+                json!({"id":1,"method":"account/read","params":{"refreshToken":false}}),
+                json!({"id":"tool","result":{"success":true}}),
+            ]),
+            inbound: VecDeque::from([
+                decode_value(json!({"id":"tool","method":"item/tool/call","params":{"tool":"echo"}}))?,
+                decode_value(json!({"id":1,"result":{"account":null}}))?,
+            ]),
+        }),
+        Limits::default(),
+    )?;
+    let request = io.begin_request("account/read", &json!({"refreshToken":false}))?;
+    assert_eq!(io.wait_reply(&request).await?, json!({"account":null}));
+    match io.next_event().await? {
+        Message::Request { id, method, params } => {
+            assert_eq!(id, tool);
+            assert_eq!(method, "item/tool/call");
+            assert_eq!(params, json!({"tool":"echo"}));
+        }
+        _ => return Err(RpcError::Malformed),
+    }
+    io.respond(&tool, &json!({"success":true}))?;
+    io.flush().await?;
+    assert_eq!(io.respond(&tool, &Value::Null), Err(RpcError::UnknownRequest));
+    assert!(matches!(io.next_event().await, Err(RpcError::Disconnected)));
+    assert_eq!(io.begin_request("account/read", &()), Err(RpcError::Disconnected));
+    Ok(())
+}
+
 fn session(capacity: usize, limits: Limits) -> Result<(TestIo, DuplexStream), RpcError> {
     let (client, peer) = duplex(capacity);
     let (reader, writer) = split(client);

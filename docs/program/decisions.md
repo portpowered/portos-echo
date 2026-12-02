@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 1
+last modified: 2026, december, 2
 status: active; decision log. Newest first within each list
 ---
 
@@ -13,6 +13,12 @@ decides. A decision that a later one replaces stays in the table, marked "supers
 one place.
 
 ## Decided
+
+On 2026-12-02 the coordinator's binding B0 mailbox answer 9 approved one Gitleaks exception.
+The `generic-api-key` match on the adjacent `crypto_secretbox` and `curve25519-dalek 4.1.3` dependency
+lines is a false positive on public lock metadata. The exception matches those exact lines in the
+root `Cargo.lock` only. The default rules and source scan still apply. Remove the exception when
+the lock no longer pairs these two entries or Gitleaks stops matching them.
 
 On 2026-11-20 the owner confirmed that `template@0.2.0` is the hassmic-style eyes
 appearance. The downloadable pack supplies the procedural art. The home page

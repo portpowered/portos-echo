@@ -1,8 +1,58 @@
 [advisories]
 unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2024-0388", reason = "Inherited derivative has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2024-0436", reason = "Inherited paste has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2024-0449", reason = "Inherited unsafe-libyaml has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2025-0057", reason = "Inherited fxhash has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2026-0118", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0119", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0370", reason = "Inherited zvariant 4 has an unmaintained notice and no fixed compatible release." },
+    { id = "RUSTSEC-2026-0371", reason = "Inherited zbus_names 3 has an unmaintained notice and no fixed compatible release." },
+    { id = "RUSTSEC-2026-0372", reason = "Inherited zvariant_derive 4 has an unmaintained notice and no fixed compatible release." },
+    { id = "RUSTSEC-2026-0374", reason = "Inherited basic-toml has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2026-0387", reason = "Inherited age is used with a scrypt recipient and identity, outside its P-256 HPKE path." },
+    { id = "RUSTSEC-2026-0441", reason = "Inherited pin-utils has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2026-0487", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0489", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0490", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0491", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0504", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0505", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0511", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0512", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0514", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0530", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0531", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0532", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0543", reason = "Inherited chrono has an unmaintained notice and no fixed release." },
+    { id = "RUSTSEC-2026-0549", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0550", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0551", reason = "Inherited Hickory 0.25 is reachable only through Codex's disabled managed proxy." },
+    { id = "RUSTSEC-2026-0620", reason = "The affected AVX-512 backend in inherited dalek 4 is gated to nightly x86-64 builds." },
+]
 
 [licenses]
 allow = ["Apache-2.0", "MIT", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+exceptions = [
+    { name = "managed", version = "=0.8.0", allow = ["0BSD"] },
+    { name = "notify", version = "=8.2.0", allow = ["CC0-1.0"] },
+    { name = "nucleo", version = "=0.5.0", allow = ["MPL-2.0"] },
+    { name = "nucleo-matcher", version = "=0.3.1", allow = ["MPL-2.0"] },
+    { name = "option-ext", version = "=0.2.0", allow = ["MPL-2.0"] },
+    { name = "smoltcp", version = "=0.14.0", allow = ["0BSD"] },
+    { name = "symphonia", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-bundle-mp3", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-common", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-core", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-format-isomp4", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-format-mkv", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-format-ogg", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-format-riff", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-metadata", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "webpki-root-certs", version = "=1.0.10", allow = ["CDLA-Permissive-2.0"] },
+    { name = "webpki-roots", version = "=1.0.10", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
@@ -12,3 +62,11 @@ wildcards = "deny"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/helix-editor/nucleo.git",
+    "https://github.com/modelcontextprotocol/rust-sdk",
+    "https://github.com/microsoft/mxc",
+    "https://github.com/transact-rs/sqlx",
+    "https://github.com/openai-oss-forks/tokio-tungstenite",
+    "https://github.com/openai-oss-forks/tungstenite-rs",
+]

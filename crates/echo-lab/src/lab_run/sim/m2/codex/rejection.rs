@@ -29,7 +29,7 @@ struct Case {
 }
 
 impl Case {
-    async fn start(&mut self, options: &Options, case: &str) -> Result<(), String> {
+    async fn start(&mut self, options: &Options, case: &str, launch: config::Launch) -> Result<(), String> {
         self.root = Some(config::Root::new()?);
         let root = &self.root.as_ref().ok_or("m2: missing root")?.0;
         self.listener = Some(
@@ -47,8 +47,13 @@ impl Case {
         self.provider = Some(provider::Provider::start(&options.python).await?);
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
         let mut command = Command::new(options.bridge.as_deref().ok_or("m2: missing bridge")?);
-        config::configure(&mut command, root, port, origin, &root.join("trace"))?;
-        self.binary = binary().await?;
+        config::configure(&mut command, root, port, origin, &root.join("trace"), launch)?;
+        self.binary = if launch == config::Launch::Embedded {
+            // Home provisioning uses the common lease and never launches this path.
+            root.join("unused-child")
+        } else {
+            binary().await?
+        };
         provision(root, &self.binary, case, &mut self.auth)?;
         crate::lab_run::sim::process::witness::attach(&mut command)?;
         self.child = Some(
@@ -162,11 +167,15 @@ impl Case {
     }
 }
 
-pub(in crate::lab_run::sim::m2) async fn run(options: &Options, case: &str) -> (Value, Result<(), String>) {
+pub(in crate::lab_run::sim::m2) async fn run(
+    options: &Options,
+    case: &str,
+    launch: config::Launch,
+) -> (Value, Result<(), String>) {
     let mut state = Case::default();
     let work = controlled(
         async {
-            state.start(options, case).await?;
+            state.start(options, case, launch).await?;
             state.observe().await
         },
         options.cancel.as_deref(),
