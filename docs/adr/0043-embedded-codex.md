@@ -100,6 +100,13 @@ compile fixes available through a private Cargo paths configuration. Pass the
 printed path as `ECHO_CODEX_EMBED_ARMV7_CONFIG` to
 `make build-echo ECHO_CARGO_FEATURES=echo-bridge/codex-embed`. The path
 overrides preserve the lock and apply only to this Android embedded build.
+The preparation helper stages them outside Echo's Cargo workspace so the MXC
+manifest inherits from its own workspace.
+
+On Linux, pass `ECHO_CARGO_FEATURES=echo-bridge/codex-embed` to `make lint`,
+`make test-unit`, and `make test-sim` to check the feature-enabled build with
+the existing suites. The default selection is feature-off. The targeted M2
+witness selects `launch = "embedded"` explicitly.
 
 ## Runtime boundary
 
