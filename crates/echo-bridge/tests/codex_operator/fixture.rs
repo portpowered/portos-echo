@@ -1,5 +1,5 @@
 use super::*;
-use echo_codex::codex_supervisor::{HomeMode, Supervisor, SupervisorConfig};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use echo_config::LiveMode;
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -33,14 +33,15 @@ impl Fixture {
         assert!(binary.status.success());
         let binary = PathBuf::from(String::from_utf8(binary.stdout).unwrap().trim());
         let configured_home = directory.path().join("home");
-        let (home, home_mode, config_mode) = match live_mode {
-            LiveMode::Chatgpt => (configured_home.clone(), HomeMode::Single, "chatgpt"),
-            LiveMode::ApiKey => (directory.path().join("home-api-key"), HomeMode::ApiKey, "api_key"),
+        let (home_mode, config_mode) = match live_mode {
+            LiveMode::Chatgpt => (HomeMode::Single, "chatgpt"),
+            LiveMode::ApiKey => (HomeMode::ApiKey, "api_key"),
         };
-        let mut config = SupervisorConfig::new(binary.clone(), configured_home.clone());
+        let mut config = SupervisorConfig::new(PathBuf::new(), configured_home.clone());
         config.home_mode = home_mode;
-        let owner = Supervisor::new(config).unwrap();
-        std::fs::write(home.join("work/app-server"), include_str!("peer.py")).unwrap();
+        let owner = LocalHome::reserve(&config).unwrap();
+        let home = owner.path().to_path_buf();
+        std::fs::write(owner.cwd().join("app-server"), include_str!("peer.py")).unwrap();
         std::fs::write(home.join("mode"), mode).unwrap();
         let lifetimes = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         std::fs::write(
@@ -84,10 +85,10 @@ impl Fixture {
         .unwrap();
     }
 
-    pub fn owner(&self) -> Supervisor {
-        let mut config = SupervisorConfig::new(self.binary.clone(), self.configured_home.clone());
+    pub fn owner(&self) -> LocalHome {
+        let mut config = SupervisorConfig::new(PathBuf::new(), self.configured_home.clone());
         config.home_mode = self.home_mode;
-        Supervisor::new(config).unwrap()
+        LocalHome::reserve(&config).unwrap()
     }
 
     pub async fn child_lifetime(&self) -> tokio::net::TcpStream {

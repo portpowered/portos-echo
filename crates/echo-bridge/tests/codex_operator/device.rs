@@ -258,9 +258,9 @@ impl LinkConnector for Connector<'_> {
             "thread/realtime/listVoices"
         );
         assert!(matches!(
-            echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-                self.fixture.binary.clone(),
-                self.fixture.home.clone()
+            echo_codex::codex_supervisor::LocalHome::reserve(&echo_codex::codex_supervisor::SupervisorConfig::new(
+                PathBuf::new(),
+                self.fixture.configured_home.clone()
             )),
             Err(echo_codex::codex_supervisor::ProcessError::PrivateHome)
         ));
@@ -334,9 +334,9 @@ async fn codex_device_cancellation_keeps_io_and_lease_until_callback_cleanup_the
             assert_eq!(io.wait_reply(&id).await.unwrap()["account"]["type"], "chatgpt");
             assert!(!observer.commands().contains(&Command::Close));
             assert!(matches!(
-                echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-                    fixture.binary.clone(),
-                    fixture.home.clone()
+                echo_codex::codex_supervisor::LocalHome::reserve(&echo_codex::codex_supervisor::SupervisorConfig::new(
+                    PathBuf::new(),
+                    fixture.configured_home.clone()
                 )),
                 Err(echo_codex::codex_supervisor::ProcessError::PrivateHome)
             ));

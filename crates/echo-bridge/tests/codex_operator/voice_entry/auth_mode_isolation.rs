@@ -1,6 +1,6 @@
 //! T3: restart the delivered bridge against the file-backed fake account process.
 use super::*;
-use echo_codex::codex_supervisor::{HomeMode, Supervisor, SupervisorConfig};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
@@ -251,10 +251,10 @@ async fn stop(mut process: Process, mut satellite: tokio::net::TcpStream, child:
         .unwrap();
 }
 
-fn api_owner(fixture: &Fixture) -> Supervisor {
-    let mut config = SupervisorConfig::new(fixture.binary.clone(), fixture.home.clone());
+fn api_owner(fixture: &Fixture) -> LocalHome {
+    let mut config = SupervisorConfig::new(PathBuf::new(), fixture.configured_home.clone());
     config.home_mode = HomeMode::ApiKey;
-    Supervisor::new(config).unwrap()
+    LocalHome::reserve(&config).unwrap()
 }
 
 fn set_mode(fixture: &Fixture, previous: &str, next: &str) {
