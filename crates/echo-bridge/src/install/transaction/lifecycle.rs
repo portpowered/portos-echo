@@ -12,6 +12,7 @@ pub(super) use handback::record_fork_data;
 mod rotation;
 
 pub(in crate::install) trait Lifecycle: System {
+    fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>>;
     fn park(&mut self, files: &Files<'_>) -> Result<()>;
     fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()>;
     fn resume(&mut self, files: &Files<'_>) -> Result<()>;

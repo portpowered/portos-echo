@@ -40,7 +40,8 @@ def main():
     if not sdk:
         raise RuntimeError("ANDROID_HOME is required")
     tools = Path(sdk) / "build-tools" / "35.0.0"
-    apk = Path(__file__).resolve().parents[1] / "target" / "echo-screen" / "echo-screen.apk"
+    apk = (Path(sys.argv[1]) if len(sys.argv) == 2 else
+           Path(__file__).resolve().parents[1] / "target" / "echo-screen" / "echo-screen.apk")
     env = dict(os.environ)
     if env.get("JAVA_HOME_17_X64"):
         env["JAVA_HOME"] = env["JAVA_HOME_17_X64"]

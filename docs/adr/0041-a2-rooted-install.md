@@ -17,7 +17,16 @@ from format 2 releases. Verified format 1 releases keep the fork path and their 
 The host pushes only the bridge into a protected stage. It streams the manifest, compatible runtime members
 and the separately verified policy tool on bounded stdin. The native installer verifies the candidate again
 before publishing `bin/next` under the existing transaction lock. Format 2 updates require the same shared
-runtime assets and retain the selected previous bridge and its embedded screen.
+runtime assets and retain the selected previous bridge and its embedded screen. Before parking the
+supervisor, an update compares the candidate's signing certificate with the retained screen and with
+the installed screen, when present. Rollback also checks the installed screen before promoting the
+previous slot. A signer mismatch leaves both slots and the active receipt intact.
+
+The Release workflow requires a single persistent signing key. The release owner supplies the base64-encoded
+single-key PKCS#12 keystore and its password through `ECHO_SCREEN_RELEASE_KEYSTORE_BASE64` and
+`ECHO_SCREEN_RELEASE_KEYSTORE_PASSWORD` and pins its lowercase certificate SHA-256 in
+`ECHO_SCREEN_RELEASE_SIGNER_SHA256`. Android SDK verification and the pin comparison run before the signed
+APK is passed to release assembly. Local and targeted builds can use disposable keys for testing.
 
 - `echo-install.sh` maps to `echo-bridge install` and the boot supervisor for transaction and lifecycle work.
 - `echo-install-release.sh` maps to native archive verification and private staging with `echo-setup`.
@@ -28,7 +37,8 @@ runtime assets and retain the selected previous bridge and its embedded screen.
 
 - Screen Presentation in World and the simulated lip-sync and pacing goldens remain at C1-WORLD.
 - In-process Codex and `tools: parity ok` remain at B2-PARITY. The installer prints the observed device checks.
-- Android package signing continuity, HOME behavior and fresh setup with real accounts remain at C1-T5.
+- Provision the release signer at TAG-RELEASE. Android Package Manager compatibility, HOME behavior and
+  fresh setup with real accounts remain at C1-T5.
 - Public index and asset publication are verified at TAG-RELEASE.
 
 ## Format 1 and A2 compatibility

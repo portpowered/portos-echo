@@ -80,6 +80,15 @@ pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
 }
 
 impl Lifecycle for android::Android {
+    fn installed_screen_signer(&self, _files: &Files<'_>) -> Result<Option<[u8; 32]>> {
+        #[cfg(target_os = "android")]
+        {
+            crate::boot::installed_screen_signer()
+        }
+        #[cfg(not(target_os = "android"))]
+        Err("requires Android root")
+    }
+
     fn park(&mut self, files: &Files<'_>) -> Result<()> {
         private::park_fresh(files)
     }

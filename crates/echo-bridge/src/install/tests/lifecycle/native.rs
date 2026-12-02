@@ -7,6 +7,45 @@ use std::{
 use super::*;
 use tokio::io::AsyncReadExt;
 
+pub(super) fn apk_signer_fixture(signer: u8, content: &[u8]) -> Vec<u8> {
+    fn prefix(bytes: &[u8]) -> Vec<u8> {
+        [u32::try_from(bytes.len()).unwrap().to_le_bytes().as_slice(), bytes].concat()
+    }
+    let certificate = prefix(&prefix(&[0x30, 0x01, signer]));
+    let signed = prefix(&[prefix(&[]), certificate, prefix(&[])].concat());
+    let value = prefix(&prefix(&signed));
+    let size = u64::try_from(value.len() + 4).unwrap();
+    let block_len = (size + 8 + 24).to_le_bytes();
+    let mut apk = content.to_vec();
+    apk.extend(block_len);
+    apk.extend(size.to_le_bytes());
+    apk.extend(0x7109_871a_u32.to_le_bytes());
+    apk.extend(value);
+    apk.extend(block_len);
+    apk.extend(b"APK Sig Block 42");
+    let directory = u32::try_from(apk.len()).unwrap();
+    apk.extend(b"PK\x05\x06");
+    apk.extend([0; 12]);
+    apk.extend(directory.to_le_bytes());
+    apk.extend([0; 2]);
+    apk
+}
+
+#[test]
+#[ignore = "requires three signed APK fixtures built by the hosted release witness"]
+fn t3_c1_lifecycle_checks_real_apk_signers_before_rotation() {
+    let fixtures = PathBuf::from(std::env::var_os("ECHO_C1_SIGNER_FIXTURES").unwrap());
+    let [first, second, foreign] =
+        ["first.apk", "second.apk", "foreign.apk"].map(|name| fs::read(fixtures.join(name)).unwrap());
+    assert_ne!(first, second);
+    assert_screen_rotation(&first, &second, &foreign);
+    writeln!(
+        std::io::stdout(),
+        "C1 signer witness: same-signer update and rollback promoted; foreign signer rejected before park, slots and receipt preserved"
+    )
+    .unwrap();
+}
+
 #[path = "../../../../../echo-setup/tests/a2/service.rs"]
 mod service;
 

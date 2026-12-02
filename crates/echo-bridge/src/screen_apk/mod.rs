@@ -28,6 +28,13 @@ mod reader;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub(super) use reader::selected;
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod signer;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(super) use signer::screen_signer;
+#[cfg(target_os = "android")]
+pub(super) const APK_LIMIT: u32 = format::APK_LIMIT;
+
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn fixture_record(apk: &[u8]) -> Vec<u8> {
     use sha2::{Digest, Sha256};

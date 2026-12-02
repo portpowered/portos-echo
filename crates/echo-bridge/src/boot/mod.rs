@@ -28,6 +28,8 @@ mod tests;
 pub(super) use launcher::launch;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub(super) use launcher::prepare_paired_screen;
+#[cfg(target_os = "android")]
+pub(super) use screen::installed_screen_signer;
 
 const USAGE: &str = "Usage: echo-bridge boot <firewall|run>";
 

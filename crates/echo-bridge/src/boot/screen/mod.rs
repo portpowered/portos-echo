@@ -16,6 +16,27 @@ const STAGE: &str = "stage embedded screen APK";
 const HASH_STAGE: &str = "hash staged screen APK";
 const INSTALL_LIMIT: Duration = Duration::from_secs(30);
 
+#[cfg(target_os = "android")]
+pub(crate) fn installed_screen_signer() -> Result<Option<[u8; 32]>> {
+    use std::io::Read as _;
+
+    const READ: &str = "read installed screen APK";
+    let device = DeviceIo::open()?;
+    let state = device.journal.parent().ok_or("missing screen state directory")?;
+    let _lock = ScreenLock::acquire(state)?;
+    let Some(path) = device.installed_apk()? else {
+        return Ok(None);
+    };
+    let file = layout_io::apk_file(&path, false)?.ok_or(READ)?;
+    let limit = u64::from(crate::screen_apk::APK_LIMIT);
+    let mut apk = Vec::new();
+    file.take(limit + 1).read_to_end(&mut apk).map_err(|_| READ)?;
+    if apk.len() as u64 > limit {
+        return Err(READ);
+    }
+    crate::screen_apk::screen_signer(&apk).map(Some)
+}
+
 impl DeviceIo {
     pub(in crate::boot) fn prepare_screen(
         &self,

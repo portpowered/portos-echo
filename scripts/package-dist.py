@@ -418,9 +418,12 @@ def build(args):
         # build-echo deliberately builds offline. Provision this fresh cache,
         # rather than relying on CI setup's separate default Cargo home.
         subprocess.run(["cargo", "+1.100.0", "fetch", "--locked"], cwd=ROOT, env=env, check=True)
-        apk = ROOT / "target/echo-screen/echo-screen.apk"
-        subprocess.run(["make", "build-echo-screen"], cwd=ROOT, env=env, check=True)
-        subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py"], cwd=ROOT, env=env, check=True)
+        if "ECHO_SCREEN_APK" in env:
+            apk = (ROOT / env["ECHO_SCREEN_APK"]).resolve()
+        else:
+            apk = ROOT / "target/echo-screen/echo-screen.apk"
+            subprocess.run(["make", "build-echo-screen"], cwd=ROOT, env=env, check=True)
+        subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py", str(apk)], cwd=ROOT, env=env, check=True)
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
                        env={**env, "ECHO_SCREEN_APK": str(apk)}, check=True)
         result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
