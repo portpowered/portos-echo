@@ -2,6 +2,9 @@
 use super::*;
 mod configured;
 mod device;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[path = "fixture/embedded_signin.rs"]
+mod embedded_signin;
 mod fixture;
 mod host;
 #[path = "voice_entry/idle_probe.rs"]

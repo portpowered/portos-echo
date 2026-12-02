@@ -1,0 +1,207 @@
+//! T3: prebuilt bridge, real embedded account generation and a loopback issuer.
+use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
+use tokio::net::{TcpListener, TcpStream};
+
+const CODE: &str = "TEST-CODE";
+const DEVICE: &str = "synthetic-device";
+const AUTHORIZATION: &str = "synthetic-authorization";
+const VERIFIER: &str = "synthetic-verifier";
+
+struct Issuer {
+    listener: TcpListener,
+    origin: String,
+}
+
+impl Issuer {
+    async fn bind() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = "http://127.0.0.1";
+        let origin = format!("{base}:{}", listener.local_addr().unwrap().port());
+        Self { listener, origin }
+    }
+
+    fn bridge(&self, root: &Path, verb: &str) -> Command {
+        let mut command = bridge_wire_auth::command(root, &[verb, "--config", "bridge.toml"]);
+        command
+            .env_clear()
+            .env("HOME", root)
+            .env("CODEX_APP_SERVER_LOGIN_ISSUER", &self.origin)
+            .env(
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+                format!("{}/unexpected-refresh", self.origin),
+            );
+        // Route unexpected requests to this listener too. Its exact method and path
+        // checks refuse any attempt to leave the fixture.
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            command.env(key, &self.origin);
+        }
+        command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
+        command
+    }
+
+    async fn request(&self, path: &str) -> (TcpStream, String) {
+        tokio::time::timeout(OBSERVATION_TIMEOUT, async {
+            let mut stream = self.listener.accept().await.unwrap().0;
+            let (headers, body) = bridge_wire_auth::request_body(&mut stream).await;
+            assert_eq!(headers.lines().next().unwrap(), format!("POST {path} HTTP/1.1"));
+            (stream, body)
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn start_login(&self, process: &mut Process) -> (TcpStream, bridge_wire_screen::ScreenEvents) {
+        let (stream, request) = self.request("/api/accounts/deviceauth/usercode").await;
+        let request: Value = serde_json::from_str(&request).unwrap();
+        assert!(request["client_id"].as_str().is_some_and(|id| !id.is_empty()));
+        respond(
+            stream,
+            200,
+            json!({"device_auth_id":DEVICE,"user_code":CODE,"interval":"1"}),
+        )
+        .await;
+        let url = format!("url: {}/codex/device", self.origin);
+        assert_eq!(process.line().await, format!("code: {CODE}"));
+        assert_eq!(process.line().await, url);
+        let screen = signin_screen(process).await;
+        let mut events = bridge_wire_screen::ScreenEvents::connect(screen.port()).await;
+        assert_eq!(
+            events.next("waiting for the device-code prompt").await.unwrap(),
+            Some(json!({"seq":1,"state":{"state":"ready","message":format!("code: {CODE}\n{url}\n")}}))
+        );
+        let (stream, body) = self.request("/api/accounts/deviceauth/token").await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"device_auth_id":DEVICE,"user_code":CODE})
+        );
+        (stream, events)
+    }
+
+    async fn exchange(&self, poll: TcpStream) -> Value {
+        respond(
+            poll,
+            200,
+            json!({
+                "authorization_code":AUTHORIZATION,"code_challenge":"synthetic-challenge","code_verifier":VERIFIER
+            }),
+        )
+        .await;
+        let (stream, body) = self.request("/oauth/token").await;
+        let fields = bridge_wire_auth::fields(&body);
+        assert_eq!(fields["grant_type"], "authorization_code");
+        assert_eq!(fields["code"], AUTHORIZATION);
+        assert_eq!(fields["code_verifier"], VERIFIER);
+        assert_eq!(fields["redirect_uri"], format!("{}/deviceauth/callback", self.origin));
+        let claims = json!({"exp": 4_000_000_000_u64, "email": "local@example.invalid",
+            "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
+        let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
+        let issued = json!({"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh"});
+        respond(stream, 200, issued.clone()).await;
+        issued
+    }
+
+    async fn assert_idle(&self) {
+        assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(self.listener.poll_accept(cx).is_pending())).await);
+    }
+}
+
+async fn respond(mut stream: TcpStream, status: u16, reply: Value) {
+    let body = reply.to_string();
+    stream.write_all(format!(
+        "HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    ).as_bytes()).await.unwrap();
+}
+
+fn operator_config(root: &Path) -> PathBuf {
+    let config = bridge_wire_auth::config(root, "chatgpt", "");
+    std::fs::create_dir(root.join("credentials")).unwrap();
+    std::fs::write(root.join("credentials/screen-pairing.txt"), "synthetic-screen-pair\n").unwrap();
+    let home = root.join("codex-home");
+    let config_text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{config_text}\n[codex]\nlaunch = 'embedded'\nhome = '{}'\n",
+            home.display()
+        ),
+    )
+    .unwrap();
+    home.join("auth.json")
+}
+
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
+    let root = tempfile::tempdir().unwrap();
+    let auth = operator_config(root.path());
+    let issuer = Issuer::bind().await;
+    let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
+    let (poll, mut events) = issuer.start_login(&mut process).await;
+    assert!(!auth.exists());
+    let mut busy = Process::spawn(&mut issuer.bridge(root.path(), "status"));
+    busy.collect(2).await;
+    assert_eq!(
+        busy.stderr().await,
+        "echo-bridge: codex.home: private ownership unavailable\n"
+    );
+    assert_eq!(busy.lines.next_line().await.unwrap(), None);
+    let issued = issuer.exchange(poll).await;
+    assert_eq!(process.line().await, "signed in");
+    process.collect(0).await;
+    assert_eq!(process.stderr().await, "");
+    assert_eq!(process.lines.next_line().await.unwrap(), None);
+    assert_eq!(events.next("waiting for screen release").await.unwrap(), None);
+    let before = std::fs::read(&auth).unwrap();
+    let saved: Value = serde_json::from_slice(&before).unwrap();
+    for key in ["id_token", "access_token", "refresh_token"] {
+        assert_eq!(saved["tokens"][key], issued[key]);
+    }
+    let mut status = Process::spawn(&mut issuer.bridge(root.path(), "status"));
+    assert_eq!(status.line().await, "mode: chatgpt");
+    assert_eq!(status.line().await, "account: ****");
+    assert_eq!(status.line().await, "expires: n/a");
+    status.collect(0).await;
+    assert_eq!(status.stderr().await, "");
+    assert_eq!(status.lines.next_line().await.unwrap(), None);
+    assert_eq!(std::fs::read(&auth).unwrap(), before);
+    assert!(!root.path().join("credential").exists());
+    issuer.assert_idle().await;
+}
+
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_device_code_signin_refusal_keeps_existing_auth() {
+    let root = tempfile::tempdir().unwrap();
+    let auth = operator_config(root.path());
+    let mut config = SupervisorConfig::new(PathBuf::new(), auth.parent().unwrap().to_path_buf());
+    config.home_mode = HomeMode::Chatgpt;
+    let owner = LocalHome::reserve(&config).unwrap();
+    let prior = b"synthetic prior state";
+    std::fs::write(&auth, prior).unwrap();
+    drop(owner);
+    let issuer = Issuer::bind().await;
+    let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
+    let (poll, mut events) = issuer.start_login(&mut process).await;
+    respond(poll, 400, json!({"error":"synthetic-private-provider-error"})).await;
+    assert_eq!(
+        events.next("waiting for the relink error").await.unwrap(),
+        Some(json!({"seq":2,"state":{"state":"error","relink":true,
+            "message":"Run echo-bridge signin with your config, then restart the bridge."}}))
+    );
+    assert_eq!(events.next("waiting for screen release").await.unwrap(), None);
+    process.collect(1).await;
+    assert_eq!(process.stderr().await, "echo-bridge: authorization\n");
+    assert_eq!(process.lines.next_line().await.unwrap(), None);
+    assert_eq!(std::fs::read(&auth).unwrap(), prior);
+    issuer.assert_idle().await;
+}
