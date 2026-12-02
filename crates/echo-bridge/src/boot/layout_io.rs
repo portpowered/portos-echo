@@ -90,7 +90,7 @@ pub(super) fn boot_state() -> Result<PathBuf> {
     Ok(state)
 }
 
-fn lock_state(path: &Path) -> Result<File> {
+pub(super) fn lock_state(path: &Path) -> Result<File> {
     let lock = state_file(path, OFlags::RDWR | OFlags::CREATE).map_err(|_| "open boot lock")?;
     check_state_file(&lock)?;
     lock.try_lock().map_err(|_| "acquire boot lock")?;
@@ -173,7 +173,7 @@ pub(super) fn digest(slot: Slot) -> Result<Digest> {
     hash(file, "hash selected binary")
 }
 
-pub(super) fn hash(mut file: File, stage: &'static str) -> Result<Digest> {
+pub(super) fn hash(mut file: impl Read, stage: &'static str) -> Result<Digest> {
     let mut hasher = Sha256::new();
     let mut buffer = [0; 8192];
     loop {
@@ -188,6 +188,10 @@ pub(super) fn hash(mut file: File, stage: &'static str) -> Result<Digest> {
         let _ = write!(hex, "{byte:02x}");
     }
     Digest::parse(hex)
+}
+
+pub(super) fn legacy_apk() -> PathBuf {
+    Path::new(layout::ROOT).join(layout::BIN).join(layout::SCREEN_APK)
 }
 
 pub(super) fn apk_file(path: &Path, staged: bool) -> Result<Option<File>> {

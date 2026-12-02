@@ -18,6 +18,8 @@ mod layout_io;
 mod processes;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod receipt;
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod screen;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "tests/boot_supervision.rs"]
 mod tests;
