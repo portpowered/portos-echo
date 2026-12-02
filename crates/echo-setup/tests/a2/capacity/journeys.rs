@@ -261,6 +261,7 @@ fn t3_install_disk_preflight_device_probe_sizes_the_real_fixture_tree() -> Resul
         ("private/bridge.trace", 29),
         ("private/bridge.log", 31),
         ("private/credentials/logs_2.sqlite", 32),
+        ("private/codex-home/logs_nested/retained.sqlite", 2),
         ("home/settings.toml", 37),
         ("bin/previous", 41),
         ("MANIFEST", 43),
@@ -275,14 +276,37 @@ fn t3_install_disk_preflight_device_probe_sizes_the_real_fixture_tree() -> Resul
         "#!/bin/sh\ntest \"$1 $2\" = '-k /data/local' || exit 1\nprintf 'header\\ndata 1000 100 777 10%% /data\\n'\n",
     )?;
     fs::set_permissions(&df, fs::Permissions::from_mode(0o700))?;
-    assert_device_probe(&fixture, "legacy", 84, 84)?;
-    assert_device_probe(&fixture, "a2", 198, 123)?;
+    assert_device_probe(&fixture, "legacy", 84, 84, 5)?;
+    assert_device_probe(&fixture, "a2", 200, 125, 5)?;
     fs::create_dir_all(fixture.0.join("echo/private"))?;
-    assert_device_probe(&fixture, "a2", 37, 37)
+    assert_device_probe(&fixture, "a2", 37, 37, 5)?;
+    fs::remove_dir(fixture.0.join("echo/private"))?;
+
+    let stat = fixture.0.join("stat");
+    fs::write(
+        &stat,
+        r#"#!/bin/sh
+/usr/bin/stat "$@" || exit 1
+for entry do
+  case $entry in
+    */codex-home/cache/child)
+      if [ ! -e "$entry.grew" ]; then
+        printf '0123456789' >> "$entry" || exit 1
+        touch "$entry.grew" || exit 1
+      fi
+      ;;
+  esac
+done
+"#,
+    )?;
+    fs::set_permissions(&stat, fs::Permissions::from_mode(0o700))?;
+    assert_device_probe(&fixture, "a2", 200, 125, 15)?;
+    println!("A2 growth during the probe: 200 bytes present, 125 retained, cache grew from 5 to 15 bytes");
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn assert_device_probe(fixture: &Fixture, route: &str, carried: u64, filtered: u64) -> Result {
+fn assert_device_probe(fixture: &Fixture, route: &str, carried: u64, filtered: u64, cache: u64) -> Result {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/echo-install-setup.sh");
     let mut path = std::ffi::OsString::from(&fixture.0);
     path.push(":/usr/bin:/bin");
@@ -297,7 +321,7 @@ fn assert_device_probe(fixture: &Fixture, route: &str, carried: u64, filtered: u
     assert_eq!(
         String::from_utf8(output.stdout)?,
         format!(
-            "disk_free_kib=777\ncarry_present_bytes={carried}\ncarry_filtered_bytes={filtered}\ncodex-home/.tmp_bytes=3\ncodex-home/cache_bytes=5\ncodex-home/logs_*.sqlite_bytes=31\nbridge.log_rotations_bytes=17\nbridge.trace_rotations_bytes=19\n"
+            "disk_free_kib=777\ncarry_present_bytes={carried}\ncarry_filtered_bytes={filtered}\ncodex-home/.tmp_bytes=3\ncodex-home/cache_bytes={cache}\ncodex-home/logs_*.sqlite_bytes=31\nbridge.log_rotations_bytes=17\nbridge.trace_rotations_bytes=19\n"
         )
     );
     Ok(())

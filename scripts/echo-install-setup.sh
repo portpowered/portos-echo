@@ -238,9 +238,31 @@ setup_capacity_classes() (
     }'
 )
 
+setup_capacity_private() (
+  private=$1 mode=$2
+  set -- -o -path "$private/run" -o -path "$private/bridge.pid" -o -path "$private/bridge.trace" \
+    -o -path "$private/stop" -o -path "$private/finished"
+  if [ "$mode" = filtered ]; then
+    policy=$(setup_private_carry_policy) || return 1
+    while read -r kind class pattern; do
+      entry=$private/$pattern
+      if [ "$kind" = d ]; then
+        set -- "$@" -o -type d -path "$entry"
+      else
+        # find's -path wildcard can span slashes. Match only the named parent's leaves.
+        set -- "$@" -o -type f -path "$entry" ! -path "${entry%/*}/*/*"
+      fi
+    done <<EOF
+$policy
+EOF
+  fi
+  setup_capacity_tree "$private" "$@"
+)
+
 setup_capacity_carry() (
   local_data=$1
   route=$2
+  mode=$3
   source=$local_data/echo-bridge
   private=$source/private
   case $route in
@@ -261,10 +283,7 @@ setup_capacity_carry() (
         set -- "$source/home"
       fi
       if [ ! -e "$target/private" ] && [ ! -L "$target/private" ]; then
-        copied=$(setup_capacity_tree "$private" \
-          -o -path "$private/run" -o -path "$private/bridge.pid" -o -path "$private/bridge.trace" \
-          -o -path "$private/stop" -o -path "$private/finished") || return 1
-        printf '%s\n' "$copied"
+        setup_capacity_private "$private" "$mode" || return 1
       fi
       ;;
     *) return 1 ;;
@@ -287,20 +306,16 @@ setup_install_capacity() (
     fi
   done
   free=$(sh -c "$(setup_disk_command)") || return 1
-  carry=$(setup_capacity_carry "$local_data" "$route" | setup_capacity_sum) || return 1
+  carry=$(setup_capacity_carry "$local_data" "$route" full | setup_capacity_sum) || return 1
+  filtered=$carry
+  if [ "$route" = a2 ] && [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
+    # Cache diagnostics can change independently while the bridge is running.
+    filtered=$(setup_capacity_carry "$local_data" "$route" filtered | setup_capacity_sum) || return 1
+  fi
   classes=$(setup_capacity_classes "$private") || return 1
   read -r tmp cache sqlite logs trace <<EOF
 $classes
 EOF
-  filtered=$carry
-  if [ "$route" = a2 ] && [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
-    filtered=$(awk -v carry="$carry" -v tmp="$tmp" -v cache="$cache" -v sqlite="$sqlite" -v logs="$logs" -v trace="$trace" '
-      BEGIN {
-        bytes = carry - tmp - cache - sqlite - logs - trace
-        if (bytes < 0) exit 1
-        printf "%.0f\n", bytes
-      }') || return 1
-  fi
   printf 'disk_free_kib=%s\ncarry_present_bytes=%s\ncarry_filtered_bytes=%s\n' "$free" "$carry" "$filtered"
   printf 'codex-home/.tmp_bytes=%s\ncodex-home/cache_bytes=%s\ncodex-home/logs_*.sqlite_bytes=%s\n' "$tmp" "$cache" "$sqlite"
   printf 'bridge.log_rotations_bytes=%s\nbridge.trace_rotations_bytes=%s\n' "$logs" "$trace"
