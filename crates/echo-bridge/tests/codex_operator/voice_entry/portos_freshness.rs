@@ -116,8 +116,11 @@ impl Issuer {
         self.mock.already_claimed(device).unwrap();
     }
 
-    async fn upgrade(&self, generation: u64) -> WebSocketStream<tokio::net::TcpStream> {
-        let (socket, _) = self.gateway.accept().await.unwrap();
+    async fn upgrade(&self, generation: u64, trace_path: &Path) -> WebSocketStream<tokio::net::TcpStream> {
+        let (socket, _) = tokio::time::timeout(Duration::from_secs(8), self.gateway.accept())
+            .await
+            .unwrap_or_else(|_| panic!("gateway upgrade timed out: {:?}", endpoint_observations(trace_path)))
+            .unwrap();
         accept_hdr_async(socket, |request: &Request, response: Response| {
             let token = request.headers()["authorization"]
                 .to_str()
@@ -145,7 +148,32 @@ fn configure_portos(root: &Path, issuer: &Issuer) {
             issuer.mock.base
         ),
     );
-    fs::write(path, format!("{text}\nca_file='{}'\n[portos_endpoint]\nenabled=false\ndevice_name='{NAME}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n", root.join("portos.crt").display())).unwrap();
+    fs::write(&path, format!("{text}\nca_file='{}'\n[portos_endpoint]\nenabled=false\ndevice_name='{NAME}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n", root.join("portos.crt").display())).unwrap();
+    echo_config::BridgeConfig::load(path).unwrap();
+}
+
+fn endpoint_observations(trace_path: &Path) -> Vec<(String, Value)> {
+    fs::read_to_string(trace_path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|row| {
+            let event = row["event"].as_str()?;
+            event
+                .starts_with("endpoint.")
+                .then(|| (event.to_owned(), row["reason"].clone()))
+        })
+        .collect()
+}
+
+async fn ready(satellite: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
+    if let Ok(stream) = tokio::time::timeout(Duration::from_secs(8), await_ready(satellite, process)).await {
+        return stream;
+    }
+    if process.child.try_wait().unwrap().is_some() {
+        panic!("bridge exited before ready: {}", process.stderr().await);
+    }
+    panic!("bridge did not reach ready");
 }
 
 fn copied(root: &Path, generation: u64) -> Vec<u8> {
@@ -164,9 +192,14 @@ async fn linked(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer) -> 
     let root = fixture.directory.path();
     configure_portos(root, issuer);
     let mut process = Process::spawn(&mut command(fixture));
-    let connected = await_ready(satellite, &mut process).await;
+    let connected = ready(satellite, &mut process).await;
     let op = operator_url(&root.join("trace"));
-    operate(&reqwest::Client::new(), &op, "link", "linked").await;
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        operate(&reqwest::Client::new(), &op, "link", "linked"),
+    )
+    .await
+    .expect("Port OS pairing did not complete");
     (process, connected)
 }
 
@@ -208,8 +241,8 @@ async fn t3_portos_grant_freshness() {
     fs::remove_file(&path).unwrap();
 
     let mut process = Process::spawn(&mut command(&fixture));
-    let _connected = await_ready(&satellite, &mut process).await;
-    let mut gateway = issuer.upgrade(3).await;
+    let _connected = ready(&satellite, &mut process).await;
+    let mut gateway = issuer.upgrade(3, &path).await;
     copied(root, 2);
     gateway
         .send(Message::Close(Some(CloseFrame {
@@ -218,7 +251,7 @@ async fn t3_portos_grant_freshness() {
         })))
         .await
         .unwrap();
-    let _fresh = issuer.upgrade(4).await;
+    let _fresh = issuer.upgrade(4, &path).await;
     let final_record = copied(root, 3);
     process.finish(0).await;
     assert_rotations(&issuer, &path);
@@ -245,9 +278,8 @@ async fn assert_stale_restore(fixture: &Fixture, final_record: &[u8]) {
                 "",
             )
             .await;
-        assert_eq!(
-            fs::read(root.join(LIVE)).unwrap().as_slice(),
-            final_record,
+        assert!(
+            fs::read(root.join(LIVE)).unwrap().as_slice() == final_record,
             "offline restore changed the current grant"
         );
     }
@@ -300,7 +332,7 @@ async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
     fs::remove_file(root.join(LIVE)).unwrap();
     fs::remove_file(&path).unwrap();
     let mut process = Process::spawn(&mut command(&fixture));
-    let _connected = await_ready(&satellite, &mut process).await;
+    let _connected = ready(&satellite, &mut process).await;
     process.finish(0).await;
     assert!(!root.join(LIVE).exists());
     assert_eq!(
