@@ -1,17 +1,20 @@
 use super::*;
 
+const SIGN_IN: &str = "synthetic-sign-in-a";
+const NEXT_SIGN_IN: &str = "synthetic-sign-in-b";
+
 #[tokio::test]
 async fn endpoint_install_resumes_the_committed_exchange_and_keeps_the_read_back_endpoint() {
     let home = tempfile::tempdir().unwrap();
     let first = EndpointRegistration::open(home.path()).unwrap();
-    let pending = first.exchange("Hall Echo").await.unwrap().unwrap();
+    let pending = first.exchange("Hall Echo", SIGN_IN).await.unwrap().unwrap();
     let key = pending.key().to_owned();
     let body = serde_json::to_value(pending.request()).unwrap();
     let device = body["pluginAuthenticationData"]["deviceId"].as_str().unwrap();
     drop(first);
 
     let reopened = EndpointRegistration::open(home.path()).unwrap();
-    let replay = reopened.exchange("Kitchen").await.unwrap().unwrap();
+    let replay = reopened.exchange("Kitchen", SIGN_IN).await.unwrap().unwrap();
     assert_eq!(replay.key(), key);
     assert_eq!(serde_json::to_value(replay.request()).unwrap(), body);
     reopened
@@ -35,7 +38,7 @@ async fn endpoint_install_resumes_the_committed_exchange_and_keeps_the_read_back
         .unwrap();
     let install = reopened.installation().await.unwrap();
     assert_eq!(install.endpoint_id.as_deref(), Some("synthetic-endpoint"));
-    let rename = reopened.exchange("Kitchen").await.unwrap().unwrap();
+    let rename = reopened.exchange("Kitchen", SIGN_IN).await.unwrap().unwrap();
     let body = serde_json::to_value(rename.request()).unwrap();
     assert_eq!(body["authLinkId"], "synthetic-link");
     assert_eq!(body["pluginAuthenticationData"]["deviceId"], device);
@@ -49,6 +52,78 @@ async fn endpoint_install_resumes_the_committed_exchange_and_keeps_the_read_back
         Err(crate::AuthError::Protocol)
     );
 }
+/// Port OS records the link on the device authorization of the sign-in that
+/// exchanged: a new sign-in exchanges once more, renewing the installed link,
+/// and an older pending request is never replayed under it.
+#[tokio::test]
+async fn endpoint_install_is_bound_to_the_sign_in_that_exchanged() {
+    let home = tempfile::tempdir().unwrap();
+    let store = EndpointRegistration::open(home.path()).unwrap();
+    assert_eq!(
+        store.exchange("Hall Echo", " ").await.err(),
+        Some(crate::AuthError::Protocol)
+    );
+    let first = store.exchange("Hall Echo", SIGN_IN).await.unwrap().unwrap();
+    store.complete_exchange(first, "synthetic-link".into()).await.unwrap();
+    store
+        .remember_endpoint("synthetic-link", "synthetic-endpoint".into())
+        .await
+        .unwrap();
+    assert!(store.exchange("Hall Echo", SIGN_IN).await.unwrap().is_none());
+
+    let stale = store.exchange("Hall Echo", NEXT_SIGN_IN).await.unwrap().unwrap();
+    let body = serde_json::to_value(stale.request()).unwrap();
+    assert_eq!(body["authLinkId"], "synthetic-link");
+    assert_eq!(body["pluginAuthenticationData"]["deviceName"], "Hall Echo");
+    let renewal = store
+        .exchange("Hall Echo", "synthetic-sign-in-c")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(renewal.key(), stale.key());
+    assert_eq!(serde_json::to_value(renewal.request()).unwrap(), body);
+    assert_eq!(
+        store.complete_exchange(stale, "synthetic-link".into()).await,
+        Err(crate::AuthError::Protocol)
+    );
+    store.complete_exchange(renewal, "synthetic-link".into()).await.unwrap();
+    let install = store.installation().await.unwrap();
+    assert_eq!(install.pairing.as_deref(), Some("synthetic-sign-in-c"));
+    assert_eq!(install.endpoint_id.as_deref(), Some("synthetic-endpoint"));
+    assert!(
+        store
+            .exchange("Hall Echo", "synthetic-sign-in-c")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// An installation saved before the binding names no sign-in: it renews its link once.
+#[tokio::test]
+async fn endpoint_install_without_a_sign_in_renews_once() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(home.path().join("portos-endpoint")).unwrap();
+    std::fs::write(
+        home.path().join("portos-endpoint/registration.json"),
+        serde_json::json!({"version":1,"deviceId":"5e1ec7ed-0000-4000-8000-00000000ec40",
+            "installation":{"authLinkId":"synthetic-link","deviceName":"Hall Echo"}})
+        .to_string(),
+    )
+    .unwrap();
+    let store = EndpointRegistration::open(home.path()).unwrap();
+    let renewal = store.exchange("Hall Echo", SIGN_IN).await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(renewal.request()).unwrap()["authLinkId"],
+        "synthetic-link"
+    );
+    store.complete_exchange(renewal, "synthetic-link".into()).await.unwrap();
+    assert!(store.exchange("Hall Echo", SIGN_IN).await.unwrap().is_none());
+    drop(store);
+    let reopened = EndpointRegistration::open(home.path()).unwrap();
+    assert_eq!(reopened.installation().await.unwrap().pairing.as_deref(), Some(SIGN_IN));
+}
+
 use crate::mock::Mock;
 use echo_contracts::secret::Secret;
 use serde_json::json;

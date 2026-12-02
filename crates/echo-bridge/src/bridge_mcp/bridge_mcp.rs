@@ -64,6 +64,12 @@ impl Grant {
         self.client.endpoint_unready(api_base).await
     }
 
+    /// The sign-in the committed grant came from, linked or still being
+    /// replaced; `None` without a grant. A new sign-in always changes it.
+    pub(crate) async fn pairing(&self) -> Option<String> {
+        self.client.pairing().await
+    }
+
     fn now(&self) -> u64 {
         self.epoch.saturating_add(self.started.elapsed().as_secs())
     }

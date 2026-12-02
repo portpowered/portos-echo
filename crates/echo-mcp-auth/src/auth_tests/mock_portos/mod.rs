@@ -29,6 +29,9 @@ pub struct EndpointState {
     last_audience: Option<String>,
     /// The deviceId the pairing exchange named.
     pub device_id: Option<String>,
+    /// The device authorizations (`DPoP` keys) a pairing exchange recorded its
+    /// auth link on: only their refreshed tokens carry the auth-link claim.
+    pub linked_keys: BTreeSet<String>,
     /// Route discovery lags pairing: this many `/routes` reads omit the Echo; its state reports get 404 until then.
     pub route_delay: usize,
     /// Other owner routes listed before the Echo's, to exercise pagination.
@@ -119,6 +122,26 @@ pub(super) fn audience(request: &Request, base: &str, state: &mut State, refresh
     let rest = chosen == base;
     state.endpoint.last_audience = Some(chosen);
     Ok(rest)
+}
+
+/// Whether a pairing exchange recorded its link on the current device
+/// authorization. A new sign-in is a new device authorization with no link.
+pub(super) fn installed(state: &State) -> bool {
+    state
+        .key
+        .as_ref()
+        .is_some_and(|key| state.endpoint.linked_keys.contains(&key.to_string()))
+}
+
+/// Seed a completed exchange recorded on the current device authorization.
+pub(super) fn already_claimed(state: &mut State, device_id: String) {
+    state.endpoint.device_id = Some(device_id);
+    let key = state.key.as_ref().map_or_default(Value::to_string);
+    state.endpoint.linked_keys.insert(key);
+    state
+        .endpoint
+        .exchanges
+        .insert("prior-exchange".into(), Some(json!({"authLinkId": AUTH_LINK})));
 }
 
 pub(super) fn admits_gateway(state: &State, bearer: &str) -> bool {
@@ -231,12 +254,16 @@ fn exchange(request: &Request, state: &mut State) -> (u16, Value) {
         return (400, json!({}));
     };
     let renewal = install.auth_link_id.is_some();
+    // Port OS binds a device session to one link: a new link from a bound one is refused.
     if let Some(prior) = state.endpoint.exchanges.get(key) {
         if prior != &request.json {
             return (409, json!({}));
         }
-    } else if !state.endpoint.exchanges.is_empty() && !renewal {
+    } else if installed(state) && !renewal {
         return (409, json!({}));
+    }
+    if let Some(device) = &state.key {
+        state.endpoint.linked_keys.insert(device.to_string());
     }
     state.endpoint.device_id = Some(identity.device_id.clone());
     state.endpoint.exchanges.insert(key.clone(), request.json.clone());

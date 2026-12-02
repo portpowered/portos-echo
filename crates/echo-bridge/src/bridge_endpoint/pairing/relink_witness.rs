@@ -1,0 +1,197 @@
+//! T3: a new Port OS sign-in pairs the endpoint again. Port OS records the
+//! auth link on the device authorization a pairing exchange came from, and a
+//! sign-in is a new device authorization, so the gateway admits only tokens
+//! refreshed after an exchange made under the current sign-in.
+use super::*;
+use gateway_test_peer::GatewayEvent;
+use setup_tests::{lifecycle, wait_event, wait_warning};
+
+const CONNECTED: &str = "This Echo is connected to Port OS.";
+
+/// Sign in again through the bridge's link operation, as Settings does.
+async fn sign_in(owner: &bridge_mcp::Runtime) {
+    let mut started = None;
+    for _ in 0..500 {
+        started = owner
+            .operator
+            .start(bridge_mcp::bridge_operations::Operation::Link)
+            .ok();
+        if started.is_some() {
+            break;
+        }
+        advance(Duration::from_millis(10)).await;
+    }
+    let mut operation = started.unwrap();
+    let instructions = operation.progress.recv().await.unwrap();
+    assert!(matches!(instructions, echo_screen_contract::UiState::LinkCode { .. }));
+    advance(Duration::from_secs(5)).await;
+    assert_eq!(operation.result.await.unwrap().unwrap(), "linked");
+}
+
+/// The next gateway event within `limit` of paused time.
+async fn next_event(gateway: &mut Gateway, limit: Duration) -> Option<GatewayEvent> {
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Ok(event) = gateway.received.try_recv() {
+            return Some(event);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        advance(Duration::from_millis(10)).await;
+    }
+}
+
+/// The gateway admitted the next upgrade: its Bearer was current and carried
+/// the auth-link claim (the peer closes any other with 4403).
+async fn assert_admitted(gateway: &mut Gateway) {
+    let event = next_event(gateway, Duration::from_secs(30)).await;
+    assert!(
+        matches!(&event, Some(GatewayEvent::Upgrade(path, _, false)) if path == gateway_test_peer::PATH),
+        "expected an admitted upgrade, got {event:?}"
+    );
+}
+
+/// The bodies of every pairing exchange Port OS answered, in order.
+fn exchanges(mock: &Mock) -> Vec<Value> {
+    mock.state
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|request| request.path == "/plugin-auth-code-exchanges")
+        .filter_map(|request| request.json.clone())
+        .collect()
+}
+
+async fn paired(home: &Path, mock: &Mock, gateway: &mut Gateway, owner: &bridge_mcp::Runtime) -> Settings {
+    let settings = Settings::open(home, mock, gateway, owner.grant.clone()).await;
+    settings.save(true, "Hall Echo").await;
+    gateway.assert_upgrade(CLAIMED).await;
+    assert_installed(home, mock).await;
+    settings
+}
+
+/// A new sign-in while the endpoint serves the installation an earlier one
+/// made re-runs the exchange once, renewing that link, then connects with a
+/// claimed token and stays connected: no 4403.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_new_sign_in_renews_the_installed_link_once() {
+    Box::pin(bridge_mcp::bridge_component::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        sign_in(&owner).await;
+        let event = next_event(&mut gateway, Duration::from_secs(30)).await;
+        assert_eq!(
+            event,
+            Some(GatewayEvent::Disconnected),
+            "the old sign-in's connection ends"
+        );
+        assert_admitted(&mut gateway).await;
+        let sent = exchanges(&mock);
+        assert_eq!(sent.len(), 2, "exactly one exchange for the new sign-in");
+        assert_eq!(sent[1]["authLinkId"], LINK);
+        assert_eq!(sent[1]["pluginAuthenticationData"]["deviceName"], "Hall Echo");
+        assert_eq!(
+            sent[1]["pluginAuthenticationData"]["deviceId"],
+            sent[0]["pluginAuthenticationData"]["deviceId"]
+        );
+        assert_eq!(next_event(&mut gateway, Duration::from_secs(120)).await, None);
+        wait_warning(&settings, CONNECTED).await;
+        let install = read_install(home.path());
+        assert_eq!(install["installation"]["authLinkId"], LINK);
+        assert_eq!(
+            install["installation"]["endpointId"],
+            echo_mcp_auth::mock::ECHO_ENDPOINT_ID
+        );
+        let rows = lifecycle(home.path());
+        let closes = rows
+            .iter()
+            .filter(|row| row["event"] == "endpoint.gateway_closed")
+            .count();
+        assert_eq!(closes, 0, "no gateway close was traced: {rows:?}");
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}
+
+/// Settings unlink stops the endpoint; the next sign-in starts pairing again
+/// and the new device authorization's install connects.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_sign_in_after_unlink_restarts_pairing() {
+    Box::pin(bridge_mcp::bridge_component::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        let device_id = read_install(home.path())["deviceId"].clone();
+        settings.unlink().await;
+        gateway.assert_disconnect().await;
+        assert_unlinked(home.path(), &settings, device_id.clone()).await;
+        assert_eq!(next_event(&mut gateway, Duration::from_secs(5)).await, None);
+        sign_in(&owner).await;
+        assert_admitted(&mut gateway).await;
+        let sent = exchanges(&mock);
+        assert_eq!(sent.len(), 2, "one install for the new sign-in");
+        assert_eq!(sent[1]["authLinkId"], Value::Null);
+        assert_eq!(sent[1]["pluginAuthenticationData"]["deviceId"], device_id);
+        wait_warning(&settings, CONNECTED).await;
+        assert_eq!(read_install(home.path())["installation"]["authLinkId"], LINK);
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}
+
+/// A link Port OS refuses for the current sign-in (its tokens lose the claim
+/// although that sign-in paired) stops after one refreshed retry. Nothing
+/// re-exchanges and nothing reconnects afterwards.
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_forbidden_link_stops_after_one_refreshed_retry() {
+    Box::pin(bridge_mcp::bridge_component::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut owner = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = paired(home.path(), &mock, &mut gateway, &owner).await;
+        {
+            let mut state = mock.state.lock().unwrap();
+            state.endpoint.linked_keys.clear();
+            state.endpoint.claimed.clear();
+        }
+        gateway.cycle().await;
+        gateway.assert_disconnect().await;
+        for _ in 0..2 {
+            let event = next_event(&mut gateway, Duration::from_secs(30)).await;
+            assert!(matches!(event, Some(GatewayEvent::Forbidden(_))), "got {event:?}");
+        }
+        assert_eq!(next_event(&mut gateway, Duration::from_secs(600)).await, None);
+        assert_eq!(exchanges(&mock).len(), 1);
+        wait_warning(&settings, UNAVAILABLE).await;
+        let rows = wait_event(home.path(), "endpoint.gateway_closed").await;
+        let closes: Vec<_> = rows
+            .iter()
+            .filter(|row| row["event"] == "endpoint.gateway_closed")
+            .map(|row| (row["close_code"].clone(), row["next"].clone()))
+            .collect();
+        assert_eq!(
+            closes,
+            [
+                (json!(4000), json!("reconnect")),
+                (json!(4403), json!("reconnect")),
+                (json!(4403), json!("stop")),
+            ]
+        );
+        settings.close().await;
+        owner.close().await;
+    }))
+    .await;
+}

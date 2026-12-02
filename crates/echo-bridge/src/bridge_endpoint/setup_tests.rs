@@ -50,7 +50,9 @@ async fn t3_endpoint_serves_while_route_discovery_lags() {
         let settings = Settings::open(home.path(), &mock, &gateway, grant.grant.clone()).await;
         settings.save(true, "Hall Echo").await;
         gateway.assert_upgrade(CLAIMED).await;
-        let pending = read_install(home.path());
+        let mut pending = read_install(home.path());
+        let pairing = pending["installation"].as_object_mut().unwrap().remove("pairing");
+        assert_eq!(pairing, grant.grant.pairing().await.map(Value::from));
         assert_eq!(
             pending["installation"],
             json!({"authLinkId":LINK, "deviceName":"Hall Echo"})

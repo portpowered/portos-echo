@@ -2,6 +2,7 @@ use super::{AuthClient, Commit, State};
 use crate::{
     AuthError, TokenFuture, discovery,
     endpoint::EndpointTokenSource,
+    proof,
     store::Grant,
     valid_text,
     wire::{self, Pair, Reply},
@@ -39,6 +40,17 @@ impl AuthClient {
             return Err(AuthError::Protocol);
         }
         Ok(EndpointGrant { owner: self, resource })
+    }
+
+    /// The sign-in the committed grant came from; `None` without a grant.
+    /// Port OS accepts one device authorization per `DPoP` key and every link
+    /// signs with a new key, so the grant's public key names the device
+    /// authorization an endpoint pairing records its auth link on. A refresh
+    /// keeps it; a new sign-in always changes it. Never a secret.
+    pub async fn pairing(&self) -> Option<String> {
+        let state = self.state.lock().await;
+        state.record.grant.as_ref()?;
+        Some(proof::public_id(state.record.private_key_jwk.expose()))
     }
 
     /// Whether the committed grant can serve the endpoint at `api_base`: one
