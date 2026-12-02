@@ -4,6 +4,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use tokio::net::{TcpListener, TcpStream};
 
+#[path = "embedded_signin_tls.rs"]
+mod tls;
+
 const CODE: &str = "TEST-CODE";
 const DEVICE: &str = "synthetic-device";
 const AUTHORIZATION: &str = "synthetic-authorization";
@@ -32,6 +35,13 @@ impl Issuer {
             proxy_origin,
             deny_proxy,
         }
+    }
+
+    async fn bind_tls(root: &Path) -> (Self, tls::Peer) {
+        let mut issuer = Self::bind().await;
+        let peer = tls::Peer::start(root, issuer.listener.local_addr().unwrap().port()).await;
+        issuer.origin = peer.origin.clone();
+        (issuer, peer)
     }
 
     fn bridge(&self, root: &Path, verb: &str) -> Command {
@@ -244,11 +254,12 @@ fn operator_config(root: &Path) -> PathBuf {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local TLS tools"]
 async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     let root = tempfile::tempdir().unwrap();
     let auth = operator_config(root.path());
-    let issuer = Issuer::bind().await;
+    let (issuer, tls) = Issuer::bind_tls(root.path()).await;
+    let config = tls::configure_ca(root.path(), &tls.certificate);
     let managed = managed_backend(auth.parent().unwrap()).await;
     let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
     let prompt = issuer.prompt(&mut process).await;
@@ -286,10 +297,50 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     assert_eq!(status.stderr().await, "");
     assert_eq!(status.lines.next_line().await.unwrap(), None);
     assert_eq!(std::fs::read(&auth).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("bridge.toml")).unwrap(),
+        config
+    );
     assert!(!root.path().join("credential").exists());
     issuer.assert_no_extra_requests().await;
+    tls.close().await;
     managed.abort();
     assert!(managed.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local TLS tools"]
+async fn t3_embedded_device_code_signin_rejects_untrusted_or_unreadable_ca() {
+    let root = tempfile::tempdir().unwrap();
+    let auth = operator_config(root.path());
+    let (issuer, tls) = Issuer::bind_tls(root.path()).await;
+    let base = std::fs::read(root.path().join("bridge.toml")).unwrap();
+    refused_ca(root.path(), &issuer, "authorization", 1).await;
+
+    let other = tempfile::tempdir().unwrap();
+    let unrelated = tls::certificate(other.path()).await;
+    tls::configure_ca(root.path(), &unrelated);
+    refused_ca(root.path(), &issuer, "authorization", 1).await;
+
+    for (name, payload) in [("missing.pem", None), ("invalid.pem", Some("invalid test PEM"))] {
+        std::fs::write(root.path().join("bridge.toml"), &base).unwrap();
+        let path = root.path().join(name);
+        if let Some(payload) = payload {
+            std::fs::write(&path, payload).unwrap();
+        }
+        tls::configure_ca(root.path(), &path);
+        refused_ca(root.path(), &issuer, "codex.ca_file: unavailable", 2).await;
+    }
+    assert!(!auth.exists());
+    issuer.assert_no_extra_requests().await;
+    tls.close().await;
+}
+
+async fn refused_ca(root: &Path, issuer: &Issuer, diagnostic: &str, code: i32) {
+    let mut process = Process::spawn(&mut issuer.bridge(root, "signin"));
+    process.collect(code).await;
+    assert_eq!(process.lines.next_line().await.unwrap(), None);
+    assert_eq!(process.stderr().await, format!("echo-bridge: {diagnostic}\n"));
 }
 
 #[tokio::test]
