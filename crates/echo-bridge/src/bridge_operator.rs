@@ -214,7 +214,7 @@ mod tests {
                 codex_tools(args(text).into_iter().map(Into::into), &mut out),
                 Err(Error::Input)
             );
-            assert!(out.is_empty());
+            assert_eq!(out, b"");
         }
     }
 
@@ -227,7 +227,7 @@ mod tests {
             result,
             Err(Error::Prompt("codex tools requires the codex-embed feature"))
         );
-        assert!(out.is_empty());
+        assert_eq!(out, b"");
     }
 
     #[test]

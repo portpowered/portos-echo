@@ -46,6 +46,29 @@ impl Drop for Session {
 }
 
 #[test]
+fn m2_sim_rejects_unsupported_codex_launch() {
+    let session = Session::new().unwrap();
+    let lab = env!("CARGO_BIN_EXE_echo-lab");
+    let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/scenarios/m2-live-connect.yaml");
+    let output = Command::new(lab)
+        .arg("run")
+        .arg(scenario)
+        .args(["--driver", "sim", "--bridge", lab, "--out", "result"])
+        .env("ECHO_LAB_M2_CODEX_LAUNCH", "embeddedd")
+        .current_dir(&session.0)
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        output.stderr,
+        b"echo-lab: m2: ECHO_LAB_M2_CODEX_LAUNCH must be unset or embedded\n"
+    );
+    assert_eq!(output.stdout, b"");
+    assert!(!session.0.join("result/report.json").exists());
+}
+
+#[test]
 fn explicit_files_continue_after_schema_parse_and_read_failures() {
     let session = Session::new().unwrap();
     session.write("valid file.yaml", VALID).unwrap();

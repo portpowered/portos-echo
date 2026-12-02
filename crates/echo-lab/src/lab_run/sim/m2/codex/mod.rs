@@ -32,6 +32,7 @@ const LIVE_IDLE_ADVANCE_MS: u64 = 120_000;
 
 #[derive(Default)]
 struct Case {
+    launch: config::Launch,
     earcon: bool,
     fixture: Option<Vec<u8>>,
     host: Option<Process>,
@@ -87,7 +88,7 @@ impl Case {
         };
         let port = relay.address.port();
         self.relay = Some(relay);
-        config::configure(&mut command, &root.0, port, origin, &self.trace_path)?;
+        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
             let path = root.0.join("bridge.toml");
@@ -131,7 +132,7 @@ impl Case {
     }
 
     fn observe_embedded_launch(&mut self) -> Result<(), String> {
-        if !config::embedded() {
+        if self.launch == config::Launch::Child {
             return Ok(());
         }
         let pid = self
@@ -266,8 +267,14 @@ impl Case {
     }
 }
 
-pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Value, Result<(), String>) {
+pub(super) async fn run(
+    options: &Options,
+    root: &Path,
+    utterance: &Path,
+    launch: config::Launch,
+) -> (Value, Result<(), String>) {
     let mut state = Case {
+        launch,
         earcon: true,
         fixture: finite_pcm(utterance).ok(),
         ..Case::default()

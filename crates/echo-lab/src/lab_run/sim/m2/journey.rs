@@ -1,5 +1,5 @@
 use super::super::{controlled, world::World};
-use super::{DEADLINE, auth, oracle};
+use super::{DEADLINE, auth, codex::config::Launch, oracle};
 use crate::lab_run::run_options::Options;
 use serde_json::{Value, json};
 use std::{
@@ -105,16 +105,22 @@ impl Case {
     }
 }
 
-pub async fn run(options: &Options, root: &Path, case: &str, utterance: &Path) -> (Value, Result<(), String>) {
+pub(super) async fn run(
+    options: &Options,
+    root: &Path,
+    case: &str,
+    utterance: &Path,
+    launch: Launch,
+) -> (Value, Result<(), String>) {
     if options
         .bridge
         .as_deref()
         .is_some_and(super::super::production::selected)
     {
         return if case == "success" {
-            super::codex::run(options, root, utterance).await
+            super::codex::run(options, root, utterance, launch).await
         } else {
-            super::codex::rejection::run(options, case).await
+            super::codex::rejection::run(options, case, launch).await
         };
     }
     let mut state = Case::new();

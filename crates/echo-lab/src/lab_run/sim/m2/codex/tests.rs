@@ -472,7 +472,7 @@ pub(super) async fn read(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> (V
 async fn m2_codex_negative_cases_reject_before_admission_and_release_private_homes() {
     for case in ["invalid", "expired"] {
         let options = super::super::tests::options();
-        let (measured, result) = tokio::time::timeout(DEADLINE, rejection::run(&options, case))
+        let (measured, result) = tokio::time::timeout(DEADLINE, rejection::run(&options, case, config::Launch::Child))
             .await
             .unwrap();
         assert_eq!(result, Ok(()), "{measured}");

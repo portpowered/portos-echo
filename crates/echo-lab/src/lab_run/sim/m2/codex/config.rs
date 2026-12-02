@@ -4,8 +4,21 @@ use std::{
 };
 use tokio::process::Command;
 
-pub(super) fn embedded() -> bool {
-    std::env::var("ECHO_LAB_M2_CODEX_LAUNCH").as_deref() == Ok("embedded")
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::lab_run::sim::m2) enum Launch {
+    #[default]
+    Child,
+    Embedded,
+}
+
+impl Launch {
+    pub(in crate::lab_run::sim::m2) fn from_env() -> Result<Self, String> {
+        match std::env::var_os("ECHO_LAB_M2_CODEX_LAUNCH").as_deref() {
+            None => Ok(Self::Child),
+            Some(value) if value == "embedded" => Ok(Self::Embedded),
+            Some(_) => Err("m2: ECHO_LAB_M2_CODEX_LAUNCH must be unset or embedded".into()),
+        }
+    }
 }
 
 /// A private external fixture owner, never a repository credential directory.
@@ -49,6 +62,7 @@ pub(super) fn configure(
     port: u16,
     origin: &str,
     trace: &Path,
+    launch: Launch,
 ) -> Result<(), String> {
     let template = include_str!("../../../../../../../examples/bridge.example.toml");
     let start = template
@@ -65,7 +79,7 @@ pub(super) fn configure(
         .replace("credentials/screen-pairing.txt", "pairing")
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
-    let launch = if embedded() {
+    let launch = if launch == Launch::Embedded {
         embedded_environment(command, origin);
         command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
         "launch = 'embedded'\n"
