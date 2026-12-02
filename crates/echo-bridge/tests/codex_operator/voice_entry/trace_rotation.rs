@@ -26,14 +26,14 @@ async fn t3_trace_rotation_retains_forty_mib_and_configured_bridge_continues() {
         for line in raw.lines() {
             let row: Value = serde_json::from_str(line).unwrap();
             assert_eq!(row["event"], "rotation.fixture");
-            assert_eq!(row["id"], format!("{next:05}"));
+            assert_eq!(row["id"], next.to_string());
             next += 1;
         }
     }
     assert_eq!(next, ROWS);
     writeln!(
         std::io::stdout(),
-        "bytes_written={SIZE} retained_files={} retained_bytes={} last_event={:05}",
+        "bytes_written={SIZE} retained_files={} retained_bytes={} last_event={}",
         files.len(),
         bytes.iter().sum::<u64>(),
         next - 1,
@@ -50,12 +50,13 @@ async fn t3_trace_rotation_retains_forty_mib_and_configured_bridge_continues() {
 fn write_forty_mib(path: &Path) {
     tokio::time::pause();
     let mut writer = Trace::open(path, "chatgpt").unwrap();
-    let empty =
-        json!({"elapsed_ms":0,"event":"rotation.fixture","id":"00000","padding":"","provider_auth_mode":"chatgpt"});
+    let empty = json!({"elapsed_ms":0,"event":"rotation.fixture","id":"","padding":"","provider_auth_mode":"chatgpt"});
     let pad = "x".repeat(usize::try_from(ROW_BYTES).unwrap() - serde_json::to_vec(&empty).unwrap().len() - 1);
     for id in 0..ROWS {
+        let id = id.to_string();
+        let padding = &pad[..pad.len() - id.len()];
         writer
-            .record("rotation.fixture", None, json!({"id":format!("{id:05}"),"padding":pad}))
+            .record("rotation.fixture", None, json!({"id":id,"padding":padding}))
             .unwrap();
     }
     drop(writer);
