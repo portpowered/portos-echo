@@ -87,6 +87,11 @@ pub(super) fn capacity(root: &Path, command: &str) -> io::Result<bool> {
         io::stdout().write_all(&fs::read(report)?)?;
         return Ok(true);
     }
+    #[cfg(target_os = "linux")]
+    if root.join("free-kib").is_file() {
+        driver::capacity(root, command)?;
+        return Ok(true);
+    }
     writeln!(
         io::stdout(),
         "disk_free_kib=2097152\ncarry_present_bytes=0\ncarry_filtered_bytes=0\ncodex-home/.tmp_bytes=0\ncodex-home/cache_bytes=0\ncodex-home/logs_*.sqlite_bytes=0\nbridge.log_rotations_bytes=0\nbridge.trace_rotations_bytes=0"

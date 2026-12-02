@@ -5,11 +5,12 @@ use crate::{
     adb::Adb,
     cli::{InstallPath, Options},
 };
-use std::{fs, path::Path, time::Duration};
+use std::{fs, io::Read as _, path::Path, time::Duration};
 
 const MIB: u64 = 1024 * 1024;
 const MARGIN: u64 = 64 * MIB;
 const UNVERIFIED: Failure = Failure("device_space_unverified");
+const FILTER_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
 const FIELDS: [&str; 8] = [
     "disk_free_kib",
     "carry_present_bytes",
@@ -35,7 +36,7 @@ struct Observation {
 }
 
 impl Observation {
-    fn parse(frame: &str) -> Option<Self> {
+    fn parse(frame: &str, use_filtered: bool) -> Option<Self> {
         let mut fields = [None; FIELDS.len()];
         for line in frame.lines() {
             let (name, value) = line.split_once('=')?;
@@ -65,7 +66,7 @@ impl Observation {
         }
         Some(Self {
             available: kib.checked_mul(1024)?,
-            carried,
+            carried: if use_filtered { filtered } else { carried },
             classes: [tmp, cache, sqlite, log, trace],
         })
     }
@@ -107,6 +108,7 @@ pub(super) async fn check(
     cancelled: &Cancellation,
 ) -> Result<()> {
     let release = release_bytes(input, path, options.config.as_deref())?;
+    let use_filtered = path == InstallPath::A2 && has_filter(&input.bundle().root.join("bin/echo-bridge"))?;
     let operation = match path {
         InstallPath::Legacy => "install-capacity legacy",
         InstallPath::A2 => "install-capacity a2",
@@ -121,10 +123,31 @@ pub(super) async fn check(
             if !success {
                 return Err(UNVERIFIED);
             }
-            Observation::parse(&frame).ok_or(UNVERIFIED)
+            Observation::parse(&frame, use_filtered).ok_or(UNVERIFIED)
         })
         .await?;
     observed.admit(release, instruct)
+}
+
+fn has_filter(path: &Path) -> Result<bool> {
+    let mut file = fs::File::open(path).map_err(|_| UNVERIFIED)?;
+    let mut buffer = [0; 8192];
+    let mut overlap = 0;
+    loop {
+        let size = file.read(&mut buffer[overlap..]).map_err(|_| UNVERIFIED)?;
+        if size == 0 {
+            return Ok(false);
+        }
+        let end = overlap + size;
+        if buffer[..end]
+            .windows(FILTER_CAPABILITY.len())
+            .any(|bytes| bytes == FILTER_CAPABILITY)
+        {
+            return Ok(true);
+        }
+        overlap = end.min(FILTER_CAPABILITY.len() - 1);
+        buffer.copy_within(end - overlap..end, 0);
+    }
 }
 
 fn release_bytes(input: &Input, path: InstallPath, config: Option<&Path>) -> Result<u64> {
@@ -225,8 +248,9 @@ mod tests {
 
     #[test]
     fn disk_preflight_compares_bytes_before_display_rounding() {
-        let observed = Observation::parse(FRAME).expect("valid frame");
+        let observed = Observation::parse(FRAME, false).expect("valid frame");
         assert_eq!(observed.available, MARGIN + 1024);
+        assert_eq!(Observation::parse(FRAME, true).map(|value| value.carried), Some(0));
         assert_eq!(observed.admit(0, |_| unreachable!("equality admits")), Ok(()));
         let mut messages = Vec::new();
         assert_eq!(
@@ -259,9 +283,23 @@ mod tests {
             format!("{FRAME}disk_free_kib=65537\n"),
             format!("{FRAME}unknown=0\n"),
         ] {
-            assert!(Observation::parse(&frame).is_none(), "{frame}");
+            assert!(Observation::parse(&frame, false).is_none(), "{frame}");
         }
         assert_eq!(sum([u64::MAX, 1]), Err(UNVERIFIED));
+    }
+
+    #[test]
+    fn disk_preflight_recognizes_exact_capability_across_read_boundaries()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let scratch = super::super::Scratch::create().map_err(|_| "disk preflight scratch")?;
+        let path = scratch.0.join("candidate");
+        let mut image = vec![0; 8191];
+        image.extend_from_slice(FILTER_CAPABILITY);
+        fs::write(&path, &image)?;
+        assert_eq!(has_filter(&path), Ok(true));
+        fs::write(&path, &image[..image.len() - 1])?;
+        assert_eq!(has_filter(&path), Ok(false));
+        Ok(())
     }
 
     #[test]

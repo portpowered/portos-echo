@@ -22,6 +22,10 @@ pub(super) fn seed_device(root: &Scratch, driver: &std::path::Path) -> Test {
 }
 
 pub(super) fn make_native(root: &Scratch) -> Test {
+    make_native_with(root, b"")
+}
+
+pub(super) fn make_native_with(root: &Scratch, capability: &[u8]) -> Test {
     use sha2::{Digest as _, Sha256};
 
     let source = root.0.join("bundle");
@@ -39,6 +43,7 @@ pub(super) fn make_native(root: &Scratch) -> Test {
         Sha256::digest(apk).as_slice(),
         &u32::try_from(apk.len())?.to_le_bytes(),
         apk,
+        capability,
     ]
     .concat();
     fs::write(source.join("bin/echo-bridge"), &bridge)?;

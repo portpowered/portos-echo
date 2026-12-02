@@ -11,6 +11,25 @@ use std::{
 
 const INSTALL: &str = "data/local/echo/bin/.install";
 
+pub(crate) fn capacity(root: &Path, command: &str) -> io::Result<()> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/echo-install-setup.sh");
+    let mut path = root.as_os_str().to_owned();
+    path.push(":/usr/bin:/bin");
+    let output = Command::new("sh")
+        .env("PATH", path)
+        .env("ECHO_SETUP_TEST_FREE_KIB", fs::read_to_string(root.join("free-kib"))?)
+        .args(["-ec", ". \"$1\"; setup_install_capacity \"$2\" \"$3\"", "sh"])
+        .arg(script)
+        .arg(root.join("data/local"))
+        .arg(command.rsplit(' ').next().unwrap_or_default())
+        .output()?;
+    if output.status.success() {
+        io::stdout().write_all(&output.stdout)
+    } else {
+        Err(io::Error::other("fixture capacity probe failed"))
+    }
+}
+
 pub(crate) fn find(root: &Path) -> Option<PathBuf> {
     std::env::var_os("ECHO_SETUP_TEST_A2_DRIVER")
         .map(PathBuf::from)

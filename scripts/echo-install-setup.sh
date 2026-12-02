@@ -181,24 +181,57 @@ setup_capacity_tree() (
   } | setup_capacity_sum
 )
 
-setup_capacity_files() {
-  {
-    for entry; do
-      if [ ! -L "$entry" ] && [ -f "$entry" ]; then
-        stat -c %s "$entry" || return 1
-      fi
-    done
-    printf 'complete\n'
-  } | setup_capacity_sum
+# This table is also compiled into the native forward installer. Patterns match
+# one leaf in the given parent, and only entries of the declared kind.
+setup_private_carry_policy() {
+  cat <<'PRIVATE_CARRY_POLICY'
+d tmp codex-home/.tmp
+d cache codex-home/cache
+f sqlite codex-home/logs_*.sqlite
+f sqlite codex-home/logs_*.sqlite-wal
+f sqlite codex-home/logs_*.sqlite-shm
+f logs bridge.log.1
+f logs bridge.log.2
+f trace bridge.trace.1
+f trace bridge.trace.2
+PRIVATE_CARRY_POLICY
 }
 
-setup_capacity_cache() {
-  if [ ! -L "$1" ] && [ -d "$1" ]; then
-    setup_capacity_tree "$1"
-  else
-    printf '0\n'
-  fi
-}
+setup_capacity_classes() (
+  private=$1
+  {
+    setup_private_carry_policy | while read -r kind class pattern; do
+      entry=$private/$pattern
+      if [ "$kind" = d ]; then
+        bytes=0
+        if [ ! -L "$entry" ] && [ -d "$entry" ]; then
+          bytes=$(setup_capacity_tree "$entry") || exit 1
+        fi
+      else
+        parent=${entry%/*}
+        bytes=0
+        if [ -d "$parent" ]; then
+          bytes=$({
+            find "$parent" -maxdepth 1 -type f -name "${entry##*/}" -exec stat -c %s {} + &&
+              printf 'complete\n'
+          } | setup_capacity_sum) || exit 1
+        fi
+      fi
+      printf '%s %s\n' "$class" "$bytes"
+    done && printf 'complete\n'
+  } | awk '
+    $0 == "complete" { complete++; next }
+    { bytes[$1] += $2 }
+    END {
+      if (complete != 1) exit 1
+      split("tmp cache sqlite logs trace", classes, " ")
+      for (i=1; i<=5; i++) {
+        value = bytes[classes[i]]
+        if (value >= 9007199254740992) exit 1
+        printf "%.0f%s", value, (i == 5 ? "\n" : " ")
+      }
+    }'
+)
 
 setup_capacity_carry() (
   local_data=$1
@@ -250,11 +283,10 @@ setup_install_capacity() (
   done
   free=$(sh -c "$(setup_disk_command)") || return 1
   carry=$(setup_capacity_carry "$local_data" "$route" | setup_capacity_sum) || return 1
-  tmp=$(setup_capacity_cache "$home/.tmp") || return 1
-  cache=$(setup_capacity_cache "$home/cache") || return 1
-  sqlite=$(setup_capacity_files "$home"/logs_*.sqlite "$home"/logs_*.sqlite-wal "$home"/logs_*.sqlite-shm) || return 1
-  logs=$(setup_capacity_files "$private/bridge.log.1" "$private/bridge.log.2") || return 1
-  trace=$(setup_capacity_files "$private/bridge.trace.1" "$private/bridge.trace.2") || return 1
+  classes=$(setup_capacity_classes "$private") || return 1
+  read -r tmp cache sqlite logs trace <<EOF
+$classes
+EOF
   filtered=$carry
   if [ "$route" = a2 ] && [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
     filtered=$(awk -v carry="$carry" -v tmp="$tmp" -v cache="$cache" -v sqlite="$sqlite" -v logs="$logs" -v trace="$trace" '

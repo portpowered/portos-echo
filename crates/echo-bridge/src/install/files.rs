@@ -202,6 +202,19 @@ pub(super) fn copy_tree(
     mode: u32,
     depth: u8,
 ) -> Result<()> {
+    copy_tree_filtered(files, source, destination, owner, mode, depth, |_, _| false)
+}
+
+/// The exclusion predicate applies only to immediate children of this source.
+pub(super) fn copy_tree_filtered(
+    files: &Files<'_>,
+    source: &File,
+    destination: &Path,
+    owner: Owner,
+    mode: u32,
+    depth: u8,
+    exclude: impl Fn(&Path, unix::FileType) -> bool,
+) -> Result<()> {
     if depth == 0 {
         return Err("source tree too deep");
     }
@@ -216,7 +229,11 @@ pub(super) fn copy_tree(
         let name = Path::new(OsStr::from_bytes(name));
         let target = destination.join(name);
         let meta = unix::statat(source, name, unix::AtFlags::SYMLINK_NOFOLLOW).map_err(|_| "inspect source entry")?;
-        if unix::FileType::from_raw_mode(meta.st_mode) == unix::FileType::Directory {
+        let kind = unix::FileType::from_raw_mode(meta.st_mode);
+        if exclude(name, kind) {
+            continue;
+        }
+        if kind == unix::FileType::Directory {
             copy_tree(files, &source_dir(source, name)?, &target, owner, mode, depth - 1)?;
         } else {
             files.copy(read_at(source, name)?, &target, owner, mode & 0o666)?;

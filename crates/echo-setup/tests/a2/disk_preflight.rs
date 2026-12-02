@@ -96,6 +96,40 @@ fn t3_install_disk_preflight_refuses_short_space_on_both_routes_without_writes()
     Ok(())
 }
 
+#[test]
+fn t3_install_disk_preflight_reserves_full_state_for_unmarked_native_bundle() -> Result {
+    use std::io::Write as _;
+    let fixture = Fixture::without_setup()?;
+    let bundle = fixture.bundle()?;
+    native(&bundle)?;
+    fs::write(fixture.0.join("capacity"), capacity(700 * 1024, 875 * MIB, true))?;
+    let output = fixture
+        .command()
+        .args([
+            "install",
+            "--adb",
+            env!("CARGO_BIN_EXE_echo-setup-test-adb"),
+            "--from-dir",
+        ])
+        .arg(bundle)
+        .output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stdout)?,
+        format!("Install needs 940 MiB on /data; 700 MiB available.\n{CLASSES}\n")
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        format!("echo-setup: insufficient_device_space. {FIX}\n")
+    );
+    assert_read_only(&fixture, true)?;
+    writeln!(
+        std::io::stdout(),
+        "F06: historical format 2, required=940 MiB, available=700 MiB, device writes=0"
+    )?;
+    Ok(())
+}
+
 fn assert_refusal(output: Output, json: bool) -> Result {
     if json {
         let result = private_output(&output)?;
