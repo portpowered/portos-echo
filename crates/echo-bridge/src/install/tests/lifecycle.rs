@@ -99,7 +99,8 @@ fn stage_c1(fixture: &Fixture, version: &str, apk: &[u8]) {
     let manifest = stage.join("MANIFEST");
     let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     data["format"] = 2.into();
-    data["components"] = serde_json::json!({"echo_screen":{"sha256":format!("{:x}", Sha256::digest(apk))}});
+    let digest = files::hex_digest(&Sha256::digest(apk)).unwrap();
+    data["components"] = serde_json::json!({"echo_screen":{"sha256":digest}});
     data["files"].as_object_mut().unwrap().remove("apk/echo-screen.apk");
     data["files"]["bin/echo-bridge"] = files::digest(File::open(bridge).unwrap()).unwrap().into();
     fs::write(manifest, serde_json::to_vec(&data).unwrap()).unwrap();

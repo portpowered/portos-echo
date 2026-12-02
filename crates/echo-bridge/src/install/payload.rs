@@ -104,7 +104,7 @@ fn verify_embedded(files: &Files<'_>, candidate: &Path, manifest: &Manifest) -> 
         .and_then(|value| value.echo_screen.sha256.as_deref())
         .ok_or("missing screen APK digest")?;
     let apk = crate::screen_apk::selected(files.trusted_file(candidate)?)?.ok_or("missing embedded screen APK")?;
-    if format!("{:x}", Sha256::digest(&apk)) != expected {
+    if files::hex_digest(&Sha256::digest(&apk))? != expected {
         return Err("embedded screen APK digest mismatch");
     }
     Ok(())
