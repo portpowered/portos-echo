@@ -6,9 +6,14 @@ selected, and each stops the build when its anchor is gone. ADR 0028 rules:
 external locked dependencies are preserved, mode constants are only widened
 losslessly, and no filesystem behaviour changes.
 
+Embedded preparation also versions private Cargo paths so the combined
+workspace can keep denying wildcard dependency requirements.
+
     prepare_source.py <codex checkout>
+    prepare_source.py --embed <codex checkout>
     prepare_source.py --mxc <work directory>
 """
+import copy
 import json
 from pathlib import Path
 import re
@@ -25,6 +30,8 @@ MXC_SOURCE = "git+https://github.com/microsoft/mxc?rev="
 MXC_HOSTS = 'any(target_os = "windows", target_os = "linux", target_os = "macos")'
 MXC_CALL = re.compile(r"^([ \t]*)crate::mxc_engine::run::\w+\(.*\);$")
 FUNCTION = re.compile(r"^(?:pub(?:\([a-z]+\))? )?(?:async )?fn ")
+PRIVATE_PATH = re.compile(r'(?P<key>\bpath\s*=\s*)"(?P<path>[^"\n]+)"')
+DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
 class PrepareError(Exception):
@@ -122,6 +129,64 @@ def widen_modes(root):
     return (path, widened), len(BARE_MODE.findall(text))
 
 
+def private_dependencies(manifest):
+    for section in (manifest, manifest.get("workspace", {}), *manifest.get("target", {}).values()):
+        for kind in DEPENDENCY_TABLES:
+            yield from section.get(kind, {}).values()
+
+
+def path_versions(workspace, path, text, release):
+    """Give private path dependencies explicit requirements without changing their source."""
+    original = tomllib.loads(text)
+    expected = copy.deepcopy(original)
+    versions = {}
+    for dependency in private_dependencies(expected):
+        if not isinstance(dependency, dict) or "path" not in dependency or "version" in dependency:
+            continue
+        relative = dependency["path"]
+        target = (path.parent / relative / "Cargo.toml").resolve()
+        if not target.is_relative_to(workspace):
+            raise PrepareError(f"embedded path dependency leaves the prepared workspace: {relative}")
+        if not target.is_file():
+            raise PrepareError(f"embedded path dependency has no manifest: {relative}")
+        package = tomllib.loads(target.read_text(encoding="utf-8")).get("package", {})
+        version = package.get("version")
+        if version == {"workspace": True}:
+            version = release
+        if not isinstance(version, str):
+            raise PrepareError(f"embedded path dependency has no concrete version: {relative}")
+        dependency["version"] = versions[relative] = "=" + version
+    if not versions:
+        return text
+    prepared = "\n".join(add_path_version(line, versions) for line in text.split("\n"))
+    if tomllib.loads(prepared) != expected:
+        raise PrepareError(f"embedded dependency path anchors changed: {path.relative_to(workspace)}")
+    return prepared
+
+
+def add_path_version(line, versions):
+    match = PRIVATE_PATH.search(line)
+    if not match or match["path"] not in versions or line.lstrip().startswith("#"):
+        return line
+    version = json.dumps(versions[match["path"]])
+    if line[:match.start()].strip().endswith(("{", ",")):
+        return f"{line[:match.end()]}, version = {version}{line[match.end():]}"
+    if not line[:match.start()].strip():
+        return f"{line}\nversion = {version}"
+    return line
+
+
+def version_private_paths(workspace, release, prepared_core):
+    core_path, core_text = prepared_core
+    edits = {}
+    for path in sorted(workspace.rglob("Cargo.toml")):
+        text = core_text if path == core_path else path.read_text(encoding="utf-8")
+        prepared = path_versions(workspace, path, text, release)
+        if path == core_path or text != prepared:
+            edits[path] = prepared
+    return edits.items()
+
+
 def gate_mxc(sdk):
     """Configure out, on hosts without it, the engine's calls into its `run` module.
 
@@ -186,15 +251,17 @@ def vendor_mxc(work):
 def main(arguments):
     if len(arguments) == 2 and arguments[0] == "--mxc":
         return vendor_mxc(Path(arguments[1]))
-    if len(arguments) != 1:
-        raise PrepareError("usage: prepare_source.py <codex checkout> | --mxc <work directory>")
-    root = Path(arguments[0])
+    embedded = len(arguments) == 2 and arguments[0] == "--embed"
+    if not embedded and len(arguments) != 1:
+        raise PrepareError("usage: prepare_source.py [--embed] <codex checkout> | --mxc <work directory>")
+    root = Path(arguments[-1]).resolve()
     lock, version, local = align_lock(root)
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
+    manifests = version_private_paths(root / "codex-rs", version, manifest) if embedded else (manifest,)
     # Nothing is written unless every step found its anchor.
-    for path, text in (lock, manifest, modes):
-        path.write_text(text)
+    for path, text in (lock, modes, *manifests):
+        path.write_text(text, encoding="utf-8")
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")
 
 
