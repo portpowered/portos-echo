@@ -1,8 +1,9 @@
 //! Observe bridge process creation from exec through teardown on Linux.
 use std::{
     collections::HashSet,
-    fs::File,
+    fs::{File, Permissions},
     io::{BufRead, BufReader},
+    os::unix::fs::PermissionsExt,
     path::Path,
 };
 use tokio::process::Command;
@@ -24,6 +25,7 @@ impl ProcessTrace {
     fn new() -> Result<Self, String> {
         tempfile::Builder::new()
             .prefix("echo-m2-process-")
+            .permissions(Permissions::from_mode(0o700))
             .tempdir()
             .map(Self)
             .map_err(|_| "m2: cannot create private process trace directory".into())

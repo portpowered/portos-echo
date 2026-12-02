@@ -52,6 +52,29 @@ pub(crate) fn check_launch(launch: CodexLaunch) -> Result<(), Error> {
     Ok(())
 }
 
+/// Prepare configured trust before starting the operator or voice runtime.
+///
+/// # Errors
+/// Returns a fixed diagnostic if the path cannot be admitted or exec fails.
+pub fn prepare_codex_ca(config: &CodexConfig) -> Result<(), Error> {
+    if config.launch == CodexLaunch::Embedded
+        && config.home.is_some()
+        && let Some(path) = &config.ca_file
+    {
+        check_launch(config.launch)?;
+        let bundle = certificates(path)?;
+        let pem = std::fs::read(path).map_err(|_| Error::CodexCaFile)?;
+        if reqwest::Certificate::from_pem_bundle(&pem)
+            .map_err(|_| Error::CodexCaFile)?
+            .is_empty()
+        {
+            return Err(Error::CodexCaFile);
+        }
+        crate::bridge_settings::settings_process::ProcessImage::prepare_codex_ca(&bundle)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn routed_supervisor(
     config: &CodexConfig,
     mode: LiveMode,
@@ -280,6 +303,7 @@ cat >/dev/null
         let mut config = device(root.path());
         config.launch = CodexLaunch::Embedded;
         config.binary = None;
+        assert_eq!(prepare_codex_ca(&config), Err(Error::CodexCaFile));
         assert!(matches!(
             routed_supervisor(&config, LiveMode::Chatgpt, None, None).await,
             Err(Error::CodexCaFile)

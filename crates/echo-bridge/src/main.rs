@@ -75,8 +75,8 @@ fn bridge(args: &[String]) -> ExitCode {
         Ok(None) => (),
     }
     // Repair broken config or settings from last-good before they are read.
-    if !lab_requested {
-        bridge_state::boot(args);
+    if !lab_requested && let Err(error) = bridge_state::boot(args) {
+        return input_error(&error);
     }
     let settings = match bridge_input::parse_with_lab_socket(args, lab, lab_socket).and_then(|settings| {
         settings
@@ -94,6 +94,11 @@ fn bridge(args: &[String]) -> ExitCode {
             return input_error(&error);
         }
     };
+    if let Some(config) = &settings.config
+        && let Err(error) = bridge_operator::prepare_codex_ca(&config.codex)
+    {
+        return input_error(&error);
+    }
     if let Some(startup) = &settings.startup {
         for warning in startup.deprecations.iter().chain(startup.warning.iter()) {
             let _ = writeln!(std::io::stderr(), "echo-bridge: {warning}");
@@ -141,6 +146,9 @@ fn operator(command: bridge_operator::Command) -> ExitCode {
         Ok(prepared) => prepared,
         Err(error) => return input_error(&error),
     };
+    if let Err(error) = operation.prepare_process_ca() {
+        return input_error(&error);
+    }
     outcome(runtime().and_then(|runtime| runtime.block_on(bridge_operator::execute(operation, &mut std::io::stdout()))))
 }
 
