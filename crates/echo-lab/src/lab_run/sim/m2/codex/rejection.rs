@@ -1,4 +1,5 @@
 //! T3 canonical auth rejection: no device is admitted before authentication.
+use super::super::process_trace::ProcessTrace;
 use super::{config, provider, read_trace};
 use crate::lab_run::{
     run_options::Options,
@@ -8,14 +9,12 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio};
-use tokio::{
-    net::TcpListener,
-    process::{Child, Command},
-};
+use tokio::{net::TcpListener, process::Child};
 
 #[derive(Default)]
 struct Case {
     child: Option<Child>,
+    process_trace: Option<ProcessTrace>,
     provider: Option<provider::Provider>,
     root: Option<config::Root>,
     listener: Option<TcpListener>,
@@ -42,7 +41,8 @@ impl Case {
             .port();
         self.provider = Some(provider::Provider::start(&options.python).await?);
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
-        let mut command = Command::new(options.bridge.as_deref().ok_or("m2: missing bridge")?);
+        let (mut command, trace) = ProcessTrace::command_for(options.bridge.as_deref().ok_or("m2: missing bridge")?)?;
+        self.process_trace = trace;
         config::configure(&mut command, root, port, origin, &root.join("trace"), launch)?;
         provision(root, case, &mut self.auth)?;
         crate::lab_run::sim::process::witness::attach(&mut command)?;
@@ -120,9 +120,21 @@ impl Case {
 
     async fn close(&mut self) -> Result<(), String> {
         let child = self.close_child().await;
+        let observed_process = self.close_trace();
         let provider = self.close_provider().await;
         let observed = self.final_observations().await;
-        child.and(provider).and(observed)
+        child.and(observed_process).and(provider).and(observed)
+    }
+
+    fn close_trace(&mut self) -> Result<(), String> {
+        if let Some(trace) = self.process_trace.take() {
+            let children = trace.count(1)?;
+            self.measured["codex_children"] = json!(children);
+            if children != 0 {
+                return Err("m2: bridge created a child process during credential rejection".into());
+            }
+        }
+        Ok(())
     }
 
     async fn close_provider(&mut self) -> Result<(), String> {

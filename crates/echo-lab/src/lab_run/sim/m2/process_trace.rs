@@ -53,9 +53,9 @@ impl ProcessTrace {
         command
     }
 
-    fn count(&self) -> Result<usize, String> {
+    pub(super) fn count(&self, expected_exit: i32) -> Result<usize, String> {
         let trace = File::open(self.0.path().join(LOG)).map_err(|_| INCOMPLETE)?;
-        count_processes(BufReader::new(trace)).map_err(str::to_owned)
+        count_processes(BufReader::new(trace), expected_exit).map_err(str::to_owned)
     }
 }
 
@@ -68,7 +68,7 @@ pub(super) async fn close_bridge(
         bridge.close().await?;
     }
     if let Some(trace) = trace {
-        let count = trace.count()?;
+        let count = trace.count(0)?;
         *children = Some(count);
         if count != 0 {
             return Err("m2: bridge created a child process".into());
@@ -77,7 +77,7 @@ pub(super) async fn close_bridge(
     Ok(())
 }
 
-fn count_processes(trace: impl BufRead) -> Result<usize, &'static str> {
+fn count_processes(trace: impl BufRead, expected_exit: i32) -> Result<usize, &'static str> {
     let mut lines = trace.lines();
     let first = lines.next().ok_or(INCOMPLETE)?.map_err(|_| INCOMPLETE)?;
     let (root, exec) = entry(&first)?;
@@ -88,12 +88,13 @@ fn count_processes(trace: impl BufRead) -> Result<usize, &'static str> {
     let mut observed = HashSet::from([root]);
     let mut exited = HashSet::new();
     let mut count = 0;
+    let root_exit = format!("+++ exited with {expected_exit} +++");
     for line in lines {
         let line = line.map_err(|_| INCOMPLETE)?;
         let (pid, call) = entry(&line)?;
         observed.insert(pid);
         if call.starts_with("+++ ") {
-            if !call.ends_with(" +++") || (pid == root && call != "+++ exited with 0 +++") || !exited.insert(pid) {
+            if !call.ends_with(" +++") || (pid == root && call != root_exit) || !exited.insert(pid) {
                 return Err(INCOMPLETE);
             }
         } else if let Some((child, thread)) = creation(call)? {
@@ -153,7 +154,7 @@ mod tests {
             .await
             .unwrap();
         assert!(status.success());
-        assert_eq!(trace.count(), Ok(1));
+        assert_eq!(trace.count(0), Ok(1));
     }
 
     #[test]
@@ -163,9 +164,10 @@ mod tests {
         let root_exit = "10 +++ exited with 0 +++\n";
         let thread_exit = "11 +++ exited with 0 +++\n";
         let complete = format!("{start}{thread}{root_exit}{thread_exit}");
-        assert_eq!(count_processes(complete.as_bytes()), Ok(0));
+        assert_eq!(count_processes(complete.as_bytes(), 0), Ok(0));
+        assert_eq!(count_processes(complete.as_bytes(), 1), Err(INCOMPLETE));
         let missing_exit = format!("{start}{thread}{root_exit}");
-        assert_eq!(count_processes(missing_exit.as_bytes()), Err(INCOMPLETE));
-        assert_eq!(count_processes(root_exit.as_bytes()), Err(INCOMPLETE));
+        assert_eq!(count_processes(missing_exit.as_bytes(), 0), Err(INCOMPLETE));
+        assert_eq!(count_processes(root_exit.as_bytes(), 0), Err(INCOMPLETE));
     }
 }
