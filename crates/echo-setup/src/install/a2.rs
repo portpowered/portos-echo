@@ -193,6 +193,9 @@ pub(super) async fn update(
     cancelled: &Cancellation,
 ) -> Result<String> {
     cancelled.until(async { Ok(()) }).await?;
+    if adb.owner() != InstallPath::A2 {
+        return Err(Failure("native_update_requires_owner"));
+    }
     require_root(adb).await?;
     let deadline = deadline(options)?;
     if key.is_some() {

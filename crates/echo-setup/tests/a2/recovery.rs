@@ -70,3 +70,30 @@ async fn t3_c1_legacy_request_refuses_verified_format_two_before_adb() -> Test {
     assert!(!root.0.join("ledger").exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn t3_c1_update_requires_an_installed_native_owner_before_staging() -> Test {
+    let (root, mut options) = fixture(&[])?;
+    make_native(&root)?;
+    options.install_path = None;
+    options.command = "update".to_owned();
+    let result = install_with_policy(
+        &options,
+        |_| Ok(()),
+        || Ok(()),
+        |_| Ok(()),
+        &crate::Cancellation::default(),
+        async { Err(Failure("unexpected_policy_fetch")) },
+    )
+    .await;
+    assert_eq!(result, Err(Failure("native_update_requires_owner")));
+    let ledger = fs::read_to_string(root.0.join("ledger"))?;
+    let calls: Vec<Vec<String>> = ledger
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<std::result::Result<_, _>>()?;
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], ["devices"]);
+    assert!(calls[1][3].starts_with("for p in /data/local/echo/bin/.install "));
+    Ok(())
+}
