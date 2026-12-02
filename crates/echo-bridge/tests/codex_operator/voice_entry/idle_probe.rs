@@ -19,16 +19,16 @@ async fn start() -> (Fixture, TcpListener, Process, TcpStream) {
 }
 
 async fn ready(listener: &TcpListener, process: &mut Process) -> TcpStream {
-    let mut peer = tokio::time::timeout(Duration::from_secs(4), listener.accept())
-        .await
-        .expect("configured bridge opens its first Wyoming connection")
-        .unwrap()
-        .0;
-    assert_eq!(bridge_short::read(&mut peer).await.0["type"], "run-satellite");
-    assert_describe(&mut peer).await;
-    info(&mut peer).await;
-    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    let mut peer = listener.accept().await.unwrap().0;
+    accept_probe(&mut peer, process).await;
     peer
+}
+
+async fn accept_probe(peer: &mut TcpStream, process: &mut Process) {
+    assert_eq!(bridge_short::read(peer).await.0["type"], "run-satellite");
+    assert_describe(peer).await;
+    info(peer).await;
+    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
 }
 
 async fn assert_describe(peer: &mut TcpStream) {
@@ -75,12 +75,14 @@ async fn t3_trace_idle_volume() {
 }
 
 async fn idle_volume() {
+    const IDLE_MS: u64 = 600_000;
+    const STEP_MS: u64 = 50;
     let (fixture, _, mut process, peer) = start().await;
     let (reader, mut writer) = peer.into_split();
     let mut lines = BufReader::new(reader).lines();
-    let mut serviced = 0;
-    for _ in 0..2400 {
-        let step = advance(&mut process, 250);
+    let mut serviced = 0_usize;
+    for _ in 0..IDLE_MS / STEP_MS {
+        let step = advance(&mut process, STEP_MS);
         tokio::pin!(step);
         loop {
             tokio::select! {
@@ -102,15 +104,15 @@ async fn idle_volume() {
         *counts.entry(row["event"].as_str().unwrap()).or_insert(0) += 1;
     }
     // Each subsequent describe is causally after completion of the previous
-    // one. A 250 ms clock step can round the one-second timer up one step.
-    let probes_completed = serviced - 1;
+    // one. Clock steps round the timer and can include loopback dispatch time.
+    let probes_completed = serviced.saturating_sub(1);
     writeln!(
         std::io::stdout(),
-        "idle_ms=600000 trace_lines={} probes_completed={probes_completed} events={counts:?}",
+        "idle_ms={IDLE_MS} trace_lines={} probes_completed={probes_completed} events={counts:?}",
         events.len()
     )
     .unwrap();
-    assert!((479..=599).contains(&probes_completed));
+    assert!((500..=599).contains(&probes_completed));
     assert!(events.len() < 50);
     for event in ["wyoming.probe_ok", "bridge.recovering", "run.started"] {
         assert_eq!(counts.get(event), None, "unexpected idle event {event}");
@@ -148,14 +150,12 @@ async fn configured_outages() {
             assert_eq!(row["delay_ms"], delay);
         }
         assert_counts(&path, failures, recoveries);
-        peer = clock_until(&mut process, "retry connects", listener.accept())
+        advance(&mut process, delay + 1).await;
+        // The retry delay is simulated, but the replacement child starts on
+        // host time. Leave its startup timeout untouched while it authenticates.
+        peer = tokio::time::timeout(Duration::from_secs(4), ready(&listener, &mut process))
             .await
-            .unwrap()
-            .0;
-        assert_eq!(bridge_short::read(&mut peer).await.0["type"], "run-satellite");
-        clock_until(&mut process, "replacement startup describe", assert_describe(&mut peer)).await;
-        info(&mut peer).await;
-        assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+            .unwrap_or_else(|_| panic!("retry {attempt} did not reach ready: {:?}", trace(&path)));
         if attempt >= 2 {
             clock_until(&mut process, "first probe after outage", assert_describe(&mut peer)).await;
             info(&mut peer).await;
