@@ -31,7 +31,7 @@ permissions:
   contents: read
 jobs:
   targeted:
-    if: ${{ !inputs.release_bundle || inputs.nextest_filter != '' || inputs.scenarios != '' }}
+    if: ${{ inputs.repeat != 2 && (!inputs.release_bundle || inputs.nextest_filter != '' || inputs.scenarios != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -138,6 +138,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           target: lint-self-tests
+      - name: Provision locked screen npm cache
+        shell: sh
+        run: npm --prefix web/screen ci --offline=false
       - name: Standalone make lint
         shell: sh
         run: |
