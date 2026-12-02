@@ -1,4 +1,4 @@
-//! Native host orchestration. Device lifecycle policy belongs to echo-install.sh.
+//! Native host orchestration for A2 and the legacy bundle.
 mod adb;
 pub mod cli;
 pub mod doctor;

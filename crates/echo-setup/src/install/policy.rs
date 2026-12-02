@@ -18,7 +18,7 @@ const INVALID: Failure = Failure("magiskpolicy_archive_invalid");
 
 pub(super) async fn fetch() -> Result<Vec<u8>> {
     let url = reqwest::Url::parse(URL).map_err(|_| INVALID)?;
-    let apk = release::download(&release::client()?, url, false, 64 * 1024 * 1024)
+    let apk = release::download(&release::client()?, url, false, 32 * 1024 * 1024)
         .await
         .map_err(|_| Failure("magiskpolicy_download_failed"))?;
     verify(&apk, ARCHIVE, SHA256)

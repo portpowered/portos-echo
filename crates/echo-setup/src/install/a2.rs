@@ -1,9 +1,10 @@
 //! Host-side orchestration for the Android install transaction.
-use super::{Input, Scratch, clean_stage, guide_installed, stage_bundle};
+use super::{Input, Scratch, clean_stage, guide_installed};
 use crate::{
     Cancellation, Failure, Result,
     adb::Adb,
     cli::{InstallPath, Options},
+    integrity::OfflineBundle,
     setup::Prompt,
 };
 use echo_contracts::secret::Secret;
@@ -20,7 +21,7 @@ const WAIT: Duration = Duration::from_millis(250);
 pub(super) async fn install(
     mut adb: Adb,
     owner: InstallPath,
-    (scratch, adapter, input): (&Scratch, &Path, &Input),
+    (scratch, input): (&Scratch, Option<&Input>),
     options: &Options,
     (key, policy): (Option<&Secret<String>>, Option<Vec<u8>>),
     (present, mut instruct): (impl FnMut(&Prompt) -> Result<()>, impl FnMut(&str) -> Result<()>),
@@ -36,10 +37,13 @@ pub(super) async fn install(
     instruct("2. Stage and install A2, then wait for reboot.")?;
     let configure = options.force || key.is_some();
     let version = if owner == InstallPath::A2 {
-        resume(&adb, input, options.requested_version.as_deref()).await?
+        resume(&adb, input).await?
     } else {
+        let Some(Input::Offline(bundle)) = input else {
+            return Err(Failure("invalid_bundle"));
+        };
         let boot = boot_id(&adb).await?;
-        let installed = activate(&adb, scratch, (adapter, input), options.config.as_deref(), policy).await?;
+        activate(&adb, scratch, bundle, options.config.as_deref(), policy).await?;
         adb.set_a2();
         if configure && !adb.script("request-park").await?.0 {
             return Err(Failure("stop_failed"));
@@ -48,7 +52,7 @@ pub(super) async fn install(
         // completed boot on the retained device are the authoritative receipt.
         let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
         rebooted(&adb, &boot, deadline).await?;
-        installed
+        bundle.version.clone()
     };
     if configure {
         configure_private(&adb, options, key, deadline).await?;
@@ -66,11 +70,12 @@ pub(super) async fn install(
     Ok(version)
 }
 
-async fn resume(adb: &Adb, input: &Input, requested: Option<&str>) -> Result<String> {
+async fn resume(adb: &Adb, input: Option<&Input>) -> Result<String> {
     let installed = owner_version(adb).await?;
     let expected = match input {
-        Input::Offline(bundle) => Some(bundle.version.as_str()),
-        Input::Remote(_) => requested,
+        Some(Input::Offline(bundle)) => Some(bundle.version.as_str()),
+        Some(Input::Remote(release)) => Some(release.version.as_str()),
+        None => None,
     };
     if expected.is_some_and(|expected| expected != installed) {
         return Err(Failure("a2_version_mismatch"));
@@ -89,10 +94,10 @@ async fn resume_supervisor(adb: &Adb) -> Result<()> {
 async fn activate(
     adb: &Adb,
     scratch: &Scratch,
-    (adapter, input): (&Path, &Input),
+    bundle: &OfflineBundle,
     config: Option<&Path>,
     policy: Option<Vec<u8>>,
-) -> Result<String> {
+) -> Result<()> {
     let policy = policy.ok_or(Failure("magiskpolicy_download_failed"))?;
     let local_tool = scratch.0.join("magiskpolicy");
     fs::write(&local_tool, policy).map_err(|_| Failure("temporary_files_failed"))?;
@@ -105,24 +110,22 @@ async fn activate(
     adb.shell(&format!("set -e; {PROTECTED_LOCAL}; umask 077; mkdir '{stage}'"))
         .await
         .map_err(|_| Failure("a2_stage_failed"))?;
-    let result = prepare_install(adb, scratch, (adapter, input), &stage, (&local_tool, config)).await;
+    let result = prepare_install(adb, bundle, &stage, (&local_tool, config)).await;
     clean_stage(adb, &stage).await.and(result)
 }
 
 async fn prepare_install(
     adb: &Adb,
-    scratch: &Scratch,
-    (adapter, input): (&Path, &Input),
+    bundle: &OfflineBundle,
     stage: &str,
     (tool, config): (&Path, Option<&Path>),
-) -> Result<String> {
-    let version = stage_bundle(adb, scratch, stage, adapter, input).await?;
+) -> Result<()> {
+    adb.push(&bundle.root, &format!("{stage}/bundle")).await?;
     adb.push(tool, &format!("{stage}/magiskpolicy")).await?;
     if let Some(config) = config {
         adb.push(config, &format!("{stage}/bundle/.host-config")).await?;
     }
-    run_installer(adb, stage).await?;
-    Ok(version)
+    run_installer(adb, stage).await
 }
 
 async fn run_installer(adb: &Adb, stage: &str) -> Result<()> {

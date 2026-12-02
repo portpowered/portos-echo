@@ -1,4 +1,4 @@
-//! Stage verified inputs and invoke the authored shell. No Rust lifecycle policy.
+//! Stage verified inputs for the selected device installer.
 use crate::adb::Adb;
 use crate::cli::{InstallPath, Options};
 use crate::integrity::{self, OfflineBundle};
@@ -84,28 +84,8 @@ async fn install_with_policy(
     cancelled.until(async { Ok(()) }).await?;
     let key = local_inputs(options)?;
     let scratch = Scratch::create()?;
-    let policy = if options.install_path == Some(InstallPath::A2) {
-        Some(cancelled.until(fetch_policy).await?)
-    } else {
-        None
-    };
-    let input = if let Some(directory) = &options.from_dir {
-        Input::Offline(integrity::offline(directory, scratch.0.join("bundle"))?)
-    } else {
-        Input::Remote(
-            cancelled
-                .until(crate::release::fetch(&options.release_base, options.version()))
-                .await?,
-        )
-    };
-    if let Some(config) = &options.config
-        && !config.is_file()
-    {
-        return Err(Failure("config_unreadable"));
-    }
+    let (input, policy) = prepare_inputs(options, &scratch, cancelled, fetch_policy).await?;
     cancelled.until(async { Ok(()) }).await?;
-    let adapter = scratch.0.join("adapter.sh");
-    fs::write(&adapter, ADAPTER).map_err(|_| Failure("temporary_files_failed"))?;
     let mut adb = Adb::discover(options.adb.as_deref())?;
     adb.select_ready(options.serial.as_deref()).await?;
     let owner = adb.installed_owner().await?;
@@ -119,7 +99,7 @@ async fn install_with_policy(
         return a2::install(
             adb,
             owner,
-            (&scratch, &adapter, &input),
+            (&scratch, input.as_ref()),
             options,
             (key.as_ref(), policy),
             (&mut present, &mut instruct),
@@ -127,7 +107,13 @@ async fn install_with_policy(
         )
         .await;
     }
+    let input = match input {
+        Some(input) => input,
+        None => resolve_input(options, &scratch, cancelled).await?,
+    };
     adb.require_legacy().await?;
+    let adapter = scratch.0.join("adapter.sh");
+    fs::write(&adapter, ADAPTER).map_err(|_| Failure("temporary_files_failed"))?;
     legacy(
         &adb,
         &scratch,
@@ -138,6 +124,49 @@ async fn install_with_policy(
         cancelled,
     )
     .await
+}
+
+async fn prepare_inputs(
+    options: &Options,
+    scratch: &Scratch,
+    cancelled: &crate::Cancellation,
+    fetch_policy: impl Future<Output = Result<Vec<u8>>>,
+) -> Result<(Option<Input>, Option<Vec<u8>>)> {
+    let policy = if options.install_path == Some(InstallPath::A2) {
+        Some(cancelled.until(fetch_policy).await?)
+    } else {
+        None
+    };
+    // With no requested input, an active A2 receipt and running core prove
+    // the installed release. Resume must work even when the mirror is offline.
+    let allow_resume = options.command == "install"
+        && options.install_path.is_none()
+        && options.from_dir.is_none()
+        && options.requested_version.is_none()
+        && options.release_base == crate::cli::RELEASE_BASE;
+    let input = if allow_resume {
+        None
+    } else {
+        Some(resolve_input(options, scratch, cancelled).await?)
+    };
+    if options.config.as_ref().is_some_and(|path| !path.is_file()) {
+        return Err(Failure("config_unreadable"));
+    }
+    Ok((input, policy))
+}
+
+async fn resolve_input(options: &Options, scratch: &Scratch, cancelled: &crate::Cancellation) -> Result<Input> {
+    if let Some(directory) = &options.from_dir {
+        return integrity::offline(directory, scratch.0.join("bundle")).map(Input::Offline);
+    }
+    let release = cancelled
+        .until(crate::release::fetch(&options.release_base, options.version()))
+        .await?;
+    if options.install_path == Some(InstallPath::A2) {
+        integrity::snapshot_archive(&release, scratch.0.join("bundle")).map(Input::Offline)
+    } else {
+        Ok(Input::Remote(release))
+    }
 }
 
 #[cfg(test)]

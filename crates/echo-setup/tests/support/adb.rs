@@ -60,17 +60,28 @@ fn main() -> io::Result<()> {
     } else if args.first().is_some_and(|v| v == "forward") {
         forward(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "push") {
-        if root.join("offline-source").is_file() && args[2].to_string_lossy().ends_with("/bundle") {
-            for (member, captured) in [
-                ("scripts/echo-install.sh", "script"),
-                ("MANIFEST", "manifest"),
-                ("licenses/dependencies/example/NOTICE", "attribution"),
-            ] {
-                fs::copy(Path::new(&args[1]).join(member), root.join(captured))?;
-            }
-        }
+        record_push(&root, Path::new(&args[1]), &args[2].to_string_lossy())?;
     } else {
         std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
+    if !target.ends_with("/bundle") {
+        return Ok(());
+    }
+    if root.join("capture-a2").is_file() {
+        fs::copy(source.join("bin/echo-bridge"), root.join("captured-core"))?;
+    }
+    if root.join("offline-source").is_file() {
+        for (member, captured) in [
+            ("scripts/echo-install.sh", "script"),
+            ("MANIFEST", "manifest"),
+            ("licenses/dependencies/example/NOTICE", "attribution"),
+        ] {
+            fs::copy(source.join(member), root.join(captured))?;
+        }
     }
     Ok(())
 }

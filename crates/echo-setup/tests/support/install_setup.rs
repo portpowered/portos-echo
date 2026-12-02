@@ -50,12 +50,7 @@ async fn screen_prompt(listener: &tokio::net::TcpListener, portos: bool, expired
         String::from_utf8(request)?.lines().next(),
         Some("GET /events?token=SYNTHETIC-PAIR HTTP/1.1")
     );
-    let state = if portos {
-        serde_json::json!({"state":"link_code", "user_code":"TEST-LINK", "verification_uri":"https://auth.portoperatingsystem.com/device", "expires_at_unix":if expired { 1 } else { u64::MAX }}) // lint-rules: allow-literal inert public prompt fixture
-    } else {
-        serde_json::json!({"state":"ready", "message":"code: TEST-CODE\nurl: https://auth.openai.com/codex/device\n"}) // lint-rules: allow-literal inert public prompt fixture
-    };
-    let body = format!("data: {{\"seq\":1,\"state\":{state}}}\n\n");
+    let body = service::prompt_frame(portos, expired);
     socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n", body.len()).as_bytes()).await?;
     let mut byte = [0];
     let result = socket.read(&mut byte).await;

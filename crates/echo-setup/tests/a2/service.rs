@@ -61,6 +61,7 @@ impl Service {
 }
 
 fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
+    let mut prompts = [false, true].into_iter();
     loop {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
@@ -78,8 +79,15 @@ fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
         if request.starts_with(b"GET /events?token=SYNTHETIC-PAIR ") {
             // Immediate account completion can cancel the observer at any point.
             // Keep its SSE stream pending until that owner drops the response.
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+            if stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+                .is_ok()
+                && root.join("prompt-accounts").exists()
+                && let Some(provider) = prompts.next()
+            {
+                let body = prompt_frame(provider, false);
+                let _ = write!(stream, "{:x}\r\n{body}\r\n", body.len());
+            }
             let mut byte = [0];
             let _ = stream.read(&mut byte);
             continue;
@@ -100,6 +108,15 @@ fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
             body.len()
         )?;
     }
+}
+
+pub(crate) fn prompt_frame(portos: bool, expired: bool) -> String {
+    let state = if portos {
+        serde_json::json!({"state":"link_code", "user_code":"TEST-LINK", "verification_uri":"https://auth.portoperatingsystem.com/device", "expires_at_unix":if expired { 1 } else { u64::MAX }}) // lint-rules: allow-literal inert public prompt fixture
+    } else {
+        serde_json::json!({"state":"ready", "message":"code: TEST-CODE\nurl: https://auth.openai.com/codex/device\n"}) // lint-rules: allow-literal inert public prompt fixture
+    };
+    format!("data: {{\"seq\":1,\"state\":{state}}}\n\n")
 }
 
 impl Drop for Service {

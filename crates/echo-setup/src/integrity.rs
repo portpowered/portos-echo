@@ -8,6 +8,9 @@ use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+mod archive;
+pub(crate) use archive::snapshot_archive;
+
 pub const REQUIRED: &[&str] = &[
     "bin/echo-bridge",
     "bin/codex-app-server",
@@ -29,12 +32,15 @@ pub const REQUIRED: &[&str] = &[
 
 #[must_use]
 pub fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut result, byte| {
-            let _ = write!(result, "{byte:02x}");
-            result
-        })
+    hex_digest(&Sha256::digest(bytes))
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    let mut result = String::with_capacity(64);
+    for byte in bytes {
+        let _ = write!(result, "{byte:02x}");
+    }
+    result
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -82,14 +88,7 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
     let manifest_path = root.join("MANIFEST");
     regular(&manifest_path)?;
     let encoded = fs::read(&manifest_path).map_err(|_| Failure("invalid_bundle"))?;
-    let manifest: Manifest = serde_json::from_slice(&encoded).map_err(|_| Failure("invalid_bundle"))?;
-    if manifest.format != 1 || !REQUIRED.iter().all(|name| manifest.files.contains_key(*name)) {
-        return Err(Failure("invalid_bundle"));
-    }
-    let version = crate::cli::version(&manifest.version)?;
-    if version != manifest.version {
-        return Err(Failure("invalid_bundle"));
-    }
+    let manifest = read_manifest(&encoded)?;
     let mut observed = BTreeMap::new();
     inspect(&root, &root, &snapshot, &mut observed)?;
     if observed != manifest.files {
@@ -98,8 +97,20 @@ pub fn offline(directory: &Path, snapshot: PathBuf) -> Result<OfflineBundle> {
     write_member(&snapshot.join("MANIFEST"), &encoded)?;
     Ok(OfflineBundle {
         root: snapshot,
-        version,
+        version: manifest.version,
     })
+}
+
+fn read_manifest(encoded: &[u8]) -> Result<Manifest> {
+    let manifest: Manifest = serde_json::from_slice(encoded).map_err(|_| Failure("invalid_bundle"))?;
+    if manifest.format != 1 || !REQUIRED.iter().all(|name| manifest.files.contains_key(*name)) {
+        return Err(Failure("invalid_bundle"));
+    }
+    let version = crate::cli::version(&manifest.version)?;
+    if version != manifest.version {
+        return Err(Failure("invalid_bundle"));
+    }
+    Ok(manifest)
 }
 
 fn regular(path: &Path) -> Result<()> {
@@ -145,11 +156,15 @@ fn inspect(root: &Path, directory: &Path, snapshot: &Path, files: &mut BTreeMap<
 }
 
 fn write_member(path: &Path, bytes: &[u8]) -> Result<()> {
+    new_member(path)?
+        .write_all(bytes)
+        .map_err(|_| Failure("temporary_files_failed"))
+}
+
+fn new_member(path: &Path) -> Result<File> {
     let parent = path.parent().ok_or(Failure("temporary_files_failed"))?;
     fs::create_dir_all(parent).map_err(|_| Failure("temporary_files_failed"))?;
-    File::create_new(path)
-        .and_then(|mut file| file.write_all(bytes))
-        .map_err(|_| Failure("temporary_files_failed"))
+    File::create_new(path).map_err(|_| Failure("temporary_files_failed"))
 }
 
 #[must_use]

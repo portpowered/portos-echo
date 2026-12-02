@@ -26,7 +26,7 @@ fn retained() -> Result<Fixture> {
 #[test]
 fn t3_a2_install_resumes_the_retained_release_and_runs_the_four_steps() -> Result {
     let fixture = retained()?;
-    let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
+    let output = fixture.install().output()?;
     let result = private_output(&output)?;
     assert_eq!(output.status.code(), Some(0), "{result}");
     let messages: Vec<_> = String::from_utf8(output.stdout)?

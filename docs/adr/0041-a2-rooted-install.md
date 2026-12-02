@@ -13,8 +13,9 @@ An active A2 receipt resumes through the A2 owner. Conflicting ownership stops s
 runs.
 
 The host verifies the release and downloads the Magisk policy tool separately. It pins the APK over HTTPS,
-extracts the bounded ARM32 deflate member, and verifies its digest. The existing archive adapter stages
-unchanged release bundles. The device install command verifies the staged release again and publishes
+extracts the bounded ARM32 deflate member, and verifies its digest. For A2, the native host checks archive
+members against the manifest and pushes the same verified snapshot used for an offline bundle.
+The device install command verifies the staged release again and publishes
 `bin/next` under the installer lock. The transaction creates the A2 layout and removes newly created
 directories when a deterministic failure restores the previous state. It retains the fork hook and policy
 preimages during takeover. Migration remaps installer-owned paths in the copied live and saved configurations.

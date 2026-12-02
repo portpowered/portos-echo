@@ -5,7 +5,14 @@ use super::*;
 #[path = "service.rs"]
 mod service;
 
-type Test = std::result::Result<(), Box<dyn std::error::Error>>;
+type Test<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+const STEPS: [&str; 4] = [
+    "1. Verify the release and select one rooted Echo.",
+    "2. Stage and install A2, then wait for reboot.",
+    "3. Complete ChatGPT sign-in, then Port OS linking when required.",
+    "4. Say Computer. Confirm a fresh wake and run doctor.",
+];
 
 fn fixture(options: &[&str]) -> std::result::Result<(Scratch, Options), Box<dyn std::error::Error>> {
     let file = format!("echo-setup-test-adb{}", std::env::consts::EXE_SUFFIX);
@@ -56,26 +63,57 @@ fn ready(root: &Scratch) -> std::result::Result<service::Service, Box<dyn std::e
 
 #[tokio::test]
 async fn t3_a2_install_stages_bare_root_reboots_and_confirms_verified_version() -> Test {
-    let (root, options) = fixture(&["--timeout-seconds", "8"])?;
+    let (root, mut options) = fixture(&["--timeout-seconds", "8"])?;
     let _service = ready(&root)?;
-    let mut instructions = Vec::new();
+    let server = serve_release(&mut options, bundle_archive(&root, None)?).await?;
+    fs::write(root.0.join("no-hassmic"), "")?;
+    fs::write(root.0.join("capture-a2"), "")?;
+    let (prompts, accounts) = prompted_accounts(&root).await?;
+    let messages = std::cell::RefCell::new(Vec::new());
     let actual = install_with_policy(
         &options,
-        |_| Err(Failure("unexpected_prompt")),
+        |prompt| {
+            let event = serde_json::to_value(prompt).map_err(|_| Failure("output_failed"))?;
+            let code = event["user_code"].as_str().ok_or(Failure("output_failed"))?;
+            messages.borrow_mut().push(code.to_owned());
+            prompts.send(()).map_err(|_| Failure("output_failed"))
+        },
         || Err(Failure("legacy_wake")),
         |step| {
-            instructions.push(step.to_owned());
+            messages.borrow_mut().push(step.to_owned());
+            if step == STEPS[3] {
+                fs::write(
+                    root.0.join("confirm-evidence"),
+                    "wake=confirmed\nlink=connected\nrun=started\n",
+                )
+                .map_err(|_| Failure("test_confirmation_failed"))?;
+            }
             Ok(())
         },
         &crate::Cancellation::default(),
         async { policy::tests::fixture(true, true) },
     )
     .await;
-    assert_eq!(actual, Ok("0.2.0".to_owned()));
-    assert_eq!(
-        instructions.iter().map(|s| s.as_bytes()[0]).collect::<Vec<_>>(),
-        b"1234"
+    let terminal = crate::cli::output::terminal_event(
+        "install",
+        actual.map(|version| crate::cli::output::installed("install", &version)),
     );
+    assert_eq!(
+        terminal,
+        serde_json::json!({"type":"result","command":"install","ok":true,"version":"0.2.0","setup":"complete"})
+    );
+    server.await??;
+    accounts.await??;
+    assert_eq!(
+        messages.into_inner(),
+        [STEPS[0], STEPS[1], STEPS[2], "TEST-CODE", "TEST-LINK", STEPS[3]]
+    );
+    assert_eq!(fs::read(root.0.join("captured-core"))?, b"public fixture");
+    assert_fresh_dispatch(&root)?;
+    Ok(())
+}
+
+fn assert_fresh_dispatch(root: &Scratch) -> Test {
     let commands: Vec<Vec<String>> = fs::read_to_string(root.0.join("ledger"))?
         .lines()
         .map(serde_json::from_str)
@@ -83,6 +121,11 @@ async fn t3_a2_install_stages_bare_root_reboots_and_confirms_verified_version() 
     assert_eq!(commands[0], ["devices"]);
     assert!(commands[1..].iter().all(|args| args[..2] == ["-s", "SYNTHETIC-DEVICE"]));
     let calls: Vec<_> = commands.iter().filter_map(|args| args.last()).collect();
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.contains("prepare-archive") || call.contains("/runas"))
+    );
     let index = |expected: &str| {
         calls
             .iter()
@@ -104,6 +147,46 @@ async fn t3_a2_install_stages_bare_root_reboots_and_confirms_verified_version() 
     Ok(())
 }
 
+async fn prompted_accounts(
+    root: &Scratch,
+) -> Test<(
+    tokio::sync::mpsc::UnboundedSender<()>,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    fs::write(
+        root.0.join("account-barrier"),
+        listener.local_addr()?.port().to_string(),
+    )?;
+    fs::write(root.0.join("prompt-accounts"), "")?;
+    fs::write(root.0.join("link-state"), "link_required")?;
+    fs::write(
+        root.0.join("confirm-evidence"),
+        "wake=pending\nlink=pending\nrun=pending\n",
+    )?;
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let root = root.0.clone();
+    let worker = tokio::spawn(async move {
+        for last in [false, true] {
+            let (mut socket, _) = listener.accept().await?;
+            let mut ready = [0; 5];
+            socket.read_exact(&mut ready).await?;
+            assert_eq!(&ready, b"ready");
+            received
+                .recv()
+                .await
+                .ok_or_else(|| std::io::Error::other("missing prompt"))?;
+            if last {
+                fs::write(root.join("link-state"), "linked")?;
+            }
+            socket.write_all(&[1]).await?;
+        }
+        Ok(())
+    });
+    Ok((sent, worker))
+}
+
 #[tokio::test]
 async fn t3_a2_install_rejects_both_policy_digests_before_any_adb_invocation() -> Test {
     for (archive, diagnostic) in [
@@ -121,7 +204,110 @@ async fn t3_a2_install_rejects_both_policy_digests_before_any_adb_invocation() -
         )
         .await;
         assert_eq!(result, Err(Failure(diagnostic)));
+        let event = crate::cli::output::terminal_event("install", result.map(serde_json::Value::String));
+        assert_eq!(crate::cli::output::exit_code(&event), 1);
+        assert_eq!(event["error"], diagnostic);
+        if archive {
+            let expected = "Expected SHA-256 e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a.";
+            assert_eq!(event["fix"], expected);
+            assert_eq!(
+                crate::cli::output::error_line(diagnostic),
+                format!("echo-setup: magiskpolicy_checksum_mismatch. {expected}")
+            );
+        }
         assert!(!root.0.join("ledger").exists());
+    }
+    Ok(())
+}
+
+fn bundle_archive(root: &Scratch, invalid: Option<&str>) -> Test<Vec<u8>> {
+    let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut tar = tar::Builder::new(gzip);
+    let source = root.0.join("bundle");
+    for name in integrity::REQUIRED.iter().copied().chain(["MANIFEST"]) {
+        let bytes = fs::read(source.join(name))?;
+        let mut header = tar::Header::new_ustar();
+        header.set_mode(0o644);
+        header.set_size(bytes.len() as u64);
+        tar.append_data(&mut header, name, bytes.as_slice())?;
+    }
+    if let Some(invalid) = invalid {
+        let (name, kind) = match invalid {
+            "traversal" => ("licenses/../bin/echo-bridge", tar::EntryType::Regular),
+            "duplicate" => ("bin/echo-bridge", tar::EntryType::Regular),
+            "link" => ("licenses/linked", tar::EntryType::Symlink),
+            _ => ("licenses/undeclared", tar::EntryType::Regular),
+        };
+        let mut header = tar::Header::new_ustar();
+        header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(0o644);
+        header.set_size(0);
+        header.set_cksum();
+        tar.append(&header, std::io::empty())?;
+    }
+    Ok(tar.into_inner()?.finish()?)
+}
+
+async fn serve_release(options: &mut Options, bytes: Vec<u8>) -> Test<tokio::task::JoinHandle<std::io::Result<()>>> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    options.from_dir = None;
+    options.requested_version = Some("0.2.0".to_owned());
+    options.release_base = format!("http://{}", listener.local_addr()?);
+    let sums = format!("{}  echo-0.2.0-armv7.tar.gz\n", integrity::digest(&bytes));
+    Ok(tokio::spawn(async move {
+        for (filename, body) in [("SHA256SUMS", sums.as_bytes()), ("echo-0.2.0-armv7.tar.gz", &bytes)] {
+            let (mut socket, _) = listener.accept().await?;
+            let mut lines = tokio::io::BufReader::new(&mut socket).lines();
+            assert_eq!(
+                lines.next_line().await?,
+                Some(format!("GET /v0.2.0/{filename} HTTP/1.1"))
+            );
+            while let Some(line) = lines.next_line().await? {
+                if line.is_empty() {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await?;
+            socket.write_all(body).await?;
+        }
+        Ok(())
+    }))
+}
+
+#[tokio::test]
+async fn t3_a2_install_rejects_unsafe_authenticated_archives_before_staging() -> Test {
+    for invalid in ["traversal", "duplicate", "link", "undeclared"] {
+        let (root, mut options) = fixture(&[])?;
+        let server = serve_release(&mut options, bundle_archive(&root, Some(invalid))?).await?;
+        fs::write(root.0.join("a2-installed"), "0.1.0\n")?;
+        let result = install_with_policy(
+            &options,
+            |_| Err(Failure("unexpected_prompt")),
+            || Err(Failure("unexpected_wake")),
+            |_| Err(Failure("unexpected_instruction")),
+            &crate::Cancellation::default(),
+            async { policy::tests::fixture(true, true) },
+        )
+        .await;
+        server.await??;
+        let diagnostic = if invalid == "undeclared" {
+            "manifest_mismatch"
+        } else {
+            "unsafe_release_archive"
+        };
+        assert_eq!(result, Err(Failure(diagnostic)), "{invalid}");
+        assert!(!root.0.join("ledger").exists(), "{invalid}");
+        assert_eq!(fs::read_to_string(root.0.join("a2-installed"))?, "0.1.0\n");
     }
     Ok(())
 }

@@ -5,6 +5,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub const VERSION: &str = env!("ECHO_SETUP_RELEASE_VERSION");
+pub(crate) const RELEASE_BASE: &str = "https://github.com/portpowered/portos-echo/releases/download";
+pub mod output;
+
 pub const HELP: &str = "echo-setup --help | --version
 echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR] [--config FILE [--force]] [--openai-api-key-file FILE] [OPTIONS]
 echo-setup update [--version VERSION | --from-dir DIR] [--config FILE] [--openai-api-key-file FILE] [OPTIONS]
@@ -110,7 +113,7 @@ impl Options {
             json: false,
             purge: false,
             timeout_seconds: 300,
-            release_base: "https://github.com/portpowered/portos-echo/releases/download".to_owned(),
+            release_base: RELEASE_BASE.to_owned(),
         }
     }
 

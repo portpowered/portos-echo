@@ -165,7 +165,8 @@ installation. Settings such as voice, listening window and daily cap are on the 
 The installer verifies the release and downloads the pinned Magisk policy tool separately, then installs the A2
 boot hook and guides account linking and wake confirmation after reboot. Fresh installs continue to use the
 fork-managed path by default before A2 device validation. Use `--install-path legacy` to select that path
-explicitly. Running `echo-setup install` again resumes a verified A2 installation.
+explicitly. Running `echo-setup install` again without release options resumes a verified A2 installation
+without downloading the release or policy tool again.
 
 ## 3. Sign in to ChatGPT
 
