@@ -18,8 +18,11 @@ pub(crate) fn adapter(root: &Path, command: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("missing operation"))?;
     let mut source = String::new();
     io::stdin().read_to_string(&mut source)?;
-    let local = root.join("data/local");
-    let local = local.to_str().ok_or_else(|| io::Error::other("invalid fixture path"))?;
+    if operation == "reclaim-caches" {
+        let local = root.join("data/local");
+        let local = local.to_str().ok_or_else(|| io::Error::other("invalid fixture path"))?;
+        source = source.replace("/data/local", local);
+    }
     let mut path = root.as_os_str().to_owned();
     path.push(":/usr/bin:/bin");
     let mut child = Command::new("sh")
@@ -34,7 +37,7 @@ pub(crate) fn adapter(root: &Path, command: &str) -> io::Result<()> {
         .stdin
         .take()
         .ok_or_else(|| io::Error::other("missing adapter stdin"))?
-        .write_all(source.replace("/data/local", local).as_bytes())?;
+        .write_all(source.as_bytes())?;
     if !child.wait()?.success() {
         std::process::exit(1);
     }

@@ -252,7 +252,7 @@ if [ "$command_name" = doctor ]; then
   cat "$log"
   exit 0
 fi
-run_adb shell "test -x /data/local/hassmic/runas"
+[ "$command_name" = reclaim-caches ] || run_adb shell "test -x /data/local/hassmic/runas"
 process_state() {
   run_adb shell "ps -A -o PID,NAME"
   running=$(awk '$2 == "echo-bridge" { found=1 } END { print found+0 }' "$log")

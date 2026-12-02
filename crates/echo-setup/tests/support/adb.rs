@@ -61,7 +61,7 @@ fn main() -> io::Result<()> {
             .get(1)
             .ok_or_else(|| io::Error::other("missing shell"))?
             .to_string_lossy();
-        if !a2::capacity(&root, &command)? && !a2::shell(&root, &command)? {
+        if !a2::shell(&root, &command)? {
             shell(&root, &command)?;
         }
     } else if args.first().is_some_and(|v| v == "forward") {

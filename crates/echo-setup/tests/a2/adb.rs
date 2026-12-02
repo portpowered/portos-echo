@@ -11,6 +11,9 @@ use std::{
 pub(super) mod driver;
 
 pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
+    if capacity(root, command)? {
+        return Ok(true);
+    }
     #[cfg(target_os = "linux")]
     if let Some(harness) = driver::find(root)
         && driver::shell(root, &harness, command)?
@@ -73,7 +76,7 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-pub(super) fn capacity(root: &Path, command: &str) -> io::Result<bool> {
+fn capacity(root: &Path, command: &str) -> io::Result<bool> {
     #[cfg(target_os = "linux")]
     if matches!(
         command,

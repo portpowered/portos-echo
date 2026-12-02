@@ -290,6 +290,7 @@ fn t3_install_reclaim_caches_historical_a2_refuses_before_stop() -> Result {
             .is_some_and(|command| command.ends_with("install --host reclaim-caches"))
     );
     assert!(commands.iter().all(|command| !command.contains("--host stop")));
+    assert!(!contains_stage(&commands));
     writeln!(
         io::stdout(),
         "F12 historical: unsupported private operation refused before stop, 0 removals and stages"
@@ -347,7 +348,13 @@ fn t3_install_reclaim_caches_help_and_install_only_usage() -> Result {
         ["install", "--reclaim-caches", "--reclaim-caches"],
         ["install", "--reclaim-caches", "true"],
     ] {
-        assert_eq!(fixture.command().args(args).output()?.status.code(), Some(2));
+        let output = fixture
+            .command()
+            .args(args)
+            .args(["--adb", env!("CARGO_BIN_EXE_echo-setup-test-adb"), "--from-dir"])
+            .arg(fixture.bundle()?)
+            .output()?;
+        assert_eq!(output.status.code(), Some(2));
     }
     assert_eq!(fixture.ledger()?.len(), 0);
     writeln!(
