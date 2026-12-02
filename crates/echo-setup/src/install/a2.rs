@@ -49,7 +49,7 @@ pub(super) async fn install(
     guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await?;
     let doctor = cancelled.until(crate::doctor::selected(&adb)).await?;
     if native && !options.json {
-        instruct(&crate::doctor::summary(&doctor.0))?;
+        instruct(&crate::doctor::summary(doctor.0))?;
     }
     if !doctor.0.iter().all(|check| *check) {
         return Err(Failure("a2_doctor_failed"));

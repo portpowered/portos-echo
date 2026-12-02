@@ -20,8 +20,9 @@ PC with Android platform-tools. The [Athena rooting guide][athena] covers the su
 
 1. Connect the rooted Echo over USB with root adb enabled. Download the matching `echo-setup` executable and
    `SHA256SUMS` from the [release assets](https://github.com/portpowered/portos-echo/releases).
-2. Check the executable's SHA-256 against its row in `SHA256SUMS`. Run the downloaded executable with
-   `install`, for example `./echo-setup-<version>-linux-x86_64 install` on Linux or
+2. Check the executable's SHA-256 against its row in `SHA256SUMS` with `sha256sum FILE` on Linux or
+   `Get-FileHash FILE` in PowerShell, using the downloaded filename. Run
+   `./echo-setup-<version>-linux-x86_64 install` on Linux or
    `.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell. On Linux, make the download executable
    first with `chmod u+x`. The installer verifies the bundle, pushes the bridge, and waits for the Echo to reboot.
 3. Open the ChatGPT URL shown by setup and enter its code. Use a ChatGPT account with access to Codex and the

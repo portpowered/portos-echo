@@ -112,7 +112,7 @@ fn probes(output: &str, now: Option<u64>) -> Option<[bool; 5]> {
     ])
 }
 
-pub(crate) fn summary(checks: &[bool; 5]) -> String {
+pub(crate) fn summary(checks: [bool; 5]) -> String {
     let failed: Vec<_> = CHECKS[2..]
         .iter()
         .zip(checks)

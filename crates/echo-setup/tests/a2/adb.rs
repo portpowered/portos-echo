@@ -40,11 +40,8 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
         return Ok(true);
     }
     if command == "id -ru && id -u" {
-        writeln!(
-            io::stdout(),
-            "0\n{}",
-            if root.join("not-root").exists() { 2000 } else { 0 }
-        )?;
+        let effective = if root.join("not-root").exists() { 2000 } else { 0 };
+        writeln!(io::stdout(), "0\n{effective}")?;
         return Ok(true);
     }
     if command == "cat /proc/sys/kernel/random/boot_id" {

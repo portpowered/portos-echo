@@ -6,7 +6,7 @@ use std::io::{self, Write};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    std::process::exit(run().await);
+    std::process::exit(Box::pin(run()).await);
 }
 
 async fn run() -> i32 {

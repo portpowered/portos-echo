@@ -189,7 +189,7 @@ fn t3_archive_refusal_never_invokes_adb() -> Result {
     handle.join().map_err(|_| "server panicked")??;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(private_output(&output)?["error"], "unsafe_release_archive");
-    assert!(fixture.ledger()?.is_empty());
+    assert_eq!(fixture.ledger()?.len(), 0);
     Ok(())
 }
 #[test]
