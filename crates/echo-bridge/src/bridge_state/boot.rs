@@ -14,19 +14,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const LAST_GOOD_CONFIG: &str = "last-good/current/bridge.toml";
+
 /// A restored item, for the trace, stderr and the screen warning.
 struct Restored {
     item: &'static str,
     file: &'static str,
 }
 
-/// Prepare this bridge run. Without `--config`, or while another bridge holds the
-/// run lock, nothing is read or written and the hooks stay inactive.
+/// Prepare this bridge run. Without a `--config` file that loads or has a last-good
+/// copy, or while another bridge holds the run lock, nothing is written and the hooks
+/// stay inactive.
 pub fn boot(args: &[String]) {
     let Some(config_path) = flag(args, "--config").map(PathBuf::from) else {
         return;
     };
     let private = layout::private_dir(&config_path);
+    // A missing or broken config without a copy is the caller's start-up error:
+    // nothing, not even the run lock, is created beside it.
+    let usable = BridgeConfig::load_with_warnings(&config_path).is_ok();
+    if !config_path.is_file() || !(usable || private.join(LAST_GOOD_CONFIG).is_file()) {
+        return;
+    }
     let Some(lock) = run_lock(&private) else { return };
     let mut restored = Vec::new();
     let mut failed = Vec::new();
@@ -100,7 +109,7 @@ fn repair_config(path: &Path, private: &Path) -> Result<bool, &'static str> {
     if BridgeConfig::load_with_warnings(path).is_ok() {
         return Ok(false);
     }
-    let copy = private.join("last-good/current/bridge.toml");
+    let copy = private.join(LAST_GOOD_CONFIG);
     let Some(bytes) = store_io::read_file(&copy).ok().flatten() else {
         return Ok(false);
     };
