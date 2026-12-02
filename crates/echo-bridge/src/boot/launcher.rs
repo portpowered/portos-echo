@@ -71,11 +71,12 @@ pub(crate) fn prepare_paired_screen(
     {
         return Err("invalid installed screen pairing");
     }
-    let url = echo_screen_server::page_url(
-        &format!("http://127.0.0.1:{}", listen.port()),
-        &echo_contracts::secret::Secret::new(token.to_owned()),
-    )
-    .map_err(|_| "build paired screen URL")?;
+    let mut origin = reqwest::Url::parse("http://127.0.0.1").map_err(|_| "build paired screen origin")?;
+    origin
+        .set_port(Some(listen.port()))
+        .map_err(|()| "build paired screen origin")?;
+    let token = echo_contracts::secret::Secret::new(token.to_owned());
+    let url = echo_screen_server::page_url(origin.as_str(), &token).map_err(|_| "build paired screen URL")?;
     let (_, binary) = super::layout_io::candidate(slot)?;
     let apk = crate::screen_apk::selected(binary)?.ok_or("missing selected screen APK")?;
     super::device_io::DeviceIo::open()?.prepare_paired_screen(apk, &url, super::device_io::log)
