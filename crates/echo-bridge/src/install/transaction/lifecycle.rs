@@ -1,9 +1,10 @@
 use echo_boot::{Selection, Slot};
 
 use super::{
-    Files, Operation, Paths, Phase, ROOT, Receipt, Result, Step, System, files, layout, payload,
-    receipt::{read_active, save, slot},
+    Files, Operation, Paths, Phase, ROOT, RebootFailure, Receipt, Result, Step, System, files, layout, payload,
+    receipt::{self, read_active, save, slot},
 };
+use crate::install::Action;
 
 mod handback;
 mod retire;
@@ -16,29 +17,105 @@ pub(in crate::install) trait Lifecycle: System {
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()>;
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::install) enum Action<'a> {
-    Update(&'a str),
-    Rollback,
-    Uninstall { purge: bool },
-    FinishRetirement,
+enum Outcome {
+    Rotated(String),
+    Unchanged(String),
+    RebootToRetire,
+    Retired,
+}
+
+impl Outcome {
+    fn host_reply(self) -> String {
+        match self {
+            Self::Rotated(version) => format!("parked {version}"),
+            Self::Unchanged(version) => format!("unchanged {version}"),
+            Self::RebootToRetire => "reboot to finish retirement".to_owned(),
+            Self::Retired => "retired".to_owned(),
+        }
+    }
 }
 
 pub(in crate::install) fn run(files: &Files<'_>, ops: &mut impl Lifecycle, action: Action<'_>) -> Result<String> {
+    run_mode(files, ops, action, None)
+}
+
+pub(in crate::install) fn run_public(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    action: Action<'_>,
+    reboot: bool,
+) -> Result<String> {
+    run_mode(files, ops, action, Some(reboot))
+}
+
+fn run_mode(files: &Files<'_>, ops: &mut impl Lifecycle, action: Action<'_>, reboot: Option<bool>) -> Result<String> {
     let lock = files.protected(&files.path("/data/local"))?;
     lock.try_lock().map_err(|_| "installer already running")?;
     let paths = Paths::new(files);
     if matches!(action, Action::FinishRetirement) {
-        return retire::finish(files, ops, &paths);
+        retire::finish(files, ops, &paths, &receipt::read(files, &paths)?, false)?;
+        return Ok(Outcome::Retired.host_reply());
     }
-    let receipt = read_active(files, &paths)?;
+    if reboot.is_some() {
+        let pending = receipt::read(files, &paths)?;
+        if pending.in_flight == Some(Step::Retire) {
+            return finish_public_retirement(files, ops, &paths, action, &pending);
+        }
+    }
+    let outcome = apply(files, ops, action, &paths, reboot.is_some())?;
+    if let Some(reboot) = reboot {
+        return complete_public(files, ops, outcome, reboot);
+    }
+    Ok(outcome.host_reply())
+}
+
+fn apply(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    action: Action<'_>,
+    paths: &Paths,
+    public: bool,
+) -> Result<Outcome> {
+    let receipt = read_active(files, paths)?;
     match action {
-        Action::Update(stage) => rotation::update(files, ops, &paths, &receipt, stage),
-        Action::Rollback if receipt.previous_release.is_some() => rotation::rollback(files, ops, &paths, &receipt),
-        Action::Rollback if receipt.fork.hook_present => retire::run(files, ops, &paths, &receipt, true, false),
+        Action::Update(stage) => rotation::update(files, ops, paths, &receipt, stage),
+        Action::Rollback if receipt.previous_release.is_some() => rotation::rollback(files, ops, paths, &receipt),
+        Action::Rollback if receipt.fork.hook_present => retire::run(files, ops, paths, &receipt, true, false, public),
         Action::Rollback => Err("no verified rollback target"),
-        Action::Uninstall { purge } => retire::run(files, ops, &paths, &receipt, false, purge),
+        Action::Uninstall { purge } => retire::run(files, ops, paths, &receipt, false, purge, public),
         Action::FinishRetirement => Err("invalid installer lifecycle"),
+    }
+}
+
+fn finish_public_retirement(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    paths: &Paths,
+    action: Action<'_>,
+    pending: &Receipt,
+) -> Result<String> {
+    match action {
+        Action::Rollback if pending.operation == Operation::Rollback => (),
+        Action::Uninstall { purge } if pending.operation == Operation::Uninstall && purge == pending.purge => (),
+        _ => return Err("repeat the same install command to finish retirement"),
+    }
+    retire::finish(files, ops, paths, pending, true)?;
+    Ok(Outcome::Retired.host_reply())
+}
+
+fn complete_public(files: &Files<'_>, ops: &mut impl Lifecycle, outcome: Outcome, reboot: bool) -> Result<String> {
+    if matches!(outcome, Outcome::Rotated(_)) {
+        ops.resume(files)?;
+    }
+    if reboot && matches!(outcome, Outcome::Rotated(_) | Outcome::RebootToRetire) {
+        ops.reboot().map_err(|failure| match failure {
+            RebootFailure::Rejected(message) => message,
+            RebootFailure::Unknown => "reboot outcome unknown; inspect installer receipt",
+        })?;
+    }
+    match outcome {
+        Outcome::Rotated(version) => Ok(format!("promoted {version}")),
+        outcome => Ok(outcome.host_reply()),
     }
 }
 

@@ -55,7 +55,14 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
     } else if let Some((_, operation)) = command.split_once("/data/local/echo/bin/boot install --host ") {
         if matches!(
             operation,
-            "owner" | "status" | "start" | "rollback" | "uninstall" | "uninstall --purge" | "finish-retirement"
+            "owner"
+                | "startup"
+                | "status"
+                | "start"
+                | "rollback"
+                | "uninstall"
+                | "uninstall --purge"
+                | "finish-retirement"
         ) || operation.starts_with("update ")
         {
             transport(root, harness, operation)?;

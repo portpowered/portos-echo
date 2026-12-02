@@ -1,4 +1,4 @@
-use super::super::transaction::lifecycle::{Action, Lifecycle};
+use super::super::{Action, transaction::lifecycle::Lifecycle};
 use super::*;
 use echo_boot::layout;
 
@@ -40,6 +40,10 @@ fn action(fixture: &mut Fixture, operation: Action<'_>) -> Result<String> {
     transaction::lifecycle::run(&files(fixture.root.path()), &mut fixture.host, operation)
 }
 
+fn public_action(fixture: &mut Fixture, operation: Action<'_>, reboot: bool) -> Result<String> {
+    transaction::lifecycle::run_public(&files(fixture.root.path()), &mut fixture.host, operation, reboot)
+}
+
 fn seed_selection(root: &Path, selected: &str, attempt: bool, failed: u8) {
     let bin = root.join(START).join(layout::BIN);
     let digest = files::digest(File::open(bin.join(layout::CURRENT)).unwrap()).unwrap();
@@ -65,6 +69,68 @@ fn stage_upgrade(fixture: &Fixture, version: &str) {
         .unwrap()
         .into();
     fs::write(manifest, serde_json::to_vec(&sums).unwrap()).unwrap();
+}
+
+#[test]
+fn t3_a2_device_lifecycle_public_rotation_releases_park_and_honors_reboot() {
+    let mut fixture = Fixture::new(false);
+    assert_eq!(fixture.call(false), Ok("installed"));
+    seed_selection(fixture.root.path(), "current", false, 0);
+    stage_upgrade(&fixture, "0.2.1");
+    let update = Action::Update("/data/local/stage");
+    assert_eq!(
+        public_action(&mut fixture, update, false),
+        Ok("promoted 0.2.1".to_owned())
+    );
+    assert_eq!(fixture.host.calls.last().map(String::as_str), Some("resume"));
+    assert!(!fixture.path(format!("{START}/private/run/stop")).exists());
+    seed_selection(fixture.root.path(), "current", false, 0);
+    let calls = fixture.host.calls.len();
+    assert_eq!(
+        public_action(&mut fixture, update, true),
+        Ok("unchanged 0.2.1".to_owned())
+    );
+    assert_eq!(fixture.host.calls.len(), calls);
+    assert_eq!(
+        public_action(&mut fixture, Action::Rollback, true),
+        Ok("promoted 0.2.0".to_owned())
+    );
+    assert_eq!(
+        fixture.host.calls[calls..]
+            .iter()
+            .rev()
+            .take(2)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["reboot", "resume"]
+    );
+    assert!(!fixture.path(format!("{START}/private/run/stop")).exists());
+}
+
+#[test]
+fn t3_a2_device_lifecycle_public_uninstall_finishes_after_reboot_with_matching_purge() {
+    let mut fixture = Fixture::new(true);
+    assert_eq!(fixture.call(false), Ok("installed"));
+    let boot = "proc/sys/kernel/random/boot_id";
+    fixture.write(boot, b"00000000-0000-0000-0000-000000000001\n");
+    let purge = Action::Uninstall { purge: true };
+    assert_eq!(
+        public_action(&mut fixture, purge, true),
+        Ok("reboot to finish retirement".to_owned())
+    );
+    assert_eq!(fixture.host.calls.last().map(String::as_str), Some("reboot"));
+    assert!(fixture.path(format!("{START}/private/bridge.toml")).exists());
+    assert_eq!(
+        public_action(&mut fixture, purge, false),
+        Err("reboot into the restored install before finishing")
+    );
+    fixture.write(boot, b"00000000-0000-0000-0000-000000000002\n");
+    assert_eq!(
+        public_action(&mut fixture, Action::Uninstall { purge: false }, false),
+        Err("repeat the same install command to finish retirement")
+    );
+    assert_eq!(public_action(&mut fixture, purge, false), Ok("retired".to_owned()));
+    check_retired_tree(&fixture, true, true);
 }
 
 #[test]

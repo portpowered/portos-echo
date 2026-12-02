@@ -80,12 +80,15 @@ impl InstalledConnection {
                 return Err(Failure("start_failed"));
             }
             if self.adb.owner() == crate::cli::InstallPath::A2 {
-                let expected = self.version.as_deref().ok_or(Failure("a2_owner_unverified"))?;
-                return crate::install::a2::started(&self.adb, expected, self.deadline).await;
+                return crate::install::a2::startup(&self.adb, self.expected_version()?, self.deadline).await;
             }
             crate::lifecycle::require_started(&self.adb, self.version.as_deref()).await
         })
         .await
+    }
+
+    pub(super) fn expected_version(&self) -> Result<&str> {
+        self.version.as_deref().ok_or(Failure("a2_owner_unverified"))
     }
 
     /// Shell launch supplies no health override, so the bridge uses 16901.

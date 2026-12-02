@@ -31,7 +31,7 @@ fn response(root: &Path, operation: &str) -> Result<String> {
         "owner" => transaction::active_receipt(&files)?
             .current_release
             .ok_or("missing active release"),
-        "status" => status(root, &files),
+        "startup" | "status" => status(root, &files, operation == "status"),
         "start" => {
             let stop = root.join(START).join("private/run/stop");
             if stop.exists() {
@@ -51,13 +51,13 @@ fn response(root: &Path, operation: &str) -> Result<String> {
     }
 }
 
-fn status(root: &Path, files: &Files<'_>) -> Result<String> {
+fn status(root: &Path, files: &Files<'_>, require_stable: bool) -> Result<String> {
     let receipt = transaction::active_receipt(files)?;
     let current = root.join(START).join("bin/current");
     let digest = files::digest(File::open(current).unwrap())?;
     let selected = transaction::lifecycle::selection(files, &digest)?;
     let parked = root.join(START).join("private/run/stop").exists();
-    let ready = selected.and_then(|(slot, stable)| (stable && !parked).then_some(slot));
+    let ready = selected.and_then(|(slot, stable)| ((!require_stable || stable) && !parked).then_some(slot));
     let (current, previous) = receipt.versions(ready.unwrap_or(echo_boot::Slot::Current));
     let (process, user) = if ready.is_some() {
         ("running", "nobody")
@@ -71,23 +71,68 @@ fn status(root: &Path, files: &Files<'_>) -> Result<String> {
     ))
 }
 
+fn artifact(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .unwrap()
+}
+
 fn cli(fixture: &Fixture, verb: &str, extra: &[&std::ffi::OsStr]) -> Output {
-    let harness = std::env::current_exe().unwrap();
-    let artifact = |name: &str| {
-        harness
-            .ancestors()
-            .map(|dir| dir.join(name))
-            .find(|path| path.is_file())
-            .unwrap()
-    };
     Command::new(artifact("echo-setup"))
         .env("ECHO_SETUP_TEST_ROOT", fixture.root.path())
-        .env("ECHO_SETUP_TEST_A2_DRIVER", &harness)
+        .env("ECHO_SETUP_TEST_A2_DRIVER", std::env::current_exe().unwrap())
         .args([verb, "--json", "--timeout-seconds", "5", "--adb"])
         .arg(artifact("echo-setup-test-adb"))
         .args(extra)
         .output()
         .unwrap()
+}
+
+#[test]
+#[ignore = "requires prebuilt echo-bridge"]
+fn t3_a2_device_lifecycle_public_cli_dispatches_to_the_android_root_guard() {
+    let run = |args: &[&str]| {
+        Command::new(artifact("echo-bridge"))
+            .arg("install")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = run(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert_eq!(help.stderr, b"");
+    let help = String::from_utf8(help.stdout).unwrap();
+    for form in [
+        "echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]",
+        "echo-bridge install --rollback [--no-reboot]",
+        "echo-bridge install --uninstall [--purge] [--no-reboot]",
+    ] {
+        assert!(help.lines().any(|line| line.trim_start() == form), "{form}");
+    }
+    for args in [
+        &["--update", "--stage", "/public-fixture", "--no-reboot"][..],
+        &["--rollback"][..],
+        &["--uninstall", "--purge", "--no-reboot"][..],
+    ] {
+        let guarded = run(args);
+        assert_eq!(guarded.status.code(), Some(1), "{args:?}");
+        assert_eq!(guarded.stdout, b"");
+        assert_eq!(guarded.stderr, b"echo-bridge install: requires Android root\n");
+    }
+    for args in [
+        &["--update"][..],
+        &["--update", "--stage", "relative"][..],
+        &["--rollback", "--purge"][..],
+        &["--uninstall", "--update"][..],
+    ] {
+        let invalid = run(args);
+        assert_eq!(invalid.status.code(), Some(2), "{args:?}");
+        assert_eq!(invalid.stdout, b"");
+        assert_eq!(invalid.stderr, help.as_bytes());
+    }
 }
 
 fn assert_result(output: &Output, code: i32) -> serde_json::Value {

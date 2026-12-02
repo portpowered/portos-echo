@@ -61,7 +61,11 @@ fn lifecycle_result(options: &Options) -> Value {
 
 // A successful launcher exit is not an observation of the resulting process.
 pub(crate) async fn require_started(adb: &Adb, version: Option<&str>) -> Result<()> {
-    let (success, output) = adb.script("status").await.map_err(|_| Failure("start_failed"))?;
+    require_process(adb, "status", version).await
+}
+
+pub(crate) async fn require_process(adb: &Adb, operation: &str, version: Option<&str>) -> Result<()> {
+    let (success, output) = adb.script(operation).await.map_err(|_| Failure("start_failed"))?;
     let observed = status(&output).map_err(|_| Failure("start_failed"))?;
     if observed["process"] == "running" && observed["process_user"] != "nobody" {
         return Err(Failure("unsafe_process_user"));

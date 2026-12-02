@@ -57,7 +57,7 @@ pub(super) async fn install(
     } else {
         resume_supervisor(&adb).await?;
     }
-    started(&adb, &version, deadline).await?;
+    startup(&adb, &version, deadline).await?;
     instruct("3. Complete ChatGPT sign-in, then Port OS linking when required.")?;
     let wake = || instruct("4. Say Computer. Confirm a fresh wake and run doctor.");
     guide_installed(&adb, ("", None), (None, &version), options, (present, wake), cancelled).await?;
@@ -270,9 +270,17 @@ async fn owner_version(adb: &Adb) -> Result<String> {
 }
 
 pub(crate) async fn started(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
+    wait_for_process(adb, version, deadline, "status").await
+}
+
+pub(crate) async fn startup(adb: &Adb, version: &str, deadline: Instant) -> Result<()> {
+    wait_for_process(adb, version, deadline, "startup").await
+}
+
+async fn wait_for_process(adb: &Adb, version: &str, deadline: Instant, operation: &str) -> Result<()> {
     tokio::time::timeout_at(deadline, async {
         loop {
-            match crate::lifecycle::require_started(adb, Some(version)).await {
+            match crate::lifecycle::require_process(adb, operation, Some(version)).await {
                 Err(Failure("start_failed")) => tokio::time::sleep(WAIT).await,
                 outcome => return outcome,
             }

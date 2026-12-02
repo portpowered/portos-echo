@@ -46,9 +46,16 @@ fn t3_a2_install_resumes_the_retained_release_and_runs_the_four_steps() -> Resul
     for forbidden in ["/runas", "--magiskpolicy", "--host link", "--host signin"] {
         assert!(!operations.iter().any(|command| command.contains(forbidden)));
     }
-    let index = |operation: &str| operations.iter().position(|command| command.contains(operation));
-    assert!(index("--host status").ok_or("missing status")? < index("--host ensure-signin").ok_or("missing account")?);
-    assert!(index("--host confirm-check").ok_or("missing wake")? < index("--host doctor").ok_or("missing doctor")?);
+    let index = |operation: &str| {
+        operations
+            .iter()
+            .position(|command| command.contains(operation))
+            .ok_or("missing setup operation")
+    };
+    assert!(index("--host startup")? < index("--host ensure-signin")?);
+    assert!(index("--host ensure-signin")? < index("--host status")?);
+    assert!(index("--host status")? < index("--host confirm-cursor")?);
+    assert!(index("--host confirm-check")? < index("--host doctor")?);
     Ok(())
 }
 
@@ -220,6 +227,22 @@ fn t3_a2_install_refuses_wrong_running_identity_or_release_before_signin() -> Re
         assert_eq!(private_output(&output)?["error"], error);
         assert!(!fs::read_to_string(fixture.0.join("ledger"))?.contains("--host ensure-signin"));
     }
+    Ok(())
+}
+
+#[test]
+fn t3_a2_install_missing_cursor_does_not_request_a_wake() -> Result {
+    let fixture = retained()?;
+    fs::write(fixture.0.join("confirm-cursor"), "")?;
+    let output = fixture.install().output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(private_output(&output)?["error"], "setup_wake_unavailable");
+    assert!(!String::from_utf8(output.stdout)?.contains("Say Computer"));
+    let calls = fs::read_to_string(fixture.0.join("ledger"))?;
+    assert!(calls.contains("--host confirm-cursor"));
+    assert!(!calls.contains("--host confirm-check"));
+    assert!(!calls.contains("--host doctor"));
+    assert_eq!(fs::read_to_string(fixture.0.join("forwards.json"))?, "[]");
     Ok(())
 }
 

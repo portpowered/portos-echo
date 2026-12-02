@@ -20,7 +20,7 @@ use tokio::{
 };
 
 use super::{
-    Install,
+    Request,
     files::{self, Files, Owner},
     policy::{self, Tool},
     transaction::{self, RebootFailure, Service, Step, System, Volume},
@@ -33,7 +33,7 @@ pub(super) struct Android {
     runtime: Runtime,
 }
 
-pub(super) fn run(input: Install) -> Result<&'static str> {
+pub(super) fn run(request: Request<'_>) -> Result<String> {
     if !(cfg!(target_os = "android") && getuid().is_root() && geteuid().is_root()) {
         return Err("requires Android root");
     }
@@ -43,7 +43,11 @@ pub(super) fn run(input: Install) -> Result<&'static str> {
         root_uid: 0,
         set_owner,
     };
-    transaction::run(&files, &mut Android::open()?, input)
+    let mut android = Android::open()?;
+    match request {
+        Request::Activate(input) => transaction::run(&files, &mut android, input).map(str::to_owned),
+        Request::Lifecycle(action, reboot) => transaction::lifecycle::run_public(&files, &mut android, action, reboot),
+    }
 }
 
 pub(super) fn set_owner(file: &File, Owner(uid, gid): Owner) -> Result<()> {

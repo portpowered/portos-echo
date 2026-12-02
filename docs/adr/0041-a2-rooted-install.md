@@ -24,8 +24,9 @@ The release's A2 boot role owns screen installation and starts the core and loca
 Native setup retains the selected adb device over reboot. Before account work it observes a different
 boot ID and the verified core release running as nobody. A2's private transport uses the boot role's supplied
 core credentials and park acknowledgement for account and credential operations. The existing prompt and
-forward owners handle ChatGPT, Port OS and API-key mode. A2 wake confirmation uses a fresh run from the local
-satellite and the existing paired setup observations.
+forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the requested release stabilized
+after account admission, then captures the local run cursor before asking the operator to wake the device.
+A2 wake confirmation uses a fresh run from the local satellite and the existing paired setup observations.
 
 An A2 update verifies the staged release, waits for the supervisor to park, and promotes the candidate
 while retaining the last stable release and the original boot executable. The current and previous slots
@@ -40,6 +41,12 @@ takeover preimage. The original fork configuration and launcher are retained. Un
 and home data in place unless asked to purge the A2 copy. Retirement restores the on-device policy and
 boot effects, reboots, verifies the hook, policy and service state, then completes cleanup. A pending or
 corrupt receipt stops native operations and preserves the recovery record for inspection.
+
+On the device, `echo-bridge install --update --stage ABSOLUTE_PATH`, `echo-bridge install --rollback`, and
+`echo-bridge install --uninstall [--purge]` require Android root and request a reboot after a mutation unless
+given `--no-reboot`. After a rollback to the fork or an uninstall, repeat the same command from a retained
+release executable after reboot to verify restoration and finish cleanup. Native `echo-setup` performs that
+confirmation as part of its command.
 
 ## Deferred
 

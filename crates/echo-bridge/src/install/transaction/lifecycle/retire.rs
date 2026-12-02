@@ -1,9 +1,9 @@
 use std::{fs, path::PathBuf};
 
-use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::ASSETS, receipt};
+use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::ASSETS};
 use super::{
-    Files, Lifecycle, Operation, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, files, handback, layout, park,
-    save,
+    Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, files, handback,
+    layout, park, save,
 };
 
 const A2: [&str; 2] = ["portos_echo", "portos_echo_fw"];
@@ -23,7 +23,8 @@ pub(super) fn run(
     active: &Receipt,
     handback: bool,
     purge: bool,
-) -> Result<String> {
+    record_boot: bool,
+) -> Result<Outcome> {
     let work = p.work.join("retirement");
     let retirement = Retirement {
         work,
@@ -36,7 +37,7 @@ pub(super) fn run(
         a2_services: [ops.service(A2[0])?, ops.service(A2[1])?],
     };
     park(files, ops)?;
-    if let Err(error) = retirement.prepare(files, p) {
+    if let Err(error) = retirement.prepare(files, p, record_boot) {
         files::remove(&retirement.work)?;
         ops.resume(files)?;
         return Err(error);
@@ -65,13 +66,16 @@ pub(super) fn run(
     ops.restore_boot_effects(files)
         .and_then(|()| checkpoint(files, ops, p, &mut pending, Step::Retire))
         .map_err(|_| "retirement incomplete; retain installer recovery record")?;
-    Ok("reboot to finish retirement".to_owned())
+    Ok(Outcome::RebootToRetire)
 }
 
 impl Retirement {
-    fn prepare(&self, files: &Files<'_>, p: &Paths) -> Result<()> {
+    fn prepare(&self, files: &Files<'_>, p: &Paths, record_boot: bool) -> Result<()> {
         files.trusted_file(&p.policy)?;
         files.directory(&self.work, ROOT, 0o700)?;
+        if record_boot {
+            files.write(&self.work.join("boot-id"), boot_id(files)?.as_bytes(), ROOT, 0o600)?;
+        }
         record_preimage(files, &self.work.join("policy.sha256"), &p.saved_policy)?;
         if self.fork {
             record_preimage(files, &self.work.join("hook.sha256"), &p.saved_hook)?;
@@ -141,8 +145,13 @@ impl Retirement {
     }
 }
 
-pub(super) fn finish(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths) -> Result<String> {
-    let pending = receipt::read(files, p)?;
+pub(super) fn finish(
+    files: &Files<'_>,
+    ops: &mut impl Lifecycle,
+    p: &Paths,
+    pending: &Receipt,
+    require_boot_record: bool,
+) -> Result<()> {
     let for_rollback = pending.operation == Operation::Rollback;
     let mut steps = vec![
         Step::BootServices,
@@ -164,9 +173,9 @@ pub(super) fn finish(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths) -> 
         return Err("no verified retirement to finish");
     }
     let work = p.work.join("retirement");
-    check_restoration(files, ops, p, &work, &pending)?;
-    finish_owned_files(files, ops, p, &pending)?;
-    Ok("retired".to_owned())
+    verify_reboot(files, &work, require_boot_record)?;
+    check_restoration(files, ops, p, &work, pending)?;
+    finish_owned_files(files, ops, p, pending)
 }
 
 fn check_restoration(
@@ -189,6 +198,34 @@ fn check_restoration(
         super::super::effects::set_fork(ops, pending.fork.services, true)?;
     }
     Ok(())
+}
+
+fn verify_reboot(files: &Files<'_>, work: &std::path::Path, required: bool) -> Result<()> {
+    let record = work.join("boot-id");
+    if !files::exists(&record)? {
+        return if required {
+            Err("finish retirement with the native installer")
+        } else {
+            Ok(())
+        };
+    }
+    let previous = files::read_text(files.trusted_file(&record)?, 36)?;
+    if valid_boot_id(&previous)? == boot_id(files)? {
+        return Err("reboot into the restored install before finishing");
+    }
+    Ok(())
+}
+
+fn boot_id(files: &Files<'_>) -> Result<String> {
+    let raw = fs::read_to_string(files.path("/proc/sys/kernel/random/boot_id")).map_err(|_| "read boot identity")?;
+    valid_boot_id(raw.trim()).map(str::to_owned)
+}
+
+fn valid_boot_id(id: &str) -> Result<&str> {
+    if id.len() != 36 || !id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
+        return Err("invalid boot identity");
+    }
+    Ok(id)
 }
 
 fn finish_owned_files(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, pending: &Receipt) -> Result<()> {

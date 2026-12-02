@@ -22,14 +22,10 @@ const TRACE_LIMIT: u64 = 64 * 1024 * 1024;
 const READY: &str = "wake=confirmed\nlink=connected\nrun=started";
 const PENDING: &str = "wake=pending\nlink=pending\nrun=pending";
 
-pub(super) fn status(files: &Files<'_>, receipt: &Receipt) -> Result<String> {
+pub(super) fn status(files: &Files<'_>, receipt: &Receipt, require_stable: bool) -> Result<String> {
     let roles = roles(files)?;
-    let ready = ready_slot(files)?;
-    let (process, user) = match roles.core {
-        Some((slot, true)) if ready == Some(slot) => ("running", "nobody"),
-        Some((_, false)) => ("running", "unavailable"),
-        _ => ("stopped", "unavailable"),
-    };
+    let stable = if require_stable { ready_slot(files)? } else { None };
+    let (process, user, slot) = running_status(roles.core, require_stable, stable);
     let link = match (user, roles.satellite()) {
         ("nobody", true) if fs::read_to_string("/proc/net/unix").is_ok_and(|table| satellite_connected(&table)) => {
             "client connected"
@@ -37,12 +33,24 @@ pub(super) fn status(files: &Files<'_>, receipt: &Receipt) -> Result<String> {
         (_, true) => "unavailable",
         (_, false) => "no Home Assistant link",
     };
-    let (current, previous) = receipt.versions(ready.filter(|_| user == "nobody").unwrap_or(Slot::Current));
+    let (current, previous) = receipt.versions(slot);
     let current = current.unwrap_or("null");
     let previous = previous.unwrap_or("null");
     Ok(format!(
         "process={process}\nprocess_user={user}\nuptime_seconds=unavailable\nhassmic_link={link}\nversion_current={current}\nversion_previous={previous}"
     ))
+}
+
+fn running_status(
+    core: Option<(Slot, bool)>,
+    require_stable: bool,
+    stable: Option<Slot>,
+) -> (&'static str, &'static str, Slot) {
+    match core {
+        Some((slot, true)) if !require_stable || stable == Some(slot) => ("running", "nobody", slot),
+        Some((_, false)) => ("running", "unavailable", Slot::Current),
+        _ => ("stopped", "unavailable", Slot::Current),
+    }
 }
 
 fn ready_slot(files: &Files<'_>) -> Result<Option<Slot>> {
@@ -321,6 +329,35 @@ fn run_evidence(trace: impl Read) -> Result<bool> {
 mod tests {
     use super::{run_evidence, satellite_connected};
     use std::fmt::Write as _;
+
+    #[test]
+    fn a2_startup_reports_verified_process_before_stability() {
+        let current = Some((Slot::Current, true));
+        assert_eq!(
+            running_status(current, false, None),
+            ("running", "nobody", Slot::Current)
+        );
+        assert_eq!(
+            running_status(current, true, None),
+            ("stopped", "unavailable", Slot::Current)
+        );
+        assert_eq!(
+            running_status(current, true, Some(Slot::Previous)),
+            ("stopped", "unavailable", Slot::Current)
+        );
+        assert_eq!(
+            running_status(current, true, Some(Slot::Current)),
+            ("running", "nobody", Slot::Current)
+        );
+        assert_eq!(
+            running_status(Some((Slot::Current, false)), false, None),
+            ("running", "unavailable", Slot::Current)
+        );
+        assert_eq!(
+            running_status(Some((Slot::Previous, true)), false, None),
+            ("running", "nobody", Slot::Previous)
+        );
+    }
 
     #[test]
     fn a2_wake_requires_a_complete_local_run_and_rejects_remote_or_stale_runs() {

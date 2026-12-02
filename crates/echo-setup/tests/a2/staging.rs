@@ -82,6 +82,12 @@ async fn t3_a2_install_stages_bare_root_reboots_and_confirms_verified_version() 
         |step| {
             messages.borrow_mut().push(step.to_owned());
             if step == STEPS[3] {
+                let calls =
+                    fs::read_to_string(root.0.join("ledger")).map_err(|_| Failure("test_confirmation_failed"))?;
+                assert!(
+                    calls.contains("--host confirm-cursor"),
+                    "wake was requested before the baseline"
+                );
                 fs::write(
                     root.0.join("confirm-evidence"),
                     "wake=confirmed\nlink=connected\nrun=started\n",
@@ -140,8 +146,10 @@ fn assert_fresh_dispatch(root: &Scratch) -> Test {
         .ok_or("no reboot request")?;
     assert!(index("rm -rf '/data/local/echo-setup-")? < reboot);
     assert!(reboot < index("getprop sys.boot_completed")?);
-    assert!(index("getprop sys.boot_completed")? < index("--host status")?);
-    assert!(index("--host status")? < index("--host ensure-signin")?);
+    assert!(index("getprop sys.boot_completed")? < index("--host startup")?);
+    assert!(index("--host startup")? < index("--host ensure-signin")?);
+    assert!(index("--host ensure-signin")? < index("--host status")?);
+    assert!(index("--host status")? < index("--host confirm-cursor")?);
     assert!(index("--host confirm-check")? < index("--host doctor")?);
     assert_eq!(fs::read_to_string(root.0.join("forwards.json"))?, "[]");
     Ok(())
@@ -160,6 +168,8 @@ async fn prompted_accounts(
         listener.local_addr()?.port().to_string(),
     )?;
     fs::write(root.0.join("prompt-accounts"), "")?;
+    fs::write(root.0.join("needs-signin"), "")?;
+    fs::write(root.0.join("health-starting"), "")?;
     fs::write(root.0.join("link-state"), "link_required")?;
     fs::write(
         root.0.join("confirm-evidence"),
@@ -179,6 +189,8 @@ async fn prompted_accounts(
                 .ok_or_else(|| std::io::Error::other("missing prompt"))?;
             if last {
                 fs::write(root.join("link-state"), "linked")?;
+            } else {
+                fs::remove_file(root.join("needs-signin"))?;
             }
             socket.write_all(&[1]).await?;
         }

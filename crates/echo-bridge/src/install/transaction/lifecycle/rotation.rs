@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use echo_boot::Slot;
 
 use super::{
-    Files, Lifecycle, Operation, Paths, ROOT, Receipt, Result, Step, begin, files, layout, park,
+    Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, files, layout, park,
     payload::{ASSETS, Release},
     save, selection, slot,
 };
@@ -21,7 +21,7 @@ pub(super) fn update(
     p: &Paths,
     active: &Receipt,
     stage: &str,
-) -> Result<String> {
+) -> Result<Outcome> {
     let stage = files.path(stage);
     let candidate = stage.join("bin/echo-bridge");
     let release = Release::verify(files, &stage, &candidate)?;
@@ -30,7 +30,7 @@ pub(super) fn update(
     let selected = selection(files, &current)?;
     if active.current_release.as_deref() == Some(&release.version) {
         return if digest == current && selected == Some((Slot::Current, true)) {
-            Ok(format!("unchanged {}", release.version))
+            Ok(Outcome::Unchanged(release.version))
         } else {
             Err("requested version is not the stable installed release")
         };
@@ -71,7 +71,7 @@ fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, active: &Receipt) -> Result<String> {
+pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, active: &Receipt) -> Result<Outcome> {
     let version = active.previous_release.clone().ok_or("missing previous version")?;
     let rotation = Rotation {
         candidate: p.bin.join(layout::PREVIOUS),
@@ -97,7 +97,7 @@ fn rotate(
     p: &Paths,
     active: &Receipt,
     change: &Rotation,
-) -> Result<String> {
+) -> Result<Outcome> {
     let work = p.work.join("rotation");
     park(files, ops)?;
     if let Err(error) = prepare(files, p, &work, change) {
@@ -112,7 +112,7 @@ fn rotate(
         return Err(error);
     }
     files::remove(&work)?;
-    Ok(format!("parked {}", change.version))
+    Ok(Outcome::Rotated(change.version.clone()))
 }
 
 fn item(p: &Paths, index: usize) -> PathBuf {

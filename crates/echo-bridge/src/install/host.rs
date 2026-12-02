@@ -20,10 +20,10 @@ use rustix::{
 };
 
 use super::{
-    android,
+    Action, android,
     files::{self, Files},
     payload, transaction,
-    transaction::lifecycle::{Action, Lifecycle},
+    transaction::lifecycle::Lifecycle,
 };
 
 #[path = "host/observations.rs"]
@@ -90,7 +90,7 @@ impl Lifecycle for android::Android {
 fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&str]) -> Result<()> {
     match args {
         ["owner"] => output(receipt.current_release.as_deref().ok_or("missing active release")?),
-        ["status"] => output(&observations::status(files, receipt)?),
+        [operation @ ("startup" | "status")] => output(&observations::status(files, receipt, *operation == "status")?),
         ["doctor"] => output(&observations::doctor(files)?),
         ["setup-config"] => private_read(files, layout::CONFIG, 1024 * 1024),
         ["setup-pairing"] => private_read(files, "screen-pairing.txt", 16_384),

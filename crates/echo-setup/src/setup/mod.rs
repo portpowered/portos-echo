@@ -78,16 +78,21 @@ impl InstalledConnection {
         if !self.runtime(cancelled).await?.runtime_ready() {
             return Err(Failure("setup_relink_required"));
         }
-        let a2 = self.adb.owner() == InstallPath::A2;
-        if a2 {
-            ask_wake()?;
+        if self.adb.owner() == InstallPath::A2 {
+            // The installed process can present sign-in before voice admission.
+            // Only the boot supervisor can confirm that the slot stabilized.
+            cancelled
+                .until(crate::install::a2::started(
+                    &self.adb,
+                    self.expected_version()?,
+                    self.deadline,
+                ))
+                .await?;
         }
         let wake = cancelled
             .until(WakeConfirmation::selected(self.adb.clone(), self.deadline))
             .await?;
-        if !a2 {
-            ask_wake()?;
-        }
+        ask_wake()?;
         cancelled.until(wake.wait()).await?;
         Ok(())
     }
@@ -153,7 +158,15 @@ impl InstalledConnection {
         let result = cancelled
             .until(wake::bounded(self.deadline, async {
                 loop {
-                    let observed = forwards.health(self.deadline).await?;
+                    let observed = match forwards.health(self.deadline).await {
+                        Ok(observed) => observed,
+                        Err(Failure("setup_observation_failed")) if self.adb.owner() == InstallPath::A2 => {
+                            // The verified process may still be binding the health listener.
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
                     if observed.kill_switch {
                         return Err(Failure("setup_kill_switch"));
                     }

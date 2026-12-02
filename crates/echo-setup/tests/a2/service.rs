@@ -106,10 +106,15 @@ fn serve(listener: &TcpListener, root: &std::path::Path) -> io::Result<()> {
         }
         let settings = request.starts_with(b"GET /settings/v1?token=SYNTHETIC-PAIR ");
         assert!(settings || request.starts_with(b"GET /healthz "));
+        if !settings && fs::remove_file(root.join("health-starting")).is_ok() {
+            stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+            continue;
+        }
         let body = if settings {
             serde_json::json!({"version":1,"link_status":fs::read_to_string(root.join("link-state")).unwrap_or_else(|_| "link_required".into())}).to_string()
         } else {
-            serde_json::json!({"status":"running", "wyoming":"connected", "live":"idle", "relink_required":false, "kill_switch":false}).to_string()
+            let signed_out = root.join("needs-signin").exists();
+            serde_json::json!({"status":"running", "wyoming":if signed_out { "disconnected" } else { "connected" }, "live":"idle", "relink_required":signed_out, "kill_switch":false}).to_string()
         };
         write!(
             stream,
