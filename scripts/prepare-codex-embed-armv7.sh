@@ -1,0 +1,18 @@
+#!/bin/sh
+# Provision compile-only overrides from the combined lock before the offline build.
+set -eu
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+cd "$repo"
+if [ ! -d .cache/codex-embed/codex-rs ]; then
+  printf '%s\n' 'prepare-codex-embed-armv7: run make prepare-codex-embed first' >&2
+  exit 1
+fi
+work=$(mktemp -d "$repo/.cache/codex-embed-armv7.XXXXXX")
+CODEX_ARMV7_SOURCE_ONLY=1
+# shellcheck source=scripts/build-codex-armv7.sh
+. "$repo/scripts/build-codex-armv7.sh"
+cargo metadata --offline --locked --format-version 1 --features echo-bridge/codex-embed \
+  --filter-platform armv7-linux-androideabi >"$work/metadata.json"
+codex_pagable "$repo/Cargo.lock" >&2
+python3 "$repo/third_party/codex/prepare_source.py" --mxc "$work" >&2
+printf '%s\n' "$work/cargo-config.toml"

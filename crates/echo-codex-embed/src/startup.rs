@@ -37,7 +37,8 @@ pub(crate) async fn start(
         .build()
         .await
         .map_err(|_| RpcError::Malformed)?;
-    if config.permissions.network.as_ref().is_some_and(|spec| spec.enabled()) {
+    // Codex materializes a proxy spec for an enabled proxy or managed requirements.
+    if config.permissions.network.is_some() {
         return Err(RpcError::Malformed);
     }
     let embedded_network_policy = EmbeddedNetworkPolicy::load(&loader_overrides).await;

@@ -17,6 +17,7 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, interval_at},
 };
+use tracing_subscriber::{EnvFilter, Layer, filter::FilterExt, prelude::*};
 
 /// Launch the prepared Codex facade in one independently owned generation.
 pub struct Embedded;
@@ -128,25 +129,16 @@ async fn drain(
                     break RpcError::Disconnected;
                 };
                 sample.drained += 1;
-                if matches!(event, InProcessServerEvent::Lagged { .. }) {
-                    break RpcError::EventsFull;
-                }
-                match events.try_reserve() {
-                    Ok(permit) => {
-                        sample.high_water = sample.high_water.max(events.max_capacity() - events.capacity());
-                        permit.send(event);
-                    }
-                    Err(mpsc::error::TrySendError::Full(())) => {
-                        sample.high_water = events.max_capacity();
-                        break RpcError::EventsFull;
-                    }
-                    Err(mpsc::error::TrySendError::Closed(())) => break RpcError::Disconnected,
+                if let Err(reason) = sample.enqueue(events, event) {
+                    break reason;
                 }
             }
         }
     };
     sample.trace();
-    tracing::debug!(generation = sample.id, ?reason, "Codex embedded generation retired");
+    tracing::dispatcher::with_default(&sample.telemetry, || {
+        tracing::debug!(generation = sample.id, ?reason, "Codex embedded generation retired");
+    });
     reason
 }
 
@@ -155,6 +147,7 @@ struct DrainSample {
     start: Instant,
     drained: u32,
     high_water: usize,
+    telemetry: tracing::Dispatch,
 }
 
 impl DrainSample {
@@ -165,20 +158,88 @@ impl DrainSample {
             start: Instant::now(),
             drained: 0,
             high_water: 0,
+            telemetry: telemetry_dispatch(),
+        }
+    }
+
+    fn enqueue(
+        &mut self,
+        events: &mpsc::Sender<InProcessServerEvent>,
+        event: InProcessServerEvent,
+    ) -> Result<(), RpcError> {
+        if matches!(event, InProcessServerEvent::Lagged { .. }) {
+            return Err(RpcError::EventsFull);
+        }
+        match events.try_reserve() {
+            Ok(permit) => {
+                self.high_water = self.high_water.max(events.max_capacity() - events.capacity());
+                permit.send(event);
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Full(())) => {
+                self.high_water = events.max_capacity();
+                Err(RpcError::EventsFull)
+            }
+            Err(mpsc::error::TrySendError::Closed(())) => Err(RpcError::Disconnected),
         }
     }
 
     fn trace(&mut self) {
         let seconds = self.start.elapsed().as_secs_f64();
         if seconds > 0.0 {
-            tracing::debug!(
-                generation = self.id,
-                drained_events_per_second = f64::from(self.drained) / seconds,
-                queue_high_water = self.high_water,
-                "Codex embedded event drain"
-            );
+            tracing::dispatcher::with_default(&self.telemetry, || {
+                tracing::debug!(
+                    generation = self.id,
+                    drained_events_per_second = f64::from(self.drained) / seconds,
+                    queue_high_water = self.high_water,
+                    "Codex embedded event drain"
+                );
+            });
         }
         self.start = Instant::now();
         self.drained = 0;
+    }
+}
+
+fn telemetry_dispatch() -> tracing::Dispatch {
+    let requested = EnvFilter::from_default_env();
+    let generation = tracing_subscriber::filter::filter_fn(|metadata| metadata.target() == module_path!());
+    let output = tracing_subscriber::fmt::layer()
+        .with_writer(std::io::stderr)
+        .with_filter(generation.and(requested));
+    tracing::Dispatch::new(tracing_subscriber::registry().with(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_app_server_protocol::{ConfigWarningNotification, ServerNotification};
+
+    #[test]
+    fn event_queue_full_retires_with_the_generation_high_water_mark() {
+        let (send, mut receive) = mpsc::channel(1);
+        let mut sample = DrainSample::new();
+        let warning = |summary: &str| {
+            InProcessServerEvent::ServerNotification(Box::new(ServerNotification::ConfigWarning(
+                ConfigWarningNotification {
+                    summary: summary.into(),
+                    details: None,
+                    path: None,
+                    range: None,
+                },
+            )))
+        };
+        assert_eq!(sample.enqueue(&send, warning("accepted")), Ok(()));
+        assert_eq!(sample.enqueue(&send, warning("overflow")), Err(RpcError::EventsFull));
+        assert_eq!(sample.high_water, 1);
+        let accepted = receive.try_recv().unwrap();
+        let InProcessServerEvent::ServerNotification(note) = accepted else {
+            panic!("expected a notification");
+        };
+        assert!(matches!(*note, ServerNotification::ConfigWarning(warning) if warning.summary == "accepted"));
+        assert!(matches!(receive.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        let next = DrainSample::new();
+        assert_ne!(next.id, sample.id);
+        assert_eq!((next.drained, next.high_water), (0, 0));
     }
 }

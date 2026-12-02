@@ -301,6 +301,66 @@ impl Drop for Supervisor {
 #[cfg(test)]
 mod codex_restart_tests {
     use super::*;
+
+    struct PendingStart;
+
+    impl LocalLauncher for PendingStart {
+        fn launch(&self, _: &SupervisorConfig, home: LocalHome) -> Box<dyn LocalGeneration> {
+            Box::new(PendingGeneration { _home: home })
+        }
+    }
+
+    struct PendingGeneration {
+        _home: LocalHome,
+    }
+
+    impl LocalGeneration for PendingGeneration {
+        fn ready(&mut self) -> crate::codex_io::LocalFuture<'_, Box<dyn crate::codex_io::LocalTransport>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn shutdown(&mut self) -> crate::codex_io::LocalFuture<'_, ()> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelled_embedded_start_keeps_the_home_until_shutdown_then_reopens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::DirBuilderExt;
+        use std::task::{Context, Waker};
+
+        let nonce = echo_core_api::Clock::now(&echo_core_api::SystemClock)
+            .wall
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let parent = std::env::temp_dir().join(format!("echo-local-lease-{}-{nonce}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&parent)?;
+        let config = || SupervisorConfig::new(std::path::PathBuf::new(), parent.join("home"));
+        let mut owner = Supervisor::new_local(config(), PendingStart)?;
+        {
+            let mut starting = std::pin::pin!(owner.start());
+            assert!(
+                starting
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        assert!(owner.pid().is_none());
+        assert!(matches!(owner.io(), Err(ProcessError::Unavailable)));
+        assert!(matches!(
+            Supervisor::new_local(config(), PendingStart),
+            Err(ProcessError::PrivateHome)
+        ));
+        owner.shutdown().await?;
+        drop(owner);
+        drop(Supervisor::new_local(config(), PendingStart)?);
+        std::fs::remove_dir_all(parent)?;
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn drop_releases_home_with_retained_open_description() -> Result<(), Box<dyn std::error::Error>> {
