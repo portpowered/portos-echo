@@ -138,7 +138,11 @@ fn replace(live: &Path, copy: &[u8]) -> Result<(), &'static str> {
     store_io::write_atomic(live, copy, mode.max(0o600)).map_err(|_| "write")
 }
 
+/// Nothing to report creates no trace: a start-up error leaves no file behind.
 fn record(path: &Path, mode: &'static str, restored: &[Restored], failed: &[(&str, &str)]) {
+    if restored.is_empty() && failed.is_empty() {
+        return;
+    }
     let Ok(mut trace) = Trace::open(path, mode) else { return };
     for restored in restored {
         let _ = trace.record("state.restored", None, json!({"item": restored.item}));
