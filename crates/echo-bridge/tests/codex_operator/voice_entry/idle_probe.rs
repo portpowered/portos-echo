@@ -19,26 +19,36 @@ async fn start() -> (Fixture, TcpListener, Process, TcpStream) {
 }
 
 async fn ready(listener: &TcpListener, process: &mut Process) -> TcpStream {
-    let mut peer = listener.accept().await.unwrap().0;
-    accept_probe(&mut peer, process).await;
-    peer
-}
-
-async fn accept_probe(peer: &mut TcpStream, process: &mut Process) {
-    assert_eq!(bridge_short::read(peer).await.0["type"], "run-satellite");
-    assert_describe(peer).await;
-    info(peer).await;
-    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    loop {
+        let mut peer = listener.accept().await.unwrap().0;
+        // The retiring Wyoming supervisor can have a socket queued on the
+        // listener. Wait for the connection that finishes startup admission.
+        let Some((registration, _)) = bridge_short::frame(&mut peer).await.unwrap() else {
+            continue;
+        };
+        assert_eq!(registration["type"], "run-satellite");
+        let Some((describe, _)) = bridge_short::frame(&mut peer).await.unwrap() else {
+            continue;
+        };
+        assert_eq!(describe, probe_request());
+        info(&mut peer).await;
+        let mut byte = [0];
+        tokio::select! {
+            line = process.line() => {
+                assert_eq!(line, r#"{"event":"bridge.ready"}"#);
+                return peer;
+            }
+            closed = peer.peek(&mut byte) => assert_eq!(closed.unwrap(), 0),
+        }
+    }
 }
 
 async fn assert_describe(peer: &mut TcpStream) {
-    assert_eq!(
-        bridge_short::read(peer).await,
-        (
-            json!({"type":"describe","data":null,"data_length":0,"payload_length":0}),
-            Vec::<u8>::new()
-        )
-    );
+    assert_eq!(bridge_short::read(peer).await, (probe_request(), Vec::<u8>::new()));
+}
+
+fn probe_request() -> Value {
+    json!({"type":"describe","data":null,"data_length":0,"payload_length":0})
 }
 
 async fn info(peer: &mut (impl tokio::io::AsyncWrite + Unpin)) {
