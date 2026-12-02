@@ -16,7 +16,6 @@ mod mute;
 
 pub(crate) struct Screen {
     mute: Arc<Mutex<mute::Mute>>,
-    settings_warning: Option<String>,
     server: Option<Arc<ScreenServer>>,
     actions: Option<tokio::task::JoinHandle<()>>,
     pack_results: Option<tokio::task::JoinHandle<()>>,
@@ -63,7 +62,6 @@ impl Screen {
         let Some(config) = config else {
             return Ok(Self {
                 mute: Arc::default(),
-                settings_warning: None,
                 server: None,
                 actions: None,
                 pack_results: None,
@@ -96,7 +94,6 @@ impl Screen {
                 .map_err(|_| Error::Screen)?;
         let screen = Self {
             mute: Arc::default(),
-            settings_warning: None,
             server: Some(Arc::new(server)),
             presentation: Presentation::new(Some(states.clone())),
             actions: None,
@@ -187,11 +184,11 @@ impl Screen {
     }
 
     pub(crate) fn settings_warning(
-        &mut self,
+        &self,
         warning: Option<&str>,
         trace: &mut crate::bridge_trace::Trace,
     ) -> Result<(), Error> {
-        self.settings_warning = warning.map(String::from);
+        self.presentation.settings_warning(warning)?;
         if warning.is_some() {
             let event = if warning == Some(crate::bridge_settings::RESTART_FAILED) {
                 "settings.restart_recovered"
@@ -209,15 +206,10 @@ impl Screen {
     }
 
     pub fn ready(&self) -> Result<(), Error> {
-        self.publish(self.settings_warning.as_ref().map_or_else(
-            || UiState::Ready {
-                message: "Echo Live ready".into(),
-            },
-            |message| UiState::Error {
-                message: message.clone(),
-                relink: false,
-            },
-        ))
+        if self.muted()? {
+            return Ok(());
+        }
+        self.presentation.ready()
     }
 
     pub fn supervise_actions(
@@ -339,6 +331,7 @@ fn recovery_action(
         (UiAction::Relink, None) if muted => Ok(()),
         (UiAction::Relink, None) if relink_required => presentation.publish(failure_state(true)),
         (UiAction::Relink, _) => presentation.refresh(),
+        (UiAction::Dismiss, _) if !muted => presentation.dismiss_settings_warning(),
         _ => Ok(()),
     }
 }
@@ -459,7 +452,6 @@ mod tests {
         let (send, mut receive) = mpsc::channel(1);
         let screen = Screen {
             mute: Arc::default(),
-            settings_warning: None,
             server: None,
             actions: None,
             pack_results: None,

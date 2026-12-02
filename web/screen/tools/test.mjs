@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 await mkdir("test-results", { recursive: true });
 const fixture = spawnSync(
@@ -16,10 +17,21 @@ const fixture = spawnSync(
         "screen_fixture",
         "-p",
         "echo-bridge",
+        "--bin",
+        "echo-bridge",
         "--example",
         "screen_pack_fixture",
     ],
-    { cwd: new URL("../../../", import.meta.url), stdio: "inherit" },
+    {
+        cwd: new URL("../../../", import.meta.url),
+        stdio: "inherit",
+        env: {
+            ...process.env,
+            ECHO_SCREEN_BUNDLE: fileURLToPath(
+                new URL("../dist/screen.js", import.meta.url),
+            ),
+        },
+    },
 );
 if (fixture.error) throw fixture.error;
 if (fixture.status !== 0) process.exit(fixture.status ?? 1);
