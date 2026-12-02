@@ -28,7 +28,7 @@ async fn t3_a2_windows_stage_fresh_install() -> Test {
     assert_native_bytes(&root, "Windows text-mode fake")?;
     let received = fs::read(root.0.join("received-config"))?;
     assert_eq!(received, contents.as_bytes());
-    let config: toml::Value = fs::read_to_string(root.0.join("data/local/echo/private/bridge.toml"))?.parse()?;
+    let config: toml::Table = toml::from_str(&fs::read_to_string(root.0.join("data/local/echo/private/bridge.toml"))?)?;
     assert_eq!(config["live"]["session_idle_seconds"].as_integer(), Some(121));
     assert_eq!(
         config["live"]["credential_file"].as_str(),

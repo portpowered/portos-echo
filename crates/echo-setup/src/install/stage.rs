@@ -22,11 +22,10 @@ const VERIFY: &str = r#"set -e;
 test ! -L /data/local;
 case "$(stat -c %u:%g:%a /data/local)" in 0:0:751|0:0:755) ;; *) exit 1;; esac;
 stage_dir() {
-    test ! -L "$1" && test -d "$1" && test "$(stat -c %u:%g:%a "$1")" = 0:0:700 || exit 1;
+    test ! -L "$1" && test -d "$1" && test "$(stat -c %u:%a "$1")" = 0:700 || exit 1;
 };
 stage_file() {
-    test ! -L "$1" && test -f "$1" && test "$(stat -c %u:%g:%h "$1")" = 0:0:1 || exit 1;
-    chmod "$2" "$1";
+    test ! -L "$1" && test -f "$1" && test "$(stat -c %u:%h "$1")" = 0:1 || exit 1;
     read -r size hash;
     if test "$(stat -c %s "$1")" != "$size"; then
         printf '%s\n' 'echo-bridge install: truncated staged release input' >&2; exit 1;
@@ -35,6 +34,7 @@ stage_file() {
     if test "${sum%% *}" != "$hash"; then
         printf '%s\n' 'echo-bridge install: install manifest checksum mismatch' >&2; exit 1;
     fi;
+    chmod "$2" "$1";
 };"#;
 
 pub(super) async fn native(

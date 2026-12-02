@@ -97,8 +97,10 @@ fn verified_input(root: &Path, harness: &Path, command: &str, input: &[u8]) -> i
     let input = verification_records(root, &command, operation, input)?;
     // Only the filesystem root, test ownership and device process entry points
     // are mapped. Run the same shell guards, size and SHA checks, and redirection.
-    let stat = r#"stat() { case "$2" in %u:%g:*) format=$2; shift 2;
-        command stat -c "0:0:${format#%u:%g:}" "$@";; *) command stat "$@";; esac; };"#;
+    let stat = r#"stat() { case "$2" in
+        %u:%g:*) format=$2; shift 2; command stat -c "0:0:${format#%u:%g:}" "$@";;
+        %u:*) format=$2; shift 2; command stat -c "0:${format#%u:}" "$@";;
+        *) command stat "$@";; esac; };"#;
     let mut child = Command::new("sh")
         .args(["-c", &format!("{stat} {command}")])
         .current_dir(root)

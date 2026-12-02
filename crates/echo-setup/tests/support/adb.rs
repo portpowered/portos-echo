@@ -53,27 +53,31 @@ fn main() -> io::Result<()> {
         }
         let devices = fs::read_to_string(root.join("devices"))?;
         write!(io::stdout(), "List of devices attached\r\n{devices}\r\n")?;
-    } else if args.first().is_some_and(|v| v == "shell") && args.get(1).is_some_and(|v| v == "-T") {
-        let command = args[2].to_string_lossy();
-        if command.contains(" install --receive-stage ") || command.contains(" stage_file '") {
-            a2::receive_stage(&root, &command)?;
-        } else {
-            wifi(&root, &args[2..])?;
-        }
     } else if args.first().is_some_and(|v| v == "shell") {
-        let command = args
-            .get(1)
-            .ok_or_else(|| io::Error::other("missing shell"))?
-            .to_string_lossy();
-        if !a2::shell(&root, &command)? {
-            shell(&root, &command)?;
-        }
+        run_shell(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "forward") {
         forward(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "push") {
         record_push(&root, Path::new(&args[1]), &args[2].to_string_lossy())?;
     } else {
         std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn run_shell(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
+    let missing = || io::Error::other("missing shell");
+    let command = args.first().ok_or_else(missing)?;
+    if command == "-T" {
+        let remote = args.get(1).ok_or_else(missing)?.to_string_lossy();
+        if remote.contains(" install --receive-stage ") || remote.contains(" stage_file '") {
+            return a2::receive_stage(root, &remote);
+        }
+        return wifi(root, &args[1..]);
+    }
+    let command = command.to_string_lossy();
+    if !a2::shell(root, &command)? {
+        shell(root, &command)?;
     }
     Ok(())
 }
