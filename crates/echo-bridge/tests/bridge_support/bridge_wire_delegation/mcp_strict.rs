@@ -481,3 +481,11 @@ pub(super) async fn wait_record(path: &Path, cursor: usize, event: &str) -> Valu
     .await
     .unwrap()
 }
+
+pub(super) fn assert_no_restart_disconnect(path: &Path) {
+    assert!(
+        !trace(path)
+            .iter()
+            .any(|r| r["event"] == "wyoming.reconnecting" && r["elapsed_ms"] == 5000 && r["reason"] == "disconnected")
+    );
+}

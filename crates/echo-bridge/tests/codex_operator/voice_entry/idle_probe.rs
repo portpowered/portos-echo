@@ -31,7 +31,7 @@ async fn assert_describe(peer: &mut TcpStream) {
         bridge_short::read(peer).await,
         (
             json!({"type":"describe","data":null,"data_length":0,"payload_length":0}),
-            vec![]
+            Vec::<u8>::new()
         )
     );
 }
@@ -112,12 +112,17 @@ async fn idle_probe_configured_timeout_reports_once_per_outage() {
 async fn configured_outages() {
     let (fixture, listener, mut process, mut peer) = start().await;
     let path = fixture.directory.path().join("trace");
+    let startup = &rows(&path, "bridge.started")[0];
+    let address = startup["health_addr"].as_str().unwrap();
     for (attempt, backoff, failures, recoveries) in [(1, 1001, 1, 0), (2, 2001, 1, 0), (3, 4001, 2, 1)] {
         advance(&mut process, 1001).await;
         assert_describe(&mut peer).await;
         advance(&mut process, 5001).await;
         // A retry drops the connection holding the unanswered describe.
         assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+        while !health(address, "GET", "/healthz").await.contains(r#""live":"error""#) {
+            tokio::task::yield_now().await;
+        }
         if attempt != 2 {
             let row = wait_rows(&path, "bridge.recovering", failures).await;
             assert_eq!(row["attempt"], attempt);
