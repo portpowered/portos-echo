@@ -2,6 +2,8 @@
 mod commands;
 pub(crate) use commands::refusal;
 pub(crate) mod remote_start;
+#[path = "pairing/sign_in.rs"]
+mod sign_in;
 mod snapshot;
 #[path = "speaker/control.rs"]
 mod speaker;
@@ -60,11 +62,11 @@ impl Control {
         });
     }
 
+    /// Clear the installation. The endpoint stays off until a different
+    /// sign-in commits or Settings change it.
     pub(crate) fn unlink(&self) {
-        self.desired.send_modify(|desired| {
-            desired.name = None;
-            desired.unlink = desired.unlink.wrapping_add(1);
-        });
+        self.desired
+            .send_modify(|desired| desired.unlink = desired.unlink.wrapping_add(1));
     }
 
     pub(crate) fn present(&self, snapshot: &mut echo_screen_contract::settings_v2::SettingsSnapshotV2) {
@@ -89,6 +91,7 @@ pub(crate) struct Runtime {
     transport: Transport,
     desired: watch::Receiver<Desired>,
     status: watch::Sender<Status>,
+    bound: sign_in::Bound,
 }
 
 impl Runtime {
@@ -136,6 +139,7 @@ impl Runtime {
                 transport,
                 desired,
                 status,
+                bound: sign_in::Bound::default(),
             },
             control,
         )
@@ -160,23 +164,35 @@ impl Runtime {
         }
     }
 
+    /// Pair for the desired name until it changes, an unlink clears the
+    /// installation, or a different Port OS sign-in commits.
     async fn supervise<T>(self, work: impl Future<Output = T>, current_grant: impl Fn() -> Option<Arc<Grant>>) -> T {
         let mut unlinked = 0;
         let mut store = None;
+        let (mut parking, mut signed_in) = (sign_in::Parking::default(), false);
         let mut changes = self.desired.clone();
         tokio::pin!(work);
         loop {
             let desired = changes.borrow_and_update().clone();
+            let mut retired = None;
             if desired.unlink != unlinked {
+                retired = Some(self.bound.retired());
                 self.clear(&mut store).await;
                 unlinked = desired.unlink;
             }
-            let active = self.activate(desired.name.as_deref(), &mut store, &current_grant);
+            let name = parking.admit(desired.name.as_deref(), retired, std::mem::take(&mut signed_in));
+            self.bound.set(parking.since());
+            let active = self.activate(name.as_deref(), &mut store, &current_grant);
             let result = tokio::select! {
                 biased;
                 result = &mut work => Some(result),
                 _ = changes.changed() => None,
                 () = active => None,
+                () = self.bound.changed(&current_grant) => {
+                    note(self.transport.trace.as_ref(), "endpoint.sign_in_changed", serde_json::json!({}));
+                    signed_in = true;
+                    None
+                }
             };
             if let Some(result) = result {
                 let unlink = changes.borrow().unlink;
@@ -245,9 +261,11 @@ impl Runtime {
         current_grant: &impl Fn() -> Option<Arc<Grant>>,
     ) -> Result<Status, AuthError> {
         let trace = self.transport.trace.as_ref();
-        let owner = linked_owner(current_grant, &self.api_base, &self.status, trace).await;
+        let owner = sign_in::linked_owner(current_grant, &self.api_base, &self.status, trace).await;
+        let pairing = owner.pairing().await.ok_or(AuthError::RelinkRequired)?;
+        self.bound.set(sign_in::Since::SignIn(Some(pairing.clone())));
         let tokens = owner.endpoint_grant(&self.api_base)?;
-        if let Some(status) = self.exchange_pending(name, store, &owner, &tokens).await? {
+        if let Some(status) = self.exchange_pending(name, &pairing, store, &owner, &tokens).await? {
             return Ok(status);
         }
         let install = store.installation().await.ok_or(AuthError::Storage)?;
@@ -267,12 +285,14 @@ impl Runtime {
         Ok(serve.await)
     }
 
-    /// Send the committed exchange until Port OS answers it. An unanswered
-    /// request or a server error is sent again unchanged, with backoff, while
-    /// Settings shows the endpoint unavailable. `Some` ends pairing with that status.
+    /// Send the committed exchange for this name and sign-in until Port OS
+    /// answers it. An unanswered request or a server error is sent again
+    /// unchanged, with backoff, while Settings shows the endpoint unavailable.
+    /// `Some` ends pairing with that status.
     async fn exchange_pending(
         &self,
         name: &str,
+        pairing: &str,
         store: &EndpointRegistration,
         owner: &Grant,
         tokens: &dyn EndpointTokenSource,
@@ -281,7 +301,7 @@ impl Runtime {
         let mut failures = Attempts::default();
         // A pending request may refer to the previous name. An accepted rename
         // follows that checkpoint rather than altering the old key's body.
-        while let Some(exchange) = store.exchange(name).await? {
+        while let Some(exchange) = store.exchange(name, pairing).await? {
             if failures.count == 0 {
                 let rename = exchange.request().auth_link_id().is_some();
                 note(trace, "endpoint.exchanging", serde_json::json!({ "rename": rename }));
@@ -420,49 +440,6 @@ impl Attempts {
 
 fn http_class(status: u16) -> String {
     format!("{}xx", status / 100)
-}
-
-/// Wait for a linked grant whose sign-in covers the endpoint: both audiences
-/// and the endpoint scopes. An older grant shows Relink until it is relinked,
-/// and the trace names why once per change of reason.
-async fn linked_owner(
-    current_grant: &impl Fn() -> Option<Arc<Grant>>,
-    api_base: &str,
-    status: &watch::Sender<Status>,
-    trace: Option<&crate::bridge_trace::Trace>,
-) -> Arc<Grant> {
-    let mut waiting = None;
-    loop {
-        let reason = match current_grant() {
-            None => "no_grant",
-            Some(owner) if owner.link_status() != echo_screen_contract::settings_v1::LinkStatusV1::Linked => "unlinked",
-            Some(owner) => match owner.endpoint_unready(api_base).await {
-                None => {
-                    status.send_replace(Status::Connecting);
-                    note(
-                        trace,
-                        "endpoint.linked",
-                        serde_json::json!({ "waited": waiting.is_some() }),
-                    );
-                    return owner;
-                }
-                Some(reason) => reason,
-            },
-        };
-        if waiting.replace(reason) != Some(reason) {
-            note(
-                trace,
-                "endpoint.relink_waiting",
-                serde_json::json!({ "reason": reason }),
-            );
-        }
-        status.send_if_modified(|value| {
-            let changed = !matches!(value, Status::Relink);
-            *value = Status::Relink;
-            changed
-        });
-        sleep(Duration::from_millis(250)).await;
-    }
 }
 
 fn auth_status(error: &AuthError) -> Status {

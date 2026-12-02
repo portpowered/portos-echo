@@ -16,6 +16,10 @@ pub struct EndpointInstall {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint_id: Option<String>,
     pub device_name: String,
+    /// The sign-in ([`crate::AuthClient::pairing`]) whose device authorization
+    /// the exchange recorded the link on. `None` in a record from before it was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -25,6 +29,8 @@ struct PendingExchange {
     device_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     auth_link_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pairing: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -95,34 +101,48 @@ impl EndpointRegistration {
         self.record.lock().await.installation.clone()
     }
 
-    /// Persist the exact next exchange before sending its request. An existing
-    /// pending exchange always takes precedence over a later name change.
+    /// Persist the exact next exchange before sending its request. A pending
+    /// exchange of the same sign-in always takes precedence over a later name
+    /// change. Port OS records the link on the device authorization of the
+    /// sign-in that exchanged, and a new sign-in is a new device authorization,
+    /// so an installation made under another sign-in (`pairing`) exchanges
+    /// again, renewing its link, even when the name is unchanged.
     ///
     /// # Errors
     /// Returns a storage error before sending anything.
-    pub async fn exchange(&self, desired_name: &str) -> Result<Option<EndpointInstallExchange>, AuthError> {
+    pub async fn exchange(
+        &self,
+        desired_name: &str,
+        pairing: &str,
+    ) -> Result<Option<EndpointInstallExchange>, AuthError> {
+        if !valid_text(pairing) {
+            return Err(AuthError::Protocol);
+        }
         let mut record = self.record.lock().await;
-        let pending = if let Some(pending) = &record.pending_exchange {
-            pending.clone()
-        } else {
-            if record
-                .installation
-                .as_ref()
-                .is_some_and(|value| value.device_name == desired_name)
-            {
-                return Ok(None);
+        let pending = match &record.pending_exchange {
+            Some(pending) if pending.pairing.as_deref() == Some(pairing) => pending.clone(),
+            stale => {
+                let current = record.installation.as_ref().is_some_and(|value| {
+                    value.device_name == desired_name && value.pairing.as_deref() == Some(pairing)
+                });
+                if stale.is_none() && current {
+                    return Ok(None);
+                }
+                // A pending request of another sign-in would replay under that
+                // sign-in's receipt; this sign-in takes a new key.
+                let pending = PendingExchange {
+                    idempotency_key: new_request_id()?,
+                    device_name: desired_name.into(),
+                    auth_link_id: record.installation.as_ref().map(|value| value.auth_link_id.clone()),
+                    pairing: Some(pairing.into()),
+                };
+                let previous = record.pending_exchange.replace(pending.clone());
+                if let Err(error) = self.save(&record) {
+                    record.pending_exchange = previous;
+                    return Err(error);
+                }
+                pending
             }
-            let pending = PendingExchange {
-                idempotency_key: new_request_id()?,
-                device_name: desired_name.into(),
-                auth_link_id: record.installation.as_ref().map(|value| value.auth_link_id.clone()),
-            };
-            record.pending_exchange = Some(pending.clone());
-            if let Err(error) = self.save(&record) {
-                record.pending_exchange = None;
-                return Err(error);
-            }
-            pending
         };
         Ok(Some(EndpointInstallExchange {
             device_id: record.device_id.clone(),
@@ -164,6 +184,7 @@ impl EndpointRegistration {
             auth_link_id,
             endpoint_id,
             device_name: exchange.pending.device_name.clone(),
+            pairing: exchange.pending.pairing.clone(),
         });
         record.pending_exchange = None;
         if let Err(error) = self.save(&record) {
@@ -218,13 +239,15 @@ impl Record {
         if let Some(install) = &self.installation
             && (!valid_text(&install.auth_link_id)
                 || !valid_text(&install.device_name)
-                || install.endpoint_id.as_ref().is_some_and(|id| !valid_text(id)))
+                || install.endpoint_id.as_ref().is_some_and(|id| !valid_text(id))
+                || install.pairing.as_ref().is_some_and(|id| !valid_text(id)))
         {
             return Err(AuthError::Storage);
         }
         if let Some(pending) = &self.pending_exchange
             && (!valid_id(&pending.idempotency_key)
                 || !valid_text(&pending.device_name)
+                || pending.pairing.as_ref().is_some_and(|id| !valid_text(id))
                 || pending.auth_link_id.as_deref()
                     != self.installation.as_ref().map(|value| value.auth_link_id.as_str()))
         {

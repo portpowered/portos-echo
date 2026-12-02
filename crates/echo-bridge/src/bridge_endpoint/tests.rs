@@ -23,6 +23,8 @@ use tokio::{
 mod command_tests;
 #[path = "gateway_test_peer.rs"]
 mod gateway_test_peer;
+#[path = "pairing/relink_witness.rs"]
+mod relink_tests;
 #[path = "setup_tests.rs"]
 mod setup_tests;
 #[path = "snapshot/witness.rs"]

@@ -30,6 +30,12 @@ pub(crate) fn generate() -> Secret<PrivateJwk> {
     })
 }
 
+/// The public half of the key, which names the device authorization it signed
+/// for: Port OS accepts one device authorization per key. Never a secret.
+pub(crate) fn public_id(jwk: &PrivateJwk) -> String {
+    format!("{}.{}", jwk.x, jwk.y)
+}
+
 pub(crate) fn signing_key(jwk: &PrivateJwk) -> Result<Secret<SigningKey>, AuthError> {
     let bytes = B64.decode(&jwk.d).map_err(|_| AuthError::Storage)?;
     let key = SigningKey::from_slice(&bytes).map_err(|_| AuthError::Storage)?;

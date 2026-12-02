@@ -143,11 +143,7 @@ impl Mock {
     /// Reports unavailable mock state.
     pub fn already_claimed(&self, device_id: String) -> std::io::Result<()> {
         let mut state = self.state.lock().map_err(|_| invalid())?;
-        state.endpoint.device_id = Some(device_id);
-        state
-            .endpoint
-            .exchanges
-            .insert("prior-exchange".into(), Some(json!({"authLinkId": AUTH_LINK})));
+        portos::already_claimed(&mut state, device_id);
         Ok(())
     }
 
@@ -395,7 +391,7 @@ fn token(request: &Request, base: &str, state: &mut State) -> (u16, Value) {
     }
     state.generation += 1;
     // Only a refresh after pairing mints the auth-link claim.
-    let installed = refresh && !state.endpoint.exchanges.is_empty();
+    let installed = refresh && portos::installed(state);
     let audience = if endpoint {
         state.endpoint.access = Some(state.generation);
         state.endpoint.endpoint_claimed = installed;

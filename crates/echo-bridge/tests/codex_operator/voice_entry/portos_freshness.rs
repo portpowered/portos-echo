@@ -102,7 +102,12 @@ impl Issuer {
     /// the two installation refreshes and the gateway's fresh-token retry.
     async fn claim(&self, root: &Path) {
         let registration = EndpointRegistration::open(&root.join("portos")).unwrap();
-        let exchange = registration.exchange(NAME).await.unwrap().unwrap();
+        let live = echo_mcp_auth::GrantRecord::read(&fs::read(root.join(LIVE)).unwrap()).unwrap();
+        let exchange = registration
+            .exchange(NAME, &live.pairing.unwrap())
+            .await
+            .unwrap()
+            .unwrap();
         registration
             .complete_exchange(exchange, AUTH_LINK.into())
             .await

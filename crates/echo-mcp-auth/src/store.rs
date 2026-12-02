@@ -53,6 +53,8 @@ pub struct GrantRecord {
     pub client_id: String,
     pub generation: Option<u64>,
     pub linked: bool,
+    /// The sign-in a linked grant came from, as [`crate::AuthClient::pairing`] names it.
+    pub pairing: Option<String>,
 }
 
 impl GrantRecord {
@@ -66,6 +68,10 @@ impl GrantRecord {
             client_id: record.client_id.ok_or(AuthError::Storage)?,
             generation: record.grant_generation,
             linked: record.grant.is_some(),
+            pairing: record
+                .grant
+                .as_ref()
+                .map(|_| proof::public_id(record.private_key_jwk.expose())),
         })
     }
 }
