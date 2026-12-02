@@ -121,21 +121,20 @@ fn diagnostic(trace: impl BufRead) -> Result<(), &'static str> {
     for line in trace.lines() {
         let line = line.map_err(|_| INCOMPLETE)?;
         let (_, call) = entry(&line)?;
-        if let Some(path) = call
+        if let Some((path, _)) = call
             .strip_prefix("execve(\"")
-            .and_then(|args| args.split_ascii_whitespace().next())
+            .and_then(|args| args.split_once('"'))
         {
-            let name = path.split('"').next().and_then(|path| path.rsplit('/').next());
-            let class = match name {
-                Some("git") => "git",
-                Some("bash" | "sh" | "zsh" | "dash") => "shell",
-                Some("echo-bridge" | "exe") => "bridge",
-                Some(
-                    "dirname" | "basename" | "id" | "uname" | "which" | "grep" | "sed" | "awk" | "cat" | "tr" | "cut"
-                    | "tput" | "stty" | "tty" | "env",
-                ) => "system-utils",
-                Some("codex" | "codex-app-server") => "codex",
-                _ => "other",
+            let class = if let Some(name) = path.strip_prefix("/usr/bin/").or_else(|| path.strip_prefix("/bin/")) {
+                if name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)) {
+                    name.to_owned()
+                } else {
+                    "system-other".into()
+                }
+            } else if path.ends_with("/echo-bridge") || path == "/proc/self/exe" {
+                "bridge".into()
+            } else {
+                "other".into()
             };
             *executables.entry(class).or_insert(0) += 1;
         }
