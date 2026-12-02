@@ -5,8 +5,8 @@ use crate::{
     codex_rpc::{Limits, RpcError, RpcState},
 };
 use serde::Serialize;
-use serde_json::Value;
-use std::{collections::VecDeque, future::pending};
+use serde_json::{Value, json};
+use std::{collections::VecDeque, future::pending, pin::Pin};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     time::{Instant, sleep_until},
@@ -14,16 +14,43 @@ use tokio::{
 
 struct Frame {
     id: Option<RequestId>,
-    bytes: Vec<u8>,
+    output: Output,
     offset: usize,
     deadline: Instant,
+}
+
+enum Output {
+    Stream(Vec<u8>),
+    Local(Value),
+}
+
+enum Transport<R, W> {
+    Stream { reader: R, writer: W, decoder: Decoder },
+    Local(Box<dyn LocalTransport>),
 }
 
 enum Progress {
     Read(std::io::Result<usize>),
     Write(std::io::Result<usize>),
     Flushed(std::io::Result<()>),
+    Local(Result<LocalProgress, RpcError>),
     Timer,
+}
+
+/// One completed operation on the embedded message transport.
+pub enum LocalProgress {
+    Sent,
+    Received(Message),
+    Wake,
+}
+
+/// An asynchronous operation on the embedded transport.
+pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send + 'a>>;
+
+/// The in-process adapter carries the same envelopes without stdio framing.
+pub trait LocalTransport: Send {
+    /// Drive one operation. Dropping the wait must preserve already admitted work.
+    fn step<'a>(&'a mut self, outgoing: Option<&'a Value>) -> LocalFuture<'a, LocalProgress>;
 }
 
 /// A single initialized-or-uninitialized process generation's stream driver.
@@ -32,9 +59,8 @@ enum Progress {
 /// Dropping a wait future preserves partial input/output and its admitted ID;
 /// the caller must explicitly `cancel` that ID to abandon the request.
 pub struct RpcIo<R, W> {
-    transport: Option<(R, W)>,
+    transport: Option<Transport<R, W>>,
     state: RpcState,
-    decoder: Decoder,
     outgoing: VecDeque<Frame>,
     limits: Limits,
     epoch: Instant,
@@ -45,10 +71,28 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
     /// # Errors
     /// All byte, queue and timeout bounds must be nonzero.
     pub fn new(reader: R, writer: W, limits: Limits) -> Result<Self, RpcError> {
+        let decoder = Decoder::new(limits.line_bytes)?;
+        Self::from_transport(
+            Transport::Stream {
+                reader,
+                writer,
+                decoder,
+            },
+            limits,
+        )
+    }
+
+    /// Construct RPC state for an already initialized in-process transport.
+    /// # Errors
+    /// All byte, queue and timeout bounds must be nonzero.
+    pub(crate) fn new_local(transport: Box<dyn LocalTransport>, limits: Limits) -> Result<Self, RpcError> {
+        Self::from_transport(Transport::Local(transport), limits)
+    }
+
+    fn from_transport(transport: Transport<R, W>, limits: Limits) -> Result<Self, RpcError> {
         Ok(Self {
-            transport: Some((reader, writer)),
+            transport: Some(transport),
             state: RpcState::new(limits)?,
-            decoder: Decoder::new(limits.line_bytes)?,
             outgoing: VecDeque::new(),
             limits,
             epoch: Instant::now(),
@@ -61,8 +105,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
     /// Reject disconnected sessions, excess admission and oversized frames.
     pub fn begin_request(&mut self, method: &str, params: &impl Serialize) -> Result<RequestId, RpcError> {
         let deadline = self.admit_output()?;
-        let (id, bytes) = self.state.request(method, params, self.epoch.elapsed())?;
-        self.enqueue(Some(id.clone()), bytes, deadline);
+        let now = self.epoch.elapsed();
+        let (id, output) = if self.local() {
+            let (id, value) = self.state.local_request(method, params, now)?;
+            (id, Output::Local(value))
+        } else {
+            let (id, bytes) = self.state.request(method, params, now)?;
+            (id, Output::Stream(bytes))
+        };
+        self.enqueue(Some(id.clone()), output, deadline);
         Ok(id)
     }
 
@@ -71,8 +122,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
     /// Output admission uses the same finite frame count as pending calls.
     pub fn notify(&mut self, method: &str) -> Result<(), RpcError> {
         let deadline = self.admit_output()?;
-        let bytes = self.state.notify(method)?;
-        self.enqueue(None, bytes, deadline);
+        let output = if self.local() {
+            Output::Local(json!({"method": method}))
+        } else {
+            Output::Stream(self.state.notify(method)?)
+        };
+        self.enqueue(None, output, deadline);
         Ok(())
     }
 
@@ -81,8 +136,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
     /// Rejected admission/serialization leaves the server request answerable.
     pub fn respond(&mut self, id: &RequestId, result: &impl Serialize) -> Result<(), RpcError> {
         let deadline = self.admit_output()?;
-        let bytes = self.state.respond(id, result)?;
-        self.enqueue(None, bytes, deadline);
+        let output = if self.local() {
+            Output::Local(self.state.local_response(id, result)?)
+        } else {
+            Output::Stream(self.state.respond(id, result)?)
+        };
+        self.enqueue(None, output, deadline);
         Ok(())
     }
 
@@ -144,18 +203,19 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
             return Err(error);
         }
         let deadline = self.next_deadline();
-        let Some((reader, writer)) = &mut self.transport else {
+        let Some(transport) = &mut self.transport else {
             return Err(RpcError::Disconnected);
         };
         let mut bytes = [0; 4096];
         let step = tokio::select! {
-            result = reader.read(&mut bytes) => Progress::Read(result),
-            result = write_step(writer, self.outgoing.front()) => result,
+            step = transport.step(&mut bytes, self.outgoing.front()) => step,
             () = wait_until(deadline) => Progress::Timer,
         };
         let result = match step {
-            Progress::Read(Ok(0)) => Err(self.decoder.eof()),
+            Progress::Read(Ok(0)) => Err(RpcError::Disconnected),
             Progress::Read(Ok(count)) => self.receive(&bytes[..count]),
+            Progress::Local(Ok(LocalProgress::Received(message))) => self.state.receive(message, self.epoch.elapsed()),
+            Progress::Local(Err(error)) => Err(error),
             Progress::Write(Ok(0) | Err(_)) | Progress::Read(Err(_)) | Progress::Flushed(Err(_)) => {
                 Err(RpcError::Disconnected)
             }
@@ -165,11 +225,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
                 }
                 Ok(())
             }
-            Progress::Flushed(Ok(())) => {
+            Progress::Flushed(Ok(())) | Progress::Local(Ok(LocalProgress::Sent)) => {
                 self.outgoing.pop_front();
                 Ok(())
             }
             Progress::Timer => self.expire(),
+            Progress::Local(Ok(LocalProgress::Wake)) => Ok(()),
         };
         if let Err(error) = result {
             self.close(error);
@@ -189,8 +250,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
     }
 
     fn receive(&mut self, bytes: &[u8]) -> Result<(), RpcError> {
+        let Some(Transport::Stream { decoder, .. }) = &mut self.transport else {
+            return Err(RpcError::Disconnected);
+        };
         for byte in bytes {
-            if let Some(message) = self.decoder.push(*byte)? {
+            if let Some(message) = decoder.push(*byte)? {
                 self.state.receive(message, self.epoch.elapsed())?;
             }
         }
@@ -223,10 +287,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
             .ok_or(RpcError::InvalidLimits)
     }
 
-    fn enqueue(&mut self, id: Option<RequestId>, bytes: Vec<u8>, deadline: Instant) {
+    fn local(&self) -> bool {
+        matches!(self.transport, Some(Transport::Local(_)))
+    }
+
+    fn enqueue(&mut self, id: Option<RequestId>, output: Output, deadline: Instant) {
         self.outgoing.push_back(Frame {
             id,
-            bytes,
+            output,
             offset: 0,
             deadline,
         });
@@ -244,6 +312,24 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> RpcIo<R, W> {
     }
 }
 
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Transport<R, W> {
+    async fn step(&mut self, buffer: &mut [u8], frame: Option<&Frame>) -> Progress {
+        match self {
+            Self::Stream { reader, writer, .. } => tokio::select! {
+                result = reader.read(buffer) => Progress::Read(result),
+                result = write_step(writer, frame) => result,
+            },
+            Self::Local(transport) => {
+                let outgoing = frame.and_then(|frame| match &frame.output {
+                    Output::Local(value) => Some(value),
+                    Output::Stream(_) => None,
+                });
+                Progress::Local(transport.step(outgoing).await)
+            }
+        }
+    }
+}
+
 async fn wait_until(deadline: Option<Instant>) {
     if let Some(deadline) = deadline {
         sleep_until(deadline).await;
@@ -256,10 +342,13 @@ async fn write_step<W: AsyncWrite + Unpin>(writer: &mut W, frame: Option<&Frame>
     let Some(frame) = frame else {
         return pending().await;
     };
-    if frame.offset == frame.bytes.len() {
+    let Output::Stream(bytes) = &frame.output else {
+        return Progress::Write(Err(std::io::Error::other("expected a stream frame")));
+    };
+    if frame.offset == bytes.len() {
         Progress::Flushed(writer.flush().await)
     } else {
-        Progress::Write(writer.write(&frame.bytes[frame.offset..]).await)
+        Progress::Write(writer.write(&bytes[frame.offset..]).await)
     }
 }
 

@@ -45,12 +45,11 @@ pub(crate) fn process_error(error: ProcessError) -> Error {
     }
 }
 
-pub(crate) fn check_launch(launch: CodexLaunch) -> Result<Launch, Error> {
-    match launch {
-        CodexLaunch::Subcommand => Ok(Launch::Subcommand),
-        CodexLaunch::Standalone => Ok(Launch::Standalone),
-        CodexLaunch::Embedded => Err(Error::CodexEmbedUnavailable),
+pub(crate) fn check_launch(launch: CodexLaunch) -> Result<(), Error> {
+    if launch == CodexLaunch::Embedded && !cfg!(feature = "codex-embed") {
+        return Err(Error::CodexEmbedUnavailable);
     }
+    Ok(())
 }
 
 pub(crate) async fn routed_supervisor(
@@ -59,26 +58,26 @@ pub(crate) async fn routed_supervisor(
     credential_source: Option<&Path>,
     routes: Option<&super::LocalRoutes>,
 ) -> Result<Supervisor, Error> {
-    let launch = check_launch(config.launch)?;
+    check_launch(config.launch)?;
     let home = config.home.clone().ok_or(Error::CodexHomeRequired)?;
+    #[cfg(feature = "codex-embed")]
+    if config.launch == CodexLaunch::Embedded {
+        return embedded(config, home, mode, credential_source, routes);
+    }
     let binary = match &config.binary {
         Some(binary) => binary.clone(),
         None => resolve_binary().await?,
     };
     executable(&binary)?;
     let certificates = config.ca_file.as_deref().map(certificates).transpose()?;
-    let web_search = config.web_search;
-    let mut config = SupervisorConfig::new(binary, home);
-    config.launch = launch;
-    config.home_mode = match mode {
-        LiveMode::Chatgpt => HomeMode::Chatgpt,
-        LiveMode::ApiKey => HomeMode::ApiKey,
-    };
-    config.credential_source = credential_source.map(Path::to_path_buf);
-    if let Some(routes) = routes {
-        routes.configure(&mut config, web_search);
+    let mut child = supervisor_config(binary, home, mode, credential_source);
+    if config.launch == CodexLaunch::Standalone {
+        child.launch = Launch::Standalone;
     }
-    let mut supervisor = Supervisor::new(config).map_err(process_error)?;
+    if let Some(routes) = routes {
+        routes.configure(&mut child, config.web_search);
+    }
+    let mut supervisor = Supervisor::new(child).map_err(process_error)?;
     if let Some(certificates) = certificates {
         // The child's environment is cleared, so it finds no system bundle by itself.
         supervisor
@@ -91,7 +90,49 @@ pub(crate) async fn routed_supervisor(
     Ok(supervisor)
 }
 
-/// Runtime admission of `codex.ca_file`: an absolute, existing regular file. Only the child reads it.
+#[cfg(feature = "codex-embed")]
+fn embedded(
+    config: &CodexConfig,
+    home: PathBuf,
+    mode: LiveMode,
+    credential_source: Option<&Path>,
+    routes: Option<&super::LocalRoutes>,
+) -> Result<Supervisor, Error> {
+    if let Some(path) = config.ca_file.as_deref() {
+        let bundle = certificates(path)?;
+        if std::env::var("CODEX_CA_CERTIFICATE").as_deref() != Ok(bundle.as_str()) {
+            return Err(Error::CodexCaFile);
+        }
+    }
+    let mut local = supervisor_config(PathBuf::new(), home, mode, credential_source);
+    if let Some(routes) = routes {
+        routes.configure(&mut local, config.web_search);
+        routes.check_embedded_environment()?;
+    } else {
+        super::codex_routes::restrictions(&mut local, config.web_search);
+    }
+    local
+        .config_overrides
+        .push(("features.code_mode_host".into(), "false".into()));
+    Supervisor::new_local(local, echo_codex_embed::Embedded).map_err(process_error)
+}
+
+fn supervisor_config(
+    binary: PathBuf,
+    home: PathBuf,
+    mode: LiveMode,
+    credential_source: Option<&Path>,
+) -> SupervisorConfig {
+    let mut config = SupervisorConfig::new(binary, home);
+    config.home_mode = match mode {
+        LiveMode::Chatgpt => HomeMode::Chatgpt,
+        LiveMode::ApiKey => HomeMode::ApiKey,
+    };
+    config.credential_source = credential_source.map(Path::to_path_buf);
+    config
+}
+
+/// Runtime admission of `codex.ca_file`: an absolute, existing regular file.
 fn certificates(path: &Path) -> Result<String, Error> {
     let metadata = path.metadata().map_err(|_| Error::CodexCaFile)?;
     if !path.is_absolute() || !metadata.is_file() {

@@ -114,6 +114,26 @@ impl RpcState {
         params: &impl Serialize,
         now: Duration,
     ) -> Result<(RequestId, Vec<u8>), RpcError> {
+        let limit = self.limits.line_bytes;
+        self.pack_request(method, params, now, |request| encode(request, limit))
+    }
+
+    pub(crate) fn local_request(
+        &mut self,
+        method: &str,
+        params: &impl Serialize,
+        now: Duration,
+    ) -> Result<(RequestId, Value), RpcError> {
+        self.pack_request(method, params, now, |request| to_value(request))
+    }
+
+    fn pack_request<T: Serialize, F>(
+        &mut self,
+        method: &str,
+        params: &T,
+        now: Duration,
+        pack: impl FnOnce(&Request<'_, T>) -> Result<F, RpcError>,
+    ) -> Result<(RequestId, F), RpcError> {
         self.connected()?;
         if self.pending.len() == self.limits.pending_requests {
             return Err(RpcError::PendingFull);
@@ -123,14 +143,11 @@ impl RpcState {
             .checked_add(self.limits.request_timeout)
             .ok_or(RpcError::InvalidLimits)?;
         let id = RequestId::Number(next);
-        let frame = encode(
-            &Request {
-                id: &id,
-                method,
-                params,
-            },
-            self.limits.line_bytes,
-        )?;
+        let frame = pack(&Request {
+            id: &id,
+            method,
+            params,
+        })?;
         self.next_id = next;
         self.pending.insert(id.clone(), Pending { deadline, result: None });
         Ok((id, frame))
@@ -222,11 +239,25 @@ impl RpcState {
     /// # Errors
     /// Reject unsolicited IDs, disconnected sessions and oversized results.
     pub fn respond(&mut self, id: &RequestId, result: &impl Serialize) -> Result<Vec<u8>, RpcError> {
+        let limit = self.limits.line_bytes;
+        self.pack_response(id, result, |reply| encode(reply, limit))
+    }
+
+    pub(crate) fn local_response(&mut self, id: &RequestId, result: &impl Serialize) -> Result<Value, RpcError> {
+        self.pack_response(id, result, |reply| to_value(reply))
+    }
+
+    fn pack_response<T: Serialize, F>(
+        &mut self,
+        id: &RequestId,
+        result: &T,
+        pack: impl FnOnce(&Reply<'_, T>) -> Result<F, RpcError>,
+    ) -> Result<F, RpcError> {
         self.connected()?;
         if !self.server_requests.contains(id) {
             return Err(RpcError::UnknownRequest);
         }
-        let frame = encode(&Reply { id, result }, self.limits.line_bytes)?;
+        let frame = pack(&Reply { id, result })?;
         self.server_requests.remove(id);
         Ok(frame)
     }
@@ -261,6 +292,10 @@ impl RpcState {
         self.disconnect(error);
         Err(error)
     }
+}
+
+fn to_value(value: &impl Serialize) -> Result<Value, RpcError> {
+    serde_json::to_value(value).map_err(|_| RpcError::Malformed)
 }
 
 #[cfg(test)]
