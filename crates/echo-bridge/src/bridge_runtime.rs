@@ -205,12 +205,12 @@ fn sim_trace(
         LiveAuthMode::Chatgpt => "chatgpt",
         LiveAuthMode::ApiKey => "api_key",
     };
-    let trace = Trace::open_in(
+    Trace::open_in(
         &settings.trace,
         mode,
         world.unwrap_or_else(crate::bridge_world::Controller::new),
-    )?;
-    Ok(trace.with_payloads(settings.config.as_ref().is_none_or(|config| config.trace.payloads)))
+        settings.config.as_ref().map(|config| config.trace).unwrap_or_default(),
+    )
 }
 
 async fn stop_link<L: EchoLink>(client: &L, screen: &bridge_screen::Screen) -> Result<(), Error> {

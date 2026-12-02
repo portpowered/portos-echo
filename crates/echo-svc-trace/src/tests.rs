@@ -31,13 +31,11 @@ fn oversized_record_leaves_prior_bytes_and_the_sink_usable() {
     let mut sink = Vec::new();
     let expected =
         b"{\"elapsed_ms\":41,\"event\":\"run.started\",\"provider_auth_mode\":\"api_key\",\"run_id\":\"run-1\"}\n";
-    write_row(&mut sink, row(&json!({}))).unwrap();
-    assert_eq!(
-        write_row(&mut sink, row(&json!({"reason":"x".repeat(4096)}))),
-        Err(TraceFailure)
-    );
+    let mut write = |fields: &Value| encode(row(fields)).map(|bytes| sink.extend(bytes));
+    write(&json!({})).unwrap();
+    assert_eq!(write(&json!({"reason":"x".repeat(4096)})), Err(TraceFailure));
     assert_eq!(sink, expected);
-    write_row(&mut sink, row(&json!({}))).unwrap();
+    sink.extend(encode(row(&json!({}))).unwrap());
     assert_eq!(sink, expected.repeat(2));
 }
 
@@ -66,15 +64,12 @@ fn stalled_writer_keeps_receipt_pending_and_drains_later_accepted_rows() {
     let (entered, writing) = sync_channel(1);
     let (unblock, release) = sync_channel(2);
     let (receipt, committed) = sync_channel(1);
-    let writer = Writer::start(
-        GatedSink {
-            written: bytes.clone(),
-            entered,
-            release,
-        },
-        source.clone(),
-    )
-    .unwrap();
+    let mut sink = GatedSink {
+        written: bytes.clone(),
+        entered,
+        release,
+    };
+    let writer = Writer::start(move |row| sink.write_all(row), source.clone()).unwrap();
     source.0.lock().unwrap().push_back(PendingTrace {
         row: row(&json!({"n":1})),
         receipt: Some(receipt),

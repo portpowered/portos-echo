@@ -40,6 +40,7 @@
 //! handed to the Echo, and `endpoint` is `user_transcript` or `delegated_turn`,
 //! the Live session's first sign that the user's turn was over.
 use crate::{Error, bridge_world::Controller};
+use echo_config::TraceConfig;
 use echo_core_api::{PendingTrace, TraceRow};
 use echo_svc_trace::Writer;
 use serde_json::Value;
@@ -118,11 +119,16 @@ impl Trace {
     /// # Errors
     /// Returns a safe I/O category; paths never enter diagnostics.
     pub fn open(path: &Path, mode: &'static str) -> Result<Self, Error> {
-        Self::open_in(path, mode, Controller::new())
+        Self::open_in(path, mode, Controller::new(), TraceConfig::default())
     }
 
-    pub(crate) fn open_in(path: &Path, mode: &'static str, world: Arc<Controller>) -> Result<Self, Error> {
-        let writer = Arc::new(Writer::open(path, world.clone()).map_err(|_| {
+    pub(crate) fn open_in(
+        path: &Path,
+        mode: &'static str,
+        world: Arc<Controller>,
+        config: TraceConfig,
+    ) -> Result<Self, Error> {
+        let writer = Arc::new(Writer::open(path, config.max_file_bytes, world.clone()).map_err(|_| {
             world.trace_failed();
             Error::Trace
         })?);
@@ -138,7 +144,7 @@ impl Trace {
             }),
             started,
             mode,
-            payloads: true,
+            payloads: config.payloads,
         })
     }
 
@@ -152,8 +158,12 @@ impl Trace {
             echo_config::LiveMode::Chatgpt => "chatgpt",
             echo_config::LiveMode::ApiKey => "api_key",
         };
-        let trace = Self::open_in(path, mode, world.unwrap_or_else(Controller::new))?;
-        Ok(trace.with_payloads(config.is_none_or(|config| config.trace.payloads)))
+        Self::open_in(
+            path,
+            mode,
+            world.unwrap_or_else(Controller::new),
+            config.map(|config| config.trace).unwrap_or_default(),
+        )
     }
 
     pub(crate) fn finish(&self) -> Result<(), Error> {
@@ -165,9 +175,25 @@ impl Trace {
         self
     }
 
+    #[cfg(test)]
     pub(crate) fn with_payloads(mut self, payloads: bool) -> Self {
         self.payloads = payloads;
         self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn blocked_for_test(path: &Path) -> Self {
+        let mut row = [b' '; 512];
+        row[..2].copy_from_slice(b"{}");
+        row[511] = b'\n';
+        std::fs::write(path, row).unwrap();
+        let config = TraceConfig {
+            max_file_bytes: 512,
+            ..TraceConfig::default()
+        };
+        let trace = Self::open_in(path, "api_key", Controller::new(), config).unwrap();
+        std::fs::create_dir(path.with_extension("1")).unwrap();
+        trace
     }
 
     pub(crate) fn current_run(&self) -> Result<Option<String>, Error> {
@@ -235,6 +261,9 @@ impl Trace {
         })
     }
 }
+
+#[cfg(test)]
+mod rotation_tests;
 
 #[cfg(test)]
 mod bridge_spine_tests {
@@ -328,10 +357,10 @@ mod bridge_spine_tests {
         assert_eq!(trace.started.elapsed(), echo_sub_trace::TICK);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn bridge_spine_trace_write_failure_is_sanitized() {
-        let mut trace = Trace::open(Path::new("/dev/full"), "chatgpt").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let mut trace = Trace::blocked_for_test(&directory.path().join("trace"));
         let error = trace.record("run.started", Some("run-1"), json!({})).unwrap_err();
         assert_eq!(error, Error::Trace);
         assert_eq!(error.to_string(), "trace");

@@ -248,6 +248,20 @@ The probe schedule and recovery policy stay in their existing owners. Tests
 observe describe and Info progress through the controlled peer, using existing
 wire or owner receipts to establish progress when fake time is held.
 
+## Private trace retention amendment (2026-12-02)
+
+The existing trace writer owns the active file and both archives. Its default cap is 16 MiB per
+file. Base configuration can set `trace.max_file_mib` at restart. Startup removes over-cap
+history and trims incomplete final rows. When a complete encoded row would cross the cap, the
+writer rotates the files and acknowledges that row after writing it to the new active file.
+The JSON Lines envelope and the active filename stay the same.
+
+### Deferred
+
+Standalone last-good state diagnostics use the default trace policy when they open an independent
+writer outside the admitted voice generation. Passing the available base override to those
+diagnostics belongs to the last-good state surface.
+
 ## Barge-in: one cut per user turn (2026-11-21)
 
 The owner's rule: the first time the user talks over a reply, the reply is cut,

@@ -141,15 +141,21 @@ pub struct BridgeConfig {
     pub trace: TraceConfig,
 }
 
-/// Private delegation payload capture, applied when the bridge starts.
+/// Private trace policy, applied when the bridge starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TraceConfig {
     pub payloads: bool,
+    pub max_file_bytes: u64,
 }
+
+const MIB: u64 = 1024 * 1024;
 
 impl Default for TraceConfig {
     fn default() -> Self {
-        Self { payloads: true }
+        Self {
+            payloads: true,
+            max_file_bytes: 16 * MIB,
+        }
     }
 }
 

@@ -2,7 +2,6 @@
 use echo_core_api::{TraceDrain, TraceFailure, TraceRow};
 use serde_json::Map;
 use std::{
-    fs::OpenOptions,
     io::{self, Write},
     path::Path,
     sync::{
@@ -11,6 +10,8 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
+
+mod files;
 
 struct Running {
     signal: SyncSender<()>,
@@ -22,15 +23,15 @@ pub struct Writer(Mutex<Option<Running>>);
 impl Writer {
     /// # Errors
     /// Returns a fixed category if opening the file or starting the worker fails.
-    pub fn open(path: &Path, source: Arc<impl TraceDrain + 'static>) -> Result<Self, TraceFailure> {
-        let mut options = OpenOptions::new();
-        options.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        Self::start(options.open(path).map_err(|_| TraceFailure)?, source)
+    pub fn open(path: &Path, cap: u64, source: Arc<impl TraceDrain + 'static>) -> Result<Self, TraceFailure> {
+        let mut files = files::Files::open(path, cap).map_err(|_| TraceFailure)?;
+        Self::start(move |bytes| files.append(bytes), source)
     }
 
-    fn start(sink: impl Write + Send + 'static, source: Arc<impl TraceDrain + 'static>) -> Result<Self, TraceFailure> {
+    fn start(
+        sink: impl FnMut(&[u8]) -> io::Result<()> + Send + 'static,
+        source: Arc<impl TraceDrain + 'static>,
+    ) -> Result<Self, TraceFailure> {
         let (signal, receiver) = sync_channel(1);
         let thread = thread::Builder::new()
             .name("echo-trace".into())
@@ -67,11 +68,11 @@ impl Drop for Writer {
     }
 }
 
-fn run(mut sink: impl Write, source: &impl TraceDrain, receiver: &Receiver<()>) {
+fn run(mut sink: impl FnMut(&[u8]) -> io::Result<()>, source: &impl TraceDrain, receiver: &Receiver<()>) {
     loop {
         let signalled = receiver.recv().is_ok();
         while let Some((sequence, pending)) = source.next_row() {
-            let result = write_row(&mut sink, pending.row);
+            let result = encode(pending.row).and_then(|bytes| sink(&bytes).map_err(|_| TraceFailure));
             source.completed(sequence, result);
             if let Some(receipt) = pending.receipt {
                 let _ = receipt.send(result);
@@ -83,7 +84,7 @@ fn run(mut sink: impl Write, source: &impl TraceDrain, receiver: &Receiver<()>) 
     }
 }
 
-fn write_row(sink: &mut impl Write, row: TraceRow) -> Result<(), TraceFailure> {
+fn encode(row: TraceRow) -> Result<Vec<u8>, TraceFailure> {
     let mut entry = Map::new();
     entry.insert("event".into(), row.event.into());
     entry.insert("elapsed_ms".into(), row.elapsed_ms.into());
@@ -101,9 +102,7 @@ fn write_row(sink: &mut impl Write, row: TraceRow) -> Result<(), TraceFailure> {
         serde_json::to_writer(&mut Bytes::new(4096), &entry).map_err(|_| TraceFailure)?;
     }
     bytes.data.push(b'\n');
-    sink.write_all(&bytes.data)
-        .and_then(|()| sink.flush())
-        .map_err(|_| TraceFailure)
+    Ok(bytes.data)
 }
 
 struct Bytes {

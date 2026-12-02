@@ -4,6 +4,8 @@ use tokio::net::TcpListener;
 
 mod auth_mode_isolation;
 mod last_good;
+#[cfg(unix)]
+mod trace_rotation;
 
 pub(super) fn configure(fixture: &Fixture, port: u16) {
     let path = fixture.directory.path().join("bridge.toml");
