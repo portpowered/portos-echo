@@ -8,7 +8,8 @@ use std::{
 
 const KEY: &str = "synthetic-nominated-key";
 const KEY_FILE: &[u8] = b"synthetic-nominated-key\r\n";
-const CHATGPT_AUTH: &[u8] = b"{\"auth_mode\":\"chatgpt\", \"tokens\":{\"access_token\":\"synthetic-chat-session\"}}\n";
+pub(super) const CHATGPT_AUTH: &[u8] =
+    b"{\"auth_mode\":\"chatgpt\", \"tokens\":{\"access_token\":\"synthetic-chat-session\"}}\n";
 
 #[tokio::test]
 #[ignore = "T3 requires prebuilt echo-bridge and local Python"]
@@ -162,7 +163,7 @@ async fn assert_start_refused(fixture: &Fixture, listener: &TcpListener) {
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }
 
-async fn installation() -> (Fixture, TcpListener) {
+pub(super) async fn installation() -> (Fixture, TcpListener) {
     let fixture = Fixture::new("chatgpt");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     configure(&fixture, listener.local_addr().unwrap().port());
@@ -211,7 +212,7 @@ async fn start_and_stop(fixture: &Fixture, listener: &TcpListener, home: &Path, 
     presentation_released(&trace_path, mode, true);
 }
 
-async fn await_ready(listener: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
+pub(super) async fn await_ready(listener: &TcpListener, process: &mut Process) -> tokio::net::TcpStream {
     let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
         .await
         .unwrap()

@@ -16,6 +16,8 @@ mod bridge_private;
 pub mod bridge_runtime;
 #[path = "bridge_settings/bridge_settings.rs"]
 pub mod bridge_settings;
+#[path = "bridge_state/mod.rs"]
+pub mod bridge_state;
 #[path = "bridge_time/bridge_time.rs"]
 pub mod bridge_time;
 pub mod bridge_trace;
@@ -75,6 +77,9 @@ pub enum Error {
     Control,
     #[error("{0}")]
     Mcp(echo_mcp_auth::AuthError),
+    /// A refused or failed `state` command, with a fixed message.
+    #[error("{0}")]
+    State(&'static str),
 }
 
 impl From<echo_audio::AudioError> for Error {

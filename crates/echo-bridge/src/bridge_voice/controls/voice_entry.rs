@@ -147,9 +147,15 @@ pub(super) fn prepare(mut settings: Settings) -> Result<Configured, Error> {
         return Err(Error::Input);
     }
     let configured = Configured::admit(config, settings.trace, settings.health, settings.runner_skills)?;
+    // A start-up restore from last-good shows on the screen unless a loader warning already does.
     let configured = match settings.startup.take() {
-        Some(startup) => configured.with_effective(startup),
-        None => configured.with_settings_warning(settings.settings_warning),
+        Some(startup) => {
+            let warning = startup.warning.as_ref().map(ToString::to_string);
+            configured
+                .with_effective(startup)
+                .with_settings_warning(warning.or_else(crate::bridge_state::warning))
+        }
+        None => configured.with_settings_warning(settings.settings_warning.or_else(crate::bridge_state::warning)),
     };
     let configured = match settings.model_url {
         Some(model) => configured

@@ -476,7 +476,7 @@ impl BridgeConfig {
     }
 }
 
-fn read_overlay(path: &Path) -> Result<(SettingsOverlay, bool), ConfigError> {
+pub(crate) fn read_overlay(path: &Path) -> Result<(SettingsOverlay, bool), ConfigError> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

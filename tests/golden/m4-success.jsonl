@@ -1,6 +1,7 @@
 {"elapsed_ms":0,"event":"bridge.started","health_addr":"127.0.0.1:port-1","provider_auth_mode":"api_key"}
 {"address":"127.0.0.1:port-2","elapsed_ms":0,"event":"screen.listening","provider_auth_mode":"api_key"}
 {"elapsed_ms":0,"event":"bridge.ready","provider_auth_mode":"api_key"}
+{"elapsed_ms":0,"event":"state.saved","items":["config","screen_pairing","live_credential"],"provider_auth_mode":"api_key","trigger":"ready"}
 {"elapsed_ms":0,"event":"wyoming.run_started","provider_auth_mode":"api_key","run_id":"run_id-1"}
 {"elapsed_ms":0,"event":"run.started","provider_auth_mode":"api_key","run_id":"run_id-1"}
 {"elapsed_ms":0,"event":"call.peer_created","provider_auth_mode":"api_key"}

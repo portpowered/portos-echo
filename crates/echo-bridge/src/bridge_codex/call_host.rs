@@ -1,6 +1,6 @@
 //! Authenticate once before handing the single process generation to voice work.
 use crate::{Error, bridge_operator::codex_host};
-use echo_codex::codex_io::RpcIo;
+use echo_codex::{codex_io::RpcIo, codex_supervisor::Supervisor};
 use echo_config::{CodexConfig, LiveMode};
 use echo_contracts::secret::Secret;
 use echo_signin::signin_codex::{self, AccountError};
@@ -137,17 +137,49 @@ pub async fn with_host_options<T>(
         },
     };
     codex_host::run(supervisor, cancelled, deadline, async |supervisor| {
-        let io = supervisor.io().map_err(codex_host::process_error)?;
-        let account = timeout_at(deadline, signin_codex::authenticate(io, mode, api_key))
-            .await
-            .map_err(|_| Error::Deadline)?;
+        let account = admit(supervisor, mode, api_key, deadline).await?;
         crate::bridge_settings::openai_account::observed(account);
         account.map_err(account_error)?;
+        crate::bridge_state::admitted();
+        let io = supervisor.io().map_err(codex_host::process_error)?;
         let voices = timeout_at(deadline, listed_voices(io)).await.ok().flatten();
         crate::bridge_settings::openai_account::voices_observed(voices.as_deref());
         LISTED.scope(voices, session(io)).await
     })
     .await
+}
+
+/// Read the account once. When `ChatGPT` admission fails with authorization and a
+/// last-good `auth.json` differs from the live one, put it back, restart the
+/// app server so it reads it, and read the account once more. Only a failed
+/// retry falls through to the relink flow.
+async fn admit(
+    supervisor: &mut Supervisor,
+    mode: LiveMode,
+    api_key: Option<&Secret<String>>,
+    deadline: Instant,
+) -> Result<Result<(), AccountError>, Error> {
+    let io = supervisor.io().map_err(codex_host::process_error)?;
+    let account = timeout_at(deadline, signin_codex::authenticate(io, mode, api_key))
+        .await
+        .map_err(|_| Error::Deadline)?;
+    let rejected = account.is_err_and(|error| account_error(error) == Error::Authorization);
+    let Some(attempt) = rejected.then(crate::bridge_state::chatgpt_auth).flatten() else {
+        return Ok(account);
+    };
+    let retried = async {
+        timeout_at(deadline, supervisor.restart()).await.ok()?.ok()?;
+        let io = supervisor.io().ok()?;
+        timeout_at(deadline, signin_codex::authenticate(io, mode, api_key))
+            .await
+            .ok()
+    }
+    .await;
+    attempt.settle(retried.is_some_and(|retried| retried.is_ok()), None);
+    Ok(match retried {
+        Some(Ok(())) => Ok(()),
+        _ => account,
+    })
 }
 
 fn account_error(error: AccountError) -> Error {

@@ -18,6 +18,9 @@ echo-bridge link --config PATH\n\
 echo-bridge --refresh-now --config PATH\n\
 echo-bridge unlink --config PATH\n\
 echo-bridge clock check|sync [--config PATH] [--threshold-ms N]\n\
+echo-bridge state snapshot --config PATH --tag TAG\n\
+echo-bridge state restore --config PATH (--tag TAG | --last-good)\n\
+echo-bridge state list --config PATH\n\
 echo-bridge device [args...]\n\
 echo-bridge notices";
 
