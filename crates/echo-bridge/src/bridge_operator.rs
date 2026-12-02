@@ -3,6 +3,7 @@ use crate::Error;
 use echo_config::BridgeConfig;
 use echo_signin::OperatorCommand;
 pub(crate) mod codex_host;
+pub use codex_host::prepare_codex_ca;
 mod codex_operator;
 pub(crate) use codex_operator::screen_account;
 mod codex_routes;
@@ -142,6 +143,22 @@ fn value(target: &mut Option<String>, input: Option<&String>) -> Result<(), Erro
 pub struct Prepared {
     config: BridgeConfig,
     operation: OperatorCommand,
+}
+
+impl Prepared {
+    /// Admit the configured CA before starting an account operation's runtime.
+    ///
+    /// # Errors
+    /// Returns a fixed diagnostic if configured trust cannot be prepared.
+    pub fn prepare_process_ca(&self) -> Result<(), Error> {
+        if matches!(self.operation, OperatorCommand::Status)
+            || matches!(self.operation, OperatorCommand::Signin { .. })
+                && self.config.live.mode == echo_config::LiveMode::Chatgpt
+        {
+            prepare_codex_ca(&self.config.codex)?;
+        }
+        Ok(())
+    }
 }
 
 impl Command {
