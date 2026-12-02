@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use echo_boot::Slot;
 
 use super::{
-    Files, Lifecycle, Operation, Paths, ROOT, Receipt, Result, Step, begin, clean_work, files, layout, park,
+    Files, Lifecycle, Operation, Paths, ROOT, Receipt, Result, Step, begin, files, layout, park,
     payload::{ASSETS, Release},
     save, selection, slot,
 };
@@ -19,7 +19,7 @@ pub(super) fn update(
     files: &Files<'_>,
     ops: &mut impl Lifecycle,
     p: &Paths,
-    active: Receipt,
+    active: &Receipt,
     stage: &str,
 ) -> Result<String> {
     let stage = files.path(stage);
@@ -71,7 +71,7 @@ fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, active: Receipt) -> Result<String> {
+pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, active: &Receipt) -> Result<String> {
     let version = active.previous_release.clone().ok_or("missing previous version")?;
     let rotation = Rotation {
         candidate: p.bin.join(layout::PREVIOUS),
@@ -95,19 +95,18 @@ fn rotate(
     files: &Files<'_>,
     ops: &mut impl Lifecycle,
     p: &Paths,
-    active: Receipt,
+    active: &Receipt,
     change: &Rotation,
 ) -> Result<String> {
     let work = p.work.join("rotation");
-    clean_work(p, &work)?;
     park(files, ops)?;
     if let Err(error) = prepare(files, p, &work, change) {
         files::remove(&work)?;
         ops.resume(files)?;
         return Err(error);
     }
-    if let Err(error) = commit(files, ops, p, &work, &active, change) {
-        restore(files, p, &work, &active)
+    if let Err(error) = commit(files, ops, p, &work, active, change) {
+        restore(files, p, &work, active)
             .and_then(|()| ops.resume(files))
             .map_err(|_| "slot restoration incomplete; retain installer recovery record")?;
         return Err(error);
@@ -169,9 +168,9 @@ fn commit(
     let next = p.bin.join(layout::NEXT);
     files::rename(&work.join(layout::NEXT), &next)?;
     files::rename(&next, &p.bin.join(layout::CURRENT))?;
-    for index in 1..ITEMS.len() {
+    for (index, (name, _)) in ITEMS.into_iter().enumerate().skip(1) {
         let path = item(p, index);
-        let staged = work.join(ITEMS[index].0);
+        let staged = work.join(name);
         if files::exists(&staged)? {
             files::rename(&staged, &path)?;
         } else {

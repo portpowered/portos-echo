@@ -1,3 +1,5 @@
+use echo_boot::Slot;
+
 use super::{Files, HOOK, Paths, Phase, ROOT, Receipt, Result, STEPS, files, layout, payload};
 
 pub(super) fn save(files: &Files<'_>, p: &Paths, receipt: &Receipt) -> Result<()> {
@@ -41,6 +43,15 @@ pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
     {
         return Err("install recovery pending; retain installer recovery record");
     }
+    for pending in [
+        p.work.join("rotation"),
+        p.work.join("retirement"),
+        p.bin.join(layout::NEXT),
+    ] {
+        if files::exists(&pending)? {
+            return Err("incomplete installer lifecycle; retain installer recovery record");
+        }
+    }
     let hook = files::read_text(files.trusted_file(&p.hook)?, 4096)?;
     slot(files, p, layout::CURRENT)?;
     if hook != HOOK
@@ -71,4 +82,15 @@ pub(super) fn slot(files: &Files<'_>, p: &Paths, name: &str) -> Result<String> {
         return Err("unverified installed release");
     }
     Ok(expected)
+}
+
+impl Receipt {
+    pub(in crate::install) fn versions(&self, selected: Slot) -> (Option<&str>, Option<&str>) {
+        let current = self.current_release.as_deref();
+        let previous = self.previous_release.as_deref();
+        match selected {
+            Slot::Current => (current, previous),
+            Slot::Previous => (previous, current),
+        }
+    }
 }

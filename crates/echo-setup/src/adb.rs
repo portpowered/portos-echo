@@ -51,7 +51,7 @@ impl Adb {
     }
 
     pub(crate) async fn installed_owner(&mut self) -> Result<InstallPath> {
-        const PROBE: &str = "for p in /data/local/echo/bin/.install /data/local/echo/bin/boot /data/local/echo/bin/current /data/local/echo/bin/previous /system/etc/init/portos-echo.rc; do if test -e \"$p\" || test -L \"$p\"; then echo a2; exit; fi; done; echo legacy";
+        const PROBE: &str = "for p in /data/local/echo/bin/.install /data/local/echo/bin/boot /data/local/echo/bin/current /data/local/echo/bin/previous /system/etc/init/portos-echo.rc /system/etc/init/portos-echo.retiring /system/etc/init/.portos-echo /vendor/etc/selinux/.portos-echo; do if test -e \"$p\" || test -L \"$p\"; then echo a2; exit; fi; done; echo legacy";
         match self.shell(PROBE).await?.as_str() {
             "legacy\n" => {
                 self.owner = InstallPath::Legacy;

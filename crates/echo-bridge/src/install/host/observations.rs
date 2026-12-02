@@ -37,13 +37,9 @@ pub(super) fn status(files: &Files<'_>, receipt: &Receipt) -> Result<String> {
         (_, true) => "unavailable",
         (_, false) => "no Home Assistant link",
     };
-    let (current, previous) = if user == "nobody" && ready == Some(Slot::Previous) {
-        (&receipt.previous_release, &receipt.current_release)
-    } else {
-        (&receipt.current_release, &receipt.previous_release)
-    };
-    let current = current.as_deref().unwrap_or("null");
-    let previous = previous.as_deref().unwrap_or("null");
+    let (current, previous) = receipt.versions(ready.filter(|_| user == "nobody").unwrap_or(Slot::Current));
+    let current = current.unwrap_or("null");
+    let previous = previous.unwrap_or("null");
     Ok(format!(
         "process={process}\nprocess_user={user}\nuptime_seconds=unavailable\nhassmic_link={link}\nversion_current={current}\nversion_previous={previous}"
     ))

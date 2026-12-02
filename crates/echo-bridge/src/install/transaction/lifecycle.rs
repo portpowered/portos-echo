@@ -18,6 +18,7 @@ pub(in crate::install) trait Lifecycle: System {
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()>;
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::install) enum Action<'a> {
     Update(&'a str),
     Rollback,
@@ -34,11 +35,11 @@ pub(in crate::install) fn run(files: &Files<'_>, ops: &mut impl Lifecycle, actio
     }
     let receipt = read_active(files, &paths)?;
     match action {
-        Action::Update(stage) => rotation::update(files, ops, &paths, receipt, stage),
-        Action::Rollback if receipt.previous_release.is_some() => rotation::rollback(files, ops, &paths, receipt),
-        Action::Rollback if receipt.fork.hook_present => retire::run(files, ops, &paths, receipt, true, false),
+        Action::Update(stage) => rotation::update(files, ops, &paths, &receipt, stage),
+        Action::Rollback if receipt.previous_release.is_some() => rotation::rollback(files, ops, &paths, &receipt),
+        Action::Rollback if receipt.fork.hook_present => retire::run(files, ops, &paths, &receipt, true, false),
         Action::Rollback => Err("no verified rollback target"),
-        Action::Uninstall { purge } => retire::run(files, ops, &paths, receipt, false, purge),
+        Action::Uninstall { purge } => retire::run(files, ops, &paths, &receipt, false, purge),
         Action::FinishRetirement => Err("invalid installer lifecycle"),
     }
 }
@@ -102,13 +103,6 @@ fn park(files: &Files<'_>, ops: &mut impl Lifecycle) -> Result<()> {
     if let Err(error) = ops.park(files) {
         ops.resume(files)?;
         return Err(error);
-    }
-    Ok(())
-}
-
-fn clean_work(p: &Paths, work: &Path) -> Result<()> {
-    if files::exists(&p.bin.join(layout::NEXT))? || files::exists(work)? {
-        return Err("incomplete installer lifecycle; retain installer recovery record");
     }
     Ok(())
 }

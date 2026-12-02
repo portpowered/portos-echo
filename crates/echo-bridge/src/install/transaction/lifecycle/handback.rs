@@ -22,7 +22,7 @@ fn signatures(files: &Files<'_>) -> Result<String> {
     let mut combined = String::new();
     for name in DATA {
         match payload::legacy_dir(files, name)? {
-            Some(source) => combined.push_str(&format!("{:x}", digest_tree(&source, 32, name == layout::PRIVATE)?)),
+            Some(source) => combined.push_str(&files::hex_digest(&digest_tree(&source, 32, name == layout::PRIVATE)?)?),
             None => combined.push('-'),
         }
         combined.push('\n');

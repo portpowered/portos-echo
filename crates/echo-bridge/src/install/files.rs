@@ -160,7 +160,6 @@ pub(super) fn read_text(file: File, limit: u64) -> Result<String> {
 }
 
 pub(super) fn digest(mut file: File) -> Result<String> {
-    use std::fmt::Write as _;
     let mut digest = Sha256::new();
     let mut buffer = [0; 8192];
     loop {
@@ -170,8 +169,13 @@ pub(super) fn digest(mut file: File) -> Result<String> {
         }
         digest.update(&buffer[..count]);
     }
+    hex_digest(&digest.finalize())
+}
+
+pub(super) fn hex_digest(digest: &[u8]) -> Result<String> {
+    use std::fmt::Write as _;
     let mut hex = String::with_capacity(64);
-    for byte in digest.finalize() {
+    for byte in digest {
         write!(hex, "{byte:02x}").map_err(|_| "encode install digest")?;
     }
     Ok(hex)

@@ -54,17 +54,18 @@ fn status(root: &Path, files: &Files<'_>) -> Result<String> {
     let current = root.join(START).join("bin/current");
     let digest = files::digest(File::open(current).unwrap())?;
     let selected = transaction::lifecycle::selection(files, &digest)?;
-    let (current, previous) = match selected {
-        Some((echo_boot::Slot::Previous, true)) => (receipt.previous_release, receipt.current_release),
-        _ => (receipt.current_release, receipt.previous_release),
-    };
     let parked = root.join(START).join("private/run/stop").exists();
-    let process = if parked { "stopped" } else { "running" };
-    let user = if parked { "unavailable" } else { "nobody" };
+    let ready = selected.and_then(|(slot, stable)| (stable && !parked).then_some(slot));
+    let (current, previous) = receipt.versions(ready.unwrap_or(echo_boot::Slot::Current));
+    let (process, user) = if ready.is_some() {
+        ("running", "nobody")
+    } else {
+        ("stopped", "unavailable")
+    };
     Ok(format!(
         "process={process}\nprocess_user={user}\nuptime_seconds=1\nhassmic_link=client connected\nversion_current={}\nversion_previous={}",
-        current.as_deref().unwrap_or("null"),
-        previous.as_deref().unwrap_or("null"),
+        current.unwrap_or("null"),
+        previous.unwrap_or("null"),
     ))
 }
 
@@ -171,4 +172,15 @@ fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
         LEGACY_HOOK.as_bytes()
     );
     assert_eq!(fs::read(fixture.path("forwards.json")).unwrap(), b"[]");
+    let local = fs::read_dir(fixture.path("data/local")).unwrap();
+    assert!(
+        !local
+            .map(|entry| entry.unwrap().file_name())
+            .any(|name| name.to_string_lossy().starts_with("echo-setup-"))
+    );
+    use std::io::Write as _;
+    writeln!(
+        std::io::stdout(),
+        "A2 native witness: install=0.2.0 update=0.2.1 fallback=0.2.1 failed_update=1 rollback=0.2.1 purged=true reboot=1 forwards=0 stages=0"
+    ).unwrap();
 }

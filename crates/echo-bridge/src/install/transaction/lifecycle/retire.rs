@@ -2,8 +2,8 @@ use std::{fs, path::PathBuf};
 
 use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::ASSETS, receipt};
 use super::{
-    Files, Lifecycle, Operation, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, clean_work, files, handback,
-    layout, park, save,
+    Files, Lifecycle, Operation, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, files, handback, layout, park,
+    save,
 };
 
 const A2: [&str; 2] = ["portos_echo", "portos_echo_fw"];
@@ -20,12 +20,11 @@ pub(super) fn run(
     files: &Files<'_>,
     ops: &mut impl Lifecycle,
     p: &Paths,
-    active: Receipt,
+    active: &Receipt,
     handback: bool,
     purge: bool,
 ) -> Result<String> {
     let work = p.work.join("retirement");
-    clean_work(p, &work)?;
     let retirement = Retirement {
         work,
         fork: active.fork.hook_present,
@@ -48,7 +47,7 @@ pub(super) fn run(
     } else {
         Operation::Uninstall
     };
-    let mut pending = match begin(files, p, &active, operation, first) {
+    let mut pending = match begin(files, p, active, operation, first) {
         Ok(pending) => pending,
         Err(failure) => {
             files::remove(&retirement.work)?;
@@ -59,7 +58,7 @@ pub(super) fn run(
     pending.purge = purge;
     if let Err(error) = retirement.switch(files, ops, p, &mut pending) {
         retirement
-            .restore(files, ops, p, &active, pending)
+            .restore(files, ops, p, active, pending)
             .map_err(|_| "restoration incomplete; retain installer recovery record")?;
         return Err(error);
     }
