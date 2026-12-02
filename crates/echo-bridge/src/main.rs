@@ -23,7 +23,7 @@ fn main() -> ExitCode {
             if args.nth(1).is_some() {
                 return input_error(&Error::Input);
             }
-            return outcome(echo_device::notices(&mut std::io::stdout()).map_err(|_| Error::Control));
+            return outcome(bridge_operator::notices(&mut std::io::stdout()));
         }
         _ => (),
     }

@@ -152,6 +152,7 @@ jobs:
         env:
           ECHO_LAB_M2_CODEX_LAUNCH: embedded
         run: |
+          cargo test --locked -p echo-codex --lib embedded_io_correlates_typed_envelopes_and_retires_the_generation
           cargo build --locked -p echo-lab -p echo-bridge -p echo-muse-bridge --bins --features echo-bridge/codex-embed
           status=0
           target/debug/echo-lab run tests/scenarios/m2-live-connect.yaml --driver sim \
@@ -165,6 +166,39 @@ jobs:
           path: ${{ runner.temp }}/codex-embed-m2/report.json
           if-no-files-found: ignore
           retention-days: 3
+  codex-embed-policy:
+    if: ${{ inputs.codex_embed_m2 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-deps
+      - name: Check both dependency graphs and activation modes
+        shell: sh
+        run: |
+          for target in x86_64-unknown-linux-gnu armv7-linux-androideabi; do
+            for features in '' echo-bridge/codex-embed; do
+              echo "target=$target features=${features:-default}"
+              make lint-deps ECHO_DENY_TARGET="$target" ECHO_CARGO_FEATURES="$features" || exit "$?"
+              set -- -p echo-bridge --target "$target" -e normal,build
+              if [ -n "$features" ]; then
+                set -- "$@" --features codex-embed
+              fi
+              cargo tree --offline --locked "$@" --prefix none > "$RUNNER_TEMP/codex-graph"
+              if grep -Eq '^(v8|codex-code-mode-(host|runtime)) v' "$RUNNER_TEMP/codex-graph"; then
+                echo "Unexpected executable host or V8 in the build graph"
+                exit 1
+              fi
+              if [ -z "$features" ] && grep -Eq '^echo-codex-embed v' "$RUNNER_TEMP/codex-graph"; then
+                echo "The default bridge activates embedded Codex"
+                exit 1
+              fi
+            done
+          done
   release-bundle:
     if: ${{ inputs.release_bundle }}
     runs-on: ubuntu-24.04

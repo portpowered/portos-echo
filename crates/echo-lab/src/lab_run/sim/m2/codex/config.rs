@@ -111,3 +111,17 @@ fn embedded_environment(command: &mut Command, origin: &str) {
     }
     command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
 }
+
+pub(super) fn child_count(pid: u32) -> Result<usize, String> {
+    let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).map_err(|_| "m2: cannot inspect bridge tasks")?;
+    let mut children = std::collections::BTreeSet::new();
+    for task in tasks {
+        let task = task.map_err(|_| "m2: cannot inspect bridge task")?;
+        match std::fs::read_to_string(task.path().join("children")) {
+            Ok(pids) => children.extend(pids.split_ascii_whitespace().map(str::to_owned)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("m2: cannot inspect bridge children".into()),
+        }
+    }
+    Ok(children.len())
+}

@@ -314,6 +314,7 @@ async fn web_search_invalid_cli_rejects_before_child_trace_home_or_connection() 
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }
 
+#[cfg(not(feature = "codex-embed"))]
 #[tokio::test]
 #[ignore = "T3 requires prebuilt echo-bridge and local Python"]
 async fn codex_embed_disabled_rejects_voice_and_status_before_runtime() {
