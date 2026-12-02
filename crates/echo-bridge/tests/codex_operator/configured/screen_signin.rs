@@ -181,10 +181,22 @@ fn relink_state(message: &str, muted: bool) -> Value {
     json!({"state":"open_ai_relink","message":message,"starting":false,"muted":muted})
 }
 
-async fn challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEvents, muted: bool, attempt: &str) {
+/// Check the lifetime-scoped id, then normalize it to `attempt-N` for exact comparison.
+fn attempt_id(state: &mut Value, number: u64) -> String {
+    let id = state["attempt_id"].as_str().unwrap().to_owned();
+    let token = id.strip_prefix(&format!("attempt-{number}-")).unwrap();
+    assert_eq!(token.len(), 16);
+    assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    state["attempt_id"] = json!(format!("attempt-{number}"));
+    id
+}
+
+async fn challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEvents, muted: bool, number: u64) {
+    let mut signin = state(events, "open_ai_signin").await;
+    attempt_id(&mut signin, number);
     assert_eq!(
-        state(events, "open_ai_signin").await,
-        json!({"state":"open_ai_signin","attempt_id":attempt,"user_code":CODE,
+        signin,
+        json!({"state":"open_ai_signin","attempt_id":format!("attempt-{number}"),"user_code":CODE,
             "verification_uri":VERIFY,"expires_at_unix":1_800_000_300_u64,"muted":muted})
     );
     let kind = std::fs::read_to_string(journey.fixture.home.join("login-type")).unwrap();
@@ -213,7 +225,7 @@ async fn t3_bridge_screen_signin_paired_success_reuses_the_process() {
     );
     denied(&journey).await;
     journey.relink().await;
-    challenge(&journey, &mut events, false, "attempt-1").await;
+    challenge(&journey, &mut events, false, 1).await;
     journey.fixture.control().await.write_all(b"success").await.unwrap();
     let _satellite = journey.ready().await;
     while state(&mut events, "ready").await != json!({"state":"ready","message":"Echo Live ready"}) {}
@@ -257,7 +269,7 @@ async fn t3_bridge_screen_signin_rejection_keeps_health_latched() {
             relink_state("Relink to sign in to ChatGPT.", false)
         );
         journey.relink().await;
-        challenge(&journey, &mut events, false, "attempt-1").await;
+        challenge(&journey, &mut events, false, 1).await;
         journey.fixture.control().await.write_all(outcome).await.unwrap();
         loop {
             if state(&mut events, "open_ai_relink").await == relink_state(message, false) {
@@ -318,7 +330,7 @@ async fn t3_bridge_screen_signin_respects_mode_and_preserves_microphone_privacy(
             relink_state("Relink to sign in to ChatGPT.", true)
         );
         journey.relink().await;
-        challenge(&journey, &mut events, true, "attempt-2").await;
+        challenge(&journey, &mut events, true, 2).await;
         assert_eq!(
             journey
                 .action(

@@ -25,6 +25,8 @@ struct State {
     voices: Option<Vec<String>>,
     recovery: Option<Recovery>,
     attempt: u64,
+    /// Random per bridge lifetime, so a restarted bridge never reissues an old attempt id.
+    lifetime: u64,
     deadline: Option<Instant>,
     stop: Option<Stop>,
 }
@@ -41,6 +43,20 @@ struct Recovery {
 }
 
 const RELINK: &str = "Relink to sign in to ChatGPT.";
+
+impl State {
+    fn attempt_id(&self) -> String {
+        format!("attempt-{}-{:016x}", self.attempt, self.lifetime)
+    }
+}
+
+/// `RandomState` seeds from the operating system, so each process draws its own token.
+fn lifetime_token() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u32(std::process::id());
+    hasher.finish()
+}
 
 #[derive(Clone)]
 pub(crate) struct Account(watch::Sender<State>, Presentation, Trace);
@@ -67,6 +83,7 @@ impl Account {
                 voices: None,
                 recovery: None,
                 attempt: 0,
+                lifetime: lifetime_token(),
                 deadline: None,
                 stop: None,
             })
@@ -144,7 +161,7 @@ impl Account {
             if state.recovery.is_none()
                 || state.snapshot.challenge.is_none()
                 || state.deadline.is_none_or(|deadline| Instant::now() >= deadline)
-                || attempt_id != format!("attempt-{}", state.attempt)
+                || attempt_id != state.attempt_id()
             {
                 return false;
             }
@@ -210,7 +227,7 @@ impl Account {
         self.1.openai(state.recovery.as_ref().map(|recovery| {
             if let Some(challenge) = &state.snapshot.challenge {
                 UiState::OpenAiSignin {
-                    attempt_id: format!("attempt-{}", state.attempt),
+                    attempt_id: state.attempt_id(),
                     user_code: challenge.user_code.clone(),
                     verification_uri: challenge.verification_uri.clone(),
                     expires_at_unix: challenge.expires_at_unix,

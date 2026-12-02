@@ -94,19 +94,29 @@ impl Journey {
     }
 }
 
-async fn expect_challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEvents, number: u64, expiry: u64) {
-    let (code, uri) = if number == 1 {
+/// The fake app server issues the first code once per home, then the renewal code.
+fn displayed(journey: &Journey, number: u64, expiry: u64) -> Value {
+    let (code, uri) = if journey.login_count() == 1 {
         (CODE, VERIFY)
     } else {
         (NEXT_CODE, NEXT_VERIFY)
     };
-    assert_eq!(
-        state(events, "open_ai_signin").await,
-        json!({
-            "state":"open_ai_signin","attempt_id":format!("attempt-{number}"),"user_code":code,
-            "verification_uri":uri,"expires_at_unix":expiry,"muted":false
-        })
-    );
+    json!({
+        "state":"open_ai_signin","attempt_id":format!("attempt-{number}"),"user_code":code,
+        "verification_uri":uri,"expires_at_unix":expiry,"muted":false
+    })
+}
+
+async fn expect_challenge(
+    journey: &Journey,
+    events: &mut bridge_wire_screen::ScreenEvents,
+    number: u64,
+    expiry: u64,
+) -> String {
+    let mut signin = state(events, "open_ai_signin").await;
+    let id = attempt_id(&mut signin, number);
+    assert_eq!(signin, displayed(journey, number, expiry));
+    let (code, uri) = (&signin["user_code"], &signin["verification_uri"]);
     assert_eq!(
         journey.operator(STATUS, 200).await,
         json!({
@@ -114,6 +124,7 @@ async fn expect_challenge(journey: &Journey, events: &mut bridge_wire_screen::Sc
         })
     );
     assert_private(&[&journey.health().await.to_string()]);
+    id
 }
 
 async fn terminal(events: &mut bridge_wire_screen::ScreenEvents, message: &str) {
@@ -189,23 +200,24 @@ async fn t3_bridge_screen_signin_operator_expiry_renew_cancel_and_shutdown() {
     let mut events = journey.events().await;
     terminal(&mut events, "Relink to sign in to ChatGPT.").await;
     compete(&journey).await;
-    expect_challenge(&journey, &mut events, 1, 1_800_000_300).await;
+    let first = expect_challenge(&journey, &mut events, 1, 1_800_000_300).await;
     assert_eq!(journey.login_count(), 1);
     journey.advance(60_000).await;
-    journey.screen_action("renew_open_ai_signin", "attempt-1").await;
-    expect_challenge(&journey, &mut events, 2, 1_800_000_360).await;
+    journey.screen_action("renew_open_ai_signin", &first).await;
+    let second = expect_challenge(&journey, &mut events, 2, 1_800_000_360).await;
     assert_eq!(journey.launches(), 3);
-    journey.screen_action("cancel_open_ai_signin", "attempt-1").await;
-    expect_challenge(&journey, &mut journey.events().await, 2, 1_800_000_360).await;
+    journey.screen_action("cancel_open_ai_signin", &first).await;
+    let replayed = expect_challenge(&journey, &mut journey.events().await, 2, 1_800_000_360).await;
+    assert_eq!(replayed, second);
     journey.advance(300_000).await;
     terminal(&mut events, EXPIRED).await;
     assert_eq!(journey.operator(STATUS, 200).await, json!({"state":"relink_required"}));
-    journey.screen_action("renew_open_ai_signin", "attempt-2").await;
+    journey.screen_action("renew_open_ai_signin", &second).await;
     assert_eq!(journey.login_count(), 2);
     assert_eq!(journey.operator(START, 202).await, json!({"outcome":"accepted"}));
-    expect_challenge(&journey, &mut events, 3, 1_800_000_660).await;
+    let third = expect_challenge(&journey, &mut events, 3, 1_800_000_660).await;
     let child = std::fs::read_to_string(journey.fixture.home.join("peer-pid")).unwrap();
-    journey.screen_action("cancel_open_ai_signin", "attempt-3").await;
+    journey.screen_action("cancel_open_ai_signin", &third).await;
     terminal(&mut events, CANCELLED).await;
     assert!(!Path::new(&format!("/proc/{child}")).exists());
     assert_eq!(
@@ -214,9 +226,9 @@ async fn t3_bridge_screen_signin_operator_expiry_renew_cancel_and_shutdown() {
     );
     assert_eq!(journey.operator(STATUS, 200).await, json!({"state":"relink_required"}));
     assert_eq!(journey.health().await["relink_required"], true);
-    shutdown_and_restart(journey, events).await;
+    shutdown_and_restart(journey, events, [first, second, third]).await;
     report(
-        "One competing start; renewed code and expiry match; stale cancel ignored; 300000 ms expiry; retry 202; cancel reaped and reconnect clean; shutdown and fresh launch clean; exact code and URL matches in trace/stdout/stderr=0",
+        "One competing start; renewed code and expiry match; stale cancel ignored; 300000 ms expiry; retry 202; cancel reaped and reconnect clean; shutdown and fresh launch clean; prior-process cancel and renew ignored; exact code and URL matches in trace/stdout/stderr=0",
     );
 }
 
@@ -235,9 +247,9 @@ async fn compete(journey: &Journey) {
     assert_ne!(states, [StatusCode::ACCEPTED; 2]);
 }
 
-async fn shutdown_and_restart(mut journey: Journey, mut events: bridge_wire_screen::ScreenEvents) {
+async fn shutdown_and_restart(mut journey: Journey, mut events: bridge_wire_screen::ScreenEvents, prior: [String; 3]) {
     journey.relink().await;
-    expect_challenge(&journey, &mut events, 4, 1_800_000_660).await;
+    let fourth = expect_challenge(&journey, &mut events, 4, 1_800_000_660).await;
     let operator = journey.operator_url().await;
     drop(events);
     journey.finish(1).await;
@@ -274,8 +286,27 @@ async fn shutdown_and_restart(mut journey: Journey, mut events: bridge_wire_scre
     let mut reconnected = journey.events().await;
     terminal(&mut reconnected, "Relink to sign in to ChatGPT.").await;
     assert_eq!(journey.login_count(), login_count);
+    journey.relink().await;
+    let fresh = restarted_challenge(&journey, &mut reconnected).await;
+    for stale in prior.iter().chain([&fourth]) {
+        assert_ne!(*stale, fresh);
+        journey.screen_action("cancel_open_ai_signin", stale).await;
+        journey.screen_action("renew_open_ai_signin", stale).await;
+    }
+    assert_eq!(restarted_challenge(&journey, &mut journey.events().await).await, fresh);
+    assert_eq!(journey.login_count(), login_count + 1);
+    journey.screen_action("cancel_open_ai_signin", &fresh).await;
+    terminal(&mut reconnected, CANCELLED).await;
     drop(reconnected);
     journey.finish(1).await;
+}
+
+/// The trace keeps the first process's health and operator rows, so check the screen only.
+async fn restarted_challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEvents) -> String {
+    let mut signin = state(events, "open_ai_signin").await;
+    let id = attempt_id(&mut signin, 1);
+    assert_eq!(signin, displayed(journey, 1, 1_800_000_300));
+    id
 }
 
 #[tokio::test]
