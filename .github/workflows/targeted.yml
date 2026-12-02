@@ -76,6 +76,14 @@ jobs:
               paths.append(path)
           subprocess.run(["cargo", "build", "--locked", "-p", "echo-lab", "-p", "echo-bridge",
                           "-p", "echo-muse-bridge", "--bins"], check=True)
+          for args in [
+              ["-p", "echo-config", "trace"],
+              ["-p", "echo-svc-trace"],
+              ["-p", "echo-bridge", "--lib", "bridge_trace"],
+          ]:
+              command = ["cargo", "test", "--locked", *args]
+              print("+", " ".join(command), flush=True)
+              subprocess.run(command, check=True)
           report_root = Path(tempfile.mkdtemp(prefix="targeted-reports-", dir=os.environ["RUNNER_TEMP"])).resolve()
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"report_root={report_root}", file=output)
@@ -109,6 +117,34 @@ jobs:
           path: ${{ steps.selections.outputs.report_root }}
           if-no-files-found: ignore
           retention-days: 3
+  standalone-lint:
+    if: ${{ inputs.nextest_filter != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-rust
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-deps
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-rules
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-self-tests
+      - name: Standalone make lint
+        shell: sh
+        run: |
+          result=0
+          make lint || result=$?
+          echo "STANDALONE_LINT exit=$result"
+          exit "$result"
   release-bundle:
     if: ${{ inputs.release_bundle }}
     runs-on: ubuntu-24.04
