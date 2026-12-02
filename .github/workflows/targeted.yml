@@ -22,7 +22,7 @@ jobs:
       - name: Stage locked Node dependencies and Chromium
         working-directory: web/screen
         run: |
-          npm ci
+          npm ci --offline=false
           npx --offline playwright install --with-deps chromium
           npm run lint
       - name: Permit Chromium sandbox user namespaces
