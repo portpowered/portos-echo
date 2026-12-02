@@ -48,6 +48,7 @@ impl Fixture {
             "gadget_program":root.join("gadget"),"clock":{"source":"controlled_stdin","initial_unix_seconds":100}
         });
         let client = reqwest::Client::builder()
+            .use_rustls_tls()
             .no_proxy()
             .tls_built_in_root_certs(false)
             .add_root_certificate(reqwest::Certificate::from_der(generated.cert.der()).unwrap())
