@@ -43,6 +43,10 @@ pub(super) fn make_native(root: &Scratch) -> Test {
     .concat();
     fs::write(source.join("bin/echo-bridge"), &bridge)?;
     members.insert("bin/echo-bridge".to_owned(), integrity::digest(&bridge).into());
+    let name = "examples/bridge.echo.toml";
+    let config = include_bytes!("../../../../examples/bridge.echo.toml");
+    fs::write(source.join(name), config)?;
+    members.insert(name.to_owned(), integrity::digest(config).into());
     manifest["format"] = 2.into();
     manifest["components"] = serde_json::json!({"echo_screen":{"sha256":integrity::digest(apk)}});
     fs::write(path, serde_json::to_vec(&manifest)?)?;
