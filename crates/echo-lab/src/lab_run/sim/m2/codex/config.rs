@@ -12,6 +12,15 @@ pub(in crate::lab_run::sim::m2) enum Launch {
 }
 
 impl Launch {
+    #[cfg(test)]
+    pub(in crate::lab_run::sim::m2) fn for_fixture() -> Self {
+        if cfg!(feature = "codex-embed") {
+            Self::Embedded
+        } else {
+            Self::Child
+        }
+    }
+
     pub(in crate::lab_run::sim::m2) fn from_env() -> Result<Self, String> {
         match std::env::var_os("ECHO_LAB_M2_CODEX_LAUNCH").as_deref() {
             None => Ok(Self::Child),
@@ -24,6 +33,16 @@ impl Launch {
         match self {
             Self::Child => Ok(None),
             Self::Embedded => child_count(pid.ok_or("m2: no embedded bridge process")?).map(Some),
+        }
+    }
+
+    pub(super) fn fixture_config(self, command: &mut Command, root: &Path, origin: &str) -> &'static str {
+        if self == Self::Embedded {
+            embedded_environment(command, origin);
+            command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
+            "launch = 'embedded'\n"
+        } else {
+            ""
         }
     }
 }
@@ -86,13 +105,7 @@ pub(super) fn configure(
         .replace("credentials/screen-pairing.txt", "pairing")
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
-    let launch = if launch == Launch::Embedded {
-        embedded_environment(command, origin);
-        command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
-        "launch = 'embedded'\n"
-    } else {
-        ""
-    };
+    let launch = launch.fixture_config(command, root, origin);
     for (name, contents) in [
         (
             "bridge.toml",

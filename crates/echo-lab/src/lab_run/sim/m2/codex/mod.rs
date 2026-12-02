@@ -54,6 +54,14 @@ struct Case {
 }
 
 impl Case {
+    #[cfg(test)]
+    fn fixture() -> Self {
+        Self {
+            launch: config::Launch::for_fixture(),
+            ..Self::default()
+        }
+    }
+
     async fn start(&mut self, options: &Options) -> Result<(), String> {
         let mut command = process::host(&options.python);
         command.arg("--finite");

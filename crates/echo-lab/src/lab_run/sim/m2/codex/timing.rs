@@ -8,7 +8,7 @@ pub(super) async fn exercise(quiet_edges: bool, force_interleaving: bool) {
     let port = listener.local_addr().unwrap().port();
     let (wake, requested) = oneshot::channel();
     let satellite = tokio::spawn(super::tests::satellite(listener, requested));
-    let mut state = Case::default();
+    let mut state = Case::fixture();
     if quiet_edges {
         state.provider = Some(provider::Provider::start_quiet_edges(&options.python).await.unwrap());
     }
