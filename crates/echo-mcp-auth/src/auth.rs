@@ -395,9 +395,9 @@ impl AuthClient {
             ),
         ];
         let request = self.http.post(&self.metadata.revocation_endpoint).form(&form);
+        self.fence(&state.record)?;
         self.linked.store(false, Ordering::Release);
         state.uncertain = true;
-        self.fence(&state.record)?;
         if self.backup.is_some() {
             self.write_ahead(&mut state.record)?;
         }

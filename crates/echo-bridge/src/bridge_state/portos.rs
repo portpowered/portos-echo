@@ -286,7 +286,9 @@ impl Backup {
         let record = live.as_deref().and_then(|bytes| GrantRecord::read(bytes).ok());
         let outcome = match guard.state {
             Status::Blocked | Status::Attempted
-                if record.is_some_and(|record| record.linked && record.generation <= generation) =>
+                if record
+                    .as_ref()
+                    .is_some_and(|record| record.linked && record.generation <= generation) =>
             {
                 Boot::Discard
             }
