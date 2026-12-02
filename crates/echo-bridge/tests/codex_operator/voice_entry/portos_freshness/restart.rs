@@ -71,6 +71,13 @@ impl Journey {
         assert_pair(&self.issuer, process, &self.path("trace"), outcome).await;
     }
 
+    async fn pair_configured_store(&self) {
+        let mut process = self.spawn();
+        let _connected = ready(&self.satellite, &mut process).await;
+        self.pair(&mut process, json!({"outcome":"linked"})).await;
+        process.finish(0).await;
+    }
+
     fn refreshes(&self) -> Vec<u16> {
         self.issuer
             .mock
@@ -351,12 +358,7 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
         ),
     )
     .unwrap();
-    let mut process = journey.spawn();
-    let connected = ready(&journey.satellite, &mut process).await;
-    journey.pair(&mut process, json!({"outcome":"linked"})).await;
-    process.finish(0).await;
-    drop(connected);
-
+    journey.pair_configured_store().await;
     let other_guard = fs::read(&guard_path).unwrap();
     let other_scope = fs::read(&scope_path).unwrap();
     let other_path = alternate.join("grant.json");
