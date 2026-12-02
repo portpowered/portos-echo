@@ -63,13 +63,13 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
         }
 
-    def prepare(self, **changed):
+    def prepare(self, *flags, **changed):
         self.files.update(changed)
         for name, text in self.files.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        return subprocess.run([sys.executable, str(SCRIPT), str(self.root)],
+        return subprocess.run([sys.executable, str(SCRIPT), *flags, str(self.root)],
                               text=True, capture_output=True, timeout=10)
 
     def read(self, name):
@@ -101,6 +101,34 @@ class PrepareSourceTests(unittest.TestCase):
         manifest = tomllib.loads(self.read("codex-rs/core/Cargo.toml"))
         self.assertEqual(sorted(manifest["target"]), ["armv7-linux-androideabi", "x86_64-unknown-linux-musl"])
         self.assertEqual(self.read("codex-rs/exec-server/src/no_follow/unix.rs"), WIDENED)
+
+    def test_embed_versions_only_private_dependencies(self):
+        root_manifest = self.files["codex-rs/Cargo.toml"] + (
+            '\n[workspace.dependencies]\ncodex-twin = { path = "twin", default-features = false }\n'
+            'serde = "1"\n')
+        core_manifest = MANIFEST + '\n[dev-dependencies.codex-twin]\npath = "../twin"\n'
+        result = self.prepare("--embed", **{
+            "codex-rs/Cargo.toml": root_manifest,
+            "codex-rs/core/Cargo.toml": core_manifest,
+            "codex-rs/twin/Cargo.toml": '[package]\nname = "codex-twin"\nversion.workspace = true\n',
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root = tomllib.loads(self.read("codex-rs/Cargo.toml"))
+        self.assertEqual(root["workspace"]["dependencies"], {
+            "codex-twin": {"path": "twin", "default-features": False, "version": "=0.200.1"},
+            "serde": "1",
+        })
+        core = tomllib.loads(self.read("codex-rs/core/Cargo.toml"))
+        self.assertEqual(core["dev-dependencies"]["codex-twin"], {"path": "../twin", "version": "=0.200.1"})
+        self.assertEqual(core["target"]["armv7-linux-androideabi"]["dependencies"]["openssl-sys"],
+                         {"workspace": True, "features": ["vendored"]})
+
+    def test_embed_rejects_paths_outside_the_prepared_workspace(self):
+        manifest = self.files["codex-rs/Cargo.toml"] + '\n[workspace.dependencies]\nother = { path = "../other" }\n'
+        result = self.prepare("--embed", **{"codex-rs/Cargo.toml": manifest})
+        self.assert_refused(result, "embedded path dependency leaves the prepared workspace: ../other")
+        self.assertEqual(self.read("codex-rs/Cargo.lock"), LOCK)
+        self.assertEqual(self.read("codex-rs/Cargo.toml"), manifest)
 
     def test_shifted_lines_and_an_already_aligned_lock_still_apply(self):
         result = self.prepare(**{
