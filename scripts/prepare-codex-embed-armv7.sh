@@ -7,7 +7,9 @@ if [ ! -d .cache/codex-embed/codex-rs ]; then
   printf '%s\n' 'prepare-codex-embed-armv7: run make prepare-codex-embed first' >&2
   exit 1
 fi
-work=$(mktemp -d "$repo/.cache/codex-embed-armv7.XXXXXX")
+# Keep the copied MXC workspace outside Echo so Cargo inherits its own
+# workspace package fields when loading the path override.
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/codex-embed-armv7.XXXXXX")
 CODEX_ARMV7_SOURCE_ONLY=1
 # shellcheck source=scripts/build-codex-armv7.sh
 . "$repo/scripts/build-codex-armv7.sh"
