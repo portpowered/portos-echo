@@ -146,7 +146,13 @@ pub(super) fn embedded_restrictions(config: &mut SupervisorConfig, web_search: e
 
 #[cfg(feature = "codex-embed")]
 fn disable_embedded_hosts(config: &mut SupervisorConfig) {
-    for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
+    // Codex can snapshot a login shell even when shell tools are disabled.
+    // Echo's embedded runner has no shell environment to capture.
+    for feature in [
+        "features.code_mode_host",
+        "features.network_proxy.enabled",
+        "features.shell_snapshot",
+    ] {
         config.config_overrides.push((feature.into(), "false".into()));
     }
 }
