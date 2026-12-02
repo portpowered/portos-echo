@@ -36,8 +36,8 @@ release_reclaim_walk() (
     parent=$private
     case $pattern in */*) parent=$private/${pattern%/*} ;; esac
     leaf=${pattern##*/}
-    prefix=${leaf%%**}
-    suffix=${leaf#**}
+    prefix=${leaf%%"*"*}
+    suffix=${leaf#*"*"}
     for entry in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
       name=${entry##*/}
       if [ "$leaf" = "$prefix" ]; then
