@@ -1,7 +1,7 @@
 //! T3: the real trace API and a prebuilt configured bridge share retained files.
 use super::*;
 use echo_bridge::bridge_trace::Trace;
-use std::{fs, io::Write as _, os::unix::fs::PermissionsExt as _};
+use std::{fs, os::unix::fs::PermissionsExt as _};
 
 const MIB: u64 = 1024 * 1024;
 const SIZE: u64 = 40 * MIB;

@@ -162,7 +162,7 @@ impl Trace {
             path,
             mode,
             world.unwrap_or_else(Controller::new),
-            config.map(|config| config.trace).unwrap_or_default(),
+            config.map_or_default(|config| config.trace),
         )
     }
 

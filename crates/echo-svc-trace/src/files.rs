@@ -192,13 +192,13 @@ mod tests {
         let path = std::env::temp_dir().join(format!("echo-trace-short-write-{}", std::process::id()));
         let mut active = create(&path).unwrap();
         let result = (|| {
-            active.append(b"{}\n", |file, row| file.write_all(row))?;
+            active.append(b"{}\n", Write::write_all)?;
             let error = active.append(b"[1]\n", |file, row| {
                 file.write_all(&row[..2])?;
                 Err(io::Error::other("interrupted row"))
             });
             let failed = fs::read(&path)?;
-            active.append(b"[1]\n", |file, row| file.write_all(row))?;
+            active.append(b"[1]\n", Write::write_all)?;
             Ok::<_, io::Error>((error, failed, fs::read(&path)?))
         })();
         drop(active);

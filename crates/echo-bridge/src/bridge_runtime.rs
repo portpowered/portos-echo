@@ -209,7 +209,7 @@ fn sim_trace(
         &settings.trace,
         mode,
         world.unwrap_or_else(crate::bridge_world::Controller::new),
-        settings.config.as_ref().map(|config| config.trace).unwrap_or_default(),
+        settings.config.as_ref().map_or_default(|config| config.trace),
     )
 }
 

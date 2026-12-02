@@ -410,9 +410,8 @@ impl<C: LinkConnector, P: MediaPeer, F: AsyncFnMut() -> Result<P, Error>> Stage<
         let grant = self.grant;
         let termination = super::voice_kill::Termination::default();
         let (ready, served) = (Cell::new(None), Cell::new(false));
-        let mut host = options.host.clone();
+        let (mut host, mut voice) = (options.host.clone(), options.voice.clone());
         host.deadline = Instant::now() + self.budget;
-        let mut voice = options.voice.clone();
         let recovering = grant.health.state.borrow().relink_required && grant.account.is_some();
         voice.session.muted = link
             .muted()
