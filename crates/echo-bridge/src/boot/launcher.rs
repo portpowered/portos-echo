@@ -72,7 +72,7 @@ pub(crate) fn prepare_paired_screen(
         return Err("invalid installed screen pairing");
     }
     let url = echo_screen_server::page_url(
-        &format!("http://{listen}"),
+        &format!("http://127.0.0.1:{}", listen.port()),
         &echo_contracts::secret::Secret::new(token.to_owned()),
     )
     .map_err(|_| "build paired screen URL")?;

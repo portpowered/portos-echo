@@ -24,7 +24,7 @@ runtime assets and retain the selected previous bridge and its embedded screen.
 - `echo-install-setup.sh` maps to the boot role's screen installation and the native account, wake and doctor
   operations. The host confirms a changed boot ID before preparing the paired screen and starting account setup.
 
-### Deferred
+### Deferred from C1
 
 - Screen Presentation in World and the simulated lip-sync and pacing goldens remain at C1-WORLD.
 - In-process Codex and `tools: parity ok` remain at B2-PARITY. The installer prints the observed device checks.

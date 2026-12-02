@@ -201,7 +201,8 @@ Building, testing and running from source is supported on Linux only; `echo-setu
 Install Rust through rustup (`rust-toolchain.toml` pins the toolchain), then follow
 [Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo`, `make build-codex-armv7`,
 `make build-echo-screen` and `scripts/echo-install.sh`. `make dist DIST_VERSION=X.Y.Z` builds the release assets
-listed under [Release assets and maintenance](#release-assets-and-maintenance). Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate; locally, run
+listed under [Release assets and maintenance](#release-assets-and-maintenance).
+Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate. Locally, run
 focused targets such as `make test-unit`, `make test-sim` or `make lint-docs` for the paths you change.
 Device operations are operator-run only.
 
