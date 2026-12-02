@@ -151,22 +151,10 @@ async fn configured_outages() {
     for (attempt, delay, failures, recoveries) in [(1, 1000, 1, 0), (2, 2000, 1, 0), (3, 4000, 2, 1)] {
         timeout_probe(&mut process, &mut peer, address).await;
         if attempt != 2 {
-            let row = wait_rows(&path, "bridge.recovering", failures).await;
-            assert_eq!(row["attempt"], attempt);
-            assert_eq!(row["reason"], "deadline");
-            assert_eq!(row["delay_ms"], delay);
+            assert_probe_failure(&path, attempt, delay, failures).await;
         }
         assert_counts(&path, failures, recoveries);
-        advance(&mut process, delay + 1).await;
-        // The retry delay is simulated, but the replacement child starts on
-        // host time. Leave its startup timeout untouched while it authenticates.
-        let replacement = tokio::time::timeout(Duration::from_secs(4), ready(&listener, &mut process)).await;
-        assert!(
-            replacement.is_ok(),
-            "retry {attempt} did not reach ready: {:?}",
-            trace(&path)
-        );
-        peer = replacement.unwrap();
+        peer = restart_peer(&mut process, &listener, &path, attempt, delay).await;
         if attempt >= 2 {
             assert_probe_recovery(&mut process, &mut peer, &path, recoveries + 1).await;
         }
@@ -199,6 +187,32 @@ async fn timeout_probe(process: &mut Process, peer: &mut TcpStream, address: &st
         0
     );
     clock_until(process, "retry reports unhealthy", recovering(address)).await;
+}
+
+async fn assert_probe_failure(path: &Path, attempt: u64, delay: u64, failures: usize) {
+    let row = wait_rows(path, "bridge.recovering", failures).await;
+    assert_eq!(row["attempt"], attempt);
+    assert_eq!(row["reason"], "deadline");
+    assert_eq!(row["delay_ms"], delay);
+}
+
+async fn restart_peer(
+    process: &mut Process,
+    listener: &TcpListener,
+    path: &Path,
+    attempt: u64,
+    delay: u64,
+) -> TcpStream {
+    advance(process, delay + 1).await;
+    // The retry delay is simulated, but the replacement child starts on
+    // host time. Leave its startup timeout untouched while it authenticates.
+    let replacement = tokio::time::timeout(Duration::from_secs(4), ready(listener, process)).await;
+    assert!(
+        replacement.is_ok(),
+        "retry {attempt} did not reach ready: {:?}",
+        trace(path)
+    );
+    replacement.unwrap()
 }
 
 async fn assert_probe_recovery(process: &mut Process, peer: &mut TcpStream, path: &Path, recoveries: usize) {
