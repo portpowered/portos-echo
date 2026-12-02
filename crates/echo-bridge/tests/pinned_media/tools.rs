@@ -54,7 +54,7 @@ async fn t3_pinned_tools_native_direct_call_reports_mcp_failure() {
 
 /// The Echo's armv7 install is the app server alone. Every catalog model is
 /// code-mode-only, so a bridge tool that is only an `exec` callable cannot be
-/// called there at all: `exec` fails closed without `codex-code-mode-host`.
+/// called there at all. Observe a provider page-open and one direct bridge call.
 #[tokio::test]
 async fn t3_pinned_tools_native_direct_call_needs_no_code_mode_host() {
     let directory = tempfile::tempdir().unwrap();
@@ -64,7 +64,8 @@ async fn t3_pinned_tools_native_direct_call_needs_no_code_mode_host() {
     }
     assert!(!directory.path().join("codex-code-mode-host").exists());
     let (budget, search) = (ToolBudget::new(1, || Ok(7)), echo_config::WebSearch::Live);
-    let run = Box::pin(exercise_engine(alone, (false, false), budget, "gpt-6.1-sol", search));
+    let probe = (false, false, true);
+    let run = Box::pin(exercise_engine(alone, probe, budget, "gpt-6.1-sol", search));
     tokio::time::timeout(Duration::from_secs(25), run).await.unwrap();
 }
 
@@ -174,13 +175,13 @@ async fn exercise_search(
     model: &str,
     web_search: echo_config::WebSearch,
 ) {
-    let flags = (negative, exhausted);
+    let flags = (negative, exhausted, false);
     Box::pin(exercise_engine(binary(), flags, budget, model, web_search)).await;
 }
 
 async fn exercise_engine(
     engine: std::path::PathBuf,
-    (negative, exhausted): (bool, bool),
+    (negative, exhausted, page_open): (bool, bool, bool),
     budget: ToolBudget,
     model: &str,
     web_search: echo_config::WebSearch,
@@ -210,7 +211,8 @@ async fn exercise_engine(
     let ready: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
     let origin = ready["origin"].as_str().unwrap();
     let routes = LocalRoutes::new(origin, origin).unwrap();
-    let initialize = json!({"tools":catalog.tools(), "negative":negative, "exhausted":exhausted, "model":model,"web_search":web_search.as_str()});
+    let initialize = json!({"tools":catalog.tools(), "negative":negative, "exhausted":exhausted,
+        "model":model, "web_search":web_search.as_str(), "page_open":page_open});
     input.write_all(format!("{initialize}\n").as_bytes()).await.unwrap();
     let (commands, receive) = mpsc::channel(2);
     let (started, model_started) = tokio::sync::oneshot::channel();

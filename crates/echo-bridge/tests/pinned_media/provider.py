@@ -120,6 +120,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        if self.path == '/v1/alpha/search' and isinstance(delegation, tools_provider.PageOpen):
+            try:
+                with delegation.lock:
+                    reply = delegation.search(body)
+            except AssertionError as error:
+                emit({'failure': str(error), 'delegation': delegation.identity})
+                self.respond(400, b'{}')
+                return
+            self.respond(200, json.dumps(reply).encode())
+            return
         if self.path == '/skills-mcp' and isinstance(delegation, tools_provider.RunnerSkills):
             code, reply = delegation.mcp_response(body)
             self.respond(code, b'' if reply is None else json.dumps(reply).encode())
@@ -215,6 +225,9 @@ try:
             history = [] if delegation is None else delegation.history + delegation.outputs
             if 'native_extras' in command:
                 delegation = tools_provider.NativeExtras(command['tools'], command['native_extras'])
+                continue
+            if command.get('page_open'):
+                delegation = tools_provider.PageOpen(command['tools'], command['model'], command['web_search'])
                 continue
             delegation = tools_provider.Delegation(
                 command['tools'], command['negative'], command.get('exhausted', False),
