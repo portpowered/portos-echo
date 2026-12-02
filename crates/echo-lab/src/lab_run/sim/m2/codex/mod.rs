@@ -141,11 +141,9 @@ impl Case {
             .ok_or("m2: no embedded bridge process")?;
         let children = config::child_count(pid)?;
         self.codex_children = Some(children);
-        if children == 0 {
-            Ok(())
-        } else {
-            Err("m2: embedded bridge owns a child process".into())
-        }
+        (children == 0)
+            .then_some(())
+            .ok_or_else(|| "m2: embedded bridge owns a child process".into())
     }
 
     async fn exercise(&mut self, utterance: &Path) -> Result<(), String> {

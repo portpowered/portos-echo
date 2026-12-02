@@ -169,7 +169,10 @@ impl Case {
         if let Some(fixture) = self.parity {
             fixture.configure(root, origin, &mut command)?;
         }
-        self.bridge = Some(Process::start_bridge(&mut command, self.hold_model)?);
+        let observed = self.hold_model;
+        #[cfg(all(test, feature = "codex-embed"))]
+        let observed = observed || self.parity.is_some();
+        self.bridge = Some(Process::start_bridge(&mut command, observed)?);
         self.bridge
             .as_mut()
             .ok_or("m4: missing bridge")?

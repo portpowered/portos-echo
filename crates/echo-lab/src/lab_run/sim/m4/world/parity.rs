@@ -19,12 +19,13 @@ impl Fixture {
         } else {
             let (prefix, rest) = text.split_once("[[mcp.server]]").ok_or("B0: missing M4 MCP section")?;
             let (_, suffix) = rest.split_once("[screen]").ok_or("B0: missing M4 screen section")?;
-            format!("{prefix}[screen]{suffix}")
+            format!("{prefix}[mcp]\nserver = []\n\n[screen]{suffix}")
         };
         if self.embedded {
             text.push_str("launch = 'embedded'\n");
             crate::lab_run::sim::m2::codex::config::embedded_environment(command, origin);
         }
+        echo_config::BridgeConfig::from_toml_str(&text).map_err(|error| error.to_string())?;
         std::fs::write(path, text).map_err(|_| "B0: cannot write parity config".into())
     }
 
@@ -68,9 +69,17 @@ async fn t3_b0_codex_tool_declarations_match_same_release_child() {
     );
     assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
     let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    let [default_child, default_embed, configured_child, configured_embed] =
+        [default_child, default_embed, configured_child, configured_embed].map(Result::unwrap);
     assert_eq!(cli, default_embed, "CLI and embedded default declarations differ");
-    assert_parity(default_child, &default_embed);
-    assert_parity(configured_child, &configured_embed);
+    for (child, embedded) in [(&default_child, &default_embed), (&configured_child, &configured_embed)] {
+        assert_eq!(compare(child, embedded), Ok(()));
+        // Use the observed child declaration as the result of restoring both wrappers.
+        assert_eq!(
+            compare(child, child),
+            Err("embedded declaration exposes a code-mode wrapper")
+        );
+    }
     writeln!(
         std::io::stdout(),
         "B0_TOOL_PARITY default={} configured={} semantic_diff=[] exec_only=0 direct_receipt=test.echo/tool-local",
@@ -80,11 +89,10 @@ async fn t3_b0_codex_tool_declarations_match_same_release_child() {
     .unwrap();
 }
 
-async fn capture(options: &Options, configured: bool, embedded: bool) -> Value {
-    assert_eq!(
-        crate::lab_validate::load(&options.scenarios[0]).unwrap()["id"],
-        "m4-spoof-tool"
-    );
+async fn capture(options: &Options, configured: bool, embedded: bool) -> Result<Value, String> {
+    if crate::lab_validate::load(&options.scenarios[0])?["id"] != "m4-spoof-tool" {
+        return Err("B0: expected M4 scenario".into());
+    }
     let mut case = Case {
         parity: Some(Fixture { configured, embedded }),
         ..Case::default()
@@ -97,14 +105,19 @@ async fn capture(options: &Options, configured: bool, embedded: bool) -> Value {
         }),
     )
     .await;
-    let cleanup = case.close().await;
+    let cleanup = case.close().await.map_err(|error| case.failure(&error));
     let (completion, timing) = result
-        .expect("B0: M4 journey timed out")
-        .unwrap_or_else(|error| panic!("{}", case.failure(&error)));
-    cleanup.unwrap_or_else(|error| panic!("{}", case.failure(&error)));
-    assert_eq!(completion["run_id"], "run-1");
-    assert_eq!(timing.played, 9600);
-    case.snapshot["declarations"].take()
+        .map_err(|_| {
+            case.failure(&format!(
+                "B0: M4 timed out (configured={configured}, embedded={embedded})"
+            ))
+        })?
+        .map_err(|error| case.failure(&error))?;
+    cleanup?;
+    if completion["run_id"] != "run-1" || timing.played != 9600 {
+        return Err(case.failure("B0: M4 did not play the expected reply"));
+    }
+    Ok(case.snapshot["declarations"].take())
 }
 
 fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
@@ -115,21 +128,17 @@ fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(|namespace| namespace["tools"].as_array().unwrap())
 }
 
-fn assert_parity(mut child: Value, embedded: &Value) {
-    assert_eq!(exec_wrappers(&child), ["exec", "wait"], "child wrapper set differs");
-    assert!(
-        exec_wrappers(embedded).is_empty(),
-        "embedded declaration exposes a code-mode wrapper"
-    );
-    assert!(
-        declarations(embedded).all(|tool| tool["defer_loading"] != true),
-        "embedded declaration is deferred"
-    );
-    // This mutation reuses the real child observation to seed both wrappers.
-    assert_ne!(
-        &child, embedded,
-        "the parity comparison must reject the unfiltered child"
-    );
+fn compare(child: &Value, embedded: &Value) -> Result<(), &'static str> {
+    if exec_wrappers(child) != ["exec", "wait"] {
+        return Err("child wrapper set differs");
+    }
+    if !exec_wrappers(embedded).is_empty() {
+        return Err("embedded declaration exposes a code-mode wrapper");
+    }
+    if declarations(embedded).any(|tool| tool["defer_loading"] == true) {
+        return Err("embedded declaration is deferred");
+    }
+    let mut child = child.clone();
     for namespace in child.as_array_mut().unwrap() {
         if namespace["name"] == "functions" {
             namespace["tools"]
@@ -139,6 +148,7 @@ fn assert_parity(mut child: Value, embedded: &Value) {
         }
     }
     assert_eq!(&child, embedded, "model-facing declaration objects differ");
+    Ok(())
 }
 
 fn exec_wrappers(namespaces: &Value) -> Vec<&str> {

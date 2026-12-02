@@ -163,8 +163,14 @@ jobs:
           exit "$status"
       - name: Verify the declaration CLI and real same-release turns
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
+          CODEX_RELEASE=$(python3 -c 'import tomllib; print(tomllib.load(open("third_party/codex/embedded-source.toml", "rb"))["tag"])')
+          export CODEX_RELEASE
+          sh scripts/codex-app-server.sh
+          unset GH_TOKEN
           target/debug/echo-bridge codex tools --json | jq -e 'type == "array"'
           cargo nextest run --locked -p echo-lab --bin echo-lab --features codex-embed \
             --run-ignored only --config-file .github/nextest.toml --profile ci --no-tests fail \
