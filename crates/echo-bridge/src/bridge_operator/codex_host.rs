@@ -111,9 +111,9 @@ fn embedded(
     } else {
         super::codex_routes::restrictions(&mut local, config.web_search);
     }
-    local
-        .config_overrides
-        .push(("features.code_mode_host".into(), "false".into()));
+    for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
+        local.config_overrides.push((feature.into(), "false".into()));
+    }
     Supervisor::new_local(local, echo_codex_embed::Embedded).map_err(process_error)
 }
 

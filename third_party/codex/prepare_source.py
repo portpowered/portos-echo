@@ -27,6 +27,10 @@ ANDROID_TABLE = "[target.armv7-linux-androideabi.dependencies]"
 MODE_FILE = "codex-rs/exec-server/src/no_follow/unix.rs"
 BARE_MODE = re.compile(r"(?<!u32::from\()libc::(S_IF[A-Z]+)")
 MXC_SOURCE = "git+https://github.com/microsoft/mxc?rev="
+EMBEDDED_GIT_REQUIREMENTS = {
+    "mxc-sdk": MXC_SOURCE,
+    "nucleo": "git+https://github.com/helix-editor/nucleo.git?rev=",
+}
 MXC_HOSTS = 'any(target_os = "windows", target_os = "linux", target_os = "macos")'
 MXC_CALL = re.compile(r"^([ \t]*)crate::mxc_engine::run::\w+\(.*\);$")
 FUNCTION = re.compile(r"^(?:pub(?:\([a-z]+\))? )?(?:async )?fn ")
@@ -184,7 +188,77 @@ def version_private_paths(workspace, release, prepared_core):
         prepared = path_versions(workspace, path, text, release)
         if path == core_path or text != prepared:
             edits[path] = prepared
-    return edits.items()
+    return edits
+
+
+def version_locked_git(text, lock_text):
+    """Keep the two reviewed Git sources and make their locked versions explicit."""
+    original = tomllib.loads(text)
+    expected = copy.deepcopy(original)
+    dependencies = expected["workspace"].get("dependencies", {})
+    for name, prefix in EMBEDDED_GIT_REQUIREMENTS.items():
+        declared = dependencies.get(name, {})
+        if not declared or "version" in declared:
+            continue
+        rev = declared.get("rev")
+        if not isinstance(rev, str) or "git+" + declared.get("git", "") + "?rev=" != prefix:
+            raise PrepareError(f"embedded Git dependency identity changed: {name}")
+        matched = [p["version"] for p in packages(lock_text) if p["name"] == name
+                   and p.get("source", "").startswith(prefix + rev + "#")]
+        anchor = re.compile(rf"^{re.escape(name)}\s*=\s*\{{", re.MULTILINE)
+        if len(matched) != 1 or len(anchor.findall(text)) != 1:
+            raise PrepareError(f"embedded Git dependency version anchor changed: {name}")
+        declared["version"] = "=" + matched[0]
+        text = anchor.sub(lambda match: match[0] + f' version = "={matched[0]}",', text)
+    if tomllib.loads(text) != expected:
+        raise PrepareError("embedded Git dependency preparation changed unrelated fields")
+    return text
+
+
+def version_locked_openssl(text, lock_text):
+    original = tomllib.loads(text)
+    dependencies = original["workspace"].get("dependencies", {})
+    if dependencies.get("openssl-sys") != "*":
+        return text
+    matched = [p["version"] for p in packages(lock_text) if p["name"] == "openssl-sys"
+               and p.get("source") == "registry+https://github.com/rust-lang/crates.io-index"]
+    anchor = 'openssl-sys = "*"'
+    if len(matched) != 1 or text.count(anchor) != 1:
+        raise PrepareError("embedded OpenSSL version anchor changed")
+    version = "=" + matched[0]
+    dependencies["openssl-sys"] = version
+    prepared = text.replace(anchor, f'openssl-sys = "{version}"')
+    if tomllib.loads(prepared) != original:
+        raise PrepareError("embedded OpenSSL preparation changed unrelated fields")
+    return prepared
+
+
+def update_etherparse(text):
+    """Select the compatible registry patch that fixes RUSTSEC-2026-0596."""
+    original = tomllib.loads(text)
+    linux = original.get("target", {}).get('cfg(target_os = "linux")', {})
+    dependency = linux.get("dependencies", {}).get("etherparse", {})
+    if dependency.get("version") != "=0.21.0":
+        return text
+    anchor = 'etherparse = { version = "=0.21.0",'
+    if text.count(anchor) != 1:
+        raise PrepareError("embedded etherparse version anchor changed")
+    dependency["version"] = "=0.21.1"
+    prepared = text.replace(anchor, 'etherparse = { version = "=0.21.1",')
+    if tomllib.loads(prepared) != original:
+        raise PrepareError("embedded etherparse preparation changed unrelated fields")
+    return prepared
+
+
+def embedded_manifests(workspace, version, lock_text, prepared_core):
+    manifests = version_private_paths(workspace, version, prepared_core)
+    root = workspace / "Cargo.toml"
+    root_text = manifests.get(root, root.read_text(encoding="utf-8"))
+    manifests[root] = version_locked_openssl(version_locked_git(root_text, lock_text), lock_text)
+    sandbox = workspace / "linux-sandbox/Cargo.toml"
+    if sandbox.is_file():
+        manifests[sandbox] = update_etherparse(manifests.get(sandbox, sandbox.read_text(encoding="utf-8")))
+    return manifests.items()
 
 
 def gate_mxc(sdk):
@@ -258,7 +332,7 @@ def main(arguments):
     lock, version, local = align_lock(root)
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
-    manifests = version_private_paths(root / "codex-rs", version, manifest) if embedded else (manifest,)
+    manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
     # Nothing is written unless every step found its anchor.
     for path, text in (lock, modes, *manifests):
         path.write_text(text, encoding="utf-8")

@@ -1,4 +1,4 @@
-use codex_app_server_client::{InProcessAppServerRequestHandle, InProcessServerEvent};
+use codex_app_server_client::{InProcessAppServerClient, InProcessAppServerRequestHandle, InProcessServerEvent};
 use codex_app_server_protocol::{ClientNotification, ClientRequest, RequestId};
 use echo_codex::{
     codex_io::{LocalFuture, LocalProgress, LocalTransport},
@@ -9,13 +9,14 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde_json::{Value, json};
 use std::{future::pending, time::Duration};
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     time::timeout,
 };
 
 pub(crate) struct Transport {
     client: InProcessAppServerRequestHandle,
     events: mpsc::Receiver<InProcessServerEvent>,
+    commands: mpsc::Sender<Command>,
     retired: watch::Receiver<Option<RpcError>>,
     requests: FuturesUnordered<LocalFuture<'static, LocalProgress>>,
     acknowledgement: Option<LocalFuture<'static, ()>>,
@@ -27,6 +28,7 @@ impl Transport {
     pub(crate) fn new(
         client: InProcessAppServerRequestHandle,
         events: mpsc::Receiver<InProcessServerEvent>,
+        commands: mpsc::Sender<Command>,
         retired: watch::Receiver<Option<RpcError>>,
         limit: usize,
         deadline: Duration,
@@ -34,6 +36,7 @@ impl Transport {
         Self {
             client,
             events,
+            commands,
             retired,
             requests: FuturesUnordered::new(),
             acknowledgement: None,
@@ -71,27 +74,47 @@ impl Transport {
     }
 
     fn submit(&mut self, value: &Value) -> Result<bool, RpcError> {
-        let client = self.client.clone();
         if value.get("method").is_some() && value.get("id").is_some() {
             let request = serde_json::from_value(value.clone()).map_err(|_| RpcError::Malformed)?;
-            self.requests.push(Box::pin(call(client, request, self.deadline)));
+            self.requests
+                .push(Box::pin(call(self.client.clone(), request, self.deadline)));
             return Ok(true);
         }
-        self.acknowledgement = Some(if let Some(result) = value.get("result") {
+        let action = if let Some(result) = value.get("result") {
             let id: RequestId = serde_json::from_value(value["id"].clone()).map_err(|_| RpcError::Malformed)?;
-            let result = result.clone();
-            Box::pin(async move {
-                client
-                    .resolve_server_request(id, result)
-                    .await
-                    .map_err(|_| RpcError::Disconnected)
-            })
+            Action::Resolve(id, result.clone())
         } else {
             let notification: ClientNotification =
                 serde_json::from_value(value.clone()).map_err(|_| RpcError::Malformed)?;
-            Box::pin(async move { client.notify(notification).await.map_err(|_| RpcError::Disconnected) })
-        });
+            Action::Notify(notification)
+        };
+        let (acknowledge, response) = oneshot::channel();
+        self.commands
+            .try_send(Command { action, acknowledge })
+            .map_err(|_| RpcError::Disconnected)?;
+        self.acknowledgement = Some(Box::pin(async { response.await.map_err(|_| RpcError::Disconnected)? }));
         Ok(false)
+    }
+}
+
+enum Action {
+    Resolve(RequestId, Value),
+    Notify(ClientNotification),
+}
+
+/// The facade exposes these two operations on the event-stream owner only.
+pub(crate) struct Command {
+    action: Action,
+    acknowledge: oneshot::Sender<Result<(), RpcError>>,
+}
+
+impl Command {
+    pub(crate) async fn apply(self, client: &InProcessAppServerClient) {
+        let result = match self.action {
+            Action::Resolve(id, value) => client.resolve_server_request(id, value).await,
+            Action::Notify(notification) => client.notify(notification).await,
+        };
+        let _ = self.acknowledge.send(result.map_err(|_| RpcError::Disconnected));
     }
 }
 

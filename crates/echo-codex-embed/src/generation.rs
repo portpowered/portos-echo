@@ -1,4 +1,7 @@
-use crate::{startup, transport::Transport};
+use crate::{
+    startup,
+    transport::{Command, Transport},
+};
 use codex_app_server_client::{InProcessAppServerClient, InProcessServerEvent};
 use echo_codex::{
     codex_io::{LocalFuture, LocalTransport},
@@ -31,12 +34,20 @@ impl LocalLauncher for Embedded {
                 return Err(RpcError::Disconnected);
             };
             let (events, events_rx) = mpsc::channel(capacity);
+            let (commands, commands_rx) = mpsc::channel(1);
             let (retired, retired_rx) = watch::channel(None);
-            let io = Transport::new(client.request_handle(), events_rx, retired_rx, pending, deadline);
+            let io = Transport::new(
+                client.request_handle(),
+                events_rx,
+                commands,
+                retired_rx,
+                pending,
+                deadline,
+            );
             if ready_tx.send(io).is_err() {
                 return client.shutdown().await.map_err(|_| RpcError::Disconnected);
             }
-            serve(client, events, retired, stop_rx).await
+            serve(client, events, commands_rx, retired, stop_rx, deadline).await
         });
         Box::new(Generation {
             stop: Some(stop),
@@ -73,10 +84,12 @@ impl LocalGeneration for Generation {
 async fn serve(
     mut client: InProcessAppServerClient,
     events: mpsc::Sender<InProcessServerEvent>,
+    mut commands: mpsc::Receiver<Command>,
     retired: watch::Sender<Option<RpcError>>,
     mut stop: oneshot::Receiver<()>,
+    deadline: Duration,
 ) -> Result<(), RpcError> {
-    let reason = drain(&mut client, &events, &mut stop).await;
+    let reason = drain(&mut client, &events, &mut commands, &mut stop, deadline).await;
     retired.send_replace(Some(reason));
     client.shutdown().await.map_err(|_| RpcError::Disconnected)
 }
@@ -84,7 +97,9 @@ async fn serve(
 async fn drain(
     client: &mut InProcessAppServerClient,
     events: &mpsc::Sender<InProcessServerEvent>,
+    commands: &mut mpsc::Receiver<Command>,
     stop: &mut oneshot::Receiver<()>,
+    deadline: Duration,
 ) -> RpcError {
     let mut sample = DrainSample::new();
     let second = Duration::from_secs(1);
@@ -95,6 +110,19 @@ async fn drain(
             biased;
             _ = &mut *stop => break RpcError::Disconnected,
             _ = interval.tick() => sample.trace(),
+            command = commands.recv() => {
+                let Some(command) = command else {
+                    break RpcError::Disconnected;
+                };
+                tokio::select! {
+                    _ = &mut *stop => break RpcError::Disconnected,
+                    result = tokio::time::timeout(deadline, command.apply(client)) => {
+                        if result.is_err() {
+                            break RpcError::Deadline;
+                        }
+                    }
+                }
+            }
             event = client.next_event() => {
                 let Some(event) = event else {
                     break RpcError::Disconnected;

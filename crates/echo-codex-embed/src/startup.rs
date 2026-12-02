@@ -37,6 +37,9 @@ pub(crate) async fn start(
         .build()
         .await
         .map_err(|_| RpcError::Malformed)?;
+    if config.permissions.network.as_ref().is_some_and(|spec| spec.enabled()) {
+        return Err(RpcError::Malformed);
+    }
     let embedded_network_policy = EmbeddedNetworkPolicy::load(&loader_overrides).await;
     embedded_network_policy.activate(&mut config);
     let environment_manager = Arc::new(EnvironmentManager::without_environments(config.http_client_factory()));

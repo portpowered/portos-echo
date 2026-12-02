@@ -39,6 +39,7 @@ struct Case {
     playback: Value,
     clock: Value,
     bridge: Option<Process>,
+    codex_children: Option<usize>,
     provider: Option<provider::Provider>,
     collector: Option<tokio::task::JoinHandle<Result<(), String>>>,
     frames: Arc<Mutex<Vec<Value>>>,
@@ -100,6 +101,18 @@ impl Case {
             .ok_or("m2: missing bridge")?
             .expect("bridge.ready")
             .await?;
+        if config::embedded() {
+            let pid = self
+                .bridge
+                .as_ref()
+                .and_then(Process::id)
+                .ok_or("m2: no embedded bridge process")?;
+            let children = config::child_count(pid)?;
+            self.codex_children = Some(children);
+            if children != 0 {
+                return Err("m2: embedded bridge owns a child process".into());
+            }
+        }
         self.trace = read_trace(&self.trace_path)?;
         let address = self
             .trace
@@ -285,7 +298,7 @@ pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Va
         "calls":observed["calls"].as_array().map(Vec::len),
         "provider_wire":provider::valid(&observed), "refreshes":0, "provider":observed,
         "frames":state.frames.lock().ok().map(|f| f.clone()), "trace":state.trace.records,
-        "reply_pcm":state.playback, "playout_clock":state.clock});
+        "reply_pcm":state.playback, "playout_clock":state.clock, "codex_children":state.codex_children});
     let cleanup = if state.trace_path.is_file() {
         std::fs::remove_file(&state.trace_path)
             .and_then(|()| std::fs::remove_dir(&output))
