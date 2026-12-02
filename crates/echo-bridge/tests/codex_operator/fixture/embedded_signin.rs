@@ -147,6 +147,9 @@ async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let base = "http://127.0.0.1";
+    let workspace = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let https = "https://127.0.0.1";
+    let workspace_origin = format!("{https}:{}", workspace.local_addr().unwrap().port());
     std::fs::write(
         home.join("config.toml"),
         format!("chatgpt_base_url = \"{base}:{port}/backend-api\"\n"),
@@ -156,14 +159,21 @@ async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
         // A successful login refreshes managed configuration before publishing
         // completion. These routes keep that reload on the same test boundary.
         loop {
-            let mut stream = listener.accept().await.unwrap().0;
+            let mut stream = tokio::select! {
+                // Codex requires a syntactically valid HTTPS workspace origin.
+                // This fixture refuses optional workspace traffic on loopback.
+                accepted = workspace.accept() => {
+                    drop(accepted.unwrap());
+                    continue;
+                }
+                accepted = listener.accept() => accepted.unwrap().0,
+            };
             let request = bridge_wire_auth::request(&mut stream).await;
             let route = request.lines().next().unwrap();
             let reply = match route {
                 "GET /backend-api/wham/config/bundle HTTP/1.1" => json!({}),
                 "GET /backend-api/wham/settings/user HTTP/1.1" => json!({"commit_attribution_enabled":false}),
                 "GET /backend-api/wham/accounts/check HTTP/1.1" | "GET /api/codex/accounts/check HTTP/1.1" => {
-                    let workspace_origin = "https://chatgpt.com"; // lint-rules: allow-literal inert workspace routing value
                     json!({"accounts":[{"id":ACCOUNT,"workspace_backend_origin":workspace_origin,
                         "account_routing_override":"NO_CONSTRAINT"}]})
                 }
