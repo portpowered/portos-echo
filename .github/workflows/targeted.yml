@@ -47,7 +47,7 @@ jobs:
           export ECHO_SETUP_TEST_C1_DRIVER ECHO_SETUP_TEST_RAW_BASELINE=1
           ECHO_SETUP_TEST_C1_DRIVER=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "echo-bridge" and .profile.test) | .executable' "$RUNNER_TEMP/bridge.jsonl")
           test -x "$ECHO_SETUP_TEST_C1_DRIVER"
-          baseline=$(git rev-parse HEAD^)
+          baseline=$(git merge-base HEAD origin/main)
           printf 'Baseline sender source %s\n' "$baseline"
           git worktree add --detach "$RUNNER_TEMP/stage-baseline" HEAD
           cd "$RUNNER_TEMP/stage-baseline"
@@ -72,7 +72,7 @@ jobs:
       - name: Cross-build the Windows release executable
         run: |
           python3 - <<'PY'
-          import hashlib, importlib.util, pathlib, subprocess, tempfile
+          import hashlib, importlib.util, os, pathlib, shutil, subprocess, tempfile
           spec = importlib.util.spec_from_file_location("kit", "scripts/package-dist.py")
           kit = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(kit)
@@ -88,5 +88,13 @@ jobs:
                               "--bin", "echo-setup", "--target", target], cwd=kit.ROOT, env=env, check=True)
               exe = work / "setup-target" / target / "release" / "echo-setup.exe"
               digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+              shutil.copyfile(exe, pathlib.Path(os.environ["RUNNER_TEMP"]) / "echo-setup.exe")
               print(f"Windows kit source={sha} release={release} sha256={digest} bytes={exe.stat().st_size}")
           PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-echo-setup
+          path: ${{ runner.temp }}/echo-setup.exe
+          if-no-files-found: error
+          retention-days: 7

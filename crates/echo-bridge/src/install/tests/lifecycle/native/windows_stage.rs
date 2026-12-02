@@ -3,9 +3,9 @@ use super::*;
 const TRANSFER_MEMBER: &[u8] = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x1a\r\nB\r\n";
 const TRANSFER_SHA: &str = "ba5b789a246ee1da04e195c2407f8e57b9650685b2be6b0e67180a484debe879";
 
-fn native_bundle(fixture: &Fixture) -> PathBuf {
-    let root = bundle(fixture, "0.2.1");
-    stage_c1(fixture, "0.2.1", &apk_signer_fixture(1, b"updated screen"));
+fn native_bundle(fixture: &Fixture, version: &str) -> PathBuf {
+    let root = bundle(fixture, version);
+    stage_c1(fixture, version, &apk_signer_fixture(1, version.as_bytes()));
     let path = root.join("MANIFEST");
     let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let members = manifest["files"].as_object_mut().unwrap();
@@ -25,6 +25,17 @@ fn native_bundle(fixture: &Fixture) -> PathBuf {
     root
 }
 
+fn installed_native() -> (Fixture, service::Service) {
+    let mut fixture = Fixture::new(true);
+    fs::remove_file(fixture.path(format!("{START}/bin/next"))).unwrap();
+    native_bundle(&fixture, "0.2.0");
+    fixture.write("data/local/stage/magiskpolicy", b"fake tool");
+    assert_eq!(fixture.call_staged(false, true), Ok("installed"));
+    seed_selection(fixture.root.path(), "current", false, 0);
+    let service = setup_service(&fixture);
+    (fixture, service)
+}
+
 fn assert_clean(fixture: &Fixture) {
     assert_eq!(fs::read(fixture.path("forwards.json")).unwrap(), b"[]");
     assert!(
@@ -40,12 +51,11 @@ fn assert_clean(fixture: &Fixture) {
 #[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
 fn t3_a2_windows_stage_update_twice_matches_linux() {
     for text_mode in [false, true] {
-        let (fixture, service) = installed_fixture();
-        seed_selection(fixture.root.path(), "current", false, 0);
+        let (fixture, service) = installed_native();
         if text_mode {
             fixture.write("windows-text-mode", b"");
         }
-        let release = native_bundle(&fixture);
+        let release = native_bundle(&fixture, "0.2.1");
         for receipt in ["parked 0.2.1", "unchanged 0.2.1"] {
             service::forward_replies(fixture.root.path(), service.screen_address, service.address).unwrap();
             let output = cli(&fixture, "update", &["--from-dir".as_ref(), release.as_os_str()]);
@@ -71,10 +81,9 @@ fn t3_a2_windows_stage_update_twice_matches_linux() {
 #[test]
 #[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
 fn t3_a2_windows_stage_refuses_unsafe_or_corrupt_input() {
-    let (fixture, _service) = installed_fixture();
+    let (fixture, _service) = installed_native();
     fixture.write("windows-text-mode", b"");
-    seed_selection(fixture.root.path(), "current", false, 0);
-    let release = native_bundle(&fixture);
+    let release = native_bundle(&fixture, "0.2.1");
     let retained = ["bin/current", "bin/.install/receipt.json", "bin/codex-app-server"]
         .map(|path| fixture.path(format!("{START}/{path}")));
     let before = retained.each_ref().map(|path| fs::read(path).unwrap());

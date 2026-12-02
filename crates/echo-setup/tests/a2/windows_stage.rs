@@ -81,10 +81,8 @@ pub(super) fn assert_native_bytes(root: &Scratch, transport: &str) -> Test {
 }
 
 pub(super) fn assert_stage_cleanup(root: &Scratch) -> Test {
-    assert!(
-        !fs::read_dir(root.0.join("data/local"))?
-            .filter_map(std::result::Result::ok)
-            .any(|entry| entry.file_name().to_string_lossy().starts_with("echo-setup-"))
-    );
+    for entry in fs::read_dir(root.0.join("data/local"))? {
+        assert!(!entry?.file_name().to_string_lossy().starts_with("echo-setup-"));
+    }
     Ok(())
 }

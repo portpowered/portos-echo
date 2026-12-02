@@ -170,7 +170,9 @@ fn t3_a2_install_keeps_the_api_key_private_and_skips_chatgpt_signin() -> Result 
     let fixture = retained()?;
     fs::write(fixture.0.join("windows-text-mode"), b"")?;
     let config = fixture.0.join("setup-config");
-    let contents = fs::read_to_string(&config)?.replace("mode = \"chatgpt\"", "mode = \"api_key\"");
+    let contents = fs::read_to_string(&config)?
+        .replace("mode = \"chatgpt\"", "mode = \"api_key\"")
+        .replace('\n', "\r\n");
     fs::write(&config, &contents)?;
     fs::write(
         fixture.0.join("api-key-status-reply"),
