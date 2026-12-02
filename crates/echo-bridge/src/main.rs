@@ -150,6 +150,7 @@ fn outcome(result: Result<(), Error>) -> ExitCode {
                 | Error::CodexHomeRequired
                 | Error::CodexHome
                 | Error::CodexBinary
+                | Error::CodexEmbedUnavailable
                 | Error::CodexCaFile
                 | Error::CodexImport
                 | Error::State(_) => ExitCode::from(2),

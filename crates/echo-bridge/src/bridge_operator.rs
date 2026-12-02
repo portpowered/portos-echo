@@ -92,8 +92,11 @@ impl Command {
         if matches!(self.operation, OperatorCommand::ImportCodex { .. }) {
             return Err(Error::CodexImport);
         }
-        if !matches!(self.operation, OperatorCommand::KillSwitch { .. }) && config.codex.home.is_none() {
-            return Err(Error::CodexHomeRequired);
+        if !matches!(self.operation, OperatorCommand::KillSwitch { .. }) {
+            codex_host::check_launch(config.codex.launch)?;
+            if config.codex.home.is_none() {
+                return Err(Error::CodexHomeRequired);
+            }
         }
         Ok(Prepared {
             config,

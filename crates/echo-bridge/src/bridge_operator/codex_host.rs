@@ -45,12 +45,21 @@ pub(crate) fn process_error(error: ProcessError) -> Error {
     }
 }
 
+pub(crate) fn check_launch(launch: CodexLaunch) -> Result<Launch, Error> {
+    match launch {
+        CodexLaunch::Subcommand => Ok(Launch::Subcommand),
+        CodexLaunch::Standalone => Ok(Launch::Standalone),
+        CodexLaunch::Embedded => Err(Error::CodexEmbedUnavailable),
+    }
+}
+
 pub(crate) async fn routed_supervisor(
     config: &CodexConfig,
     mode: LiveMode,
     credential_source: Option<&Path>,
     routes: Option<&super::LocalRoutes>,
 ) -> Result<Supervisor, Error> {
+    let launch = check_launch(config.launch)?;
     let home = config.home.clone().ok_or(Error::CodexHomeRequired)?;
     let binary = match &config.binary {
         Some(binary) => binary.clone(),
@@ -58,10 +67,6 @@ pub(crate) async fn routed_supervisor(
     };
     executable(&binary)?;
     let certificates = config.ca_file.as_deref().map(certificates).transpose()?;
-    let launch = match config.launch {
-        CodexLaunch::Subcommand => Launch::Subcommand,
-        CodexLaunch::Standalone => Launch::Standalone,
-    };
     let web_search = config.web_search;
     let mut config = SupervisorConfig::new(binary, home);
     config.launch = launch;
