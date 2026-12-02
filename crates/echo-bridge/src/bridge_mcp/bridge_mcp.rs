@@ -172,6 +172,8 @@ impl Runtime {
         epoch: Option<u64>,
         account: Option<Account>,
     ) -> Result<Self, Error> {
+        let mut trace = trace;
+        let client = open_client(&settings, epoch, &mut trace).await?;
         let token = bridge_control::pairing(&settings.pairing_file)?;
         let listener = tokio::net::TcpListener::bind(settings.listen)
             .await
@@ -180,9 +182,7 @@ impl Runtime {
         let (send, receive) = mpsc::channel(1);
         let operator = bridge_operations::Operator::new(send);
         let grant = Arc::new(Grant {
-            client: AuthClient::open_configured(settings.options, epoch, settings.ca_pem.as_deref())
-                .await
-                .map_err(Error::Mcp)?,
+            client,
             rejected: AtomicBool::new(false),
             presentation,
             failed: AtomicBool::new(false),
@@ -232,6 +232,29 @@ impl Drop for Runtime {
             task.abort();
         }
     }
+}
+
+/// Open the grant store. When it is unreadable or holds no grant and a
+/// last-good grant differs, put that back and open once more; keep the first
+/// result when the restored copy holds no usable grant either.
+async fn open_client(
+    settings: &Settings,
+    epoch: Option<u64>,
+    trace: &mut crate::bridge_trace::Trace,
+) -> Result<AuthClient, Error> {
+    let open = || AuthClient::open_configured(settings.auth_options(), epoch, settings.ca_pem.as_deref());
+    let first = open().await;
+    let missing = match &first {
+        Ok(client) => !client.has_grant(),
+        Err(error) => *error == AuthError::Storage,
+    };
+    let Some(attempt) = missing.then(|| crate::bridge_state::portos_grant(trace)).flatten() else {
+        return first.map_err(Error::Mcp);
+    };
+    let second = open().await;
+    let admitted = second.as_ref().is_ok_and(AuthClient::has_grant);
+    attempt.settle(admitted, Some(trace));
+    if admitted { second } else { first }.map_err(Error::Mcp)
 }
 
 pub(crate) fn category(error: &AuthError) -> &'static str {

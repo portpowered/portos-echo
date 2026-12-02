@@ -94,6 +94,17 @@ impl BridgeConfig {
         Self::from_toml_str_with_warnings(&input)
     }
 
+    /// Check a settings overlay file against this base without applying it. The
+    /// bridge's start-up fallback checks a last-known-good copy before restoring it.
+    /// A missing file is the empty overlay, which is valid.
+    ///
+    /// # Errors
+    /// The same diagnostics [`Self::load_effective`] turns into an ignored-overlay warning.
+    pub fn check_overlay(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
+        let (overlay, _) = config_settings::read_overlay(path.as_ref())?;
+        overlay.apply_to(self).map(|_| ())
+    }
+
     /// The model a delegated thread starts with: the configured one
     /// ([`Self::codex_model`]), else [`DEFAULT_DELEGATE_MODEL`].
     #[must_use]

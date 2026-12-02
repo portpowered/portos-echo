@@ -2,6 +2,7 @@ use super::*;
 use echo_config::SettingsOverlay;
 
 mod endpoint;
+mod fallback;
 mod muse;
 mod speed;
 

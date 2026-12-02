@@ -1,4 +1,6 @@
-use echo_bridge::{Error, bridge_input, bridge_mcp, bridge_operator, bridge_runtime, bridge_time::clock_command};
+use echo_bridge::{
+    Error, bridge_input, bridge_mcp, bridge_operator, bridge_runtime, bridge_state, bridge_time::clock_command,
+};
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
 #[path = "boot/mod.rs"]
@@ -13,6 +15,7 @@ fn main() -> ExitCode {
     match args.peek().and_then(|arg| arg.to_str()) {
         Some("device") => return device(args.skip(1)),
         Some("boot") => return boot::dispatch(args.skip(1)),
+        Some("state") => return state(args.skip(1)),
         #[cfg(any(target_os = "android", target_os = "linux"))]
         Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1)),
         Some("wifi") => return ExitCode::from(echo_bridge::device_wifi::usb_command(args.skip(1))),
@@ -60,6 +63,10 @@ fn bridge(args: &[String]) -> ExitCode {
         Err(error) => return input_error(&error),
         Ok(None) => (),
     }
+    // Repair broken config or settings from last-good before they are read.
+    if !lab_requested {
+        bridge_state::boot(args);
+    }
     let settings = match bridge_input::parse_with_lab_socket(args, lab, lab_socket).and_then(|settings| {
         settings
             .map(|mut settings| {
@@ -88,6 +95,18 @@ fn bridge(args: &[String]) -> ExitCode {
         return outcome(echo_bridge::bridge_voice::execute_process(settings));
     }
     outcome(runtime().and_then(|runtime| runtime.block_on(bridge_runtime::execute_wyoming(settings))))
+}
+
+fn state(args: impl Iterator<Item = OsString>) -> ExitCode {
+    let command = args
+        .map(OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Error::Input)
+        .and_then(|args| bridge_state::parse(&args));
+    match command {
+        Ok(command) => outcome(command.execute(&mut std::io::stdout())),
+        Err(error) => input_error(&error),
+    }
 }
 
 fn mcp_operator(command: bridge_mcp::Command) -> ExitCode {
@@ -132,7 +151,8 @@ fn outcome(result: Result<(), Error>) -> ExitCode {
                 | Error::CodexHome
                 | Error::CodexBinary
                 | Error::CodexCaFile
-                | Error::CodexImport => ExitCode::from(2),
+                | Error::CodexImport
+                | Error::State(_) => ExitCode::from(2),
                 _ => ExitCode::FAILURE,
             }
         }

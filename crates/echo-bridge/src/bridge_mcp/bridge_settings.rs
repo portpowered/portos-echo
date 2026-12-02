@@ -48,6 +48,21 @@ impl Settings {
         }))
     }
 
+    /// A fresh copy of the grant store options, for reopening the store.
+    pub(crate) fn auth_options(&self) -> AuthOptions<LinkClient> {
+        let options = &self.options;
+        AuthOptions {
+            resource_url: options.resource_url.clone(),
+            client_id: match &options.client_id {
+                LinkClient::Explicit(id) => LinkClient::Explicit(id.clone()),
+                LinkClient::Automatic { name } => LinkClient::Automatic { name: name.clone() },
+            },
+            scopes: options.scopes.clone(),
+            storage_dir: options.storage_dir.clone(),
+            request_timeout: options.request_timeout,
+        }
+    }
+
     pub(crate) fn ca_pem(config: &BridgeConfig) -> Result<Option<Vec<u8>>, Error> {
         config
             .codex

@@ -201,6 +201,11 @@ for line in sys.stdin:
                 mode = "api_key"
             elif state.get("auth_mode") != "chatgpt" or state.get("tokens") != {"access_token": "synthetic-chat-session"}:
                 mode = "signed-out"
+            rotate = mode_file.with_name("auth-rotate")
+            if mode != "signed-out" and state.get("auth_mode") == "chatgpt" and rotate.is_file():
+                # A token refresh rewrites the active auth.json after an admitted read.
+                auth_file.write_bytes(rotate.read_bytes())
+                rotate.unlink()
         if mode == "startup-network":
             try:
                 with socket.create_connection(("127.0.0.1", int(home.joinpath("provider-port").read_text()))):

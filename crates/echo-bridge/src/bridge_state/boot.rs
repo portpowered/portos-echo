@@ -1,0 +1,144 @@
+//! Start from last-good copies when the live config or settings overlay is broken.
+//!
+//! Runs once per bridge process, before the config is parsed. It takes the run
+//! lock, repairs `bridge.toml` and then the settings overlay from last-good when
+//! they fail to load or validate and the copy passes, keeps each broken file as
+//! `<name>.rejected-<stamp>`, and installs the store the runtime hooks use.
+use super::{STORE, Store, layout, store_io};
+use crate::bridge_trace::Trace;
+use echo_config::BridgeConfig;
+use serde_json::json;
+use std::{
+    fs::{File, OpenOptions, TryLockError},
+    io::Write as _,
+    path::{Path, PathBuf},
+};
+
+/// A restored item, for the trace, stderr and the screen warning.
+struct Restored {
+    item: &'static str,
+    file: &'static str,
+}
+
+/// Prepare this bridge run. Without `--config`, or while another bridge holds the
+/// run lock, nothing is read or written and the hooks stay inactive.
+pub fn boot(args: &[String]) {
+    let Some(config_path) = flag(args, "--config").map(PathBuf::from) else {
+        return;
+    };
+    let private = layout::private_dir(&config_path);
+    let Some(lock) = run_lock(&private) else { return };
+    let mut restored = Vec::new();
+    let mut failed = Vec::new();
+    match repair_config(&config_path, &private) {
+        Ok(true) => restored.push(Restored { item: "config", file: "bridge.toml" }),
+        Ok(false) => (),
+        Err(reason) => failed.push(("config", reason)),
+    }
+    let trace = flag(args, "--trace").map(PathBuf::from);
+    let Ok(base) = BridgeConfig::load(&config_path) else {
+        if let Some(path) = &trace {
+            record(path, "chatgpt", &restored, &failed);
+        }
+        return;
+    };
+    let layout = layout::Layout::new(&config_path, &base);
+    match repair_settings(&layout, &base) {
+        Ok(true) => restored.push(Restored { item: "settings", file: "settings.toml" }),
+        Ok(false) => (),
+        Err(reason) => failed.push(("settings", reason)),
+    }
+    if let Some(path) = &trace {
+        record(path, layout.mode_name(), &restored, &failed);
+    }
+    let warning = (!restored.is_empty()).then(|| {
+        let files: Vec<_> = restored.iter().map(|restored| restored.file).collect();
+        format!("{}: started from the last-known-good copy", files.join(", "))
+    });
+    if let Some(warning) = &warning {
+        let _ = writeln!(std::io::stderr(), "echo-bridge: {warning}");
+    }
+    let _ = STORE.set(Store {
+        layout,
+        base,
+        trace,
+        warning,
+        attempted: std::sync::Mutex::default(),
+        _lock: lock,
+    });
+}
+
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let position = args.iter().position(|arg| arg == name)?;
+    args.get(position + 1).map(String::as_str)
+}
+
+/// The exclusive run lock for this private directory, `None` when another
+/// process holds it or it cannot be opened.
+pub(super) fn run_lock(private: &Path) -> Option<File> {
+    let file = crate::bridge_private::file(OpenOptions::new().create(true).truncate(false).write(true))
+        .open(layout::lock_path(private))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Whether another process holds the run lock or the Codex home lease.
+pub(super) fn held(path: &Path) -> bool {
+    File::open(path).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
+/// `Ok(true)` when the live config was replaced by its last-good copy. A
+/// copy that does not validate is refused and the start-up error stands.
+fn repair_config(path: &Path, private: &Path) -> Result<bool, &'static str> {
+    if BridgeConfig::load_with_warnings(path).is_ok() {
+        return Ok(false);
+    }
+    let copy = private.join("last-good/current/bridge.toml");
+    let Some(bytes) = store_io::read_file(&copy).ok().flatten() else {
+        return Ok(false);
+    };
+    if BridgeConfig::load(&copy).is_err() {
+        return Err("invalid_copy");
+    }
+    replace(path, &bytes).map(|()| true)
+}
+
+fn repair_settings(layout: &layout::Layout, base: &BridgeConfig) -> Result<bool, &'static str> {
+    let Some(home) = &base.home else { return Ok(false) };
+    let live = home.dir.join("settings.toml");
+    if base.check_overlay(&live).is_ok() {
+        return Ok(false);
+    }
+    let copy = layout.current().join("home/settings.toml");
+    let Some(bytes) = store_io::read_file(&copy).ok().flatten() else {
+        return Ok(false);
+    };
+    if base.check_overlay(&copy).is_err() {
+        return Err("invalid_copy");
+    }
+    replace(&live, &bytes).map(|()| true)
+}
+
+/// Keep the broken file for inspection, then put the copy in its place.
+fn replace(live: &Path, copy: &[u8]) -> Result<(), &'static str> {
+    let now = crate::bridge_time::now();
+    let mode = std::fs::metadata(live).map_or(0o600, |metadata| {
+        std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o700
+    });
+    if let Some(broken) = std::fs::read(live).ok() {
+        store_io::keep_rejected(live, &broken, now).map_err(|_| "write")?;
+    }
+    store_io::write_atomic(live, copy, mode.max(0o600)).map_err(|_| "write")
+}
+
+fn record(path: &Path, mode: &'static str, restored: &[Restored], failed: &[(&str, &str)]) {
+    let Ok(mut trace) = Trace::open(path, mode) else { return };
+    for restored in restored {
+        let _ = trace.record("state.restored", None, json!({"item": restored.item}));
+    }
+    for (item, reason) in failed {
+        let _ = trace.record("state.restore_failed", None, json!({"item": item, "reason": reason}));
+    }
+    let _ = trace.finish();
+}

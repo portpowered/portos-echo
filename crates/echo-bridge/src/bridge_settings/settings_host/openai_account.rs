@@ -334,6 +334,10 @@ impl Account {
             Ok(())
         })
         .await;
+        if action == Action::Unlink && result.is_ok() {
+            // A deliberate sign-out must not come back from a last-good copy.
+            crate::bridge_state::forget(crate::bridge_state::Item::ChatgptAuth);
+        }
         self.settle(action, &result)
     }
 
