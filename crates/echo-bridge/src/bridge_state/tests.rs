@@ -138,7 +138,7 @@ fn publish_keeps_the_latest_set_and_two_dated_generations_owner_only() {
     assert_eq!(mode(&last_good.join("current/codex-home/auth.json")), 0o600);
     assert_eq!(store_io::display_time(UNIX_EPOCH), "1970-01-01T00:00:00Z");
     assert_eq!(
-        store_io::stamp(UNIX_EPOCH + Duration::from_secs(951_782_400)),
+        store_io::stamp(UNIX_EPOCH + Duration::from_hours(264_384)),
         "20000229T000000Z"
     );
 }

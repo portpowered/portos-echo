@@ -303,6 +303,22 @@ async fn state(fixture: &Fixture, args: &[&str], recorded: &mut Recorded) -> (Op
     (output.status.code(), stdout, stderr)
 }
 
+/// A running bridge holds the run lock: restore refuses and changes nothing.
+async fn refused_under_lock(fixture: &Fixture, recorded: &mut Recorded) {
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(fixture.directory.path().join("bridge.run.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let (code, stdout, stderr) = state(fixture, &["restore", "--tag", "t3-before"], recorded).await;
+    assert_eq!(
+        (code, stdout.as_str(), stderr.as_str()),
+        (Some(2), "", "echo-bridge: state: a bridge holds the run lock\n")
+    );
+    assert!(fs::read(fixture.home.join("auth.json")).unwrap() == API_SHAPED);
+    drop(lock);
+}
+
 #[tokio::test]
 #[ignore = "T3 requires prebuilt echo-bridge and local Python"]
 async fn state_cli_snapshot_list_restore_round_trip_and_lock_refusal() {
@@ -337,19 +353,7 @@ async fn state_cli_snapshot_list_restore_round_trip_and_lock_refusal() {
     fs::write(fixture.home.join("auth.json"), API_SHAPED).unwrap();
     fs::write(root.join("screen-token"), "changed").unwrap();
     fs::write(root.join("launch.sh"), "changed").unwrap();
-    // A running bridge holds the run lock: restore refuses and changes nothing.
-    let lock = fs::OpenOptions::new()
-        .write(true)
-        .open(root.join("bridge.run.lock"))
-        .unwrap();
-    lock.lock().unwrap();
-    let (code, stdout, stderr) = state(&fixture, &["restore", "--tag", "t3-before"], &mut recorded).await;
-    assert_eq!(
-        (code, stdout.as_str(), stderr.as_str()),
-        (Some(2), "", "echo-bridge: state: a bridge holds the run lock\n")
-    );
-    assert!(fs::read(fixture.home.join("auth.json")).unwrap() == API_SHAPED);
-    drop(lock);
+    refused_under_lock(&fixture, &mut recorded).await;
     let (code, stdout, _) = state(&fixture, &["restore", "--tag", "t3-before"], &mut recorded).await;
     assert_eq!(
         (code, stdout),
