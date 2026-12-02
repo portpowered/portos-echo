@@ -407,14 +407,16 @@ The A1b comparison used the same Linux toolchain, API and strip command.
 
 ### B0 embedded Codex
 
-The release build used Rust 1.100.0 and NDK 27.3.13750724 at Android API 24.
+The release build used Rust 1.100.0 and NDK 27.3.13750724 at Android API 24,
+with the optional screen APK payload omitted.
 The prepared Codex source was `rust-v0.173.0` at
 `fcff6f6317b59220fa4a928b10c8f75cc706960d`.
 
-| Measurement | Echo source `2a73320a` on 2026-12-02 |
+| Measurement | Echo source `f1a0c4c07bcd` on 2026-12-02 |
 | --- | ---: |
-| Stripped `armv7-linux-androideabi` release `echo-bridge` with `codex-embed` | 211,089,684 bytes |
+| Stripped `armv7-linux-androideabi` release `echo-bridge` with `codex-embed` | 211,146,132 bytes |
 
-The downloaded [embedded bridge artifact](https://github.com/portpowered/portos-echo/actions/runs/46888458629)
-contained one ELF32 ARM EABI5 executable with interpreter `/system/bin/linker`.
+The [hosted build](https://github.com/portpowered/portos-echo/actions/runs/46926711103) published
+`echo-bridge-codex-embed-armv7-f1a0c4c07bcd36dd956fde0af5d0f772ce95b643`.
+The downloaded artifact contained one ELF32 ARM EABI5 executable with interpreter `/system/bin/linker`.
 Its byte count matched the hosted build summary after NDK stripping.
