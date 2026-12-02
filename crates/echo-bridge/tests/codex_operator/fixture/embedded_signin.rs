@@ -59,7 +59,7 @@ impl Issuer {
         .unwrap()
     }
 
-    async fn start_login(&self, process: &mut Process) -> (TcpStream, bridge_wire_screen::ScreenEvents) {
+    async fn prompt(&self, process: &mut Process) -> String {
         let (stream, request) = self.request("/api/accounts/deviceauth/usercode").await;
         let request: Value = serde_json::from_str(&request).unwrap();
         assert!(request["client_id"].as_str().is_some_and(|id| !id.is_empty()));
@@ -72,18 +72,16 @@ impl Issuer {
         let url = format!("url: {}/codex/device", self.origin);
         assert_eq!(process.line().await, format!("code: {CODE}"));
         assert_eq!(process.line().await, url);
-        let screen = signin_screen(process).await;
-        let mut events = bridge_wire_screen::ScreenEvents::connect(screen.port()).await;
-        assert_eq!(
-            events.next("waiting for the device-code prompt").await.unwrap(),
-            Some(json!({"seq":1,"state":{"state":"ready","message":format!("code: {CODE}\n{url}\n")}}))
-        );
+        format!("code: {CODE}\n{url}\n")
+    }
+
+    async fn poll_login(&self) -> TcpStream {
         let (stream, body) = self.request("/api/accounts/deviceauth/token").await;
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap(),
             json!({"device_auth_id":DEVICE,"user_code":CODE})
         );
-        (stream, events)
+        stream
     }
 
     async fn exchange(&self, poll: TcpStream) -> Value {
@@ -146,7 +144,14 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     let auth = operator_config(root.path());
     let issuer = Issuer::bind().await;
     let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
-    let (poll, mut events) = issuer.start_login(&mut process).await;
+    let prompt = issuer.prompt(&mut process).await;
+    let address = signin_screen(&mut process).await;
+    let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
+    assert_eq!(
+        bridge_wire_screen::state(&mut screen).await,
+        json!({"state":"ready","message":prompt})
+    );
+    let poll = issuer.poll_login().await;
     assert!(!auth.exists());
     let mut busy = Process::spawn(&mut issuer.bridge(root.path(), "status"));
     busy.collect(2).await;
@@ -160,7 +165,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     process.collect(0).await;
     assert_eq!(process.stderr().await, "");
     assert_eq!(process.lines.next_line().await.unwrap(), None);
-    assert_eq!(events.next("waiting for screen release").await.unwrap(), None);
+    voice_entry::screen_ended(&mut screen).await;
     let before = std::fs::read(&auth).unwrap();
     let saved: Value = serde_json::from_slice(&before).unwrap();
     for key in ["id_token", "access_token", "refresh_token"] {
@@ -191,7 +196,13 @@ async fn t3_embedded_device_code_signin_refusal_keeps_existing_auth() {
     drop(owner);
     let issuer = Issuer::bind().await;
     let mut process = Process::spawn(&mut issuer.bridge(root.path(), "signin"));
-    let (poll, mut events) = issuer.start_login(&mut process).await;
+    let prompt = issuer.prompt(&mut process).await;
+    let mut events = bridge_wire_screen::ScreenEvents::connect(signin_screen(&mut process).await.port()).await;
+    assert_eq!(
+        events.next("waiting for the device-code prompt").await.unwrap(),
+        Some(json!({"seq":1,"state":{"state":"ready","message":prompt}}))
+    );
+    let poll = issuer.poll_login().await;
     respond(poll, 400, json!({"error":"synthetic-private-provider-error"})).await;
     assert_eq!(
         events.next("waiting for the relink error").await.unwrap(),
