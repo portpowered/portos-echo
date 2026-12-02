@@ -102,22 +102,22 @@ impl Drop for Fixture {
 #[tokio::test]
 async fn t3_install_help_and_usage_exit_before_effects() -> Result {
     const USAGE_ERROR: &str = "echo-setup: invalid usage; see --help\n";
-    let help = echo_setup::cli::HELP;
     let synopsis = "echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR]";
-    assert!(help.lines().any(|line| line.starts_with(synopsis)));
+    assert!(echo_setup::cli::HELP.lines().any(|line| line.starts_with(synopsis)));
     for (args, exit, stdout, stderr) in [
-        (&["install", "--help"][..], 0, help, ""),
+        (&["install", "--help"][..], 0, echo_setup::cli::HELP, ""),
         (&["install", "--unknown"][..], 2, "", USAGE_ERROR),
         (&["install", "--help", "--unknown"][..], 2, "", USAGE_ERROR),
     ] {
         let fixture = Fixture::without_setup()?;
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_echo-setup-test-adb"), fixture.0.join("adb"))?;
         let release = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let proxy = format!(concat!("http://127.0.0.1", ":{}"), release.local_addr()?.port());
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_echo-setup"));
         command
             .env_clear()
             .env("PATH", &fixture.0)
-            .env("HTTPS_PROXY", format!("http://{}", release.local_addr()?))
+            .env("HTTPS_PROXY", proxy)
             .stdin(std::process::Stdio::null())
             .args(args)
             .kill_on_drop(true);
