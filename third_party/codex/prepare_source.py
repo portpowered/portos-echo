@@ -279,7 +279,7 @@ def gate_code_mode_wrappers(workspace):
         "        || !turn_context.config.features.enabled(Feature::CodeModeHost)\n"
         "    {",
     )
-    return path, text.replace(anchor, gated)
+    return path, text
 
 
 def embedded_declaration_reader(workspace):
