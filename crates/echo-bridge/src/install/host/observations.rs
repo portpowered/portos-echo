@@ -327,7 +327,7 @@ fn run_evidence(trace: impl Read) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{run_evidence, satellite_connected};
+    use super::{Slot, run_evidence, running_status, satellite_connected};
     use std::fmt::Write as _;
 
     #[test]

@@ -440,13 +440,7 @@ fn t3_a2_device_install_rejects_symlink_and_parallel_writer() {
     assert_eq!(fixture.call(false), Err("open install file"));
     assert!(!fixture.path(format!("{START}/bin/.install")).exists());
     assert_eq!(fixture.host.calls, Vec::<String>::new());
-    let parsed = parse(
-        ["--magiskpolicy", "/local/../untrusted"]
-            .into_iter()
-            .map(OsString::from)
-            .collect(),
-    );
-    assert!(parsed.is_none());
+    assert!(parse(&["--magiskpolicy", "/local/../untrusted"].map(OsString::from)).is_none());
 }
 
 #[test]
