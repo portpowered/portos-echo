@@ -432,3 +432,27 @@ async fn call_profile_fields_are_independent_and_unset_request_is_unchanged() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn expired_admission_never_prepares_an_owner_and_ready_cancellation_wins() {
+    use echo_config::{CodexConfig, LiveMode};
+    let config = CodexConfig::default();
+    let deadline = Instant::now();
+    for (cancellation, expected) in [(false, Error::Deadline), (true, Error::Control)] {
+        let cancelled = async {
+            if !cancellation {
+                std::future::pending::<()>().await;
+            }
+        };
+        let result = with_host(
+            &config,
+            LiveMode::Chatgpt,
+            None,
+            deadline,
+            cancelled,
+            async |_| -> Result<(), Error> { unreachable!() },
+        )
+        .await;
+        assert_eq!(result, Err(expected));
+    }
+}
