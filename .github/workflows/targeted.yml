@@ -155,6 +155,32 @@ jobs:
           sim: 'true'
       - name: Prepare the Linux process observer
         run: command -v strace || sudo apt-get install -y strace
+      - name: Stage a scratch process-free Linux OS probe
+        run: |
+          cargo metadata --offline --locked --format-version 1 --features echo-bridge/codex-embed > "$RUNNER_TEMP/b1-metadata.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from shutil import copytree
+          temp = Path(os.environ["RUNNER_TEMP"])
+          metadata = json.loads((temp / "b1-metadata.json").read_text())
+          source, = [Path(pkg["manifest_path"]).parent for pkg in metadata["packages"] if pkg["name"] == "os_info"]
+          copied = temp / "echo-b1-os-info"
+          copytree(source, copied)
+          platform = copied / "src/linux/mod.rs"
+          text = platform.read_text()
+          text = text.replace("mod lsb_release;\n", "")
+          text = text.replace("lsb_release::get()\n        .or_else(file_release::get)", "file_release::get()")
+          text = text.replace("architecture, bitness, Info, Type", "Bitness, Info, Type")
+          text = text.replace("bitness::get();", "if usize::BITS == 64 { Bitness::X64 } else { Bitness::X32 };")
+          text = text.replace("architecture::get();", "nix::sys::utsname::uname().ok().and_then(|value| value.machine().to_str().ok().map(str::to_owned));")
+          if "file_release::get()" not in text or "bitness::get()" in text or "lsb_release" in text:
+              raise SystemExit("scratch process-free probe anchor missing")
+          platform.write_text(text)
+          config = Path(".cargo/config.toml")
+          config.write_text(f"paths = [{json.dumps(str(copied))}]\n" + config.read_text())
+          PY
       - name: Build the embedded bridge and run M2
         env:
           ECHO_LAB_M2_CODEX_LAUNCH: embedded
