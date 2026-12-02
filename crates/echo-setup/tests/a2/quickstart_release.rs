@@ -46,7 +46,8 @@ impl ReleaseKit {
 
     fn verify(&self) -> Result<VerifiedRelease<'_>> {
         let version = self.tag.strip_prefix('v').ok_or("invalid tag")?;
-        let manifest_command = readme::example(readme::quick_start(), "tar ", version);
+        let quick_start = readme::quick_start()?;
+        let manifest_command = readme::example(quick_start, "tar ", version)?;
         let archive = &manifest_command[2];
         assert_eq!(archive, &format!("echo-{version}-armv7.tar.gz"));
         let sums = fs::read_to_string(self.dir.join("SHA256SUMS"))?;
@@ -64,12 +65,13 @@ impl ReleaseKit {
         if manifest["version"] != version {
             return Err("manifest version differs from release tag".into());
         }
+        let legacy = legacy_section(quick_start)?;
         let section = match manifest["format"].as_u64() {
-            Some(format) if format == documented_format(readme::quick_start())? => readme::quick_start(),
-            Some(format) if format == documented_format(legacy_section())? => legacy_section(),
+            Some(format) if format == documented_format(quick_start)? => quick_start,
+            Some(format) if format == documented_format(legacy)? => legacy,
             _ => return Err("unsupported manifest format".into()),
         };
-        let argv = readme::install_command(section, version);
+        let argv = readme::install_command(section, version)?;
         self.checked_read(&sums, argv[0].strip_prefix("./").ok_or("invalid installer path")?)?;
         Ok(VerifiedRelease {
             kit: self,
@@ -101,33 +103,34 @@ struct VerifiedRelease<'a> {
     sums: String,
 }
 
-fn legacy_section() -> &'static str {
-    let (link, _) = readme::quick_start()
+fn legacy_section(quick_start: &str) -> Result<&'static str> {
+    let (link, _) = quick_start
         .split_once("](#1-root-your-echo-and-install-hassmic)")
-        .unwrap();
+        .ok_or("Quick start is missing the legacy installation link")?;
     assert!(link.ends_with("[Root your Echo and install hassmic"));
-    readme::README
+    let (_, section) = readme::README
         .split_once("### 1. Root your Echo and install hassmic")
-        .unwrap()
-        .1
+        .ok_or("README is missing the legacy installation heading")?;
+    let (section, _) = section
         .split_once("\n### ")
-        .unwrap()
-        .0
+        .ok_or("README is missing the heading after legacy installation")?;
+    Ok(section)
 }
 
 fn documented_format(section: &str) -> Result<u64> {
-    Ok(readme::example(section, "\"format\": ", "")[1].parse()?)
+    Ok(readme::example(section, "\"format\": ", "")?[1].parse()?)
 }
 
-fn select(kits: &[ReleaseKit]) -> Option<VerifiedRelease<'_>> {
+fn select(kits: &[ReleaseKit]) -> Result<Option<VerifiedRelease<'_>>> {
+    let quick_start = readme::quick_start()?;
     let mut verified = kits.iter().filter_map(|kit| kit.verify().ok());
-    let first = verified.next()?;
-    if first.section == readme::quick_start() {
-        return Some(first);
+    let Some(first) = verified.next() else {
+        return Ok(None);
+    };
+    if first.section == quick_start {
+        return Ok(Some(first));
     }
-    verified
-        .find(|release| release.section == readme::quick_start())
-        .or(Some(first))
+    Ok(verified.find(|release| release.section == quick_start).or(Some(first)))
 }
 
 fn bundle_archive(fixture: &Fixture, version: &str, format: u64) -> Result<Vec<u8>> {
@@ -186,28 +189,36 @@ async fn mirror(listener: &TcpListener, release: &VerifiedRelease<'_>) -> Result
 
 async fn refuse_policy(listener: &TcpListener, native: bool) -> Result {
     if native {
-        serve(listener, "CONNECT github.com:443 HTTP/1.1", "403 Forbidden", b"").await?;
+        let request = "CONNECT github.com:443 HTTP/1.1"; // lint-rules: allow-literal inert expected CONNECT line; the fake proxy replies 403 and opens no connection
+        serve(listener, request, "403 Forbidden", b"").await?;
     }
     Ok(())
+}
+
+fn loopback_url(listener: &TcpListener) -> Result<reqwest::Url> {
+    let mut url = reqwest::Url::parse("http://127.0.0.1")?;
+    url.set_port(Some(listener.local_addr()?.port()))
+        .map_err(|()| "invalid loopback port")?;
+    Ok(url)
 }
 
 async fn execute(fixture: &Fixture, release: &VerifiedRelease<'_>) -> Result<std::process::Output> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let proxy = TcpListener::bind("127.0.0.1:0").await?;
-    let native = release.section == readme::quick_start();
+    let native = release.section == readme::quick_start()?;
     let mut command = Command::new(release.kit.dir.join(&release.argv[0]));
     command
         .current_dir(&release.kit.dir)
         .env_clear()
         .env("PATH", &fixture.0)
         .env("ECHO_SETUP_TEST_ROOT", &fixture.0)
-        .env("HTTPS_PROXY", format!("http://{}", proxy.local_addr()?))
+        .env("HTTPS_PROXY", loopback_url(&proxy)?.as_str())
         .env("NO_PROXY", "127.0.0.1")
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .args(&release.argv[1..])
         .args(["--adb", env!("CARGO_BIN_EXE_echo-setup-test-adb")])
-        .args(["--release-base", &format!("http://{}", listener.local_addr()?)])
+        .args(["--release-base", loopback_url(&listener)?.as_str()])
         .arg("--json");
     if !native {
         // The Cargo executable stands in for the historical build with this embedded version.
@@ -238,7 +249,7 @@ async fn t3_quickstart_release_compat_prefers_verified_native_and_reaches_policy
         ReleaseKit::new(&fixture, LEGACY_VERSION, LEGACY_VERSION, 1)?,
         ReleaseKit::new(&fixture, VERSION, VERSION, 2)?,
     ];
-    let release = select(&kits).ok_or("no verified release")?;
+    let release = select(&kits)?.ok_or("no verified release")?;
     assert_eq!(release.version, VERSION);
     fs::write(fixture.0.join("no-hassmic"), "")?;
     fs::write(fixture.0.join("capture-a2"), "")?;
@@ -262,7 +273,7 @@ async fn t3_quickstart_release_compat_legacy_requires_hassmic_before_transfer() 
     for ready in [true, false] {
         let fixture = Fixture::new()?;
         let kits = [ReleaseKit::new(&fixture, LEGACY_VERSION, LEGACY_VERSION, 1)?];
-        let release = select(&kits).ok_or("no verified release")?;
+        let release = select(&kits)?.ok_or("no verified release")?;
         assert_eq!(release.version, LEGACY_VERSION);
         let section = release.section;
         let (prerequisites, _) = section.split_once("./echo-setup-").ok_or("missing legacy command")?;
@@ -330,9 +341,9 @@ fn t3_quickstart_release_compat_refuses_unverified_candidates() -> Result {
         kits[1].verify().err().ok_or("accepted unknown format")?.to_string(),
         "unsupported manifest format"
     );
-    assert!(select(&kits[..2]).is_none());
-    assert_eq!(select(&kits).map(|release| release.version), Some(LEGACY_VERSION));
-    assert!(select(&[]).is_none());
+    assert!(select(&kits[..2])?.is_none());
+    assert_eq!(select(&kits)?.map(|release| release.version), Some(LEGACY_VERSION));
+    assert!(select(&[])?.is_none());
 
     let archive = kits[2].dir.join(format!("echo-{LEGACY_VERSION}-armv7.tar.gz"));
     fs::write(archive, b"corrupt archive")?;
@@ -340,7 +351,7 @@ fn t3_quickstart_release_compat_refuses_unverified_candidates() -> Result {
         kits[2].verify().err().ok_or("accepted corrupt archive")?.to_string(),
         "checksum mismatch"
     );
-    assert!(select(&kits).is_none());
+    assert!(select(&kits)?.is_none());
     assert_eq!(fixture.ledger()?.len(), 0);
     Ok(())
 }

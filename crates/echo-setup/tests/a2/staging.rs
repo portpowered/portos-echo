@@ -92,7 +92,7 @@ async fn t3_c1_install_native_transaction() -> Test {
 
 async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
     let (root, mut options) = if native {
-        let argv = quickstart_readme::install_command(quickstart_readme::quick_start(), crate::cli::VERSION);
+        let argv = quickstart_readme::install_command(quickstart_readme::quick_start()?, crate::cli::VERSION)?;
         let mut parsed = Options::parse(argv.into_iter().skip(1).map(std::ffi::OsString::from))
             .map_err(|_| "invalid README invocation")?;
         parsed.timeout_seconds = 8;
