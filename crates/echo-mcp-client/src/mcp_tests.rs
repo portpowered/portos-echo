@@ -1,5 +1,5 @@
 use super::*;
-use crate::mcp_wire::{BODY_LIMIT, CATALOG_LIMIT, Sse, envelope, page, result};
+use crate::mcp_wire::{CATALOG_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT, Sse, envelope, page, result};
 use echo_config::McpAuth;
 use echo_contracts::secret::Secret;
 
@@ -81,7 +81,7 @@ async fn t1_no_network_for_provider_policy_capacity_and_invalid_arguments() {
     drop(permit);
     host.initialized.set(()).unwrap();
     assert_eq!(
-        host.call("test.echo", json!({"text":"x".repeat(BODY_LIMIT)})).await,
+        host.call("test.echo", json!({"text":"x".repeat(REQUEST_LIMIT)})).await,
         Err(McpError::Capacity)
     );
     host.ids.store(u64::MAX, Ordering::Relaxed);
@@ -215,7 +215,7 @@ fn t1_sse_rejects_wrong_event_invalid_utf8_and_exhausted_body() {
     assert_eq!(Sse::default().push(b"data: {}\n\n", 1), Err(McpError::Protocol));
     assert_eq!(Sse::default().push(&[255, b'\n'], 1), Err(McpError::Protocol));
     assert_eq!(
-        Sse::default().push(&vec![b'x'; BODY_LIMIT + 1], 1),
+        Sse::default().push(&vec![b'x'; RESPONSE_LIMIT + 1], 1),
         Err(McpError::Capacity)
     );
 }
@@ -266,4 +266,25 @@ impl TokenProvider for InvalidToken {
 async fn t1_invalid_bearer_is_rejected_before_network() {
     let host = McpClient::new(config("http://127.0.0.1:1/mcp"), InvalidToken, Duration::from_secs(1)).unwrap();
     assert_eq!(host.list().await, Err(McpError::TokenUnavailable));
+}
+
+#[test]
+fn t1_sse_accepts_a_tool_result_between_one_and_eight_mib() {
+    let content = json!([{"type":"text","text":"r".repeat(1_500_000)}]);
+    let frame = format!(
+        "data: {}
+
+",
+        json!({"jsonrpc":"2.0","id":7,"result":{"content":content}})
+    );
+    let mut parser = Sse::default();
+    let mut chunks = frame.as_bytes().chunks(16_384).peekable();
+    while let Some(chunk) = chunks.next() {
+        let value = parser.push(chunk, 7).unwrap();
+        if chunks.peek().is_some() {
+            assert_eq!(value, None);
+        } else {
+            assert_eq!(value, Some(json!({"content":content})));
+        }
+    }
 }

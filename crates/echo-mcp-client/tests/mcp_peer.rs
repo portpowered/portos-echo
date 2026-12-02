@@ -318,11 +318,11 @@ async fn t3_http_body_status_media_and_eof_fail_closed() {
             McpError::Protocol,
         ),
         (
-            Reply::Chunked("application/json", vec![b'x'; 1_048_577]),
+            Reply::Chunked("application/json", vec![b'x'; 8_388_609]),
             McpError::Capacity,
         ),
         (
-            Reply::Raw(200, "application/json", vec![b'x'; 1_048_577]),
+            Reply::Raw(200, "application/json", vec![b'x'; 8_388_609]),
             McpError::Capacity,
         ),
     ] {
@@ -346,6 +346,26 @@ async fn t3_initialization_notification_rejects_wrong_status_and_nonempty_body()
         let host = host(&peer.url, token);
         assert_eq!(host.call("test.echo", json!({})).await, Err(error));
         assert_eq!(peer.observations.lock().unwrap().len(), 2);
+        peer.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn t3_tool_result_between_one_and_eight_mib_arrives_whole_over_json_http() {
+    // A broad Port OS endpoint query returns well over 1 MiB of tool text.
+    let content = json!([{"type":"text","text":"r".repeat(1_500_000)}]);
+    let envelope = json!({"jsonrpc":"2.0","id":2,"result":{"content":content}});
+    for reply in [
+        Reply::Result(json!({"content":content})),
+        Reply::Chunked("application/json", serde_json::to_vec(&envelope).unwrap()),
+    ] {
+        let token = token();
+        let peer = Peer::start(vec![reply], token.clone()).await;
+        let host = host(&peer.url, token);
+        let result = host.call("test.echo", json!({})).await.unwrap();
+        assert_eq!(result.content, content);
+        assert!(!result.is_error);
+        assert_eq!(peer.observations.lock().unwrap().len(), 3);
         peer.shutdown().await;
     }
 }
