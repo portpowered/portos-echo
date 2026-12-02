@@ -14,6 +14,8 @@ const ISSUER_TIMEOUT: Duration = Duration::from_secs(8);
 struct Issuer {
     listener: TcpListener,
     origin: String,
+    proxy_origin: String,
+    deny_proxy: tokio::task::JoinHandle<()>,
 }
 
 impl Issuer {
@@ -21,7 +23,15 @@ impl Issuer {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = "http://127.0.0.1";
         let origin = format!("{base}:{}", listener.local_addr().unwrap().port());
-        Self { listener, origin }
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_origin = format!("{base}:{}", proxy.local_addr().unwrap().port());
+        let deny_proxy = tokio::spawn(refuse_proxy(proxy));
+        Self {
+            listener,
+            origin,
+            proxy_origin,
+            deny_proxy,
+        }
     }
 
     fn bridge(&self, root: &Path, verb: &str) -> Command {
@@ -34,8 +44,8 @@ impl Issuer {
                 "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
                 format!("{}/unexpected-refresh", self.origin),
             );
-        // Route unexpected requests to this listener too. Its exact method and path
-        // checks refuse any attempt to leave the fixture.
+        // Optional upstream traffic is refused by a dedicated loopback proxy.
+        // Issuer requests stay on the independently observed authorization listener.
         for key in [
             "HTTP_PROXY",
             "HTTPS_PROXY",
@@ -44,7 +54,7 @@ impl Issuer {
             "https_proxy",
             "all_proxy",
         ] {
-            command.env(key, &self.origin);
+            command.env(key, &self.proxy_origin);
         }
         command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
         command
@@ -119,6 +129,7 @@ impl Issuer {
     }
 
     async fn assert_no_extra_requests(&self) {
+        assert!(!self.deny_proxy.is_finished());
         // The bridge has exited. A queued connection can have been closed
         // before its HTTP request was sent, so inspect its request line.
         while let Some(connection) = std::future::poll_fn(|cx| {
@@ -139,6 +150,26 @@ impl Issuer {
                 None,
                 "unexpected request reached the issuer"
             );
+        }
+    }
+}
+
+impl Drop for Issuer {
+    fn drop(&mut self) {
+        self.deny_proxy.abort();
+    }
+}
+
+async fn refuse_proxy(listener: TcpListener) {
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut incoming = BufReader::new(socket);
+        let mut line = String::new();
+        if incoming.read_line(&mut line).await.is_ok_and(|length| length > 0) {
+            let mut socket = incoming.into_inner();
+            let _ = socket
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
         }
     }
 }
