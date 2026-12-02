@@ -25,6 +25,14 @@ def function_tools(tools):
     return expected + [{'type': 'web_search', 'external_web_access': True}]
 
 
+def response_stream(identity, item):
+    response = {'id': identity, 'status': 'completed', 'output': [item]}
+    events = [{'type': 'response.created', 'response': {'id': identity, 'status': 'in_progress', 'output': []}},
+              {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
+              {'type': 'response.completed', 'response': response}]
+    return ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps(event) + '\n\n' for event in events).encode()
+
+
 def exact(connection, count):
     result = b''
     while len(result) < count:
@@ -85,26 +93,28 @@ class Delegation:
     def respond(self, body):
         self.check_tools(body['tools'])
         assert body['model'] == 'gpt-5.4', 'wrong delegated model'
+        return self.respond_turn(body)
+
+    def respond_turn(self, body):
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
         assert index < 2, 'unexpected model retry'
         if index == 0:
             assert not outputs, 'premature tool output'
-            name, arguments = self.tool_call()
-            item = {'type': 'function_call', 'id': 'fc-local', 'call_id': 'tool-local',
-                    'name': name, 'arguments': arguments, 'status': 'completed'}
+            item = self.call_item()
         else:
             assert len(outputs) == 1 and outputs[0]['call_id'] == 'tool-local', 'tool identity mismatch'
             # The pinned engine encodes dynamic-tool content as a JSON text value.
             self.check_output(outputs[0]['output'])
             item = {'type': 'message', 'id': 'msg-local', 'role': 'assistant', 'status': 'completed',
                     'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
-        self.models.append({'tools': [tool['name'] for tool in body['tools'][:-1]], 'outputs': len(outputs)})
-        response = {'id': f'response-{index}', 'status': 'completed', 'output': [item]}
-        events = [{'type': 'response.created', 'response': {'id': response['id'], 'status': 'in_progress', 'output': []}},
-                  {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
-                  {'type': 'response.completed', 'response': response}]
-        return ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps(event) + '\n\n' for event in events).encode()
+        self.models.append({'tools': [tool['name'] for tool in self.expected_tools()[:-1]], 'outputs': len(outputs)})
+        return response_stream(f'response-{index}', item)
+
+    def call_item(self):
+        name, arguments = self.tool_call()
+        return {'type': 'function_call', 'id': 'fc-local', 'call_id': 'tool-local',
+                'name': name, 'arguments': arguments, 'status': 'completed'}
 
     def check_output(self, output):
         if self.negative:
@@ -129,6 +139,57 @@ class Delegation:
 
     def snapshot(self):
         return {'delegations': self.delegations, 'models': self.models, 'appends': self.appends}
+
+
+class ParityDelegation(Delegation):
+    def __init__(self, tools, configured):
+        super().__init__(tools, False)
+        self.configured = configured
+        self.declarations = None
+
+    def expected_tools(self):
+        expected = function_tools(self.tools)
+        if self.configured:
+            expected[1]['parameters']['properties']['ms'].pop('minimum')
+        return expected
+
+    def check_tools(self, tools):
+        if self.declarations is None:
+            self.declarations = tools
+        functions = [tool for namespace in tools if namespace['name'] == 'functions'
+                     for tool in namespace['tools']]
+        expected = self.expected_tools()[:-1]
+        names = {spec['name'] for spec in expected}
+        assert [tool for tool in functions if tool['name'] in names] == expected, 'direct M4 declarations differ'
+
+    def respond(self, body):
+        assert body['model'] == 'gpt-6.1-sol', 'wrong default delegate model'
+        blocks = [item['tools'] for item in body['input'] if 'tools' in item]
+        if not self.models:
+            assert 'tools' not in body and len(blocks) == 1, 'missing native declaration block'
+            self.check_tools(blocks[0])
+        if self.configured:
+            return self.respond_turn(body)
+        assert not self.models, 'unexpected default model retry'
+        assert not any(item.get('type') == 'function_call_output' for item in body['input'])
+        self.models.append({'tools': ['extend_session', 'end_session'], 'outputs': 0})
+        item = {'type': 'message', 'id': 'msg-local', 'role': 'assistant', 'status': 'completed',
+                'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
+        return response_stream('response-default', item)
+
+    def call_item(self):
+        return {**super().call_item(), 'namespace': 'functions'}
+
+    def append(self, value):
+        if self.configured:
+            return super().append(value)
+        assert len(self.models) == 1 and not self.appends
+        assert value['delegation_item_id'] == 'delegation-local'
+        assert value['content'] == [{'type': 'input_text', 'text': self.reply}]
+        self.appends.append(value['delegation_item_id'])
+
+    def snapshot(self):
+        return {**super().snapshot(), 'declarations': self.declarations}
 
 
 class MuseDelegation(Delegation):

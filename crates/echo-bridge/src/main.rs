@@ -29,6 +29,7 @@ fn main() -> ExitCode {
             }
             return outcome(screen_apk::version(std::io::stdout().lock()).map_err(|_| Error::Control));
         }
+        Some("codex") => return outcome(bridge_operator::codex_tools(args.skip(1), &mut std::io::stdout())),
         Some("notices") => {
             if args.nth(1).is_some() {
                 return input_error(&Error::Input);

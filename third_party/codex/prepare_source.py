@@ -282,6 +282,52 @@ def gate_code_mode_wrappers(workspace):
     return path, text.replace(anchor, gated)
 
 
+def embedded_declaration_reader(workspace):
+    """Project a speculative step through Codex's own router and serializers."""
+    additions = (
+        ("core/src/codex_thread.rs", "    /// Resolves the model selected for future turns",
+         """    /// Read the model-facing tools without admitting a turn.
+    pub async fn echo_tool_declarations(&self) -> CodexResult<Vec<serde_json::Value>> {
+        let turn = self.session.new_default_turn().await;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let step = self.session.capture_speculative_step_context(turn, &cancel).await?;
+        let specs = step.tool_router.model_visible_specs();
+        let tools = if step.settings.model_info.use_responses_lite {
+            codex_tools::create_tools_json_for_responses_lite(specs.iter())
+        } else {
+            codex_tools::create_tools_json_for_responses_api(&specs)
+        }?;
+        Ok(tools)
+    }
+
+"""),
+        ("app-server/src/in_process.rs", "impl ThreadPermissionsReader {\n",
+         """    /// Read declarations from a thread owned by this embedded server.
+    pub async fn echo_tool_declarations(&self, id: ThreadId) -> IoResult<Vec<serde_json::Value>> {
+        let manager = self.thread_manager.get().and_then(Weak::upgrade)
+            .ok_or_else(|| IoError::new(ErrorKind::BrokenPipe, "embedded app server is closed"))?;
+        let thread = manager.get_thread(id).await.map_err(|err| IoError::new(ErrorKind::NotFound, err))?;
+        thread.echo_tool_declarations().await.map_err(IoError::other)
+    }
+
+"""),
+        ("app-server-client/src/lib.rs", "    /// Reads effective permissions for a thread loaded in this embedded server.",
+         """    /// Read model-facing declarations without sending an RPC or starting a turn.
+    pub async fn echo_tool_declarations(&self, id: ThreadId) -> IoResult<Vec<serde_json::Value>> {
+        self.thread_permissions_reader.echo_tool_declarations(id).await
+    }
+
+"""),
+    )
+    for relative, anchor, method in additions:
+        path = workspace / relative
+        text = path.read_text(encoding="utf-8")
+        if text.count(anchor) != 1:
+            raise PrepareError(f"embedded declaration reader anchor must occur exactly once in {relative}")
+        replacement = anchor + method if anchor.endswith("\n") else method + anchor
+        yield path, text.replace(anchor, replacement)
+
+
 def gate_mxc(sdk):
     """Configure out, on hosts without it, the engine's calls into its `run` module.
 
@@ -354,9 +400,12 @@ def main(arguments):
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
     manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
-    wrappers = (gate_code_mode_wrappers(root / "codex-rs"),) if embedded else ()
+    embedded_sources = (
+        (gate_code_mode_wrappers(root / "codex-rs"), *embedded_declaration_reader(root / "codex-rs"))
+        if embedded else ()
+    )
     # Nothing is written unless every step found its anchor.
-    for path, text in (lock, modes, *manifests, *wrappers):
+    for path, text in (lock, modes, *manifests, *embedded_sources):
         path.write_text(text, encoding="utf-8")
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")
 

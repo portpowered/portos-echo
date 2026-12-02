@@ -98,7 +98,7 @@ pub(super) fn configure(
     Ok(())
 }
 
-fn embedded_environment(command: &mut Command, origin: &str) {
+pub(in crate::lab_run::sim) fn embedded_environment(command: &mut Command, origin: &str) {
     command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
     for key in [
         "HTTP_PROXY",

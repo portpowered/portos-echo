@@ -1,10 +1,12 @@
 //! In-process Codex app-server adapter for Echo.
 #![cfg(feature = "embedded")]
 
+mod declarations;
 mod generation;
 mod startup;
 mod transport;
 
+pub use declarations::tool_declarations;
 pub use generation::Embedded;
 
 /// Write the selected Codex release's license and complete NOTICE.

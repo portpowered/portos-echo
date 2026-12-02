@@ -40,6 +40,12 @@ impl Provider {
         Self::start(python, json!({"tools":[spec],"muse":reply}), (false, false)).await
     }
 
+    #[cfg(all(test, feature = "codex-embed"))]
+    pub(super) async fn start_parity(python: &str, configured: bool) -> Result<Self, String> {
+        let tools = if configured { catalog() } else { json!([]) };
+        Self::start(python, json!({"tools":tools,"parity":configured}), (false, false)).await
+    }
+
     async fn start(python: &str, configuration: Value, mode: (bool, bool)) -> Result<Self, String> {
         let mut command = tokio::process::Command::new(python);
         command
