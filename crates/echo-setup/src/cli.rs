@@ -63,9 +63,14 @@ impl Options {
     /// # Errors
     /// Returns a fixed category for invalid or conflicting arguments.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self> {
-        let mut arguments = arguments.into_iter();
+        let mut arguments = arguments.into_iter().peekable();
         let command = arguments.next().ok_or(Failure("usage"))?;
-        let command = command.to_str().ok_or(Failure("usage"))?.to_owned();
+        let command = command.to_str().ok_or(Failure("usage"))?;
+        let command = if command == "install" && arguments.next_if(|arg| arg == "--help").is_some() {
+            "--help"
+        } else {
+            command
+        };
         if ![
             "install",
             "update",
@@ -77,11 +82,11 @@ impl Options {
             "--help",
             "--version",
         ]
-        .contains(&command.as_str())
+        .contains(&command)
         {
             return Err(Failure("usage"));
         }
-        let mut result = Self::defaults(command);
+        let mut result = Self::defaults(command.to_owned());
         let mut seen = BTreeSet::new();
         while let Some(flag) = arguments.next() {
             let flag = flag.to_str().ok_or(Failure("usage"))?;

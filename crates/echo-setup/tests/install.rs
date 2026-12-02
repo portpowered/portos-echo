@@ -29,6 +29,12 @@ struct Fixture(PathBuf, Option<install_setup::Service>);
 
 impl Fixture {
     fn new() -> Result<Self> {
+        let mut fixture = Self::without_setup()?;
+        fixture.1 = Some(install_setup::Service::new(&fixture.0)?);
+        Ok(fixture)
+    }
+
+    fn without_setup() -> Result<Self> {
         let root = std::env::temp_dir().join(format!(
             "echo-setup-test-{}-{}",
             std::process::id(),
@@ -36,8 +42,7 @@ impl Fixture {
         ));
         fs::create_dir(&root)?;
         fs::write(root.join("devices"), "SYNTHETIC-DEVICE\tdevice\r\n")?;
-        let service = install_setup::Service::new(&root)?;
-        Ok(Self(root, Some(service)))
+        Ok(Self(root, None))
     }
 
     fn command(&self) -> Command {
@@ -47,8 +52,12 @@ impl Fixture {
     }
 
     fn install(&self) -> Command {
+        self.with_adb("install")
+    }
+
+    fn with_adb(&self, operation: &str) -> Command {
         let mut command = self.command();
-        command.args(["install", "--json", "--adb", env!("CARGO_BIN_EXE_echo-setup-test-adb")]);
+        command.args([operation, "--json", "--adb", env!("CARGO_BIN_EXE_echo-setup-test-adb")]);
         command
     }
 
@@ -87,6 +96,50 @@ impl Drop for Fixture {
         self.1.take();
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn t3_install_help_and_usage_exit_before_effects() -> Result {
+    const USAGE_ERROR: &str = "echo-setup: invalid usage; see --help\n";
+    let help = echo_setup::cli::HELP;
+    let synopsis = "echo-setup install [--install-path a2|legacy] [--version VERSION | --from-dir DIR]";
+    assert!(help.lines().any(|line| line.starts_with(synopsis)));
+    for (args, exit, stdout, stderr) in [
+        (&["install", "--help"][..], 0, help, ""),
+        (&["install", "--unknown"][..], 2, "", USAGE_ERROR),
+        (&["install", "--help", "--unknown"][..], 2, "", USAGE_ERROR),
+    ] {
+        let fixture = Fixture::without_setup()?;
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_echo-setup-test-adb"), fixture.0.join("adb"))?;
+        let release = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_echo-setup"));
+        command
+            .env_clear()
+            .env("PATH", &fixture.0)
+            .env("HTTPS_PROXY", format!("http://{}", release.local_addr()?))
+            .stdin(std::process::Stdio::null())
+            .args(args)
+            .kill_on_drop(true);
+        let output = tokio::select! {
+            biased;
+            contact = release.accept() => {
+                contact?;
+                return Err("installer contacted the release proxy".into());
+            }
+            output = command.output() => output?,
+        };
+        assert_eq!(
+            release.into_std()?.accept().err().as_ref().map(io::Error::kind),
+            Some(io::ErrorKind::WouldBlock),
+            "release contacts for {args:?}"
+        );
+        assert_eq!(fixture.ledger()?.len(), 0, "ADB calls for {args:?}");
+        assert_eq!(output.status.code(), Some(exit), "exit status for {args:?}");
+        assert_eq!(output.stdout, stdout.as_bytes(), "stdout for {args:?}");
+        assert_eq!(output.stderr, stderr.as_bytes(), "stderr for {args:?}");
+    }
+    Ok(())
 }
 
 fn private_output(output: &Output) -> Result<serde_json::Value> {
@@ -348,15 +401,9 @@ fn t3_update_verifies_before_stop_and_dispatches_shell_install_start() -> Result
     let bundle = fixture.bundle()?;
     let config = fixture.0.join("candidate.toml");
     fs::write(&config, b"synthetic candidate config")?;
-    let output = Command::new(env!("CARGO_BIN_EXE_echo-setup"))
-        .env("ECHO_SETUP_TEST_ROOT", &fixture.0)
-        .args([
-            "update",
-            "--json",
-            "--adb",
-            env!("CARGO_BIN_EXE_echo-setup-test-adb"),
-            "--from-dir",
-        ])
+    let output = fixture
+        .with_adb("update")
+        .arg("--from-dir")
         .arg(&bundle)
         .arg("--config")
         .arg(&config)
@@ -379,17 +426,7 @@ fn t3_update_verifies_before_stop_and_dispatches_shell_install_start() -> Result
     assert_eq!(commands[start + 1], "sh -s -- --device status");
     fs::remove_file(fixture.0.join("ledger"))?;
     fs::write(bundle.join("bin/echo-bridge"), "tampered")?;
-    let output = Command::new(env!("CARGO_BIN_EXE_echo-setup"))
-        .env("ECHO_SETUP_TEST_ROOT", &fixture.0)
-        .args([
-            "update",
-            "--json",
-            "--adb",
-            env!("CARGO_BIN_EXE_echo-setup-test-adb"),
-            "--from-dir",
-        ])
-        .arg(&bundle)
-        .output()?;
+    let output = fixture.with_adb("update").arg("--from-dir").arg(&bundle).output()?;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(private_output(&output)?["error"], "manifest_mismatch");
     assert_eq!(fixture.ledger()?, Vec::<Vec<String>>::new());
@@ -429,17 +466,7 @@ fn t3_install_and_update_require_observed_identity_and_matching_release_after_st
             if refused {
                 fs::write(fixture.0.join("status-refused"), b"")?;
             }
-            let output = fixture
-                .command()
-                .args([
-                    command,
-                    "--json",
-                    "--adb",
-                    env!("CARGO_BIN_EXE_echo-setup-test-adb"),
-                    "--from-dir",
-                ])
-                .arg(bundle)
-                .output()?;
+            let output = fixture.with_adb(command).arg("--from-dir").arg(bundle).output()?;
             assert_eq!(output.status.code(), Some(i32::from(error.is_some())));
             let result = private_output(&output)?;
             assert_eq!(result["ok"], error.is_none());
