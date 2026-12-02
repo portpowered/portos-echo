@@ -8,6 +8,7 @@ const CODE: &str = "TEST-CODE";
 const DEVICE: &str = "synthetic-device";
 const AUTHORIZATION: &str = "synthetic-authorization";
 const VERIFIER: &str = "synthetic-verifier";
+const ISSUER_TIMEOUT: Duration = Duration::from_secs(8);
 
 struct Issuer {
     listener: TcpListener,
@@ -48,19 +49,23 @@ impl Issuer {
         command
     }
 
-    async fn request(&self, path: &str) -> (TcpStream, String) {
-        tokio::time::timeout(OBSERVATION_TIMEOUT, async {
+    async fn request(&self, path: &str, process: &mut Process) -> (TcpStream, String) {
+        let receive = tokio::time::timeout(ISSUER_TIMEOUT, async {
             let mut stream = self.listener.accept().await.unwrap().0;
             let (headers, body) = bridge_wire_auth::request_body(&mut stream).await;
             assert_eq!(headers.lines().next().unwrap(), format!("POST {path} HTTP/1.1"));
             (stream, body)
-        })
-        .await
-        .unwrap()
+        });
+        tokio::select! {
+            received = receive => received.unwrap_or_else(|_| panic!("missing issuer request {path}")),
+            status = process.child.wait() => {
+                panic!("bridge exited before {path}: {status:?}; {}", process.stderr().await);
+            }
+        }
     }
 
     async fn prompt(&self, process: &mut Process) -> String {
-        let (stream, request) = self.request("/api/accounts/deviceauth/usercode").await;
+        let (stream, request) = self.request("/api/accounts/deviceauth/usercode", process).await;
         let request: Value = serde_json::from_str(&request).unwrap();
         assert!(request["client_id"].as_str().is_some_and(|id| !id.is_empty()));
         respond(
@@ -75,8 +80,8 @@ impl Issuer {
         format!("code: {CODE}\n{url}\n")
     }
 
-    async fn poll_login(&self) -> TcpStream {
-        let (stream, body) = self.request("/api/accounts/deviceauth/token").await;
+    async fn poll_login(&self, process: &mut Process) -> TcpStream {
+        let (stream, body) = self.request("/api/accounts/deviceauth/token", process).await;
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap(),
             json!({"device_auth_id":DEVICE,"user_code":CODE})
@@ -84,7 +89,7 @@ impl Issuer {
         stream
     }
 
-    async fn exchange(&self, poll: TcpStream) -> Value {
+    async fn exchange(&self, poll: TcpStream, process: &mut Process) -> Value {
         respond(
             poll,
             200,
@@ -93,7 +98,7 @@ impl Issuer {
             }),
         )
         .await;
-        let (stream, body) = self.request("/oauth/token").await;
+        let (stream, body) = self.request("/oauth/token", process).await;
         let fields = bridge_wire_auth::fields(&body);
         assert_eq!(fields["grant_type"], "authorization_code");
         assert_eq!(fields["code"], AUTHORIZATION);
@@ -151,7 +156,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
         bridge_wire_screen::state(&mut screen).await,
         json!({"state":"ready","message":prompt})
     );
-    let poll = issuer.poll_login().await;
+    let poll = issuer.poll_login(&mut process).await;
     assert!(!auth.exists());
     let mut busy = Process::spawn(&mut issuer.bridge(root.path(), "status"));
     busy.collect(2).await;
@@ -160,7 +165,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
         "echo-bridge: codex.home: private ownership unavailable\n"
     );
     assert_eq!(busy.lines.next_line().await.unwrap(), None);
-    let issued = issuer.exchange(poll).await;
+    let issued = issuer.exchange(poll, &mut process).await;
     assert_eq!(process.line().await, "signed in");
     process.collect(0).await;
     assert_eq!(process.stderr().await, "");
@@ -202,7 +207,7 @@ async fn t3_embedded_device_code_signin_refusal_keeps_existing_auth() {
         events.next("waiting for the device-code prompt").await.unwrap(),
         Some(json!({"seq":1,"state":{"state":"ready","message":prompt}}))
     );
-    let poll = issuer.poll_login().await;
+    let poll = issuer.poll_login(&mut process).await;
     respond(poll, 400, json!({"error":"synthetic-private-provider-error"})).await;
     assert_eq!(
         events.next("waiting for the relink error").await.unwrap(),
