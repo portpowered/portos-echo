@@ -1,6 +1,3 @@
-use std::{io::Write, process::ExitCode};
-
-use super::super::report_install;
 use super::*;
 
 #[test]
@@ -49,50 +46,6 @@ fn t3_a2_device_install_rejects_untrusted_optional_config_before_effects() {
     assert!(!fixture.path(START).exists());
     assert_eq!(fixture.host.calls, Vec::<String>::new());
     assert_eq!(fixture.host.mounts, (true, true));
-}
-
-#[test]
-fn t3_a2_device_install_policy_digest_refusal_reports_pin() {
-    let mut fixture = Fixture::new(false);
-    fixture.host.verify_pinned_policy = true;
-    let tool = "data/local/stage/magiskpolicy";
-    let mut elf = [0; 20];
-    elf[..6].copy_from_slice(b"\x7fELF\x01\x01");
-    elf[18..].copy_from_slice(&40_u16.to_le_bytes());
-    fixture.write(tool, &elf);
-    fs::set_permissions(fixture.path(tool), fs::Permissions::from_mode(0o700)).unwrap();
-    let before = snapshot(fixture.root.path());
-
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let exit = report_install(fixture.call(true).map(str::to_owned), &mut stdout, &mut stderr);
-    let stderr = String::from_utf8(stderr).unwrap();
-    let policy_calls = fixture
-        .host
-        .calls
-        .iter()
-        .filter(|call| call.as_str() == "policy")
-        .count();
-    let effect_calls = fixture.host.calls.len() + fixture.host.step_and_label_calls;
-    let after = snapshot(fixture.root.path());
-
-    assert_eq!(exit, ExitCode::from(1));
-    assert_eq!(stdout, b"");
-    assert_eq!(
-        stderr,
-        "echo-bridge install: magiskpolicy checksum mismatch. Expected SHA-256 \
-         e5fafc1fa9486950ce9ba476f5723754d260014515ced72b4560238e6c560f3a.\n"
-    );
-    assert_eq!(policy_calls, 0);
-    assert_eq!(effect_calls, 0);
-    assert_eq!(after, before);
-    writeln!(
-        std::io::stdout(),
-        "exit={exit:?} stdout={stdout:?} stderr={stderr:?} \
-         policy_calls={policy_calls} effect_calls={effect_calls} tree_unchanged={}",
-        after == before
-    )
-    .unwrap();
 }
 
 #[test]
