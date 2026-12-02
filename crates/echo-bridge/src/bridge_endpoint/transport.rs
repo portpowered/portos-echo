@@ -96,8 +96,9 @@ impl Transport {
             return None;
         }
         messages.set_path("/messages");
-        let trust = tls::Trust::configured(ca_pem)?;
+        let trust = tls::Trust::configured(ca_pem, encrypted)?;
         let mut http = Client::builder()
+            .use_rustls_tls()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .no_proxy()
