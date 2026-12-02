@@ -50,6 +50,9 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["c
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 
+[build-dependencies]
+sha2 = "0.11"
+
 [dev-dependencies]
 allocation-counter = "0.8"
 hex = "0.4"
