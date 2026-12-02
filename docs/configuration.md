@@ -519,6 +519,9 @@ copy, and recovery succeeds after the issuer accepts it. A null grant requires a
 remove the account's copies. The copies stay on the device. See the
 [architecture](architecture.md#last-known-good-boot-state) for recovery details.
 
+When the bridge recovers a config or settings file at startup, the paired screen shows a recovery notice.
+Select **Dismiss** to return to Ready and clear the notice for the rest of that bridge process.
+
 Before a device experiment, take a snapshot from the install root. Run as the bridge user or as root; as root,
 written files are given to the owner of `private/`. The tag is 1 to 64 letters, digits, `.`, `_` or `-`.
 
