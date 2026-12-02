@@ -105,8 +105,10 @@ async fn t3_a2_install_resumes_signin_and_link_with_authorized_prompts_in_order(
 }
 
 async fn prompted() -> Result {
-    use tokio::io::AsyncBufReadExt;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     let fixture = retained()?;
+    let wake = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    fs::write(fixture.0.join("wake-barrier"), wake.local_addr()?.port().to_string())?;
     let (mut child, screen, barrier) = install_setup::start_prompted(&fixture, true).await?;
     let mut lines = tokio::io::BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
     for message in &STEPS[..3] {
@@ -114,12 +116,19 @@ async fn prompted() -> Result {
     }
     install_setup::both_prompts(&mut lines, &screen, &barrier, true).await?;
     instruction(&mut lines, STEPS[3]).await?;
+    // Fake ADB waits for the acknowledgement before reading confirmation evidence.
+    let (mut check, _) = wake.accept().await?;
+    let mut ready = [0; 5];
+    check.read_exact(&mut ready).await?;
+    assert_eq!(&ready, b"ready");
     fs::write(
         fixture.0.join("confirm-evidence"),
         "wake=confirmed\nlink=connected\nrun=started\n",
     )?;
-    let line = lines.next_line().await?.ok_or("missing success")?;
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&line)?["setup"], "complete");
+    check.write_all(&[1]).await?;
+    let line = lines.next_line().await?.ok_or("missing result")?;
+    let result: serde_json::Value = serde_json::from_str(&line)?;
+    assert_eq!(result["setup"], "complete", "terminal error: {}", result["error"]);
     assert_eq!(lines.next_line().await?, None);
     let output = child.wait_with_output().await?;
     assert_eq!(output.status.code(), Some(0));
