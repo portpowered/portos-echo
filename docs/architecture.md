@@ -1465,7 +1465,8 @@ sequenceDiagram
 Before config loading, the bridge takes its run lock and boots a broken `bridge.toml` or settings overlay
 from its last-known-good copy; a failed account read retries once with the last-good `auth.json`
 ([last-known-good boot state](#last-known-good-boot-state)). The screen binds before account admission. An auth
-failure keeps relink presentation available until cancellation, without connecting Wyoming. Normal boot uses existing grants, not a fresh interactive login.
+failure keeps relink presentation available until cancellation, without connecting Wyoming. Normal boot uses
+existing grants, not a fresh interactive login.
 The app-server handshake is local; issuer/Port OS operations are cloud round trips when needed.
 
 ### (b) Wake word and activation
