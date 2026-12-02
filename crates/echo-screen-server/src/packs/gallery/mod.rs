@@ -1,6 +1,8 @@
 //! Paired projection of the latest release, with same-origin preview delivery.
 mod fetch;
 mod index;
+mod install;
+pub(crate) use install::{install, receipt};
 
 use crate::screen_http::HttpState;
 use axum::{
@@ -67,6 +69,10 @@ impl Gallery {
         }
         Ok(bytes)
     }
+
+    pub(super) async fn download(&self, url: Url, destination: &std::path::Path) -> Result<(), super::Error> {
+        self.transport.archive(url, destination).await
+    }
 }
 
 pub(crate) async fn catalog(State(state): State<HttpState>, uri: Uri, headers: HeaderMap) -> Response {
@@ -119,13 +125,7 @@ pub(crate) async fn preview(
     let result = async {
         let gallery = guard(&state, &uri, &headers).await?;
         let Query(query) = Query::<PreviewQuery>::try_from_uri(&uri).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let (name, version) = id.split_once('@').ok_or(StatusCode::BAD_REQUEST)?;
-        if !(1..=MAX_REVISION).contains(&query.revision)
-            || !super::manifest::name(name)
-            || !super::manifest::version(version)
-        {
-            return Err(StatusCode::BAD_REQUEST);
-        }
+        validate(query.revision, &id)?;
         let _permit = gallery
             .previews
             .try_acquire()
@@ -146,6 +146,14 @@ pub(crate) async fn preview(
     }
     .await;
     result.unwrap_or_else(IntoResponse::into_response)
+}
+
+fn validate(revision: u64, id: &str) -> Result<(), StatusCode> {
+    let (name, version) = id.split_once('@').ok_or(StatusCode::BAD_REQUEST)?;
+    if !(1..=MAX_REVISION).contains(&revision) || !super::manifest::name(name) || !super::manifest::version(version) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(())
 }
 
 async fn guard<'a>(state: &'a HttpState, uri: &Uri, headers: &HeaderMap) -> Result<&'a Gallery, StatusCode> {

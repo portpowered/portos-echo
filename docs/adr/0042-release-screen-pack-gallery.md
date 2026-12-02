@@ -23,6 +23,14 @@ messages. Offline Wi-Fi navigation opens the existing settings section.
 The installed pack controls and Advanced URL and SHA-256 installation stay
 available through the existing settings owner and verified installer.
 
+A paired install sends the exact pack identity and the displayed snapshot
+revision. The bridge resolves the archive URL and digest from its own
+snapshot. The existing serial worker verifies the digest and archive identity
+before publication. It sends the exact selection to the existing settings
+writer, which saves and publishes the look together. A job receipt reports
+the committed identity or a fixed failure reason. Closing Settings ends
+browser polling while the admitted job stays subject to pairing and shutdown.
+
 ## Deferred
 
 C1-INTEGRATION owns the C1 installer, embedded APK, quick start, screen World

@@ -73,7 +73,7 @@ pub(super) async fn fetch(client: &Client, initial: &str, destination: &Path) ->
     Err(Error::Download)
 }
 
-async fn body(mut response: reqwest::Response, destination: &Path) -> Result<(), Error> {
+pub(super) async fn body(mut response: reqwest::Response, destination: &Path) -> Result<(), Error> {
     if response.content_length().is_some_and(|n| n > TRANSFER_LIMIT) {
         return Err(Error::Transfer);
     }

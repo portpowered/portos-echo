@@ -1,5 +1,5 @@
-import { settingsUrl } from "../api";
 import { element } from "../forms";
+import { InstallError, activate, galleryUrl } from "./install";
 
 interface ReleasePack {
     id: string;
@@ -10,12 +10,6 @@ interface ReleasePack {
 interface Catalog {
     revision: number;
     packs: ReleasePack[];
-}
-
-function galleryUrl(actions: string, suffix = "") {
-    const url = new URL(settingsUrl(actions));
-    url.pathname = `/_screen/pack-gallery/v1${suffix}`;
-    return url;
 }
 
 const namePattern = /^[a-z][a-z0-9-]{0,47}$/;
@@ -90,7 +84,7 @@ function card(
     { id, name, version, license }: ReleasePack,
     revision: number,
     actions: string,
-    addManually: () => void,
+    install: (id: string, revision: number, title: string) => void,
 ) {
     const item = element("li");
     item.className = "pack-card";
@@ -110,19 +104,21 @@ function card(
     url.searchParams.set("revision", String(revision));
     image.src = url.href;
     still.append(image);
-    const add = element("button", "Add from URL");
+    const add = element("button", "Install");
     add.type = "button";
-    add.setAttribute("aria-label", `Add ${title} from URL`);
-    add.addEventListener("click", addManually);
+    add.addEventListener("click", () => install(id, revision, title));
     item.append(still, element("h3", title), element("p", license), add);
-    return item;
+    return { id, node: item, title, add };
 }
 
 export function packGallery(
     actions: string,
     lifetime: AbortSignal,
     openWifi: (() => void) | undefined,
-    addManually: () => void,
+    readActive: (
+        signal: AbortSignal,
+        refresh?: boolean,
+    ) => Promise<string | null>,
 ) {
     const section = element("details");
     section.className = "settings-section pack-gallery";
@@ -140,6 +136,10 @@ export function packGallery(
     const list = element("ul");
     list.className = "pack-gallery-list";
     list.setAttribute("aria-label", "Release screen packs");
+    const progress = element("p");
+    progress.setAttribute("aria-live", "polite");
+    progress.setAttribute("aria-atomic", "true");
+    progress.hidden = true;
     const retry = element("button", "Retry");
     retry.type = "button";
     retry.hidden = true;
@@ -153,14 +153,64 @@ export function packGallery(
         status,
         wifi,
         retry,
+        progress,
         list,
     );
 
     let pending: AbortController | undefined;
-    let cards: { node: HTMLLIElement; title: string }[] = [];
+    let cards: ReturnType<typeof card>[] = [];
+    let active: string | null = null;
+    let running: string | undefined;
+    function setActive(id: string | null) {
+        active = id;
+        for (const entry of cards) {
+            const selected = entry.id === active;
+            entry.add.textContent = selected ? "Active" : "Install";
+            entry.add.setAttribute(
+                "aria-label",
+                `${selected ? "Active" : "Install"} ${entry.title}`,
+            );
+            // Keep focus on the button across progress and selection changes.
+            entry.add.setAttribute(
+                "aria-disabled",
+                String(selected || running !== undefined),
+            );
+        }
+    }
+    async function install(id: string, revision: number, title: string) {
+        if (running !== undefined || active === id || lifetime.aborted) return;
+        running = id;
+        setActive(active);
+        progress.hidden = false;
+        progress.textContent = `Installing ${title}…`;
+        try {
+            const applied = await activate(actions, revision, id, lifetime);
+            if (lifetime.aborted) return;
+            setActive(applied);
+            progress.textContent = `${title} is active.`;
+            // The receipt is authoritative. A later read also reflects a
+            // selection committed by another paired view in the meantime.
+            await readActive(lifetime, true).catch(() => undefined);
+        } catch (error) {
+            if (lifetime.aborted) return;
+            progress.textContent =
+                error instanceof InstallError
+                    ? error.message
+                    : "Could not confirm the screen pack installation. Refresh packs to check the active pack.";
+            if (error instanceof InstallError && error.refreshGallery) {
+                retry.textContent = "Refresh gallery";
+                retry.hidden = false;
+            }
+        } finally {
+            running = undefined;
+            if (!lifetime.aborted) setActive(active);
+        }
+    }
     function filter() {
         const term = search.value.trim().toLowerCase();
-        const visible = cards.filter(({ title }) => title.includes(term));
+        const visible = cards.filter(({ title }) =>
+            title.toLowerCase().includes(term),
+        );
         list.replaceChildren(...visible.map(({ node }) => node));
         status.textContent =
             visible.length === 0
@@ -177,9 +227,15 @@ export function packGallery(
         const request = new AbortController();
         pending = request;
         label.hidden = retry.hidden = wifi.hidden = true;
+        retry.textContent = "Retry";
+        if (!running) progress.hidden = true;
         list.replaceChildren();
         status.textContent = "Loading screen packs…";
         const result = await browse(actions, request.signal);
+        const current =
+            typeof result === "string"
+                ? undefined
+                : await readActive(request.signal).catch(() => undefined);
         if (request.signal.aborted || lifetime.aborted || !section.open) return;
         pending = undefined;
         if (typeof result === "string") {
@@ -188,10 +244,15 @@ export function packGallery(
             retry.hidden = result === "pairing";
             return;
         }
-        cards = result.packs.map((entry) => ({
-            node: card(entry, result.revision, actions, addManually),
-            title: `${entry.name} ${entry.version}`.toLowerCase(),
-        }));
+        cards = result.packs.map((entry) =>
+            card(
+                entry,
+                result.revision,
+                actions,
+                (...args) => void install(...args),
+            ),
+        );
+        setActive(running || current === undefined ? active : current);
         label.hidden = false;
         filter();
     }
@@ -202,5 +263,5 @@ export function packGallery(
     retry.addEventListener("click", () => void load());
     search.addEventListener("input", filter);
     lifetime.addEventListener("abort", () => pending?.abort(), { once: true });
-    return section;
+    return { section, setActive };
 }

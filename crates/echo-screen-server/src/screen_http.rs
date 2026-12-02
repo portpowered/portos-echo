@@ -63,6 +63,11 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/screen-packs/v1/selection", post(crate::packs::view::selection))
         .route("/screen-packs/v1/{pack}/{*file}", get(crate::packs::http::file))
         .route("/_screen/pack-gallery/v1", get(crate::packs::gallery::catalog))
+        .route("/_screen/pack-gallery/v1/install", post(crate::packs::gallery::install))
+        .route(
+            "/_screen/pack-gallery/v1/jobs/{job}",
+            get(crate::packs::gallery::receipt),
+        )
         .route(
             "/_screen/pack-gallery/v1/preview/{id}",
             get(crate::packs::gallery::preview),

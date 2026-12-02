@@ -1,3 +1,4 @@
+mod activation;
 mod active;
 pub(crate) mod jobs;
 mod notification;
@@ -71,7 +72,7 @@ impl Worker {
             let Some(id) = self.files.jobs.lock().await.configured() else {
                 break;
             };
-            let result = self.execute(jobs::Request { id, url, digest }).await;
+            let result = self.execute_url(&id, &url, &digest).await;
             tokio::select! {
                 biased;
                 () = crate::cancelled(self.stop.clone()) => return,
@@ -89,35 +90,41 @@ impl Worker {
                 () = crate::draining(self.drain.clone()) => break,
                 request = requests.recv() => match request { Some(request) => request, None => break },
             };
-            let _ = self.execute(request).await;
+            match request.source {
+                jobs::Source::Url(url) => {
+                    let _ = self.execute_url(&request.id, &url, &request.digest).await;
+                }
+                jobs::Source::Gallery { id, url } => {
+                    self.execute_gallery(&request.id, id, url, &request.digest).await;
+                }
+            }
         }
     }
 
-    async fn execute(&self, request: jobs::Request) -> crate::PackInstallResult {
-        self.files.jobs.lock().await.update(&request.id, "downloading", None);
+    async fn execute_url(&self, job: &str, url: &str, digest: &str) -> crate::PackInstallResult {
+        self.files.jobs.lock().await.update(job, "downloading", None);
         let result = if *self.stop.borrow() || self.drain.borrow().is_some() || !self.core.lock().await.accepting() {
             Err(Error::Cancelled)
         } else {
             match &self.client {
-                Ok(client) => {
-                    install(
-                        &self.root,
-                        client,
-                        &request.url,
-                        &request.digest,
-                        &self.core,
-                        &self.stop,
-                        &self.drain,
-                    )
-                    .await
-                }
+                Ok(client) => self.install_url(client, url, digest).await,
                 Err(error) => Err(*error),
             }
         };
         if matches!(&result, Ok((_, true))) {
             self.notify().await;
         }
-        self.finish(&request.id, result).await
+        self.finish(job, result).await
+    }
+
+    async fn install_url(&self, client: &reqwest::Client, url: &str, digest: &str) -> Result<(String, bool), Error> {
+        download::url(url)?;
+        let prepared = self.prepare(digest, None, Transfer::Url(client, url)).await?;
+        let core = self.core.lock().await;
+        if !core.accepting() || *self.stop.borrow() || self.drain.borrow().is_some() {
+            return Err(Error::Cancelled);
+        }
+        prepared.publish(&self.root, &AtomicBool::new(false))
     }
 
     async fn finish(&self, job: &str, result: Result<(String, bool), Error>) -> crate::PackInstallResult {
@@ -138,58 +145,79 @@ impl Worker {
         }
     }
 }
-async fn install(
-    root: &std::path::Path,
-    client: &reqwest::Client,
-    url: &str,
-    digest: &str,
-    core: &Mutex<Core>,
-    stop: &watch::Receiver<bool>,
-    drain: &watch::Receiver<Option<tokio::time::Instant>>,
-) -> Result<(String, bool), Error> {
-    download::url(url)?;
-    tokio::fs::create_dir_all(root).await.map_err(|_| Error::Storage)?;
-    let metadata = tokio::fs::symlink_metadata(root).await.map_err(|_| Error::Storage)?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(Error::Storage);
+
+enum Transfer<'a> {
+    Url(&'a reqwest::Client, &'a str),
+    Gallery(&'a super::gallery::Gallery, reqwest::Url),
+}
+
+impl Transfer<'_> {
+    async fn fetch(self, destination: &std::path::Path) -> Result<(), Error> {
+        match self {
+            Self::Url(client, url) => download::fetch(client, url, destination).await,
+            Self::Gallery(gallery, url) => gallery.download(url, destination).await,
+        }
     }
-    let compressed = tempfile::Builder::new()
-        .prefix(".pack-download-")
-        .tempfile_in(root)
-        .map_err(|_| Error::Storage)?;
-    let cancellation = Cancellation(Arc::new(AtomicBool::new(false)));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    let future = download::fetch(client, url, compressed.path());
-    tokio::select! {
-        biased;
-        () = crate::cancelled(stop.clone()) => return Err(Error::Cancelled),
-        () = crate::draining(drain.clone()) => return Err(Error::Cancelled),
-        result = tokio::time::timeout_at(deadline, future) => result.map_err(|_| Error::Deadline)??,
+}
+
+impl Worker {
+    async fn prepare(
+        &self,
+        digest: &str,
+        revoked: Option<watch::Receiver<bool>>,
+        transfer: Transfer<'_>,
+    ) -> Result<archive::Prepared, Error> {
+        let root = &self.root;
+        tokio::fs::create_dir_all(root).await.map_err(|_| Error::Storage)?;
+        let metadata = tokio::fs::symlink_metadata(root).await.map_err(|_| Error::Storage)?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(Error::Storage);
+        }
+        let compressed = tempfile::Builder::new()
+            .prefix(".pack-download-")
+            .tempfile_in(root)
+            .map_err(|_| Error::Storage)?;
+        let cancellation = Cancellation(Arc::new(AtomicBool::new(false)));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        tokio::select! {
+            biased;
+            () = self.cancelled(revoked.clone()) => return Err(Error::Cancelled),
+            result = tokio::time::timeout_at(deadline, transfer.fetch(compressed.path())) => result.map_err(|_| Error::Deadline)??,
+        }
+        let root_owned = root.to_owned();
+        let digest = digest.to_owned();
+        let cancelled = cancellation.0.clone();
+        let mut task =
+            tokio::task::spawn_blocking(move || archive::prepare(&root_owned, compressed.path(), &digest, &cancelled));
+        let prepared = tokio::select! {
+            biased;
+            () = self.cancelled(revoked) => None,
+            () = tokio::time::sleep_until(deadline) => None,
+            result = &mut task => Some(result.map_err(|_| Error::Storage)??),
+        };
+        let Some(prepared) = prepared else {
+            cancellation.0.store(true, Ordering::Release);
+            let _ = task.await;
+            return Err(if tokio::time::Instant::now() >= deadline {
+                Error::Deadline
+            } else {
+                Error::Cancelled
+            });
+        };
+        Ok(prepared)
     }
-    let root_owned = root.to_owned();
-    let digest = digest.to_owned();
-    let cancelled = cancellation.0.clone();
-    let mut task =
-        tokio::task::spawn_blocking(move || archive::prepare(&root_owned, compressed.path(), &digest, &cancelled));
-    let prepared = tokio::select! {
-        biased;
-        () = crate::cancelled(stop.clone()) => None,
-        () = crate::draining(drain.clone()) => None,
-        () = tokio::time::sleep_until(deadline) => None,
-        result = &mut task => Some(result.map_err(|_| Error::Storage)??),
-    };
-    let Some(prepared) = prepared else {
-        cancellation.0.store(true, Ordering::Release);
-        let _ = task.await;
-        return Err(if tokio::time::Instant::now() >= deadline {
-            Error::Deadline
-        } else {
-            Error::Cancelled
-        });
-    };
-    let core = core.lock().await;
-    if !core.accepting() || *stop.borrow() || drain.borrow().is_some() {
-        return Err(Error::Cancelled);
+
+    async fn cancelled(&self, revoked: Option<watch::Receiver<bool>>) {
+        let revoked = async {
+            match revoked {
+                Some(revoked) => crate::cancelled(revoked).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = crate::cancelled(self.stop.clone()) => {},
+            () = crate::draining(self.drain.clone()) => {},
+            () = revoked => {},
+        }
     }
-    prepared.publish(root, &cancellation.0)
 }

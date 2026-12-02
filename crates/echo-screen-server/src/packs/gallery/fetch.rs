@@ -39,7 +39,26 @@ impl Transport {
         Ok(target)
     }
 
-    pub async fn get(&self, mut target: Url, file: &str, limit: usize) -> Result<(Option<String>, Vec<u8>), Fault> {
+    pub async fn get(&self, target: Url, file: &str, limit: usize) -> Result<(Option<String>, Vec<u8>), Fault> {
+        let (release, response) = self.response(target, file).await?;
+        Ok((release, read(response, limit).await?))
+    }
+
+    pub async fn archive(&self, target: Url, destination: &std::path::Path) -> Result<(), crate::packs::Error> {
+        let file = target
+            .path()
+            .rsplit('/')
+            .next()
+            .ok_or(crate::packs::Error::Url)?
+            .to_owned();
+        let (_, response) = self
+            .response(target, &file)
+            .await
+            .map_err(|_| crate::packs::Error::Download)?;
+        download::body(response, destination).await
+    }
+
+    async fn response(&self, mut target: Url, file: &str) -> Result<(Option<String>, Response), Fault> {
         let client = self.client().await?;
         let mut release = None;
         for hop in 0..=3 {
@@ -50,7 +69,7 @@ impl Transport {
                 .await
                 .map_err(|error| connection(&error))?;
             match response.status() {
-                StatusCode::OK => return Ok((release, read(response, limit).await?)),
+                StatusCode::OK => return Ok((release, response)),
                 StatusCode::NOT_FOUND => return Err(Fault::Missing),
                 StatusCode::MOVED_PERMANENTLY
                 | StatusCode::FOUND

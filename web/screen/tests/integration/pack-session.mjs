@@ -19,7 +19,14 @@ const packStyles = 'link[rel="stylesheet"][href*="/screen-packs/v1/"]';
 // Each journey owns its local home, listener, browser context and shutdown.
 export async function open(
     t,
-    { archivePath, template, viewport, initialState, gallery },
+    {
+        archivePath,
+        template,
+        viewport,
+        initialState,
+        gallery,
+        installedRoot = process.env.SCREEN_PACK_FIXTURE,
+    },
 ) {
     const root = await mkdtemp(join(tmpdir(), "companion-journey-"));
     const home = join(root, "home");
@@ -42,11 +49,9 @@ export async function open(
         }
     });
     await mkdir(join(home, "screens"), { recursive: true });
-    await cp(
-        join(process.env.SCREEN_PACK_FIXTURE, template),
-        join(home, "screens", template),
-        { recursive: true },
-    );
+    await cp(join(installedRoot, template), join(home, "screens", template), {
+        recursive: true,
+    });
     const archive = await readFile(archivePath);
     const sha256 = createHash("sha256").update(archive).digest("hex");
     peer = await archivePeer(root, archive, basename(archivePath), gallery);
@@ -78,6 +83,14 @@ export async function open(
     async function mouth(batch) {
         command({ mouth: batch });
         return (await next()).mouth;
+    }
+    async function revoke() {
+        command({ revoke: true });
+        assert.deepEqual(await next(), { revoked: true });
+    }
+    async function drain() {
+        command({ drain: true });
+        assert.deepEqual(await next(), { drained: true });
     }
     await send(initialState);
     const origin = `http://127.0.0.1:${ready}`;
@@ -152,6 +165,8 @@ export async function open(
         sha256,
         update,
         mouth,
+        revoke,
+        drain,
         api,
         next,
         outside,

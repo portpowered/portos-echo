@@ -161,6 +161,16 @@ impl Prepared {
     }
 }
 
+pub(super) fn discard(root: &Path, id: &str) {
+    // The same serial installer owns publication and any rollback. A rename
+    // first removes the whole pack from view before its files are reclaimed.
+    if let Ok(staging) = tempfile::Builder::new().prefix(".pack-stage-").tempdir_in(root)
+        && std::fs::rename(root.join(id), staging.path().join(id)).is_ok()
+    {
+        let _ = std::fs::remove_file(root.join(format!(".{id}.sha256")));
+    }
+}
+
 fn same_pin(marker: &Path, digest: &str) -> bool {
     let Ok(metadata) = std::fs::symlink_metadata(marker) else {
         return false;

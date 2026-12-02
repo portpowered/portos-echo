@@ -88,10 +88,11 @@ async fn read(
     identity: &str,
 ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, StatusCode> {
     let permit = permit(state, uri).await?;
+    let tree = state.packs.tree.clone().lock_owned().await;
     let root = state.packs.root.get().cloned().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let identity = identity.to_owned();
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _permits = (permit, tree);
         catalog::read(&root, &identity)
     })
     .await

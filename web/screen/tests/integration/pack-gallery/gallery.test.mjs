@@ -1,86 +1,20 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
-import { open, refresh, token } from "../pack-session.mjs";
+import { refresh, token } from "../pack-session.mjs";
+import {
+    api,
+    browse,
+    button,
+    cards,
+    gate,
+    index,
+    latest,
+    search,
+    session,
+    status,
+} from "./session.mjs";
 
-const api = "/_screen/pack-gallery/v1";
-const releases = "/portpowered/portos-echo/releases";
-const latest = `${releases}/latest/download/screenpacks.json`;
-const tagged = `${releases}/download/v0.3.0/`;
-const index = `${tagged}screenpacks.json`;
-const ready = { state: "ready", message: "Ready" };
 const exact = { exact: true };
-const status = (page, text) => page.getByText(text, exact);
-const button = (page, name) => page.getByRole("button", { name, ...exact });
-const cards = (page) =>
-    page
-        .getByRole("list", { name: "Release screen packs" })
-        .getByRole("listitem");
-const browse = (page) => page.locator(".pack-gallery > summary");
-
-function gate() {
-    let release;
-    const wait = new Promise((resolve) => (release = resolve));
-    return { wait, release };
-}
-
-async function session(t) {
-    const root = process.env.SCREEN_PACK_GALLERY_FIXTURE;
-    const names = ["screenpacks.json", "default-0.3.0", "companion-0.2.2"];
-    const indexBytes = await readFile(join(root, names[0]));
-    const stills = new Map();
-    for (const name of names.slice(1)) {
-        const filename = `${name}.preview.png`;
-        stills.set(tagged + filename, await readFile(join(root, filename)));
-    }
-    const behavior = { mode: "normal", hold: null };
-    const handle = (request, response) => {
-        const path = request.url;
-        if (path === latest) {
-            if (behavior.mode === "missing") {
-                response.writeHead(404).end();
-            } else {
-                response.writeHead(302, { Location: index }).end();
-            }
-        } else if (path === index) {
-            if (behavior.mode === "malformed") {
-                response.end("upstream-only parser detail {");
-            } else if (behavior.mode === "empty") {
-                response.end(JSON.stringify({ version: 1, packs: [] }));
-            } else if (behavior.hold) {
-                const { entered, leave } = behavior.hold;
-                entered.release();
-                void leave.wait.then(() => response.end(indexBytes));
-            } else {
-                response.end(indexBytes);
-            }
-        } else if (stills.has(path)) {
-            if (behavior.mode === "preview" && path.includes("companion"))
-                response.writeHead(404).end();
-            else
-                response
-                    .writeHead(200, { "Content-Type": "image/png" })
-                    .end(stills.get(path));
-        } else {
-            return false;
-        }
-        return true;
-    };
-    const f = await open(t, {
-        archivePath: process.env.SCREEN_COMPANION_ARCHIVE,
-        template: "template@0.1.0",
-        viewport: { width: 960, height: 600 },
-        initialState: ready,
-        gallery: handle,
-    });
-    await button(f.page, "Settings").click();
-    return { ...f, behavior };
-}
-
-async function search(page, term) {
-    await page.getByLabel("Search screen packs", exact).fill(term);
-}
 
 test("B01/B02 paired release gallery loads and filters exact cards", async (t) => {
     const { page, peer, outside, behavior } = await session(t);
@@ -201,7 +135,8 @@ test("B05 a failed preview leaves the card and its action available", async (t) 
     await status(page, "1 screen pack").waitFor();
     await cards(page).scrollIntoViewIfNeeded();
     await status(page, "Preview unavailable").waitFor();
-    await button(page, "Add Companion 0.2.2 from URL").click();
+    await button(page, "Install Companion 0.2.2").waitFor();
+    await status(page, "Advanced").press("Enter");
     await page.getByLabel("Pack HTTPS URL", exact).waitFor();
     console.log("B05 preview=unavailable filtered=1 advanced_action=visible");
 });

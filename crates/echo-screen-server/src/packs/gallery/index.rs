@@ -68,6 +68,11 @@ impl Release {
     pub fn preview(&self, id: &str) -> Option<Url> {
         download::url(&self.packs.get(id)?.preview_url).ok()
     }
+
+    pub fn archive(&self, id: &str) -> Option<(Url, String)> {
+        let entry = self.packs.get(id)?;
+        Some((download::url(&entry.asset_url).ok()?, entry.sha256.clone()))
+    }
 }
 
 impl Entry {

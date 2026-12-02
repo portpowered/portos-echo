@@ -113,6 +113,16 @@ async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: 
                 let Some(line) = line? else { return Err("unexpected eof".into()); };
                 let command: Value = serde_json::from_str(&line)?;
                 if command["stop"] == true { return Ok(()); }
+                if command["revoke"] == true {
+                    server.revoke_pairing().await?;
+                    emit(&json!({"revoked":true}))?;
+                    continue;
+                }
+                if command["drain"] == true {
+                    server.shutdown_gracefully().await?;
+                    emit(&json!({"drained":true}))?;
+                    continue;
+                }
                 if let Some(batch) = command.get("mouth") {
                     // A lip-sync batch, as the bridge offers one: how many streams took it.
                     let taken = server.mouth().send(&serde_json::from_value(batch.clone())?);

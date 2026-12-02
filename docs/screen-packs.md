@@ -54,8 +54,12 @@ An installed template activates automatically when selection is omitted.
 
 Open **Settings > Screen packs** to search the latest release by pack name or
 version and see its preview and license. The bridge serves those previews to
-the paired screen. If the release is unreachable, use **Open Wi-Fi settings**,
-then **Retry**. Older releases may have no gallery index.
+the paired screen. Choose **Install** on a card to download its archive, verify
+the release digest, and switch to that version without restarting the bridge.
+The gallery marks the selected version **Active** after the setting is saved.
+A checksum mismatch keeps the current appearance. If the release is
+unreachable, use **Open Wi-Fi settings**, then **Retry**. Older releases may
+have no gallery index.
 
 Choose **Load screen packs** to manage installed packs. This explicit request keeps a
 pack-hosting failure independent of conversation settings. The panel lists valid

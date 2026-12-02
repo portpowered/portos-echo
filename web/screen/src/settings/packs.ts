@@ -154,15 +154,18 @@ export function packControls(
     advanced.className = "settings-section";
     const advancedSummary = element("summary", "Advanced");
     advanced.append(advancedSummary, installForm(actions, perform));
-    const gallery = packGallery(actions, lifetime, openWifi, () => {
-        advanced.open = true;
-        advancedSummary.focus();
-    });
+    const gallery = packGallery(
+        actions,
+        lifetime,
+        openWifi,
+        async (signal, refresh) =>
+            (await load(signal, refresh ?? false)).active,
+    );
     section.append(
         element("h2", "Presentation"),
         refresh,
         catalog,
-        gallery,
+        gallery.section,
         advanced,
     );
     // Every render builds a new selection; the panel tracks the current one.
@@ -171,12 +174,12 @@ export function packControls(
         dirty: () => selection?.dirty() ?? false,
         save: async () => (await selection?.save()) ?? true,
     });
-    const load = async (signal: AbortSignal) => {
+    const load = async (signal: AbortSignal, updateControls = true) => {
         const data = decodePacks(
             await packRequest(actions, "", signal),
             actions,
         );
-        if (!signal.aborted) {
+        if (!signal.aborted && updateControls) {
             render(data);
         }
         return data;
@@ -188,6 +191,7 @@ export function packControls(
         }, "Loading screen packs…");
     });
     function render(data: PackSnapshot) {
+        gallery.setActive(data.active);
         catalog.replaceChildren();
         refresh.textContent = "Refresh packs";
         const select = element("select");
