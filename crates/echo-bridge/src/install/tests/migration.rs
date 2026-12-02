@@ -1,4 +1,4 @@
-use std::process::ExitCode;
+use std::{io::Write, process::ExitCode};
 
 use super::super::report_install;
 use super::*;
@@ -86,11 +86,13 @@ fn t3_a2_device_install_policy_digest_refusal_reports_pin() {
     assert_eq!(policy_calls, 0);
     assert_eq!(effect_calls, 0);
     assert_eq!(after, before);
-    println!(
+    writeln!(
+        std::io::stdout(),
         "exit={exit:?} stdout={stdout:?} stderr={stderr:?} \
          policy_calls={policy_calls} effect_calls={effect_calls} tree_unchanged={}",
         after == before
-    );
+    )
+    .unwrap();
 }
 
 #[test]
