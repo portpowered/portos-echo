@@ -332,15 +332,24 @@ impl HostOps for Fake<'_> {
         }
     }
 
-    fn prepare_device(&mut self) -> Result<()> {
+    fn prepare_device(&mut self, slot: Slot, first: bool) -> Result<()> {
         if let Some(device) = &self.services {
-            device.prepare(|stage| self.logs.push(stage.into()));
+            let candidate = self.state.with_file_name(slot.name());
+            let apk = match fs::File::open(candidate) {
+                Ok(file) => crate::screen_apk::selected(file),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(_) => Err("read fake selected binary"),
+            };
+            let mut log = |stage: &'static str| self.logs.push(stage.into());
+            if let Err(stage) = device.prepare(apk, first, &mut log) {
+                log(stage);
+            }
         }
         Ok(())
     }
 
-    fn poll_device(&mut self) -> Result<()> {
-        Ok(())
+    fn poll_device(&mut self) -> Result<bool> {
+        Ok(true)
     }
 
     fn stop_device(&mut self) -> Result<()> {
