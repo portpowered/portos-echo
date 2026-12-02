@@ -4,6 +4,7 @@ use super::*;
 use crate::codex_operator::{configured::settings_runtime_url, fixture::screen_address};
 
 const GUARD: &str = "last-good/portos-freshness.json";
+const GUARD_SCOPE: &str = "last-good/portos-freshness.scope";
 const RESTORE: &[&str] = &["state", "restore", "--config", "bridge.toml", "--last-good"];
 const OTHER_ITEMS: &str = "config screen_pairing chatgpt_auth settings";
 
@@ -331,6 +332,8 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
     let journey = Journey::paired().await;
     let live = fs::read(journey.path(LIVE)).unwrap();
     let guard_path = journey.path(GUARD);
+    let scope_path = journey.path(GUARD_SCOPE);
+    let original_scope = fs::read(&scope_path).unwrap();
     let mut blocked: Value = serde_json::from_slice(&fs::read(&guard_path).unwrap()).unwrap();
     blocked["state"] = json!("blocked");
     blocked["grant_sha256"] = Value::Null;
@@ -355,6 +358,7 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
     drop(connected);
 
     let other_guard = fs::read(&guard_path).unwrap();
+    let other_scope = fs::read(&scope_path).unwrap();
     let other_path = alternate.join("grant.json");
     let other_live = fs::read(&other_path).unwrap();
     assert_eq!(
@@ -362,6 +366,7 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
         Some(0)
     );
     fs::write(&guard_path, blocked).unwrap();
+    fs::write(&scope_path, original_scope).unwrap();
     journey.cycle("linked").await;
     assert!(
         fs::read(other_path).unwrap() == other_live,
@@ -370,6 +375,7 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
     journey.restore_events(0, 0);
 
     fs::write(&guard_path, other_guard).unwrap();
+    fs::write(&scope_path, other_scope).unwrap();
     fs::write(&config_path, config).unwrap();
     assert!(
         fs::read(journey.path(LIVE)).unwrap() == live,

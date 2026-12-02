@@ -208,9 +208,11 @@ fences the previous generation, submits the refresh, commits the live grant and 
 to last-good. Pairing starts at generation zero and later commits advance the durable high-water generation.
 Each audience retains its own access token. An unsuccessful backup write leaves the live commit usable and
 the old copy fenced. If the pairing fence cannot be persisted, the already admitted grant stays usable.
-The guard lives beside `current`, so snapshot replacement cannot reset it. Its private binding digest covers
-the configured store path, resource and client selection. A switch to another store preserves the previous
-store's fence outside the replaceable sets. An unbound guard cannot authorize recovery or discard.
+The v1 guard lives in `last-good/portos-freshness.json` beside `current`, so snapshot replacement cannot
+reset it. The adjacent `portos-freshness.scope` file binds the guard to the configured store path, resource
+and client selection. Before changing that binding, the bridge durably archives the previous store's guard
+under its binding digest and clears the active guard. A fence remains effective if the switch is interrupted.
+An unbound active guard cannot authorize recovery or discard.
 
 At Ready the grant owner can copy an admitted live record and trace the changed Port OS item. A Ready copy
 does not establish recovery eligibility. Only the pairing and rotation commits can establish it.
@@ -223,7 +225,7 @@ If the attempt fails or the process exits before committing the replacement, the
 A newly approved pairing advances past that fence. The existing ChatGPT recovery uses the app server's
 account read and can put back the original file after a failed attempt.
 
-### Deferred
+### Deferred Port OS gateway incident
 
 The Port OS gateway close observed on the Echo remains to be classified in a coordinator device run.
 The bridge records a fixed `reason` on `endpoint.gateway_closed` alongside `close_code` and `next`.

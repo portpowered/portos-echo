@@ -74,7 +74,6 @@ struct Guard {
     version: u8,
     generation: u64,
     state: Status,
-    scope_sha256: String,
     #[serde(deserialize_with = "required_digest")]
     grant_sha256: Option<String>,
 }
@@ -84,23 +83,29 @@ fn required_digest<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<
 }
 
 impl Guard {
-    fn blocked(generation: u64, binding: &Binding) -> Self {
+    fn blocked(generation: u64) -> Self {
         Self {
             version: 1,
             generation,
             state: Status::Blocked,
-            scope_sha256: binding.scope(),
             grant_sha256: None,
         }
     }
 
     fn read(layout: &Layout) -> Option<Self> {
         let scope = layout.portos.as_ref()?.scope();
-        let active = Self::read_at(layout, &guard_path(layout))?;
-        if active.scope_sha256 == scope {
-            Some(active)
-        } else {
-            Self::read_at(layout, &retained_guard_path(layout, &scope)).filter(|guard| guard.scope_sha256 == scope)
+        let active = Self::read_at(layout, &guard_path(layout));
+        let active_scope = read_scope(layout).ok().flatten();
+        if active.is_some() && active_scope.as_deref() == Some(&scope) {
+            return active;
+        }
+        let retained = Self::read_at(layout, &retained_guard_path(layout, &scope))?;
+        // A missing active record can interrupt a store switch. Keep prior
+        // fences effective, but require a valid active binding for recovery.
+        match (active.is_some() && active_scope.is_some(), retained.state) {
+            (true, _) | (_, Status::Blocked | Status::Attempted) => Some(retained),
+            (false, Status::Staged) => Some(Self::blocked(retained.generation)),
+            (false, Status::Eligible) => None,
         }
     }
 
@@ -111,24 +116,36 @@ impl Guard {
             Some(digest) => guard.state != Status::Blocked && valid_digest(digest),
             None => guard.state == Status::Blocked,
         };
-        (guard.version == 1 && digest_valid && valid_digest(&guard.scope_sha256)).then_some(guard)
+        (guard.version == 1 && digest_valid).then_some(guard)
     }
 
     fn save(&self, layout: &Layout) -> io::Result<()> {
+        let scope = layout.portos.as_ref().ok_or(io::ErrorKind::NotFound)?.scope();
         let path = guard_path(layout);
-        if let Some(previous) = Self::read_at(layout, &path)
-            && previous.scope_sha256 != self.scope_sha256
-        {
-            // Keep a staged or spent grant fenced if the operator later switches back.
-            previous.write(layout, &retained_guard_path(layout, &previous.scope_sha256))?;
+        let previous_scope = read_scope(layout)?;
+        if previous_scope.as_deref() != Some(&scope) {
+            if let Some(previous_scope) = previous_scope
+                && let Some(previous) = Self::read_at(layout, &path)
+            {
+                write_metadata(
+                    layout,
+                    &retained_guard_path(layout, &previous_scope),
+                    &serde_json::to_vec(&previous)?,
+                )?;
+            }
+            // Archive before clearing the active row. Publish the binding only
+            // after the old row is durably absent, so a crash cannot rebind it.
+            store_io::check_parents(&layout.private, &path)?;
+            store_io::directory(&layout.last_good())?;
+            match fs::remove_file(&path) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error),
+            }
+            sync_directories(&path, &layout.private)?;
+            write_metadata(layout, &scope_path(layout), scope.as_bytes())?;
         }
-        self.write(layout, &path)
-    }
-
-    fn write(&self, layout: &Layout, path: &Path) -> io::Result<()> {
-        store_io::check_parents(&layout.private, path)?;
-        store_io::write_atomic(path, &serde_json::to_vec(self)?, 0o600)?;
-        sync_directories(path, &layout.private)
+        write_metadata(layout, &path, &serde_json::to_vec(self)?)
     }
 
     fn matches(&self, bytes: &[u8], generation: Option<u64>) -> bool {
@@ -153,8 +170,25 @@ fn guard_path(layout: &Layout) -> PathBuf {
     layout.last_good().join("portos-freshness.json")
 }
 
+fn scope_path(layout: &Layout) -> PathBuf {
+    layout.last_good().join("portos-freshness.scope")
+}
+
+fn read_scope(layout: &Layout) -> io::Result<Option<String>> {
+    Ok(read_backup(layout, &scope_path(layout))?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .filter(|scope| valid_digest(scope)))
+}
+
 fn retained_guard_path(layout: &Layout, scope: &str) -> PathBuf {
-    layout.last_good().join("portos-fences").join(scope)
+    layout.last_good().join(format!("portos-fence-{scope}.json"))
+}
+
+fn write_metadata(layout: &Layout, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    store_io::check_parents(&layout.private, path)?;
+    store_io::write_atomic(path, bytes, 0o600)?;
+    store_io::adopt(path, &layout.private)?;
+    sync_directories(path, &layout.private)
 }
 
 fn read_backup(layout: &Layout, path: &Path) -> io::Result<Option<Vec<u8>>> {
@@ -253,7 +287,6 @@ pub(super) fn restore_offline(layout: &Layout, active: &Layout, candidate: &[u8]
         Policy::Unverified => Offline::Skipped("freshness unverified"),
         Policy::Restore(guard) => {
             stage(layout, binding, guard, candidate)?;
-            store_io::adopt(&guard_path(layout), &layout.private)?;
             store_io::adopt(&binding.path, &layout.private)?;
             Offline::Staged
         }
@@ -367,11 +400,10 @@ impl Backup {
 
 fn copy_committed(layout: &Layout, generation: u64, bytes: &[u8]) -> io::Result<()> {
     write_copy(layout, bytes)?;
-    let binding = layout.portos.as_ref().ok_or(io::ErrorKind::NotFound)?;
     let guard = Guard {
         state: Status::Eligible,
         grant_sha256: Some(digest(bytes)),
-        ..Guard::blocked(generation, binding)
+        ..Guard::blocked(generation)
     };
     guard.save(layout)
 }
@@ -409,10 +441,7 @@ impl GrantBackup for Backup {
         if Guard::read(layout).is_some_and(|guard| guard.state == Status::Attempted && guard.generation == generation) {
             return Ok(());
         }
-        let binding = layout.portos.as_ref().ok_or(AuthError::Storage)?;
-        Guard::blocked(generation, binding)
-            .save(layout)
-            .map_err(|_| AuthError::Storage)
+        Guard::blocked(generation).save(layout).map_err(|_| AuthError::Storage)
     }
 
     fn committed(&self, generation: u64, record: &Secret<Vec<u8>>, pairing: bool) {
