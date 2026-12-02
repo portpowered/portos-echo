@@ -37,6 +37,38 @@ fn host_stage(fixture: &Fixture) {
 }
 
 #[test]
+fn t3_a2_device_install_rejects_untrusted_optional_config_before_effects() {
+    let mut fixture = Fixture::new(false);
+    host_stage(&fixture);
+    let config = fixture.path("data/local/stage/examples/bridge.echo.toml");
+    symlink(config, fixture.path("data/local/stage/.host-config")).unwrap();
+    assert_eq!(fixture.call_staged(false, true), Err("open install file"));
+    assert!(!fixture.path(START).exists());
+    assert!(fixture.host.calls.is_empty());
+    assert_eq!(fixture.host.mounts, (true, true));
+}
+
+#[test]
+fn t3_a2_device_install_preserves_existing_wake_selection_and_model() {
+    let mut fixture = Fixture::new(true);
+    let state = fixture.path("data/local/hassmic/state");
+    fixture.write("data/local/hassmic/state/wake_word", b"alexa-en-US\n");
+    fs::set_permissions(state, fs::Permissions::from_mode(0o700)).unwrap();
+    let model = "data/local/hassmic/models/computer-en-US";
+    fixture.write(&format!("{model}/pryon.manifest"), b"existing model manifest");
+    fixture.write(&format!("{model}/computer.model"), b"existing model binary");
+    assert_eq!(fixture.call(false), Ok("installed"));
+    assert_eq!(
+        fs::read(fixture.path("data/local/hassmic/state/wake_word")).unwrap(),
+        b"alexa-en-US\n"
+    );
+    assert_eq!(
+        fs::read(fixture.path(format!("{model}/computer.model"))).unwrap(),
+        b"existing model binary"
+    );
+}
+
+#[test]
 fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     let mut fixture = Fixture::new(true);
     let sets = [

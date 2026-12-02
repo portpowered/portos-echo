@@ -15,6 +15,7 @@ const LEGACY: &str = "/data/local/echo-bridge";
 const CONFIG_LIMIT: u64 = 1024 * 1024;
 const CANDIDATE: &str = "bin/echo-bridge";
 const DEFAULT_CONFIG: &str = "examples/bridge.echo.toml";
+const HOST_CONFIG: &str = ".host-config";
 pub(super) const ASSETS: [(&str, &str, u32); 3] = [
     ("bin/codex-app-server", "codex-app-server", 0o755),
     ("bin/cacert.pem", "cacert.pem", 0o644),
@@ -50,6 +51,17 @@ impl Release {
             if file.metadata().map_err(|_| "inspect release member")?.len() == 0 || files::digest(file)? != *expected {
                 return Err("install manifest checksum mismatch");
             }
+        }
+        let host_config = stage.join(HOST_CONFIG);
+        if files::exists(&host_config)?
+            && files
+                .trusted_file(&host_config)?
+                .metadata()
+                .map_err(|_| "inspect staged host configuration")?
+                .len()
+                > CONFIG_LIMIT
+        {
+            return Err("staged host configuration exceeds limit");
         }
         if files
             .trusted_file(next)?
@@ -104,7 +116,7 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
         migrate_private(files, source, &private)?;
         migrate_saved_configs(files, &private, work)?;
     }
-    let staged_config = release.stage.join(".host-config");
+    let staged_config = release.stage.join(HOST_CONFIG);
     let config = match &source {
         Some(source) if present(source, Path::new(layout::CONFIG))? => {
             read_text(read_at(source, Path::new(layout::CONFIG))?, CONFIG_LIMIT)?

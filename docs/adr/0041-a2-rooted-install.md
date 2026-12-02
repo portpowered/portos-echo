@@ -18,8 +18,7 @@ unchanged release bundles. The device install command verifies the staged releas
 `bin/next` under the installer lock. The transaction creates the A2 layout and removes newly created
 directories when a deterministic failure restores the previous state. It retains the fork hook and policy
 preimages during takeover. Migration remaps installer-owned paths in the copied live and saved configurations.
-The
-release's A2 boot role owns screen installation and starts the core and local Wyoming device roles.
+The release's A2 boot role owns screen installation and starts the core and local Wyoming device roles.
 
 Native setup retains the selected adb device over reboot. Before account work it observes a different
 boot ID and the verified core release running as nobody. A2's private transport uses the boot role's supplied
