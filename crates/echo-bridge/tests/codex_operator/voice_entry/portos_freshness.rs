@@ -125,7 +125,7 @@ impl Issuer {
                 .strip_prefix("Bearer ")
                 .unwrap();
             assert_eq!(token, format!("endpoint-access-{generation}"));
-            assert!(self.mock.admits_gateway(token));
+            assert!(self.mock.state.lock().unwrap().admits_gateway(token));
             Ok(response)
         })
         .await
