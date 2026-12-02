@@ -142,10 +142,10 @@ class Delegation:
 
 
 class ParityDelegation(Delegation):
-    def __init__(self, tools, configured):
+    def __init__(self, tools, configured, declarations):
         super().__init__(tools, False)
         self.configured = configured
-        self.declarations = None
+        self.declarations = declarations
 
     def expected_tools(self):
         expected = function_tools(self.tools)
@@ -154,8 +154,6 @@ class ParityDelegation(Delegation):
         return expected
 
     def check_tools(self, tools):
-        if self.declarations is None:
-            self.declarations = tools
         functions = [tool for namespace in tools if namespace['name'] == 'functions'
                      for tool in namespace['tools']]
         expected = self.expected_tools()[:-1]
@@ -168,6 +166,8 @@ class ParityDelegation(Delegation):
         if not self.models:
             assert 'tools' not in body and len(blocks) == 1, 'missing native declaration block'
             self.check_tools(blocks[0])
+            with open(self.declarations, 'x', encoding='utf-8') as observed:
+                json.dump(blocks[0], observed)
         if self.configured:
             return self.respond_turn(body)
         assert not self.models, 'unexpected default model retry'
@@ -187,10 +187,6 @@ class ParityDelegation(Delegation):
         assert value['delegation_item_id'] == 'delegation-local'
         assert value['content'] == [{'type': 'input_text', 'text': self.reply}]
         self.appends.append(value['delegation_item_id'])
-
-    def snapshot(self):
-        return {**super().snapshot(), 'declarations': self.declarations}
-
 
 class MuseDelegation(Delegation):
     utterance = 'Computer, ask Muse to run the test job'
