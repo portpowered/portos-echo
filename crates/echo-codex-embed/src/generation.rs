@@ -216,7 +216,7 @@ mod tests {
     use codex_app_server_protocol::{ConfigWarningNotification, ServerNotification};
 
     #[test]
-    fn event_queue_full_retires_with_the_generation_high_water_mark() {
+    fn event_queue_full_retires_with_the_generation_high_water_mark() -> Result<(), Box<dyn std::error::Error>> {
         let (send, mut receive) = mpsc::channel(1);
         let mut sample = DrainSample::new();
         let warning = |summary: &str| {
@@ -232,14 +232,15 @@ mod tests {
         assert_eq!(sample.enqueue(&send, warning("accepted")), Ok(()));
         assert_eq!(sample.enqueue(&send, warning("overflow")), Err(RpcError::EventsFull));
         assert_eq!(sample.high_water, 1);
-        let accepted = receive.try_recv().unwrap();
+        let accepted = receive.try_recv()?;
         let InProcessServerEvent::ServerNotification(note) = accepted else {
-            panic!("expected a notification");
+            return Err("expected a notification".into());
         };
         assert!(matches!(*note, ServerNotification::ConfigWarning(warning) if warning.summary == "accepted"));
         assert!(matches!(receive.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
         let next = DrainSample::new();
         assert_ne!(next.id, sample.id);
         assert_eq!((next.drained, next.high_water), (0, 0));
+        Ok(())
     }
 }

@@ -225,9 +225,10 @@ jobs:
     if: ${{ inputs.codex_embed_quality }}
     name: Embedded / ${{ matrix.target }} ${{ matrix.partition }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (startsWith(matrix.target, 'test-sim-') || matrix.target == 'test-unit-rust') && 15 || 10 }}
+    timeout-minutes: ${{ (startsWith(matrix.target, 'test-sim-') || matrix.target == 'test-unit-rust' || matrix.target == 'test-alloc') && 15 || 10 }}
     env:
       ECHO_CARGO_FEATURES: echo-bridge/codex-embed
+      ECHO_DENY_TARGET: x86_64-unknown-linux-gnu
       CARGO_INCREMENTAL: '0'
     strategy:
       fail-fast: false
@@ -235,14 +236,15 @@ jobs:
         include:
           - target: lint-rust
           - target: lint-deps
+          - target: test-alloc
           - target: test-unit-rust
-            partition: NEXTEST_PARTITION=count:1/4
+            partition: count:1/4
           - target: test-unit-rust
-            partition: NEXTEST_PARTITION=count:2/4
+            partition: count:2/4
           - target: test-unit-rust
-            partition: NEXTEST_PARTITION=count:3/4
+            partition: count:3/4
           - target: test-unit-rust
-            partition: NEXTEST_PARTITION=count:4/4
+            partition: count:4/4
           - target: test-contract
           - target: test-sim-scenarios
             partition: SCENARIO_PARTITION=1/2
@@ -264,7 +266,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          target: ${{ startsWith(matrix.target, 'test-sim-') && 'test-sim' || matrix.target }}
+          target: ${{ startsWith(matrix.target, 'test-sim-') && 'test-sim' || matrix.target == 'test-alloc' && 'test-unit-rust' || matrix.target }}
           sim: ${{ startsWith(matrix.target, 'test-sim-') }}
       - name: Select the newest stable Codex release
         if: matrix.target == 'test-unit-rust'
@@ -285,10 +287,20 @@ jobs:
         run: |
           sh scripts/codex-app-server.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Run the existing make target
+      # The first CI shard also calls test-alloc. Run that separate Cargo graph
+      # in its own job so both cold builds get the existing 15-minute budget.
+      - name: Run the existing unit selection
+        if: matrix.target == 'test-unit-rust'
         env:
+          GH_TOKEN: ${{ github.token }}
           CODEX_RELEASE: ${{ steps.codex.outputs.tag }}
-          ECHO_CODEX_OFFLINE: ${{ matrix.target == 'test-unit-rust' && '1' || '' }}
+          ECHO_CODEX_OFFLINE: '1'
+          NEXTEST_PARTITION: ${{ matrix.partition }}
+        run: |
+          cargo nextest run --workspace --all-targets --locked --features "$ECHO_CARGO_FEATURES" \
+            --config-file .github/nextest.toml --profile ci --partition "$NEXTEST_PARTITION" --no-tests=pass
+      - name: Run the existing make target
+        if: matrix.target != 'test-unit-rust'
         run: make ${{ matrix.target }} ${{ matrix.partition }}
   release-bundle:
     if: ${{ inputs.release_bundle }}
