@@ -3,7 +3,7 @@
 use super::{
     boot,
     layout::{self, Layout, chatgpt_shaped},
-    store_io,
+    portos, store_io,
 };
 use crate::Error;
 use echo_config::BridgeConfig;
@@ -123,7 +123,21 @@ impl Command {
         }
         let set = store_io::read_set(&source, &layout).map_err(|_| READ)?;
         let mut restored = Vec::new();
+        let active = layout_from(
+            &self.config,
+            &[&self.config, &private.join("last-good/current/bridge.toml")],
+        )
+        .ok();
         for entry in &layout.entries {
+            if entry.item == layout::Item::PortosGrant {
+                if let Some(key) = portos::key(&layout)
+                    && let Some(bytes) = set.get(&key)
+                    && restore_grant(&layout, active.as_ref(), bytes, out)?
+                {
+                    restored.push(entry.item.name());
+                }
+                continue;
+            }
             let files: Vec<_> = store_io::part(&set, entry).collect();
             // An API-key file is never put back as ChatGPT auth.
             let refused =
@@ -167,6 +181,21 @@ impl Command {
             writeln!(out, "no state sets").map_err(|_| Error::Control)?;
         }
         Ok(())
+    }
+}
+
+fn restore_grant(layout: &Layout, active: Option<&Layout>, bytes: &[u8], out: &mut impl Write) -> Result<bool, Error> {
+    let result = match active {
+        Some(active) => portos::restore_offline(layout, active, bytes).map_err(|_| WRITE)?,
+        None => portos::Offline::Skipped("freshness unverified"),
+    };
+    match result {
+        portos::Offline::Current => Ok(false),
+        portos::Offline::Staged => Ok(true),
+        portos::Offline::Skipped(reason) => {
+            writeln!(out, "portos_grant: skipped ({reason})").map_err(|_| Error::Control)?;
+            Ok(false)
+        }
     }
 }
 

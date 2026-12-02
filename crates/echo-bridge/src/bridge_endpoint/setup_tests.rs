@@ -168,7 +168,7 @@ fn attempt(attempt: u32, outcome: &str, error: Option<(&str, u16)>, results: usi
 }
 
 /// The status of each plain state report once `count` were sent; each is the full idle state.
-async fn state_reports(mock: &Mock, count: usize) -> Vec<Option<u16>> {
+pub(super) async fn state_reports(mock: &Mock, count: usize) -> Vec<Option<u16>> {
     loop {
         let reports: Vec<_> = mock
             .state

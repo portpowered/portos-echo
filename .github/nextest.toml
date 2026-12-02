@@ -1,8 +1,8 @@
 [test-groups.echo-lab-process-heavy]
 max-threads = 2
 
-# Keep the existing Codex operator cases serial. The trace cases use their
-# own temporary homes and ephemeral loopback listeners and can run in parallel.
+# Keep the existing Codex operator cases serial. Trace and grant cases use
+# their own temporary homes and ephemeral loopback listeners and can run in parallel.
 [test-groups.bridge-codex-operator]
 max-threads = 1
 
@@ -22,6 +22,6 @@ slow-timeout = { period = "120s", terminate-after = 1, grace-period = "0s" }
 [[profile.ci.overrides]]
 filter = '''
 package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)
-  & not test(/^codex_operator::(idle_probe|voice_entry::trace_rotation)::/)
+  & not test(/^codex_operator::(idle_probe|voice_entry::(portos_freshness|trace_rotation))::/)
 '''
 test-group = 'bridge-codex-operator'

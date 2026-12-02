@@ -49,6 +49,8 @@ pub enum MessageFault {
 #[derive(Default)]
 pub struct State {
     epoch: u64,
+    /// Optional elapsed seconds supplied by the child clock's test driver.
+    pub elapsed: Option<u64>,
     #[cfg(test)]
     pub(crate) raw_wall: Option<u64>,
     pub requests: Vec<Request>,
@@ -98,6 +100,20 @@ impl Mock {
     pub async fn bind_at_epoch(epoch: u64) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("{}:{}", "http://127.0.0.1", listener.local_addr()?.port());
+        Ok(Self::serve(listener, base, epoch))
+    }
+
+    /// Expose the same fake over a loopback TLS terminator owned by the test.
+    /// # Errors
+    /// Reports a local bind failure.
+    pub async fn behind_tls(port: u16, epoch: u64) -> std::io::Result<(Self, u16)> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let backend = listener.local_addr()?.port();
+        let base = format!("https://127.0.0.1:{port}"); // lint-rules: allow-literal loopback TLS peer
+        Ok((Self::serve(listener, base, epoch), backend))
+    }
+
+    fn serve(listener: TcpListener, base: String, epoch: u64) -> Self {
         let state = Arc::new(Mutex::new(State {
             epoch,
             lifetime: 3600,
@@ -105,12 +121,12 @@ impl Mock {
         }));
         let release = Arc::new(Notify::new());
         let task = tokio::spawn(serve(listener, base.clone(), state.clone(), release.clone()));
-        Ok(Self {
+        Self {
             base,
             state,
             release,
             task,
-        })
+        }
     }
 
     /// Allow the same synthetic refresh grant to mint a second audience.
@@ -119,6 +135,19 @@ impl Mock {
     pub fn enable_endpoint_audience(&self) -> std::io::Result<()> {
         let mut state = self.state.lock().map_err(|_| invalid())?;
         state.endpoint.enabled = true;
+        Ok(())
+    }
+
+    /// Seed an already completed exchange for a restarted endpoint fixture.
+    /// # Errors
+    /// Reports unavailable mock state.
+    pub fn already_claimed(&self, device_id: String) -> std::io::Result<()> {
+        let mut state = self.state.lock().map_err(|_| invalid())?;
+        state.endpoint.device_id = Some(device_id);
+        state
+            .endpoint
+            .exchanges
+            .insert("prior-exchange".into(), Some(json!({"authLinkId": AUTH_LINK})));
         Ok(())
     }
 
@@ -216,6 +245,7 @@ async fn handle(
     let mut request = http::read(&mut stream, start).await?;
     let (status, body, hold) = {
         let mut state = shared.lock().map_err(|_| invalid())?;
+        request.time = state.elapsed.unwrap_or(request.time);
         let hold = state.hold.as_ref() == Some(&request.path);
         if hold {
             state.held = true;

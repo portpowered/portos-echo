@@ -10,7 +10,12 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle, time::Instant};
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, mpsc},
+    task::JoinHandle,
+    time::Instant,
+};
 use tokio_tungstenite::{
     accept_hdr_async,
     tungstenite::{
@@ -29,6 +34,7 @@ pub(super) struct Gateway {
     pub(super) frames: mpsc::Sender<Message>,
     /// When each keepalive `ping` arrived.
     pub(super) pings: Pings,
+    disconnect: Arc<Notify>,
     failures: Arc<AtomicUsize>,
     unwaited: Unwaited,
     task: JoinHandle<()>,
@@ -60,9 +66,11 @@ impl Gateway {
         let (frames, outgoing) = mpsc::channel(8);
         let failures = Arc::new(AtomicUsize::new(0));
         let pings = Pings::default();
+        let disconnect = Arc::new(Notify::new());
         let unwaited = Unwaited::default();
         let peer = Peer {
             events,
+            disconnect: disconnect.clone(),
             failures: failures.clone(),
             issuer: mock.state.clone(),
             pings: pings.clone(),
@@ -74,6 +82,7 @@ impl Gateway {
             received,
             frames,
             pings,
+            disconnect,
             failures,
             unwaited,
             task,
@@ -113,6 +122,11 @@ impl Gateway {
         };
         self.frames.send(Message::Close(Some(close))).await.unwrap();
     }
+
+    /// Drop the live TCP connection without sending a WebSocket close frame.
+    pub(super) fn drop_connection(&self) {
+        self.disconnect.notify_one();
+    }
 }
 
 impl Drop for Gateway {
@@ -123,6 +137,7 @@ impl Drop for Gateway {
 
 struct Peer {
     events: mpsc::Sender<GatewayEvent>,
+    disconnect: Arc<Notify>,
     failures: Arc<AtomicUsize>,
     issuer: Arc<Mutex<State>>,
     pings: Pings,
@@ -170,6 +185,7 @@ impl Peer {
     {
         loop {
             tokio::select! {
+                () = self.disconnect.notified() => break,
                 message = socket.next() => match message {
                     Some(Ok(Message::Text(text))) if text.as_str() == "ping" => {
                         self.pings.lock().unwrap().push(Instant::now());

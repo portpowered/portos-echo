@@ -201,6 +201,40 @@ The remaining lifecycle failure matrix and final quality proof stay
 in this lane. Until final assembly and quality proof are complete the lane is
 not ready for acceptance.
 
+## Port OS grant freshness amendment (2026-12-02)
+
+The MCP and endpoint audiences share one rotating refresh token. `AuthClient` holds the grant mutex while it
+fences the previous generation, submits the refresh, commits the live grant and copies the committed bytes
+to last-good. Pairing starts at generation zero and later commits advance the durable high-water generation.
+Each audience retains its own access token. An unsuccessful backup write leaves the live commit usable and
+the old copy fenced. If the pairing fence cannot be persisted, the already admitted grant stays usable.
+The v1 guard lives in `last-good/portos-freshness.json` beside `current`, so snapshot replacement cannot
+reset it. The adjacent `portos-freshness.scope` file binds the guard to the configured store path, resource
+and client selection. Before changing that binding, the bridge durably archives the previous store's guard
+under its binding digest and clears the active guard. A fence remains effective if the switch is interrupted.
+An unbound active guard cannot authorize recovery or discard.
+
+At Ready the grant owner can copy an admitted live record and trace the changed Port OS item. A Ready copy
+does not establish recovery eligibility. Only the pairing and rotation commits can establish it.
+
+Port OS recovery requires the configured destination, a current generation and the exact saved grant bytes.
+An explicit null grant signals relink, including after an uncertain refresh. The CLI and automatic recovery
+can stage a known-current copy for a missing or damaged live file. Startup verifies the installed bytes and
+marks the attempt durably before the issuer refresh. An issuer-approved replacement is the success signal.
+If the attempt fails or the process exits before committing the replacement, the old grant stays fenced.
+A newly approved pairing advances past that fence. The existing ChatGPT recovery uses the app server's
+account read and can put back the original file after a failed attempt.
+
+### Deferred Port OS gateway incident
+
+The Port OS gateway close observed on the Echo remains to be classified in a coordinator device run.
+The bridge records a fixed `reason` on `endpoint.gateway_closed` alongside `close_code` and `next`.
+The loopback peer can stop the gateway with replacement (`4409`, `server_replaced`) or after the
+refreshed retries are refused (`4401`, `server_unauthorized` or `4403`, `server_forbidden`). A cycle
+(`4000`, `server_cycle`), retry (`4503`, `server_retry`), or transport loss (`transport_ended`)
+reconnects. A report task ending locally also reconnects (`local_report_ended`). Other peer closes,
+including those without a code, use `server_other_close`. The trace excludes peer reason text.
+
 ## M5 simulated epoch amendment (2026-11-16)
 
 The operator approved a bounded clock hook for M5's exact independent expiry

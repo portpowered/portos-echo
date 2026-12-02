@@ -18,7 +18,7 @@ mod wire;
 #[path = "auth_tests/mock.rs"]
 pub mod mock;
 
-pub use auth::{AuthClient, EndpointGrant, GrantStatus, LinkInstructions};
+pub use auth::{AuthClient, EndpointGrant, GrantBackup, GrantStatus, LinkInstructions};
 use echo_contracts::secret::Secret;
 pub use endpoint::{
     EndpointExchange, EndpointInstall, EndpointInstallExchange, EndpointRegistration, EndpointTokenSource,
@@ -26,6 +26,7 @@ pub use endpoint::{
 };
 pub use refusal::LinkFailure;
 use std::{future::Future, path::PathBuf, pin::Pin, time::Duration};
+pub use store::GrantRecord;
 
 pub type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<Secret<String>, AuthError>> + Send + 'a>>;
 

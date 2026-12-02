@@ -2,7 +2,7 @@ use crate::{
     AuthError, AuthOptions, LinkClient, LinkFailure, TokenFuture, TokenProvider,
     discovery::{self, Metadata},
     proof::{self, PrivateJwk},
-    store::{Grant, Record, Registration, Store},
+    store::{Record, Registration, Store},
     wire::{self, Pair, Refusal, Reply},
 };
 use echo_contracts::secret::Secret;
@@ -16,6 +16,11 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::Mutex, time::Instant};
+
+#[path = "backup.rs"]
+mod backup;
+use backup::Commit;
+pub use backup::GrantBackup;
 
 #[path = "endpoint/grant.rs"]
 mod endpoint;
@@ -75,6 +80,8 @@ pub struct AuthClient {
     metadata: Metadata,
     http: Client,
     store: Store,
+    backup: Option<Box<dyn GrantBackup>>,
+    backup_generation: Option<u64>,
     state: Mutex<State>,
     generation: AtomicU64,
     linked: AtomicBool,
@@ -142,6 +149,8 @@ impl AuthClient {
             metadata,
             http,
             store,
+            backup: None,
+            backup_generation: None,
             linked: AtomicBool::new(record.grant.is_some()),
             state: Mutex::new(State {
                 record,
@@ -345,50 +354,11 @@ impl AuthClient {
                 }
                 Reply::Value(pair) => {
                     let grant = pair.grant(self.now(), &link.resources)?;
-                    let linked = Some((link.identity, link.key));
-                    self.publish(&mut state, Some(grant), linked)?;
+                    self.publish(&mut state, Some(grant), Commit::Pairing(link.identity, link.key))?;
                     return Ok(());
                 }
             }
         }
-    }
-
-    fn publish(
-        &self,
-        state: &mut State,
-        grant: Option<Secret<Grant>>,
-        linked: Option<(LinkIdentity, Arc<Secret<PrivateJwk>>)>,
-    ) -> Result<(), AuthError> {
-        self.linked.store(false, Ordering::Release);
-        state.uncertain = true;
-        let current = &state.record;
-        let reset_endpoint = linked.is_some() || grant.is_none();
-        let (client_id, registration, key) = match linked {
-            Some((identity, key)) => (Some(identity.client_id), identity.registration, key),
-            None => (
-                current.client_id.clone(),
-                current.registration.clone(),
-                current.private_key_jwk.clone(),
-            ),
-        };
-        let record = Record {
-            version: current.version,
-            issuer: current.issuer.clone(),
-            resource: current.resource.clone(),
-            client_id,
-            registration,
-            private_key_jwk: key,
-            grant,
-        };
-        self.store.save(&record)?;
-        state.record = record;
-        if reset_endpoint {
-            state.endpoint = None;
-        }
-        state.uncertain = false;
-        self.linked.store(state.record.grant.is_some(), Ordering::Release);
-        self.generation.fetch_add(1, Ordering::Release);
-        Ok(())
     }
 
     async fn rotate(&self, state: &mut State) -> Result<(), AuthError> {
@@ -397,7 +367,7 @@ impl AuthClient {
         if state.endpoint.as_ref().is_some_and(|access| access.matches(&grant)) {
             return Err(AuthError::Protocol);
         }
-        self.publish(state, Some(grant), None)
+        self.publish(state, Some(grant), Commit::Mcp)
     }
 
     /// # Errors
@@ -425,13 +395,17 @@ impl AuthClient {
             ),
         ];
         let request = self.http.post(&self.metadata.revocation_endpoint).form(&form);
+        self.fence(&state.record)?;
         self.linked.store(false, Ordering::Release);
         state.uncertain = true;
+        if self.backup.is_some() {
+            self.write_ahead(&mut state.record)?;
+        }
         let response = request.send().await.map_err(|_| AuthError::Transport)?;
         if !response.status().is_success() {
             return Err(AuthError::Transport);
         }
-        self.publish(&mut state, None, None)
+        self.publish(&mut state, None, Commit::Unlink)
     }
 }
 

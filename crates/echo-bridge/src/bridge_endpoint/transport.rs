@@ -1,6 +1,8 @@
+mod close;
 mod tls;
 mod uplink;
 
+use close::Close;
 use uplink::Delivery;
 
 use super::{Attempts, Status, commands::Receipts, note, snapshot::Camera, voice::Voice};
@@ -201,17 +203,18 @@ impl Transport {
                     state.send_replace(Status::Connected);
                     note(trace, "endpoint.gateway_connected", json!({}));
                     let close = self.connected(socket, device_id, tokens, intake).await;
-                    let ended = retry.closed(close);
+                    let code = close.code();
+                    let ended = retry.closed(code);
                     let next = if ended.is_some() { "stop" } else { "reconnect" };
                     note(
                         trace,
                         "endpoint.gateway_closed",
-                        json!({ "close_code": close, "next": next }),
+                        json!({ "close_code": code, "next": next, "reason": close.reason() }),
                     );
                     if let Some(status) = ended {
                         return status;
                     }
-                    if close == Some(CLOSE_CYCLE) {
+                    if code == Some(CLOSE_CYCLE) {
                         continue;
                     }
                 }
@@ -235,10 +238,10 @@ impl Transport {
         device_id: &str,
         tokens: &dyn EndpointTokenSource,
         intake: &mpsc::Sender<Frame>,
-    ) -> Option<u16> {
+    ) -> Close {
         tokio::select! {
             close = Self::receive(socket, intake) => close,
-            () = self.report(device_id, tokens) => None,
+            () = self.report(device_id, tokens) => Close::LocalReportEnded,
         }
     }
 
@@ -279,9 +282,9 @@ impl Transport {
         }
     }
 
-    /// Queue command frames and send the keepalive until the socket ends;
-    /// returns the gateway close code.
-    async fn receive(socket: Socket, intake: &mpsc::Sender<Frame>) -> Option<u16> {
+    /// Queue command frames and send keepalives until the socket ends.
+    /// Preserve the source of closure even when there is no close code.
+    async fn receive(socket: Socket, intake: &mpsc::Sender<Frame>) -> Close {
         let (mut sink, mut stream) = socket.split();
         let mut keepalive = interval_at(Instant::now() + KEEPALIVE, KEEPALIVE);
         keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -300,7 +303,7 @@ impl Transport {
                 Inbound::Next => Ok(()),
             };
             if sent.is_err() {
-                return None;
+                return Close::TransportEnded;
             }
         }
     }
@@ -367,7 +370,7 @@ enum Inbound {
     /// A protocol ping was read: flush the queued pong.
     Flush,
     Ping,
-    Closed(Option<u16>),
+    Closed(Close),
 }
 
 /// Queue a command frame; the gateway's `pong` is never one.
@@ -376,7 +379,7 @@ fn inbound(
     intake: &mpsc::Sender<Frame>,
 ) -> Inbound {
     match message {
-        Some(Ok(Message::Close(frame))) => Inbound::Closed(frame.map(|frame| u16::from(frame.code))),
+        Some(Ok(Message::Close(frame))) => Inbound::Closed(Close::Peer(frame.map(|frame| u16::from(frame.code)))),
         Some(Ok(Message::Ping(_))) => Inbound::Flush,
         Some(Ok(Message::Text(text))) => {
             if !keepalive_reply(&text) {
@@ -388,7 +391,7 @@ fn inbound(
             Inbound::Next
         }
         Some(Ok(_)) => Inbound::Next,
-        Some(Err(_)) | None => Inbound::Closed(None),
+        Some(Err(_)) | None => Inbound::Closed(Close::TransportEnded),
     }
 }
 

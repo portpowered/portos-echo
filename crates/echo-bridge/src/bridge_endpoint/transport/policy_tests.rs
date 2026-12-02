@@ -45,6 +45,16 @@ fn close_4000_and_4409_keep_their_meaning() {
 }
 
 #[test]
+fn a_local_report_end_has_no_peer_code_and_reconnects() {
+    let close = Close::LocalReportEnded;
+    let mut retry = Retry::default();
+    assert_eq!(close.code(), None);
+    assert_eq!(close.reason(), "local_report_ended");
+    assert_eq!(retry.closed(close.code()), None);
+    assert!(!retry.fresh);
+}
+
+#[test]
 fn only_the_exact_pong_is_a_keepalive_reply() {
     assert!(keepalive_reply("pong"));
     for text in ["ping", "PONG", "pong ", "{\"header\":{}}"] {

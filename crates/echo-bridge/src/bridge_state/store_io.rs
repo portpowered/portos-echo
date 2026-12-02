@@ -37,6 +37,19 @@ pub(crate) fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
     fs::read(path).map(Some)
 }
 
+/// Reject redirected paths below a state directory the caller already owns.
+pub(super) fn check_parents(root: &Path, path: &Path) -> io::Result<()> {
+    for dir in path.ancestors().skip(1).take_while(|dir| *dir != root) {
+        match fs::symlink_metadata(dir) {
+            Ok(metadata) if metadata.is_dir() => (),
+            Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 /// Every regular file below `root`, keyed by its `/`-separated relative path.
 pub(crate) fn read_tree(root: &Path) -> io::Result<Option<Set>> {
     match fs::symlink_metadata(root) {

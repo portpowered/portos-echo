@@ -1,9 +1,9 @@
 //! T3: prebuilt executable selects Codex before loopback Wyoming readiness.
 use super::*;
 use tokio::net::TcpListener;
-
 mod auth_mode_isolation;
 mod last_good;
+mod portos_freshness;
 #[cfg(unix)]
 mod trace_rotation;
 

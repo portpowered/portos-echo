@@ -4,7 +4,7 @@
 //! `state.restored{item}`; otherwise the live file gets its original bytes back,
 //! `state.restore_failed{item,reason}` is emitted and the relink flow follows.
 //! Each last-good copy is tried at most once per process.
-use super::{Item, STORE, Store, chatgpt_shaped, emit, granted, store_io};
+use super::{Item, STORE, Store, chatgpt_shaped, emit, store_io};
 use crate::bridge_trace::Trace;
 use echo_config::LiveMode;
 use serde_json::json;
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 pub(crate) struct Attempt {
     item: Item,
     live: PathBuf,
-    original: Option<Vec<u8>>,
+    original: Vec<u8>,
 }
 
 /// Restore the `ChatGPT` `auth.json` after admission failed with authorization.
@@ -25,28 +25,16 @@ pub(crate) fn chatgpt_auth() -> Option<Attempt> {
     if store.layout.mode != LiveMode::Chatgpt {
         return None;
     }
-    begin(store, Item::ChatgptAuth, None, None)
+    begin(store)
 }
 
-/// Restore the Port OS grant store when it holds no usable grant.
-pub(crate) fn portos_grant(trace: &mut Trace) -> Option<Attempt> {
-    begin(STORE.get()?, Item::PortosGrant, Some("grant.json"), Some(trace))
-}
-
-fn begin(store: &Store, item: Item, file: Option<&str>, trace: Option<&mut Trace>) -> Option<Attempt> {
+fn begin(store: &Store) -> Option<Attempt> {
+    let item = Item::ChatgptAuth;
     let entry = store.layout.entry(item)?;
-    let (key, live) = match file {
-        Some(file) => (format!("{}/{file}", entry.key), entry.live.join(file)),
-        None => (entry.key.clone(), entry.live.clone()),
-    };
-    let copy = store_io::read_file(&store.layout.current().join(key)).ok()??;
-    let usable = match item {
-        Item::ChatgptAuth => chatgpt_shaped(&copy),
-        Item::PortosGrant => granted(&copy),
-        _ => false,
-    };
-    let original = store_io::read_file(&live).ok()?;
-    if !usable || original.as_deref() == Some(copy.as_slice()) || (item == Item::ChatgptAuth && original.is_none()) {
+    let live = entry.live.clone();
+    let copy = store_io::read_file(&store.layout.current().join(&entry.key)).ok()??;
+    let original = store_io::read_file(&live).ok()??;
+    if !chatgpt_shaped(&copy) || original == copy {
         return None;
     }
     let tried = (item, store_io::digest(&copy));
@@ -58,7 +46,7 @@ fn begin(store: &Store, item: Item, file: Option<&str>, trace: Option<&mut Trace
         attempted.push(tried);
     }
     if store_io::write_atomic(&live, &copy, 0o600).is_err() {
-        failed(store, trace, item, "write");
+        failed(store, None, item, "write");
         return None;
     }
     Some(Attempt { item, live, original })
@@ -72,10 +60,7 @@ impl Attempt {
             emit(store, trace, "state.restored", json!({"item": self.item.name()}));
             return;
         }
-        let _ = match &self.original {
-            Some(bytes) => store_io::write_atomic(&self.live, bytes, 0o600),
-            None => std::fs::remove_file(&self.live),
-        };
+        let _ = store_io::write_atomic(&self.live, &self.original, 0o600);
         failed(store, trace, self.item, "not_admitted");
     }
 }

@@ -1,4 +1,4 @@
-use super::{AuthClient, State};
+use super::{AuthClient, Commit, State};
 use crate::{
     AuthError, TokenFuture, discovery,
     endpoint::EndpointTokenSource,
@@ -66,15 +66,12 @@ impl AuthClient {
         if state.uncertain || state.record.grant.is_none() {
             return Err(AuthError::RelinkRequired);
         }
+        self.fence(&state.record)?;
         self.linked.store(false, Ordering::Release);
         state.uncertain = true;
-        if state.record.registration.is_some() {
-            // The shared DCR refresh may be spent even if this process stops
-            // before receiving the response. Neither audience can replay it.
-            let grant = state.record.grant.take();
-            let saved = self.store.save(&state.record);
-            state.record.grant = grant;
-            saved?;
+        if state.record.registration.is_some() || self.backup.is_some() {
+            // A rotating refresh may be spent before the response reaches us.
+            self.write_ahead(&mut state.record)?;
         }
         let grant = state.record.grant.as_ref().ok_or(AuthError::RelinkRequired)?;
         let resources = grant.expose().resources.clone();
@@ -99,7 +96,7 @@ impl AuthClient {
         match result {
             Ok(Reply::Value(pair)) => pair.grant(self.now(), &resources),
             Err(AuthError::RelinkRequired) => {
-                self.publish(state, None, None)?;
+                self.publish(state, None, Commit::Unlink)?;
                 Err(AuthError::RelinkRequired)
             }
             Err(error) => Err(error),
@@ -165,22 +162,20 @@ impl EndpointGrant<'_> {
         {
             return Err(AuthError::Protocol);
         }
-        state.record.grant = Some(Secret::new(Grant {
+        let grant = Secret::new(Grant {
             access_token: mcp.access_token.clone(),
             expires_at_unix: mcp.expires_at_unix,
             scope: mcp.scope.clone(),
             refresh_token: minted.refresh_token.clone(),
             resources: mcp.resources.clone(),
-        }));
-        self.owner.store.save(&state.record)?;
+        });
+        self.owner.publish(state, Some(grant), Commit::Endpoint)?;
         state.endpoint = Some(Access {
             resource: self.resource.clone(),
             token: Secret::new(minted.access_token.clone()),
             expires: minted.expires_at_unix,
             claimed,
         });
-        state.uncertain = false;
-        self.owner.linked.store(true, Ordering::Release);
         Ok(())
     }
 }

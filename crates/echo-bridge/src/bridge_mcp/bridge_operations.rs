@@ -204,6 +204,7 @@ async fn execute(
     if operation == Operation::Link {
         grant.event("mcp.link.started", json!({"operation_id":id}))?;
     }
+    let was_linked = operation == Operation::Link && !grant.blocked() && grant.client.has_grant();
     let result = match operation {
         Operation::Link => link(grant, progress).await,
         Operation::Refresh if grant.blocked() => Err(AuthError::RelinkRequired),
@@ -218,7 +219,11 @@ async fn execute(
         grant.link_failed(id, error);
     }
     if let Err(error) = &result {
-        if *error == AuthError::RelinkRequired {
+        if *error == AuthError::Storage && was_linked && grant.client.has_grant() {
+            // The new grant could not be fenced. The admitted grant still owns access.
+            grant.rejected.store(false, Ordering::Release);
+            grant.presentation.overlay(None).map_err(|_| AuthError::Storage)?;
+        } else if *error == AuthError::RelinkRequired {
             grant.reject(RELINK);
         } else {
             grant.reject(&error.to_string());

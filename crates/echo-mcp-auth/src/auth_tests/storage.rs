@@ -55,7 +55,7 @@ async fn t3_store_replace_failure_blocks_access_and_never_replays() {
 }
 
 #[test]
-fn t2_private_store_schema_roundtrip_and_invalid_versions_or_keys() {
+fn t2_portos_grant_schema_roundtrip_and_invalid_versions_or_keys() {
     let schema: Value = serde_json::from_str(include_str!("../../data/auth-store.schema.json")).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -90,19 +90,41 @@ fn t2_private_store_schema_roundtrip_and_invalid_versions_or_keys() {
         linked["grant"],
         json!({"access_token":"synthetic-access","refresh_token":"synthetic-refresh","expires_at_unix":42,"scope":"endpoint:read"})
     );
-    for bad in [json!({"version":2}), json!({"private_key_jwk":{"kty":"EC"}})] {
+    record.grant_generation = Some(0);
+    store.save(&record).unwrap();
+    let tracked = load();
+    assert_eq!(tracked["grant_generation"], 0);
+    assert!(validator.is_valid(&tracked));
+    record.grant_generation = Some(u64::MAX);
+    record.grant = None;
+    store.save(&record).unwrap();
+    assert!(validator.is_valid(&load()));
+    let (_, reloaded) = Store::open(&mock_options, "https://example.invalid").unwrap(); // lint-rules: allow-literal offline store reload
+    assert!(reloaded.grant.is_none());
+    assert_eq!(reloaded.grant_generation, Some(u64::MAX));
+    assert_invalid_grant_records(&validator, &mock_options, &linked);
+}
+
+fn assert_invalid_grant_records(validator: &jsonschema::Validator, options: &AuthOptions<LinkClient>, linked: &Value) {
+    let path = options.storage_dir.join("grant.json");
+    for bad in [
+        json!({"version":2}),
+        json!({"private_key_jwk":{"kty":"EC"}}),
+        json!({"grant_generation":-1}),
+        json!({"grant_generation":null}),
+    ] {
         let mut value = linked.clone();
         for (key, entry) in bad.as_object().unwrap() {
             value[key] = entry.clone();
         }
         assert!(!validator.is_valid(&value));
         let bytes = serde_json::to_vec(&value).unwrap();
-        std::fs::write(dir.path().join("grant.json"), &bytes).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
         error(
-            Store::open(&mock_options, "https://example.invalid"), // lint-rules: allow-literal store identity fixture serialized locally without network access
+            Store::open(options, "https://example.invalid"), // lint-rules: allow-literal store identity fixture serialized locally without network access
             AuthError::Storage,
         );
-        assert_eq!(std::fs::read(dir.path().join("grant.json")).unwrap(), bytes);
+        assert!(std::fs::read(&path).unwrap() == bytes, "invalid record was replaced");
     }
 }
 

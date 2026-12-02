@@ -135,7 +135,7 @@ impl<'a> View<'a> {
                 });
                 self.screen.ready()?;
                 self.trace.record("bridge.ready", None, json!({}))?;
-                crate::bridge_state::ready(self.trace);
+                crate::bridge_state::ready(self.trace, self.health.mcp_grant().as_deref());
                 crate::bridge_runtime::publish("bridge.ready", None)
             }
             ServeNotice::Listening => self.begin(),

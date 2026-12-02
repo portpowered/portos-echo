@@ -50,6 +50,10 @@ struct ScopeStatus {
 }
 
 impl Grant {
+    pub(crate) fn save_at_ready(&self) {
+        self.client.save_grant_at_ready();
+    }
+
     pub(crate) fn endpoint_grant(&self, api_base: &str) -> Result<echo_mcp_auth::EndpointGrant<'_>, AuthError> {
         self.client.endpoint_grant(api_base)
     }
@@ -234,27 +238,50 @@ impl Drop for Runtime {
     }
 }
 
-/// Open the grant store. When it is unreadable or holds no grant and a
-/// last-good grant differs, put that back and open once more; keep the first
-/// result when the restored copy holds no usable grant either.
+/// Unseal an eligible backup once and force issuer confirmation before exposing it.
 async fn open_client(
     settings: &Settings,
     epoch: Option<u64>,
     trace: &mut crate::bridge_trace::Trace,
 ) -> Result<AuthClient, Error> {
-    let open = || AuthClient::open_configured(settings.auth_options(), epoch, settings.ca_pem.as_deref());
-    let first = open().await;
-    let missing = match &first {
-        Ok(client) => !client.has_grant(),
-        Err(error) => *error == AuthError::Storage,
+    use crate::bridge_state::portos::{Backup, Boot};
+    let options = settings.auth_options();
+    let Some(backup) = Backup::new(&options, trace) else {
+        return AuthClient::open_configured(options, epoch, settings.ca_pem.as_deref())
+            .await
+            .map_err(Error::Mcp);
     };
-    let Some(attempt) = missing.then(|| crate::bridge_state::portos_grant(trace)).flatten() else {
-        return first.map_err(Error::Mcp);
+    let (boot, generation) = backup.prepare().map_err(|_| Error::Mcp(AuthError::Storage))?;
+    let opened = AuthClient::open_configured(options, epoch, settings.ca_pem.as_deref()).await;
+    if boot == Boot::Confirm && opened.is_err() {
+        record_restore(trace, false);
+    }
+    let client = opened.map_err(Error::Mcp)?.with_grant_backup(backup, generation);
+    match boot {
+        Boot::Confirm => {
+            let admitted = client.force_refresh().await.is_ok();
+            if !admitted {
+                client.discard_restored_grant().await.map_err(Error::Mcp)?;
+            }
+            record_restore(trace, admitted);
+        }
+        Boot::Discard => client.discard_restored_grant().await.map_err(Error::Mcp)?,
+        Boot::Ordinary => (),
+    }
+    Ok(client)
+}
+
+fn record_restore(trace: &mut crate::bridge_trace::Trace, admitted: bool) {
+    let item = crate::bridge_state::Item::PortosGrant.name();
+    let (event, fields) = if admitted {
+        ("state.restored", serde_json::json!({"item": item}))
+    } else {
+        (
+            "state.restore_failed",
+            serde_json::json!({"item": item, "reason": "not_admitted"}),
+        )
     };
-    let second = open().await;
-    let admitted = second.as_ref().is_ok_and(AuthClient::has_grant);
-    attempt.settle(admitted, Some(trace));
-    if admitted { second } else { first }.map_err(Error::Mcp)
+    let _ = trace.record(event, None, fields);
 }
 
 pub(crate) fn category(error: &AuthError) -> &'static str {
