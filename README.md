@@ -18,13 +18,22 @@ handles the conversation. Your PC installs and maintains the release.
 Use a rooted Echo Show 8 (2nd generation, 2021, codename `athena`) with Wi-Fi and a Linux or Windows x86_64
 PC with Android platform-tools. The [Athena rooting guide][athena] covers the supported firmware and root steps.
 
-1. Connect the rooted Echo over USB with root adb enabled. Download the matching `echo-setup` executable and
-   `SHA256SUMS` from the [release assets](https://github.com/portpowered/portos-echo/releases).
-2. Check the executable's SHA-256 against its row in `SHA256SUMS` with `sha256sum FILE` on Linux or
-   `Get-FileHash FILE` in PowerShell, using the downloaded filename. Run
-   `./echo-setup-<version>-linux-x86_64 install` on Linux or
-   `.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell. On Linux, make the download executable
-   first with `chmod u+x`. The installer verifies the bundle, pushes the bridge, and waits for the Echo to reboot.
+1. Connect the rooted Echo over USB with root adb enabled. Look for a native release in the
+   [release list](https://github.com/portpowered/portos-echo/releases). From a candidate tag, download
+   `echo-<version>-armv7.tar.gz` and `SHA256SUMS`, using the tag without its leading `v` for `<version>`.
+   Run `sha256sum FILE` on Linux or `Get-FileHash FILE` in PowerShell with the downloaded archive filename.
+   Match the SHA-256 to the row for that exact filename. Once it matches, read the manifest with
+   `tar -xOf echo-<version>-armv7.tar.gz MANIFEST`. Continue to step 2 if it shows `"format": 2` and a
+   `version` matching the tag without its leading `v`. Check the manifest even when a release is marked **Latest**.
+   If only verified format 1 releases are available, follow
+   [Root your Echo and install hassmic](#1-root-your-echo-and-install-hassmic).
+   If any required file is missing, or its checksum, manifest format or tag identity cannot be verified,
+   stop before running the installer. Download matching files from the same tag again or verify another release.
+2. From that verified format 2 tag, download the `echo-setup` executable for your PC. Check its SHA-256 against
+   the exact filename row in the same `SHA256SUMS`. On Linux, make the verified download executable with
+   `chmod u+x FILE`, using the executable's filename. Run `./echo-setup-<version>-linux-x86_64 install` on
+   Linux or `.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell, substituting the verified version.
+   The installer verifies the bundle, pushes the bridge, and waits for the Echo to reboot.
 3. Open the ChatGPT URL shown by setup and enter its code. Use a ChatGPT account with access to Codex and the
    ChatGPT Live preview.
 4. Open the Port OS URL and enter the next code. Review the permissions requested for home control.
@@ -85,7 +94,16 @@ ARGS="-D"
 LISTEN_FROM="127.0.0.1"
 ```
 
-Use the installer from the same format 1 release and run `echo-setup install --install-path legacy`.
+Complete the hassmic installation, configuration and reboot above before running the Port OS installer.
+Choose a format 1 tag such as [v0.1.1](https://github.com/portpowered/portos-echo/releases/tag/v0.1.1).
+Use its own `SHA256SUMS` and the [archive check in Quick start](#quick-start) to verify `"format": 1` and the
+matching version. Download the `echo-setup` executable for your PC from the same tag and verify its SHA-256
+against its exact filename row in that same checksum file. On Linux, make it executable with `chmod u+x FILE`.
+Run `./echo-setup-<version>-linux-x86_64 install` on Linux or
+`.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell, substituting the verified version.
+Follow any ChatGPT and Port OS prompts, then say **"Computer"** when setup asks to confirm a fresh wake.
+If setup is interrupted, repeat the same install command. Run the matched installer's `doctor` command
+separately for diagnostics.
 The [advanced quickstart](docs/quickstart.md) documents the fork's configuration and troubleshooting.
 
 ### Release assets and maintenance
