@@ -19,6 +19,13 @@ impl Launch {
             Some(_) => Err("m2: ECHO_LAB_M2_CODEX_LAUNCH must be unset or embedded".into()),
         }
     }
+
+    pub(super) fn child_count(self, pid: Option<u32>) -> Result<Option<usize>, String> {
+        match self {
+            Self::Child => Ok(None),
+            Self::Embedded => child_count(pid.ok_or("m2: no embedded bridge process")?).map(Some),
+        }
+    }
 }
 
 /// A private external fixture owner, never a repository credential directory.
@@ -127,7 +134,7 @@ pub(in crate::lab_run::sim) fn embedded_environment(command: &mut Command, origi
     command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
 }
 
-pub(super) fn child_count(pid: u32) -> Result<usize, String> {
+fn child_count(pid: u32) -> Result<usize, String> {
     let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).map_err(|_| "m2: cannot inspect bridge tasks")?;
     let mut children = std::collections::BTreeSet::new();
     for task in tasks {

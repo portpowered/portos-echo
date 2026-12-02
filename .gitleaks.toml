@@ -1,2 +1,12 @@
 [extend]
 useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Adjacent public crypto_box dependency names in Cargo.lock"
+condition = "AND"
+paths = ['^Cargo\.lock$']
+regexTarget = "line"
+regexes = ['^(?:\r?\n)? "crypto_secretbox",\r?\n "curve25519-dalek 4\.1\.3",(?:\r?\n)?$']
