@@ -5,7 +5,7 @@ mod index;
 use crate::screen_http::HttpState;
 use axum::{
     Json,
-    extract::{Path, Query, Request, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
@@ -69,15 +69,15 @@ impl Gallery {
     }
 }
 
-pub(crate) async fn catalog(State(state): State<HttpState>, request: Request) -> Response {
+pub(crate) async fn catalog(State(state): State<HttpState>, uri: Uri, headers: HeaderMap) -> Response {
     let result = async {
-        let gallery = guard(&state, request.uri(), request.headers()).await?;
+        let gallery = guard(&state, &uri, &headers).await?;
         let _refresh = gallery
             .refresh
             .try_lock()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let release = bounded(&state, gallery.read_index()).await?;
-        guard(&state, request.uri(), request.headers()).await?;
+        guard(&state, &uri, &headers).await?;
         let release = match release {
             Ok(release) => release,
             Err(Fault::Missing) => return Ok(StatusCode::NOT_FOUND.into_response()),
@@ -110,10 +110,15 @@ struct PreviewQuery {
     revision: u64,
 }
 
-pub(crate) async fn preview(State(state): State<HttpState>, Path(id): Path<String>, request: Request) -> Response {
+pub(crate) async fn preview(
+    State(state): State<HttpState>,
+    Path(id): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
     let result = async {
-        let gallery = guard(&state, request.uri(), request.headers()).await?;
-        let Query(query) = Query::<PreviewQuery>::try_from_uri(request.uri()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let gallery = guard(&state, &uri, &headers).await?;
+        let Query(query) = Query::<PreviewQuery>::try_from_uri(&uri).map_err(|_| StatusCode::BAD_REQUEST)?;
         let (name, version) = id.split_once('@').ok_or(StatusCode::BAD_REQUEST)?;
         if !(1..=MAX_REVISION).contains(&query.revision)
             || !super::manifest::name(name)
@@ -127,7 +132,7 @@ pub(crate) async fn preview(State(state): State<HttpState>, Path(id): Path<Strin
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let url = preview_url(gallery, query.revision, &id).await?;
         let bytes = bounded(&state, gallery.read_preview(url)).await?;
-        guard(&state, request.uri(), request.headers()).await?;
+        guard(&state, &uri, &headers).await?;
         preview_url(gallery, query.revision, &id).await?;
         let bytes = bytes.map_err(|_| StatusCode::NOT_FOUND)?;
         Ok((
