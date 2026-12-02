@@ -66,10 +66,16 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             let _lock = super::layout_io::Layout::open()?;
             super::device_io::DeviceIo::open()?.restore(super::device_io::log)
         }
-        [action, parent] if action == "prepare-device" => {
+        [action, parent, candidate] if ["prepare-device", "refresh-screen"].contains(&action.as_str()) => {
             guard_parent(parent)?;
-            super::device_io::DeviceIo::open()?.prepare(super::device_io::log);
-            Ok(())
+            let device = super::device_io::DeviceIo::open()?;
+            let slot = parse_slot(candidate)?;
+            let (_, binary) = super::layout_io::candidate(slot)?;
+            device.prepare(
+                crate::screen_apk::selected(binary),
+                action == "prepare-device",
+                super::device_io::log,
+            )
         }
         [action, parent] if action == "clock" => clock(parent),
         [action, parent] if ["finish", "resume"].contains(&action.as_str()) => {
@@ -82,14 +88,17 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 "core" => Role::Core,
                 _ => return Err("invalid private role"),
             };
-            let slot = match candidate.as_str() {
-                layout::CURRENT => Slot::Current,
-                layout::PREVIOUS => Slot::Previous,
-                _ => return Err("invalid private slot"),
-            };
-            enter(role, slot, parent)
+            enter(role, parse_slot(candidate)?, parent)
         }
         _ => Err("invalid private launch"),
+    }
+}
+
+fn parse_slot(candidate: &str) -> Result<Slot> {
+    match candidate {
+        layout::CURRENT => Ok(Slot::Current),
+        layout::PREVIOUS => Ok(Slot::Previous),
+        _ => Err("invalid private slot"),
     }
 }
 

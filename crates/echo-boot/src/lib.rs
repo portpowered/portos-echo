@@ -10,6 +10,7 @@ mod supervisor;
 pub use firewall::{Family, watch_firewall};
 pub use selection::{Digest, Selection, Slot};
 pub use services::ClockStatus;
+pub use services::reconcile_screen;
 pub use supervisor::{ChildStatus, HostOps, Log, Stop, supervise};
 
 pub type Result<T> = std::result::Result<T, &'static str>;

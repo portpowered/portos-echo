@@ -7,6 +7,7 @@ use std::{ffi::OsString, io::Write, process::ExitCode};
 mod boot;
 #[path = "install/mod.rs"]
 mod install;
+mod screen_apk;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -22,6 +23,12 @@ fn main() -> ExitCode {
         #[cfg(any(target_os = "android", target_os = "linux"))]
         Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1)),
         Some("wifi") => return ExitCode::from(echo_bridge::device_wifi::usb_command(args.skip(1))),
+        Some("--version") => {
+            if args.nth(1).is_some() {
+                return input_error(&Error::Input);
+            }
+            return outcome(screen_apk::version(std::io::stdout().lock()).map_err(|_| Error::Control));
+        }
         Some("notices") => {
             if args.nth(1).is_some() {
                 return input_error(&Error::Input);
