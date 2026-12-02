@@ -42,6 +42,13 @@ async fn t3_endpoint_command_replies_are_correlated_and_deduplicated_across_reco
 
         settings.close().await;
         gateway.assert_disconnect().await;
+        assert_gateway_closes(
+            home.path(),
+            &[
+                (None, "reconnect", "server_other_close"),
+                (Some(4000), "reconnect", "server_cycle"),
+            ],
+        );
         grant.close().await;
         assert_unique_replies(&mock);
         assert_no_refusals(&mock);
@@ -113,7 +120,10 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
         let settings = Settings::open(home.path(), &mock, &gateway, grant.grant.clone()).await;
         settings.save(true, "Hall Echo").await;
         gateway.assert_upgrade(CLAIMED).await;
+        setup_tests::wait_warning(&settings, "This Echo is connected to Port OS.").await;
+        assert_eq!(setup_tests::state_reports(&mock, 1).await, [Some(202)]);
         assert_keepalive(&gateway, &mock).await;
+        assert_gateway_closes(home.path(), &[]);
 
         // 4503 RETRY: back off, then the same token without a refresh.
         let refreshed = refreshes(&mock);
@@ -133,20 +143,116 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
         assert_eq!(refreshes(&mock), refreshed + 1);
         gateway.close(4403).await;
         gateway.assert_disconnect().await;
-        settle(Duration::from_millis(100)).await;
-        setup_tests::wait_warning(&settings, UNAVAILABLE).await;
-        settle(Duration::from_secs(120)).await;
-        assert!(
-            gateway.received.try_recv().is_err(),
-            "no reconnect after the second 4403"
-        );
+        assert_gateway_stopped(&settings, &mut gateway).await;
         assert_eq!(refreshes(&mock), refreshed + 1);
 
+        settings.close().await;
+        assert_gateway_closes(
+            home.path(),
+            &[
+                (Some(4503), "reconnect", "server_retry"),
+                (Some(4403), "reconnect", "server_forbidden"),
+                (Some(4403), "stop", "server_forbidden"),
+            ],
+        );
+        grant.close().await;
+        assert_no_refusals(&mock);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_gateway_stop_origin_unauthorized() {
+    bridge_mcp::bridge_component::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut grant = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = Settings::open(home.path(), &mock, &gateway, grant.grant.clone()).await;
+        settings.save(true, "Hall Echo").await;
+        gateway.assert_upgrade(CLAIMED).await;
+        let initial = refreshes(&mock);
+        for token in ["endpoint-access-5", "endpoint-access-6"] {
+            gateway.close(4401).await;
+            gateway.assert_disconnect().await;
+            settle(Duration::from_secs(5)).await;
+            gateway.assert_upgrade(token).await;
+        }
+        gateway.close(4401).await;
+        gateway.assert_disconnect().await;
+        assert_gateway_stopped(&settings, &mut gateway).await;
+        assert_eq!(refreshes(&mock), initial + 2);
+        assert_gateway_closes(
+            home.path(),
+            &[
+                (Some(4401), "reconnect", "server_unauthorized"),
+                (Some(4401), "reconnect", "server_unauthorized"),
+                (Some(4401), "stop", "server_unauthorized"),
+            ],
+        );
         settings.close().await;
         grant.close().await;
         assert_no_refusals(&mock);
     })
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_endpoint_gateway_stop_origin_transport_loss_and_replacement() {
+    bridge_mcp::bridge_component::drive(async {
+        let home = tempfile::tempdir().unwrap();
+        let mock = Mock::bind_at_epoch(EPOCH).await.unwrap();
+        mock.enable_endpoint_audience().unwrap();
+        let mut grant = registered(&mock, home.path()).await;
+        let mut gateway = Gateway::open(&mock).await;
+        let settings = Settings::open(home.path(), &mock, &gateway, grant.grant.clone()).await;
+        settings.save(true, "Hall Echo").await;
+        gateway.assert_upgrade(CLAIMED).await;
+        assert_cycle(&mut gateway, &mock).await;
+
+        let initial = refreshes(&mock);
+        gateway.drop_connection();
+        gateway.assert_disconnect().await;
+        setup_tests::wait_warning(&settings, "Connecting this Echo to Port OS.").await;
+        settle(Duration::from_secs(2)).await;
+        gateway.assert_upgrade(CLAIMED).await;
+        assert_unknown_end(&gateway, &mock).await;
+
+        gateway.close(4409).await;
+        gateway.assert_disconnect().await;
+        assert_gateway_stopped(&settings, &mut gateway).await;
+        assert_eq!(refreshes(&mock), initial);
+        assert_gateway_closes(
+            home.path(),
+            &[
+                (Some(4000), "reconnect", "server_cycle"),
+                (None, "reconnect", "transport_ended"),
+                (Some(4409), "stop", "server_replaced"),
+            ],
+        );
+        settings.close().await;
+        grant.close().await;
+        assert_no_refusals(&mock);
+    })
+    .await;
+}
+
+async fn assert_gateway_stopped(settings: &Settings, gateway: &mut Gateway) {
+    setup_tests::wait_warning(settings, UNAVAILABLE).await;
+    settle(Duration::from_secs(120)).await;
+    assert_eq!(gateway.received.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+}
+
+fn assert_gateway_closes(home: &Path, expected: &[(Option<u16>, &str, &str)]) {
+    let rows: Vec<_> = setup_tests::lifecycle(home)
+        .into_iter()
+        .filter(|row| row["event"] == "endpoint.gateway_closed")
+        .collect();
+    let expected: Vec<_> = expected.iter().map(|(code, next, reason)| {
+        json!({"event":"endpoint.gateway_closed","close_code":code,"next":next,"reason":reason})
+    }).collect();
+    assert_eq!(rows, expected);
 }
 
 /// The device sends the text `ping` every 45 s; the `pong` is no command.

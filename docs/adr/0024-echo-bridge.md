@@ -217,6 +217,16 @@ If the attempt fails or the process exits before committing the replacement, the
 A newly approved pairing advances past that fence. The existing ChatGPT recovery uses the app server's
 account read and can put back the original file after a failed attempt.
 
+### Deferred
+
+The Port OS gateway close observed on the Echo remains to be classified in a coordinator device run.
+The bridge records a fixed `reason` on `endpoint.gateway_closed` alongside `close_code` and `next`.
+The loopback peer can stop the gateway with replacement (`4409`, `server_replaced`) or after the
+refreshed retries are refused (`4401`, `server_unauthorized` or `4403`, `server_forbidden`). A cycle
+(`4000`, `server_cycle`), retry (`4503`, `server_retry`), or transport loss (`transport_ended`)
+reconnects. A report task ending locally also reconnects (`local_report_ended`). Other peer closes,
+including those without a code, use `server_other_close`. The trace excludes peer reason text.
+
 ## M5 simulated epoch amendment (2026-11-16)
 
 The operator approved a bounded clock hook for M5's exact independent expiry
