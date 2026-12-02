@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 1
 status: accepted
 ---
 
@@ -25,9 +25,11 @@ The VM sees a single advertised command, `echo.report.result`, on the
 acknowledged control stream. The framing codec uses the reference protobuf
 field numbers, bounded reassembly, and a 256 KiB control-message limit.
 
-`x25519-dalek` 2.0.1 implements X25519 with a persistent static key. Its new
-lockfile dependencies are `curve25519-dalek`, `curve25519-dalek-derive`,
-`fiat-crypto`, and `zeroize_derive`. The existing `ring` package provides
+`x25519-dalek` 3 implements X25519 with a persistent static key. Its
+lockfile dependencies are `curve25519-dalek` (5.1.0 or later),
+`curve25519-dalek-derive` and `fiat-crypto`. It moved from 2.0.1 to 3.0.0
+on 2026-12-01 to clear RUSTSEC-2026-0620, which only `curve25519-dalek`
+5.1.0 patches. The existing `ring` package provides
 AES-256-GCM, HKDF-SHA256, SHA-256 and ephemeral randomness. The existing
 rustls, reqwest and tokio-tungstenite packages provide the network boundary.
 
