@@ -168,8 +168,11 @@ async fn instruction(
 #[test]
 fn t3_a2_install_keeps_the_api_key_private_and_skips_chatgpt_signin() -> Result {
     let fixture = retained()?;
+    fs::write(fixture.0.join("windows-text-mode"), b"")?;
     let config = fixture.0.join("setup-config");
-    let contents = fs::read_to_string(&config)?.replace("mode = \"chatgpt\"", "mode = \"api_key\"");
+    let contents = fs::read_to_string(&config)?
+        .replace("mode = \"chatgpt\"", "mode = \"api_key\"")
+        .replace('\n', "\r\n");
     fs::write(&config, &contents)?;
     fs::write(
         fixture.0.join("api-key-status-reply"),
@@ -182,7 +185,7 @@ fn t3_a2_install_keeps_the_api_key_private_and_skips_chatgpt_signin() -> Result 
         .arg("--from-dir")
         .arg(fixture.bundle()?)
         .arg("--config")
-        .arg(config)
+        .arg(&config)
         .arg("--force")
         .arg("--openai-api-key-file")
         .arg(key)
@@ -193,7 +196,8 @@ fn t3_a2_install_keeps_the_api_key_private_and_skips_chatgpt_signin() -> Result 
         .into_iter()
         .filter_map(|argv| argv.last().cloned())
         .collect();
-    let config = commands.iter().position(|cmd| cmd.ends_with("--host config-write"));
+    assert_eq!(fs::read(fixture.0.join("staged-config"))?, fs::read(&config)?);
+    let config = commands.iter().position(|cmd| cmd.contains("--host config-write"));
     let key = commands
         .iter()
         .position(|cmd| cmd.ends_with("--host api-key-write 'live.json'"));
@@ -208,12 +212,23 @@ fn t3_a2_install_keeps_the_api_key_private_and_skips_chatgpt_signin() -> Result 
         "SYNTHETIC-PRIVATE-KEY"
     );
     assert!(!String::from_utf8(output.stdout)?.contains("SYNTHETIC-PRIVATE-KEY"));
+    fs::write(fixture.0.join("local-key"), b"invalid\x1akey")?;
+    let before = fixture.ledger()?;
+    let invalid = fixture
+        .install()
+        .arg("--openai-api-key-file")
+        .arg(fixture.0.join("local-key"))
+        .output()?;
+    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(private_output(&invalid)?["error"], "api_key_file_invalid");
+    assert_eq!(fixture.ledger()?, before);
     Ok(())
 }
 
 #[test]
 fn t3_a2_install_explicit_legacy_keeps_the_existing_bundle_dispatch() -> Result {
     let fixture = Fixture::new()?;
+    fs::write(fixture.0.join("windows-text-mode"), b"")?;
     fs::write(fixture.0.join("link-state"), "linked")?;
     let output = fixture
         .install()
@@ -228,6 +243,10 @@ fn t3_a2_install_explicit_legacy_keeps_the_existing_bundle_dispatch() -> Result 
         .collect();
     assert!(commands.iter().any(|cmd| cmd.contains("--device install --bundle")));
     assert!(commands.iter().any(|cmd| cmd.ends_with("--device start")));
+    assert_eq!(
+        fs::read(fixture.0.join("adapter-input"))?,
+        echo_setup::DEVICE_SCRIPT.as_bytes()
+    );
     assert!(commands.iter().any(|cmd| cmd.contains("--device confirm-check")));
     assert!(
         !commands

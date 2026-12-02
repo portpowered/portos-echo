@@ -6,8 +6,14 @@ use std::path::PathBuf;
 
 #[path = "../a2/adb.rs"]
 mod a2;
+#[path = "../a2/adb/text_mode.rs"]
+mod text_mode;
 
 fn main() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(operation) = std::env::var_os("ECHO_SETUP_TEST_STAGE_CHILD") {
+        return a2::driver::stage_child(&operation);
+    }
     if let Some(root) = std::env::var_os("ECHO_SETUP_TEST_BOOTSTRAP") {
         return bootstrap_child(Path::new(&root));
     }
@@ -47,23 +53,8 @@ fn main() -> io::Result<()> {
         }
         let devices = fs::read_to_string(root.join("devices"))?;
         write!(io::stdout(), "List of devices attached\r\n{devices}\r\n")?;
-    } else if args.first().is_some_and(|v| v == "shell") && args.get(1).is_some_and(|v| v == "-T") {
-        let stage = args
-            .get(2)
-            .is_some_and(|value| value.to_string_lossy().contains(" install --receive-stage "));
-        if stage {
-            a2::receive_stage(&root, &args[2].to_string_lossy())?;
-        } else {
-            wifi(&root, &args[2..])?;
-        }
     } else if args.first().is_some_and(|v| v == "shell") {
-        let command = args
-            .get(1)
-            .ok_or_else(|| io::Error::other("missing shell"))?
-            .to_string_lossy();
-        if !a2::shell(&root, &command)? {
-            shell(&root, &command)?;
-        }
+        run_shell(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "forward") {
         forward(&root, &args[1..])?;
     } else if args.first().is_some_and(|v| v == "push") {
@@ -74,10 +65,34 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
+fn run_shell(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
+    let missing = || io::Error::other("missing shell");
+    let command = args.first().ok_or_else(missing)?;
+    if command == "-T" {
+        let remote = args.get(1).ok_or_else(missing)?.to_string_lossy();
+        if remote.contains(" install --receive-stage ") || remote.contains(" stage_file '") {
+            return a2::receive_stage(root, &remote);
+        }
+        return wifi(root, &args[1..]);
+    }
+    let command = command.to_string_lossy();
+    if !a2::shell(root, &command)? {
+        shell(root, &command)?;
+    }
+    Ok(())
+}
+
 fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     if target.starts_with("/data/local/echo-setup-") && a2::driver::find(root).is_some() {
         return a2::driver::push(root, source, target);
+    }
+    if target.starts_with("/data/local/echo-setup-") && source.is_file() {
+        if target.ends_with("/.release-input") {
+            fs::copy(source, root.join("staged-input"))?;
+        } else if target.ends_with("/.host-config") {
+            fs::copy(source, root.join("staged-config"))?;
+        }
     }
     if !target.ends_with("/bundle") {
         return Ok(());
@@ -95,6 +110,19 @@ fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn read_input(root: &Path) -> io::Result<Vec<u8>> {
+    let mut input = Vec::new();
+    io::stdin().read_to_end(&mut input)?;
+    if root.join("windows-text-mode").exists() {
+        let (delivered, eof) = text_mode::translate(input);
+        if let Some(offset) = eof {
+            fs::write(root.join("text-eof-offset"), offset.to_string())?;
+        }
+        return Ok(delivered);
+    }
+    Ok(input)
 }
 
 fn wifi(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
@@ -115,8 +143,10 @@ fn wifi(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
             .status()?;
         std::process::exit(status.code().unwrap_or(1));
     }
-    let mut input = Vec::new();
-    io::stdin().read_to_end(&mut input)?;
+    let input = read_input(root)?;
+    if root.join("windows-text-mode").exists() {
+        fs::write(root.join(format!("wifi-{op}-input")), &input)?;
+    }
     if op == "status" {
         assert_eq!(input.len(), 0);
     } else if root.join("wifi-reflect").is_file() {
@@ -211,8 +241,7 @@ fn shell(root: &Path, command: &str) -> io::Result<()> {
     }
     if command.starts_with("umask 077 && cat > '/data/local/tmp/echo-setup-") {
         // Private bytes arrive on stdin only; argv is recorded in the ledger.
-        let mut key = Vec::new();
-        io::stdin().read_to_end(&mut key)?;
+        let key = read_input(root)?;
         fs::write(root.join("api-key-input"), key)?;
         return Ok(());
     }
@@ -221,8 +250,7 @@ fn shell(root: &Path, command: &str) -> io::Result<()> {
         return writeln!(io::stdout(), "echo-install: api-key completed");
     }
     if command.starts_with("sh -s -- --device ") {
-        let mut script = Vec::new();
-        io::stdin().read_to_end(&mut script)?;
+        let script = read_input(root)?;
         fs::write(root.join("adapter-input"), script)?;
         if root.join("operation-failed").exists() {
             std::process::exit(1);
