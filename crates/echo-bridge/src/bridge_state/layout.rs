@@ -58,6 +58,7 @@ pub(crate) struct Layout {
     pub mode: LiveMode,
     pub codex_home: Option<PathBuf>,
     pub entries: Vec<Entry>,
+    pub(super) portos: Option<super::portos::Binding>,
 }
 
 /// Keys the bridge owns inside the private directory and inside a set.
@@ -122,6 +123,7 @@ impl Layout {
             mode: config.live.mode,
             codex_home: config.codex.home.clone(),
             entries,
+            portos: super::portos::Binding::new(config),
         }
     }
 
@@ -198,9 +200,4 @@ pub(crate) fn chatgpt_shaped(bytes: &[u8]) -> bool {
         .as_str()
         .is_some_and(|mode| mode.to_ascii_lowercase().contains("api"));
     value.is_object() && !api_mode && value["OPENAI_API_KEY"].is_null()
-}
-
-/// A Port OS grant store holds a grant, not just a registration.
-pub(crate) fn granted(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|value| value["grant"].is_object())
 }

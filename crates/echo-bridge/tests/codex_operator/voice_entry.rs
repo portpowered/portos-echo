@@ -4,6 +4,7 @@ use tokio::net::TcpListener;
 
 mod auth_mode_isolation;
 mod last_good;
+mod portos_freshness;
 
 pub(super) fn configure(fixture: &Fixture, port: u16) {
     let path = fixture.directory.path().join("bridge.toml");

@@ -98,6 +98,20 @@ impl Mock {
     pub async fn bind_at_epoch(epoch: u64) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("{}:{}", "http://127.0.0.1", listener.local_addr()?.port());
+        Ok(Self::serve(listener, base, epoch))
+    }
+
+    /// Expose the same fake over a loopback TLS terminator owned by the test.
+    /// # Errors
+    /// Reports a local bind or clock failure.
+    pub async fn behind_tls(port: u16) -> std::io::Result<(Self, u16)> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let backend = listener.local_addr()?.port();
+        let base = format!("https://127.0.0.1:{port}");
+        Ok((Self::serve(listener, base, wall_now(&State::default())?), backend))
+    }
+
+    fn serve(listener: TcpListener, base: String, epoch: u64) -> Self {
         let state = Arc::new(Mutex::new(State {
             epoch,
             lifetime: 3600,
@@ -105,12 +119,12 @@ impl Mock {
         }));
         let release = Arc::new(Notify::new());
         let task = tokio::spawn(serve(listener, base.clone(), state.clone(), release.clone()));
-        Ok(Self {
+        Self {
             base,
             state,
             release,
             task,
-        })
+        }
     }
 
     /// Allow the same synthetic refresh grant to mint a second audience.

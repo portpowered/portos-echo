@@ -1232,20 +1232,22 @@ The owner asked on 2026-11-23 that the bridge keep copies of its state and crede
   does not validate changes nothing and records `state.restore_failed{item,reason}`.
 - **Saving.** After each `bridge.ready`, the bridge compares the live boot state with `last-good/current` by
   SHA-256 and writes a new set only when an item changed. It also copies `auth.json` again after an admitted
-  account read, since the app server rewrites it on a token refresh. Only usable items are copied: a config and
-  overlay that validate, a ChatGPT-shaped `auth.json` in ChatGPT mode and a Port OS store holding a grant. A set is
-  written to a temporary directory and renamed into place; the replaced set becomes a dated generation, and
-  two generations are kept. The trace records `state.saved{trigger,items}` or `state.save_failed`.
+  account read, since the app server rewrites it on a token refresh. The config and overlay must validate, and
+  the ChatGPT file must match ChatGPT mode. A set is written to a temporary directory and renamed into place.
+  The replaced set becomes a dated generation, and two generations are kept. The Port OS grant owner writes
+  only its own item after a durable pairing or refresh commit. The trace records `state.saved{trigger,items}`
+  or `state.save_failed` and identifies Port OS writes with `portos_pairing` and `portos_rotation`.
 - **Admission.** When the account read fails with authorization in ChatGPT mode and the last-good
   `auth.json` differs from the live file, the bridge writes the copy, restarts the app server and reads the
-  account once more. Opening the Port OS store does the same when it holds no grant or cannot be read. An
-  admitted retry records `state.restored{item}`; otherwise the live file gets its own bytes back, the trace
-  records `state.restore_failed{item,reason}` and the relink flow follows. Each copy is tried once per process.
+  account once more. An admitted retry records `state.restored{item}`. On failure the live file gets its own
+  bytes back, the trace records `state.restore_failed{item,reason}` and the relink flow follows.
   A missing ChatGPT `auth.json` is a sign-out and is not restored; an API-key file is never restored as ChatGPT
   auth, and an Unlink or sign-out removes the item from every last-good set.
 
-The Port OS restore runs when the store opens, not after a runtime authorization failure. Not covered: binary
-rollback, off-device backup and the Codex SQLite databases.
+At Port OS startup, a missing or damaged live grant can use a known-current copy for the same configuration.
+The private recovery guard is updated before the one issuer refresh. A successful issuer response records
+`state.restored{item}` and replaces the grant. A rejected or uncertain attempt requires relink across later
+starts. Binary rollback, off-device backup and the Codex SQLite databases are outside these state sets.
 
 ### Screen and mouth state
 

@@ -79,6 +79,7 @@ pub fn boot(args: &[String]) {
         trace,
         warning,
         attempted: std::sync::Mutex::default(),
+        updates: std::sync::Mutex::default(),
         _lock: lock,
     });
 }

@@ -59,7 +59,7 @@ fn startup(fixture: &Fixture, mock: &Mock) -> echo_config::EffectiveConfig {
     portos_startup(fixture, &mock.base, "synthetic-cli")
 }
 
-fn operator_url(path: &std::path::Path) -> reqwest::Url {
+pub(super) fn operator_url(path: &std::path::Path) -> reqwest::Url {
     let rows = trace(path);
     let row = rows
         .iter()
@@ -408,7 +408,7 @@ async fn snapshot(client: &reqwest::Client, address: SocketAddr, mock: &Mock, ex
     assert_eq!(mock.state.lock().unwrap().requests.len(), requests);
 }
 
-async fn operate(client: &reqwest::Client, url: &reqwest::Url, operation: &str, expected: &str) {
+pub(super) async fn operate(client: &reqwest::Client, url: &reqwest::Url, operation: &str, expected: &str) {
     let response = client
         .post(url.clone())
         .bearer_auth("synthetic-screen-pair")

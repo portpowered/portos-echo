@@ -509,13 +509,14 @@ holds the image in memory and the full request expires after three seconds.
 ## Last-known-good state and snapshots
 
 After each ready, the bridge copies its boot state into `private/last-good/current/`: `bridge.toml`,
-`launch.sh`, the screen pairing file, the Port OS grant store, `codex-home/auth.json` and `installation_id`,
+`launch.sh`, the screen pairing file, `codex-home/auth.json` and `installation_id`,
 the `live.credential_file` (API-key mode only), and `home/settings.toml` and `home/prompts/`. It writes only when
 something changed, atomically, keeps the two previous sets as dated generations, and copies `auth.json` again
-after an account read in which the app server refreshed it. A broken `bridge.toml` or overlay at startup, a
-ChatGPT sign-in the app server refuses and a Port OS store without a grant are restored from these copies, once
-each; see [architecture](architecture.md#last-known-good-boot-state). An Unlink or sign-out removes the copies of
-that account. The copies never leave the device.
+after an account read in which the app server refreshed it. It copies the Port OS grant after approved pairing
+and each successful rotation. A broken `bridge.toml` or overlay and a refused ChatGPT sign-in can recover from
+last-good at startup. A missing or damaged Port OS grant is eligible only when the recovery guard confirms the
+copy, and recovery succeeds after the issuer accepts it. A null grant requires a fresh link. Unlink and sign-out
+remove the account's copies. The copies stay on the device. See [architecture](architecture.md#last-known-good-boot-state).
 
 Before a device experiment, take a snapshot from the install root. Run as the bridge user or as root; as root,
 written files are given to the owner of `private/`. The tag is 1 to 64 letters, digits, `.`, `_` or `-`.
@@ -533,8 +534,11 @@ bin/echo-bridge state restore --config private/bridge.toml --tag before-trial
 bin/echo-bridge state restore --config private/bridge.toml --last-good
 ```
 
-Restore writes each item the set holds back to the path its own `bridge.toml` names, with mode 0600 (0700 for
-`launch.sh`), and prints `restored:` and the items. It ignores other files in the set, such as a copied binary.
+Restore writes eligible items to the paths the set's `bridge.toml` names, with mode 0600 (0700 for `launch.sh`),
+and prints `restored:` and the items. A Port OS copy older than the live generation prints
+`portos_grant: skipped (older than live)`. An explicit unlink prints `portos_grant: skipped (relink required)`.
+An unverifiable copy prints `portos_grant: skipped (freshness unverified)`. Restore ignores files outside the
+state set, such as a copied binary.
 It refuses with `state: a bridge holds the run lock` while a bridge runs, and never writes an API-key file as
 ChatGPT `auth.json`. Snapshots are not pruned; delete old ones by hand. The commands do not roll back binaries,
 copy anything off the device or include the Codex SQLite databases.
