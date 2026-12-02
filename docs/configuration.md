@@ -516,7 +516,8 @@ after an account read in which the app server refreshed it. It copies the Port O
 and each successful rotation. A broken `bridge.toml` or overlay and a refused ChatGPT sign-in can recover from
 last-good at startup. A missing or damaged Port OS grant is eligible only when the recovery guard confirms the
 copy, and recovery succeeds after the issuer accepts it. A null grant requires a fresh link. Unlink and sign-out
-remove the account's copies. The copies stay on the device. See [architecture](architecture.md#last-known-good-boot-state).
+remove the account's copies. The copies stay on the device. See the
+[architecture](architecture.md#last-known-good-boot-state) for recovery details.
 
 Before a device experiment, take a snapshot from the install root. Run as the bridge user or as root; as root,
 written files are given to the owner of `private/`. The tag is 1 to 64 letters, digits, `.`, `_` or `-`.

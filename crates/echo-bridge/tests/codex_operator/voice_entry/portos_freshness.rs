@@ -31,35 +31,7 @@ struct Issuer {
 
 impl Issuer {
     async fn start(root: &Path) -> Self {
-        let certificate = Command::new("openssl")
-            .current_dir(root)
-            .args([
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=synthetic",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-addext",
-                "basicConstraints=critical,CA:FALSE",
-                "-addext",
-                "extendedKeyUsage=serverAuth",
-                "-out",
-                "portos.crt",
-                "-keyout",
-                "portos.pem",
-            ])
-            .output()
-            .await
-            .unwrap();
-        assert!(certificate.status.success());
+        generate_certificate(root).await;
         let mut tls = Command::new("python3")
             .args(["-c", include_str!("portos_tls.py")])
             .current_dir(root)
@@ -127,7 +99,10 @@ impl Issuer {
                 .unwrap()
                 .strip_prefix("Bearer ")
                 .unwrap();
-            assert_eq!(token, format!("endpoint-access-{generation}"));
+            assert!(
+                token == format!("endpoint-access-{generation}"),
+                "wrong gateway audience or generation"
+            );
             assert!(self.mock.state.lock().unwrap().admits_gateway(token));
             Ok(response)
         })
@@ -136,8 +111,43 @@ impl Issuer {
     }
 }
 
+async fn generate_certificate(root: &Path) {
+    let certificate = Command::new("openssl")
+        .current_dir(root)
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=synthetic",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+            "-addext",
+            "extendedKeyUsage=serverAuth",
+            "-out",
+            "portos.crt",
+            "-keyout",
+            "portos.pem",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(certificate.status.success());
+}
+
 fn configure_portos(root: &Path, issuer: &Issuer) {
     let path = root.join("bridge.toml");
+    let home = root.join("agent-home");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("settings.toml"), "").unwrap();
     let gateway = issuer.mock.base.replacen("https://", "wss://", 1);
     let text = fs::read_to_string(&path).unwrap().replace(
         "[mcp]\nserver = []\n",
@@ -148,7 +158,7 @@ fn configure_portos(root: &Path, issuer: &Issuer) {
             issuer.mock.base
         ),
     );
-    fs::write(&path, format!("{text}\nca_file='{}'\n[portos_endpoint]\nenabled=false\ndevice_name='{NAME}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n", root.join("portos.crt").display())).unwrap();
+    fs::write(&path, format!("{text}\nca_file='{}'\n[portos_endpoint]\nenabled=false\ndevice_name='{NAME}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n[clock]\nservers=[]\n[home]\ndir='{}'\n", root.join("portos.crt").display(), home.display())).unwrap();
     echo_config::BridgeConfig::load(path).unwrap();
 }
 
@@ -225,7 +235,7 @@ async fn t3_portos_grant_freshness() {
                 "before-rotation",
             ],
             0,
-            "snapshot before-rotation: config,screen_pairing,portos_grant,chatgpt_auth\n",
+            "snapshot before-rotation: config,screen_pairing,portos_grant,chatgpt_auth,settings\n",
             "",
         )
         .await;
@@ -241,8 +251,7 @@ async fn t3_portos_grant_freshness() {
     fs::remove_file(&path).unwrap();
 
     let mut process = Process::spawn(&mut command(&fixture));
-    let _connected = ready(&satellite, &mut process).await;
-    let mut gateway = issuer.upgrade(3, &path).await;
+    let (_connected, mut gateway) = tokio::join!(ready(&satellite, &mut process), issuer.upgrade(3, &path));
     copied(root, 2);
     gateway
         .send(Message::Close(Some(CloseFrame {
@@ -274,7 +283,7 @@ async fn assert_stale_restore(fixture: &Fixture, final_record: &[u8]) {
             .invoke(
                 &args,
                 0,
-                "portos_grant: skipped (older than live)\nrestored: config screen_pairing chatgpt_auth\n",
+                "portos_grant: skipped (older than live)\nrestored: config screen_pairing chatgpt_auth settings\n",
                 "",
             )
             .await;
@@ -303,20 +312,7 @@ async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
     let live = fs::read(root.join(LIVE)).unwrap();
     assert_eq!(echo_mcp_auth::GrantRecord::read(&live).unwrap().generation, Some(1));
     assert!(fs::read(root.join(COPY)).unwrap() == old, "old backup was replaced");
-    let grant: Value = serde_json::from_slice(&live).unwrap();
-    let cert = reqwest::Certificate::from_pem(&fs::read(root.join("portos.crt")).unwrap()).unwrap();
-    let mcp = reqwest::Client::builder()
-        .no_proxy()
-        .add_root_certificate(cert)
-        .build()
-        .unwrap();
-    let response = mcp
-        .post(format!("{}/mcp", issuer.mock.base))
-        .bearer_auth(grant["grant"]["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert_live_token_usable(root, &issuer.mock.base, &live).await;
     process.finish(0).await;
     drop(connected);
     assert_eq!(
@@ -353,6 +349,23 @@ async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
             .count(),
         1
     );
+}
+
+async fn assert_live_token_usable(root: &Path, base: &str, live: &[u8]) {
+    let grant: Value = serde_json::from_slice(live).unwrap();
+    let cert = reqwest::Certificate::from_pem(&fs::read(root.join("portos.crt")).unwrap()).unwrap();
+    let mcp = reqwest::Client::builder()
+        .no_proxy()
+        .add_root_certificate(cert)
+        .build()
+        .unwrap();
+    let response = mcp
+        .post(format!("{}/mcp", base))
+        .bearer_auth(grant["grant"]["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
 }
 
 fn assert_rotations(issuer: &Issuer, path: &Path) {
