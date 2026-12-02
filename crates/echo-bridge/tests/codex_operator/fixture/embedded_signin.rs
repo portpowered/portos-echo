@@ -118,17 +118,38 @@ impl Issuer {
         issued
     }
 
-    async fn assert_idle(&self) {
-        assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(self.listener.poll_accept(cx).is_pending())).await);
+    async fn assert_no_extra_requests(&self) {
+        // The bridge has exited. A queued connection can have been closed
+        // before its HTTP request was sent, so inspect its request line.
+        while let Some(connection) = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(match self.listener.poll_accept(cx) {
+                std::task::Poll::Ready(connection) => Some(connection),
+                std::task::Poll::Pending => None,
+            })
+        })
+        .await
+        {
+            let (socket, _) = connection.unwrap();
+            let mut request = BufReader::new(socket).lines();
+            assert_eq!(
+                tokio::time::timeout(ISSUER_TIMEOUT, request.next_line())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                None,
+                "unexpected request reached the issuer"
+            );
+        }
     }
 }
 
 async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let base = "http://127.0.0.1";
     std::fs::write(
         home.join("config.toml"),
-        format!("chatgpt_base_url = \"http://{address}/backend-api\"\n"),
+        format!("chatgpt_base_url = \"{base}:{port}/backend-api\"\n"),
     )
     .unwrap();
     tokio::spawn(async move {
@@ -142,8 +163,9 @@ async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
                 "GET /backend-api/wham/config/bundle HTTP/1.1" => json!({}),
                 "GET /backend-api/wham/settings/user HTTP/1.1" => json!({"commit_attribution_enabled":false}),
                 "GET /backend-api/wham/accounts/check HTTP/1.1" | "GET /api/codex/accounts/check HTTP/1.1" => {
-                    json!({"accounts":[{"id":ACCOUNT,"workspace_backend_origin":"https://chatgpt.com",
-                        "account_routing_override":"NO_CONSTRAINT"}]}) // lint-rules: allow-literal inert workspace routing value
+                    let workspace_origin = "https://chatgpt.com"; // lint-rules: allow-literal inert workspace routing value
+                    json!({"accounts":[{"id":ACCOUNT,"workspace_backend_origin":workspace_origin,
+                        "account_routing_override":"NO_CONSTRAINT"}]})
                 }
                 _ => panic!("unexpected managed account route: {route}"),
             };
@@ -224,7 +246,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     assert_eq!(status.lines.next_line().await.unwrap(), None);
     assert_eq!(std::fs::read(&auth).unwrap(), before);
     assert!(!root.path().join("credential").exists());
-    issuer.assert_idle().await;
+    issuer.assert_no_extra_requests().await;
     managed.abort();
     assert!(managed.await.unwrap_err().is_cancelled());
 }
@@ -256,5 +278,5 @@ async fn t3_embedded_device_code_signin_refusal_keeps_existing_auth() {
     assert_eq!(process.stderr().await, "echo-bridge: authorization\n");
     assert_eq!(process.lines.next_line().await.unwrap(), None);
     assert_eq!(std::fs::read(&auth).unwrap(), prior);
-    issuer.assert_idle().await;
+    issuer.assert_no_extra_requests().await;
 }
