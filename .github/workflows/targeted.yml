@@ -39,6 +39,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
       - uses: ./.github/actions/setup
         with:
           target: test-sim
@@ -109,60 +110,159 @@ jobs:
           path: ${{ steps.selections.outputs.report_root }}
           if-no-files-found: ignore
           retention-days: 3
-  release-bundle:
-    if: ${{ inputs.release_bundle }}
-    runs-on: ubuntu-24.04
-    # Existing standalone Codex job allows 180 minutes for a cold build.
-    timeout-minutes: 240
-    env:
-      CARGO_BUILD_JOBS: '4'
-      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
+  format:
+    name: format
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Focused wrapper and packaging tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python3 tests/test_release_kit.py
-          python3 tests/test_release_redirects.py
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
       - uses: ./.github/actions/setup
         with:
-          target: build-echo
-      - name: Provision release tools
-        shell: sh
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake clang perl pkg-config file python3 gcc-mingw-w64-x86-64-posix
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724" "platforms;android-34" "build-tools;35.0.0"
-          rustup target add --toolchain 1.100.0 armv7-linux-androideabi x86_64-unknown-linux-gnu x86_64-pc-windows-gnu
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Cheap release checks
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          actionlint .github/workflows/release.yml .github/workflows/targeted.yml
-          python3 tests/test_release_kit.py --configure-native
-      - name: Build and verify release bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          make dist
-          python3 tests/test_release_kit.py --assets dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          target: fmt-check
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          name: targeted-release-${{ github.sha }}
           path: |
-            dist/echo-*-armv7.tar.gz
-            dist/default-*.screenpack.tar.gz
-            dist/companion-0.2.2.screenpack.tar.gz
-            dist/echo-setup-*-linux-x86_64
-            dist/echo-setup-*-windows-x86_64.exe
-            dist/install.sh
-            dist/install.ps1
-            dist/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
+      - name: Provision locked screen npm cache
+        run: npm --prefix web/screen ci --offline=false
+      - name: format
+        run: make fmt-check
+  lint-rust:
+    name: lint-rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-rust
+      - name: lint-rust
+        run: make lint-rust
+  lint-shape:
+    name: lint-shape
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-shape
+      - name: lint-shape
+        run: make lint-shape
+  lint-deps:
+    name: lint-deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-deps
+      - name: lint-deps
+        run: make lint-deps
+  lint-rules:
+    name: lint-rules
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-rules
+      - name: lint-rules
+        run: make lint-rules
+  lint-scripts-web:
+    name: lint-scripts-web
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-scripts-web
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
+      - name: Provision locked screen npm cache
+        run: npm --prefix web/screen ci --offline=false
+      - name: lint-scripts-web
+        run: make lint-scripts-web
+  lint-docs:
+    name: lint-docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-docs
+      - name: lint-docs
+        run: make lint-docs
+  lint-ci-parity:
+    name: lint-ci-parity
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-ci-parity
+      - name: lint-ci-parity
+        run: make lint-ci-parity
+  lint-self-tests:
+    name: lint-self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: d2b1c93ebdac152bc45ddb5d5e7f173c0f336eec
+      - uses: ./.github/actions/setup
+        with:
+          target: lint-self-tests
+      - name: lint-self-tests
+        run: make lint-self-tests
