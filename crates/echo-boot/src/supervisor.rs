@@ -90,10 +90,12 @@ pub trait HostOps {
     fn usb_adb_only(&mut self, enforce: bool) -> Result<bool>;
     /// # Errors
     /// The Android startup service could not be started.
-    fn prepare_device(&mut self) -> Result<()>;
+    fn prepare_device(&mut self, slot: Slot, first: bool) -> Result<()>;
+    /// Reports whether the startup service has finished.
+    ///
     /// # Errors
     /// The startup service failed or could not be observed.
-    fn poll_device(&mut self) -> Result<()>;
+    fn poll_device(&mut self) -> Result<bool>;
     /// # Errors
     /// The startup service group could not be stopped and reaped.
     fn stop_device(&mut self) -> Result<()>;
@@ -178,7 +180,8 @@ impl Supervisor {
                 self.observe(host, Role::Core)?;
                 self.observe(host, Role::Device)?;
                 self.start_due(host, Role::Device)?;
-                if self.services.tick(host) {
+                let slot = self.selection()?.slot();
+                if self.services.tick(host, slot) {
                     self.start_due(host, Role::Core)?;
                 }
             }

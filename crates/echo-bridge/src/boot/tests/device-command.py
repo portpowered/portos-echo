@@ -38,13 +38,18 @@ elif tool.name == "pm":
     elif stage == "path":
         assert args[1:] == ["--user", "0", "org.portos.echoscreen"]
         assert installed.exists()
+        if (root / "bad-path").exists():
+            print("fixture invalid package path")
+            sys.exit(0)
         print("package:" + str(installed))
         print("package:" + str(installed.with_name("split_config.apk")))
     elif stage == "install":
         assert args[1] == "-r"
         candidate = Path(args[2]).read_bytes()
-        if not candidate.startswith(b"fixture-apk:"):
+        if (root / "install-fails").exists() or not candidate.startswith((b"fixture-apk:", b"PK\x03\x04")):
             print("Failure [invalid fixture APK]")
+        elif (root / "install-noop").exists():
+            print("Success")
         else:
             installed.parent.mkdir(exist_ok=True)
             installed.write_bytes(candidate)
