@@ -4,9 +4,9 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
 };
 
-use echo_boot::{ClockStatus, Result};
+use echo_boot::{ClockStatus, Result, Slot};
 
-use super::{launcher, processes};
+use super::{launcher, layout_io, processes, screen};
 
 #[derive(Default)]
 pub(super) struct Jobs {
@@ -15,26 +15,28 @@ pub(super) struct Jobs {
 }
 
 impl Jobs {
-    pub(super) fn prepare_device(&mut self) -> Result<()> {
-        self.device = Some(spawn(
-            launcher::command("prepare-device"),
-            false,
-            "start Android startup services",
-        )?);
+    pub(super) fn prepare_device(&mut self, slot: Slot, first: bool) -> Result<()> {
+        let mut command = launcher::command(if first { "prepare-device" } else { "refresh-screen" });
+        command.arg(slot.name());
+        self.device = Some(spawn(command, false, "start Android startup services")?);
         Ok(())
     }
 
-    pub(super) fn poll_device(&mut self) -> Result<()> {
+    pub(super) fn poll_device(&mut self) -> Result<bool> {
         if let Some((_, status)) = completed(&mut self.device, "observe Android startup services")?
             && !status.success()
         {
             return Err("Android startup services failed");
         }
-        Ok(())
+        Ok(self.device.is_none())
     }
 
     pub(super) fn stop_device(&mut self) -> Result<()> {
-        stop(&mut self.device)
+        if self.device.is_some() {
+            stop(&mut self.device)?;
+            screen::clean_stage(&layout_io::boot_state()?, &layout_io::legacy_apk())?;
+        }
+        Ok(())
     }
 
     pub(super) fn start_clock(&mut self, command: Command) -> Result<()> {

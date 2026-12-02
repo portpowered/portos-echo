@@ -1,8 +1,4 @@
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{io::Write, path::PathBuf, time::Duration};
 
 use echo_boot::{
     Result,
@@ -13,9 +9,7 @@ use tokio::runtime::{Builder, Runtime};
 
 use super::{command_io, firewall_io::FirewallIo, layout_io};
 
-const SCREEN: &str = "org.portos.echoscreen";
 const ANDROID_LIMIT: Duration = Duration::from_secs(10);
-const INSTALL_LIMIT: Duration = Duration::from_secs(30);
 const JOURNAL_LIMIT: u64 = 16 * 1024;
 
 pub(super) struct DeviceIo {
@@ -34,18 +28,23 @@ impl DeviceIo {
                 .build()
                 .map_err(|_| "open device service runtime")?,
             journal: layout_io::boot_state()?.join(layout::ALEXA_STATE),
-            apk: Path::new(layout::ROOT).join(layout::BIN).join(layout::SCREEN_APK),
+            apk: layout_io::legacy_apk(),
         })
     }
 
-    pub(super) fn prepare(&self, mut log: impl FnMut(&'static str)) {
-        if let Err(stage) = self.take_over(&mut log) {
+    pub(super) fn prepare(
+        &self,
+        apk: Result<Option<Vec<u8>>>,
+        first: bool,
+        mut log: impl FnMut(&'static str),
+    ) -> Result<()> {
+        if first && let Err(stage) = self.take_over(&mut log) {
             log(stage);
         }
-        self.screen(log);
+        self.prepare_screen(apk, log)
     }
 
-    fn command(&self, name: &str, args: &[&str], stage: &'static str) -> Result<String> {
+    pub(super) fn command(&self, name: &str, args: &[&str], stage: &'static str) -> Result<String> {
         let tool = self.commands.find(name)?.ok_or(stage)?;
         command_io::run_bounded(&self.runtime, &tool, args, None, stage, ANDROID_LIMIT)
     }
@@ -234,105 +233,6 @@ impl DeviceIo {
         output
             .lines()
             .any(|line| line.starts_with("Broadcast completed:"))
-            .then_some(())
-            .ok_or(STAGE)
-    }
-
-    fn screen(&self, mut log: impl FnMut(&'static str)) {
-        let installed = match self.installed_apk() {
-            Ok(path) => path,
-            Err(stage) => {
-                log(stage);
-                return;
-            }
-        };
-        let available = match self.install_screen(installed.as_deref()) {
-            Ok(installed_now) => installed_now || installed.is_some(),
-            Err(stage) => {
-                log(stage);
-                installed.is_some()
-            }
-        };
-        if available && let Err(stage) = self.launch_screen() {
-            log(stage);
-        }
-    }
-
-    fn installed_apk(&self) -> Result<Option<PathBuf>> {
-        const STAGE: &str = "locate installed screen APK";
-        let packages = self.command("pm", &["list", "packages", "--user", "0", SCREEN], STAGE)?;
-        if !listed(&packages, SCREEN) {
-            return Ok(None);
-        }
-        let output = self.command("pm", &["path", "--user", "0", SCREEN], STAGE)?;
-        let paths: Vec<_> = output
-            .lines()
-            .filter_map(|line| line.strip_prefix("package:"))
-            .map(Path::new)
-            .filter(|path| path.is_absolute())
-            .collect();
-        paths
-            .iter()
-            .copied()
-            .find(|path| path.ends_with("base.apk"))
-            .or_else(|| match paths.as_slice() {
-                [path] if path.extension().is_some_and(|ext| ext == "apk") => Some(*path),
-                _ => None,
-            })
-            .map(|path| Some(path.to_path_buf()))
-            .ok_or(STAGE)
-    }
-
-    fn install_screen(&self, installed: Option<&Path>) -> Result<bool> {
-        const STAGE: &str = "install staged screen APK";
-        let Some(staged) = layout_io::apk_file(&self.apk, true)? else {
-            return if installed.is_some() {
-                Ok(false)
-            } else {
-                Err("screen APK unavailable")
-            };
-        };
-        let digest = layout_io::hash(staged, "hash staged screen APK")?;
-        if let Some(path) = installed {
-            let file = layout_io::apk_file(path, false)?.ok_or("read installed screen APK")?;
-            if digest == layout_io::hash(file, "hash installed screen APK")? {
-                return Ok(false);
-            }
-        }
-        let tool = self.commands.find("pm")?.ok_or(STAGE)?;
-        let path = self.apk.to_str().ok_or(STAGE)?;
-        let output = command_io::run_bounded(
-            &self.runtime,
-            &tool,
-            &["install", "-r", path],
-            None,
-            STAGE,
-            INSTALL_LIMIT,
-        )?;
-        output
-            .lines()
-            .any(|line| line == "Success")
-            .then_some(true)
-            .ok_or(STAGE)
-    }
-
-    fn launch_screen(&self) -> Result<()> {
-        const STAGE: &str = "launch installed screen activity";
-        let output = self.command(
-            "am",
-            &[
-                "start",
-                "-W",
-                "--user",
-                "0",
-                "-n",
-                "org.portos.echoscreen/.MainActivity",
-            ],
-            STAGE,
-        )?;
-        output
-            .lines()
-            .any(|line| line == "Status: ok")
             .then_some(())
             .ok_or(STAGE)
     }
