@@ -378,6 +378,7 @@ transport. Unset selects the child. M2 simulation rejects other values.
 | --- | --- | --- | --- |
 | `codex-rs/core/src/tools/spec_plan.rs` | `register_code_mode_executors`' mode check immediately before `let mut code_mode_tool_names = BTreeMap::new();` | With `features.code_mode_host = false`, omit the generated `exec` and `wait` wrappers while preserving the model's mode and its remaining direct declarations. The standalone source does not receive this edit. | Upstream adds a supported wrapper-suppression option, or the facade accepts a per-thread `ToolPolicy`. |
 | Locked `os_info` Linux module | The `lsb_release`, bitness and architecture calls in `src/linux/mod.rs` | Linux platform metadata uses the existing release file reader, Rust's pointer width and the native `uname` syscall. The source cache verifies the registry checksum before applying the edit and Cargo keeps the locked graph. | Upstream provides a Linux platform probe that runs without child processes. |
+| Pending realtime startup during thread shutdown | `CodexThread::shutdown_and_wait` and the realtime start handler | Signal the thread's cancellation token before waiting on the submission queue. The existing cancellable provider setup unwinds so the thread can process shutdown and release its home. | Upstream thread shutdown cancels pending realtime setup before joining the session. |
 
 The child remains the default. The optional in-process app server uses the
 same bridge RPC lifecycle and an exclusive home lease for its generation.

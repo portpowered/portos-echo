@@ -277,7 +277,7 @@ async fn interrupted(fault: &'static str) {
     let root = config::Root::new().unwrap();
     let output = tempfile::tempdir().unwrap();
     let (listener, lifetime) = super::lifecycle::observed_listener().await;
-    let provider = provider::Provider::start_fault(&options.python, "pending_call")
+    let mut provider = provider::Provider::start_fault(&options.python, "pending_call")
         .await
         .unwrap();
     let binary = options.bridge.as_ref().unwrap();
@@ -294,7 +294,7 @@ async fn interrupted(fault: &'static str) {
     let (wake, requested) = oneshot::channel();
     let (active, first_frame) = oneshot::channel();
     let satellite = tokio::spawn(interrupted_satellite(listener, requested, active, fault));
-    let mut bridge = Process::start(&mut command).unwrap();
+    let mut bridge = Process::start_observed(&mut command).unwrap();
     let collected = bridge.observe_collection();
     bridge.expect("bridge.ready").await.unwrap();
     let path = output.path().join("bridge.private.jsonl");
@@ -302,12 +302,18 @@ async fn interrupted(fault: &'static str) {
     wake.send(()).unwrap();
     first_frame.await.unwrap();
     assert_eq!(screen.next().await.unwrap()["state"]["state"], "listening");
+    if fault == "shutdown" {
+        provider.tick().await.unwrap();
+    }
     interrupt_control(binary, &root.0, &mut screen, fault).await;
     interrupted_cleanup(bridge, collected, &path, fault).await;
     let frames = satellite.await.unwrap();
     interrupted_frames(fault, frames);
     let observed = provider.close().await.unwrap();
     interrupted_provider(&observed);
+    if fault == "shutdown" {
+        assert_eq!(observed["calls"].as_array().unwrap().len(), 1);
+    }
     interrupted_receipts(&path, fault);
     assert!(lifetime.upgrade().is_none());
     release_home(binary, root).await;
@@ -337,10 +343,11 @@ async fn interrupted_cleanup(
         return super::lifecycle::recovered_process(bridge, collected, path).await;
     }
     let result = bridge.close().await;
+    let exit = bridge.exit_summary();
     drop(bridge);
     let status = collected.try_recv().unwrap();
     if fault == "shutdown" {
-        assert_eq!(result, Ok(()));
+        assert_eq!(result, Ok(()), "{exit}");
         assert!(status.success());
     } else {
         assert_eq!(result, Err("cleanup: owned child exited nonzero".into()));

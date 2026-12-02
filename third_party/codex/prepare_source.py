@@ -352,6 +352,38 @@ def embedded_declaration_reader(workspace):
         yield path, text.replace(anchor, replacement)
 
 
+def embedded_realtime_shutdown(workspace, sources):
+    """Cancel provider setup before thread shutdown waits on its submission queue."""
+    replacements = (
+        ("core/src/codex_thread.rs",
+         "    pub async fn shutdown_and_wait(&self) -> CodexResult<()> {\n",
+         "    pub async fn shutdown_and_wait(&self) -> CodexResult<()> {\n"
+         "        self.session.conversation.echo_thread_shutdown.cancel();\n"),
+        ("core/src/realtime_conversation.rs",
+         "    recovery_required: AtomicBool,\n",
+         "    recovery_required: AtomicBool,\n    pub(crate) echo_thread_shutdown: CancellationToken,\n"),
+        ("core/src/realtime_conversation.rs",
+         "            recovery_required: AtomicBool::new(false),\n",
+         "            recovery_required: AtomicBool::new(false),\n"
+         "            echo_thread_shutdown: CancellationToken::new(),\n"),
+        ("core/src/realtime_conversation.rs",
+         "    let prepared_start = match prepare_realtime_start(sess, params).await {\n",
+         "    let shutdown = &sess.conversation.echo_thread_shutdown;\n"
+         "    let preparation = prepare_realtime_start(sess, params).or_cancel(shutdown).await?;\n"
+         "    let mut prepared_start = match preparation {\n"),
+        ("core/src/realtime_conversation.rs",
+         "    if let Err(err) = handle_start_inner(sess, &sub_id, prepared_start).await {\n",
+         "    prepared_start.attachment_control.token = shutdown.child_token();\n"
+         "    if let Err(err) = handle_start_inner(sess, &sub_id, prepared_start).await {\n"),
+    )
+    for relative, anchor, replacement in replacements:
+        path = workspace / relative
+        text = sources[path] if path in sources else path.read_text(encoding="utf-8")
+        if text.count(anchor) != 1:
+            raise PrepareError(f"embedded realtime shutdown anchor must occur exactly once in {relative}")
+        sources[path] = text.replace(anchor, replacement)
+
+
 def gate_mxc(sdk):
     """Configure out, on hosts without it, the engine's calls into its `run` module.
 
@@ -424,13 +456,14 @@ def main(arguments):
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
     manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
-    embedded_sources = (
-        (linux_platform_probe(root), gate_code_mode_wrappers(root / "codex-rs"),
-         *embedded_declaration_reader(root / "codex-rs"))
-        if embedded else ()
-    )
+    embedded_sources = {}
+    if embedded:
+        workspace = root / "codex-rs"
+        embedded_sources.update((linux_platform_probe(root), gate_code_mode_wrappers(workspace)))
+        embedded_sources.update(embedded_declaration_reader(workspace))
+        embedded_realtime_shutdown(workspace, embedded_sources)
     # Nothing is written unless every step found its anchor.
-    for path, text in (lock, modes, *manifests, *embedded_sources):
+    for path, text in (lock, modes, *manifests, *embedded_sources.items()):
         path.write_text(text, encoding="utf-8")
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")
 

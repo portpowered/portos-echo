@@ -81,6 +81,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         })
         if fault == 'pending_call':
             # The call stays pending until cancellation closes the real HTTP edge.
+            emit({'event': 'provider.call_pending'})
             self.connection.recv(1)
             self.close_connection = True
             return

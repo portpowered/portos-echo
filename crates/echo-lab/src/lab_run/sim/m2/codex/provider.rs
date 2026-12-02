@@ -190,7 +190,11 @@ async fn drive(
         process.send(&json!({"snapshot":true})).await?;
         return process.expect("provider.snapshot").await;
     };
-    negotiate(process, peer, &offer).await?;
+    match offer["event"].as_str() {
+        Some("provider.offer") => negotiate(process, peer, &offer).await?,
+        Some("provider.call_pending") => ticks.try_send(()).map_err(|_| "m2: pending call observer")?,
+        _ => return Err("m2: unexpected provider call event".into()),
+    }
     let mut quiesced = peer.is_none();
     let mut reply = false;
     let mut started = false;
@@ -306,7 +310,7 @@ async fn admit(process: &mut Process, commands: &mut mpsc::Receiver<Control>) ->
     // This read is cancelled only when abandoning the entire provider, never
     // for an RTP tick or an operation that would resume a partial JSONL read.
     tokio::select! {
-        value = process.expect("provider.offer") => value.map(Some),
+        value = process.line() => value.map(Some),
         control = commands.recv() => {
             if let Some(Control::Quiesce(done)) = control { let _ = done.send(()); }
             Ok(None)
