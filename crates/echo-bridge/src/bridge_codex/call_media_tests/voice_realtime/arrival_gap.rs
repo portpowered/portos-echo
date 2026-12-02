@@ -90,12 +90,11 @@ where
         result = &mut work => Some(result),
         () = stopped => None,
     };
-    let result = match early {
-        Some(result) => result,
-        None => {
-            observer.finish(Ok(()));
-            work.await
-        }
+    let result = if let Some(result) = early {
+        result
+    } else {
+        observer.finish(Ok(()));
+        work.await
     };
     result.unwrap()
 }
@@ -131,7 +130,7 @@ async fn measured() -> (ReplyQuality, u64) {
     };
     let world = crate::bridge_world::Controller::new();
     let work = async { tokio::join!(client, reply(&mut server, &tx)) };
-    crate::bridge_world::scope(world, None, work).await
+    Box::pin(crate::bridge_world::scope(world, None, work)).await
 }
 
 #[test]
