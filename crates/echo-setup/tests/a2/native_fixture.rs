@@ -1,6 +1,9 @@
 //! Temporary rooted-device and release inputs for the C1 setup witness.
 use super::*;
 
+pub(super) const BINARY_MEMBER: &[u8] = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x1a\r\nB\r\n";
+pub(super) const BINARY_SHA: &str = "ba5b789a246ee1da04e195c2407f8e57b9650685b2be6b0e67180a484debe879";
+
 pub(super) fn seed_device(root: &Scratch, driver: &std::path::Path) -> Test {
     let driver = driver.to_str().ok_or("driver path is not UTF-8")?;
     for (path, bytes) in [
@@ -43,6 +46,9 @@ pub(super) fn make_native(root: &Scratch) -> Test {
     .concat();
     fs::write(source.join("bin/echo-bridge"), &bridge)?;
     members.insert("bin/echo-bridge".to_owned(), integrity::digest(&bridge).into());
+    let name = "bin/codex-app-server";
+    fs::write(source.join(name), BINARY_MEMBER)?;
+    members.insert(name.to_owned(), integrity::digest(BINARY_MEMBER).into());
     let name = "examples/bridge.echo.toml";
     let config = include_bytes!("../../../../examples/bridge.echo.toml");
     fs::write(source.join(name), config)?;

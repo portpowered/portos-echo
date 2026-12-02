@@ -8,6 +8,10 @@ use std::path::PathBuf;
 mod a2;
 
 fn main() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(operation) = std::env::var_os("ECHO_SETUP_TEST_STAGE_CHILD") {
+        return a2::driver::stage_child(&operation);
+    }
     if let Some(root) = std::env::var_os("ECHO_SETUP_TEST_BOOTSTRAP") {
         return bootstrap_child(Path::new(&root));
     }
@@ -48,11 +52,9 @@ fn main() -> io::Result<()> {
         let devices = fs::read_to_string(root.join("devices"))?;
         write!(io::stdout(), "List of devices attached\r\n{devices}\r\n")?;
     } else if args.first().is_some_and(|v| v == "shell") && args.get(1).is_some_and(|v| v == "-T") {
-        let stage = args
-            .get(2)
-            .is_some_and(|value| value.to_string_lossy().contains(" install --receive-stage "));
-        if stage {
-            a2::receive_stage(&root, &args[2].to_string_lossy())?;
+        let command = args[2].to_string_lossy();
+        if command.contains(" install --receive-stage ") || command.contains(" stage_file '") {
+            a2::receive_stage(&root, &command)?;
         } else {
             wifi(&root, &args[2..])?;
         }
@@ -79,6 +81,13 @@ fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
     if target.starts_with("/data/local/echo-setup-") && a2::driver::find(root).is_some() {
         return a2::driver::push(root, source, target);
     }
+    if target.starts_with("/data/local/echo-setup-") && source.is_file() {
+        if target.ends_with("/.release-input") {
+            fs::copy(source, root.join("staged-input"))?;
+        } else if target.ends_with("/.host-config") {
+            fs::copy(source, root.join("staged-config"))?;
+        }
+    }
     if !target.ends_with("/bundle") {
         return Ok(());
     }
@@ -95,6 +104,26 @@ fn record_push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn read_input(root: &Path) -> io::Result<Vec<u8>> {
+    let mut input = Vec::new();
+    io::stdin().read_to_end(&mut input)?;
+    if root.join("windows-text-mode").exists() {
+        if let Some(offset) = input.iter().position(|byte| *byte == 0x1a) {
+            fs::write(root.join("text-eof-offset"), offset.to_string())?;
+            input.truncate(offset);
+        }
+        let mut bytes = input.into_iter().peekable();
+        let mut delivered = Vec::new();
+        while let Some(byte) = bytes.next() {
+            if byte != b'\r' || bytes.peek() != Some(&b'\n') {
+                delivered.push(byte);
+            }
+        }
+        return Ok(delivered);
+    }
+    Ok(input)
 }
 
 fn wifi(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
@@ -115,8 +144,10 @@ fn wifi(root: &Path, args: &[std::ffi::OsString]) -> io::Result<()> {
             .status()?;
         std::process::exit(status.code().unwrap_or(1));
     }
-    let mut input = Vec::new();
-    io::stdin().read_to_end(&mut input)?;
+    let input = read_input(root)?;
+    if root.join("windows-text-mode").exists() {
+        fs::write(root.join(format!("wifi-{op}-input")), &input)?;
+    }
     if op == "status" {
         assert_eq!(input.len(), 0);
     } else if root.join("wifi-reflect").is_file() {
@@ -211,8 +242,7 @@ fn shell(root: &Path, command: &str) -> io::Result<()> {
     }
     if command.starts_with("umask 077 && cat > '/data/local/tmp/echo-setup-") {
         // Private bytes arrive on stdin only; argv is recorded in the ledger.
-        let mut key = Vec::new();
-        io::stdin().read_to_end(&mut key)?;
+        let key = read_input(root)?;
         fs::write(root.join("api-key-input"), key)?;
         return Ok(());
     }
@@ -221,8 +251,7 @@ fn shell(root: &Path, command: &str) -> io::Result<()> {
         return writeln!(io::stdout(), "echo-install: api-key completed");
     }
     if command.starts_with("sh -s -- --device ") {
-        let mut script = Vec::new();
-        io::stdin().read_to_end(&mut script)?;
+        let script = read_input(root)?;
         fs::write(root.join("adapter-input"), script)?;
         if root.join("operation-failed").exists() {
             std::process::exit(1);

@@ -83,6 +83,7 @@ fn failure(op: &str, error: &str) -> Value {
 #[test]
 fn t3_wifi_status_and_legacy_binary_absence() -> Result {
     let fixture = Fixture::new()?;
+    fs::write(fixture.0.join("windows-text-mode"), b"")?;
     let output = fixture.0.join("wifi-output");
     fs::write(
         &output,
@@ -95,6 +96,7 @@ fn t3_wifi_status_and_legacy_binary_absence() -> Result {
         "Wi-Fi: Fixture A (reachable)\n"
     );
     assert_eq!(status.stderr.len(), 0);
+    assert_eq!(fs::read(fixture.0.join("wifi-status-input"))?, b"");
     fs::write(
         &output,
         "{\"type\":\"wifi-result\",\"data\":{\"version\":1,\"op\":\"status\",\"ok\":true,\"ssid\":null,\"reachable\":false}}\n",
@@ -111,6 +113,33 @@ fn t3_wifi_status_and_legacy_binary_absence() -> Result {
         1,
         &failure("status", "wifi-unsupported"),
     )
+}
+
+#[test]
+fn t3_wifi_join_preserves_escaped_controls_and_unicode_in_windows_text_mode() -> Result {
+    let fixture = Fixture::new()?;
+    fs::write(fixture.0.join("windows-text-mode"), b"")?;
+    let ssid = "Fixture \"é\"";
+    let private = "fixture-private\"\u{1a}\ré";
+    fs::write(
+        fixture.0.join("wifi-output"),
+        format!(
+            "{}\n",
+            json!({"type":"wifi-result","data":{
+                "version":1,"op":"join","ok":true,"ssid":ssid,"reachable":true
+            }})
+        ),
+    )?;
+    let output = send(&mut fixture.command(&["join", "--ssid", ssid, "--json"]), private)?;
+    result(&output, 0, &report("join", Some(ssid), true, None))?;
+    let input = fs::read_to_string(fixture.0.join("wifi-join-input"))?;
+    let expected = json!({"type":"wifi-request","data":{
+        "version":1,"op":"join","ssid":ssid,"password":private
+    }});
+    assert_eq!(input, format!("{expected}\n"));
+    assert_eq!(serde_json::from_str::<Value>(&input)?, expected);
+    assert!(input.contains("\\u001a\\r"));
+    fixture.no_password(&output, "fixture-private")
 }
 
 #[test]

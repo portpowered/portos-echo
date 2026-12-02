@@ -2,6 +2,7 @@
 //! per-test fixture. The real installer test process decides mutation results.
 
 use std::{
+    ffi::OsStr,
     fs,
     io::{self, Read, Write},
     os::unix::fs::PermissionsExt,
@@ -52,7 +53,12 @@ fn transact(root: &Path, harness: &Path, operation: &str, input: Option<&[u8]>) 
     let response: Result<String, String> = serde_json::from_str(response)?;
     match response {
         Ok(value) if value.is_empty() => Ok(()),
-        Ok(value) => writeln!(io::stdout(), "{value}"),
+        Ok(value) => {
+            if operation.starts_with("update ") {
+                fs::write(root.join("update-response"), &value)?;
+            }
+            writeln!(io::stdout(), "{value}")
+        }
         Err(error) => {
             fs::write(root.join("transaction-error"), error)?;
             std::process::exit(1);
@@ -60,12 +66,107 @@ fn transact(root: &Path, harness: &Path, operation: &str, input: Option<&[u8]>) 
     }
 }
 
-pub(crate) fn stage_input(root: &Path, harness: &Path, command: &str) -> io::Result<()> {
+pub(crate) fn stage_input(root: &Path, harness: &Path, command: &str, input: &[u8]) -> io::Result<()> {
+    if command.contains(" stage_file '") {
+        return verified_input(root, harness, command, input);
+    }
     let path = quoted(root, command)?;
     let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+    fs::write(root.join("raw-frame-length"), input.len().to_string())?;
+    transact(root, harness, &format!("receive /{}", relative.display()), Some(input))
+}
+
+fn verified_input(root: &Path, harness: &Path, command: &str, input: &[u8]) -> io::Result<()> {
+    let command = command.replace("/data/local", "data/local");
+    let (operation, command) = if let Some((head, tail)) = command.split_once(" install --receive-stage ") {
+        let (verify, _) = head
+            .rsplit_once("; ")
+            .ok_or_else(|| io::Error::other("missing verifier"))?;
+        ("receive", format!("{verify}; \"$FIXTURE_ADB\" {tail}"))
+    } else if command.contains("--host config-write") {
+        (
+            "config-write",
+            command.replace(
+                "exec data/local/echo/bin/boot install --host config-write",
+                "exec \"$FIXTURE_ADB\"",
+            ),
+        )
+    } else {
+        ("verify", command)
+    };
+    let input = verification_records(root, &command, operation, input)?;
+    // Only the filesystem root, test ownership and device process entry points
+    // are mapped. Run the same shell guards, size and SHA checks, and redirection.
+    let stat = r#"stat() { case "$2" in %u:%g:*) format=$2; shift 2;
+        command stat -c "0:0:${format#%u:%g:}" "$@";; *) command stat "$@";; esac; };"#;
+    let mut child = Command::new("sh")
+        .args(["-c", &format!("{stat} {command}")])
+        .current_dir(root)
+        .env("FIXTURE_ADB", std::env::current_exe()?)
+        .env("ECHO_SETUP_TEST_STAGE_CHILD", operation)
+        .env("ECHO_SETUP_TEST_A2_DRIVER", harness)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("missing verify stdin"))?
+        .write_all(&input)?;
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        if !output.stderr.is_empty() {
+            fs::write(root.join("verification-error"), output.stderr)?;
+        }
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn verification_records(root: &Path, command: &str, operation: &str, input: &[u8]) -> io::Result<Vec<u8>> {
+    let records: Vec<_> = input.split_inclusive(|byte| *byte == b'\n').collect();
+    assert_eq!(records.len(), if operation == "receive" { 2 } else { 1 });
+    for record in &records {
+        let record = std::str::from_utf8(record).map_err(io::Error::other)?;
+        let (size, hash) = record
+            .strip_suffix('\n')
+            .and_then(|line| line.split_once(' '))
+            .ok_or_else(|| io::Error::other("invalid size/hash record"))?;
+        assert_eq!(size.parse::<u64>().map_err(io::Error::other)?.to_string(), size);
+        assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    }
+    if operation == "receive" && root.join("manifest-digest").exists() {
+        let frame = quoted(root, &command.replace("data/local", "/data/local"))?;
+        let bytes = fs::read(frame)?;
+        let mut input = records[0].to_vec();
+        writeln!(input, "{} {}", bytes.len(), echo_setup::integrity::digest(&bytes))?;
+        return Ok(input);
+    }
+    Ok(input.to_vec())
+}
+
+pub(crate) fn stage_child(operation: &OsStr) -> io::Result<()> {
+    let root = std::env::current_dir()?;
+    let harness = find(&root).ok_or_else(|| io::Error::other("missing receiver fixture"))?;
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
-    transact(root, harness, &format!("receive /{}", relative.display()), Some(&input))
+    if operation == "receive" {
+        let path = std::env::args()
+            .nth(1)
+            .ok_or_else(|| io::Error::other("missing receive path"))?;
+        fs::write(root.join("receive-length"), input.len().to_string())?;
+        transact(&root, &harness, &format!("receive /{path}"), Some(&input))?;
+        fs::copy(
+            root.join(path).join("bin/codex-app-server"),
+            root.join("received-app-server"),
+        )?;
+    } else if operation == "config-write" {
+        fs::write(root.join("received-config"), &input)?;
+        transact(&root, &harness, "config-write", Some(&input))?;
+    } else {
+        return Err(io::Error::other("unknown device fixture operation"));
+    }
+    Ok(())
 }
 
 pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bool> {
@@ -88,6 +189,10 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
             .split('\'')
             .nth(1)
             .ok_or_else(|| io::Error::other("missing stage path"))?;
+        let config = root.join(stage.trim_start_matches('/')).join(".host-config");
+        if config.exists() {
+            fs::copy(config, root.join("received-config"))?;
+        }
         transport(root, harness, &format!("activate {stage}"))?;
     } else if command.starts_with("rm -rf '/data/local/echo-setup-") {
         fs::remove_dir_all(quoted(root, command)?)?;
@@ -162,12 +267,45 @@ fn stage(root: &Path, path: &str) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn push(root: &Path, source: &Path, target: &str) -> io::Result<()> {
-    let target = stage(root, target)?;
+    let remote = stage(root, target)?;
     if source.is_file() {
-        fs::copy(source, &target).map(drop)
+        fs::copy(source, &remote)?;
+        damage(root, &remote, target)
     } else {
-        copy_tree(source, &target)
+        copy_tree(source, &remote)
     }
+}
+
+fn damage(root: &Path, remote: &Path, target: &str) -> io::Result<()> {
+    if target.ends_with("/bin/echo-bridge") {
+        if root.join("candidate-symlink").exists() {
+            let outside = root.join("substituted-candidate");
+            fs::rename(remote, &outside)?;
+            std::os::unix::fs::symlink(outside, remote)?;
+        } else if root.join("bundle-mode").exists() {
+            let bundle = remote
+                .ancestors()
+                .nth(2)
+                .ok_or_else(|| io::Error::other("missing bundle"))?;
+            fs::set_permissions(bundle, fs::Permissions::from_mode(0o755))?;
+        } else if root.join("candidate-digest").exists() {
+            let mut bytes = fs::read(remote)?;
+            bytes[0] ^= 1;
+            fs::write(remote, bytes)?;
+        }
+    } else if target.ends_with("/.release-input") {
+        let mut bytes = fs::read(remote)?;
+        if root.join("frame-short").exists() {
+            bytes.pop();
+        } else if root.join("frame-digest").exists() || root.join("manifest-digest").exists() {
+            let manifest_len = u64::from_le_bytes(bytes[..8].try_into().map_err(io::Error::other)?);
+            bytes[16 + usize::try_from(manifest_len).map_err(io::Error::other)?] ^= 1;
+        } else {
+            return Ok(());
+        }
+        fs::write(remote, bytes)?;
+    }
+    Ok(())
 }
 
 fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {

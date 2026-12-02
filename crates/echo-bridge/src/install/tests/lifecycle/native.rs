@@ -87,6 +87,11 @@ fn response(root: &Path, operation: &str) -> Result<String> {
         Lifecycle::park(&mut host, &files)?;
         return Ok(String::new());
     }
+    if operation == "config-write" {
+        let receipt = transaction::active_receipt(&files)?;
+        super::super::super::host::run(&files, &receipt, &[operation])?;
+        return Ok(String::new());
+    }
     let mut transaction = |action| transaction::lifecycle::run(&files, &mut host, action);
     match operation {
         "owner" => transaction::active_receipt(&files)?
@@ -266,6 +271,8 @@ fn installed_fixture() -> (Fixture, service::Service) {
     );
     (fixture, service)
 }
+
+mod windows_stage;
 
 #[test]
 #[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]

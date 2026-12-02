@@ -85,7 +85,7 @@ impl Adb {
         self.call(&[OsString::from("shell"), OsString::from(command)]).await
     }
 
-    /// Private bytes travel only on stdin, never in argv or diagnostics.
+    /// Text-safe private input travels only on stdin, never in argv or diagnostics.
     pub async fn shell_input(&self, command: &str, input: &[u8]) -> Result<()> {
         let (success, _) = self
             .execute(
@@ -197,6 +197,10 @@ impl Adb {
     }
 
     async fn execute(&self, arguments: &[OsString], input: Option<&[u8]>, budget: Duration) -> Result<(bool, String)> {
+        // Windows adb may read stdin in text mode. Binary files use adb sync.
+        if input.is_some_and(|bytes| !text_safe(bytes)) {
+            return Err(Failure("adb_failed"));
+        }
         let mut command = Command::new(&self.executable);
         if let Some(serial) = &self.serial {
             command.arg("-s").arg(serial);
@@ -220,6 +224,10 @@ impl Adb {
             .await
             .map_err(|_| Failure("adb_timeout"))?
     }
+}
+
+fn text_safe(bytes: &[u8]) -> bool {
+    !bytes.iter().any(|byte| matches!(byte, b'\r' | 0x1a))
 }
 
 pub(crate) fn a2_command(operation: &str) -> String {
@@ -308,6 +316,14 @@ pub fn select_device(output: &str, requested: Option<&OsStr>) -> Result<OsString
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stdin_preserves_lf_shell_and_rejects_windows_text_mode_control_bytes() {
+        assert!(text_safe(crate::DEVICE_SCRIPT.as_bytes()));
+        assert!(text_safe(b"\"\\u001a\\r\"\n"));
+        assert!(!text_safe(b"line\r\n"));
+        assert!(!text_safe(b"prefix\x1asuffix"));
+    }
 
     #[test]
     fn selection_normalizes_native_adb_line_endings() -> Result<()> {

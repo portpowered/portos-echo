@@ -8,6 +8,8 @@ mod native_fixture;
 mod quickstart_readme;
 #[path = "recovery.rs"]
 mod recovery;
+#[path = "windows_stage.rs"]
+mod windows_stage;
 use native_fixture::{make_native, seed_device};
 #[path = "service.rs"]
 mod service;
@@ -124,6 +126,8 @@ async fn fresh_journey(native: bool, driver: Option<&std::path::Path>) -> Test {
             );
             assert!(!remote.join("bin/echo-screen.apk").exists());
             assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+            windows_stage::assert_native_bytes(&root, "ordinary Linux fake")?;
+            windows_stage::assert_stage_cleanup(&root)?;
         }
     } else {
         assert_eq!(fs::read(root.0.join("captured-core"))?, b"public fixture");
@@ -191,8 +195,9 @@ fn assert_c1_dispatch(root: &Scratch) -> Test {
         .iter()
         .filter(|args| args.get(2).is_some_and(|arg| arg == "push"))
         .collect();
-    assert_eq!(pushes.len(), 1);
+    assert_eq!(pushes.len(), 2);
     assert!(pushes[0][4].ends_with("/bundle/bin/echo-bridge"));
+    assert!(pushes[1][4].ends_with("/.release-input"));
     let position = |fragment: &str| {
         commands
             .iter()
