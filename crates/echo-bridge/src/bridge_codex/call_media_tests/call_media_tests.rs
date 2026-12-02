@@ -160,6 +160,9 @@ mod session;
 #[path = "voice_tools_cases.rs"]
 mod tools;
 
+#[path = "voice_realtime/arrival_gap.rs"]
+mod arrival_gap;
+
 #[path = "voice_notes_cases.rs"]
 mod notes;
 
