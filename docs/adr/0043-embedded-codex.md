@@ -110,6 +110,10 @@ witness selects `launch = "embedded"` explicitly.
 
 ## Runtime boundary
 
+| Embedded preparation | Exact upstream anchor | Reason | Removal trigger |
+| --- | --- | --- | --- |
+| `codex-rs/core/src/tools/spec_plan.rs` | `register_code_mode_executors`' mode check immediately before `let mut code_mode_tool_names = BTreeMap::new();` | With `features.code_mode_host = false`, omit the generated `exec` and `wait` wrappers while preserving the model's mode and its remaining direct declarations. The standalone source does not receive this edit. | Upstream adds a supported wrapper-suppression option, or the facade accepts a per-thread `ToolPolicy`. |
+
 The child remains the default. The optional in-process app server uses the
 same bridge RPC lifecycle and an exclusive home lease for its generation.
 Supply a custom Codex CA through `CODEX_CA_CERTIFICATE` in the launch
@@ -144,3 +148,9 @@ and [runtime overflow handling](https://github.com/openai/codex/blob/fcff6f6317b
 - An instance-scoped Codex CA API.
 - A bounded event stream option on the Codex facade.
 - An observable saturation signal from the upstream `in_process` runtime.
+- Draft upstream issue: “Expose wrapper suppression in the in-process app
+  server. A client with no code-mode host can disable
+  `features.code_mode_host`, but a model with `CodeModeOnly` still receives
+  `exec` and `wait`. Provide a supported option to omit these two
+  declarations while preserving the model mode and its direct tools, or
+  let embedded clients supply a per-thread `ToolPolicy`.”

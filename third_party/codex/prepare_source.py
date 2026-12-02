@@ -261,6 +261,27 @@ def embedded_manifests(workspace, version, lock_text, prepared_core):
     return manifests.items()
 
 
+def gate_code_mode_wrappers(workspace):
+    path = workspace / "core/src/tools/spec_plan.rs"
+    if not path.is_file():
+        raise PrepareError("code-mode wrapper anchor missing: core/src/tools/spec_plan.rs")
+    text = path.read_text(encoding="utf-8")
+    anchor = """    if !matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly) {
+        return (BTreeMap::new(), None);
+    }
+
+    let mut code_mode_tool_names = BTreeMap::new();"""
+    if text.count(anchor) != 1:
+        raise PrepareError("code-mode wrapper anchor must occur exactly once in core/src/tools/spec_plan.rs")
+    gated = anchor.replace(
+        "ToolMode::CodeModeOnly) {",
+        "ToolMode::CodeModeOnly)\n"
+        "        || !turn_context.config.features.enabled(Feature::CodeModeHost)\n"
+        "    {",
+    )
+    return path, text.replace(anchor, gated)
+
+
 def gate_mxc(sdk):
     """Configure out, on hosts without it, the engine's calls into its `run` module.
 
@@ -333,8 +354,9 @@ def main(arguments):
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
     manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
+    wrappers = (gate_code_mode_wrappers(root / "codex-rs"),) if embedded else ()
     # Nothing is written unless every step found its anchor.
-    for path, text in (lock, modes, *manifests):
+    for path, text in (lock, modes, *manifests, *wrappers):
         path.write_text(text, encoding="utf-8")
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")
 
