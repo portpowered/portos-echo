@@ -40,6 +40,7 @@ fn response(root: &Path, operation: &str) -> Result<String> {
             reboot: false,
             host_stage: true,
         };
+        host.policy_bytes = "controlled ARM32 policy asset";
         let receipt = transaction::run(&files, &mut host, input)?;
         return Ok(format!("echo-bridge install: {receipt}"));
     }

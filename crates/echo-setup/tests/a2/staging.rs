@@ -160,7 +160,9 @@ async fn run_setup(root: &Scratch, options: &Options) -> Test<Vec<String>> {
     );
     assert_eq!(
         terminal,
-        serde_json::json!({"type":"result","command":"install","ok":true,"version":"0.2.0","setup":"complete"})
+        serde_json::json!({"type":"result","command":"install","ok":true,"version":"0.2.0","setup":"complete"}),
+        "{}",
+        fs::read_to_string(root.0.join("transaction-error")).unwrap_or_default()
     );
     accounts.await??;
     Ok(messages.into_inner())

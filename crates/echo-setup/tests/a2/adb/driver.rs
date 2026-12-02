@@ -53,7 +53,10 @@ fn transact(root: &Path, harness: &Path, operation: &str, input: Option<&[u8]>) 
     match response {
         Ok(value) if value.is_empty() => Ok(()),
         Ok(value) => writeln!(io::stdout(), "{value}"),
-        Err(_) => std::process::exit(1),
+        Err(error) => {
+            fs::write(root.join("transaction-error"), error)?;
+            std::process::exit(1);
+        }
     }
 }
 
