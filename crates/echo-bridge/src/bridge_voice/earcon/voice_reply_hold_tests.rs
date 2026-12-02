@@ -149,3 +149,47 @@ async fn silence_after_the_reply_holds_connected_until_the_run_completes() {
     ];
     assert_eq!(run(&[], 1500).await, expected);
 }
+
+#[tokio::test(start_paused = true)]
+async fn thinking_preserves_prompt_and_relink_then_resets_for_a_direct_reply() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut trace = Trace::open(&directory.path().join("trace"), "chatgpt").unwrap();
+    let health = Health::offline();
+    let (send, mut receive) = mpsc::channel(8);
+    let mut screen = Screen::bind(None).await.unwrap();
+    screen.presentation = Presentation::new(Some(send));
+    let mut view = View::new(&screen, &health, &mut trace);
+    view.observe(ServeNotice::Listening).unwrap();
+    assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
+    let prompt = UiState::Approval {
+        id: "local".into(),
+        prompt: "Proceed?".into(),
+        accept_label: "Proceed".into(),
+        deny_label: "Cancel".into(),
+    };
+    screen.presentation.approval(prompt.clone()).unwrap();
+    assert_eq!(receive.try_recv().unwrap(), prompt);
+    for _ in 0..2 {
+        view.session(SessionNotice::Run(Notice::Thinking)).unwrap();
+        assert!(receive.try_recv().is_err());
+    }
+    screen.presentation.clear_approval("local").unwrap();
+    assert_eq!(receive.try_recv().unwrap(), UiState::Thinking);
+    view.session(SessionNotice::Run(Notice::Thinking)).unwrap();
+    assert!(receive.try_recv().is_err());
+    view.recovering(&Error::Authorization, (1, std::time::Duration::from_secs(1)), true)
+        .unwrap();
+    assert_eq!(
+        receive.try_recv().unwrap(),
+        crate::bridge_runtime::bridge_screen::failure_state(true)
+    );
+    view.observe(ServeNotice::Ready).unwrap();
+    let ready = UiState::Ready {
+        message: "Echo Live ready".into(),
+    };
+    assert_eq!(receive.try_recv().unwrap(), ready);
+    assert_eq!(receive.try_recv().unwrap(), ready);
+    view.observe(ServeNotice::Listening).unwrap();
+    assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
+    super::tests::complete(&mut view, &mut receive);
+}

@@ -261,3 +261,42 @@ async fn startup_network_projection_clears_waiting_on_ready_and_terminal_auth() 
     view.recovering(&Error::Unavailable, retry, true).unwrap();
     assert_eq!(health.state.borrow().startup_waiting_reason, None);
 }
+
+#[tokio::test(start_paused = true)]
+async fn idle_probe_unrelated_retry_remains_visible_during_an_outage() {
+    use crate::bridge_voice::ServeNotice;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let mut trace = Trace::open(&path, "chatgpt").unwrap();
+    let screen = Screen::bind(None).await.unwrap();
+    let health = Health::offline();
+    let mut view = View::new(&screen, &health, &mut trace);
+    view.observe(ServeNotice::Ready).unwrap();
+    for (attempt, from_probe) in [(1, true), (2, true), (3, false)] {
+        view.start_generation();
+        if from_probe {
+            view.observe(ServeNotice::ProbeFailed).unwrap();
+        }
+        let retry = (attempt, std::time::Duration::from_secs(u64::from(attempt)));
+        view.recovering(&Error::Deadline, retry, false).unwrap();
+    }
+    view.start_generation();
+    view.observe(ServeNotice::Ready).unwrap();
+    view.observe(ServeNotice::Probe).unwrap();
+    view.observe(ServeNotice::Probe).unwrap();
+    let contents = std::fs::read_to_string(path).unwrap();
+    let rows: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let retries: Vec<_> = rows.iter().filter(|row| row["event"] == "bridge.recovering").collect();
+    assert_eq!(
+        retries
+            .iter()
+            .map(|row| (&row["attempt"], &row["reason"]))
+            .collect::<Vec<_>>(),
+        [(&json!(1), &json!("deadline")), (&json!(3), &json!("deadline"))]
+    );
+    assert_eq!(rows.iter().filter(|row| row["event"] == "wyoming.probe_ok").count(), 1);
+}

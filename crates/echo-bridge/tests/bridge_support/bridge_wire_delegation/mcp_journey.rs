@@ -77,33 +77,6 @@ async fn event_without_clock_advance(path: &Path, event: &str) -> Vec<Value> {
     }
 }
 
-/// A run that ends returns the bridge to idle, which probes the satellite at once.
-/// Closing stdin while that describe/info exchange is in flight leaves the
-/// info unread in the bridge's socket, so its exit resets the satellite
-/// instead of closing it. Finish only after the probe that follows `event`.
-#[allow(clippy::disallowed_methods, reason = "Host time for test")]
-pub(super) async fn finish_after_idle_probe(process: &mut Process, path: &Path, event: &str) {
-    let started = std::time::Instant::now();
-    let cursor = loop {
-        let bytes = tokio::fs::read(path).await.unwrap();
-        let mut end = 0;
-        let found = bytes.split_inclusive(|b| *b == b'\n').any(|line| {
-            end += line.len();
-            line.ends_with(b"\n") && serde_json::from_slice::<Value>(line).is_ok_and(|record| record["event"] == event)
-        });
-        if found {
-            break end;
-        }
-        assert!(
-            started.elapsed() < OBSERVATION_TIMEOUT,
-            "did not observe a complete {event} with clocks frozen"
-        );
-        tokio::task::yield_now().await;
-    };
-    strict::wait_records(|| tokio::fs::read(path), cursor, false, started + OBSERVATION_TIMEOUT).await;
-    process.finish(0).await;
-}
-
 pub(super) async fn link(session: &mut Session, mock: &Mock, directory: &Path) {
     let link = operator(directory, "link");
     session.prompt(mock).await;
@@ -212,7 +185,15 @@ pub(super) async fn wake(writer: &mut (impl tokio::io::AsyncWrite + Unpin)) {
     .await;
 }
 
-pub(super) async fn answer(socket: TcpStream, mut next_wake: tokio::sync::mpsc::Receiver<()>) -> usize {
+pub(super) async fn answer(socket: TcpStream, next_wake: tokio::sync::mpsc::Receiver<()>) -> usize {
+    answer_with_checkpoint(socket, next_wake, None).await
+}
+
+pub(super) async fn answer_with_checkpoint(
+    socket: TcpStream,
+    mut next_wake: tokio::sync::mpsc::Receiver<()>,
+    mut checkpoint: Option<tokio::sync::oneshot::Receiver<()>>,
+) -> usize {
     let (reader, mut writer) = socket.into_split();
     let mut lines = BufReader::new(reader).lines();
     let mut errors = 0;
@@ -224,7 +205,12 @@ pub(super) async fn answer(socket: TcpStream, mut next_wake: tokio::sync::mpsc::
         };
         let header: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(header["payload_length"].as_u64().unwrap_or(0), 0);
+        let describe = header["type"] == "describe";
         respond(header, &mut writer, &mut errors).await;
+        if describe && checkpoint.as_mut().is_some_and(|pending| pending.try_recv().is_ok()) {
+            faults::send_probe_checkpoint(&mut writer).await;
+            checkpoint = None;
+        }
     }
 }
 
@@ -258,157 +244,34 @@ async fn respond(header: Value, writer: &mut tokio::net::tcp::OwnedWriteHalf, er
     }
 }
 
-pub(super) fn fresh_probe(bytes: &[u8], cursor: usize) -> bool {
-    publication_complete(bytes, cursor, false)
-}
-pub(super) fn publication_complete(bytes: &[u8], cursor: usize, recovered: bool) -> bool {
+pub(super) fn fresh_record(bytes: &[u8], cursor: usize, event: &str) -> Option<Value> {
     if cursor != 0 && bytes.get(cursor - 1) != Some(&b'\n') {
-        return false;
+        return None;
     }
-    let Some(tail) = bytes.get(cursor..) else { return false };
-    let mut probe = None;
-    for record in tail
+    bytes
+        .get(cursor..)?
         .split_inclusive(|b| *b == b'\n')
         .filter(|line| line.ends_with(b"\n"))
         .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-    {
-        if record["run_id"] != "connection-1"
-            || record["provider_auth_mode"] != "api_key"
-            || record["elapsed_ms"].as_u64().is_none()
-            || record.as_object().is_none_or(|fields| fields.len() != 4)
-        {
-            continue;
-        }
-        if record["event"] == "wyoming.probe_ok" {
-            if !recovered {
-                return true;
-            }
-            probe = record["elapsed_ms"].as_u64();
-        } else if record["event"] == "wyoming.connected"
-            && probe.is_some_and(|time| record["elapsed_ms"].as_u64().unwrap() >= time)
-        {
-            return true;
-        }
-    }
-    false
+        .find(|record| record["event"] == event)
 }
+
 #[test]
-fn probe_barrier_requires_fresh_complete_connection_record() {
-    let record = b"{\"event\":\"wyoming.probe_ok\",\"run_id\":\"connection-1\",\"elapsed_ms\":0,\"provider_auth_mode\":\"api_key\"}\n";
-    assert!(fresh_probe(record, 0));
-    assert!(!fresh_probe(record, record.len()));
-    assert!(!fresh_probe(&record[..record.len() - 1], 0));
-    assert!(!fresh_probe(record, record.len() + 1));
-    for (key, value) in [
-        ("event", json!("wyoming.connected")),
-        ("run_id", json!("run-1")),
-        ("elapsed_ms", json!(null)),
-        ("payload", json!("not approved")),
-    ] {
-        let mut changed: Value = serde_json::from_slice(record).unwrap();
-        changed[key] = value;
-        assert!(!fresh_probe(format!("{changed}\n").as_bytes(), 0));
-    }
+fn probe_checkpoint_requires_a_fresh_complete_record() {
+    let record = b"{\"event\":\"mic.mute_window\",\"window_id\":\"mute-1\",\"elapsed_ms\":0}\n";
+    let event = "mic.mute_window";
+    assert_eq!(fresh_record(record, 0, event).unwrap()["elapsed_ms"], 0);
+    assert!(fresh_record(record, 0, "wyoming.connected").is_none());
+    assert!(fresh_record(record, record.len(), event).is_none());
+    assert!(fresh_record(&record[..record.len() - 1], 0, event).is_none());
+    assert!(fresh_record(record, record.len() + 1, event).is_none());
     let mut bytes = record.to_vec();
     let cursor = bytes.len();
     bytes.extend_from_slice(record);
-    assert!(fresh_probe(&bytes, cursor));
-    assert!(!fresh_probe(&bytes, cursor - 1));
-    assert!(!fresh_probe(&bytes, cursor + 1));
-    assert!(!fresh_probe(&bytes[..bytes.len() - 1], cursor));
-    assert!(fresh_probe(&bytes, 0));
-}
-
-// T1: immediately-ready reads acknowledge each evaluated stage of the actual
-// recovery wait. No filesystem scheduling, socket, clock advance or sleep.
-#[tokio::test(start_paused = true)]
-#[allow(clippy::disallowed_methods, reason = "Paused test ceiling")]
-async fn reconnect_barrier_waits_for_complete_publication() {
-    let probe =
-        json!({"event":"wyoming.probe_ok","run_id":"connection-1","elapsed_ms":10,"provider_auth_mode":"api_key"});
-    let connected =
-        json!({"event":"wyoming.connected","run_id":"connection-1","elapsed_ms":10,"provider_auth_mode":"api_key"});
-    let mut bytes = format!("{connected}\n{probe}\n").into_bytes();
-    let cursor = bytes.len(); // Old process/connection records cannot release us.
-    bytes.extend_from_slice(format!("{connected}\n").as_bytes()); // Before probe.
-    let source = std::cell::RefCell::new(bytes);
-    let reads = std::cell::Cell::new(0);
-    let next = std::cell::Cell::new(0);
-    let clock = tokio::time::Instant::now();
-    let consumer = async {
-        strict::wait_records(
-            || {
-                reads.set(reads.get() + 1);
-                std::future::ready(Ok(source.borrow().clone()))
-            },
-            cursor,
-            true,
-            Instant::now() + OBSERVATION_TIMEOUT,
-        )
-        .await;
-        next.set(next.get() + 1);
-        let snapshot: Vec<Value> = serde_json::Deserializer::from_slice(&source.borrow())
-            .into_iter()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(snapshot.iter().filter(|r| r["event"] == "wyoming.connected").count(), 2);
-    };
-    tokio::pin!(consumer);
-    assert_publication_pending(consumer.as_mut(), &reads, &next).await;
-    source.borrow_mut().truncate(cursor); // Remove the deliberately early record.
-    source.borrow_mut().extend_from_slice(format!("{probe}\n").as_bytes());
-    assert_publication_pending(consumer.as_mut(), &reads, &next).await;
-    reject_mismatched_publication(consumer.as_mut(), &source, &connected, &reads, &next).await;
-    source.borrow_mut().extend_from_slice(connected.to_string().as_bytes());
-    assert_publication_pending(consumer.as_mut(), &reads, &next).await;
-    source.borrow_mut().push(b'\n');
-    consumer.await;
-    assert_eq!(next.get(), 1);
-    assert_eq!(tokio::time::Instant::now(), clock);
-}
-async fn assert_publication_pending<F: Future>(
-    mut consumer: std::pin::Pin<&mut F>,
-    reads: &std::cell::Cell<usize>,
-    next: &std::cell::Cell<usize>,
-) {
-    let before = reads.get();
-    std::future::poll_fn(|cx| {
-        assert!(
-            consumer.as_mut().poll(cx).is_pending(),
-            "consumer advanced before complete publication"
-        );
-        assert_eq!(next.get(), 0);
-        if reads.get() > before {
-            Poll::Ready(())
-        } else {
-            cx.waker().wake_by_ref();
-            Poll::Pending
-        }
-    })
-    .await;
-}
-
-async fn reject_mismatched_publication<F: Future>(
-    mut consumer: std::pin::Pin<&mut F>,
-    source: &std::cell::RefCell<Vec<u8>>,
-    connected: &Value,
-    reads: &std::cell::Cell<usize>,
-    next: &std::cell::Cell<usize>,
-) {
-    for (key, value) in [
-        ("run_id", json!("run-1")),
-        ("provider_auth_mode", json!("other")),
-        ("elapsed_ms", json!(null)),
-        ("elapsed_ms", json!(9)),
-        ("payload", json!("extra")),
-    ] {
-        let mut invalid = connected.clone();
-        invalid[key] = value;
-        let length = source.borrow().len();
-        source.borrow_mut().extend_from_slice(format!("{invalid}\n").as_bytes());
-        assert_publication_pending(consumer.as_mut(), reads, next).await;
-        source.borrow_mut().truncate(length);
-    }
+    assert_eq!(fresh_record(&bytes, cursor, event).unwrap()["window_id"], "mute-1");
+    assert!(fresh_record(&bytes, cursor - 1, event).is_none());
+    assert!(fresh_record(&bytes, cursor + 1, event).is_none());
+    assert!(fresh_record(&bytes[..bytes.len() - 1], cursor, event).is_none());
 }
 
 pub(super) async fn assert_restart_deadline<F: Future>(operation: F, deadline: Instant, phase: &str, cursor: usize) {

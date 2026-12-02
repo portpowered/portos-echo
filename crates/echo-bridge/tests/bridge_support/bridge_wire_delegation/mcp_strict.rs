@@ -155,7 +155,12 @@ async fn mcp_link_strict_signed_tools_after_crash_restart_and_refresh_replay() {
         h.assert_rotations();
         wake_connected(&mut restarted).await;
         let (_next_wake, wakes) = tokio::sync::mpsc::channel(1);
-        let satellite = tokio::spawn(journey::answer(restarted.satellite, wakes));
+        let (checkpoint, pending) = tokio::sync::oneshot::channel();
+        let satellite = tokio::spawn(journey::answer_with_checkpoint(
+            restarted.satellite,
+            wakes,
+            Some(pending),
+        ));
         h.live.events.send(event("m5-linked", "client")).await.unwrap();
         journey::reach(&mut restarted.process, &h.path(), "session.commentary.append")
             .await
@@ -172,20 +177,15 @@ async fn mcp_link_strict_signed_tools_after_crash_restart_and_refresh_replay() {
         // Relink is observable before the cut/Played handshake settles. Hold
         // both clocks fixed so instrumented I/O cannot consume the run deadline.
         journey::failed_without_clock_advance(&h.path()).await;
-        completed(
-            &operator(h.directory.path(), "--refresh-now").await.unwrap(),
-            1,
-            "",
-            "echo-bridge: Grant requires relinking\n",
-        );
-        completed(
-            &operator(h.directory.path(), "unlink").await.unwrap(),
-            0,
-            "MCP unlinked\n",
-            "",
-        );
-        assert_eq!(record(h.directory.path())["grant"], Value::Null);
-        journey::finish_after_idle_probe(&mut restarted.process, &h.path(), "mcp.run.failed").await;
+        unlink_replayed_grant(h.directory.path()).await;
+        let cursor = std::fs::read(h.path()).unwrap().len();
+        checkpoint.send(()).unwrap();
+        faults::clock_until(
+            &mut restarted.process,
+            wait_record(&h.path(), cursor, "mic.mute_window"),
+        )
+        .await;
+        restarted.process.finish(0).await;
         satellite.await.unwrap();
         assert_no_restart_disconnect(&h.path());
         assert_replayed(&h);
@@ -194,6 +194,17 @@ async fn mcp_link_strict_signed_tools_after_crash_restart_and_refresh_replay() {
     })
     .await;
 }
+async fn unlink_replayed_grant(directory: &Path) {
+    completed(
+        &operator(directory, "--refresh-now").await.unwrap(),
+        1,
+        "",
+        "echo-bridge: Grant requires relinking\n",
+    );
+    completed(&operator(directory, "unlink").await.unwrap(), 0, "MCP unlinked\n", "");
+    assert_eq!(record(directory)["grant"], Value::Null);
+}
+
 async fn wake_connected(session: &mut Session) {
     journey::wake(&mut session.satellite).await;
     bridge_wire_screen::listening_then_connected(&mut session.screen).await;
@@ -451,45 +462,25 @@ pub(super) async fn observe_restart<F: Future>(
     .await
 }
 #[allow(clippy::disallowed_methods, reason = "Paused test ceiling")]
-pub(super) async fn wait_probe(path: &Path, cursor: usize) {
-    let deadline = Instant::now() + OBSERVATION_TIMEOUT;
-    let mut checked = false;
-    // First Pending witnesses the actual missing record with clocks frozen.
-    std::future::poll_fn(|cx| {
-        if !checked && !fresh_probe(&std::fs::read(path).unwrap(), cursor) {
-            checked = true;
-            cx.waker().wake_by_ref();
-            Poll::Pending
-        } else {
-            Poll::Ready(())
-        }
-    })
-    .await;
-    wait_records(|| tokio::fs::read(path), cursor, false, deadline).await;
-}
-pub(super) async fn wait_records<F, R>(mut read: F, cursor: usize, recovered: bool, deadline: Instant)
-where
-    F: FnMut() -> R,
-    R: Future<Output = std::io::Result<Vec<u8>>>,
-{
+pub(super) async fn wait_record(path: &Path, cursor: usize, event: &str) -> Value {
     observe_restart(
         async {
             loop {
-                let bytes = read().await.unwrap();
-                if journey::publication_complete(&bytes, cursor, recovered) {
-                    return;
+                let bytes = tokio::fs::read(path).await.unwrap();
+                if let Some(row) = journey::fresh_record(&bytes, cursor, event) {
+                    return row;
                 }
-                // A fully evaluated negative read yields even with a ready source.
                 tokio::task::yield_now().await;
             }
         },
-        deadline,
-        "fresh complete idle probe",
+        Instant::now() + OBSERVATION_TIMEOUT,
+        event,
         cursor,
     )
     .await
-    .unwrap();
+    .unwrap()
 }
+
 pub(super) fn assert_no_restart_disconnect(path: &Path) {
     assert!(
         !trace(path)

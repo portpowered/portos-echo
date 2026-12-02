@@ -11,31 +11,6 @@ pub(super) enum ProbeSchedule {
 }
 
 impl Session {
-    pub(super) async fn send_probe_reply(&mut self) {
-        if self.probe_schedule != Some(ProbeSchedule::Held) {
-            bridge_short::send(&mut self.satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-        }
-    }
-
-    pub(super) async fn release_at_probe_wait(&mut self, cursor: usize) {
-        if self.probe_schedule != Some(ProbeSchedule::Held) {
-            return;
-        }
-        let path = self.trace_path.clone();
-        let pending = wait_probe(&path, cursor);
-        tokio::pin!(pending);
-        // Poll the real readiness wait once with both clocks frozen. This is
-        // a scheduling observation, not a timed assertion that nothing happened.
-        std::future::poll_fn(|cx| {
-            assert!(pending.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-        self.probe_schedule = Some(ProbeSchedule::Waiting);
-        self.send_probe_reply().await;
-        pending.await;
-    }
-
     pub(super) async fn observe_held_advance(&mut self) {
         if self.probe_schedule == Some(ProbeSchedule::Held) {
             self.probe_schedule = Some(ProbeSchedule::Advanced);
@@ -44,6 +19,16 @@ impl Session {
             assert_eq!(loss["elapsed_ms"], 5000);
             assert_eq!(loss["reason"], "disconnected");
         }
+    }
+}
+
+pub(super) async fn send_info(writer: &mut (impl tokio::io::AsyncWrite + Unpin)) {
+    bridge_short::send(writer, "info", json!({"satellite":{"name":"synthetic"}})).await;
+}
+
+pub(super) async fn send_probe_checkpoint(writer: &mut (impl tokio::io::AsyncWrite + Unpin)) {
+    for muted in [true, false] {
+        bridge_short::send(writer, "hassmic-mute", json!({"muted":muted})).await;
     }
 }
 
@@ -156,17 +141,27 @@ async fn idle_probe_failed_and_timed_out_emit_no_success_then_recover() {
                     .0["type"],
                 "describe"
             );
-            session.answer_recovery_probe().await;
-            let records = trace(&session.trace_path);
-            assert_eq!(records.iter().filter(|r| r["event"] == "wyoming.probe_ok").count(), 1);
-            assert_eq!(records.iter().filter(|r| r["event"] == "wyoming.connected").count(), 2);
+            let cursor = std::fs::read(&session.trace_path).unwrap().len();
+            send_info(&mut session.satellite).await;
+            let connected = strict::wait_record(&session.trace_path, cursor, "wyoming.connected").await;
+            assert_eq!(connected["run_id"], "connection-1");
             session.process.finish(0).await;
+            let records = trace(&session.trace_path);
+            let count = |event: &str| records.iter().filter(|r| r["event"] == event).count();
+            assert_eq!(count("wyoming.probe_ok"), 0);
+            assert_eq!(count("wyoming.connected"), 2);
+            assert_eq!(count("wyoming.reconnecting"), 1);
+            writeln!(
+                std::io::stdout(),
+                "legacy disconnect={disconnect} failure=1 recovery=1 exit=0"
+            )
+            .unwrap();
         }
     })
     .await;
 }
 
-async fn clock_until<F: Future>(process: &mut Process, future: F) -> F::Output {
+pub(super) async fn clock_until<F: Future>(process: &mut Process, future: F) -> F::Output {
     tokio::pin!(future);
     for _ in 0..1500 {
         if let Poll::Ready(value) = std::future::poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await {

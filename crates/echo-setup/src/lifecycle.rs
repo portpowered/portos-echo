@@ -1,6 +1,6 @@
 //! Project authored shell observations into a fixed, private-data-free result.
 use crate::adb::Adb;
-use crate::cli::Options;
+use crate::cli::{InstallPath, Options};
 use crate::{Failure, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -9,7 +9,11 @@ use std::collections::BTreeMap;
 /// Returns fixed prerequisite, transport or malformed-observation categories.
 pub async fn execute(options: &Options) -> Result<Value> {
     let mut adb = Adb::discover(options.adb.as_deref())?;
-    adb.select(options.serial.as_deref()).await?;
+    adb.select_ready(options.serial.as_deref()).await?;
+    let owner = adb.installed_owner().await?;
+    if owner == InstallPath::Legacy {
+        adb.require_legacy().await?;
+    }
     let operation = match options.command.as_str() {
         "status" => "status",
         "rollback" => "rollback",
@@ -17,6 +21,10 @@ pub async fn execute(options: &Options) -> Result<Value> {
         "uninstall" => "uninstall",
         _ => return Err(Failure("command_not_implemented")),
     };
+    if owner == InstallPath::A2 && operation != "status" {
+        crate::install::a2::lifecycle(&mut adb, options, operation).await?;
+        return Ok(lifecycle_result(options));
+    }
     let (success, output) = adb.script(operation).await?;
     if options.command == "status" {
         let mut result = status(&output)?;
@@ -39,22 +47,46 @@ pub async fn execute(options: &Options) -> Result<Value> {
             return Err(Failure("start_failed"));
         }
         require_started(&adb, None).await?;
-        return Ok(json!({"type":"result", "command":"rollback", "ok":true}));
     }
-    Ok(json!({"type":"result", "command":"uninstall", "ok":true, "purged":options.purge}))
+    Ok(lifecycle_result(options))
+}
+
+fn lifecycle_result(options: &Options) -> Value {
+    if options.command == "rollback" {
+        json!({"type":"result", "command":"rollback", "ok":true})
+    } else {
+        json!({"type":"result", "command":"uninstall", "ok":true, "purged":options.purge})
+    }
 }
 
 // A successful launcher exit is not an observation of the resulting process.
 pub(crate) async fn require_started(adb: &Adb, version: Option<&str>) -> Result<()> {
-    let (success, output) = adb.script("status").await.map_err(|_| Failure("start_failed"))?;
+    require_process(adb, ProcessCheck::Running, version).await
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ProcessCheck {
+    Installed,
+    Running,
+}
+
+pub(crate) async fn require_process(adb: &Adb, check: ProcessCheck, version: Option<&str>) -> Result<()> {
+    let operation = match check {
+        ProcessCheck::Installed => "startup",
+        ProcessCheck::Running => "status",
+    };
+    let (success, output) = adb.script(operation).await.map_err(|_| Failure("start_failed"))?;
     let observed = status(&output).map_err(|_| Failure("start_failed"))?;
-    if observed["process"] == "running" && observed["process_user"] != "nobody" {
+    let running = observed["process"] == "running";
+    if running && observed["process_user"] != "nobody" {
         return Err(Failure("unsafe_process_user"));
     }
-    if !success
-        || observed["process"] != "running"
-        || version.is_some_and(|version| observed["versions"]["current"] != version)
-    {
+    let mismatch = version.is_some_and(|version| observed["versions"]["current"] != version);
+    let available = running || matches!(check, ProcessCheck::Installed);
+    if available && mismatch && adb.owner() == InstallPath::A2 {
+        return Err(Failure("a2_version_mismatch"));
+    }
+    if !success || !available || mismatch {
         return Err(Failure("start_failed"));
     }
     Ok(())

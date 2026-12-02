@@ -433,3 +433,25 @@ fn t3_rollback_refuses_unobserved_or_unsafe_started_process_without_signalling_i
     }
     Ok(())
 }
+
+#[test]
+fn t3_a2_lifecycle_conflicting_owner_blocks_legacy_mutation() -> Result {
+    let fixture = Fixture::new()?;
+    fs::write(fixture.0.join("a2-installed"), "invalid receipt version\n")?;
+    for verb in ["rollback", "uninstall"] {
+        let output = fixture.run(verb, &[])?;
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(event(&output)?["error"], "a2_owner_unverified");
+    }
+    let ledger = fs::read_to_string(fixture.0.join("ledger"))?;
+    assert_eq!(
+        ledger
+            .lines()
+            .filter(|line| line.contains("install --host owner"))
+            .count(),
+        2
+    );
+    assert!(!fixture.0.join("adapter-input").exists());
+    assert!(!fixture.0.join("last-operation").exists());
+    Ok(())
+}

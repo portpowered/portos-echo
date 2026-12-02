@@ -264,30 +264,20 @@ impl Configured {
     pub fn replacement_failed(&mut self, host: &mut crate::bridge_settings::SettingsHost) -> Result<(), Error> {
         self.settings_warning = Some(crate::bridge_settings::RESTART_FAILED.into());
         host.replacement_failed();
-        let mode = match self.config.live.mode {
-            LiveMode::Chatgpt => "chatgpt",
-            LiveMode::ApiKey => "api_key",
-        };
-        crate::bridge_trace::Trace::open(&self.trace, mode)?.record(
-            "settings.reexec_failed",
-            None,
-            serde_json::json!({"reason":"exec"}),
-        )
+        self.replacement_trace()?
+            .record("settings.reexec_failed", None, serde_json::json!({"reason":"exec"}))
     }
 
     /// Record an actual replacement admission after the final EOF/kill gate.
     /// # Errors
     /// Refuses replacement when its trace receipt cannot be written.
     pub(super) fn replacement_attempt(&self) -> Result<(), Error> {
-        let mode = match self.config.live.mode {
-            LiveMode::Chatgpt => "chatgpt",
-            LiveMode::ApiKey => "api_key",
-        };
-        crate::bridge_trace::Trace::open(&self.trace, mode)?.record(
-            "settings.reexec_attempt",
-            None,
-            serde_json::json!({}),
-        )
+        self.replacement_trace()?
+            .record("settings.reexec_attempt", None, serde_json::json!({}))
+    }
+
+    fn replacement_trace(&self) -> Result<Trace, Error> {
+        Trace::open_for_voice(&self.trace, self.config.live.mode, None, Some(&self.config))
     }
 
     fn api_key(&self) -> Result<Option<Secret<String>>, Error> {

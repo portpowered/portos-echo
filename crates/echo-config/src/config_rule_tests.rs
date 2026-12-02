@@ -17,6 +17,26 @@ fn trace_payload_rejects_invalid_values_and_unknown_keys_safely() {
     );
 }
 
+#[test]
+fn trace_cap_rejects_nonpositive_nonintegers_and_byte_overflow_safely() {
+    for value in [
+        "0",
+        "-1",
+        "1.0",
+        "true",
+        "'SYNTHETIC_VALUE'",
+        "[]",
+        "{}",
+        "17592186044416",
+    ] {
+        let input = EXAMPLE.replace("[trace]", &format!("[trace]\nmax_file_mib = {value}"));
+        assert_eq!(
+            error(&input, "trace.max_file_mib"),
+            "trace.max_file_mib: invalid type or value",
+        );
+    }
+}
+
 fn error(input: &str, field: &str) -> String {
     let err = BridgeConfig::from_toml_str(input).unwrap_err();
     let text = err.to_string();

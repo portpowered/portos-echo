@@ -1,0 +1,319 @@
+use std::{
+    io::Write as _,
+    process::{Command, Output, Stdio},
+    time::Duration,
+};
+
+use super::*;
+use tokio::io::AsyncReadExt;
+
+#[path = "../../../../../echo-setup/tests/a2/service.rs"]
+mod service;
+
+#[test]
+fn transaction_child() {
+    let Ok(operation) = std::env::var("ECHO_SETUP_TEST_A2_OP") else {
+        return;
+    };
+    let root = PathBuf::from(std::env::var_os("ECHO_SETUP_TEST_ROOT").unwrap());
+    let response = response(&root, &operation);
+    writeln!(
+        std::io::stdout(),
+        "\nTRANSACTION={}",
+        serde_json::to_string(&response).unwrap()
+    )
+    .unwrap();
+}
+
+fn response(root: &Path, operation: &str) -> Result<String> {
+    let files = files(root);
+    let mut host = Fake::new(root.join("fork-fixture").exists());
+    let mut transaction = |action| transaction::lifecycle::run(&files, &mut host, action);
+    match operation {
+        "owner" => transaction::active_receipt(&files)?
+            .current_release
+            .ok_or("missing active release"),
+        "startup" | "status" => status(root, &files, operation == "status"),
+        "start" => {
+            let stop = root.join(START).join("private/run/stop");
+            if stop.exists() {
+                let fallback = root.join("reject-candidate").exists();
+                Lifecycle::resume(&mut host, &files)?;
+                seed_selection(root, if fallback { "previous" } else { "current" }, false, 0);
+            }
+            Ok(String::new())
+        }
+        "rollback" => transaction(Action::Rollback),
+        "uninstall" => transaction(Action::Uninstall { purge: false }),
+        "uninstall --purge" => transaction(Action::Uninstall { purge: true }),
+        "finish-retirement" => transaction(Action::FinishRetirement),
+        update => transaction(Action::Update(
+            update.strip_prefix("update ").ok_or("unknown test operation")?,
+        )),
+    }
+}
+
+fn status(root: &Path, files: &Files<'_>, require_stable: bool) -> Result<String> {
+    let receipt = transaction::active_receipt(files)?;
+    let current = root.join(START).join("bin/current");
+    let digest = files::digest(File::open(current).unwrap())?;
+    let selected = transaction::lifecycle::selection(files, &digest)?;
+    let parked = root.join(START).join("private/run/stop").exists();
+    let ready = selected.and_then(|(slot, stable)| ((!require_stable || stable) && !parked).then_some(slot));
+    let (current, previous) = receipt.versions(ready.unwrap_or(echo_boot::Slot::Current));
+    let (process, user) = if ready.is_some() {
+        ("running", "nobody")
+    } else {
+        ("stopped", "unavailable")
+    };
+    Ok(format!(
+        "process={process}\nprocess_user={user}\nuptime_seconds=1\nhassmic_link=client connected\nversion_current={}\nversion_previous={}",
+        current.unwrap_or("null"),
+        previous.unwrap_or("null"),
+    ))
+}
+
+fn artifact(name: &str) -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .unwrap()
+}
+
+fn setup_cli(fixture: &Fixture, verb: &str) -> Command {
+    let mut command = Command::new(artifact("echo-setup"));
+    command
+        .env("ECHO_SETUP_TEST_ROOT", fixture.root.path())
+        .env("ECHO_SETUP_TEST_A2_DRIVER", std::env::current_exe().unwrap())
+        .args([verb, "--json", "--timeout-seconds", "5", "--adb"])
+        .arg(artifact("echo-setup-test-adb"));
+    command
+}
+
+fn cli(fixture: &Fixture, verb: &str, extra: &[&std::ffi::OsStr]) -> Output {
+    setup_cli(fixture, verb).args(extra).output().unwrap()
+}
+
+#[test]
+#[ignore = "requires prebuilt echo-bridge"]
+fn t3_a2_device_lifecycle_public_cli_dispatches_to_the_android_root_guard() {
+    let run = |args: &[&str]| {
+        Command::new(artifact("echo-bridge"))
+            .arg("install")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let help = run(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert_eq!(help.stderr, b"");
+    let help = String::from_utf8(help.stdout).unwrap();
+    for form in [
+        "echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]",
+        "echo-bridge install --rollback [--no-reboot]",
+        "echo-bridge install --uninstall [--purge] [--no-reboot]",
+    ] {
+        assert!(help.lines().any(|line| line.trim_start() == form), "{form}");
+    }
+    for args in [
+        &["--update", "--stage", "/public-fixture", "--no-reboot"][..],
+        &["--rollback"][..],
+        &["--uninstall", "--purge", "--no-reboot"][..],
+    ] {
+        let guarded = run(args);
+        assert_eq!(guarded.status.code(), Some(1), "{args:?}");
+        assert_eq!(guarded.stdout, b"");
+        assert_eq!(guarded.stderr, b"echo-bridge install: requires Android root\n");
+    }
+    for args in [
+        &["--update"][..],
+        &["--update", "--stage", "relative"][..],
+        &["--rollback", "--purge"][..],
+        &["--uninstall", "--update"][..],
+    ] {
+        let invalid = run(args);
+        assert_eq!(invalid.status.code(), Some(2), "{args:?}");
+        assert_eq!(invalid.stdout, b"");
+        assert_eq!(invalid.stderr, help.as_bytes());
+    }
+}
+
+fn assert_result(output: &Output, code: i32) -> serde_json::Value {
+    let body = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(code), "{body}");
+    serde_json::from_str(body.lines().last().unwrap()).unwrap()
+}
+
+fn bundle(fixture: &Fixture, version: &str) -> PathBuf {
+    stage_upgrade(fixture, version);
+    let root = fixture.path("data/local/stage");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(root.join("MANIFEST")).unwrap()).unwrap();
+    fs::remove_file(root.join("magiskpolicy")).ok();
+    for name in [
+        "scripts/echo-install.sh",
+        "scripts/echo-install-release.sh",
+        "scripts/echo-install-setup.sh",
+        "examples/prompts/voice.md",
+        "examples/prompts/runner.md",
+        "LICENSE",
+        "NOTICE",
+        "licenses/codex/LICENSE",
+        "licenses/codex/NOTICE",
+        "licenses/ca/MPL-2.0.txt",
+        "licenses/ca/NOTICE",
+    ] {
+        fixture.write(&format!("data/local/stage/{name}"), b"synthetic release member");
+        manifest["files"][name] = files::digest(File::open(root.join(name)).unwrap()).unwrap().into();
+    }
+    fs::write(root.join("MANIFEST"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    root
+}
+
+fn installed_fixture() -> (Fixture, service::Service) {
+    let mut fixture = Fixture::new(true);
+    assert_eq!(fixture.call(false), Ok("installed"));
+    let service = service::Service::new(fixture.root.path()).unwrap();
+    fixture.write("fork-fixture", b"");
+    fixture.write("devices", b"SYNTHETIC-DEVICE\tdevice\n");
+    fixture.write("boot-count", b"0");
+    fixture.write("link-state", b"linked");
+    fixture.write(
+        "setup-config",
+        CONFIG
+            .replace("/data/local/echo-bridge/", "/data/local/echo/")
+            .as_bytes(),
+    );
+    let epoch = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    fixture.write(
+        "doctor",
+        format!("hassmic=ok\negress=ok\nclock={epoch}\ndisk_free=262144\nprocess_user=nobody\n").as_bytes(),
+    );
+    (fixture, service)
+}
+
+#[test]
+#[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
+fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
+    let (fixture, service) = installed_fixture();
+    seed_selection(fixture.root.path(), "current", false, 0);
+    assert_eq!(assert_result(&cli(&fixture, "install", &[]), 0)["version"], "0.2.0");
+    let release = bundle(&fixture, "0.2.1");
+    let extra = ["--from-dir".as_ref(), release.as_os_str()];
+    for _ in 0..2 {
+        service::forward_replies(fixture.root.path(), service.screen_address, service.address).unwrap();
+        assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
+    }
+    check_failed_candidate_and_rollback(&fixture);
+    assert_eq!(
+        assert_result(&cli(&fixture, "uninstall", &["--purge".as_ref()]), 0)["purged"],
+        true
+    );
+    assert_eq!(fs::read(fixture.path("boot-count")).unwrap(), b"1");
+    assert!(!fixture.path(format!("{START}/private")).exists());
+    assert_eq!(
+        fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),
+        LEGACY_HOOK.as_bytes()
+    );
+    assert_eq!(fs::read(fixture.path("forwards.json")).unwrap(), b"[]");
+    let local = fs::read_dir(fixture.path("data/local")).unwrap();
+    assert!(
+        !local
+            .map(|entry| entry.unwrap().file_name())
+            .any(|name| name.to_string_lossy().starts_with("echo-setup-"))
+    );
+    writeln!(
+        std::io::stdout(),
+        "A2 native witness: install=0.2.0 update=0.2.1 fallback=0.2.1 failed_update=1 rollback=0.2.1 purged=true reboot=1 forwards=0 stages=0"
+    ).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires prebuilt native echo-setup and echo-setup-test-adb"]
+async fn t3_a2_lifecycle_native_cli_retires_after_cancelled_first_signin() {
+    for verb in ["uninstall", "rollback"] {
+        let (mut fixture, _service) = installed_fixture();
+        Lifecycle::park(&mut fixture.host, &files(fixture.root.path())).unwrap();
+        fixture.write("needs-signin", b"");
+        fixture.write(&format!("{START}/private/preferences"), b"retained private data");
+        fixture.write(&format!("{START}/home/prompts/voice.md"), b"retained home data");
+
+        let result = tokio::time::timeout(Duration::from_secs(10), cancel_first_signin(&fixture))
+            .await
+            .unwrap();
+        assert_eq!(assert_result(&result, 1)["error"], "setup_cancelled");
+        assert!(fixture.path(format!("{START}/private/run/stop")).is_file());
+        assert!(fixture.path(format!("{START}/private/run/finished")).is_file());
+        assert_eq!(fs::read(fixture.path("forwards.json")).unwrap(), b"[]");
+        assert_eq!(fs::read(fixture.path("boot-count")).unwrap(), b"0");
+
+        let retired = assert_result(&cli(&fixture, verb, &[]), 0);
+        assert_eq!(retired["ok"], true);
+        assert_eq!(fs::read(fixture.path("boot-count")).unwrap(), b"1");
+        assert!(!fixture.path("system/etc/init/portos-echo.rc").exists());
+        assert!(!fixture.path(format!("{START}/bin/.install")).exists());
+        assert!(!fixture.path(format!("{START}/private/run/stop")).exists());
+        assert_eq!(
+            fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),
+            LEGACY_HOOK.as_bytes()
+        );
+        assert_eq!(
+            fs::read(fixture.path(format!("{START}/private/preferences"))).unwrap(),
+            b"retained private data"
+        );
+        assert_eq!(
+            fs::read(fixture.path(format!("{START}/home/prompts/voice.md"))).unwrap(),
+            b"retained home data"
+        );
+        let fork_data = if verb == "rollback" {
+            b"retained private data".as_slice()
+        } else {
+            b"legacy bytes"
+        };
+        assert_eq!(
+            fs::read(fixture.path("data/local/echo-bridge/private/preferences")).unwrap(),
+            fork_data
+        );
+    }
+}
+
+async fn cancel_first_signin(fixture: &Fixture) -> Output {
+    let barrier = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    fixture.write(
+        "account-barrier",
+        barrier.local_addr().unwrap().port().to_string().as_bytes(),
+    );
+    let mut command = tokio::process::Command::from(setup_cli(fixture, "install"));
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut account, _) = barrier.accept().await.unwrap();
+    let mut ready = [0; 5];
+    account.read_exact(&mut ready).await.unwrap();
+    assert_eq!(&ready, b"ready");
+    let pid = rustix::process::Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
+    child.wait_with_output().await.unwrap()
+}
+
+fn check_failed_candidate_and_rollback(fixture: &Fixture) {
+    fixture.write("reject-candidate", b"");
+    let release = bundle(fixture, "0.2.2");
+    let extra = ["--from-dir".as_ref(), release.as_os_str()];
+    assert_eq!(
+        assert_result(&cli(fixture, "update", &extra), 1)["error"],
+        "a2_version_mismatch"
+    );
+    let status = assert_result(&cli(fixture, "status", &[]), 0);
+    assert_eq!(status["versions"]["current"], "0.2.1");
+    assert_eq!(status["process_user"], "nobody");
+    fs::remove_file(fixture.path("reject-candidate")).unwrap();
+    assert_eq!(assert_result(&cli(fixture, "rollback", &[]), 0)["ok"], true);
+    let status = assert_result(&cli(fixture, "status", &[]), 0);
+    assert_eq!(status["versions"]["current"], "0.2.1");
+    assert!(status["versions"]["previous"].is_null());
+}

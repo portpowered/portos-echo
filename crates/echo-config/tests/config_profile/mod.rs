@@ -173,17 +173,20 @@ fn delegate_speed_maps_to_the_exact_service_tier() {
 }
 
 #[test]
-fn trace_payload_defaults_and_overrides_load_without_other_file_access() {
+fn trace_defaults_and_overrides_load_without_other_file_access() {
     let directory = Directory::new().unwrap();
-    for (section, expected) in [
-        ("", true),
-        ("[trace]", true),
-        ("[trace]\npayloads=true", true),
-        ("[trace]\npayloads=false", false),
+    for (section, payloads, mib) in [
+        ("", true, 16),
+        ("[trace]", true, 16),
+        ("[trace]\npayloads=true", true, 16),
+        ("[trace]\npayloads=false", false, 16),
+        ("[trace]\npayloads=false\nmax_file_mib=1", false, 1),
+        ("[trace]\nmax_file_mib=17592186044415", true, 17_592_186_044_415),
     ] {
         let input = format!("{MINIMAL}\n{section}\n");
         let parsed = BridgeConfig::from_toml_str(&input).unwrap();
-        assert_eq!(parsed.trace.payloads, expected);
+        assert_eq!(parsed.trace.payloads, payloads);
+        assert_eq!(parsed.trace.max_file_bytes, mib * 1024 * 1024);
         assert_eq!(BridgeConfig::load(directory.write(input).unwrap()).unwrap(), parsed);
     }
     assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);

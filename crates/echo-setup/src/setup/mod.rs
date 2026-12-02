@@ -18,7 +18,7 @@ pub use http::{Health, ScreenEvents, health, link_required};
 pub use prompt::{Prompt, Provider};
 pub use wake::{WakeAttempt, WakeEvidence};
 
-use crate::{Failure, Result};
+use crate::{Failure, Result, adb::Adb, cli::InstallPath};
 use std::time::Duration;
 
 impl InstalledConnection {
@@ -78,6 +78,17 @@ impl InstalledConnection {
         if !self.runtime(cancelled).await?.runtime_ready() {
             return Err(Failure("setup_relink_required"));
         }
+        if self.adb.owner() == InstallPath::A2 {
+            // The installed process can present sign-in before voice admission.
+            // Only the boot supervisor can confirm that the slot stabilized.
+            cancelled
+                .until(crate::install::a2::started(
+                    &self.adb,
+                    self.expected_version()?,
+                    self.deadline,
+                ))
+                .await?;
+        }
         let wake = cancelled
             .until(WakeConfirmation::selected(self.adb.clone(), self.deadline))
             .await?;
@@ -97,14 +108,7 @@ impl InstalledConnection {
         // bypass it with a new lifecycle operation or a replacement connection.
         self.recover_account().await?;
         cancelled.until(async { Ok(()) }).await?;
-        wake::bounded(self.deadline, async {
-            let (success, output) = self.adb.script("stop").await?;
-            if !success || output != "echo-install: stopped\n" {
-                return Err(Failure("stop_failed"));
-            }
-            Ok(())
-        })
-        .await?;
+        self.stop().await?;
         account::guide(self, command, self.deadline, now_unix, present, cancelled)
             .await
             .map_err(|error| command.context(error))?;
@@ -135,17 +139,16 @@ impl InstalledConnection {
     async fn verify_api_key(&self, cancelled: &crate::Cancellation) -> Result<()> {
         self.recover_account().await?;
         cancelled.until(async { Ok(()) }).await?;
-        wake::bounded(self.deadline, async {
-            let (success, output) = self.adb.script("stop").await?;
-            if !success || output != "echo-install: stopped\n" {
-                return Err(Failure("stop_failed"));
+        self.stop().await?;
+        let result = cancelled.until(self.account(AccountCommand::ApiKeyStatus)).await;
+        self.recover_account().await?;
+        result.map_err(|error| {
+            if error == Failure("setup_cancelled") {
+                error
+            } else {
+                Failure("setup_api_key_unconfirmed")
             }
-            Ok(())
-        })
-        .await?;
-        self.account(AccountCommand::ApiKeyStatus)
-            .await
-            .map_err(|_| Failure("setup_api_key_unconfirmed"))?;
+        })?;
         cancelled.until(async { Ok(()) }).await?;
         self.start().await
     }
@@ -155,7 +158,15 @@ impl InstalledConnection {
         let result = cancelled
             .until(wake::bounded(self.deadline, async {
                 loop {
-                    let observed = forwards.health(self.deadline).await?;
+                    let observed = match forwards.health(self.deadline).await {
+                        Ok(observed) => observed,
+                        Err(Failure("setup_observation_failed")) if self.adb.owner() == InstallPath::A2 => {
+                            // The verified process may still be binding the health listener.
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
                     if observed.kill_switch {
                         return Err(Failure("setup_kill_switch"));
                     }
@@ -170,6 +181,21 @@ impl InstalledConnection {
         // its terminal result; never remove unrelated forwards or raw logs.
         forwards.close().await.and(result)
     }
+
+    pub(crate) async fn stop(&self) -> Result<()> {
+        stop(&self.adb, self.deadline).await
+    }
+}
+
+pub(crate) async fn stop(adb: &Adb, deadline: tokio::time::Instant) -> Result<()> {
+    wake::bounded(deadline, async {
+        let (success, output) = adb.script("stop").await?;
+        if !success || output != "echo-install: stopped\n" {
+            return Err(Failure("stop_failed"));
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
