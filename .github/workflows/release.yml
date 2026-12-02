@@ -23,6 +23,87 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify dist prerequisites with controlled build tools
+        shell: sh
+        run: |
+          python3 -I - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          makefile = Path("Makefile").resolve()
+          version = "0.0.0-dist.proof"
+          with tempfile.TemporaryDirectory(prefix="echo-dist-proof-") as temp:
+              root = Path(temp)
+              shim = root / "python3"
+              shim.write_text(r"""#!/bin/sh
+          set -eu
+          check_failure() {
+            if [ "$DIST_PROOF_FAIL" = "$1" ]; then
+              printf '%s refused\n' "$1" >&2
+              exit 1
+            fi
+          }
+          case "$1:$2" in
+            scripts/codex_release.py:embed)
+              test "$3" = .
+              check_failure prepare
+              if [ ! -d .cache/codex-embed ]; then
+                mkdir -p .cache/codex-embed
+                printf '%s\n' embedded-source-fetch
+              fi
+              ;;
+            scripts/package-dist.py:screen-proof)
+              touch screen-entered
+              test -d .cache/codex-embed
+              check_failure screen
+              mkdir screen-proved
+              ;;
+            scripts/package-dist.py:build)
+              touch package-entered
+              test -d screen-proved
+              test "$3" = --version
+              printf '%s\n' "$4" > "echo-$4-armv7.tar.gz"
+              ;;
+            *) exit 2 ;;
+          esac
+          """)
+              shim.chmod(0o700)
+              env = dict(os.environ, PATH=str(root) + ":" + os.environ["PATH"])
+
+              def dist(cwd, failure=""):
+                  command = ["make", "--no-print-directory", "-j2", "-f", str(makefile)]
+                  if failure:
+                      # Keep independent targets eligible after an injected failure.
+                      command.append("--keep-going")
+                  return subprocess.run(
+                      [*command, "dist", f"DIST_VERSION={version}"],
+                      cwd=cwd, env=dict(env, DIST_PROOF_FAIL=failure),
+                      capture_output=True, text=True, timeout=30,
+                  )
+
+              work = root / "success"
+              work.mkdir()
+              artifact = work / f"echo-{version}-armv7.tar.gz"
+              for fetches in (1, 0):
+                  result = dist(work)
+                  assert result.returncode == 0, result.stdout + result.stderr
+                  assert result.stdout.splitlines().count("embedded-source-fetch") == fetches
+                  assert artifact.read_text() == version + "\n"
+                  artifact.unlink()
+                  (work / "screen-proved").rmdir()
+
+              for failure in ("prepare", "screen"):
+                  work = root / failure
+                  work.mkdir()
+                  result = dist(work, failure)
+                  assert result.returncode != 0 and f"{failure} refused" in result.stderr, result.stdout + result.stderr
+                  assert (work / "screen-entered").exists() == (failure == "screen")
+                  assert not (work / "package-entered").exists()
+
+          print("dist prerequisites: cold_fetches=1 warm_fetches=0 prepare_failure=blocked screen_failure=blocked")
+          PY
       - name: Focused wrapper and packaging tests
         run: |
           sudo apt-get update
