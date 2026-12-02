@@ -125,7 +125,7 @@ PY
 codex_pagable() {
   # The coordinator authorized only this locked crate's ARM layout assertion.
   checksum=$(
-    python3 - "$work/source/codex-rs/Cargo.lock" <<'PY'
+    python3 - "${1:-$work/source/codex-rs/Cargo.lock}" <<'PY'
 import sys
 import tomllib
 with open(sys.argv[1], "rb") as source:

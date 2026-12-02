@@ -67,6 +67,7 @@ pub(super) fn configure(
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
     let launch = if embedded() {
         embedded_environment(command, origin);
+        command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
         "launch = 'embedded'\n"
     } else {
         ""
