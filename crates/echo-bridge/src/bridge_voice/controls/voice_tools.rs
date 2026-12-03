@@ -191,7 +191,10 @@ impl Tools {
             voice.push_str("\n\nHand off an explicit request to use Muse and wait for its result.");
             runner.push_str("\n\nWhen the user asks to use Muse, call ask_muse with the request itself. Leave transcripts, credentials, and unrelated context out of the request. Relay the tool's outcome honestly.");
         }
-        let own = self.own_camera.as_ref().and_then(crate::bridge_endpoint::OwnCamera::guidance);
+        let own = self
+            .own_camera
+            .as_ref()
+            .and_then(crate::bridge_endpoint::OwnCamera::guidance);
         if let Some((own_runner, own_voice)) = own {
             runner.push_str("\n\n");
             runner.push_str(&own_runner);
