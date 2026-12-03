@@ -67,29 +67,26 @@ async fn t3_endpoint_exchange_and_gateway_trust_the_configured_bundle() {
     let api = format!("https://127.0.0.1:{port}"); // lint-rules: allow-literal loopback TLS peer
     let gateway = format!("wss://127.0.0.1:{port}/devices/{{authLinkId}}"); // lint-rules: allow-literal loopback TLS peer
     let bundle = std::fs::read(directory.path().join("ca.pem")).unwrap();
-    let install = InstallRequest::new("00000000-0000-4000-8000-000000000001", "Hall Echo", None);
+    let echo = InstallRequest::new("00000000-0000-4000-8000-000000000001", "Hall Echo", None);
+    let install = echo.shared();
     let key = "00000000-0000-4000-8000-000000000002";
 
     let untrusted = EndpointExchange::open(&api, REQUEST_TIMEOUT, None).unwrap();
-    let refused = untrusted.submit(&Token, key, &install).await.err().unwrap();
+    let refused = untrusted.submit(&Token, key, install).await.err().unwrap();
     assert_eq!(refused, ExchangeError::Transport(Unanswered::Tls));
     assert_eq!((refused.reason(), refused.retryable()), ("tls", true));
     let trusted = EndpointExchange::open(&api, REQUEST_TIMEOUT, Some(&bundle)).unwrap();
-    let installed = trusted.submit(&Token, key, &install).await.unwrap();
+    let installed = trusted.submit(&Token, key, install).await.unwrap();
     assert_eq!(installed.auth_link_id, "synthetic-link");
 
     let untrusted = Transport::new(&gateway, &api, false, None).unwrap();
-    let refused = untrusted
-        .handshake("synthetic-link", &Token, false)
-        .await
-        .err()
-        .unwrap();
+    let refused = untrusted.check("synthetic-link", &Token).await.err().unwrap();
     assert_eq!(
-        (refused.status, refused.reason, refused.http_status),
-        (Status::Connecting, "tls", None)
+        (refused.retry, refused.reason, refused.http_status),
+        (true, "tls", None)
     );
     let trusted = Transport::new(&gateway, &api, false, Some(&bundle)).unwrap();
-    assert!(trusted.handshake("synthetic-link", &Token, false).await.is_ok());
+    assert!(trusted.check("synthetic-link", &Token).await.is_ok());
 
     for pem in [b"".as_slice(), b"not PEM"] {
         assert!(Transport::new(&gateway, &api, false, Some(pem)).is_none());
