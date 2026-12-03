@@ -134,7 +134,7 @@ the choice.
 
 | Language | Text | Reading | Granularity | Candidate data (checked in phase 0, section 7) |
 | --- | --- | --- | --- | --- |
-| Japanese | kanji runs only; kana and okurigana stay bare (食<rt>た</rt>べる) | hiragana | per word, then trimmed to the kanji | morphological analyser with a reading dictionary, e.g. `lindera` + IPADIC or UniDic |
+| Japanese | kanji runs only; kana and okurigana stay bare (in 食べる only 食 gets た) | hiragana | per word, then trimmed to the kanji | morphological analyser with a reading dictionary, e.g. `lindera` + IPADIC or UniDic |
 | Chinese | each hanzi | pinyin with tone marks (nǐ hǎo) | per character, chosen per word so 银行 gives háng and 行走 gives xíng | word segmenter + phrase pinyin data, e.g. `jieba-rs` + `pinyin-data`/`phrase-pinyin-data`, or CC-CEDICT |
 | Korean | each hangul word (eojeol) | Revised Romanization (annyeonghaseyo over 안녕하세요) | per word, so sound changes across syllables come out right (같이 gives gachi) | rule-based romanizer; any hanja first become their hangul reading through a hanja-to-hangul table, e.g. libhangul's `hanja.txt` |
 
