@@ -9,6 +9,11 @@ use tokio::time::{Instant, timeout_at};
 #[cfg(debug_assertions)]
 use tokio::{process::Command, time::timeout};
 
+#[cfg(all(test, target_os = "linux"))]
+tokio::task_local! {
+    pub(crate) static TEST_LAUNCHER: Box<dyn Fn(SupervisorConfig) -> Result<Supervisor, ProcessError> + Send + Sync>;
+}
+
 /// Own startup, cancellation and awaited reaping around one borrowed generation.
 pub(crate) async fn run<T>(
     mut supervisor: Supervisor,
@@ -52,6 +57,29 @@ pub(crate) fn check_launch(launch: CodexLaunch) -> Result<(), Error> {
     Ok(())
 }
 
+/// Prepare configured trust before starting the operator or voice runtime.
+///
+/// # Errors
+/// Returns a fixed diagnostic if the path cannot be admitted or exec fails.
+pub fn prepare_codex_ca(config: &CodexConfig) -> Result<(), Error> {
+    if config.launch == CodexLaunch::Embedded
+        && config.home.is_some()
+        && let Some(path) = &config.ca_file
+    {
+        check_launch(config.launch)?;
+        let bundle = certificates(path)?;
+        let pem = std::fs::read(path).map_err(|_| Error::CodexCaFile)?;
+        if reqwest::Certificate::from_pem_bundle(&pem)
+            .map_err(|_| Error::CodexCaFile)?
+            .is_empty()
+        {
+            return Err(Error::CodexCaFile);
+        }
+        crate::bridge_settings::settings_process::ProcessImage::prepare_codex_ca(&bundle)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn routed_supervisor(
     config: &CodexConfig,
     mode: LiveMode,
@@ -60,6 +88,12 @@ pub(crate) async fn routed_supervisor(
 ) -> Result<Supervisor, Error> {
     check_launch(config.launch)?;
     let home = config.home.clone().ok_or(Error::CodexHomeRequired)?;
+    #[cfg(all(test, target_os = "linux"))]
+    if let Ok(result) = TEST_LAUNCHER
+        .try_with(|launch| launch(supervisor_config(PathBuf::new(), home.clone(), mode, credential_source)))
+    {
+        return result.map_err(process_error);
+    }
     #[cfg(feature = "codex-embed")]
     if config.launch == CodexLaunch::Embedded {
         return embedded(config, home, mode, credential_source, routes);
@@ -280,6 +314,7 @@ cat >/dev/null
         let mut config = device(root.path());
         config.launch = CodexLaunch::Embedded;
         config.binary = None;
+        assert_eq!(prepare_codex_ca(&config), Err(Error::CodexCaFile));
         assert!(matches!(
             routed_supervisor(&config, LiveMode::Chatgpt, None, None).await,
             Err(Error::CodexCaFile)

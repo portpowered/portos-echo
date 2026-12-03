@@ -62,11 +62,7 @@ fn process_generation(
     retained: Option<Box<SettingsHost>>,
     local: bool,
 ) -> Result<super::RuntimeCompletion, Error> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|_| Error::Unavailable)?;
+    let runtime = crate::bridge_runtime::owner_runtime()?;
     runtime.block_on(async {
         let shutdown = settings_process::shutdown()?;
         let clean_stop = Cell::new(true);
@@ -146,6 +142,11 @@ pub(super) fn prepare(mut settings: Settings) -> Result<Configured, Error> {
     {
         return Err(Error::Input);
     }
+    let routes = settings
+        .model_url
+        .as_deref()
+        .map(|model| crate::bridge_operator::LocalRoutes::configured(&settings.live_url, model, &config.codex))
+        .transpose()?;
     let configured = Configured::admit(config, settings.trace, settings.health, settings.runner_skills)?;
     // A start-up restore from last-good shows on the screen unless a loader warning already does.
     let configured = match settings.startup.take() {
@@ -157,10 +158,8 @@ pub(super) fn prepare(mut settings: Settings) -> Result<Configured, Error> {
         }
         None => configured.with_settings_warning(settings.settings_warning.or_else(crate::bridge_state::warning)),
     };
-    let configured = match settings.model_url {
-        Some(model) => configured
-            .with_routes(crate::bridge_operator::LocalRoutes::new(&settings.live_url, &model)?)
-            .with_mcp_epoch(settings.sim_epoch),
+    let configured = match routes {
+        Some(routes) => configured.with_routes(routes).with_mcp_epoch(settings.sim_epoch),
         None => configured,
     };
     Ok(configured)

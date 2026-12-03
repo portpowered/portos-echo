@@ -106,9 +106,22 @@ async fn startup_reachable_peer_without_info_exits_without_ready() {
 }
 
 #[tokio::test]
-#[ignore = "T3 consumes the prebuilt pin through Python lifecycle regressions"]
+#[ignore = "T3 consumes the prebuilt simulator through Python startup regressions"]
 async fn pinned_host_startup_coordination_and_failure_regressions() {
-    let result = bridge_refusal::host_script("crates/echo-bridge/tests/bridge_observer/startup.sh")
+    pinned_host_suite("tests/test_host_startup.py").await;
+}
+
+#[tokio::test]
+#[ignore = "T3 consumes the prebuilt simulator through Python teardown regressions"]
+async fn pinned_host_teardown_and_resource_regressions() {
+    pinned_host_suite("tests/test_host_teardown.py").await;
+}
+
+async fn pinned_host_suite(script: &str) {
+    let result = Command::new("python3")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .args([script, "-v"])
         .kill_on_drop(true)
         .output()
         .await
