@@ -4,26 +4,36 @@ use std::io::Write as _;
 use tokio::{io::AsyncReadExt as _, net::TcpListener};
 use voice::{
     api_home,
-    runner_skills::{acknowledge_cut, admit_journey, drive_peer},
+    runner_skills::{acknowledge_cut, admit_journey, drive_peer, tick_clock},
 };
 
 #[tokio::test]
 async fn t3_pinned_tools_configured_trace_and_exact_append_with_real_media() {
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(false)))
-        .await
-        .unwrap();
+    journey(false).await;
 }
 
 #[tokio::test]
 async fn t3_pinned_tools_configured_failed_result_and_interrupted_zero_append_with_real_media() {
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(true)))
-        .await
-        .unwrap();
+    journey(true).await;
 }
 
 async fn journey(negative: bool) {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
+    tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise(root, negative)))
+        .await
+        .unwrap_or_else(|_| {
+            let events: Vec<_> = std::fs::read_to_string(root.join("trace"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter_map(|row| row["event"].as_str().map(str::to_owned))
+                .collect();
+            panic!("delegation trace fixture deadline: {events:?}");
+        });
+}
+
+async fn exercise(root: &Path, negative: bool) {
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
@@ -34,7 +44,7 @@ async fn journey(negative: bool) {
     }
     let mut provider = Provider::start().await;
     let mut bridge = voice::launch(root, &provider.origin);
-    let (mut satellite, stdin, mut peer, stdout) = Box::pin(admit_journey(
+    let (mut satellite, mut stdin, mut peer, mut stdout) = Box::pin(admit_journey(
         root,
         &listener,
         &config,
@@ -43,7 +53,12 @@ async fn journey(negative: bool) {
         &mut provider.output,
     ))
     .await;
-    let refused = drive_peer(&mut peer, inspect(root, &mut provider, negative)).await;
+    // The embedded app server shares the simulated clock. Keep its timers
+    // moving until the delegated turn and interrupt are both observed.
+    let refused = tokio::select! {
+        snapshot = drive_peer(&mut peer, inspect(root, &mut provider, negative)) => snapshot,
+        () = tick_clock(&mut stdin, &mut stdout) => unreachable!("clock driver ended"),
+    };
     drop(stdin);
     acknowledge_cut(&mut satellite).await;
     let result = bridge.wait_with_output().await.unwrap();
@@ -61,20 +76,20 @@ async fn journey(negative: bool) {
 fn configure_executable(root: &Path, listener: &TcpListener, spoof: &echo_spoof_mcp::Spoof) -> CodexConfig {
     let config = voice::configure(root, listener.local_addr().unwrap().port());
     let path = root.join("bridge.toml");
-    let text = std::fs::read_to_string(&path)
-        .unwrap()
-        .replace("daily_request_cap = 500", "daily_request_cap = 1")
-        .replace("server = []\n", "")
-        .replace("[codex]\n", "[codex]\nmodel = 'gpt-5.4'\n");
+    let text = std::fs::read_to_string(&path).unwrap();
     let url = spoof.url();
-    std::fs::write(
-        path,
-        format!(
-            "{text}\n[[mcp.server]]\nname = 'spoof'\nurl = '{url}'\nauth = 'none'\n\
-            allow_tools = ['test.echo', 'test.wait', 'test.requires_approval', 'ui.show_emotion']\n"
-        ),
-    )
-    .unwrap();
+    let mcp = format!(
+        "[[mcp.server]]\nname = 'spoof'\nurl = '{url}'\nauth = 'none'\n\
+        allow_tools = ['test.echo', 'test.wait', 'test.requires_approval', 'ui.show_emotion']"
+    );
+    let text = text
+        .replace("daily_request_cap = 500", "daily_request_cap = 1")
+        .replace("[mcp]\nserver = []", &mcp)
+        .replace("[codex]\n", "[codex]\nmodel = 'gpt-5.4'\n");
+    let loaded = echo_config::BridgeConfig::from_toml_str(&text).unwrap();
+    assert_eq!(loaded.agent.daily_request_cap, 1);
+    assert_eq!(loaded.mcp.server[0].url, url);
+    std::fs::write(path, text).unwrap();
     config
 }
 

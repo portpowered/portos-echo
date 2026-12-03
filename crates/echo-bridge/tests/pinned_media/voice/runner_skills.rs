@@ -223,7 +223,7 @@ async fn await_connected(
 
 // The executable uses paused time. Run its protocol timers while ICE and
 // DTLS negotiate, and use the Connected frame as the readiness barrier.
-async fn tick_clock(stdin: &mut tokio::process::ChildStdin, stdout: &mut Output) {
+pub(in crate::pinned_media) async fn tick_clock(stdin: &mut tokio::process::ChildStdin, stdout: &mut Output) {
     let mut ticks = tokio::time::interval(Duration::from_millis(20));
     loop {
         ticks.tick().await;
