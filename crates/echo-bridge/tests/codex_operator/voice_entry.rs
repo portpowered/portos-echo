@@ -71,14 +71,24 @@ async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eo
         .await
         .unwrap_or_else(|_| panic!("embedded {name} registration stalled: {:?}", fixture.trace_events()));
         fixture.assert_owned();
+        let path = fixture.root().join("trace");
+        presentation_owned(&path);
+        let address = screen_address(&path, 0).await;
+        let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
+        assert_eq!(
+            bridge_wire_screen::state(&mut screen).await,
+            json!({"state":"ready","message":"Echo Live ready"})
+        );
         drop(process.input.take());
         process.collect(0).await;
         assert_eq!(process.stderr().await, "");
         assert!(process.lines.next_line().await.unwrap().is_none());
-        let path = fixture.root().join("trace");
+        assert_eq!(satellite.read(&mut [0]).await.unwrap(), 0);
+        screen_ended(&mut screen).await;
         let rows = trace(&path);
         assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 1);
         assert_eq!(rows.iter().filter(|row| row["event"] == "live.connected").count(), 0);
+        assert_eq!(rows.iter().filter(|row| row["event"] == "run.started").count(), 0);
         fixture.assert_released();
         super::presentation_released(&path, name, true);
     }

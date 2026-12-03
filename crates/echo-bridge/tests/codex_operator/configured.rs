@@ -105,69 +105,106 @@ pub(super) fn config(fixture: &Fixture) -> echo_config::BridgeConfig {
     config
 }
 
-// T3: the runtime's actual HTTP, settings store and owned controlled child.
-// This observes a cleanup-complete restart request, not binary exec.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires local Python"]
-async fn t3_settings_runtime_mounts_authorized_host_and_releases_before_restart() {
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_settings_runtime_mounts_authorized_host_and_releases_before_restart() {
     for restart in [false, true] {
-        let fixture = Fixture::new("chatgpt");
-        let effective = settings_startup(&fixture);
-        let home = effective.config.home.as_ref().unwrap().dir.clone();
-        let observer = Observer::default();
-        let path = fixture.directory.path().join("runtime-trace");
-        let (stop, stopping) = tokio::sync::oneshot::channel();
-        let configured = Configured::from_effective(effective, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
-        let work = configured.execute_with_settings(
-            FakeConnector::new(observer.clone()),
-            async || -> Result<echo_media::Peer, Error> { unreachable!("no wake admits no peer") },
-            vec![],
-            async {
-                stopping.await.unwrap();
-            },
+        let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+        let home = fixture.root().join("agent-home");
+        add_binary_home(fixture.root());
+        seed_settings(&home);
+        let path = fixture.root().join("trace");
+        let mut process = Process::spawn(&mut fixture.command());
+        let mut satellite = embedded_ready(&fixture, &mut process).await;
+        let address = screen_address(&path, 0).await;
+        let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
+        assert_eq!(
+            bridge_wire_screen::state(&mut screen).await["message"],
+            "Echo Live ready"
         );
-        let inspect = async {
-            let _control = fixture.control().await;
-            let address = screen_address(&path, 0).await;
-            let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
-            while bridge_wire_screen::state(&mut screen).await["message"] != "Echo Live ready" {}
-            settings_runtime_requests(address, &home).await;
-            presentation_owned(&path);
-            assert!(!observer.commands().contains(&Command::Close));
-            if restart {
-                let response = settings_runtime_patch(address, json!({"agent":{"daily_request_cap":"3"}})).await;
-                assert_eq!(response, json!({"version":1,"restart_pending":true}));
-                assert_eq!(
-                    bridge_wire_screen::state(&mut screen).await,
-                    json!({"state":"ready","message":"Restarting bridge..."})
-                );
-            } else {
-                stop.send(()).unwrap();
-            }
-            super::voice_entry::screen_ended(&mut screen).await;
+        settings_runtime_requests(address, &home).await;
+        presentation_owned(&path);
+        fixture.assert_owned();
+        assert_mount_snapshot(address, "8").await;
+        let replacement = if restart {
+            Some(replace_settings(&fixture, &path, address, &mut screen, &mut process).await)
+        } else {
+            None
         };
-        let (result, ()) = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
-            tokio::join!(work, inspect)
-        }))
-        .await
-        .unwrap();
-        let completion = result.unwrap();
-        assert_eq!(completion.restart_requested, restart);
-        retained_settings(&mut completion.settings.unwrap(), restart);
-        assert_eq!(
-            observer.commands(),
-            [Command::Connect, Command::Capture, Command::Probe, Command::Close]
-        );
-        super::host::released(&fixture).await;
-        presentation_released(&path, "chatgpt", true);
-        let rows = trace(&path);
-        assert_eq!(
-            rows.iter()
-                .filter(|row| row["event"] == "settings.restart_prepared")
-                .count(),
-            usize::from(restart)
-        );
+        process.finish(0).await;
+        assert_eq!(process.stderr().await, "");
+        assert_eq!(satellite.read(&mut [0]).await.unwrap(), 0);
+        if let Some(mut replacement) = replacement {
+            assert_eq!(replacement.read(&mut [0]).await.unwrap(), 0);
+        } else {
+            super::voice_entry::screen_ended(&mut screen).await;
+        }
+        fixture.assert_released();
+        assert_mount_lifecycle(&path, restart);
     }
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn replace_settings(
+    fixture: &EmbeddedVoice,
+    path: &Path,
+    address: SocketAddr,
+    screen: &mut Lines<BufReader<tokio::net::TcpStream>>,
+    process: &mut Process,
+) -> tokio::net::TcpStream {
+    assert_eq!(
+        settings_runtime_patch(address, json!({"agent":{"daily_request_cap":"3"}})).await,
+        json!({"version":1,"restart_pending":true})
+    );
+    assert_eq!(
+        bridge_wire_screen::state(screen).await,
+        json!({"state":"ready","message":"Restarting bridge..."})
+    );
+    super::voice_entry::screen_ended(screen).await;
+    let replacement = embedded_ready(fixture, process).await;
+    fixture.assert_owned();
+    assert_mount_snapshot(screen_address(path, 1).await, "3").await;
+    replacement
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn assert_mount_snapshot(address: SocketAddr, cap: &str) {
+    let snapshot = restart::binary_snapshot(address).await;
+    assert_eq!(snapshot["restart_pending"], false);
+    assert_eq!(snapshot["settings"]["agent"]["daily_request_cap"], cap);
+    assert_eq!(
+        snapshot["prompts"],
+        json!({"voice":"saved voice\n","runner":"admitted runner"})
+    );
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+fn assert_mount_lifecycle(path: &Path, restart: bool) {
+    let rows = trace(path);
+    let lifecycle: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row["event"].as_str())
+        .filter(|event| {
+            matches!(
+                *event,
+                "bridge.ready" | "health.released" | "screen.released" | "settings.reexec_attempt"
+            )
+        })
+        .collect();
+    let released = ["bridge.ready", "health.released", "screen.released"];
+    let mut expected = released.to_vec();
+    if restart {
+        expected.push("settings.reexec_attempt");
+        expected.extend(released);
+    }
+    assert_eq!(lifecycle, expected);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["event"] == "settings.restart_prepared")
+            .count(),
+        usize::from(restart)
+    );
 }
 
 fn settings_startup(fixture: &Fixture) -> echo_config::EffectiveConfig {
@@ -177,12 +214,8 @@ fn settings_startup(fixture: &Fixture) -> echo_config::EffectiveConfig {
         dir: home.clone(),
         agent_tools: echo_config::AgentTools::default(),
     });
-    std::fs::create_dir_all(home.join("prompts")).unwrap();
-    std::fs::write(home.join("prompts/voice.md"), "admitted voice").unwrap();
-    std::fs::write(home.join("prompts/runner.md"), "admitted runner").unwrap();
     base.agent.daily_request_cap = 6;
-    let overlay = echo_config::SettingsOverlay::from_toml_str("[agent]\ndaily_request_cap = 8\n").unwrap();
-    std::fs::write(home.join("settings.toml"), overlay.to_toml_string().unwrap()).unwrap();
+    let overlay = seed_settings(&home);
     echo_config::EffectiveConfig {
         config: overlay.apply_to(&base).unwrap(),
         base,
@@ -190,6 +223,15 @@ fn settings_startup(fixture: &Fixture) -> echo_config::EffectiveConfig {
         warning: None,
         deprecations: Vec::new(),
     }
+}
+
+fn seed_settings(home: &Path) -> echo_config::SettingsOverlay {
+    std::fs::create_dir_all(home.join("prompts")).unwrap();
+    std::fs::write(home.join("prompts/voice.md"), "admitted voice").unwrap();
+    std::fs::write(home.join("prompts/runner.md"), "admitted runner").unwrap();
+    let overlay = echo_config::SettingsOverlay::from_toml_str("[agent]\ndaily_request_cap = 8\n").unwrap();
+    std::fs::write(home.join("settings.toml"), overlay.to_toml_string().unwrap()).unwrap();
+    overlay
 }
 fn retained_settings(host: &mut echo_bridge::bridge_settings::SettingsHost, restart: bool) {
     use echo_screen_contract::settings_v1::LinkStatusV1;
@@ -278,70 +320,6 @@ async fn settings_runtime_saves(address: SocketAddr, home: &Path, client: &reqwe
         std::fs::read_to_string(home.join("prompts/voice.md")).unwrap(),
         "saved voice\n"
     );
-}
-
-#[tokio::test]
-#[ignore = "T3 requires local Python"]
-async fn codex_configured_service_authenticates_both_modes_before_ready_and_reaps_on_cancel() {
-    for mode in ["chatgpt", "api_key"] {
-        let fixture = Fixture::new(mode);
-        let config = config(&fixture);
-        if mode == "api_key" {
-            std::fs::write(&config.live.credential_file, "synthetic-nominated-key\r\n").unwrap();
-        } else {
-            // A directory would fail credential reading. ChatGPT must ignore it.
-            std::fs::create_dir(&config.live.credential_file).unwrap();
-        }
-        let observer = Observer::default();
-        let path = fixture.directory.path().join("configured-trace");
-        let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
-        let (stop, stopping) = tokio::sync::oneshot::channel();
-        let work = prepared.execute(
-            FakeConnector::new(observer.clone()),
-            async || -> Result<echo_media::Peer, Error> { unreachable!("no wake creates no media") },
-            vec![],
-            async {
-                stopping.await.unwrap();
-            },
-        );
-        let inspect = async {
-            let _control = fixture.control().await;
-            let mut screen = bridge_wire_screen::stream(&screen_address(&path, 0).await.to_string()).await;
-            loop {
-                let state = bridge_wire_screen::state(&mut screen).await;
-                assert_eq!(state["state"], "ready");
-                if state["message"] == "Echo Live ready" {
-                    break;
-                }
-            }
-            assert_eq!(
-                std::fs::read_to_string(fixture.home.join("last-method")).unwrap(),
-                "thread/realtime/listVoices"
-            );
-            assert_eq!(
-                observer.commands(),
-                [Command::Connect, Command::Capture, Command::Probe]
-            );
-            presentation_owned(&path);
-            stop.send(()).unwrap();
-        };
-        let (result, ()) = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
-            tokio::join!(work, inspect)
-        }))
-        .await
-        .unwrap();
-        assert_eq!(result, Ok(()));
-        assert_eq!(
-            observer.commands(),
-            [Command::Connect, Command::Capture, Command::Probe, Command::Close]
-        );
-        super::host::released(&fixture).await;
-        presentation_released(&path, mode, true);
-        let rows = trace(&path);
-        assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 1);
-        assert_eq!(rows.iter().filter(|row| row["event"] == "live.connected").count(), 0);
-        assert_eq!(rows.iter().filter(|row| row["event"] == "run.started").count(), 0);
-    }
 }
 
 #[tokio::test]
