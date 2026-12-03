@@ -1,12 +1,12 @@
 //! T3: prebuilt CLI, real loopback media, paired saves and a held cleanup edge.
-use super::restart::{binary_home, binary_ready, binary_snapshot, process_identity};
+use super::restart::{binary_ready, binary_snapshot, process_identity};
 use super::*;
 use echo_live::{AudioFrame, LivePeer};
 use tokio::{
     net::{TcpListener, TcpStream},
     time::Instant,
 };
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[path = "binary_turn/voice_overlay.rs"]
 mod voice_overlay;
 
@@ -39,119 +39,6 @@ const LIFECYCLE: [&str; 9] = [
     "settings.reexec_failed",
 ];
 
-#[cfg(not(all(target_os = "linux", feature = "codex-embed")))]
-#[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_settings_binary_active_saves_exec_once_after_played_and_cleanup() {
-    exercise(Finish::Replace, false).await;
-}
-
-#[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_settings_binary_eof_during_cleanup_prevents_exec() {
-    exercise(Finish::Eof, false).await;
-}
-
-#[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_settings_binary_kill_during_cleanup_prevents_exec() {
-    exercise(Finish::Kill, false).await;
-}
-
-#[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_settings_binary_followup_off_settles_delegation_before_one_exec() {
-    exercise(Finish::Replace, true).await;
-}
-
-async fn exercise(finish: Finish, delegated: bool) {
-    let fixture = Fixture::new("chatgpt");
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut process = launch(&fixture, listener.local_addr().unwrap().port(), delegated);
-    let pid = process.child.id().unwrap();
-    let mut satellite = binary_ready(&listener, &mut process).await;
-    let identity = process_identity(pid);
-    let address = screen_address(&fixture.directory.path().join("trace"), 0).await;
-    let control = fixture.control().await;
-    wake(&mut satellite).await;
-    let mut signal = BufReader::new(control);
-    let media = remote(&mut signal).await;
-    held_playback(&fixture, address, &mut satellite, &mut signal).await;
-    bridge_short::send(&mut satellite, "played", json!({})).await;
-    complete_delegation(&fixture, address, &mut signal, delegated).await;
-    finish_run(&fixture, &mut process, finish, signal).await;
-    media.abort();
-    finish_generation(
-        fixture.directory.path(),
-        &listener,
-        &mut process,
-        finish,
-        (pid, identity),
-    )
-    .await;
-    settled(&fixture, &mut process, finish).await;
-}
-
-async fn finish_run(fixture: &Fixture, process: &mut Process, finish: Finish, mut signal: BufReader<TcpStream>) {
-    closing(&mut signal).await;
-    assert_eq!(
-        process.line().await,
-        r#"{"event":"bridge.run_completed","run_id":"run-1"}"#
-    );
-    cleanup_control(fixture, process, finish);
-    signal.get_mut().write_all(b"close\n").await.unwrap();
-}
-
-fn launch(fixture: &Fixture, port: u16, delegated: bool) -> Process {
-    configure(fixture, port);
-    configure_delegation(fixture, delegated);
-    binary_process(fixture)
-}
-
-fn binary_process(fixture: &Fixture) -> Process {
-    let mut command = super::super::voice_entry::command(fixture);
-    Process::spawn(command.args([
-        "--live-loopback",
-        "http://127.0.0.1:1",
-        "--model-loopback",
-        "http://127.0.0.1:1",
-    ]))
-}
-
-async fn complete_delegation(
-    fixture: &Fixture,
-    address: SocketAddr,
-    signal: &mut BufReader<TcpStream>,
-    delegated: bool,
-) {
-    if !delegated {
-        return;
-    }
-    let snapshot = binary_snapshot(address).await;
-    assert_eq!(snapshot["restart_pending"], true);
-    let rows = trace(&fixture.directory.path().join("trace"));
-    for event in [PREPARED, ATTEMPT, "bridge.run_completed"] {
-        assert_eq!(rows.iter().filter(|row| row["event"] == event).count(), 0);
-    }
-    signal.get_mut().write_all(b"settle\n").await.unwrap();
-}
-
-async fn settled(fixture: &Fixture, process: &mut Process, finish: Finish) {
-    let output = remaining_output(process).await;
-    assert_eq!(process.stderr().await, "");
-    super::super::host::released(fixture).await;
-    completed(fixture.directory.path(), finish, &output);
-    let launches = std::fs::read_to_string(fixture.home.join("launches")).unwrap();
-    assert_eq!(
-        launches,
-        if finish == Finish::Eof {
-            "started\n"
-        } else {
-            "started\nstarted\n"
-        }
-    );
-}
-
 /// Every stdout line the exited process published and no step consumed.
 async fn remaining_output(process: &mut Process) -> Vec<String> {
     let mut lines = vec![];
@@ -163,22 +50,6 @@ async fn remaining_output(process: &mut Process) -> Vec<String> {
         lines.push(line);
     }
     lines
-}
-
-async fn closing(signal: &mut BufReader<TcpStream>) {
-    let mut line = String::new();
-    assert_ne!(signal.read_line(&mut line).await.unwrap(), 0);
-    assert_eq!(line, "closing\n");
-}
-
-fn cleanup_control(fixture: &Fixture, process: &mut Process, finish: Finish) {
-    // The child has received realtime/stop, but its reply and all later runtime
-    // cleanup remain held. These controls must survive runtime destruction.
-    match finish {
-        Finish::Eof => drop(process.input.take()),
-        Finish::Kill => std::fs::write(fixture.directory.path().join("logs/audit/bridge-kill"), b"").unwrap(),
-        Finish::Replace => (),
-    }
 }
 
 async fn finish_generation(
@@ -206,16 +77,6 @@ async fn finish_generation(
     }
 }
 
-fn configure(fixture: &Fixture, port: u16) {
-    binary_home(fixture, port);
-    let path = fixture.directory.path().join("bridge.toml");
-    let text = std::fs::read_to_string(&path).unwrap();
-    // The public TOML selector is a bool or group list, not the decoded
-    // AgentTools struct used by component fixtures.
-    std::fs::write(path, format!("{text}\nagent_tools=false\n")).unwrap();
-    std::fs::write(fixture.home.join("mode"), "tool-binary-reply").unwrap();
-}
-
 async fn wake(satellite: &mut TcpStream) {
     let row: Value = serde_json::from_str(
         include_str!("../../../../../tests/fixtures/wyoming/wake-word.jsonl")
@@ -227,31 +88,6 @@ async fn wake(satellite: &mut TcpStream) {
     bridge_short::send(satellite, "run-pipeline", row["header"]["data"].clone()).await;
     bridge_short::send(satellite, "audio-start", json!({"rate":16000,"width":2,"channels":1})).await;
     bridge_short::send(satellite, "audio-stop", json!({})).await;
-}
-
-async fn remote(signal: &mut BufReader<TcpStream>) -> tokio::task::JoinHandle<()> {
-    let mut line = String::new();
-    assert_ne!(signal.read_line(&mut line).await.unwrap(), 0);
-    let offer: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(offer["type"], "webrtc");
-    let mut peer = LivePeer::bind(([127, 0, 0, 1], 0).into(), Instant::now().into_std())
-        .await
-        .unwrap();
-    let answer = peer.answer(offer["sdp"].as_str().unwrap()).await.unwrap();
-    signal
-        .get_mut()
-        .write_all(format!("{}\n", json!({"answer":answer})).as_bytes())
-        .await
-        .unwrap();
-    while !peer.ready() {
-        step(&mut peer).await;
-    }
-    send_audio(&mut peer).await;
-    tokio::spawn(async move {
-        loop {
-            step(&mut peer).await;
-        }
-    })
 }
 
 async fn send_audio(peer: &mut LivePeer) {
@@ -279,23 +115,6 @@ async fn step(peer: &mut LivePeer) {
         result = peer.readable() => { result.unwrap(); peer.receive(Instant::now().into_std()).await.unwrap(); },
         () = tokio::time::sleep_until(deadline.into()) => peer.timeout(Instant::now().into_std()).await.unwrap(),
     }
-}
-
-async fn held_playback(
-    fixture: &Fixture,
-    address: SocketAddr,
-    satellite: &mut TcpStream,
-    signal: &mut BufReader<TcpStream>,
-) {
-    receive_playback(satellite, async {
-        signal.get_mut().write_all(b"reply\n").await.unwrap();
-    })
-    .await;
-    save_during_playback(fixture.directory.path(), address).await;
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\n"
-    );
 }
 
 async fn save_during_playback(root: &Path, address: SocketAddr) {
@@ -426,14 +245,5 @@ fn generations(rows: &[Value], finish: Finish) {
             let allowed: [&[&str]; 3] = [&[], &[READY], &[READY, PREPARED]];
             assert!(allowed.contains(&after), "{after:?}");
         }
-    }
-}
-
-fn configure_delegation(fixture: &Fixture, delegated: bool) {
-    if delegated {
-        let base = fixture.directory.path().join("bridge.toml");
-        let text = std::fs::read_to_string(&base).unwrap();
-        std::fs::write(base, text.replace("[voice]", "[voice]\nsession_listen_enabled=false")).unwrap();
-        std::fs::write(fixture.home.join("delegated"), "").unwrap();
     }
 }

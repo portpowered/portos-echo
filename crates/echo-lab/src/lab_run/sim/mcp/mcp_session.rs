@@ -84,6 +84,7 @@ impl Session {
 
     async fn launch(&mut self, origin: &str) -> Result<(), String> {
         let mut command = mcp_wire::command(&self.binary, &self.directory);
+        super::super::m2::codex::config::embedded_environment(&mut command, origin);
         command.args([
             "--config",
             "bridge.toml",

@@ -85,7 +85,7 @@ runs:
       shell: sh
       run: |
         case "$BUILD_TARGET" in
-          build-host) cargo build --workspace --locked --features "$(make --no-print-directory -s print-features)" ;;
+          build-host) cargo build --workspace --locked ;;
           build-echo) make build-echo ;;
           *) exit 2 ;;
         esac

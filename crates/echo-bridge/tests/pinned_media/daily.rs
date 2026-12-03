@@ -120,7 +120,7 @@ impl MediaPeer for Media {
 }
 
 fn configure(root: &Path, spoof: &echo_spoof_mcp::Spoof, cap: u64) -> echo_config::BridgeConfig {
-    voice::configure_stdio(root, 16700);
+    voice::configure(root, 16700);
     let mut config = echo_config::BridgeConfig::load(root.join("bridge.toml")).unwrap();
     config.live.credential_file = root.join("key");
     config.screen.pairing_token_file = root.join("screen-token");
@@ -139,8 +139,10 @@ fn configure(root: &Path, spoof: &echo_spoof_mcp::Spoof, cap: u64) -> echo_confi
     config
 }
 fn rows(root: &Path, event: &str) -> Vec<Value> {
-    std::fs::read_to_string(root.join("trace"))
-        .unwrap_or_default()
+    let trace = std::fs::read_to_string(root.join("trace")).unwrap_or_default();
+    // The trace writer publishes the JSON row and its newline separately.
+    let complete = trace.rsplit_once('\n').map_or("", |(rows, _)| rows);
+    complete
         .lines()
         .map(|row| serde_json::from_str::<Value>(row).unwrap())
         .filter(|row| row["event"] == event)
@@ -172,6 +174,14 @@ fn released(config: &echo_config::BridgeConfig) {
 
 #[tokio::test]
 async fn t3_pinned_configured_daily_cap_interrupts_matching_turn_and_resumes_next_day() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_configured_daily_cap_interrupts_matching_turn_and_resumes_next_day",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(journey()))
         .await
         .unwrap();
@@ -347,6 +357,14 @@ fn correlated(root: &Path, completed: &Value) {
 
 #[tokio::test]
 async fn t3_pinned_configured_exhausted_call_has_zero_model_requests() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_configured_exhausted_call_has_zero_model_requests",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(20), Box::pin(refused()))
         .await
         .unwrap();

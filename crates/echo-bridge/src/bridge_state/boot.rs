@@ -5,11 +5,7 @@
 //! they fail to load or validate and the copy passes, keeps each broken file as
 //! `<name>.rejected-<stamp>`, and installs the store the runtime hooks use.
 use super::{STORE, Store, layout, store_io};
-use crate::{
-    Error,
-    bridge_operator::codex_host::{check_launch, prepare_codex_ca},
-    bridge_trace::Trace,
-};
+use crate::{Error, bridge_operator::codex_host::prepare_codex_ca, bridge_trace::Trace};
 use echo_config::BridgeConfig;
 use serde_json::json;
 use std::{
@@ -44,10 +40,8 @@ pub fn boot(args: &[String]) -> Result<(), Error> {
     }
     let base = BridgeConfig::load(&config_path);
     let last_good = private.join(LAST_GOOD_CONFIG);
-    match &base {
-        Ok(base) if check_launch(base.codex.launch).is_err() => return Ok(()),
-        Err(_) if !last_good.is_file() => return Ok(()),
-        _ => (),
+    if base.is_err() && !last_good.is_file() {
+        return Ok(());
     }
     let Some(lock) = run_lock(&private) else {
         return Ok(());
@@ -79,9 +73,6 @@ fn reconcile(args: &[String], config_path: &Path, private: &Path, lock: File) {
         }
         return;
     };
-    if check_launch(base.codex.launch).is_err() {
-        return;
-    }
     let layout = layout::Layout::new(config_path, &base);
     match repair_settings(&layout, &base) {
         Ok(true) => restored.push(Restored {

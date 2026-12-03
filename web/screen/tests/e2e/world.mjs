@@ -59,7 +59,6 @@ function config({ wyoming, codexHome, home, extra, screen }) {
         "[audit]",
         "log_dir = 'audit'",
         "[codex]",
-        "launch = 'embedded'",
         "home = '" + codexHome + "'",
         "delegate_model = 'gpt-5.4'",
         "web_search = 'disabled'",

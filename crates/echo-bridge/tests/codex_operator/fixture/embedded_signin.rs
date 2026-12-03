@@ -261,16 +261,13 @@ fn operator_config(root: &Path) -> PathBuf {
     std::fs::create_dir(root.join("credentials")).unwrap();
     std::fs::write(root.join("credentials/screen-pairing.txt"), "synthetic-screen-pair\n").unwrap();
     let home = root.join("codex-home");
-    let mut owner = SupervisorConfig::new(PathBuf::new(), home.clone());
+    let mut owner = SupervisorConfig::new(home.clone());
     owner.home_mode = HomeMode::Chatgpt;
     drop(LocalHome::reserve(&owner).unwrap());
     let config_text = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
         &config,
-        format!(
-            "{config_text}\n[codex]\nlaunch = 'embedded'\nhome = '{}'\n",
-            home.display()
-        ),
+        format!("{config_text}\n[codex]\nhome = '{}'\n", home.display()),
     )
     .unwrap();
     home.join("auth.json")

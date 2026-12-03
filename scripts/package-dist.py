@@ -84,18 +84,16 @@ def screen_pack_pin(asset, release, sha):
 def config_projection(data, release, pack_sha):
     text = data.decode()
     parsed = tomllib.loads(text)
-    for key, leaf in (("binary", "codex-app-server"), ("ca_file", "cacert.pem")):
-        old = parsed["codex"][key]
-        new = "/data/local/echo-bridge/bin/" + leaf
-        # Match only this key inside its authored table; never change other defaults.
-        table = re.search(r"(?ms)^\[codex\]\n.*?(?=^\[|\Z)", text)
-        if table is None:
-            raise BundleError("missing codex config")
-        changed, count = re.subn(r"(?m)^" + key + r'\s*=\s*"' + re.escape(old) + r'"',
-                                 key + " = " + json.dumps(new), table[0])
-        if count != 1:
-            raise BundleError("ambiguous config projection")
-        text = text[:table.start()] + changed + text[table.end():]
+    old = parsed["codex"]["ca_file"]
+    # Match only the CA path inside its authored table.
+    table = re.search(r"(?ms)^\[codex\]\n.*?(?=^\[|\Z)", text)
+    if table is None:
+        raise BundleError("missing codex config")
+    changed, count = re.subn(r'(?m)^ca_file\s*=\s*"' + re.escape(old) + r'"',
+                             'ca_file = "/data/local/echo-bridge/bin/cacert.pem"', table[0])
+    if count != 1:
+        raise BundleError("ambiguous config projection")
+    text = text[:table.start()] + changed + text[table.end():]
     table = re.search(r"(?ms)^\[screen\]\n.*?(?=^\[|\Z)", text)
     if table is None:
         raise BundleError("missing screen config")
@@ -441,8 +439,10 @@ def build(args):
             apk = ROOT / "target/echo-screen/echo-screen.apk"
             subprocess.run(["make", "build-echo-screen"], cwd=ROOT, env=env, check=True)
         subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py", str(apk)], cwd=ROOT, env=env, check=True)
+        arm_config = subprocess.check_output(["sh", "scripts/prepare-codex-embed-armv7.sh"],
+                                             cwd=ROOT, env=env, text=True).strip()
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
-                       env={**env, "ECHO_SCREEN_APK": str(apk)}, check=True)
+                       env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config}, check=True)
         if carry is None:
             result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
             identity = re.findall(r"(?m)^source_commit=([0-9a-f]{40})$", result.stdout)

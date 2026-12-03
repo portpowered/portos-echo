@@ -137,7 +137,7 @@ async fn journey(reply: Reply, inspect: impl AsyncFnOnce(&Fixture)) {
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut home = SupervisorConfig::new(PathBuf::new(), root.join("codex-home"));
+    let mut home = SupervisorConfig::new(root.join("codex-home"));
     home.home_mode = HomeMode::Chatgpt;
     let fixture = Fixture {
         trace: root.join("recovery-trace"),

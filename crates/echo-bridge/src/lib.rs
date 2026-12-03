@@ -1,4 +1,7 @@
 //! Bridge-owned orchestration. Real provider compatibility remains the M2 gate.
+#[cfg(not(feature = "codex-embed"))]
+compile_error!("echo-bridge requires its codex-embed feature");
+
 mod bridge_a2ui;
 pub mod bridge_audio;
 #[path = "bridge_codex/bridge_codex.rs"]
@@ -44,10 +47,6 @@ pub enum Error {
     CodexHomeRequired,
     #[error("codex.home: private ownership unavailable")]
     CodexHome,
-    #[error("codex.binary: unavailable")]
-    CodexBinary,
-    #[error("codex.launch: embedded requires the codex-embed feature")]
-    CodexEmbedUnavailable,
     #[error("codex.ca_file: unavailable")]
     CodexCaFile,
     #[error("use signin with the configured Codex home")]

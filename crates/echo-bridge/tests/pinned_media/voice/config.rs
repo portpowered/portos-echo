@@ -1,22 +1,7 @@
 //! Private TOML and credentials for the prebuilt voice journeys.
-use super::{CodexConfig, Path, binary};
+use super::{CodexConfig, Path};
 
-#[cfg(feature = "codex-embed")]
 pub(in crate::pinned_media) fn configure(root: &Path, port: u16) -> CodexConfig {
-    write_config(root, port, "launch = 'embedded'\n")
-}
-
-#[cfg(not(feature = "codex-embed"))]
-pub(in crate::pinned_media) use configure_stdio as configure;
-
-pub(in crate::pinned_media) fn configure_stdio(root: &Path, port: u16) -> CodexConfig {
-    let pin = binary();
-    let mut config = write_config(root, port, &format!("binary = '{}'\n", pin.display()));
-    config.binary = Some(pin);
-    config
-}
-
-fn write_config(root: &Path, port: u16, launch: &str) -> CodexConfig {
     let home = root.join("home");
     std::fs::write(root.join("key"), "dummy-local-only\n").unwrap();
     std::fs::write(root.join("screen-token"), "synthetic-screen-pair").unwrap();
@@ -37,7 +22,7 @@ fn write_config(root: &Path, port: u16, launch: &str) -> CodexConfig {
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
     std::fs::write(
         root.join("bridge.toml"),
-        format!("{text}\n[codex]\nhome = '{}'\n{launch}", home.display()),
+        format!("{text}\n[codex]\nhome = '{}'\n", home.display()),
     )
     .unwrap();
     CodexConfig {

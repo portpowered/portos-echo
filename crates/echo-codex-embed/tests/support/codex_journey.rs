@@ -22,7 +22,7 @@ pub fn run(config: &str) -> Result {
     let config: Value = serde_json::from_str(config)?;
     let case = config["case"].as_str().ok_or("missing case")?;
     let home = PathBuf::from(config["home"].as_str().ok_or("missing home")?);
-    let mut settings = SupervisorConfig::new(PathBuf::new(), home);
+    let mut settings = SupervisorConfig::new(home);
     settings.config_overrides = serde_json::from_value(config["overrides"].clone())?;
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -33,7 +33,7 @@ pub fn run(config: &str) -> Result {
 }
 
 async fn probe(settings: SupervisorConfig, case: &str) -> Result {
-    let home = SupervisorConfig::new(PathBuf::new(), settings.codex_home.clone());
+    let home = SupervisorConfig::new(settings.codex_home.clone());
     let mut supervisor = Supervisor::new_local(settings, Embedded)?;
     supervisor.start().await?;
     if case == "happy" {

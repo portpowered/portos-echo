@@ -11,6 +11,9 @@ const RESERVED: &str = "gpt-6.2-sol";
 
 #[tokio::test]
 async fn t3_pinned_tools_reserved_model_refuses_direct_web_run() {
+    if run_isolated(module_path!(), "t3_pinned_tools_reserved_model_refuses_direct_web_run").await {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise()))
         .await
         .unwrap();
@@ -26,7 +29,6 @@ async fn exercise() {
     let directory = tempfile::tempdir().unwrap();
     // The default configuration: live search, so `web` is declared directly.
     let config = CodexConfig {
-        binary: Some(binary()),
         home: Some(directory.path().join("home")),
         ..CodexConfig::default()
     };

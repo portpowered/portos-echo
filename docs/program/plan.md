@@ -171,6 +171,10 @@ before releasing the owning run. Remove `agent.backend` from older configuration
 
 ### 3.3 The Codex app server
 
+B1 moves the configured app server into the bridge process. The embedded generation owns
+the existing account, Live and delegation requests through the typed RPC boundary. The
+separate executable and packaging descriptions below describe the earlier rollout.
+
 Research brief: [`docs/spikes/codex-app-server.md`](../spikes/codex-app-server.md) (read from Codex `main` at
 `5b3d2c7fce`; line numbers there refer to that commit). Owner decision (2026-11-16): reuse OpenAI's Codex app
 server instead of our own GPT-Live client, and build it for armv7 too. Reuse is the point: Codex's crates already

@@ -48,7 +48,7 @@ mod hook;
 mod lifecycle;
 mod migration;
 mod snapshot;
-
+use migration::legacy_config;
 pub(super) use snapshot::{Snapshot, snapshot};
 
 thread_local! {
@@ -83,7 +83,7 @@ impl Fixture {
         fs::create_dir_all(fixture.path("system/etc/init")).unwrap();
         if has_fork {
             fixture.write("system/etc/init/hassmic.rc", LEGACY_HOOK.as_bytes());
-            fixture.write("data/local/echo-bridge/private/bridge.toml", CONFIG.as_bytes());
+            fixture.write("data/local/echo-bridge/private/bridge.toml", legacy_config().as_bytes());
             fixture.write("data/local/echo-bridge/private/run/stop", b"stale");
             fixture.write("data/local/echo-bridge/private/preferences", b"legacy bytes");
             fixture.write("data/local/echo-bridge/home/prompts/voice.md", b"legacy prompt");
@@ -357,7 +357,7 @@ fn check_takeover_data(fixture: &Fixture) {
     assert!(config.contains("/data/local/echo/bin/codex-app-server"));
     assert_eq!(
         fs::read_to_string(fixture.path("data/local/echo-bridge/private/bridge.toml")).unwrap(),
-        CONFIG
+        legacy_config()
     );
 }
 

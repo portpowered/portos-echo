@@ -104,7 +104,7 @@ impl LocalTransport for AccountPeer {
 async fn codex_signin_shutdown_reopen_status_preserves_synthetic_auth() -> Result {
     let fixture = Fixture::new()?;
     let home = fixture.0.join("home");
-    let owner = || Supervisor::new_local(SupervisorConfig::new(PathBuf::new(), home.clone()), AccountLauncher);
+    let owner = || Supervisor::new_local(SupervisorConfig::new(home.clone()), AccountLauncher);
     let mut supervisor = owner()?;
     supervisor.start().await?;
     let mut output = Vec::new();

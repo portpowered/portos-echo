@@ -361,16 +361,15 @@ OpenSSL edits. Once Cargo has fetched the combined lock,
 `scripts/prepare-codex-embed-armv7.sh` makes its existing pagable and MXC
 compile fixes available through a private Cargo paths configuration. Pass the
 printed path as `ECHO_CODEX_EMBED_ARMV7_CONFIG` to
-`make build-echo ECHO_CARGO_FEATURES=echo-bridge/codex-embed`. The path
+`make build-echo`. The path
 overrides preserve the lock and apply only to this Android embedded build.
 The preparation helper stages them outside Echo's Cargo workspace so the MXC
 manifest inherits from its own workspace.
 
-On Linux, pass `ECHO_CARGO_FEATURES=echo-bridge/codex-embed` to `make lint`,
-`make test-unit`, and `make test-sim` to check the feature-enabled build with
-the existing suites. The default selection is feature-off. The targeted M2
-witness sets `ECHO_LAB_M2_CODEX_LAUNCH=embedded` to select the embedded
-transport. Unset selects the child. M2 simulation rejects other values.
+The bridge builds with embedded Codex by default and owns the only configured
+Codex generation. Existing launch and binary string keys warn once each during
+the compatibility release. The T3 M2 witness follows process creation through
+teardown with `ECHO_LAB_M2_TRACE_PROCESS=1`.
 
 ## Runtime boundary
 

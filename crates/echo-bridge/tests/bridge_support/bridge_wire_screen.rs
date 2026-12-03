@@ -52,13 +52,11 @@ pub(super) async fn state(lines: &mut Lines<BufReader<TcpStream>>) -> Value {
 
 /// Decode the HTTP body before reading complete screen events. HTTP chunk
 /// boundaries need not coincide with SSE record boundaries.
-#[cfg(feature = "codex-embed")]
 pub(super) struct ScreenEvents {
     response: reqwest::Response,
     pending: Vec<u8>,
 }
 
-#[cfg(feature = "codex-embed")]
 impl ScreenEvents {
     pub(super) async fn connect(port: u16) -> Self {
         let mut url = reqwest::Url::parse("http://127.0.0.1/events?token=synthetic-screen-pair").unwrap();

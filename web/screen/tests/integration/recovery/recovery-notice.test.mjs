@@ -92,7 +92,6 @@ async function installation(t) {
             "[audit]",
             "log_dir = 'audit'",
             "[codex]",
-            "launch = 'embedded'",
             "home = '" + join(root, "codex") + "'",
             "",
         ].join("\n"),

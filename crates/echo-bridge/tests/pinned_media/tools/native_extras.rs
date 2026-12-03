@@ -9,6 +9,9 @@ use super::*;
 
 #[tokio::test]
 async fn t3_pinned_tools_native_extras_are_inert() {
+    if run_isolated(module_path!(), "t3_pinned_tools_native_extras_are_inert").await {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise()))
         .await
         .unwrap();
@@ -18,7 +21,6 @@ async fn exercise() {
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("native-extra.txt");
     let config = CodexConfig {
-        binary: Some(binary()),
         home: Some(directory.path().join("home")),
         ..CodexConfig::default()
     };

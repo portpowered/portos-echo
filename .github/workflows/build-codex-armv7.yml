@@ -69,7 +69,7 @@ jobs:
         run: |
           export ECHO_CODEX_EMBED_ARMV7_CONFIG
           ECHO_CODEX_EMBED_ARMV7_CONFIG=$(sh scripts/prepare-codex-embed-armv7.sh)
-          make build-echo ECHO_PACKAGES=echo-bridge ECHO_CARGO_FEATURES=echo-bridge/codex-embed
+          make build-echo ECHO_PACKAGES=echo-bridge
       - name: Inspect and publish stripped byte size
         run: |
           stage="$RUNNER_TEMP/codex-embed-armv7"

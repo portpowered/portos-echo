@@ -408,6 +408,14 @@ class DelegateSpeed(Delegation):
         self.appends.append(self.identity)
 
 
+class SettingsTurn(DelegateSpeed):
+    def __init__(self):
+        super().__init__()
+        self.identity = 'settings-turn'
+        self.prompt = 'Fixture delegation settings-turn. Finish the held turn.'
+        self.release = threading.Event()
+
+
 class NativeExtras(Delegation):
     """The app server's own tools beyond the bridge's catalog are called once each.
 

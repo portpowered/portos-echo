@@ -145,6 +145,9 @@ fn operator(command: bridge_operator::Command) -> ExitCode {
     if let Err(error) = operation.prepare_process_ca() {
         return input_error(&error);
     }
+    for warning in operation.warnings() {
+        let _ = writeln!(std::io::stderr(), "echo-bridge: {warning}");
+    }
     outcome(
         bridge_runtime::owner_runtime()
             .and_then(|runtime| runtime.block_on(bridge_operator::execute(operation, &mut std::io::stdout()))),
@@ -167,8 +170,6 @@ fn outcome(result: Result<(), Error>) -> ExitCode {
                 | Error::Input
                 | Error::CodexHomeRequired
                 | Error::CodexHome
-                | Error::CodexBinary
-                | Error::CodexEmbedUnavailable
                 | Error::CodexCaFile
                 | Error::CodexImport
                 | Error::State(_) => ExitCode::from(2),

@@ -58,7 +58,7 @@ impl Fixture {
     pub fn released(&self, generations: usize) {
         assert_eq!(self.peer.started.load(Ordering::SeqCst), generations);
         assert_eq!(self.peer.joined.load(Ordering::SeqCst), generations);
-        let mut config = SupervisorConfig::new(PathBuf::new(), self.home());
+        let mut config = SupervisorConfig::new(self.home());
         config.home_mode = HomeMode::Chatgpt;
         drop(LocalHome::reserve(&config).unwrap());
     }

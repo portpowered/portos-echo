@@ -377,7 +377,6 @@ pub(super) async fn open_portos(
 
 /// Append both builtins after discovery. A discovered tool may neither
 /// duplicate nor displace either builtin's exact alias.
-#[cfg(any(test, feature = "codex-embed"))]
 pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Result<Catalog, Error> {
     local_catalog(specs, allowed, session_specs().to_vec())
 }

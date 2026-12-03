@@ -33,7 +33,7 @@ impl Install {
     }
 
     fn take_at(base: PathBuf, mode: HomeMode) -> Result<LocalHome, ProcessError> {
-        let mut config = SupervisorConfig::new(PathBuf::new(), base);
+        let mut config = SupervisorConfig::new(base);
         config.home_mode = mode;
         LocalHome::reserve(&config)
     }

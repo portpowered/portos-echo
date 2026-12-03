@@ -1,14 +1,11 @@
-//! Authenticate once before handing the single process generation to voice work.
+//! Authenticate once before handing the single embedded generation to voice work.
 use crate::{Error, bridge_operator::codex_host};
-use echo_codex::{codex_io::RpcIo, codex_supervisor::Supervisor};
+use echo_codex::codex_supervisor::{LocalIo, Supervisor};
 use echo_config::{CodexConfig, LiveMode};
 use echo_contracts::secret::Secret;
 use echo_signin::signin_codex::{self, AccountError};
 use std::path::Path;
-use tokio::{
-    process::{ChildStdin, ChildStdout},
-    time::{Instant, timeout_at},
-};
+use tokio::time::{Instant, timeout_at};
 
 tokio::task_local! {
     /// The realtime voices this host generation's app server listed.
@@ -18,7 +15,7 @@ tokio::task_local! {
 /// The voices the running app server accepts for the realtime version the
 /// bridge sends (`v3`). No release is pinned, so the list is read from the
 /// process itself. `None` when it cannot be read.
-async fn listed_voices(io: &mut RpcIo<ChildStdout, ChildStdin>) -> Option<Vec<String>> {
+async fn listed_voices(io: &mut LocalIo) -> Option<Vec<String>> {
     let request = io
         .begin_request("thread/realtime/listVoices", &serde_json::json!({}))
         .ok()?;
@@ -83,7 +80,7 @@ pub struct HostOptions<'a> {
 ///
 /// # Errors
 /// Admission failures never invoke `session`. Cancellation, callback failure
-/// and normal completion all await child reaping before releasing the home.
+/// and normal completion all await shutdown before releasing the home.
 /// The absolute deadline covers initialization and authentication, not the
 /// admitted session's lifetime. A nominated key is used only in API-key mode.
 pub async fn with_host<T>(
@@ -92,7 +89,7 @@ pub async fn with_host<T>(
     api_key: Option<&Secret<String>>,
     deadline: Instant,
     cancelled: impl std::future::Future<Output = ()>,
-    session: impl AsyncFnOnce(&mut RpcIo<ChildStdout, ChildStdin>) -> Result<T, Error>,
+    session: impl AsyncFnOnce(&mut LocalIo) -> Result<T, Error>,
 ) -> Result<T, Error> {
     with_host_options(
         HostOptions {
@@ -115,7 +112,7 @@ pub async fn with_host<T>(
 pub async fn with_host_options<T>(
     options: HostOptions<'_>,
     cancelled: impl std::future::Future<Output = ()>,
-    session: impl AsyncFnOnce(&mut RpcIo<ChildStdout, ChildStdin>) -> Result<T, Error>,
+    session: impl AsyncFnOnce(&mut LocalIo) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let HostOptions {
         config,
@@ -131,7 +128,7 @@ pub async fn with_host_options<T>(
         () = &mut cancelled => return Err(Error::Control),
         result = timeout_at(deadline, async {
             if Instant::now() >= deadline { return Err(Error::Deadline); }
-            codex_host::routed_supervisor(config, mode, credential_source, routes).await
+            codex_host::routed_supervisor(config, mode, credential_source, routes)
         }) => {
             result.map_err(|_| Error::Deadline)??
         },
@@ -145,7 +142,7 @@ async fn with_supervisor<T>(
     api_key: Option<&Secret<String>>,
     deadline: Instant,
     cancelled: impl std::future::Future<Output = ()>,
-    session: impl AsyncFnOnce(&mut RpcIo<ChildStdout, ChildStdin>) -> Result<T, Error>,
+    session: impl AsyncFnOnce(&mut LocalIo) -> Result<T, Error>,
 ) -> Result<T, Error> {
     codex_host::run(supervisor, cancelled, deadline, async |supervisor| {
         let account = admit(supervisor, mode, api_key, deadline).await?;
@@ -211,7 +208,7 @@ mod tests {
         codex_supervisor::{HomeMode, LocalGeneration, LocalHome, LocalLauncher, ProcessError, SupervisorConfig},
     };
     use serde_json::{Value, json};
-    use std::{collections::VecDeque, path::PathBuf, time::Duration};
+    use std::{collections::VecDeque, time::Duration};
     use tokio::sync::mpsc;
 
     #[derive(Debug, PartialEq, Eq)]
@@ -317,7 +314,7 @@ mod tests {
     }
 
     fn owner_config(home: &Path, mode: LiveMode) -> SupervisorConfig {
-        let mut config = SupervisorConfig::new(PathBuf::new(), home.to_path_buf());
+        let mut config = SupervisorConfig::new(home.to_path_buf());
         config.home_mode = match mode {
             LiveMode::Chatgpt => HomeMode::Chatgpt,
             LiveMode::ApiKey => HomeMode::ApiKey,
