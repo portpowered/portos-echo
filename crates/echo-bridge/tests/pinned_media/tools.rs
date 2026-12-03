@@ -234,13 +234,7 @@ async fn exercise_engine(
     drop(input);
     assert!(provider.wait().await.unwrap().success());
     spoof.shutdown().await.unwrap();
-    drop(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.binary.unwrap(),
-            config.home.unwrap(),
-        ))
-        .unwrap(),
-    );
+    drop(voice::api_home(&config).unwrap());
 }
 
 async fn catalog(spoof: &Spoof) -> (McpClient<NoToken>, Catalog) {

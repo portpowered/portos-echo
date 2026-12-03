@@ -4,10 +4,7 @@ use echo_bridge::{
     bridge_codex::{HostOptions, with_host_options},
     bridge_operator::LocalRoutes,
 };
-use echo_codex::{
-    codex_protocol::{Message, RealtimeStart},
-    codex_supervisor::{Supervisor, SupervisorConfig},
-};
+use echo_codex::codex_protocol::{Message, RealtimeStart};
 use echo_config::{CodexConfig, LiveMode};
 use echo_contracts::secret::Secret;
 use std::{path::Path, process::Stdio};
@@ -33,35 +30,6 @@ async fn t3_pinned_codex_himari_negotiates_v3_media() {
     tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(Some("himari"), "himari")))
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn t3_pinned_codex_lists_v3_voices() {
-    use std::io::Write as _;
-    let directory = tempfile::tempdir().unwrap();
-    let mut supervisor = Supervisor::new(SupervisorConfig::new(binary(), directory.path().join("home"))).unwrap();
-    supervisor.start().await.unwrap();
-    let io = supervisor.io().unwrap();
-    let request = io.begin_request("thread/realtime/listVoices", &json!({})).unwrap();
-    let result = io.wait_reply(&request).await.unwrap();
-    supervisor.shutdown().await.unwrap();
-    // No release is pinned, so a newer one may list more voices. The witness is
-    // the list itself (rust-v0.171.0 lists 26); the claims are the names Echo
-    // documents and the v2-only name it refuses.
-    writeln!(std::io::stdout(), "{}", json!({"v3_voices": result["voices"]["v3"]})).unwrap();
-    let listed: Vec<&str> = result["voices"]["v3"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|voice| voice.as_str().unwrap())
-        .collect();
-    for voice in echo_config::realtime_voices()
-        .filter(|voice| *voice != "default")
-        .chain(["miko", "himari", "hanul", "leher"])
-    {
-        assert!(listed.contains(&voice), "{voice} is not listed: {listed:?}");
-    }
-    assert!(!listed.contains(&"alloy"), "{listed:?}");
 }
 
 #[tokio::test]
@@ -167,8 +135,7 @@ async fn journey(voice: Option<&str>, provider_voice: &str) {
     call_session(&mut input, &mut output, provider_voice).await;
     drop(input);
     assert!(provider.wait().await.unwrap().success());
-    // with_host_options has reaped its child and dropped the home lease.
-    drop(Supervisor::new(SupervisorConfig::new(config.binary.unwrap(), config.home.unwrap())).unwrap());
+    drop(voice::api_home(&config).unwrap());
 }
 
 /// What the pinned server put in the call session it sent the provider.

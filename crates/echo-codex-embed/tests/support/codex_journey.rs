@@ -36,13 +36,16 @@ async fn probe(settings: SupervisorConfig, case: &str) -> Result {
     let home = SupervisorConfig::new(PathBuf::new(), settings.codex_home.clone());
     let mut supervisor = Supervisor::new_local(settings, Embedded)?;
     supervisor.start().await?;
+    if case == "happy" {
+        voice_catalog(&mut supervisor).await?;
+    }
     let report = if case == "drop" {
         drop_active(supervisor).await?;
         json!({"dropped": true})
     } else {
         let result = tokio::time::timeout(Duration::from_secs(20), async {
             if ["call-", "sideband-", "responses-"]
-                .iter()
+                .into_iter()
                 .any(|prefix| case.starts_with(prefix))
             {
                 failure(&mut supervisor, case).await
@@ -66,6 +69,25 @@ async fn probe(settings: SupervisorConfig, case: &str) -> Result {
     })
     .await?;
     signal(&format!("RUST_REPORT={report}"), "shutdown-observed")
+}
+
+async fn voice_catalog(supervisor: &mut Supervisor) -> Result {
+    let io = supervisor.io()?;
+    let request = io.begin_request("thread/realtime/listVoices", &json!({}))?;
+    let result = io.wait_reply(&request).await?;
+    let listed = result["voices"]["v3"].as_array().ok_or("missing v3 voice catalog")?;
+    for voice in [
+        "arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale", "miko", "himari", "hanul",
+        "leher",
+    ] {
+        assert!(
+            listed.iter().any(|item| item == voice),
+            "{voice} is not listed: {listed:?}"
+        );
+    }
+    assert!(!listed.iter().any(|item| item == "alloy"), "{listed:?}");
+    writeln!(std::io::stdout(), "V3_VOICE_CATALOG={}", result["voices"]["v3"])?;
+    Ok(())
 }
 
 async fn drop_active(mut supervisor: Supervisor) -> Result {

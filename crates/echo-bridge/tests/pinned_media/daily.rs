@@ -167,13 +167,7 @@ async fn stopped(observer: &Observer) {
     }
 }
 fn released(config: &echo_config::BridgeConfig) {
-    drop(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.codex.binary.clone().unwrap(),
-            config.codex.home.clone().unwrap(),
-        ))
-        .unwrap(),
-    );
+    drop(voice::api_home(&config.codex).unwrap());
 }
 
 #[tokio::test]

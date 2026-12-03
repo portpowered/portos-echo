@@ -251,6 +251,8 @@ with tempfile.TemporaryDirectory(prefix='echo-codex-s5-', ignore_cleanup_errors=
                 assert child.poll() is None, 'probe exited before socket cleanup was observed'
                 child.stdin.write('shutdown-observed\n')
                 child.stdin.flush()
+            elif line.startswith('V3_VOICE_CATALOG='):
+                print(line, end='', flush=True)
         result = child.wait(timeout=10)
         calls = [{'path': x['path'], 'model': x['body']['session']['model']} for x in observed['calls']]
         assert result == 0, ('expected explicit v3, model=gpt-live-1.1-codex, '
