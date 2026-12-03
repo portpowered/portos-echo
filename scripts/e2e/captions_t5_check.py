@@ -24,6 +24,7 @@ PROMPTS = {"c1": ("P1", "P2"), "c2": ("P1", "P2", "P3", "P4", "P5")}
 MIN_LINES = {"P1": 2, "P2": 1, "P3": 1, "P4": 1, "P5": 1}
 LANG = {"P1": ["und"], "P2": ["und"], "P3": ["ja"], "P4": ["zh-hans"], "P5": ["ko"]}
 CUT_ROWS = {"barge.cut"}
+RUN_START = "run.started"
 LEAD_P50_MAX_MS = 2000
 LEAD_MAX_MS = 5000
 
@@ -72,14 +73,24 @@ def read(path, start):
 
 def check(rows, phase):
     """Each item as (passed, name, detail); a detail holds numbers and tags only."""
+    runs, cuts = runs_and_cuts(rows)
     replies = [(index, row) for index, (event, row) in enumerate(rows) if event == "caption.reply"]
+    # A reply after a cut in the same run answers the barge-in speech ("Stop."): the voice
+    # loop plays it as the next reply, so it has a row, but it answers no prompt.
+    answered = [(index, row) for index, row in replies if not runs[index] in cuts or index < cuts[runs[index]]]
     prompts = PROMPTS[phase]
     shaped = [structured(row) for _, row in replies]
     items = [(all(shaped), "no text", f"rows={len(replies)} structured={sum(shaped)}")]
-    items.append((len(replies) == len(prompts), "one caption.reply per prompt", f"rows={len(replies)} prompts={len(prompts)}"))
-    if not all(shaped) or len(replies) != len(prompts):
+    items.append(
+        (
+            len(answered) == len(prompts),
+            "one caption.reply per prompt",
+            f"rows={len(answered)} prompts={len(prompts)} after_cut={len(replies) - len(answered)}",
+        )
+    )
+    if not all(shaped) or len(answered) != len(prompts):
         return items
-    named = dict(zip(prompts, replies))
+    named = dict(zip(prompts, answered))
 
     def each(name, passed, value):
         details = " ".join(f"{prompt}={value(row)}" for prompt, (_, row) in named.items())
@@ -99,14 +110,29 @@ def check(rows, phase):
         lambda prompt, row: row["annotated"] == (0 if prompt in ("P1", "P2") else row["lines"]),
         lambda row: row["annotated"],
     )
-    items.append(cut(rows, named))
+    items.append(cut(runs, cuts, named))
     return items
 
 
-def cut(rows, named):
-    """P2 was cut by a barge-in after P1's row, and the cut cleared its strip."""
-    first, (second, row) = named["P1"][0], named["P2"]
-    barged = any(event in CUT_ROWS for event, _ in rows[first + 1 : second])
+def runs_and_cuts(rows):
+    """Each row's run number (a run begins at `run.started`) and each run's first cut row."""
+    run, runs, cuts = 0, [], {}
+    for index, (event, _) in enumerate(rows):
+        run += event == RUN_START
+        runs.append(run)
+        if event in CUT_ROWS:
+            cuts.setdefault(run, index)
+    return runs, cuts
+
+
+def cut(runs, cuts, named):
+    """P2's run had a barge-in cut, and the cut cleared its strip.
+
+    The bridge writes `barge.cut` just after the cut reply's row, so the cut is looked
+    for anywhere in P2's run, not between P1's row and P2's.
+    """
+    second, row = named["P2"]
+    barged = runs[second] in cuts
     cleared = "cut" in row["cleared"]
     return (barged and cleared, "P2 cut", f"barge_cut={str(barged).lower()} cleared_cut={str(cleared).lower()}")
 
