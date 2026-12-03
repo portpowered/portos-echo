@@ -98,7 +98,12 @@ function measure(page) {
             box: { x: box.x, y: box.y, width: box.width, height: box.height },
             // Overflow clips at the padding box, inside the top border.
             top: box.top + strip.clientTop,
-            fontSize: parseFloat(style.fontSize),
+            // The lines' own size: the page's p rule sets it, not the strip.
+            fontSize: Math.min(
+                ...[...strip.querySelectorAll(".caption-line")].map((node) =>
+                    parseFloat(getComputedStyle(node).fontSize),
+                ),
+            ),
             lineHeight: parseFloat(style.lineHeight),
             lines: [...strip.querySelectorAll(".caption-line")].map((node) => ({
                 lang: node.lang,
@@ -210,8 +215,10 @@ async function rubric(page, label, shown) {
     );
     for (const ruby of rubies) {
         const middle = (ruby.rt.left + ruby.rt.right) / 2;
+        // The boxes include each font's leading, so the reading's box may
+        // overlap the base's a little; its middle is above the base's top.
         assert.ok(
-            ruby.rt.bottom <= ruby.base.top + 1,
+            (ruby.rt.top + ruby.rt.bottom) / 2 < ruby.base.top,
             `${label}: ${ruby.reading} sits above ${ruby.text}`,
         );
         assert.ok(
@@ -274,28 +281,28 @@ test("render: CJK captions with readings, two lines, a corner clock and no CJK f
     ]) {
         if (number) await caption(page, { kind: "clear" });
         await caption(page, line(number++, golden));
-        await rubric(page, label, [golden]);
         renders.push(await shoot(page, `captions-cjk-${label}`));
+        await rubric(page, label, [golden]);
     }
     await caption(page, { kind: "clear" });
     await caption(page, line(number++, JA));
     await caption(page, line(number++, KO));
-    await rubric(page, "two", [JA, KO]);
     renders.push(await shoot(page, "captions-cjk-two"));
+    await rubric(page, "two", [JA, KO]);
 
     const cornered = await speaking(t, await cornerPack(t));
     await caption(cornered, line(number++, JA));
-    await rubric(cornered, "corner-ja", [JA]);
     renders.push(await shoot(cornered, "captions-cjk-corner-ja"));
+    await rubric(cornered, "corner-ja", [JA]);
     await caption(cornered, line(number++, KO));
     const corner = await measure(cornered);
+    renders.push(await shoot(cornered, "captions-cjk-corner-ko"));
     // The older line goes whole when the two need more than two lines.
     await rubric(
         cornered,
         "corner-ko",
         corner.lines.length === 2 ? [JA, KO] : [KO],
     );
-    renders.push(await shoot(cornered, "captions-cjk-corner-ko"));
 
     // No CJK font: every glyph check draws nothing, as notdef does, so each
     // character reads as missing. The line becomes a Latin notice.

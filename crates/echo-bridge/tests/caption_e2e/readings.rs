@@ -166,18 +166,7 @@ async fn auto() {
     let browser = Browser::open(stage.address).await;
     let mut lines = Vec::new();
     for (index, case) in cases.iter().enumerate() {
-        let start = page.captions().len();
-        let sentence = vec![case.sentence.clone()];
-        let shot = format!("readings-{}", &case.name[..2]);
-        tokio::join!(
-            Box::pin(stage.call(|script| speak(script, sentence))),
-            whole(&browser, &case.sentence, &shot)
-        );
-        page.cleared(index + 1).await;
-        browser.emptied(index + 1).await;
-        let finals = finals(&page.captions()[start..]);
-        assert_eq!(finals.len(), 1, "{}: one line", case.name);
-        lines.push(finals[0].clone());
+        lines.push(Box::pin(one_reply(&stage, &page, &browser, case, index)).await);
     }
     let shown = browser.shown();
     browser.close().await;
@@ -202,6 +191,23 @@ async fn auto() {
         let counts = (&row["lines"], &row["annotated"], &row["lang"], &row["dropped"]);
         assert_eq!(counts, (&json!(1), &json!(1), &json!([tag(case.lang)]), &json!(0)));
     }
+}
+
+/// The `index`th reply, speaking `case`'s sentence, shot on the page while
+/// it plays; its line's last update on the stream.
+async fn one_reply(stage: &Stage, page: &Page, browser: &Browser, case: &Golden, index: usize) -> page::Caption {
+    let start = page.captions().len();
+    let sentence = vec![case.sentence.clone()];
+    let shot = format!("readings-{}", &case.name[..2]);
+    tokio::join!(
+        Box::pin(stage.call(|script| speak(script, sentence))),
+        whole(browser, &case.sentence, &shot)
+    );
+    page.cleared(index + 1).await;
+    browser.emptied(index + 1).await;
+    let finals = finals(&page.captions()[start..]);
+    assert_eq!(finals.len(), 1, "{}: one line", case.name);
+    finals[0].clone()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

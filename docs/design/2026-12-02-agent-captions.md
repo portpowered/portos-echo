@@ -242,8 +242,13 @@ through an optional `settings.screen` object; a save writes only the changed lea
 `/system/fonts/NotoSansCJK-Regular.ttc`, and `/system/etc/fonts.xml` maps `ja`, `ko`, `zh-Hans` and
 `zh-Hant` to its four faces, with Noto Serif CJK as the serif fallback. So no font is built into the
 binary: the page sets `lang` on each line and the WebView's system fallback picks the Japanese,
-Korean, Simplified or Traditional glyph forms. If that font is ever missing, the page must fail
-visibly rather than draw tofu boxes; phase 7 implements that check.
+Korean, Simplified or Traditional glyph forms. If that font is ever missing, the page fails visibly
+rather than drawing tofu boxes (phase 7): before it shows a `ja`, `zh-Hans`, `zh-Hant` or `ko` line,
+the strip draws each CJK character, readings included, on a small canvas in the strip's font and
+compares it with U+10FFFD, a code point no font covers. A character that draws the same is missing,
+and the line becomes a short Latin notice, "Japanese caption: this screen has no font for it",
+marked `data-font-missing`. The notice, not the readings, because Japanese readings are kana and
+need the same font, and with `caption_readings = "off"` a line has no readings at all.
 
 ## 6. Trace and privacy
 

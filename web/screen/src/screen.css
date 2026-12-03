@@ -772,7 +772,10 @@ main.settings-open {
 .caption-strip[data-shown] {
     opacity: 1;
 }
-.caption-strip[data-ruby] {
+/* The page's own p rule sets each line's line height, so ruby room goes on
+   the lines too, or the readings overflow the strip's top and are clipped. */
+.caption-strip[data-ruby],
+.caption-strip[data-ruby] .caption-line {
     line-height: 2;
 }
 .caption-line {
