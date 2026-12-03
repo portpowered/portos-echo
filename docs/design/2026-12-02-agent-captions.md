@@ -1,8 +1,8 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
-status: proposed implementation plan; owner questions answered 2026-12-02 (section 8)
+last modified: 2026, december, 3
+status: implementation plan; owner questions answered 2026-12-02 (section 8); end-to-end acceptance added 2026-12-03 (section 7)
 ---
 
 # Captions of the agent's speech on the Echo screen
@@ -132,11 +132,11 @@ characters alone mean Chinese (Simplified or Traditional from the characters, Si
 ambiguous). Anything else is `und` and gets no readings. A future voice-language setting can force
 the choice.
 
-| Language | Text | Reading | Granularity | Candidate data (checked in phase 0, section 7) |
+| Language | Text | Reading | Granularity | Data (phase 0, section 3.1) |
 | --- | --- | --- | --- | --- |
-| Japanese | kanji runs only; kana and okurigana stay bare (in 食べる only 食 gets た) | hiragana | per word, then trimmed to the kanji | morphological analyser with a reading dictionary, e.g. `lindera` + IPADIC or UniDic |
-| Chinese | each hanzi | pinyin with tone marks (nǐ hǎo) | per character, chosen per word so 银行 gives háng and 行走 gives xíng | word segmenter + phrase pinyin data, e.g. `jieba-rs` + `pinyin-data`/`phrase-pinyin-data`, or CC-CEDICT |
-| Korean | each hangul word (eojeol) | Revised Romanization (annyeonghaseyo over 안녕하세요) | per word, so sound changes across syllables come out right (같이 gives gachi) | rule-based romanizer; any hanja first become their hangul reading through a hanja-to-hangul table, e.g. libhangul's `hanja.txt` |
+| Japanese | kanji runs only; kana and okurigana stay bare (in 食べる only 食 gets た) | hiragana | per word, then trimmed to the kanji | IPADIC word table, longest match |
+| Chinese | each hanzi | pinyin with tone marks (nǐ hǎo) | per character, chosen per word so 银行 gives háng and 行走 gives xíng | Unihan readings plus a phrase table, longest match |
+| Korean | each hangul word (eojeol) | Revised Romanization (annyeonghaseyo over 안녕하세요) | per word, so sound changes across syllables come out right (같이 gives gachi) | rule-based romanizer; any hanja first become their hangul reading through Unihan `kHangul` |
 
 Readings will sometimes be wrong for names and rare words; that is acceptable for captions. The
 annotator never fails a caption: on any internal error it returns the sentence as one bare segment.
@@ -149,6 +149,28 @@ golden sentences. Each language's data loads lazily on the first sentence in tha
 from the binary's read-only data without a copy where the format allows.
 
 Annotation runs on the caption task, one sentence at a time, well off the audio path.
+
+### 3.1 Data and licences (phase 0)
+
+Phase 0 checked the candidates offline on 2026-12-02. A morphological analyser or a word segmenter
+is not needed: a greedy longest match over a word table gives the golden sentences, and the analysers'
+own dictionaries are far larger than the tables below (lindera's IPADIC is tens of megabytes resident).
+So `echo-ruby` adds no crate dependency; it reads compact tables generated from these sources:
+
+| Language | Source | Licence | What is kept | Size in the binary (measured) |
+| --- | --- | --- | --- | --- |
+| Japanese | mecab-ipadic 2.7.0-20070801 | NAIST/ICOT notice licence: use, copy and distribution allowed with the notice and the no-warranty paragraphs | every entry with a kanji, its lowest-cost reading, aligned to each kanji run; person and organisation names and rare place names dropped; conjugated forms that add nothing to a shorter entry dropped | about 114,000 entries, about 1.7 MB (kana stored one byte each) |
+| Chinese | Unihan `kMandarin` (Unicode 18) | Unicode-3.0 | the customary reading of each hanzi | about 27,000 characters, about 0.25 MB |
+| Chinese | `phrase-pinyin-data` `pinyin.txt` (from `hotoo/pinyin` and `python-pinyin`) | MIT | only phrases in which a character's reading differs from its customary one (银行 háng); its CC-CEDICT and zdic files are not used | about 9,800 phrases, about 0.25 MB |
+| Chinese | Unihan `kSimplifiedVariant`, `kTraditionalVariant` | Unicode-3.0 | which characters exist only in Traditional or only in Simplified | small |
+| Korean | Unihan `kHangul` | Unicode-3.0 | the hangul reading of each hanja | about 8,500 characters, under 0.1 MB |
+| Korean | none | none | Revised Romanization is rules in code | none |
+| Fonts, if phase 0 finds none | Noto Sans CJK, subset | SIL OFL 1.1 (bundling with software allowed; the subset keeps the licence and does not use the reserved name "Source") | the characters the tables cover, served only for CJK `unicode-range` | measured in phase 6 |
+
+The generator and the upstream checksums live with the data in `crates/echo-ruby/data/`; the
+licence texts go to `NOTICE` and `third_party/`. Sizes are before the armv7 build; the phase 5 pull
+request reports the stripped armv7 growth. The tables are sorted, newline-separated UTF-8 searched
+in place, so a lookup touches a few pages of read-only data and nothing is copied to the heap.
 
 ## 4. Bridge
 
@@ -218,32 +240,179 @@ with `unicode-range` so Latin pages never load it.
 
 - One structure-only event per reply, `caption.reply`: `lines`, `pieces`, `dropped`, `annotated`
   (lines with readings), `lang` (set of languages seen), `lead_ms` (p50/max from arrival to
-  release), `taken` (whether any screen took them). Never text, readings or lengths of individual
-  pieces.
+  release), `taken` (whether any screen took them), `cleared` (what cleared the strip: `linger`,
+  `cut`, `mute`, `end` or `hidden`). Never text, readings or lengths of individual pieces.
 - A unit test writes a reply with a distinctive sentence through the bridge and asserts the trace
   bytes never contain it.
 - Caption text exists only in memory, on the loopback screen stream and on the page. No logging.
 
 ## 7. Implementation plan
 
-Each phase is one pull request with its own acceptance. Product phases run as factory lanes; the
-contract phase is the coordinator's.
+Each phase is one pull request with its own acceptance. The owner moved the work to one direct
+subagent on 2026-12-02 (not factory lanes); the contract phase is still its own pull request, as the
+rules require.
+
+The owner added on 2026-12-03 that every phase must prove the feature works end to end, not only in
+unit tests: each product phase extends the full-stack test in section 7.1, which stays green from
+phase 3 on, and the T5 recipe in section 7.2 is the device check.
 
 | Phase | Change | Depends on | Acceptance |
 | --- | --- | --- | --- |
-| 0 | Probes: CJK fonts on the Echo (read-only, coordinator), dictionary and font licences and sizes. Owner answers are already recorded (section 8). | none | Font probe result in `baselines.md`; licences acceptable for a binary in a public repository. |
+| 0 | Probes: CJK fonts on the Echo (read-only, coordinator, commands in section 7.2), dictionary and font licences and sizes (section 3.1). Owner answers are already recorded (section 8). | none | Font probe result in `baselines.md`; licences acceptable for a binary in a public repository (section 3.1). |
 | 1 | Contract: `caption` module in `echo-screen-contract`, schemas, regenerated `model.ts`. | 0 | Wire tests pass; `tools/screen-schema.mjs` check is clean. |
 | 2 | Screen server: `CaptionSender`, `?captions=1`, queue reserve and supersede. | 1 | Server tests: only asking clients receive captions; a full queue drops captions, never frames. |
-| 3 | Bridge captions without readings: pacer positions, caption task, anchors, sentence buffer, clearing, config keys, `caption.reply`. | 1 | Voice tests with scripted transcript and audio: text released at hand-off + delay; nothing shown past a cut; clear on mute/end/linger; trace has no text. |
-| 4 | Page caption strip, shared sender clock, ruby-capable renderer (works with bare segments), Settings toggles. | 1 | Chromium fixture tests; render snapshots at 960x600 for one and two lines, with and without a pack, clock unobstructed. |
-| **C1** | **Plain captions ship.** Device check through the Ring camera (coordinator): ask a question, snapshot shows the caption during the answer and clears after. | 2, 3, 4 | Snapshot plus `caption.reply` in the trace. |
-| 5 | `echo-ruby`: script detection, Japanese, Chinese and Korean annotators, built-in dictionaries. | 0 | Golden sentences per language, including 今日 → きょう, 食べる okurigana, 银行/行走 with tone marks, 안녕하세요 → annyeonghaseyo, 같이 → gachi; malformed input returns one bare segment; binary growth and resident memory reported. |
-| 6 | Readings wired in: caption task calls `echo-ruby`, `caption_readings`, built-in font if phase 0 found none. | 3, 5 | Voice test with a Japanese, a Chinese and a Korean reply shows ruby segments; with `caption_readings = "off"`, bare segments. |
-| 7 | Page ruby styling and CJK fonts. | 4, 6 | Render snapshots for ja, zh-Hans, zh-Hant and ko with readings, at 960x600. |
-| **C2** | **Ruby captions ship.** Device check: a Japanese, a Chinese and a Korean answer, snapshot shows readings. | 6, 7 | Snapshots plus trace. |
+| 3 | Bridge captions without readings: pacer positions, caption task, anchors, sentence buffer, clearing, config keys, `caption.reply`. Adds `make e2e-captions` (section 7.1) with the stream observer. | 1, 2 | Voice tests with scripted transcript and audio: text released at hand-off + delay; nothing shown past a cut; clear on mute/end/linger; trace has no text. `make e2e-captions` passes its stream assertions (section 7.1, items 1 to 7). |
+| 4 | Page caption strip, shared sender clock, ruby-capable renderer (works with bare segments), Settings toggles. Extends `make e2e-captions` with headless Chromium. | 1, 3 | Chromium fixture tests; render snapshots at 960x600 for one and two lines, with and without a pack, clock unobstructed. `make e2e-captions` passes items 1 to 7 on the page's DOM and writes the rubric screenshots (section 7.3). |
+| **C1** | **Plain captions ship.** Device check through the Ring camera (coordinator, section 7.2, English prompts). | 2, 3, 4 | The T5 checker prints PASS for every English item; the owner's snapshots meet the rubric (section 7.3). |
+| 5 | `echo-ruby`: script detection, Japanese, Chinese and Korean annotators, built-in dictionaries (section 3.1). | 0 | Golden sentences per language, including 今日 → きょう, 食べる okurigana, 银行/行走 with tone marks, 안녕하세요 → annyeonghaseyo, 같이 → gachi; malformed input returns one bare segment; armv7 binary growth and resident memory reported. |
+| 6 | Readings wired in: caption task calls `echo-ruby`, `caption_readings`, built-in font if phase 0 found none. | 3, 5 | Voice test with a Japanese, a Chinese and a Korean reply shows ruby segments; with `caption_readings = "off"`, bare segments. `make e2e-captions` passes item 8. |
+| 7 | Page ruby styling and CJK fonts. | 4, 6 | Render snapshots for ja, zh-Hans, zh-Hant and ko with readings, at 960x600. `make e2e-captions` passes item 8 on the DOM and writes the CJK rubric screenshots. |
+| **C2** | **Ruby captions ship.** Device check: a Japanese, a Chinese and a Korean answer (section 7.2). | 6, 7 | The T5 checker prints PASS for every item; the owner's snapshots meet the CJK rubric (section 7.3). |
 
-Phases 2, 3 and 4 can run in parallel after phase 1. Phase 5 can start right after phase 0 and run
-alongside 2 to 4.
+Phase 5 can start right after phase 0 and run alongside 2 to 4. Each phase's pull request pastes the
+output of `make e2e-captions` and, from phase 3 on, the armv7 size and memory figures (section 7.4).
+
+### 7.1 Full-stack test: `make e2e-captions`
+
+One command runs the production voice path, the real screen server and the real page, with local
+fakes only. It is a T3 test by the tier definitions in `rules.md`: the Live session is scripted and
+nothing reaches Port OS, OpenAI or the Echo. CI runs it in the `test-sim-bridge` job, a required
+check.
+
+- **Bridge.** A `#[ignore]` T3 test in `echo-bridge` runs the production runtime
+  (`Configured::execute`) as the `codex_operator` tests do: the controlled app-server child scripts
+  the Live session (user and assistant `transcript/delta` and `done`, reply audio at 20 ms a frame,
+  barge-in, end), the fake Echo link (`echo_link::fake`) receives the paced audio and records each
+  frame's hand-off time, and the real `echo-screen-server` serves the page built from `web/screen`.
+- **Page.** The test starts `web/screen/tests/e2e/caption-page.mjs`, which loads the paired page in
+  headless Chromium at 960x600. The page asks for captions itself (`?captions=1` on its events URL).
+  The script reports every change of the caption strip's DOM text, with `Date.now()` at the
+  mutation, as one JSON line, and takes screenshots when the test asks.
+- **Before phase 4** the same test reads the paired SSE stream directly instead of the DOM, so it
+  is green from phase 3.
+
+Assertions (values, not presence):
+
+1. The strip's text equals the scripted assistant sentences, in order, and never holds more than
+   the last two.
+2. No sentence appears before the hand-off of the first audio frame received with it, plus
+   `mouth_delay_ms` (a 30 ms allowance for the two processes' clocks).
+3. A barge-in cut clears the strip within 250 ms of the cut, and no word scripted after the cut
+   ever appears.
+4. Mute, run end and the linger each clear it: the linger case clears `caption_linger_ms` after the
+   last frame's hand-off, ±250 ms.
+5. The user's scripted words never appear in the DOM, the stream or the trace.
+6. With `screen.captions = false` the stream carries no `caption` event and the strip stays empty.
+7. With the client's queue held full, captions are dropped and counted, every frame still arrives
+   in order, and the trace holds one `caption.reply` per reply with the expected counts
+   (`lines`, `pieces`, `dropped`, `taken`, `lang`) and no scripted text, reading or length.
+8. From phase 6: a Japanese, a Chinese and a Korean reply render `<ruby>` segments whose readings
+   equal the golden readings of section 7 phase 5; with `caption_readings = "off"` they render bare.
+
+The script writes the rubric screenshots (section 7.3) to `web/screen/test-results/e2e-captions/`,
+which CI uploads. Only render snapshots of synthetic content are committed, never a device or Ring
+image.
+
+### 7.2 T5 device recipe (coordinator)
+
+Run after each of C1 and C2, once the build is installed on the Echo. Commands and paths assume the
+installed layout at the time of the run; the checker takes the trace path as an argument.
+
+#### Preconditions
+
+- The build under test is installed and its sha256 on the device matches the build's.
+- `screen.captions = true` and `caption_readings = "auto"` (the defaults), `mouth_delay_ms` and
+  `caption_linger_ms` at their defaults. Note the current trace length (`wc -l`) so the checker reads
+  only this run's rows.
+- The screen app was restarted after the install (the page is the new build's).
+- Not before 09:00 local time; the Ring camera faces the Echo screen and its shutter is open.
+
+**Prompts.** Each is a VibeVoice clip played through the Ring: "Computer." then 4 s of silence, then
+the question. Wait for the answer to finish and 5 s more before the next prompt.
+
+| # | Question | Expected answer | Phase |
+| --- | --- | --- | --- |
+| P1 | "Tell me two short facts about the Moon." | English, at least two sentences | C1 |
+| P2 | "Tell me a long story about a lighthouse keeper." Then, 4 s into the answer, "Stop." | English, cut by the barge-in | C1 |
+| P3 | "Say this in Japanese only: today I will eat sushi at home." | Japanese, with 今日 and 食べ | C2 |
+| P4 | "Say this in Mandarin Chinese only: I am going to the bank, then I will walk home." | Chinese, with 银行 and 走 | C2 |
+| P5 | "Say this in Korean only: hello, shall we go together?" | Korean, with 안녕하세요 and 같이 | C2 |
+
+**Checker.** `python3 scripts/e2e/captions_t5_check.py --trace <copy of the trace> --from-line <n>
+--phase c1|c2` reads only `caption.reply` rows (and the run rows they belong to) and prints one
+`PASS` or `FAIL` line per item, never text:
+
+| Item | Expected |
+| --- | --- |
+| one `caption.reply` per answered prompt | count equals the prompts played |
+| `taken` | `true` for every reply |
+| `lines` | P1 at least 2; P2 at least 1; P3 to P5 at least 1 |
+| `dropped` | 0 for every reply |
+| `lead_ms` p50 / max | p50 between 0 and 2,000, max at most 5,000 |
+| P2 cut | the reply has a barge-in cut in the same run and `cleared` includes `cut` |
+| `lang` | P1 and P2 `und`; P3 `ja`; P4 `zh-hans`; P5 `ko` |
+| `annotated` | P1 and P2 0; P3 to P5 equal to `lines` |
+| no text | every `caption.reply` holds only the documented keys, all numbers, booleans or language tags |
+
+**Snapshots.** The coordinator takes Ring snapshots of the screen at the moments in section 7.3 and
+the owner judges them against the rubric. Snapshots are viewed, never saved or committed.
+
+**CJK font probe (phase 0, read-only).**
+
+```sh
+adb shell 'ls -la /system/fonts /product/fonts 2>/dev/null | grep -i -E "cjk|noto|fallback|nanum|mtl|han|kr|jp|sc|tc"'
+adb shell 'grep -i -E "lang=\"(ja|ko|zh)|cjk|fallback" /system/etc/fonts.xml | head -40'
+adb shell 'ls /system/etc/font_fallback.xml 2>/dev/null; getprop ro.build.version.release'
+adb shell 'du -k /system/fonts | tail -1'
+```
+
+The result goes into `baselines.md`. If no CJK font is listed, phase 6 builds the subset Noto Sans
+CJK into the binary (section 5, Fonts).
+
+**Memory on the device.** Before P1 and after P5, read the bridge's `VmRSS` from
+`/proc/<bridge pid>/status`; the difference after the first CJK answers is the readings' resident
+cost on the device (section 7.4 gives the bench figure).
+
+**Rollback.** Set `screen.captions = false` in Settings (or `[screen] captions = false` in
+`bridge.toml` and restart the bridge); captions stop at once and nothing else changes. For a bad
+build, reinstall the previous release (`bin/echo-bridge.prev`) with the installer, then restart the
+screen app.
+
+### 7.3 Visual rubric
+
+The owner judges Ring snapshots of the Echo screen; `make e2e-captions` takes headless 960x600
+screenshots of the same states from synthetic replies, checked against the same rubric by the
+render-snapshot tests.
+
+**When.** Mid-answer (about 3 s after the answer starts) and 5 s after the answer ends, for each
+prompt; for P2 also right after "Stop.".
+
+#### During an answer
+
+- Legible at arm's length: at least 28 CSS px text on the 960x600 page.
+- At most two lines and two sentences; nothing clipped at either edge or at the top of a ruby line.
+- Clear of the clock in the bottom right and of the face's mouth area, so lip sync stays visible.
+- Readable contrast over any pack art (the page's own backing, not the pack's colours).
+- The text plausibly matches the spoken answer (the owner compares it with the Ring audio or the
+  reply's length).
+
+#### CJK readings (C2)
+
+- Each reading sits above the characters it reads (hiragana over the kanji only, pinyin over each
+  hanzi, romanization over each hangul word) and is readable.
+- Korean romanization is spaced by word, as the hangul is.
+- No tofu boxes: every CJK glyph draws in a real font.
+
+**After the answer.** The strip is empty `caption_linger_ms` (2.5 s) after the last audio; after the
+P2 cut it is empty at once.
+
+### 7.4 Size and memory
+
+From phase 3 on, each pull request reports the stripped armv7 `echo-bridge` size against `main`
+(the `build-echo` job's binary, both stripped with the NDK `llvm-strip`), and from phase 5 the
+resident memory the dictionaries add: an `echo-ruby` example annotates the golden sentences and
+prints `VmRSS` before and after each language's first sentence, run on the armv7 build under
+`qemu-arm` and on the host.
 
 ## 8. Owner decisions (2026-12-02)
 
