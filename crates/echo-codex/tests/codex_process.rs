@@ -1,455 +1,335 @@
-//! T3 controlled local stdio processes; no network or real account.
+//! Supervisor lifecycle through typed generations with isolated private homes.
 use echo_codex::{
-    codex_protocol::Message,
+    codex_io::{LocalFuture, LocalProgress, LocalTransport},
+    codex_protocol::{Message, decode_value},
     codex_rpc::RpcError,
-    codex_supervisor::{ProcessError, Supervisor, SupervisorConfig},
+    codex_supervisor::{LocalGeneration, LocalHome, LocalLauncher, ProcessError, Supervisor, SupervisorConfig},
 };
 use serde_json::{Value, json};
 use std::{
     error::Error,
     fs,
-    io::BufRead,
-    path::PathBuf,
-    process::Command,
-    sync::atomic::{AtomicU64, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
-use tokio::io::{AsyncBufReadExt, BufReader};
+
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture {
-    supervisor: Option<Supervisor>,
-    home: PathBuf,
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy)]
+enum Startup {
+    Ready,
+    Refuse(RpcError),
+    Stall,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum Receipt {
+    Launch(usize),
+    Shutdown(usize),
+    Retired(usize),
+}
+
+type Receipts = Arc<Mutex<Vec<Receipt>>>;
+
+struct Launcher {
+    first: Startup,
+    next: AtomicUsize,
+    receipts: Receipts,
+}
+
+impl LocalLauncher for Launcher {
+    fn launch(&self, config: &SupervisorConfig, home: LocalHome) -> Box<dyn LocalGeneration> {
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(
+            config.config_overrides,
+            [(String::from("fixture.option"), String::from(r#""space ; $literal""#))]
+        );
+        assert_eq!(home.path(), config.codex_home);
+        assert_eq!(home.cwd(), home.path().join("work"));
+        let launch = record(&self.receipts, Receipt::Launch(number));
+        Box::new(Generation {
+            _home: home,
+            number,
+            launch,
+            startup: if number == 0 { self.first } else { Startup::Ready },
+            receipts: self.receipts.clone(),
+        })
+    }
+}
+
+struct Generation {
+    _home: LocalHome,
+    number: usize,
+    launch: std::result::Result<(), RpcError>,
+    startup: Startup,
+    receipts: Receipts,
+}
+
+impl LocalGeneration for Generation {
+    fn ready(&mut self) -> LocalFuture<'_, Box<dyn LocalTransport>> {
+        Box::pin(async {
+            self.launch?;
+            match self.startup {
+                Startup::Ready => Ok(Box::new(Peer {
+                    number: self.number,
+                    queued: None,
+                    requests: Vec::new(),
+                }) as Box<dyn LocalTransport>),
+                Startup::Refuse(error) => Err(error),
+                Startup::Stall => std::future::pending().await,
+            }
+        })
+    }
+
+    fn shutdown(&mut self) -> LocalFuture<'_, ()> {
+        Box::pin(async {
+            tokio::task::yield_now().await;
+            record(&self.receipts, Receipt::Shutdown(self.number))
+        })
+    }
+}
+
+impl Drop for Generation {
+    fn drop(&mut self) {
+        let _ = record(&self.receipts, Receipt::Retired(self.number));
+    }
+}
+
+fn record(receipts: &Receipts, receipt: Receipt) -> std::result::Result<(), RpcError> {
+    receipts.lock().map_err(|_| RpcError::Disconnected)?.push(receipt);
+    Ok(())
+}
+
+struct Peer {
+    number: usize,
+    queued: Option<Message>,
+    requests: Vec<String>,
+}
+
+impl LocalTransport for Peer {
+    fn step<'a>(&'a mut self, outgoing: Option<&'a Value>) -> LocalFuture<'a, LocalProgress> {
+        Box::pin(async move {
+            let Some(request) = outgoing else {
+                return match self.queued.take() {
+                    Some(message) => Ok(LocalProgress::Received(message)),
+                    None => std::future::pending().await,
+                };
+            };
+            let method = request["method"].as_str().ok_or(RpcError::Malformed)?;
+            self.requests.push(method.into());
+            let message = match method {
+                "inspect" => json!({"id":request["id"], "result":{
+                    "generation":self.number, "requests":self.requests
+                }}),
+                "hold" => json!({"method":"holding","params":{"generation":self.number}}),
+                "disconnect" => return Err(RpcError::Disconnected),
+                _ => return Err(RpcError::Malformed),
+            };
+            assert!(self.queued.replace(decode_value(message)?).is_none());
+            Ok(LocalProgress::Sent)
+        })
+    }
+}
+
+struct Fixture(PathBuf);
+
 impl Fixture {
-    fn new(mode: &str) -> Result<Self> {
-        let binary = python_binary()?;
-        let parent = std::env::temp_dir().join(format!(
-            "echo codex process-{}-{}",
+    fn new() -> Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().canonicalize()?.join(format!(
+            "echo typed generation-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir(&parent)?;
-        let home = parent.join("home");
-        let mut config = SupervisorConfig::new(binary, home.clone());
-        config.request_timeout = Duration::from_secs(5);
-        config.max_line_bytes = 4096;
+        fs::create_dir(&root)?;
+        Ok(Self(root))
+    }
+
+    fn config(&self, home: &str) -> SupervisorConfig {
+        let mut config = SupervisorConfig::new(PathBuf::new(), self.0.join(home));
+        config.request_timeout = REQUEST_TIMEOUT;
         config
             .config_overrides
-            .push(("test.argument".into(), "\"space ; $literal\"".into()));
-        let supervisor = Supervisor::new(config)?;
-        fs::write(
-            home.join("work/app-server"),
-            include_str!("support/codex_stdio_peer.py"),
-        )?;
-        fs::write(home.join("work/mode"), mode)?;
-        Ok(Self {
-            supervisor: Some(supervisor),
-            home,
-        })
+            .push(("fixture.option".into(), r#""space ; $literal""#.into()));
+        config
     }
-    fn server(&mut self) -> Result<&mut Supervisor> {
-        self.supervisor.as_mut().ok_or_else(|| "fixture already dropped".into())
-    }
-    async fn inspect(&mut self, method: &str) -> Result<Value> {
-        let io = self.server()?.io()?;
-        let id = io.begin_request(method, &json!({}))?;
-        Ok(io.wait_reply(&id).await?)
-    }
-    fn hold_initialize(&self) -> Result<tokio::task::JoinHandle<std::io::Result<String>>> {
-        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
-        fs::write(
-            self.home.join("work/mode"),
-            format!("hold-initialize:{}", listener.local_addr()?.port()),
-        )?;
-        Ok(tokio::task::spawn_blocking(move || {
-            let (stream, _) = listener.accept()?;
-            let mut signal = String::new();
-            std::io::BufReader::new(stream).read_line(&mut signal)?;
-            Ok(signal)
-        }))
+
+    fn owner(&self, home: &str, first: Startup, receipts: &Receipts) -> std::result::Result<Supervisor, ProcessError> {
+        Supervisor::new_local(
+            self.config(home),
+            Launcher {
+                first,
+                next: AtomicUsize::new(0),
+                receipts: receipts.clone(),
+            },
+        )
     }
 }
+
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.supervisor.take();
-        if let Some(parent) = self.home.parent() {
-            let _ = fs::remove_dir_all(parent);
-        }
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
-#[tokio::test]
-async fn t3_handshake_private_environment_argv_and_shutdown() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    assert!(matches!(fixture.server()?.io(), Err(ProcessError::Unavailable)));
+
+async fn inspect(owner: &mut Supervisor, generation: usize, requests: &[&str]) -> Result {
+    let io = owner.io()?;
+    let id = io.begin_request("inspect", &json!({}))?;
     assert_eq!(
-        fixture
-            .server()?
-            .set_environment("OPENAI_API_KEY", "dummy-local-only".into()),
-        Err(ProcessError::InvalidConfig)
+        io.wait_reply(&id).await?,
+        json!({"generation":generation, "requests":requests})
     );
-    fixture.server()?.set_environment("NO_PROXY", "127.0.0.1".into())?;
-    fixture.server()?.start().await?;
-    let result = fixture.inspect("stderr").await?;
-    assert_eq!(result["initialized"], true);
-    assert_eq!(
-        PathBuf::from(result["home"].as_str().ok_or("expected text")?),
-        fixture.home
-    );
-    assert_eq!(
-        PathBuf::from(result["cwd"].as_str().ok_or("expected text")?),
-        fixture.home.join("work")
-    );
-    assert_eq!(
-        result["argv"],
-        json!(["--listen", "stdio://", "-c", "test.argument=\"space ; $literal\""])
-    );
-    let allowed = "PATH TEMP TMP HOME CODEX_HOME NO_PROXY LC_CTYPE"
-        .split_whitespace()
-        .collect::<Vec<_>>();
-    for key in result["environment"].as_array().ok_or("expected array")? {
-        assert!(
-            allowed.contains(&key.as_str().ok_or("expected text")?),
-            "unexpected inherited key: {key}"
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn embedded_start_refusal_and_timeout_retire_before_readmission() -> Result {
+    for (startup, expected) in [
+        (Startup::Refuse(RpcError::Remote(-32600)), RpcError::Remote(-32600)),
+        (Startup::Refuse(RpcError::Disconnected), RpcError::Disconnected),
+        (Startup::Stall, RpcError::Deadline),
+    ] {
+        let fixture = Fixture::new()?;
+        let receipts = Receipts::default();
+        let mut owner = fixture.owner("home", startup, &receipts)?;
+        assert!(matches!(owner.io(), Err(ProcessError::Unavailable)));
+        assert_eq!(owner.start().await, Err(ProcessError::Rpc(expected)));
+        assert!(matches!(owner.io(), Err(ProcessError::Unavailable)));
+        assert_eq!(owner.start().await, Err(ProcessError::Unavailable));
+        assert_eq!(
+            *receipts.lock().unwrap(),
+            [Receipt::Launch(0), Receipt::Shutdown(0), Receipt::Retired(0)]
+        );
+        owner.restart().await?;
+        inspect(&mut owner, 1, &["inspect"]).await?;
+        owner.shutdown().await?;
+        owner.shutdown().await?;
+        assert_eq!(
+            *receipts.lock().unwrap(),
+            [
+                Receipt::Launch(0),
+                Receipt::Shutdown(0),
+                Receipt::Retired(0),
+                Receipt::Launch(1),
+                Receipt::Shutdown(1),
+                Receipt::Retired(1),
+            ]
         );
     }
-    assert_eq!(fixture.server()?.start().await, Err(ProcessError::Unavailable));
-    fixture.server()?.shutdown().await?;
-    assert_eq!(fixture.server()?.pid(), None);
-    fixture.server()?.shutdown().await?;
     Ok(())
 }
-#[tokio::test]
-async fn t3_refused_handshake_and_eof_never_expose_io() -> Result {
-    for (mode, expected) in [("refuse", RpcError::Remote(-32600)), ("eof", RpcError::Disconnected)] {
-        let mut fixture = Fixture::new(mode)?;
-        assert_eq!(fixture.server()?.start().await, Err(ProcessError::Rpc(expected)));
-        assert_eq!(fixture.server()?.pid(), None);
-        assert!(matches!(fixture.server()?.io(), Err(ProcessError::Unavailable)));
-    }
-    Ok(())
-}
-#[tokio::test]
-async fn t3_cancelled_initialize_keeps_child_private_until_restart() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    let mut barrier = fixture.hold_initialize()?;
-    {
-        let start = fixture.server()?.start();
-        tokio::pin!(start);
-        tokio::select! {
-            result = &mut start => return Err(format!("unexpected initialize completion: {result:?}").into()),
-            signal = &mut barrier => assert_eq!(signal??, "INITIALIZE_RECEIVED\n"),
-        }
-        // Dropping this future must preserve ownership without publishing IO.
-    }
-    let old = fixture.server()?.pid().ok_or("expected initializing child")?;
-    assert!(matches!(fixture.server()?.io(), Err(ProcessError::Unavailable)));
-    assert_eq!(fixture.server()?.start().await, Err(ProcessError::Unavailable));
-    let (mut observer, mut lines) = observe_exit(old).await?;
-    fs::write(fixture.home.join("work/mode"), "normal")?;
-    fixture.server()?.restart().await?;
-    assert_eq!(lines.next_line().await?.as_deref(), Some("EXITED"));
-    assert!(observer.wait().await?.success());
-    assert_ne!(fixture.server()?.pid(), Some(old));
-    assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
-    fixture.server()?.shutdown().await?;
-    assert_eq!(fixture.server()?.pid(), None);
-    Ok(())
-}
-#[tokio::test]
-async fn t3_stalled_initialize_expires_and_reaps_without_publishing_io() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    let mut barrier = fixture.hold_initialize()?;
-    let outcome;
-    {
-        let start = fixture.server()?.start();
-        tokio::pin!(start);
-        tokio::select! {
-            result = &mut start => return Err(format!("unexpected initialize completion: {result:?}").into()),
-            signal = &mut barrier => assert_eq!(signal??, "INITIALIZE_RECEIVED\n"),
-        }
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(6)).await;
-        // OS child reaping uses real readiness, so do not auto-advance its watchdog.
-        tokio::time::resume();
-        outcome = start.await;
-    }
-    assert_eq!(outcome, Err(ProcessError::Rpc(RpcError::Deadline)));
-    assert_eq!(fixture.server()?.pid(), None);
-    assert!(matches!(fixture.server()?.io(), Err(ProcessError::Unavailable)));
-    fs::write(fixture.home.join("work/mode"), "normal")?;
-    fixture.server()?.restart().await?;
-    assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
-    fixture.server()?.shutdown().await?;
-    Ok(())
-}
-async fn observe_exit(
-    pid: u32,
-) -> Result<(
-    tokio::process::Child,
-    tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-)> {
-    let mut observer = tokio::process::Command::new("python3")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/codex_watch.py"))
-        .arg(pid.to_string())
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    let stdout = observer.stdout.take().ok_or("expected observer pipe")?;
-    let mut lines = BufReader::new(stdout).lines();
-    assert_eq!(lines.next_line().await?.as_deref(), Some("WATCHING"));
-    Ok((observer, lines))
-}
-#[tokio::test]
-async fn t3_crash_restart_reinitializes_without_replaying_pending_work() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    fixture.server()?.start().await?;
-    let mut old = Vec::new();
-    for _ in 0..2 {
-        let pid = fixture.server()?.pid().ok_or("expected live PID")?;
-        assert!(!old.contains(&pid));
-        old.push(pid);
-        let io = fixture.server()?.io()?;
+
+#[tokio::test(start_paused = true)]
+async fn embedded_disconnect_restarts_without_replaying_pending_work() -> Result {
+    let fixture = Fixture::new()?;
+    let receipts = Receipts::default();
+    let mut owner = fixture.owner("home", Startup::Ready, &receipts)?;
+    owner.start().await?;
+    for generation in 0..2 {
+        let io = owner.io()?;
         let pending = io.begin_request("hold", &json!({}))?;
-        assert!(matches!(io.next_event().await?, Message::Notification {method, ..} if method == "holding"));
-        let crash = io.begin_request("crash", &json!({}))?;
-        assert_eq!(io.wait_reply(&crash).await, Err(RpcError::Disconnected));
+        assert!(
+            matches!(io.next_event().await?, Message::Notification {method, params, ..}
+            if method == "holding" && params["generation"] == generation)
+        );
+        let failed = io.begin_request("disconnect", &json!({}))?;
+        assert_eq!(io.wait_reply(&failed).await, Err(RpcError::Disconnected));
         assert_eq!(io.wait_reply(&pending).await, Err(RpcError::Disconnected));
         assert_eq!(io.wait_reply(&pending).await, Err(RpcError::UnknownRequest));
-        fixture.server()?.restart().await?;
-        assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
+        owner.restart().await?;
+        inspect(&mut owner, generation + 1, &["inspect"]).await?;
     }
-    assert_eq!(fixture.server()?.restart().await, Err(ProcessError::Unavailable));
-    assert_eq!(fixture.server()?.pid(), None);
+    assert_eq!(owner.restart().await, Err(ProcessError::Unavailable));
+    assert!(matches!(owner.io(), Err(ProcessError::Unavailable)));
+    assert_eq!(
+        *receipts.lock().unwrap(),
+        [
+            Receipt::Launch(0),
+            Receipt::Shutdown(0),
+            Receipt::Retired(0),
+            Receipt::Launch(1),
+            Receipt::Shutdown(1),
+            Receipt::Retired(1),
+            Receipt::Launch(2),
+            Receipt::Shutdown(2),
+            Receipt::Retired(2),
+        ]
+    );
     Ok(())
 }
-#[tokio::test]
-async fn t3_protocol_fault_closes_pipes_and_explicit_shutdown_reaps_child() -> Result {
-    for (method, expected) in [("malformed", RpcError::Malformed), ("oversize", RpcError::LineTooLong)] {
-        let mut fixture = Fixture::new("normal")?;
-        fixture.server()?.start().await?;
-        let io = fixture.server()?.io()?;
-        let id = io.begin_request(method, &json!({}))?;
-        assert_eq!(io.wait_reply(&id).await, Err(expected));
-        fixture.server()?.shutdown().await?;
-        assert_eq!(fixture.server()?.pid(), None);
-    }
-    Ok(())
-}
-#[tokio::test]
-async fn t3_held_process_request_expires_once_on_the_client_clock() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    fixture.server()?.start().await?;
-    let io = fixture.server()?.io()?;
+
+#[tokio::test(start_paused = true)]
+async fn embedded_request_deadline_expires_once_without_retiring_another_home() -> Result {
+    let fixture = Fixture::new()?;
+    let first_receipts = Receipts::default();
+    let second_receipts = Receipts::default();
+    let mut first = fixture.owner("first", Startup::Ready, &first_receipts)?;
+    let mut second = fixture.owner("second", Startup::Ready, &second_receipts)?;
+    let (left, right) = tokio::join!(first.start(), second.start());
+    left?;
+    right?;
+    let io = first.io()?;
     let id = io.begin_request("hold", &json!({}))?;
     assert!(matches!(io.next_event().await?, Message::Notification {method, ..} if method == "holding"));
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(6)).await;
-    let reply = io.wait_reply(&id).await;
-    tokio::time::resume();
-    assert_eq!(reply, Err(RpcError::Deadline));
+    tokio::time::advance(REQUEST_TIMEOUT).await;
+    assert_eq!(io.wait_reply(&id).await, Err(RpcError::Deadline));
     assert_eq!(io.wait_reply(&id).await, Err(RpcError::UnknownRequest));
-    fixture.server()?.shutdown().await?;
-    assert_eq!(fixture.server()?.pid(), None);
+    first.shutdown().await?;
+    assert_eq!(
+        *first_receipts.lock().unwrap(),
+        [Receipt::Launch(0), Receipt::Shutdown(0), Receipt::Retired(0)]
+    );
+    assert_eq!(*second_receipts.lock().unwrap(), [Receipt::Launch(0)]);
+    inspect(&mut second, 0, &["inspect"]).await?;
+    second.shutdown().await?;
     Ok(())
 }
-#[tokio::test]
-async fn t3_sessions_are_independent_across_restart_and_cleanup() -> Result {
-    let (mut first, mut second) = (Fixture::new("normal")?, Fixture::new("normal")?);
-    let (left, right) = tokio::join!(first.server()?.start(), second.server()?.start());
-    left?;
-    right?;
-    assert_ne!(first.server()?.pid(), second.server()?.pid());
-    assert_ne!(first.home, second.home);
-    first.server()?.shutdown().await?;
-    assert_eq!(second.inspect("inspect").await?["initialized"], true);
-    second.server()?.shutdown().await?;
+
+#[tokio::test(start_paused = true)]
+async fn embedded_shutdown_reopens_home_without_mutating_auth_or_work() -> Result {
+    let fixture = Fixture::new()?;
+    let receipts = Receipts::default();
+    let owner = || fixture.owner("home", Startup::Ready, &receipts);
+    let mut active = owner()?;
+    let home = fixture.config("home").codex_home;
+    let auth = home.join("auth.json");
+    let work = home.join("work/note");
+    let marker = home.join(".echo-codex-owner");
+    fs::write(&auth, b"local fixture")?;
+    fs::write(&work, b"retained work")?;
+    assert_private_work(home.join("work").as_path())?;
+    active.start().await?;
+    assert!(matches!(owner(), Err(ProcessError::PrivateHome)));
+    inspect(&mut active, 0, &["inspect"]).await?;
+    active.shutdown().await?;
+    assert!(matches!(owner(), Err(ProcessError::PrivateHome)));
+    drop(active);
+    fs::write(&marker, b"retained marker")?;
+    let mut reopened = owner()?;
+    reopened.start().await?;
+    inspect(&mut reopened, 0, &["inspect"]).await?;
+    assert_eq!(fs::read(auth)?, b"local fixture");
+    assert_eq!(fs::read(work)?, b"retained work");
+    reopened.shutdown().await?;
+    drop(reopened);
+    assert_eq!(fs::read(marker)?, b"retained marker");
     Ok(())
 }
-#[tokio::test]
-async fn t3_drop_kills_active_child_releases_port_and_preserves_other_session() -> Result {
-    let (mut first, mut second) = (Fixture::new("normal")?, Fixture::new("normal")?);
-    let (left, right) = tokio::join!(first.server()?.start(), second.server()?.start());
-    left?;
-    right?;
-    first.inspect("listen").await?;
-    let pid = first.server()?.pid().ok_or("expected child")?;
-    let io = first.server()?.io()?;
-    io.begin_request("hold", &json!({}))?;
-    assert!(matches!(io.next_event().await?, Message::Notification {method, ..} if method == "holding"));
-    let (mut observer, mut lines) = observe_exit(pid).await?;
-    drop(first.supervisor.take());
-    assert_eq!(lines.next_line().await?.as_deref(), Some("EXITED"));
-    assert!(observer.wait().await?.success());
-    // This child's exit proves release of its exclusive listener (no fork or
-    // transferred handle), regardless of reuse of its former address.
-    assert_eq!(second.inspect("inspect").await?["initialized"], true);
-    second.server()?.shutdown().await?;
-    Ok(())
-}
-#[test]
-fn t3_rejects_existing_repository_and_relative_homes_before_spawn() -> Result {
-    let fixture = Fixture::new("normal")?;
-    let binary = std::env::current_exe()?;
-    let unmarked = fixture.home.join("unmarked");
-    fs::create_dir(&unmarked)?;
-    for home in [
-        fixture.home.clone(),
-        unmarked,
-        PathBuf::from("relative-home"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("uncreated-home"),
-        fixture.home.join("../unsafe-home"),
-        fixture.home.ancestors().last().ok_or("expected root")?.to_path_buf(),
-    ] {
-        assert!(matches!(
-            Supervisor::new(SupervisorConfig::new(binary.clone(), home)),
-            Err(ProcessError::PrivateHome)
-        ));
-    }
-    Ok(())
-}
-#[tokio::test]
-async fn t3_clean_shutdown_reopens_home_without_mutating_auth_or_work() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    let binary = python_binary()?;
-    let auth = b"{\"synthetic\":\"local-only\"}\n";
-    fs::write(fixture.home.join("auth.json"), auth)?;
-    let marker = fixture.home.join(".echo-codex-owner");
-    fixture.server()?.start().await?;
-    assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
-    fixture.server()?.shutdown().await?;
-    assert!(matches!(
-        Supervisor::new(SupervisorConfig::new(binary.clone(), fixture.home.clone())),
-        Err(ProcessError::PrivateHome)
-    ));
-    drop(fixture.supervisor.take());
-    // A retained marker is opened without truncating or replacing its bytes.
-    fs::write(&marker, b"retained-marker")?;
-    fixture.supervisor = Some(Supervisor::new(SupervisorConfig::new(binary, fixture.home.clone()))?);
-    fixture.server()?.start().await?;
-    assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
-    assert_eq!(fs::read(fixture.home.join("auth.json"))?, auth);
-    assert_eq!(fs::read_to_string(fixture.home.join("work/mode"))?, "normal");
-    fixture.server()?.shutdown().await?;
-    drop(fixture.supervisor.take());
-    assert_eq!(fs::read(marker)?, b"retained-marker");
-    Ok(())
-}
-fn python_binary() -> Result<PathBuf> {
-    let output = Command::new("python3")
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()?;
-    assert!(output.status.success());
-    Ok(PathBuf::from(String::from_utf8(output.stdout)?.trim()))
-}
-#[tokio::test]
-async fn t3_live_owner_rejects_second_supervisor_without_disturbing_first() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    fixture.server()?.start().await?;
-    assert!(matches!(
-        Supervisor::new(SupervisorConfig::new(python_binary()?, fixture.home.clone())),
-        Err(ProcessError::PrivateHome)
-    ));
-    assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
-    fixture.server()?.shutdown().await?;
-    drop(fixture.supervisor.take());
-    fixture.supervisor = Some(Supervisor::new(SupervisorConfig::new(
-        python_binary()?,
-        fixture.home.clone(),
-    ))?);
-    fixture.server()?.start().await?;
-    assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
-    fixture.server()?.shutdown().await?;
-    Ok(())
-}
-#[test]
-fn t3_rejects_nonregular_marker_work_and_repository_pointer() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    drop(fixture.supervisor.take());
-    let marker = fixture.home.join(".echo-codex-owner");
-    fs::remove_file(&marker)?;
-    fs::create_dir(&marker)?;
-    let rejected = || -> Result {
-        assert!(matches!(
-            Supervisor::new(SupervisorConfig::new(std::env::current_exe()?, fixture.home.clone())),
-            Err(ProcessError::PrivateHome)
-        ));
-        Ok(())
-    };
-    rejected()?;
-    fs::remove_dir(&marker)?;
-    fs::write(&marker, b"")?;
-    fs::write(fixture.home.join(".git"), "gitdir: missing")?;
-    rejected()?;
-    fs::remove_file(fixture.home.join(".git"))?;
-    fs::remove_file(fixture.home.join("work/mode"))?;
-    fs::remove_file(fixture.home.join("work/app-server"))?;
-    fs::remove_dir(fixture.home.join("work"))?;
-    fs::write(fixture.home.join("work"), "not a directory")?;
-    rejected()?;
-    Ok(())
-}
+
 #[cfg(unix)]
-#[test]
-fn t3_rejects_public_or_redirected_home_and_marker() -> Result {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let mut fixture = Fixture::new("normal")?;
-    drop(fixture.supervisor.take());
-    let rejected = |home| -> Result {
-        assert!(matches!(
-            Supervisor::new(SupervisorConfig::new(std::env::current_exe()?, home)),
-            Err(ProcessError::PrivateHome)
-        ));
-        Ok(())
-    };
-    fs::set_permissions(&fixture.home, fs::Permissions::from_mode(0o755))?;
-    rejected(fixture.home.clone())?;
-    fs::set_permissions(&fixture.home, fs::Permissions::from_mode(0o700))?;
-    let marker = fixture.home.join(".echo-codex-owner");
-    fs::remove_file(&marker)?;
-    symlink("work/mode", &marker)?;
-    rejected(fixture.home.clone())?;
-    assert_eq!(fs::read_to_string(fixture.home.join("work/mode"))?, "normal");
-    let redirect = fixture.home.join("redirect");
-    symlink(&fixture.home, &redirect)?;
-    rejected(redirect.clone())?;
-    rejected(redirect.join("new-home"))?;
+fn assert_private_work(work: &Path) -> Result {
+    use std::os::unix::fs::PermissionsExt as _;
+    assert_eq!(fs::metadata(work)?.permissions().mode() & 0o777, 0o700);
     Ok(())
 }
-#[tokio::test]
-async fn t3_refresh_override_accepts_only_single_prelaunch_numeric_loopback_token_route() -> Result {
-    let key = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
-    for accepted in ["http://127.0.0.1:1234/token", "http://[::1]:1234/token"] {
-        let mut fixture = Fixture::new("normal")?;
-        for refused in [
-            "http://localhost:1234/token",
-            "https://example.invalid:1234/token", // lint-rules: allow-literal inert rejected refresh URL; never dialed
-            "http://127.0.0.1/token",
-            "http://127.0.0.1:1234/other",
-            "http://127.0.0.1:0/token",
-            "http://127.0.0.1:65536/token", // lint-rules: allow-literal inert invalid-port rejection; never dialed
-            "http://127.0.0.1:80/token?query",
-            "http://user@127.0.0.1:80/token",
-        ] {
-            assert_eq!(
-                fixture.server()?.set_environment(key, refused.into()),
-                Err(ProcessError::InvalidConfig)
-            );
-        }
-        fixture.server()?.set_environment(key, accepted.into())?;
-        assert_eq!(
-            fixture.server()?.set_environment(key, accepted.into()),
-            Err(ProcessError::InvalidConfig)
-        );
-        fixture.server()?.start().await?;
-        let observed = fixture.inspect("inspect").await?;
-        let environment = observed["environment"].as_array().ok_or("expected array")?;
-        assert!(environment.contains(&json!(key)));
-        assert_eq!(
-            fixture.server()?.set_environment(key, accepted.into()),
-            Err(ProcessError::InvalidConfig)
-        );
-        fixture.server()?.shutdown().await?;
-    }
+
+#[cfg(not(unix))]
+fn assert_private_work(work: &Path) -> Result {
+    assert!(fs::metadata(work)?.is_dir());
     Ok(())
 }

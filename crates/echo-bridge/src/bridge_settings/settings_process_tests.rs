@@ -109,13 +109,20 @@ fn settings_process_final_gate_observes_cleanup_control_and_durable_kill() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn t3_settings_process_real_exec_keeps_pid_image_argv_and_stdin() {
-    use std::io::BufReader;
-    use std::process::Stdio;
     const CHILD: &str = "ECHO_SETTINGS_EXEC_WITNESS";
     if let Some(path) = std::env::var_os(CHILD) {
         exec_child(std::path::Path::new(&path)).await;
         return;
     }
+    for ca in [None, Some("/synthetic/ca.pem")] {
+        exec_parent(CHILD, ca);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exec_parent(child_env: &str, ca: Option<&str>) {
+    use std::io::BufReader;
+    use std::process::Stdio;
     let directory = tempfile::tempdir().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -123,7 +130,9 @@ async fn t3_settings_process_real_exec_keeps_pid_image_argv_and_stdin() {
             "bridge_settings::settings_process::tests::t3_settings_process_real_exec_keeps_pid_image_argv_and_stdin",
             "--nocapture",
         ])
-        .env(CHILD, directory.path().join("phase"))
+        .env(child_env, directory.path().join("phase"))
+        .env("ECHO_SETTINGS_EXEC_CA", ca.unwrap_or_default())
+        .env("CODEX_CA_CERTIFICATE", "/synthetic/inherited.pem")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -138,13 +147,16 @@ async fn t3_settings_process_real_exec_keeps_pid_image_argv_and_stdin() {
     // announces readiness before we close it; EOF must give clean shutdown.
     drop(child.stdin.take());
     let ended = witness(&mut output);
-    assert_eq!(ended, serde_json::json!({"eof": true}));
+    assert_eq!(
+        ended,
+        serde_json::json!({"eof": true, "ca": ca.unwrap_or("/synthetic/inherited.pem")})
+    );
     assert!(child.wait().unwrap().success());
 }
 
 #[cfg(target_os = "linux")]
 async fn exec_child(path: &std::path::Path) {
-    let shutdown = shutdown().unwrap();
+    let ca = std::env::var("ECHO_SETTINGS_EXEC_CA").unwrap();
     let value = serde_json::json!({
         "pid": std::process::id(),
         "exe": std::fs::read_link("/proc/self/exe").unwrap(),
@@ -153,11 +165,22 @@ async fn exec_child(path: &std::path::Path) {
     if !path.exists() {
         std::fs::write(path, b"exec requested").unwrap();
         emit(&value);
+        if !ca.is_empty() {
+            let result = ProcessImage::prepare_codex_ca(&ca);
+            unreachable!("CA exec unexpectedly returned: {result:?}");
+        }
+        let _shutdown = shutdown().unwrap();
         let result = ProcessImage::capture().replace();
         unreachable!("exec unexpectedly returned: {result:?}");
     }
+    if !ca.is_empty() {
+        ProcessImage::prepare_codex_ca(&ca).unwrap();
+    }
     emit(&value);
-    emit(&serde_json::json!({"eof": shutdown.await.unwrap()}));
+    emit(&serde_json::json!({
+        "eof": shutdown().unwrap().await.unwrap(),
+        "ca": std::env::var("CODEX_CA_CERTIFICATE").unwrap(),
+    }));
 }
 
 #[cfg(target_os = "linux")]
