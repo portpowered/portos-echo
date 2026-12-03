@@ -25,7 +25,7 @@ async fn exercise(fast: bool) -> Vec<Value> {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut config = configure(root, listener.local_addr().unwrap().port());
+    let mut config = configure_stdio(root, listener.local_addr().unwrap().port());
     let base = root.join("bridge.toml");
     let home = root.join("agent-home");
     let settings = home.join("settings.toml");

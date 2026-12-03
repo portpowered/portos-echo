@@ -50,7 +50,7 @@ async fn health(path: &Path) -> Value {
 }
 
 fn configure(root: &Path, origin: &str) -> (echo_config::BridgeConfig, Vec<u8>) {
-    let codex = super::voice::configure(root, 1);
+    let codex = super::voice::configure_stdio(root, 1);
     let home = codex.home.unwrap();
     drop(Supervisor::new(SupervisorConfig::new(binary(), home.clone())).unwrap());
     let auth = auth();

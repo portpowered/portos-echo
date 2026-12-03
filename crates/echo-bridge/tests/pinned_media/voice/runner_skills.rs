@@ -236,7 +236,7 @@ async fn tick_clock(stdin: &mut tokio::process::ChildStdin, stdout: &mut Output)
 }
 
 pub(super) fn configure_skills(root: &Path, port: u16, selection: Option<&str>) -> CodexConfig {
-    let config = configure(root, port);
+    let config = configure_stdio(root, port);
     let wrapper = root.join("skills-observer");
     fs::write(&wrapper, include_bytes!("runner_skills_stdio.py")).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();

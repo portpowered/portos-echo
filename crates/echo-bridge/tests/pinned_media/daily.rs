@@ -120,7 +120,7 @@ impl MediaPeer for Media {
 }
 
 fn configure(root: &Path, spoof: &echo_spoof_mcp::Spoof, cap: u64) -> echo_config::BridgeConfig {
-    voice::configure(root, 16700);
+    voice::configure_stdio(root, 16700);
     let mut config = echo_config::BridgeConfig::load(root.join("bridge.toml")).unwrap();
     config.live.credential_file = root.join("key");
     config.screen.pairing_token_file = root.join("screen-token");

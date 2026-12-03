@@ -1,5 +1,6 @@
 //! T3 public executable: pin + real media + loopback Wyoming, controlled clock.
 use super::*;
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, ProcessError};
 use std::io::Write as _;
 mod end_call;
 #[cfg(target_os = "linux")]
@@ -73,22 +74,27 @@ async fn exercise(ending: Ending) {
     assert_eq!(observed, json!({"transcripts": ending.runs()}));
     drop(input);
     assert!(provider.wait().await.unwrap().success());
-    // The actual executable reaped its supervisor and released exclusive ownership.
-    drop(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.binary.unwrap(),
-            config.home.unwrap(),
-        ))
-        .unwrap(),
-    );
+    // The executable has shut its generation down and released the API-key home.
+    drop(api_home(&config).unwrap());
 }
 
+#[cfg(feature = "codex-embed")]
 pub(super) fn configure(root: &Path, port: u16) -> CodexConfig {
-    let config = CodexConfig {
-        binary: Some(binary()),
-        home: Some(root.join("home")),
-        ..CodexConfig::default()
-    };
+    write_config(root, port, "launch = 'embedded'\n")
+}
+
+#[cfg(not(feature = "codex-embed"))]
+pub(super) use configure_stdio as configure;
+
+pub(super) fn configure_stdio(root: &Path, port: u16) -> CodexConfig {
+    let pin = binary();
+    let mut config = write_config(root, port, &format!("binary = '{}'\n", pin.display()));
+    config.binary = Some(pin);
+    config
+}
+
+fn write_config(root: &Path, port: u16, launch: &str) -> CodexConfig {
+    let home = root.join("home");
     std::fs::write(root.join("key"), "dummy-local-only\n").unwrap();
     std::fs::write(root.join("screen-token"), "synthetic-screen-pair").unwrap();
     // Reply/control fixtures retain their baseline; wake tests own chime proof.
@@ -108,14 +114,13 @@ pub(super) fn configure(root: &Path, port: u16) -> CodexConfig {
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
     std::fs::write(
         root.join("bridge.toml"),
-        format!(
-            "{text}\n[codex]\nhome = '{}'\nbinary = '{}'\n",
-            config.home.as_ref().unwrap().display(),
-            config.binary.as_ref().unwrap().display()
-        ),
+        format!("{text}\n[codex]\nhome = '{}'\n{launch}", home.display()),
     )
     .unwrap();
-    config
+    CodexConfig {
+        home: Some(home),
+        ..CodexConfig::default()
+    }
 }
 
 async fn executable(
@@ -219,7 +224,23 @@ fn settle_receipt(observed: &Value, pending: &mut bool, completed: &mut bool, ru
 }
 
 pub(super) fn launch(root: &Path, origin: &str) -> tokio::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_echo-bridge"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_echo-bridge"));
+    // Keep the embedded refresh and proxy policy in the executable's
+    // environment. Each journey routes every provider request to its own fake.
+    command.env_clear().env("HOME", root);
+    command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
+    for proxy in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ] {
+        command.env(proxy, origin);
+    }
+    command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
+    command
         .current_dir(root)
         .args([
             "--config",
@@ -255,13 +276,13 @@ async fn admit(
         r#"{"event":"bridge.ready"}"#
     );
     // A second owner cannot acquire the active executable's home.
-    assert!(matches!(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.binary.clone().unwrap(),
-            config.home.clone().unwrap()
-        )),
-        Err(echo_codex::codex_supervisor::ProcessError::PrivateHome)
-    ));
+    assert!(matches!(api_home(config), Err(ProcessError::PrivateHome)));
+}
+
+fn api_home(config: &CodexConfig) -> Result<LocalHome, ProcessError> {
+    let mut owner = SupervisorConfig::new(PathBuf::new(), config.home.clone().unwrap());
+    owner.home_mode = HomeMode::ApiKey;
+    LocalHome::reserve(&owner)
 }
 
 async fn wake(satellite: &mut TcpStream) {
