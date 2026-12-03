@@ -1,7 +1,8 @@
 // The paired page in headless Chromium at 960x600 for the captions
 // full-stack test (design 2026-12-02-agent-captions, section 7.1). The Rust
 // test starts it with the page's URL and reads one JSON line per record:
-//   {"kind":"ready"}                       the page is up and observed
+//   {"kind":"ready"}                       the page is up, observed, and its
+//                                          event stream is attached
 //   {"kind":"strip","at":ms,"lines":[..]}  the strip's text changed; `at` is
 //                                          Date.now() at the change, and
 //                                          `ruby` lists [text, reading] pairs
@@ -35,10 +36,26 @@ await context.route("**/*", (route) =>
         ? route.continue()
         : route.abort(),
 );
+// The screen server answers a stream's request only once it has attached the
+// stream, and a stream that joins later gets no caption sent before it. So
+// the page is ready when its event stream has opened, not when it has loaded.
+await context.addInitScript(() => {
+    const Native = window.EventSource;
+    window.captionStreamOpened = false;
+    window.EventSource = class extends Native {
+        constructor(...args) {
+            super(...args);
+            this.addEventListener("open", () => {
+                window.captionStreamOpened = true;
+            });
+        }
+    };
+});
 const page = await context.newPage();
 await page.exposeFunction("captionStrip", (record) => print(record));
 await page.goto(url);
 await page.waitForSelector(".caption-strip", { state: "attached" });
+await page.waitForFunction(() => window.captionStreamOpened);
 await page.evaluate(() => {
     const strip = document.querySelector(".caption-strip");
     let last = "[]";
