@@ -1,7 +1,6 @@
 //! T3: delivered CLI, controlled stdio account process and paired loopback screen.
 use super::*;
 mod configured;
-mod device;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[path = "fixture/embedded_signin.rs"]
 mod embedded_signin;

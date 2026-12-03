@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
+    io::{AsyncReadExt, AsyncWriteExt},
     sync::watch,
 };
 
@@ -28,7 +28,8 @@ mod settings;
 mod trace_exits;
 mod trace_failures;
 mod trace_isolation;
-use fixture::{Fixture, Screen, ready, screen_address, screen_state, trace};
+use super::test_observers::{Screen, ready, screen_address, screen_state, trace};
+use fixture::Fixture;
 use media_peer::Media;
 use peer::{Launcher, Peer, Scenario};
 

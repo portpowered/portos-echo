@@ -29,6 +29,9 @@ use tokio::{
 const AUTH: &[u8] = b"synthetic unchanged startup credentials";
 const CONNECTED: [Command; 4] = [Command::Connect, Command::Capture, Command::Probe, Command::Close];
 
+#[path = "device_tests/mod.rs"]
+mod device_tests;
+
 #[derive(Clone, Copy)]
 enum Reply {
     Chatgpt,
@@ -47,6 +50,7 @@ struct Backend {
     account_read: Notify,
     started: AtomicUsize,
     joined: AtomicUsize,
+    voice_catalogs: AtomicUsize,
 }
 
 impl Backend {
@@ -57,7 +61,18 @@ impl Backend {
             account_read: Notify::new(),
             started: AtomicUsize::new(0),
             joined: AtomicUsize::new(0),
+            voice_catalogs: AtomicUsize::new(0),
         })
+    }
+
+    async fn scope<T>(self: &Arc<Self>, work: impl std::future::Future<Output = T>) -> T {
+        let backend = self.clone();
+        TEST_LAUNCHER
+            .scope(
+                Box::new(move |config| Supervisor::new_local(config, Launcher(backend.clone()))),
+                work,
+            )
+            .await
     }
 
     async fn read(&self, id: &Value) -> Option<Value> {
@@ -144,7 +159,10 @@ impl LocalTransport for Transport {
                         assert_eq!(request["params"], json!({"refreshToken":false}));
                         self.0.read(id).await
                     }
-                    "thread/realtime/listVoices" => Some(json!({"id":id,"result":{"voices":{"v3":["maple"]}}})),
+                    "thread/realtime/listVoices" => {
+                        self.0.voice_catalogs.fetch_add(1, Ordering::SeqCst);
+                        Some(json!({"id":id,"result":{"voices":{"v3":["maple"]}}}))
+                    }
                     method => panic!("unexpected startup method {method}"),
                 };
                 self.1 = response.map(decode_value).transpose()?;
@@ -301,18 +319,14 @@ async fn exercise(reply: Reply, generations: usize, inspect: impl AsyncFnOnce(&F
     )
     .unwrap();
     let (stop, stopping) = oneshot::channel();
-    let backend = fixture.backend.clone();
-    let work = TEST_LAUNCHER.scope(
-        Box::new(move |config| Supervisor::new_local(config, Launcher(backend.clone()))),
-        prepared.execute(
-            FakeConnector::new(fixture.observer.clone()),
-            async || -> Result<echo_media::Peer, Error> { unreachable!("no wake, no media") },
-            vec![],
-            async {
-                stopping.await.unwrap();
-            },
-        ),
-    );
+    let work = fixture.backend.scope(prepared.execute(
+        FakeConnector::new(fixture.observer.clone()),
+        async || -> Result<echo_media::Peer, Error> { unreachable!("no wake, no media") },
+        vec![],
+        async {
+            stopping.await.unwrap();
+        },
+    ));
     let observe = async {
         inspect(&fixture).await;
         stop.send(()).unwrap();
