@@ -67,7 +67,8 @@ still applies the baseline lock with no resolver exceptions.
 The supervisor starts the device role while Android startup services run in a
 separate child group. Alexa takeover disables only enabled packages from the
 [Athena package list](https://github.com/portpowered/echo-dot-assist/blob/7e0c758/devices/athena/device.conf)
-and saves the original package states and Android settings in
+plus the fork's HOME app `org.hassmic.home`, so `org.portos.echoscreen` is the
+only HOME, and saves the original package states and Android settings in
 `bin/.boot/alexa.json`. Each original is synced before its mutation. The
 installer can stop the supervisor and invoke the trusted boot image as root
 with `__boot-launch restore-alexa`. Restore returns explicit enables to
