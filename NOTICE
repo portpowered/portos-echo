@@ -4,3 +4,10 @@ Copyright 2025 OpenAI
 This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
 Copyright (c) 2016-2022 Florian Dehau
 Copyright (c) 2023-2025 The Ratatui Developers
+
+echo-ruby compiles in reading tables derived from mecab-ipadic 2.7.0-20070801
+(Copyright 2000-2003 Nara Institute of Science and Technology; ICOT Free
+Software provisions), the Unicode Han Database 18.0.0 (Copyright 1991-2026
+Unicode, Inc.; Unicode License v3) and phrase-pinyin-data 0.20.1 (Copyright
+2017 mozillazg; MIT). Their licence texts, which accompany every copy, are in
+third_party/echo-ruby-data/.

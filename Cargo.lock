@@ -5760,6 +5760,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "echo-ruby"
+version = "0.1.0"
+dependencies = [
+ "echo-screen-contract",
+ "serde_json",
+]
+
+[[package]]
 name = "echo-screen-contract"
 version = "0.1.0"
 dependencies = [

@@ -108,6 +108,7 @@ Add each new tracked documentation page to this index in the same change.
 - [A2 Wi-Fi device socket](adr/0040-a2-wifi-device-socket.md)
 - [A2 rooted Athena installation](adr/0041-a2-rooted-install.md)
 - [A2UI 1.0 for agent-driven screen content](adr/0044-a2ui-screen-content.md)
+- [Built-in reading dictionaries for captions](adr/0045-echo-ruby-readings.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 
