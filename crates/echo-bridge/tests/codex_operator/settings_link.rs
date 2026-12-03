@@ -10,10 +10,12 @@ pub(super) use replacement::{controlled_grant, replacement_grant};
 #[ignore = "T3 uses the prebuilt embedded bridge and loopback OAuth/settings HTTP"]
 async fn t3_settings_runtime_projects_link_unlink_without_token_acquisition() {
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
-    let mock = Mock::bind().await.unwrap();
+    let epoch = 1_800_000_000;
+    let mock = Mock::bind_at_epoch(epoch).await.unwrap();
+    mock.state.lock().unwrap().elapsed = Some(0);
     let path = fixture.root().join("trace");
     configure(&fixture, &mock.base);
-    let mut process = spawn(&fixture, 1_800_000_000);
+    let mut process = spawn(&fixture, epoch);
     let _satellite = configured::embedded_ready(&fixture, &mut process).await;
     let address = screen_address(&path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
@@ -26,6 +28,7 @@ async fn t3_settings_runtime_projects_link_unlink_without_token_acquisition() {
     let url = operator_url(&path);
     let approve = async {
         while bridge_wire_screen::state(&mut screen).await["state"] != "link_code" {}
+        mock.state.lock().unwrap().elapsed = Some(5);
         idle_probe::advance(&mut process, 5000).await;
     };
     tokio::join!(operate(&client, &url, "link", "linked"), approve);
