@@ -20,7 +20,13 @@ struct Rule {
 const RULES: &[Rule] = &[
     Rule {
         id: "R1",
-        sources: &["echo-contracts", "echo-config", "echo-screen-contract", "echo-link", "echo-ruby"],
+        sources: &[
+            "echo-contracts",
+            "echo-config",
+            "echo-screen-contract",
+            "echo-link",
+            "echo-ruby",
+        ],
         except_sources: &[],
         targets: &[
             "tokio",
