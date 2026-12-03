@@ -131,19 +131,13 @@ setup_wake_prefix() {
 
 setup_confirmation() {
   if [ "$1" = confirm-cursor ]; then
-    [ "$#" = 1 ] || return 1
-    wake=$(setup_wake wake-cursor) || return 1
-    run=$(setup_wake run-cursor) || return 1
+    [ "$#" = 1 ] && wake=$(setup_wake wake-cursor) && run=$(setup_wake run-cursor) || return 1
     # Detect replacement/rewrite during the paired capture too.
-    setup_wake wake-check "$wake" >/dev/null || return 1
-    setup_wake run-check "$run" >/dev/null || return 1
-    printf '%s\n%s\n' "$wake" "$run"
+    setup_wake wake-check "$wake" >/dev/null && setup_wake run-check "$run" >/dev/null || return 1
   else
-    [ "$#" = 3 ] || return 1
-    wake=$(setup_wake wake-check "$2") || return 1
-    run=$(setup_wake run-check "$3") || return 1
-    printf '%s\n%s\n' "$wake" "$run"
+    [ "$#" = 3 ] && wake=$(setup_wake wake-check "$2") && run=$(setup_wake run-check "$3") || return 1
   fi
+  printf '%s\n' "$wake" "$run"
 }
 
 setup_disk_command() {
@@ -206,21 +200,34 @@ f trace bridge.trace.2
 PRIVATE_CARRY_POLICY
 }
 
+# Source echo-install-lab-residue.sh alongside this adapter for setup_recover_lab_fifo.
+setup_lab_capacity() (
+  if command -v setup_lab_proof >/dev/null 2>&1; then
+    setup_lab_proof "$1"
+    return
+  fi
+  for name in bridge.toml.lab-owner lab-stdin lab-holder.pid lab-stdout.log lab-stderr.log; do
+    artifact=$1/echo-bridge/private/$name
+    [ -e "$artifact" ] || [ -L "$artifact" ] || continue
+    printf '%s\n' ambiguous
+    return 1
+  done
+)
+
 setup_capacity_classes() (
-  private=$1
+  class_root=$1
   {
     setup_private_carry_policy | while read -r kind class pattern; do
       # Keep the historical diagnostics. The new tmp tree may contain links.
       [ "$pattern" != codex-home/tmp ] || continue
-      entry=$private/$pattern
+      entry=$class_root/$pattern
+      bytes=0
       if [ "$kind" = d ]; then
-        bytes=0
         if [ ! -L "$entry" ] && [ -d "$entry" ]; then
           bytes=$(setup_capacity_tree "$entry") || exit 1
         fi
       else
         parent=${entry%/*}
-        bytes=0
         if [ -d "$parent" ]; then
           bytes=$({
             find "$parent" -maxdepth 1 -type f -name "${entry##*/}" -exec stat -c %s {} + &&
@@ -245,11 +252,15 @@ setup_capacity_classes() (
 )
 
 setup_capacity_private() (
-  private=$1 mode=$2 prune_tmp=$3 prune_api_tmp=$4
+  mode=$1
   set -- -o -path "$private/run" -o -path "$private/bridge.pid" -o -path "$private/bridge.trace" \
     -o -path "$private/stop" -o -path "$private/finished"
   if [ "$prune_api_tmp" = 1 ]; then
     set -- "$@" -o -type d -path "$private/codex-home-api-key/tmp"
+  fi
+  if [ -n "$residue" ]; then
+    set -- "$@" -o -path "$private/bridge.toml.lab-owner" -o -path "$private/lab-stdin" \
+      -o -path "$private/lab-holder.pid" -o -path "$private/lab-stdout.log" -o -path "$private/lab-stderr.log"
   fi
   policy=$(setup_private_carry_policy) || return 1
   while read -r kind class pattern; do
@@ -271,38 +282,26 @@ EOF
   setup_capacity_tree "$private" "$@"
 )
 
+setup_capacity_roots() {
+  for root; do
+    [ -e "$root" ] || [ -L "$root" ] || continue
+    test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
+  done
+}
+
 setup_capacity_carry() (
-  local_data=$1
-  route=$2
-  mode=$3 carry_private=$4 prune_tmp=$5 prune_api_tmp=$6
-  source=$local_data/echo-bridge
-  private=$source/private
   case $route in
     legacy)
       # The legacy installer retains private/home in place and snapshots the old release.
-      set -- "$source/bin" "$source/apk" "$source/scripts" "$source/MANIFEST"
+      for entry in bin apk scripts MANIFEST; do setup_capacity_tree "$source/$entry" || return 1; done
       ;;
     a2)
-      # A2 reuses target trees left in place by retirement.
-      set --
-      target=$local_data/echo
-      for root in "$target" "$target/home" "$target/private"; do
-        if [ -e "$root" ] || [ -L "$root" ]; then
-          test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
-        fi
-      done
-      if [ ! -e "$target/home" ] && [ ! -L "$target/home" ]; then
-        set -- "$source/home"
-      fi
-      if [ "$carry_private" = 1 ]; then
-        setup_capacity_private "$private" "$mode" "$prune_tmp" "$prune_api_tmp" || return 1
-      fi
+      setup_capacity_roots "$target" "$target/home" "$target/private" || return 1
+      [ "$carry_private" = 0 ] || setup_capacity_private "$1" || return 1
+      if [ ! -e "$target/home" ] && [ ! -L "$target/home" ]; then setup_capacity_tree "$source/home" || return 1; fi
       ;;
     *) return 1 ;;
   esac
-  for entry; do
-    setup_capacity_tree "$entry" || return 1
-  done
   printf 'complete\n'
 )
 
@@ -322,19 +321,19 @@ setup_managed_api_home() (
 
 setup_install_capacity() (
   local_data=$1 route=$2 strict=${3:-}
-  source=$local_data/echo-bridge
-  private=$source/private
-  home=$private/codex-home
+  source=$local_data/echo-bridge target=$local_data/echo
+  private=$source/private home=$source/private/codex-home
   test ! -L "$local_data" && test -d "$local_data" && test -r "$local_data" && test -x "$local_data" || return 1
-  for root in "$source" "$private" "$home"; do
-    if [ -e "$root" ] || [ -L "$root" ]; then
-      test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
-    fi
-  done
-  carry_private=0 prune_tmp=0 prune_api_tmp=0
+  carry_private=0 prune_tmp=0 prune_api_tmp=0 residue=
+  setup_capacity_roots "$source" "$private" "$home" || return 1
   if [ "$route" = a2 ]; then
     test ! -L "$home/tmp" || return 1
-    if [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
+    residue=$(setup_lab_capacity "$local_data") || {
+      case $residue in active | ambiguous) printf 'lab_residue=%s\n' "$residue" ;; *) return 1 ;; esac
+      return 0
+    }
+    # A retired A2 private tree can coexist with a live fork owner.
+    if [ ! -e "$target/private" ] && [ ! -L "$target/private" ]; then
       carry_private=1 api=$private/codex-home-api-key
       test ! -L "$api" && test ! -L "$api/tmp" || return 1
       # Use the same opt-in to pruning for both walks, even if tmp appears mid-probe.
@@ -343,25 +342,26 @@ setup_install_capacity() (
     fi
   fi
   free=$(sh -c "$(setup_disk_command)") || return 1
-  carry=$(setup_capacity_carry "$local_data" "$route" full "$carry_private" "$prune_tmp" "$prune_api_tmp" | setup_capacity_sum) || return 1
+  carry=$(setup_capacity_carry full | setup_capacity_sum) || return 1
   filtered=$carry
   if [ "$carry_private" = 1 ]; then
     # Cache diagnostics can change independently while the bridge is running.
-    filtered=$(setup_capacity_carry "$local_data" "$route" filtered "$carry_private" "$prune_tmp" "$prune_api_tmp" | setup_capacity_sum) || return 1
+    filtered=$(setup_capacity_carry filtered | setup_capacity_sum) || return 1
   fi
   classes=$(setup_capacity_classes "$private") || return 1
+  if [ "$route" = a2 ] && ! { checked=$(setup_lab_capacity "$local_data") && [ "$checked" = "$residue" ]; }; then
+    printf '%s\n' 'lab_residue=ambiguous'
+    return
+  fi
   read -r tmp cache sqlite logs trace <<EOF
 $classes
 EOF
   printf 'disk_free_kib=%s\ncarry_present_bytes=%s\ncarry_filtered_bytes=%s\n' "$free" "$carry" "$filtered"
   printf 'codex-home/.tmp_bytes=%s\ncodex-home/cache_bytes=%s\ncodex-home/logs_*.sqlite_bytes=%s\n' "$tmp" "$cache" "$sqlite"
   printf 'bridge.log_rotations_bytes=%s\nbridge.trace_rotations_bytes=%s\n' "$logs" "$trace"
-  if [ "$prune_tmp" = 1 ]; then
-    printf 'codex-home/tmp_pruned=1\n'
-  fi
-  if [ "$prune_api_tmp" = 1 ]; then
-    printf 'codex-home-api-key/tmp_pruned=1\n'
-  fi
+  if [ -n "$residue" ]; then printf '%s\n' 'lab_residue=stopped'; fi
+  if [ "$prune_tmp" = 1 ]; then printf 'codex-home/tmp_pruned=1\n'; fi
+  if [ "$prune_api_tmp" = 1 ]; then printf 'codex-home-api-key/tmp_pruned=1\n'; fi
 )
 
 setup_doctor() {

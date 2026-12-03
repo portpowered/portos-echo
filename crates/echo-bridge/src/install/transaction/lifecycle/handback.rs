@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::super::super::files::CORE;
 use super::{Files, ROOT, Result, files, layout, payload};
-use payload::private_carry::{self, API_HOME, API_TMP_CAPABILITY, ApiHome, PRIMARY_HOME};
+use payload::private_carry::{self, API_HOME, API_TMP_CAPABILITY, ApiHome, LabResidue, PRIMARY_HOME};
 
 const LEGACY_ROOT: &str = "/data/local/echo-bridge";
 const DATA: [&str; 2] = [layout::PRIVATE, layout::HOME];
@@ -23,8 +23,11 @@ enum PrivateScope {
 }
 
 #[derive(Clone, Copy)]
-enum DigestScope {
-    Private(PrivateScope),
+enum DigestScope<'a> {
+    Private {
+        scope: PrivateScope,
+        residue: &'a LabResidue,
+    },
     CodexHome,
     Full,
 }
@@ -49,13 +52,28 @@ fn fork_has_managed_api_home(files: &Files<'_>) -> Result<bool> {
 fn signatures(files: &Files<'_>, private_scope: PrivateScope) -> Result<String> {
     let mut combined = String::new();
     for name in DATA {
-        let scope = if name == layout::PRIVATE {
-            DigestScope::Private(private_scope)
-        } else {
-            DigestScope::Full
-        };
         match payload::legacy_dir(files, name)? {
-            Some(source) => combined.push_str(&files::hex_digest(&digest_tree(&source, 32, scope)?)?),
+            Some(source) => {
+                let digest = if name == layout::PRIVATE {
+                    let residue = LabResidue::inspect(files, &source)?;
+                    if residue.present() && matches!(private_scope, PrivateScope::Full) {
+                        return Err("legacy private or home data diverged; fork rollback refused");
+                    }
+                    let digest = digest_tree(
+                        &source,
+                        32,
+                        DigestScope::Private {
+                            scope: private_scope,
+                            residue: &residue,
+                        },
+                    )?;
+                    residue.unchanged(files, &source)?;
+                    digest
+                } else {
+                    digest_tree(&source, 32, DigestScope::Full)?
+                };
+                combined.push_str(&files::hex_digest(&digest)?);
+            }
             None => combined.push('-'),
         }
         combined.push('\n');
@@ -63,20 +81,29 @@ fn signatures(files: &Files<'_>, private_scope: PrivateScope) -> Result<String> 
     Ok(combined)
 }
 
-fn digest_tree(dir: &File, depth: u8, scope: DigestScope) -> Result<sha2::digest::Output<Sha256>> {
+fn digest_tree(dir: &File, depth: u8, scope: DigestScope<'_>) -> Result<sha2::digest::Output<Sha256>> {
     if depth == 0 {
         return Err("legacy state too deep");
     }
     let mut hash = Sha256::new();
-    if matches!(scope, DigestScope::Private(PrivateScope::ManagedTmp)) {
+    let private_scope = match scope {
+        DigestScope::Private { scope, .. } => Some(scope),
+        _ => None,
+    };
+    if matches!(private_scope, Some(PrivateScope::ManagedTmp)) {
         hash.update(API_TMP_CAPABILITY);
         hash.update([0]);
     }
     for (name, directory) in entries(dir)? {
-        if matches!(scope, DigestScope::Private(_)) && transient(&name) {
+        if private_scope.is_some() && transient(&name) {
             continue;
         }
         let path = Path::new(OsStr::from_bytes(&name));
+        if let DigestScope::Private { residue, .. } = scope
+            && residue.skip(path)
+        {
+            continue;
+        }
         if matches!(scope, DigestScope::CodexHome) && directory && private_carry::startup_tmp(path, FileType::Directory)
         {
             files::source_dir(dir, path)?;
@@ -87,13 +114,11 @@ fn digest_tree(dir: &File, depth: u8, scope: DigestScope) -> Result<sha2::digest
         hash.update([u8::from(directory)]);
         if directory {
             let child = files::source_dir(dir, path)?;
-            let child_scope = match scope {
-                DigestScope::Private(PrivateScope::PrimaryTmp | PrivateScope::ManagedTmp)
-                    if path == Path::new(PRIMARY_HOME) =>
-                {
+            let child_scope = match private_scope {
+                Some(PrivateScope::PrimaryTmp | PrivateScope::ManagedTmp) if path == Path::new(PRIMARY_HOME) => {
                     DigestScope::CodexHome
                 }
-                DigestScope::Private(PrivateScope::ManagedTmp)
+                Some(PrivateScope::ManagedTmp)
                     if path == Path::new(API_HOME) && private_carry::managed_api_home(&child)? =>
                 {
                     DigestScope::CodexHome
@@ -102,11 +127,17 @@ fn digest_tree(dir: &File, depth: u8, scope: DigestScope) -> Result<sha2::digest
             };
             hash.update(digest_tree(&child, depth - 1, child_scope)?);
         } else {
-            let file = files::read_at(dir, path)?;
+            let file = match scope {
+                DigestScope::Private { residue, .. } => residue.read(dir, path)?,
+                _ => files::read_at(dir, path)?,
+            };
             let metadata = file.metadata().map_err(|_| "inspect legacy state")?;
             hash.update(metadata.mode().to_be_bytes());
             hash.update(files::digest(file)?.as_bytes());
         }
+    }
+    if let DigestScope::Private { residue, .. } = scope {
+        hash = residue.bind(hash);
     }
     Ok(hash.finalize())
 }
@@ -182,16 +213,23 @@ fn recorded_scope(files: &Files<'_>, expected: &str) -> Result<PrivateScope> {
 fn copy_private(files: &Files<'_>, source: &File, destination: &Path, work: &Path) -> Result<()> {
     files.directory(destination, CORE, 0o700)?;
     let allow_api_tmp = if let Some(legacy) = payload::legacy_dir(files, layout::PRIVATE)? {
-        copy_entries(files, &legacy, destination, false, keep_legacy)?;
+        let residue = LabResidue::inspect(files, &legacy)?;
+        copy_entries(files, &legacy, destination, false, &residue, keep_legacy)?;
+        residue.unchanged(files, &legacy)?;
         // Forward copy normalizes modes. Preserve scratch that did not qualify
         // for pruning before that normalization.
         private_carry::api_home(&legacy)? != ApiHome::Retained
     } else {
         true
     };
-    copy_entries(files, source, destination, allow_api_tmp, |name| {
-        !keep_legacy(name) && !transient(name)
-    })?;
+    copy_entries(
+        files,
+        source,
+        destination,
+        allow_api_tmp,
+        &LabResidue::default(),
+        |name| !keep_legacy(name) && !transient(name),
+    )?;
     payload::migrate_saved_configs(files, destination, work, false)
 }
 
@@ -200,6 +238,7 @@ fn copy_entries(
     source: &File,
     target: &Path,
     allow_api_tmp: bool,
+    residue: &LabResidue,
     include: impl Fn(&[u8]) -> bool,
 ) -> Result<()> {
     for (name, directory) in entries(source)? {
@@ -215,7 +254,7 @@ fn copy_entries(
                 prune_tmp && private_carry::startup_tmp(child, kind)
             })?;
         } else {
-            let input = files::read_at(source, path)?;
+            let input = residue.read(source, path)?;
             let mode = files::mode(&input.metadata().map_err(|_| "inspect handback data")?);
             files.copy(input, &target.join(path), CORE, mode & 0o700)?;
         }
