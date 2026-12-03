@@ -223,18 +223,17 @@ async fn codex_operator_import_missing_binary_home_exclusion_and_kill_are_safe()
     assert!(!fixture.home.join("peer-pid").exists());
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_operator_api_key_status_and_invalid_argv_do_not_acquire_legacy_credentials() {
-    let fixture = Fixture::new("api_key");
-    fixture
-        .invoke(
-            &["status", "--config", "bridge.toml"],
-            0,
-            "mode: api-key\naccount: n/a\nexpires: n/a\n",
-            "",
-        )
-        .await;
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_api_key_status_and_invalid_argv_do_not_acquire_legacy_credentials() {
+    let fixture = fixture::embedded_voice::EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
+    std::fs::remove_file(fixture.root().join("credential")).unwrap();
+    let mut status = fixture.operator_command(&["status", "--config", "bridge.toml"]);
+    status
+        .env("OPENAI_API_KEY", "synthetic-inherited-key")
+        .env("OPENAI_ACCESS_TOKEN", "synthetic-inherited-token");
+    assert_cli(&mut status, 0, "mode: api-key\naccount: n/a\nexpires: n/a\n", "").await;
     fixture
         .invoke(
             &["signin", "--config", "bridge.toml"],
@@ -250,13 +249,10 @@ async fn codex_operator_api_key_status_and_invalid_argv_do_not_acquire_legacy_cr
     ] {
         fixture.invoke(&args, 2, "", "echo-bridge: invalid input\n").await;
     }
-    assert!(!fixture.directory.path().join("credential").exists());
-    assert!(!fixture.configured_home.join("launches").exists());
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\n"
-    );
-    host::released(&fixture).await;
+    assert!(!fixture.root().join("credential").exists());
+    assert!(!fixture.root().join("codex-home/auth.json").exists());
+    fixture.assert_auth(None);
+    assert_eq!(fixture.refreshes(), 0);
 }
 
 #[tokio::test]
@@ -295,20 +291,22 @@ async fn codex_operator_required_home_and_offline_cache_miss_fail_before_spawn()
     drop(fixture.owner());
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn web_search_invalid_cli_rejects_before_child_trace_home_or_connection() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    voice_entry::configure(&fixture, listener.local_addr().unwrap().port());
-    let path = fixture.directory.path().join("bridge.toml");
-    let absent = fixture.directory.path().join("absent-codex-home");
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_invalid_search_rejects_before_trace_home_or_connection() {
+    let fixture = fixture::embedded_voice::EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let path = fixture.root().join("bridge.toml");
+    let absent = fixture.root().join("absent-codex-home");
     let text = std::fs::read_to_string(&path)
         .unwrap()
         .replace("\n[codex]\n", "\n[codex]\nweb_search='invalid-private-input'\n")
-        .replace(&fixture.home.display().to_string(), &absent.display().to_string());
+        .replace(
+            &fixture.root().join("codex-home").display().to_string(),
+            &absent.display().to_string(),
+        );
     std::fs::write(path, text).unwrap();
-    let mut process = Process::spawn(&mut voice_entry::command(&fixture));
+    let mut process = Process::spawn(&mut fixture.command());
     process.collect(2).await;
     assert_eq!(
         process.stderr().await,
@@ -316,9 +314,9 @@ async fn web_search_invalid_cli_rejects_before_child_trace_home_or_connection() 
     );
     assert!(process.lines.next_line().await.unwrap().is_none());
     assert!(!absent.exists());
-    assert!(!fixture.home.join("launches").exists());
-    assert!(!fixture.directory.path().join("trace").exists());
-    assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
+    assert!(!fixture.root().join("trace").exists());
+    fixture.assert_released();
+    voice_entry::assert_no_dial(&fixture.satellite).await;
 }
 
 #[cfg(not(feature = "codex-embed"))]

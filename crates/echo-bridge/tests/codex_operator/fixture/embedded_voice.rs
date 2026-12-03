@@ -73,10 +73,15 @@ impl EmbeddedVoice {
         self.directory.path()
     }
 
-    pub(crate) async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
-        let mut command = bridge_wire_auth::command(self.root(), args);
-        command.env_clear().env("HOME", self.root());
+    pub(in crate::codex_operator) async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
+        let mut command = self.operator_command(args);
         super::super::assert_cli(&mut command, code, stdout, stderr).await;
+    }
+
+    pub(in crate::codex_operator) fn operator_command(&self, args: &[&str]) -> Command {
+        let mut command = bridge_wire_auth::command(self.root(), args);
+        self.isolate(&mut command);
+        command
     }
 
     pub fn command(&self) -> Command {
@@ -97,6 +102,11 @@ impl EmbeddedVoice {
                 "127.0.0.1:0",
             ])
             .args(["--live-loopback", &self.origin, "--model-loopback", &self.origin]);
+        self.isolate(&mut command);
+        command
+    }
+
+    fn isolate(&self, command: &mut Command) {
         command
             .env_clear()
             .env("HOME", self.root())
@@ -113,7 +123,6 @@ impl EmbeddedVoice {
         ] {
             command.env(key, &self.origin);
         }
-        command
     }
 
     pub fn assert_released(&self) {

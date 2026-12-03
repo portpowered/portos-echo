@@ -241,7 +241,7 @@ async fn relink(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
-async fn assert_no_dial(listener: &TcpListener) {
+pub(super) async fn assert_no_dial(listener: &TcpListener) {
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }
 
@@ -286,28 +286,18 @@ async fn admitted(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net:
     satellite
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_epoch_without_sim_clock_never_falls_back_to_legacy() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    configure(&fixture, listener.local_addr().unwrap().port());
-    let mut command = command(&fixture);
-    command.args([
-        "--live-loopback",
-        "http://127.0.0.1:1",
-        "--model-loopback",
-        "http://127.0.0.1:1",
-        "--sim-epoch",
-        "1800000000",
-    ]);
-    let mut process = Process::spawn(&mut command);
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_epoch_without_sim_clock_refuses_before_device_admission() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let mut process = Process::spawn(fixture.command().args(["--sim-epoch", "1800000000"]));
     process.collect(2).await;
     assert_eq!(process.stderr().await, "echo-bridge: invalid input\n");
     assert!(process.lines.next_line().await.unwrap().is_none());
-    assert!(!fixture.directory.path().join("trace").exists());
-    assert!(!fixture.home.join("launches").exists());
-    assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
+    assert!(!fixture.root().join("trace").exists());
+    fixture.assert_released();
+    assert_no_dial(&fixture.satellite).await;
 }
 
 fn routing(fixture: &Fixture) -> Value {
