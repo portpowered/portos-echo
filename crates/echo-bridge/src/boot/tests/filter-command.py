@@ -19,10 +19,19 @@ def restore(table, listing, commands):
     for command in commands[1:-1]:
         op, chain, *spec = command.split()
         rule = " ".join(["-A", chain, *spec])
-        if op == ":echo_out":
-            listing = [line for line in listing if not line.startswith("-A echo_out ")]
-            if "-N echo_out" not in listing:
-                listing.insert(2, "-N echo_out")
+        if op.startswith(":"):
+            # A user chain declaration under --noflush: create it, or flush it if present.
+            name = op[1:]
+            listing = [line for line in listing if not line.startswith(f"-A {name} ")]
+            if f"-N {name}" not in listing:
+                listing.insert(2, f"-N {name}")
+        elif op == "-F":
+            listing = [line for line in listing if not line.startswith(f"-A {chain} ")]
+        elif op == "-X":
+            # Like iptables: only an empty chain with no remaining jump to it can be deleted.
+            assert not any(line.startswith(f"-A {chain} ") for line in listing)
+            assert not any(line.endswith(f" -j {chain}") for line in listing)
+            listing.remove(f"-N {chain}")
         elif op == "-P":
             i = next(i for i, line in enumerate(listing) if line.startswith(f"-P {chain} "))
             listing[i] = command
@@ -34,7 +43,7 @@ def restore(table, listing, commands):
             assert op == "-I" and spec[0] == "1"
             i = next(
                 (i for i, line in enumerate(listing) if line.startswith(f"-A {chain} ")),
-                3,
+                len(listing),
             )
             listing.insert(i, " ".join(["-A", chain, *spec[1:]]))
     table.write_text("\n".join(listing) + "\n")

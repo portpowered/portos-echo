@@ -3,22 +3,18 @@ use std::{fmt::Write as _, net::IpAddr, time::Duration};
 use crate::{HostOps, Log, Result};
 
 pub(crate) const WATCH: Duration = Duration::from_secs(5);
-const HOOK: &str = "-A OUTPUT -j echo_out";
+/// Egress is open (ADR 0039, 2026-12-03 amendment). The one OUTPUT drop keeps
+/// non-root local processes, such as the screen's `WebView`, off root adbd.
+const ADB_LOCAL: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
 const ADB_GUARD: &str = "-A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP";
 const INPUT_POLICY: &str = "-P INPUT DROP";
-/// The open-egress table a later release writes (ADR 0039, firewall release
-/// overlap): every inbound guard, no `echo_out`, and this root-only adb drop as
-/// the first OUTPUT rule. Only the check accepts it; this writer still locks.
-const OPEN_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
-const LOCAL4: &[&str] = &[
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "169.254.0.0/16",
-    "224.0.0.0/4",
-    "255.255.255.255/32",
-];
-const LOCAL6: &[&str] = &["fe80::/10", "fc00::/7", "ff02::/16"];
+/// The egress lock that boot firewalls before 2026-12-03 installed. The writer
+/// flushes, unhooks and deletes it. The check still accepts it, hooked first in
+/// OUTPUT and opening with the same root-only adb drop, because an update or a
+/// rollback can pair this checker with the earlier release's writer.
+const LEGACY_CHAIN: &str = "echo_out";
+const LEGACY_HOOK: &str = "-A OUTPUT -j echo_out";
+const LEGACY_ADB: &str = "-A echo_out -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
 const TRANSPORT: &[&str] = &[
     "-A OUTPUT -o wlan0 -j ACCEPT",
     "-A OUTPUT -o lo -j ACCEPT",
@@ -66,18 +62,16 @@ pub fn watch_firewall(host: &mut impl HostOps) {
 /// # Errors
 /// Returns a stage error if any protection is absent or could not be verified.
 pub(crate) fn check_firewall(host: &mut impl HostOps) -> Result<()> {
+    // No rule depends on the resolvers. The Android host keeps this synchronous
+    // read as its first Wi-Fi sample, so core starts at once when Wi-Fi is
+    // already up; the Wi-Fi probe reports its own read failures.
+    let _ = host.resolvers();
     inspect(host, false)
 }
 
 fn inspect(host: &mut impl HostOps, enforce: bool) -> Result<()> {
-    let (mut resolvers, resolver_status) = match host.resolvers() {
-        Ok(resolvers) => (resolvers, Ok(())),
-        Err(stage) => (Vec::new(), Err(stage)),
-    };
-    resolvers.sort_unstable();
-    resolvers.dedup();
-    let v4 = inspect_family(host, Family::V4, &resolvers, enforce);
-    let v6 = inspect_family(host, Family::V6, &resolvers, enforce);
+    let v4 = inspect_family(host, Family::V4, enforce);
+    let v6 = inspect_family(host, Family::V6, enforce);
     let adb = host.usb_adb_only(enforce).and_then(|closed| {
         if closed {
             Ok(())
@@ -85,10 +79,10 @@ fn inspect(host: &mut impl HostOps, enforce: bool) -> Result<()> {
             Err("USB-only adb unconfirmed")
         }
     });
-    v4.and(v6).and(adb).and(resolver_status)
+    v4.and(v6).and(adb)
 }
 
-fn inspect_family(host: &mut impl HostOps, family: Family, resolvers: &[IpAddr], enforce: bool) -> Result<()> {
+fn inspect_family(host: &mut impl HostOps, family: Family, enforce: bool) -> Result<()> {
     let Some(listing) = host.filter(family)? else {
         return match family {
             Family::V4 => Err("IPv4 filter tool missing"),
@@ -96,9 +90,9 @@ fn inspect_family(host: &mut impl HostOps, family: Family, resolvers: &[IpAddr],
             Family::V6 => Err("IPv6 disable unconfirmed"),
         };
     };
-    let wanted = Rules::new(family, resolvers);
+    let wanted = Rules::new(family);
     let installed = Table::new(&listing);
-    if wanted.matches(&installed) || (!enforce && wanted.matches_open(&installed)) {
+    if wanted.matches(&installed) || (!enforce && wanted.matches_legacy(&installed)) {
         return Ok(());
     }
     if enforce {
@@ -117,64 +111,52 @@ fn inspect_family(host: &mut impl HostOps, family: Family, resolvers: &[IpAddr],
 }
 
 struct Rules {
-    chain: Vec<String>,
     transport: Vec<&'static str>,
 }
 
 impl Rules {
-    fn new(family: Family, resolvers: &[IpAddr]) -> Self {
-        let (local, transport) = match family {
-            Family::V4 => (LOCAL4, V4_TRANSPORT),
-            Family::V6 => (LOCAL6, V6_TRANSPORT),
+    fn new(family: Family) -> Self {
+        let transport = match family {
+            Family::V4 => V4_TRANSPORT,
+            Family::V6 => V6_TRANSPORT,
         };
-        let mut chain = vec![
-            "-A echo_out -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP".into(),
-            "-A echo_out -o lo -j RETURN".into(),
-        ];
-        chain.extend(local.iter().map(|range| format!("-A echo_out -d {range} -j RETURN")));
-        for addr in resolvers.iter().filter(|addr| addr.is_ipv4() == (family == Family::V4)) {
-            let prefix = if addr.is_ipv4() { 32 } else { 128 };
-            for protocol in ["udp", "tcp"] {
-                chain.push(format!(
-                    "-A echo_out -d {addr}/{prefix} -p {protocol} -m {protocol} --dport 53 -j RETURN"
-                ));
-            }
-        }
-        chain.push("-A echo_out -m owner --gid-owner 3990 -j RETURN".into());
-        chain.push("-A echo_out -j DROP".into());
         Self {
-            chain,
             transport: [TRANSPORT, transport].concat(),
         }
     }
 
     fn matches(&self, table: &Table) -> bool {
-        table.contains(INPUT_POLICY)
-            && table.contains("-N echo_out")
-            && table.rules("echo_out").eq(self.chain.iter().map(String::as_str))
-            && table.hook_at_head("OUTPUT", HOOK)
-            && table.hook_at_head("INPUT", ADB_GUARD)
-            && self.transport.iter().all(|rule| table.contains(rule))
+        self.inbound(table) && !table.mentions(LEGACY_CHAIN) && table.hook_at_head("OUTPUT", ADB_LOCAL)
     }
 
-    /// The table of the release that opens egress, which init can pair with this
-    /// release's supervisor across an update or a rollback.
-    fn matches_open(&self, table: &Table) -> bool {
+    /// The earlier release's table: every inbound guard, and the root-only adb
+    /// drop as the first rule every OUTPUT packet meets.
+    fn matches_legacy(&self, table: &Table) -> bool {
+        self.inbound(table)
+            && table.contains("-N echo_out")
+            && table.hook_at_head("OUTPUT", LEGACY_HOOK)
+            && table.rules(LEGACY_CHAIN).next() == Some(LEGACY_ADB)
+    }
+
+    fn inbound(&self, table: &Table) -> bool {
         table.contains(INPUT_POLICY)
-            && !table.mentions("echo_out")
-            && table.hook_at_head("OUTPUT", OPEN_ADB)
             && table.hook_at_head("INPUT", ADB_GUARD)
             && self.transport.iter().all(|rule| table.contains(rule))
     }
 
     fn transaction(&self, table: &Table) -> String {
         // The fork's MIT-licensed lockdown.sh uses one --noflush filter
-        // transaction. Declaring a user chain flushes only that chain.
-        let mut out = String::from("*filter\n:echo_out - [0:0]\n-P INPUT DROP\n");
-        for rule in &self.chain {
-            let _ = writeln!(out, "{rule}");
+        // transaction. --noflush leaves every chain the transaction does not
+        // name, so the legacy chain is flushed, unhooked and deleted by name.
+        let mut out = String::from("*filter\n-P INPUT DROP\n");
+        if table.mentions(LEGACY_CHAIN) {
+            let _ = writeln!(out, "-F {LEGACY_CHAIN}");
+            for _ in 0..table.count(LEGACY_HOOK) {
+                let _ = writeln!(out, "-D OUTPUT -j {LEGACY_CHAIN}");
+            }
+            let _ = writeln!(out, "-X {LEGACY_CHAIN}");
         }
-        for (chain, rule) in [("OUTPUT", HOOK), ("INPUT", ADB_GUARD)] {
+        for (chain, rule) in [("OUTPUT", ADB_LOCAL), ("INPUT", ADB_GUARD)] {
             let spec = &rule[3 + chain.len() + 1..];
             for _ in 0..table.count(rule) {
                 let _ = writeln!(out, "-D {chain} {spec}");
@@ -264,39 +246,88 @@ mod tests {
     #[test]
     fn firewall_normalizes_kernel_host_addresses_and_ipv6_spelling() {
         assert_eq!(
-            normalize("  -A echo_out -d 2001:0DB8::0053 -p udp  -m udp --dport 53 -j RETURN"), // lint-rules: allow-literal inert filter input, parsed only
-            "-A echo_out -d 2001:db8::53/128 -p udp -m udp --dport 53 -j RETURN" // lint-rules: allow-literal inert filter output, compared only
+            normalize("  -A stock_net -d 2001:0DB8::0053 -p udp  -m udp --dport 53 -j RETURN"), // lint-rules: allow-literal inert filter input, parsed only
+            "-A stock_net -d 2001:db8::53/128 -p udp -m udp --dport 53 -j RETURN" // lint-rules: allow-literal inert filter output, compared only
         );
         assert_eq!(
-            normalize("-A echo_out -d 192.0.2.53 -j RETURN"),
-            "-A echo_out -d 192.0.2.53/32 -j RETURN"
+            normalize("-A stock_net -d 192.0.2.53 -j RETURN"),
+            "-A stock_net -d 192.0.2.53/32 -j RETURN"
         );
         assert_eq!(normalize("-A OUTPUT -o lo -j ACCEPT"), "-A OUTPUT -o lo -j ACCEPT");
     }
 
     #[test]
-    fn firewall_check_accepts_the_open_egress_table_only_with_every_guard() {
-        let rules = Rules::new(Family::V4, &[]);
-        let listing = |head: &[&str]| -> String {
-            [INPUT_POLICY]
+    fn firewall_removes_a_legacy_egress_chain_before_hooking_the_adb_guards() {
+        let legacy = Table::new(concat!(
+            "-P INPUT DROP\n",
+            "-P OUTPUT DROP\n",
+            "-N echo_out\n",
+            "-A OUTPUT -j echo_out\n",
+            "-A OUTPUT -j echo_out\n",
+            "-A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP\n",
+            "-A echo_out -o lo -j RETURN\n",
+            "-A echo_out -m owner --gid-owner 3990 -j RETURN\n",
+            "-A echo_out -j DROP\n",
+        ));
+        let rules = Rules::new(Family::V4);
+        assert!(!rules.matches(&legacy));
+        let transaction = rules.transaction(&legacy);
+        let lines: Vec<_> = transaction.lines().take(8).collect();
+        assert_eq!(
+            lines,
+            [
+                "*filter",
+                "-P INPUT DROP",
+                "-F echo_out",
+                "-D OUTPUT -j echo_out",
+                "-D OUTPUT -j echo_out",
+                "-X echo_out",
+                "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP",
+                "-D INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP",
+            ]
+        );
+        assert_eq!(transaction.matches("echo_out").count(), 4);
+    }
+
+    #[test]
+    fn firewall_without_a_legacy_chain_names_none_and_drops_nothing_outbound() {
+        let rules = Rules::new(Family::V6);
+        let transaction = rules.transaction(&Table::new("-P INPUT ACCEPT\n-P OUTPUT DROP\n"));
+        assert!(!transaction.contains("echo_out"));
+        let drops: Vec<_> = transaction
+            .lines()
+            .filter(|line| line.contains("OUTPUT") && line.ends_with("-j DROP"))
+            .collect();
+        assert_eq!(
+            drops,
+            ["-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP"]
+        );
+        let installed: String = [INPUT_POLICY, ADB_LOCAL, ADB_GUARD]
+            .iter()
+            .chain(&rules.transport)
+            .flat_map(|rule| [*rule, "\n"])
+            .collect();
+        assert!(rules.matches(&Table::new(&installed)));
+        assert!(!rules.matches(&Table::new(&format!("{installed}-N echo_out\n"))));
+    }
+
+    #[test]
+    fn firewall_check_accepts_the_earlier_release_table_only_with_its_adb_drop_first() {
+        let rules = Rules::new(Family::V4);
+        let listing = |chain: &[&str]| -> String {
+            [INPUT_POLICY, "-N echo_out", LEGACY_HOOK, ADB_GUARD]
                 .iter()
-                .chain(head)
+                .chain(chain)
                 .chain(&rules.transport)
                 .flat_map(|rule| [*rule, "\n"])
                 .collect()
         };
-        let open = listing(&[OPEN_ADB, ADB_GUARD]);
-        assert!(rules.matches_open(&Table::new(&open)));
-        assert!(!rules.matches(&Table::new(&open)));
-        let locked = listing(&["-N echo_out", HOOK, ADB_GUARD]);
-        assert!(!rules.matches_open(&Table::new(&locked)));
-        let half = format!("{open}-N echo_out\n-A echo_out -j DROP\n");
-        assert!(!rules.matches_open(&Table::new(&half)));
-        let late = listing(&["-A OUTPUT -o wlan0 -j ACCEPT", OPEN_ADB, ADB_GUARD]);
-        assert!(!rules.matches_open(&Table::new(&late)));
-        let unguarded = listing(&[OPEN_ADB]);
-        assert!(!rules.matches_open(&Table::new(&unguarded)));
-        let open_input = open.replace(INPUT_POLICY, "-P INPUT ACCEPT");
-        assert!(!rules.matches_open(&Table::new(&open_input)));
+        let legacy = Table::new(&listing(&[LEGACY_ADB, "-A echo_out -j DROP"]));
+        assert!(rules.matches_legacy(&legacy));
+        assert!(!rules.matches(&legacy));
+        let unguarded = Table::new(&listing(&["-A echo_out -j DROP", LEGACY_ADB]));
+        assert!(!rules.matches_legacy(&unguarded));
+        let open_input = Table::new(&listing(&[LEGACY_ADB]).replace(INPUT_POLICY, "-P INPUT ACCEPT"));
+        assert!(!rules.matches_legacy(&open_input));
     }
 }
