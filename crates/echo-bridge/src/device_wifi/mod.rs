@@ -3,6 +3,10 @@
 mod android;
 #[cfg(not(target_os = "android"))]
 mod fixture;
+#[cfg(any(target_os = "android", test))]
+mod helper_dir;
+#[cfg(any(target_os = "android", test))]
+mod status_cache;
 mod usb;
 mod wire;
 
