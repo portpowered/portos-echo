@@ -318,7 +318,7 @@ image.
 Run after each of C1 and C2, once the build is installed on the Echo. Commands and paths assume the
 installed layout at the time of the run; the checker takes the trace path as an argument.
 
-**Preconditions**
+#### Preconditions
 
 - The build under test is installed and its sha256 on the device matches the build's.
 - `screen.captions = true` and `caption_readings = "auto"` (the defaults), `mouth_delay_ms` and
@@ -387,7 +387,7 @@ render-snapshot tests.
 **When.** Mid-answer (about 3 s after the answer starts) and 5 s after the answer ends, for each
 prompt; for P2 also right after "Stop.".
 
-**During an answer**
+#### During an answer
 
 - Legible at arm's length: at least 28 CSS px text on the 960x600 page.
 - At most two lines and two sentences; nothing clipped at either edge or at the top of a ruby line.
@@ -396,7 +396,7 @@ prompt; for P2 also right after "Stop.".
 - The text plausibly matches the spoken answer (the owner compares it with the Ring audio or the
   reply's length).
 
-**CJK readings (C2)**
+#### CJK readings (C2)
 
 - Each reading sits above the characters it reads (hiragana over the kanji only, pinyin over each
   hanzi, romanization over each hangul word) and is readable.
