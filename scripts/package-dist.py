@@ -15,6 +15,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+import package_carry
 from package_screen import BundleError, digest, embedded_screen, screen_bundle, screen_proof
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,11 +30,6 @@ REQUIRED = {
     "licenses/codex/NOTICE", "licenses/ca/MPL-2.0.txt", "licenses/ca/NOTICE",
 }
 SETUP_SCRIPTS = {"scripts/echo-install-release.sh", "scripts/echo-install-setup.sh"}
-# An A2 update refuses changed shared assets, and the Codex ARMv7 build is not
-# byte-reproducible (ADR 0028). Until Codex runs in-process (B1), a release can
-# carry these exact bytes forward from an earlier release.
-CARRIED = ("bin/codex-app-server", "bin/cacert.pem")
-CODEX_ATTRIBUTION = ("licenses/codex/LICENSE", "licenses/codex/NOTICE")
 LEGACY_MEMBERS = {"apk/echo-screen.apk", "scripts/echo-install.sh"}
 PERSONAL = re.compile(rb'''(?:^|[\s\x00"'=])(?:/home/[^/\s]+/|/Users/[^/\s]+/|[A-Za-z]:[\\/]Users[\\/])''', re.I)
 PRIVATE = re.compile(PERSONAL.pattern + rb"|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.I)
@@ -193,7 +189,7 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         "format": 2, "version": release, "source_commit": source,
         "components": {
             "echo_bridge": {"version": tomllib.loads((ROOT / "crates/echo-bridge/Cargo.toml").read_text())["package"]["version"], "source_commit": source},
-            "codex": {"source_commit": codex_commit},
+            "codex": {"source_commit": codex_commit, **({"carried_from": carried} if carried else {})},
             "echo_screen": {
                 "version": ET.parse(ROOT / "apps/echo-screen/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"],
                 "sha256": digest(signed),
@@ -203,9 +199,7 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         "files": {name: digest(data) for name, data in sorted(payload.items())},
     }
     if carried is not None:
-        if carried["files"] != {name: manifest["files"][name] for name in CARRIED}:
-            raise BundleError("carried Codex assets changed during assembly")
-        manifest["components"]["codex"]["carried_from"] = carried
+        package_carry.check_record(carried, manifest["files"], version)
     payload["MANIFEST"] = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
     if len(payload["MANIFEST"]) > MANIFEST_LIMIT:
         raise BundleError("release manifest exceeds the installer limit")
@@ -237,27 +231,9 @@ def archive_payload(archive):
         return {m.name: source.extractfile(m).read() for m in members}
 
 
-def bundle_payload(root):
-    """Every regular file of an extracted release; links and other types are refused."""
-    payload = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
-            raise BundleError("unsafe bundle member")
-        if path.is_file():
-            name = path.relative_to(root).as_posix()
-            if not safe_name(name):
-                raise BundleError("unsafe bundle member")
-            payload[name] = path.read_bytes()
-    if "MANIFEST" not in payload:
-        raise BundleError("missing release manifest")
-    return payload
-
-
 def verify(archive, checksums, *, require_companion=False):
     manifest, payload, apk = verify_payload(archive_payload(archive), archive.name)
-    native = manifest["format"] == 2
-    release = manifest["version"]
-    has_setup = native or SETUP_SCRIPTS <= payload.keys()
+    release, has_setup = manifest["version"], manifest["format"] == 2 or SETUP_SCRIPTS <= payload.keys()
     pack_name, pack_path, pack_sha, companion = verify_asset_digests(archive, checksums, release, has_setup, require_companion)
     config = tomllib.loads(payload["examples/bridge.echo.toml"].decode())
     if config["screen"]["packs"] != [screen_pack_pin(pack_path.name, release, pack_sha)]:
@@ -308,11 +284,10 @@ def verify_payload(payload, archive_name=None):
     if components["echo_bridge"]["source_commit"] != manifest["source_commit"] or not re.fullmatch(r"[0-9a-f]{40}", components["codex"]["source_commit"]):
         raise BundleError("invalid source provenance")
     screen_keys = {"version", "sha256"} if native else {"version"}
-    codex_keys = ({"source_commit"}, {"source_commit", "carried_from"})
-    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) not in codex_keys or set(components["echo_screen"]) != screen_keys:
+    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) - {"carried_from"} != {"source_commit"} or set(components["echo_screen"]) != screen_keys:
         raise BundleError("invalid component fields")
     if "carried_from" in components["codex"]:
-        check_carry_record(components["codex"]["carried_from"], manifest["files"])
+        package_carry.check_record(components["codex"]["carried_from"], manifest["files"], version)
     if not all(isinstance(components[key]["version"], str) and components[key]["version"] for key in ("echo_bridge", "echo_screen")):
         raise BundleError("missing component version")
     if components["ca_bundle"] != {"sha256": digest(payload["bin/cacert.pem"])}:
@@ -330,63 +305,6 @@ def verify_payload(payload, archive_name=None):
     if native and components["echo_screen"]["sha256"] != digest(apk):
         raise BundleError("embedded screen APK digest mismatch")
     return manifest, payload, apk
-
-
-def check_carry_record(record, files):
-    form = record.get("form") if isinstance(record, dict) else None
-    keys = {"version", "source_commit", "form", "files"} | ({"archive_sha256"} if form == "dist" else set())
-    if (form not in ("dist", "bundle") or set(record) != keys or not re.fullmatch(r"[0-9a-f]{40}", str(record["source_commit"]))
-            or (form == "dist" and not re.fullmatch(r"[0-9a-f]{64}", str(record["archive_sha256"])))
-            or record["files"] != {name: files.get(name) for name in CARRIED}):
-        raise BundleError("invalid carried Codex record")
-    version(record["version"])
-
-
-def pinned_codex(env):
-    """The Codex release this build pins: the newest stable one, or CODEX_RELEASE."""
-    output = subprocess.check_output([sys.executable, str(ROOT / "scripts/codex_release.py"), "resolve", str(ROOT)],
-                                     cwd=ROOT, env=env, text=True)
-    commits = re.findall(r"(?m)^commit=([0-9a-f]{40})$", output)
-    if len(commits) != 1:
-        raise BundleError("missing pinned Codex release")
-    return commits[0]
-
-
-def carried_codex(source, out, pin):
-    """Codex runtime and attribution from an earlier release, verified against its own records.
-
-    Preferred source: that release's dist directory, checked through SHA256SUMS by the full
-    kit verifier. Recovery source, when that dist is gone: its extracted bundle, whose
-    MANIFEST must list exactly the files present with matching digests. A bare directory
-    of executables is never accepted.
-    """
-    sums = source / "SHA256SUMS"
-    if sums.is_file() and not sums.is_symlink():
-        archives = sorted(source.glob("echo-*-armv7.tar.gz"))
-        if len(archives) != 1:
-            raise BundleError("carry source must hold one release archive")
-        manifest = verify(archives[0], sums)
-        payload = archive_payload(archives[0])
-        payload.pop("MANIFEST")
-        form = {"form": "dist", "archive_sha256": digest(archives[0].read_bytes())}
-    elif (source / "MANIFEST").is_file() and not (source / "MANIFEST").is_symlink():
-        manifest, payload, _ = verify_payload(bundle_payload(source))
-        form = {"form": "bundle"}
-    else:
-        raise BundleError("carry source is neither a dist nor a release bundle")
-    if manifest["format"] != 2:
-        raise BundleError("carry source is not a native release")
-    if manifest["components"]["codex"]["source_commit"] != pin:
-        raise BundleError("carried Codex source differs from the pinned release")
-    out.mkdir()
-    for name, leaf in zip((*CARRIED, *CODEX_ATTRIBUTION), ("codex-app-server", "cacert.pem", "LICENSE", "NOTICE"), strict=True):
-        (out / leaf).write_bytes(payload[name])
-    (out / "codex-app-server").chmod(0o755)
-    licenses = {name: data for name, data in payload.items()
-                if name.startswith(("licenses/codex/", "licenses/spdx/")) and name not in CODEX_ATTRIBUTION}
-    record = {"version": manifest["version"], "source_commit": manifest["source_commit"], **form,
-              "files": {name: manifest["files"][name] for name in CARRIED}}
-    return record, licenses
 
 
 def verify_asset_digests(archive, checksums, release, has_setup, require_companion):
@@ -419,14 +337,11 @@ def verify_asset_digests(archive, checksums, release, has_setup, require_compani
 
 
 def license_inputs(codex_work, env):
-    """Collect attribution from resolved packages, never copy their build trees.
-
-    Without a Codex work tree (a carried Codex), only this repository's packages are read.
-    """
+    """Collect attribution from resolved packages, never copy their build trees."""
     result = {}
     expressions = set()
-    roots = (("echo", ROOT),) if codex_work is None else (("echo", ROOT), ("codex", codex_work / "source/codex-rs"))
-    for label, root in roots:
+    # A carried Codex (no work tree) brings its attribution from the earlier release.
+    for label, root in (("echo", ROOT), *((("codex", codex_work / "source/codex-rs"),) if codex_work else ())):
         command = ["cargo", "+1.100.0", "metadata", "--locked", "--format-version", "1", "--filter-platform", "armv7-linux-androideabi"]
         metadata = json.loads(subprocess.check_output(command, cwd=root, env=env))
         for package in metadata["packages"]:
@@ -510,13 +425,7 @@ def build(args):
         work = Path(work)
         stage = Path(stage)
         env = build_environment(work)
-        carry = env.get("ECHO_CODEX_ARMV7_FROM", "").strip()
-        carried = carried_licenses = None
-        if carry:
-            # Verify before any build work so a wrong source fails at once.
-            codex_commit = pinned_codex(env)
-            carried, carried_licenses = carried_codex(Path(carry).resolve(strict=True), work / "codex-out", codex_commit)
-            print(f"release-kit: carrying Codex from {carried['version']} ({carried['form']})", flush=True)
+        carry = package_carry.prepare(sys.modules[__name__], env, work / "codex-out")
         installers = build_installers(work, args.version, env)
         screen_bundle(env)
         javascript = (ROOT / "web/screen/dist/screen.js").read_bytes()
@@ -534,18 +443,16 @@ def build(args):
         subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py", str(apk)], cwd=ROOT, env=env, check=True)
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
                        env={**env, "ECHO_SCREEN_APK": str(apk)}, check=True)
-        if not carry:
+        if carry is None:
             result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
             identity = re.findall(r"(?m)^source_commit=([0-9a-f]{40})$", result.stdout)
             if len(identity) != 1:
                 raise BundleError("missing Codex build identity")
-            codex_commit = identity[0]
+        codex_commit, carried, carried_licenses = carry or (identity[0], None, {})
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
         print("release-kit: collecting license texts", flush=True)
-        licenses = license_inputs(None if carry else work / "codex-work", env)
-        if carried_licenses:
-            licenses = {**carried_licenses, **licenses}
+        licenses = {**carried_licenses, **license_inputs(None if carry else work / "codex-work", env)}
         print("release-kit: assembling and verifying bundle", flush=True)
         assemble(stage, args.version, source, codex_commit, work / "codex-out",
                  target / "armv7-linux-androideabi/release/echo-bridge", apk,
