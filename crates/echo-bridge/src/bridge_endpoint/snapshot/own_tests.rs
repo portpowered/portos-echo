@@ -46,6 +46,7 @@ impl CameraSource for FakeCamera {
                 width: 2,
                 height: 1,
                 sampled_at: crate::bridge_time::now(),
+                capture: None,
             })
         })
     }
