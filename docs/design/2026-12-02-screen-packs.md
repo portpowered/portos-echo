@@ -107,8 +107,9 @@ Choose the moving region and anchor per character: rotate a plush gently, keep t
 for a breath, blink only the eye region, or move a procedural texture within its silhouette.
 Use one registered master or aligned pose images on the same canvas as the speaking stills.
 Keep the clock, background and native content outside the motion. Render the gesture at build
-time and encode the long hold with sparse timestamps in both codecs. The four initial editions
-use 18 frames over 12 seconds. The existing player can interrupt idle when listening begins.
+time and encode the long hold with sparse timestamps in both codecs. The four voice packs
+use 18 frames over five seconds, with two seconds of motion and three at rest.
+The existing player can interrupt idle when listening begins.
 
 For future variation, let authors describe several neutral-ended gestures with a minimum rest
 interval and choose between them at gesture boundaries. Define a still-only reduced-motion

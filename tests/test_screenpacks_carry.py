@@ -189,7 +189,7 @@ class CarriedPacks(unittest.TestCase):
                             "frame=best_effort_timestamp_time", "-of", "json", "pipe:0",
                         ], input=data)
                         times = [float(f["best_effort_timestamp_time"]) for f in json.loads(info)["frames"]]
-                        self.assertEqual(times, [i / 8 for i in range(17)] + [11.875])
+                        self.assertEqual(times, [i / 8 for i in range(17)] + [4.875])
                         motion = subprocess.check_output([
                             "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=192:112",
                             "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-",
