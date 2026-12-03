@@ -182,7 +182,9 @@ async fn the_served_stream_carries_named_caption_events() {
         .flush(tokio::time::Instant::now() + std::time::Duration::from_secs(1))
         .await
         .unwrap();
-    let url = format!("http://{}/events?token={TOKEN}&captions=1", server.bound_addr);
+    let mut url = reqwest::Url::parse("http://127.0.0.1/events").unwrap();
+    url.set_port(Some(server.bound_addr.port())).unwrap();
+    url.set_query(Some(&format!("token={TOKEN}&captions=1")));
     let mut response = reqwest::Client::builder()
         .no_proxy()
         .build()
