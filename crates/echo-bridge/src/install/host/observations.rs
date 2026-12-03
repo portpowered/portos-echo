@@ -82,11 +82,11 @@ pub(super) fn children_running(files: &Files<'_>) -> Result<bool> {
     Ok(roles.core.is_some() || roles.device)
 }
 
-#[derive(Default)]
-struct Running {
-    core: Option<(Slot, bool)>,
-    device: bool,
-    verified_device: bool,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(in crate::install) struct Running {
+    pub(in crate::install) core: Option<(Slot, bool)>,
+    pub(in crate::install) device: bool,
+    pub(in crate::install) verified_device: bool,
 }
 
 impl Running {
@@ -100,15 +100,32 @@ impl Running {
     }
 }
 
+/// A process running a release image in the device role.
+struct Seen {
+    pid: u32,
+    parent: u32,
+    group: u32,
+    allowed: bool,
+}
+
 fn roles(files: &Files<'_>) -> Result<Running> {
+    roles_in(files, Path::new("/proc"))
+}
+
+/// The device role is counted by its process group leader. hassmic forks
+/// helpers into the leader's group; the supervisor, a child subreaper, adopts
+/// them when their parent exits. Such a helper is part of the one device role.
+/// A second leader, or any other process with the role, fails verification.
+pub(in crate::install) fn roles_in(files: &Files<'_>, proc: &Path) -> Result<Running> {
     let current = slot_image(files, Slot::Current)?;
     let previous = slot_image(files, Slot::Previous)?;
     let mut running = Running::default();
-    for entry in fs::read_dir("/proc").map_err(|_| "read A2 processes")? {
+    let mut devices = Vec::new();
+    for entry in fs::read_dir(proc).map_err(|_| "read A2 processes")? {
         let Ok(entry) = entry else { continue };
-        if !entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit) {
+        let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
             continue;
-        }
+        };
         let path = entry.path();
         let Ok(exe) = fs::metadata(path.join("exe")) else {
             continue;
@@ -124,13 +141,40 @@ fn roles(files: &Files<'_>) -> Result<Running> {
         match role(&path) {
             Some((Role::Core, allowed)) => running.core = Some((slot, running.core.is_none() && allowed)),
             Some((Role::Device, allowed)) => {
-                running.verified_device = !running.device && allowed;
-                running.device = true;
+                // A process whose ids cannot be read counts as an unverified device.
+                let (parent, group) = parent_and_group(&path).unwrap_or((0, 0));
+                devices.push(Seen {
+                    pid,
+                    parent,
+                    group,
+                    allowed,
+                });
             }
             _ => (),
         }
     }
+    running.device = !devices.is_empty();
+    running.verified_device = verified_device(&devices);
     Ok(running)
+}
+
+fn verified_device(devices: &[Seen]) -> bool {
+    let mut leaders = devices.iter().filter(|seen| seen.pid == seen.group);
+    let (Some(leader), None) = (leaders.next(), leaders.next()) else {
+        return false;
+    };
+    devices.iter().all(|seen| {
+        seen.allowed
+            && (seen.pid == leader.pid
+                || (seen.group == leader.group && (seen.parent == leader.pid || seen.parent == leader.parent)))
+    })
+}
+
+/// The parent and process group from `/proc/<pid>/stat`.
+fn parent_and_group(path: &Path) -> Option<(u32, u32)> {
+    let stat = fs::read_to_string(path.join("stat")).ok()?;
+    let mut fields = stat.rsplit_once(") ")?.1.split_ascii_whitespace().skip(1);
+    Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
 }
 
 fn slot_image(files: &Files<'_>, slot: Slot) -> Result<Option<(u64, u64)>> {

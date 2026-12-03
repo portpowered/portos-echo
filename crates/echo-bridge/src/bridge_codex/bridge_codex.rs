@@ -11,6 +11,7 @@ pub use call_host::{HostOptions, with_host, with_host_options};
 pub(crate) use call_media::RetainedCall;
 pub use call_media::{MediaCall, MediaEvent};
 pub(crate) use call_tools::MuseTool;
+pub(crate) use call_tools::SessionWiring;
 pub use call_tools::{SessionCommand, SessionRequest, ToolBudget, ToolSession};
 #[cfg(test)]
 mod call_failure_tests;
@@ -101,6 +102,8 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     /// Pending interrupt, deadline, and whether a missed ack is tolerated.
     interrupt: Option<(RequestId, Instant, bool)>,
     interrupted: Option<TurnInterrupt>,
+    /// A screen action's appended text whose reply `next` still reads.
+    queued_text: Option<(RequestId, Instant)>,
     handoffs: std::collections::HashSet<String>,
     answered: Option<String>,
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
@@ -117,6 +120,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             early: VecDeque::new(),
             interrupt: None,
             interrupted: None,
+            queued_text: None,
             handoffs: std::collections::HashSet::new(),
             answered: None,
             tool_trace: None,
@@ -327,7 +331,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         if let Some(event) = self.early.pop_front() {
             return Ok(event);
         }
-        let result = match self.io.next_event().await {
+        let read = if self.queued_text.is_some() {
+            Box::pin(self.next_message()).await
+        } else {
+            self.io.next_event().await
+        };
+        let result = match read {
             Ok(message) => self.project(message),
             Err(error) => {
                 if let Some(trace) = &mut self.tool_trace {
@@ -437,7 +446,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         .await
         .unwrap_or(Err(Error::Deadline));
         self.early.clear();
-        if let Some((id, ..)) = self.interrupt.take() {
+        let interrupt = self.interrupt.take().map(|(id, ..)| id);
+        for id in [interrupt, self.queued_text.take().map(|(id, _)| id)]
+            .into_iter()
+            .flatten()
+        {
             self.io.cancel(&id);
         }
         if result.is_err() {
@@ -457,6 +470,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         self.early.clear();
         self.interrupt = None;
         self.interrupted = None;
+        self.queued_text = None;
     }
 }
 

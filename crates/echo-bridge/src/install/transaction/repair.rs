@@ -85,17 +85,23 @@ pub(super) fn repairable_hook(hook: &str) -> bool {
 
 fn repairable(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
     let receipt = read_owned(files, p, repairable_hook)?;
-    if receipt.operation != Operation::Install || receipt.previous_release.is_some() {
-        return Err("only a release that never ran can be repaired");
-    }
-    let current = receipt::slot(files, p, layout::CURRENT)?;
-    if lifecycle::selection(files, &current)?.is_some_and(|(slot, _)| slot == Slot::Previous) {
+    if !first_release(files, &receipt)? {
         return Err("only a release that never ran can be repaired");
     }
     if policy::rules_digest()? != REPAIRABLE_RULES_SHA256 {
         return Err("release changes the installed policy");
     }
     Ok(receipt)
+}
+
+/// The release a fresh install selected is still the only one: no update
+/// or rollback ran, and boot never fell back to a previous slot.
+pub(in crate::install) fn first_release(files: &Files<'_>, receipt: &Receipt) -> Result<bool> {
+    if receipt.operation != Operation::Install || receipt.previous_release.is_some() {
+        return Ok(false);
+    }
+    let current = receipt::slot(files, &Paths::new(files), layout::CURRENT)?;
+    Ok(!lifecycle::selection(files, &current)?.is_some_and(|(slot, _)| slot == Slot::Previous))
 }
 
 fn prepare(files: &Files<'_>, p: &Paths, work: &Path, receipt: &Receipt, stage: &Path) -> Result<()> {

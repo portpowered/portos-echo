@@ -66,7 +66,7 @@ impl MediaEvent {
 /// One call owns its media peer and exclusively borrows initialized app-server IO.
 /// Always await close, then supervisor shutdown, on host failure/cancellation.
 pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer = Peer> {
-    call: Call<'a, R, W>,
+    pub(super) call: Call<'a, R, W>,
     peer: P,
     early: VecDeque<Event>,
     state: CallPort,

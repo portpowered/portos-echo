@@ -54,17 +54,22 @@ test("face at rest fills the stage and matches its reference", async (t) => {
 
 test("a spoken turn runs through the Live and runner seams", async (t) => {
     const bridge = await world(t);
-    await openPage(t, browser, bridge);
+    const { aborted } = await openPage(t, browser, bridge);
     bridge.satellite.wake();
     await bridge.codex.connected();
-    // Without agent tools the voice session offers only its own two tools;
-    // step 5 adds screen_render, screen_close and screen_control here.
-    assert.deepEqual(await bridge.codex.delegate("say hello"), {
-        append: "browser-turn",
-        tools: ["extend_session", "end_session"],
-        content: [{ type: "input_text", text: "Hello." }],
-    });
-    bridge.codex.speak();
+    // Without agent tools the runner gets its own two session tools, the
+    // three screen tools (design 4.4, amended for step 5) and read_skill for
+    // the built-in echo-screen skill (step 6); no Maps key, no maps_route.
+    assert.deepEqual(bridge.codex.tools(), [
+        "extend_session",
+        "end_session",
+        "screen_render",
+        "screen_close",
+        "screen_control",
+        "read_skill",
+    ]);
+    assert.deepEqual(await bridge.codex.delegate("say hello", []), []);
+    bridge.codex.speak("Hello.");
     await bridge.satellite.received("audio-stop");
     const rows = await waitForTrace(bridge, "reply.played");
     const count = (event) => rows.filter((row) => row.event === event).length;
@@ -77,5 +82,49 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
         ].map(count),
         [1, 1, 1, 1],
     );
+    assert.deepEqual(aborted, []);
+    await bridge.stop();
+});
+
+test("the bridge's screen takes A2UI messages on /a2ui/actions", async (t) => {
+    const bridge = await world(t);
+    const { page, streams, aborted } = await openPage(t, browser, bridge);
+    await page.locator('[data-ui-state="ready"]').waitFor();
+    assert.ok(
+        streams.length > 0 &&
+            streams.every(
+                (query) => new URLSearchParams(query).get("a2ui") === "1",
+            ),
+        "the page opts in with a2ui=1",
+    );
+    const action = JSON.stringify({
+        version: "1.0",
+        action: {
+            name: "echo.close",
+            surfaceId: "s1",
+            sourceComponentId: "echo.page",
+            timestamp: "2026-11-21T09:41:00.000Z",
+            context: {},
+        },
+    });
+    const post = (token, body, origin = bridge.origin) =>
+        fetch(bridge.origin + "/a2ui/actions?token=" + token, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Origin: origin },
+            body,
+        }).then((response) => response.status);
+    assert.deepEqual(
+        [
+            await post(bridge.pairing, action),
+            await post(
+                bridge.pairing,
+                '{"version":"1.0","callAgentFunction":{}}',
+            ),
+            await post("wrong-pairing", action),
+            await post(bridge.pairing, action, "http://127.0.0.1:1"),
+        ],
+        [204, 400, 401, 403],
+    );
+    assert.deepEqual(aborted, []);
     await bridge.stop();
 });

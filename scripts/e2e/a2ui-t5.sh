@@ -95,7 +95,12 @@ preflight() {
   line "$(check_result test "$started" -gt "$installed")" "screen app restarted after the deploy"
   # shellcheck disable=SC2046 # three words: open surfaces, run state, maps key
   set -- $(trace_state)
-  line "$(check_result test "$3" != none)" "maps key: $3"
+  # a2ui.catalog is traced by the first call offered the screen tools (design 4.4).
+  if [ "$3" = none ]; then
+    line 0 "maps key: not traced until a call is offered the screen tools"
+  else
+    line 0 "maps key: $3"
+  fi
   line "$(check_result test "$1" = 0)" "no surface open ($1 open)"
   line "$(check_result test "$2" = idle)" "bridge idle (no session)"
   hour=$(device "date +%H")

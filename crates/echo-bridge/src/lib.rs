@@ -2,6 +2,7 @@
 #[cfg(not(feature = "codex-embed"))]
 compile_error!("echo-bridge requires its codex-embed feature");
 
+mod bridge_a2ui;
 pub mod bridge_audio;
 #[path = "bridge_codex/bridge_codex.rs"]
 pub mod bridge_codex;

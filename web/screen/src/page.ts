@@ -9,6 +9,7 @@ import { mouthEvents } from "./packs/mouth";
 import { captionEvents } from "./captions/captions";
 import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
+import { a2uiEvents, mountA2ui } from "./a2ui/surface";
 
 function text(tag: string, value: string): HTMLElement {
     const node = document.createElement(tag);
@@ -42,6 +43,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let settings: ReturnType<typeof mountSettings> | undefined;
     let packs: ReturnType<typeof mountPacks> | undefined;
     let captions: ReturnType<typeof mountCaptions> | undefined;
+    let a2ui: ReturnType<typeof mountA2ui> | undefined;
     let failureTimer: ReturnType<typeof setTimeout> | undefined;
     const FAILURE = "Action could not be sent";
     // Only a failed action reports, and the report clears itself: the ready
@@ -311,6 +313,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
             // An emote the pack lacks keeps the native frame animation.
             content.insertBefore(heading, details);
         }
+        a2ui?.update(state);
         if (recovery && previous !== state.state && !content.hidden) {
             heading.tabIndex = -1;
             if (!controls.contains(document.activeElement)) heading.focus();
@@ -325,11 +328,14 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const packed = !!document.querySelector(
             'meta[name="echo-packs"][content="v1"]',
         );
-        // Only a page that can draw a pack's mouth asks for lip sync; every
-        // page asks for captions.
+        // Only the bridge's own (packed) page asks for lip sync and A2UI;
+        // every page asks for captions.
         stream = new Events(
-            captionEvents(packed ? mouthEvents(urls.events) : urls.events),
+            captionEvents(
+                packed ? a2uiEvents(mouthEvents(urls.events)) : urls.events,
+            ),
         );
+        if (packed) a2ui = mountA2ui(content, urls.actions, stream);
         if (packed)
             packs = mountPacks(content, urls.actions, stream, () => {
                 if (presentation.current) render(presentation.current);
@@ -413,6 +419,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         settings?.dispose();
         packs?.dispose();
         captions?.dispose();
+        a2ui?.dispose();
         chrome.dispose();
         build.dispose();
         window.removeEventListener("offline", offline);

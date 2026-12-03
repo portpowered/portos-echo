@@ -27,11 +27,16 @@ const PAIRING = "e2e-pairing-synthetic";
 export async function launchBrowser() {
     return chromium.launch({
         headless: true,
-        args: ["--disable-background-networking", "--no-proxy-server"],
+        // The screen app lets media play without a gesture (design 4.3).
+        args: [
+            "--disable-background-networking",
+            "--no-proxy-server",
+            "--autoplay-policy=no-user-gesture-required",
+        ],
     });
 }
 
-function config({ wyoming, codexHome, home, extra }) {
+function config({ wyoming, codexHome, home, extra, screen }) {
     return [
         "wake_earcon = false",
         "[home]",
@@ -49,6 +54,7 @@ function config({ wyoming, codexHome, home, extra }) {
         "[screen]",
         "listen = '127.0.0.1:0'",
         "pairing_token_file = 'screen-token'",
+        ...(screen ?? []),
         "[audit]",
         "log_dir = 'audit'",
         "[codex]",
@@ -71,9 +77,9 @@ export async function readTrace(path) {
 
 /**
  * Start the satellite, provider and embedded bridge, ready to pair.
- * `extra` appends lines to bridge.toml.
+ * `extra` appends lines to bridge.toml; `screen` adds lines to its [screen].
  */
-export async function world(t, { extra } = {}) {
+export async function world(t, { extra, screen } = {}) {
     const root = await mkdtemp(join(tmpdir(), "echo-e2e-a2ui-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const peer = await satellite(t);
@@ -92,7 +98,7 @@ export async function world(t, { extra } = {}) {
     const configPath = join(root, "bridge.toml");
     await writeFile(
         configPath,
-        config({ wyoming: peer.port, codexHome, home, extra }),
+        config({ wyoming: peer.port, codexHome, home, extra, screen }),
     );
     await writeFile(join(root, "screen-token"), PAIRING, { mode: 0o600 });
     await writeFile(join(root, "live-key"), "synthetic-api-key", {
@@ -141,6 +147,7 @@ export async function world(t, { extra } = {}) {
     return {
         root,
         origin: "http://" + address,
+        pairing: PAIRING,
         satellite: peer,
         codex,
         trace: () => readTrace(tracePath),
@@ -154,9 +161,12 @@ export async function world(t, { extra } = {}) {
 /**
  * Open the paired page as the screen app does. Requests off the bridge's
  * origin are aborted unless `stubs` maps their origin to a route handler;
- * `aborted` lists every aborted URL so a case can assert it stayed empty.
+ * `aborted` lists every aborted URL so a case can assert it stayed empty;
+ * `streams` lists the query of every events stream the page opened;
+ * `posted` resolves to the first message the page posted to /a2ui/actions
+ * that `match` accepts. `init` runs in the page before its own scripts.
  */
-export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
+export async function openPage(t, browser, bridge, { stubs = {}, init } = {}) {
     const context = await browser.newContext({
         viewport: { width, height },
         locale: "en-US",
@@ -167,10 +177,21 @@ export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
     t.after(() => context.close());
     // The page's date is fixed for screenshots; timers and media keep running.
     await context.clock.setFixedTime(Date.parse("2026-11-21T09:41:00Z"));
+    if (init) await context.addInitScript(init);
     const aborted = [];
+    const streams = [];
+    const messages = [];
+    const waiters = [];
     await context.route("**/*", (route) => {
         const url = new URL(route.request().url());
-        if (url.origin === bridge.origin) return route.continue();
+        if (url.origin === bridge.origin) {
+            if (url.pathname === "/events") streams.push(url.search);
+            if (url.pathname === "/a2ui/actions") {
+                messages.push(route.request().postDataJSON());
+                for (const waiter of waiters.splice(0)) waiter();
+            }
+            return route.continue();
+        }
         const stub = stubs[url.origin];
         if (stub) return stub(route);
         aborted.push(url.origin);
@@ -183,8 +204,18 @@ export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
         actions: "/actions?token=" + PAIRING,
     });
     await page.goto(bridge.origin + "/?" + query);
+    // The first state frame arrives on the a2ui=1 stream: the page is attached,
+    // so a wake after this is offered the screen tools (design 4.4).
+    await page.locator("[data-ui-state]").waitFor();
     await page.evaluate(() => document.fonts.ready);
-    return { page, aborted };
+    async function posted(match) {
+        for (;;) {
+            const found = messages.find(match);
+            if (found) return found;
+            await new Promise((resolve) => waiters.push(resolve));
+        }
+    }
+    return { page, aborted, streams, messages, posted };
 }
 
 export async function shoot(page, name) {

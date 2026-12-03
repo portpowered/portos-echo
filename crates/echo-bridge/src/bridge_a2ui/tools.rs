@@ -1,0 +1,243 @@
+//! The runner's screen tools (design 4.4, amended 2026-12-03: the Live model
+//! has no function tools, so all three are dynamic tools of the runner).
+//! `screen_render` checks a whole batch against the contract and the catalogs
+//! before anything is sent; the first error goes back so the model can fix it.
+use super::{A2ui, Reason, store::Store};
+use echo_agent_api::{ToolResult, ToolSpec};
+use echo_screen_contract::a2ui::{
+    CallRendererFunction, ECHO_CATALOG_ID, ServerMessage,
+    validate::{self, Offer},
+    values::FunctionCall,
+};
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(crate) const RENDER: &str = "screen_render";
+pub(crate) const CLOSE: &str = "screen_close";
+pub(crate) const CONTROL: &str = "screen_control";
+pub(crate) const NAMES: [&str; 3] = [RENDER, CLOSE, CONTROL];
+const MESSAGES_MAX: usize = 16;
+const ACTIONS: [&str; 5] = ["next", "previous", "close", "pause", "play"];
+
+static CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// A refused call: a code and where, never a value. `detail` goes only to the model.
+struct Refusal {
+    code: &'static str,
+    at: String,
+    detail: String,
+}
+
+impl Refusal {
+    fn new(code: &'static str, at: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            at: at.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
+impl A2ui {
+    pub(crate) fn specs() -> [ToolSpec; 3] {
+        [
+            ToolSpec {
+                name: RENDER.into(),
+                description: "Show content on the Echo's 960x600 touch screen as A2UI 1.0 server messages \
+                    (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction), \
+                    applied in order. One surface at a time: a new createSurface replaces the open one. \
+                    The screen has no keyboard and never opens links. Returns the surface id, or the first \
+                    validation error to fix."
+                    .into(),
+                input_schema: json!({"type":"object","properties":{"messages":{"type":"array",
+                    "minItems":1,"maxItems":MESSAGES_MAX,"items":{"type":"object"}}},
+                    "required":["messages"],"additionalProperties":false}),
+            },
+            ToolSpec {
+                name: CLOSE.into(),
+                description: "Close the surface on the Echo's screen; the face returns.".into(),
+                input_schema: json!({"type":"object","properties":{"surface_id":{"type":"string"}},
+                    "additionalProperties":false}),
+            },
+            ToolSpec {
+                name: CONTROL.into(),
+                description: "Control the surface on the Echo's screen: next or previous picture of a \
+                    Gallery, close it, or pause or play its video or audio."
+                    .into(),
+                input_schema: json!({"type":"object","properties":{"action":{"type":"string","enum":ACTIONS}},
+                    "required":["action"],"additionalProperties":false}),
+            },
+        ]
+    }
+
+    /// Run one screen tool; `None` for a name that is not one of them.
+    pub(crate) async fn call_tool(&self, name: &str, args: &Value) -> Option<ToolResult> {
+        let outcome = match name {
+            RENDER => self.render(args).await,
+            CLOSE => self.close(args).await,
+            CONTROL => self.control(args).await,
+            _ => return None,
+        };
+        Some(match outcome {
+            Ok(content) => {
+                self.trace("a2ui.tool", json!({ "name": name, "ok": true }));
+                ToolResult {
+                    content,
+                    is_error: false,
+                }
+            }
+            Err(refusal) => {
+                self.trace(
+                    "a2ui.tool",
+                    json!({ "name": name, "ok": false, "error": { "code": refusal.code, "at": refusal.at } }),
+                );
+                ToolResult {
+                    content: json!({ "error": refusal.code, "at": refusal.at, "detail": refusal.detail }),
+                    is_error: true,
+                }
+            }
+        })
+    }
+
+    async fn render(&self, args: &Value) -> Result<Value, Refusal> {
+        let messages = read_messages(args)?;
+        let mut store = self.inner.store.lock().await;
+        check(&store, &messages)?;
+        let mut pending: Option<(&'static str, String)> = None;
+        let mut last = store.open().map(|open| open.id().to_owned());
+        for message in &messages {
+            if let ServerMessage::CreateSurface(_) = message {
+                self.flush(&store, pending.take());
+                self.delete(&mut store, None, Reason::Replaced).await;
+            }
+            if let ServerMessage::DeleteSurface(delete) = message {
+                self.flush(&store, pending.take());
+                self.delete(&mut store, Some(&delete.surface_id), Reason::Tool).await;
+                last = None;
+                continue;
+            }
+            store.apply(message);
+            if let Some(id) = message
+                .surface_id()
+                .filter(|_| !matches!(message, ServerMessage::CallRendererFunction(_)))
+            {
+                let op = if matches!(message, ServerMessage::CreateSurface(_)) {
+                    "created"
+                } else {
+                    "updated"
+                };
+                if pending.as_ref().is_none_or(|(_, open)| open != id) {
+                    self.flush(&store, pending.replace((op, id.to_owned())));
+                }
+                last = Some(id.to_owned());
+            }
+            self.send(&store, message).await;
+        }
+        self.flush(&store, pending);
+        self.inner.changed.notify_one();
+        Ok(json!({ "surface_id": last }))
+    }
+
+    fn flush(&self, store: &Store, pending: Option<(&'static str, String)>) {
+        if let Some((op, id)) = pending {
+            self.surface_row(store, op, &id);
+        }
+    }
+
+    async fn close(&self, args: &Value) -> Result<Value, Refusal> {
+        let object = args
+            .as_object()
+            .ok_or_else(|| Refusal::new("arguments", CLOSE, "expected an object"))?;
+        let id = match object.get("surface_id") {
+            None => None,
+            Some(Value::String(id)) => Some(id.as_str()),
+            Some(_) => return Err(Refusal::new("arguments", "surface_id", "expected a string")),
+        };
+        let mut store = self.inner.store.lock().await;
+        match self.delete(&mut store, id, Reason::Tool).await {
+            Some(closed) => Ok(json!({ "closed": closed })),
+            None => Err(Refusal::new("no_surface", CLOSE, "no such surface is open")),
+        }
+    }
+
+    async fn control(&self, args: &Value) -> Result<Value, Refusal> {
+        let action = args
+            .get("action")
+            .and_then(Value::as_str)
+            .and_then(|action| ACTIONS.iter().copied().find(|known| *known == action))
+            .ok_or_else(|| Refusal::new("arguments", "action", "one of next, previous, close, pause, play"))?;
+        self.trace("screen_control", json!({ "action": action }));
+        let mut store = self.inner.store.lock().await;
+        let open = store
+            .open_mut()
+            .ok_or_else(|| Refusal::new("no_surface", CONTROL, "no surface is open"))?;
+        open.touched = tokio::time::Instant::now();
+        let id = open.id().to_owned();
+        if action == "close" {
+            self.delete(&mut store, Some(&id), Reason::Voice).await;
+            return Ok(json!({ "closed": id }));
+        }
+        let function = match action {
+            "next" => "gallery.next",
+            "previous" => "gallery.previous",
+            "pause" => "media.pause",
+            _ => "media.play",
+        };
+        let message = ServerMessage::CallRendererFunction(CallRendererFunction {
+            surface_id: Some(id.clone()),
+            function_call_id: format!("echo-{}", CALLS.fetch_add(1, Ordering::Relaxed)),
+            call_function: FunctionCall {
+                call: function.into(),
+                args: None,
+                catalog_id: Some(ECHO_CATALOG_ID.into()),
+            },
+        });
+        self.send(&store, &message).await;
+        self.inner.changed.notify_one();
+        Ok(json!({ "surface_id": id, "sent": function }))
+    }
+}
+
+fn read_messages(args: &Value) -> Result<Vec<ServerMessage>, Refusal> {
+    let list = args
+        .get("messages")
+        .and_then(Value::as_array)
+        .filter(|list| (1..=MESSAGES_MAX).contains(&list.len()))
+        .ok_or_else(|| Refusal::new("arguments", "messages", "1 to 16 A2UI server messages"))?;
+    list.iter()
+        .enumerate()
+        .map(|(index, message)| {
+            serde_json::from_value(message.clone())
+                .map_err(|error| Refusal::new("decode", format!("messages[{index}]"), error.to_string()))
+        })
+        .collect()
+}
+
+/// Check the batch in order against the surface each message finds open.
+fn check(store: &Store, messages: &[ServerMessage]) -> Result<(), Refusal> {
+    let mut open = store
+        .open()
+        .map(|open| (open.id().to_owned(), open.catalog().map(str::to_owned)));
+    for (index, message) in messages.iter().enumerate() {
+        let at = format!("messages[{index}]");
+        let surface = if let ServerMessage::CreateSurface(_) = message {
+            None
+        } else {
+            let named = message.surface_id();
+            match &open {
+                Some((id, catalog)) if named.is_none_or(|named| named == id) => Some(catalog.as_deref()),
+                _ => return Err(Refusal::new("unknown_surface", at, "no such surface is open")),
+            }
+        };
+        validate::check(message, surface.flatten(), Offer { map: false })
+            .map_err(|invalid| Refusal::new(invalid.code.as_str(), invalid.at.clone(), invalid.to_string()))?;
+        match message {
+            ServerMessage::CreateSurface(create) => {
+                open = Some((create.surface_id.clone(), create.catalog_id.clone()));
+            }
+            ServerMessage::DeleteSurface(_) => open = None,
+            _ => {}
+        }
+    }
+    Ok(())
+}

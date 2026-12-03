@@ -18,6 +18,7 @@ pub(crate) struct Start {
     pub(crate) received: Instant,
     lease: watch::Receiver<()>,
     reply: oneshot::Sender<Reply>,
+    window: Option<Duration>,
 }
 
 impl Start {
@@ -25,6 +26,7 @@ impl Start {
         payload: StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
+        window: Option<Duration>,
     ) -> (Self, oneshot::Receiver<Reply>) {
         let (reply, outcome) = oneshot::channel();
         (
@@ -33,6 +35,7 @@ impl Start {
                 received,
                 lease,
                 reply,
+                window,
             },
             outcome,
         )
@@ -40,11 +43,11 @@ impl Start {
 
     pub(crate) fn reply_deadline(&self) -> Instant {
         self.received
-            + if self.payload.initial_text.is_some() {
+            + self.window.unwrap_or(if self.payload.initial_text.is_some() {
                 Duration::from_secs(1)
             } else {
                 Duration::from_millis(2500)
-            }
+            })
     }
 
     pub(crate) fn cancelled(&self) -> bool {

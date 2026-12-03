@@ -385,3 +385,69 @@ async fn t3_guided_expired_settlement_is_cleanup_refusal_not_provider_timeout() 
     assert_eq!(fixture.calls()?.len(), before);
     Ok(())
 }
+
+/// One prompt, then the screen stream ends the way it does when the host stops
+/// the sign-in child: a reset, or a clean end of the stream.
+async fn stream_then_end(listener: TcpListener, reset: bool) -> Result {
+    let (mut socket, _) = listener.accept().await?;
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        socket.read_exact(&mut byte).await?;
+        request.push(byte[0]);
+    }
+    let body = format!("data: {{\"seq\":1,\"state\":{}}}\n\n", frame(false));
+    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n", body.len()).as_bytes()).await?;
+    if !reset {
+        socket.write_all(b"0\r\n\r\n").await?;
+    }
+    socket.flush().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn t3_shown_code_waits_for_the_account_result_after_the_screen_stream_ends() -> Result {
+    for (reset, fail) in [(true, true), (false, true), (true, false)] {
+        let fixture = Fixture::new()?;
+        let connection = fixture.connection(deadline()).await?;
+        let screen = TcpListener::bind("127.0.0.1:0").await?;
+        prepare(&fixture, screen.local_addr()?.port(), "ensure-signin")?;
+        if fail {
+            fs::write(fixture.0.join("account-failed"), "")?;
+        }
+        let barrier = fixture.listener("account-barrier")?;
+        let server = tokio::spawn(stream_then_end(screen, reset));
+        let (sent, received) = oneshot::channel();
+        let mut sent = Some(sent);
+        let mut guided = Box::pin(connection.guide_account(AccountCommand::EnsureSignin, 100, |prompt| {
+            presented(prompt, "TEST-CODE")?;
+            if let Some(sent) = sent.take() {
+                let _ = sent.send(());
+            }
+            Ok(())
+        }));
+        let mut child = tokio::select! {
+            result = &mut guided => return Err(format!("early result: {result:?}").into()),
+            socket = ready(&barrier) => socket?,
+        };
+        tokio::select! {
+            result = &mut guided => return Err(format!("prompt completed command: {result:?}").into()),
+            result = received => result?,
+        }
+        server.await??;
+        // The stream has ended; the shown code still belongs to the account command.
+        tokio::select! {
+            result = &mut guided => return Err(format!("stream end decided the result: {result:?}").into()),
+            () = tokio::time::sleep(Duration::from_millis(300)) => {}
+        }
+        child.write_all(&[1]).await?;
+        let expected = if fail {
+            Err(Failure("setup_chatgpt_code_expired"))
+        } else {
+            Ok(())
+        };
+        assert_eq!(guided.await, expected, "reset {reset}");
+        cleaned(&fixture, fail)?;
+    }
+    Ok(())
+}

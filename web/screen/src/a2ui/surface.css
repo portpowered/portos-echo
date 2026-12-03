@@ -1,0 +1,77 @@
+/* The open A2UI surface (design 2026-12-02-a2ui-screen.md, section 4.3).
+   The page sets its rectangle; the face shrinks to a badge in the top-left
+   corner while it is open. The pack's colours arrive as the A2UI custom
+   properties on .pack-surface; text is at least 20 px, titles 28 px. */
+.pack-surface {
+    --a2ui-color-background: #101827;
+    --a2ui-color-on-background: #eef3ff;
+    --a2ui-color-surface: color-mix(
+        in oklab,
+        var(--a2ui-color-background) 88%,
+        white
+    );
+    --a2ui-color-on-surface: var(--a2ui-color-on-background);
+    --a2ui-color-primary: #1f5fc4;
+    --a2ui-color-on-primary: #ffffff;
+    --a2ui-color-secondary: #2a3550;
+    --a2ui-color-on-secondary: #eef3ff;
+    --a2ui-color-border: #3a4766;
+    --a2ui-font-size: 24px;
+    --a2ui-font-scale: 1.2;
+    /* A header picture is one of a row across the 600 px screen: tall enough
+       to see, with room left for a caption. */
+    --a2ui-image-header-size: 240px;
+    color-scheme: dark;
+    position: fixed;
+    z-index: 3;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    padding: 16px 68px 16px 20px;
+    border: 2px solid
+        color-mix(in oklab, var(--a2ui-color-on-background) 22%, transparent);
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--a2ui-color-background);
+    color: var(--a2ui-color-on-background);
+    font-size: var(--a2ui-font-size);
+    text-align: start;
+    pointer-events: auto;
+}
+.pack-surface[hidden] {
+    display: none;
+}
+.pack-surface > a2ui-surface {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+.pack-surface > .surface-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 52px;
+    height: 52px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 26px;
+    background: var(--a2ui-color-secondary);
+    color: var(--a2ui-color-on-secondary);
+    font-size: 32px;
+    line-height: 1;
+    touch-action: manipulation;
+}
+.surface-open .pack-stage {
+    position: fixed !important;
+    left: 12px !important;
+    top: 12px !important;
+    width: 144px !important;
+    height: 90px !important;
+    transform: none !important;
+    border-radius: 12px;
+    z-index: 3 !important;
+}

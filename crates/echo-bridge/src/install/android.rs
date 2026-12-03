@@ -99,6 +99,11 @@ pub(super) fn run(request: Request<'_>) -> Result<String> {
     }
 }
 
+/// Stops every fork process; returns how many it signalled.
+pub(super) fn stop_fork_tree() -> Result<usize> {
+    fork_tree::stop(Path::new("/proc"), &fork_tree::ROOTS, DEADLINE)
+}
+
 /// Maps `init.svc.*`. A service init is about to start again counts as
 /// running: stopping it stops the restart, and restoring it starts it.
 fn service_state(property: &str) -> Result<Service> {
@@ -259,7 +264,7 @@ impl System for Android {
     }
 
     fn stop_fork_tree(&mut self) -> Result<()> {
-        fork_tree::stop(Path::new("/proc"), &fork_tree::ROOTS, DEADLINE).map(drop)
+        stop_fork_tree().map(drop)
     }
 
     fn label(&mut self, path: &Path, original: Option<&Path>) -> Result<()> {

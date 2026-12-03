@@ -335,7 +335,7 @@ test("pack page: a pack without a mouth set speaks with its clip exactly as befo
         await page.evaluate(() =>
             window.streams.map((stream) => new URL(stream.url).search),
         ),
-        ["?token=synthetic-screen-pair&mouth=1&captions=1"],
+        ["?token=synthetic-screen-pair&mouth=1&a2ui=1&captions=1"],
     );
     await send(page, 1, { state: "ready", message: "Ready" });
     await send(page, 2, { state: "speaking" });

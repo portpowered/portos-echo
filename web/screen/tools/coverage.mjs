@@ -13,7 +13,13 @@ for (const file of await readdir("test-results/coverage")) {
         map.merge(converter.toIstanbul());
     }
 }
-const lines = map.getCoverageSummary().lines;
+// The gate measures our TypeScript. Bundled packages (A2UI web_core, Lit)
+// map to node_modules through the source map and are not ours to cover.
+const own = coverage.createCoverageMap({});
+for (const file of map.files())
+    if (!file.includes("/node_modules/"))
+        own.addFileCoverage(map.fileCoverageFor(file));
+const lines = own.getCoverageSummary().lines;
 const summary = `Screen TypeScript lines: ${lines.covered}/${lines.total} (${lines.pct}%), required >=85%\n`;
 console.log(summary);
 await appendFile("test-results/summary.txt", summary);

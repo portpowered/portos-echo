@@ -1,20 +1,17 @@
 //! Caller-driven tool work shares the media owner's single process reader.
 mod muse;
+mod session_parts;
 pub(crate) use muse::MuseTool;
+pub(crate) use session_parts::SessionWiring;
+pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
 use super::{Event, MediaCall, MediaEvent, RetainedCall};
 use crate::{Error, bridge_voice::VoicePort};
 use echo_agent_api::ToolHost;
 use echo_codex::codex_protocol::{RequestId, ToolContent, ToolResult};
-use echo_delegation::codex_dispatch::{Catalog, DailyBudget, Dispatcher};
+use echo_delegation::codex_dispatch::{Catalog, Dispatcher};
 use echo_media::{MediaPeer, PcmFrame};
-use std::{
-    collections::VecDeque,
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::VecDeque, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, oneshot},
@@ -22,66 +19,6 @@ use tokio::{
 };
 
 type Work<H> = Pin<Box<dyn Future<Output = (Dispatcher<H>, Option<ToolResult>)>>>;
-
-/// Validated bridge-owned session control; raw arguments never leave the host.
-/// `Invalid` carries rejected arguments for the named builtin (`end` for
-/// `end_session`), so the controller still writes the receipt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionCommand {
-    Extend(u64),
-    End,
-    Invalid { end: bool },
-}
-
-/// One admitted session tool invocation. Only the run controller answers it;
-/// a dropped request fails the tool instead of reporting success.
-pub struct SessionRequest {
-    pub command: SessionCommand,
-    pub key: String,
-    pub run: Option<Arc<()>>,
-    pub reply: oneshot::Sender<echo_agent_api::ToolResult>,
-}
-
-/// Process-owned accounting shared across call and supervisor generations.
-#[derive(Clone)]
-pub struct ToolBudget {
-    counter: Arc<Mutex<DailyBudget>>,
-    utc_day: Arc<dyn Fn() -> Result<u64, Error> + Send + Sync>,
-}
-
-impl ToolBudget {
-    #[must_use]
-    pub fn new(cap: u64, utc_day: impl Fn() -> Result<u64, Error> + Send + Sync + 'static) -> Self {
-        Self {
-            counter: Arc::new(Mutex::new(DailyBudget::new(cap))),
-            utc_day: Arc::new(utc_day),
-        }
-    }
-
-    /// Check before opening a Live call, without spending a turn allowance.
-    /// # Errors
-    /// Clock failure, poisoned ownership or exhausted UTC-day allowance.
-    pub fn check_call(&self) -> Result<(), Error> {
-        let day = (self.utc_day)()?;
-        self.counter
-            .lock()
-            .map_err(|_| Error::Unavailable)?
-            .check(day)
-            .map_err(|_| Error::Unavailable)
-    }
-
-    /// Admit before a bridge-initiated turn, or interrupt an observed automatic turn.
-    /// # Errors
-    /// Clock failure, poisoned ownership or exhausted UTC-day allowance.
-    pub fn admit_turn(&self) -> Result<(), Error> {
-        let day = (self.utc_day)()?;
-        self.counter
-            .lock()
-            .map_err(|_| Error::Unavailable)?
-            .admit(day)
-            .map_err(|_| Error::Unavailable)
-    }
-}
 
 /// One connected thread, one dispatcher and one bounded pending attempt.
 /// The future is retained across cancelled `next` polls; no task is detached.
@@ -105,6 +42,7 @@ pub struct ToolSession<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: M
     session_answer_pending: bool,
     muse: Option<MuseTool>,
     muse_pending: bool,
+    screen: Option<crate::bridge_a2ui::CallInbox>,
 }
 
 impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static>
@@ -137,6 +75,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             session_answer_pending: false,
             muse: None,
             muse_pending: false,
+            screen: None,
         })
     }
 
@@ -155,16 +94,6 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     ) -> Self {
         self.session = Some(requests);
         self.run = Some(run);
-        self
-    }
-
-    pub(crate) fn with_muse(mut self, muse: Option<MuseTool>) -> Self {
-        self.muse = muse;
-        self
-    }
-
-    pub(crate) fn with_skill_reader(mut self, enabled: bool) -> Self {
-        self.skills_enabled = enabled;
         self
     }
 
@@ -190,6 +119,11 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             request = requested(&mut self.session) => {
                 self.session_answer_pending = true;
                 Ok(MediaEvent::control(Event::Session(request)))
+            },
+            // A screen action waits while the call still reads the last one's reply.
+            action = session_parts::screen_action(&mut self.screen), if !self.port.text_pending() => {
+                self.deliver(action);
+                Ok(other())
             },
             // Keep nested real-media polling off the main stack.
             event = Box::pin(self.port.next()) => event?.map_control(|event| match event {
@@ -420,6 +354,9 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         self.port.dropped_frames().lost
     }
     fn bind_session(&mut self, run: Option<Arc<()>>) {
+        if let Some(screen) = &mut self.screen {
+            screen.bind(run.is_some());
+        }
         self.current_run = run;
     }
     fn start_muse_run(&mut self, deadline: Instant) -> Result<(), Error> {

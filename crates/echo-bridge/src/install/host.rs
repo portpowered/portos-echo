@@ -27,9 +27,11 @@ use super::{
 };
 
 #[path = "host/observations.rs"]
-mod observations;
+pub(super) mod observations;
 #[path = "host/private.rs"]
 mod private;
+#[path = "host/recarry.rs"]
+pub(super) mod recarry;
 mod reclaim;
 #[path = "host/stage.rs"]
 pub(super) mod stage;
@@ -37,7 +39,14 @@ pub(super) mod stage;
 const ROOT: &str = layout::ROOT;
 const BOOT: &str = "/data/local/echo/bin/boot";
 const CONFIG: &str = "/data/local/echo/private/bridge.toml";
-const ACCOUNT_LIMIT: Duration = Duration::from_secs(300);
+/// A sign-in child must outlive the code it shows: the `ChatGPT` device code
+/// lasts 15 minutes (`echo-chatgpt-auth` device flow). Stopping it sooner
+/// leaves the user with a dead code.
+const SIGNIN_LIMIT: Duration = Duration::from_mins(20);
+/// The Port OS link code lives for the server's `expires_in` (1800 s in the
+/// `echo-mcp-auth` fixtures).
+const LINK_LIMIT: Duration = Duration::from_mins(35);
+const STATUS_LIMIT: Duration = Duration::from_secs(20);
 
 pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
     if !(cfg!(target_os = "android") && process::getuid().is_root() && process::geteuid().is_root()) {
@@ -163,6 +172,13 @@ pub(super) fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&st
             private::park(files)?;
             output("echo-install: stopped")
         }
+        // Carry only: never checks status or signs in, so it cannot prompt.
+        ["recarry"] => {
+            let _account = account_lock(files)?;
+            private::parked(files)?;
+            let carried = recarry::run(files, receipt, &private::private(files)?, android::stop_fork_tree)?;
+            output(&format!("echo-install: recarried {carried}"))
+        }
         ["request-park"] => {
             let _account = account_lock(files)?;
             private::request_park(files)
@@ -181,7 +197,7 @@ pub(super) fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&st
             let _account = account_lock(files)?;
             private::replace_key(files, leaf, read_input(16_384)?.expose())
         }
-        [operation @ ("signin" | "ensure-signin" | "api-key-status" | "link")] => account(files, operation),
+        [operation @ ("signin" | "ensure-signin" | "api-key-status" | "link")] => account(files, receipt, operation),
         _ => Err("invalid installer operation"),
     }
 }
@@ -240,7 +256,7 @@ fn lock_account_file(files: &Files<'_>, work: &Path, flags: OFlags) -> Result<Fi
     Ok(lock)
 }
 
-fn account(files: &Files<'_>, operation: &str) -> Result<()> {
+fn account(files: &Files<'_>, receipt: &transaction::Receipt, operation: &str) -> Result<()> {
     let _account = account_lock(files)?;
     let _config = private::read(files, layout::CONFIG)?;
     if operation == "link" {
@@ -251,19 +267,20 @@ fn account(files: &Files<'_>, operation: &str) -> Result<()> {
         private::parked(files)?;
     }
     match operation {
-        "ensure-signin" if child_succeeded("status", Duration::from_secs(20))? => (),
-        "api-key-status" if child_succeeded("api-key-status", Duration::from_secs(20))? => (),
+        "ensure-signin" => recarry::ensure_signin(
+            || recarry::run(files, receipt, &private::private(files)?, android::stop_fork_tree),
+            |child| child_succeeded(child, if child == "status" { STATUS_LIMIT } else { SIGNIN_LIMIT }),
+        )?,
+        "api-key-status" if child_succeeded("api-key-status", STATUS_LIMIT)? => (),
         "api-key-status" => return Err("bridge did not report API-key mode"),
-        "ensure-signin" => {
-            require_child("signin")?;
-        }
         _ => require_child(operation)?,
     }
     output(&format!("echo-install: {operation} completed"))
 }
 
 fn require_child(operation: &str) -> Result<()> {
-    if child_succeeded(operation, ACCOUNT_LIMIT)? {
+    let limit = if operation == "link" { LINK_LIMIT } else { SIGNIN_LIMIT };
+    if child_succeeded(operation, limit)? {
         Ok(())
     } else {
         Err("account operation failed")

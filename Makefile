@@ -97,7 +97,7 @@ E2E_PACK := web/screen/test-results/e2e-pack
 .PHONY: e2e-a2ui
 e2e-a2ui:
 	cd web/screen && npm ci && npm run build
-	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote
+	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture
 	rm -rf $(E2E_PACK)
 	sh scripts/make-template-screenpack.sh --version 0.3.0 --name default --out $(E2E_PACK)
 	cd web/screen && E2E_SCREEN_PACK="$(CURDIR)/$(E2E_PACK)/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs
