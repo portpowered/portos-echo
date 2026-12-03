@@ -37,6 +37,29 @@ and work on other threads are outside the measurement.
 | --- | --- | ---: | --- | --- |
 | `make test-alloc`, `bc0da236` | Hosted Linux x86_64, Rust 1.100.0, nextest `ci`, 64 warm-up frames | 500 | Capture 0, uplink 0, downlink 0, pacing 0, playback 0, mute 0, barge-in 0 | Capture 2, uplink 195,587, downlink 68,127, pacing 101, playback 4,576, mute 44,501, barge-in 501 |
 
+## Echo camera stills (2026-12-03)
+
+`scripts/e2e/camera-t5.sh check bench` on the Echo, release built from main `848e33a7`. There were ten "What do you
+see?" turns played through the Ring camera, in a dim indoor room with the shutter open. Each turn took one still from
+the Echo's own camera (2560x1920 source, 1440x1080 JPEG). The bench passed 4 of 4 with the checker from `96d16446`.
+
+| Measure | Result |
+| --- | --- |
+| Stills | 10 of 10 served locally, 0 frames in the trace |
+| Exposure state | `flash_required` on all 10: converged for a dark scene, as the camera has no flash |
+| Warm-up frames | 4 on 8 stills, 10 and 13 on the other two |
+| Exposure, ISO | 41.663 ms on every still; ISO 609 to 655 |
+| Settled | 606 to 1005 ms, median 622 ms |
+| Encoded | 1167 to 1635 ms, median 1186 ms |
+| Total still time | 1228 to 1702 ms, median 1272 ms; 10 of 10 within 3000 ms |
+| JPEG size | 120623 to 132010 bytes |
+| Luma mean, deviation | 150 to 159; 54 to 57 |
+
+The open turn before the bench: the delegation called `control` directly, without looking up its own endpoint. The
+still took 1482 ms, the delegation 8461 ms, and the model got the JPEG and answered without a refusal. The other-camera
+turn ("What does the Ring camera see?") went to Port OS and used no local still. Wake clips must put "Computer." first,
+then a pause of about 2.5 s before the question. The same words run into one phrase stopped waking the Echo.
+
 ## Development profile size (2026-11-17)
 
 The owner requested smaller dev/test output. These initial measurements use source `707282e`, Rust 1.100.0
