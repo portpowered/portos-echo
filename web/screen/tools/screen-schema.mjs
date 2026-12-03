@@ -6,7 +6,13 @@ import { createHash } from "node:crypto";
 
 const root = new URL("../../../schemas/screen/", import.meta.url);
 const sources = {};
-for (const file of ["ui_state", "ui_action", "screen_frame", "mouth_batch"]) {
+for (const file of [
+    "ui_state",
+    "ui_action",
+    "screen_frame",
+    "mouth_batch",
+    "caption_event",
+]) {
     sources[file] = JSON.parse(
         await readFile(new URL(`${file}.json`, root), "utf8"),
     );
@@ -53,10 +59,11 @@ function type(schema) {
 const models = Object.fromEntries(
     Object.values(sources).map((s) => [s.title, shape(s)]),
 );
-// The lip-sync batch is the one schema whose definitions have no file of
-// their own.
-for (const [key, value] of Object.entries(sources.mouth_batch.$defs))
-    models[key] = shape(value);
+// The lip-sync batch and the caption event are the schemas whose definitions
+// have no file of their own.
+for (const source of [sources.mouth_batch, sources.caption_event])
+    for (const [key, value] of Object.entries(source.$defs))
+        models[key] = shape(value);
 if (
     !isDeepStrictEqual(
         shape(sources.screen_frame.$defs.UiState),

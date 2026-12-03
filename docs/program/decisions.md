@@ -45,6 +45,13 @@ saved. The coordinator took the recommended answers to the design's open questio
 the runner's web search, and an action after its delegation ended starts a new delegation. The firewall egress
 change lands last, after the A2 install.
 
+On 2026-12-03 the captions contract landed as its own change: `echo-screen-contract::caption`
+(`CaptionEvent`, sent as a named `caption` event on streams that ask for it, like `mouth`). It
+departs from the plan's sketch in one place: a segment is a tagged `text` or `ruby` instead of text
+with an optional reading, since the page's generated validator has no optional fields. Lines are
+capped at 512 bytes of text and 128 segments. Coordinator's subagent, on the owner's go-ahead for the
+captions work.
+
 On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
 current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
 voice session end, and investigate Grok WebRTC independently. Provider and device witnesses remain pending.

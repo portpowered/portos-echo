@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 #[path = "a2ui/a2ui.rs"]
 pub mod a2ui;
 
+#[path = "screen_caption.rs"]
+pub mod caption;
+
 #[path = "screen_mouth.rs"]
 pub mod mouth;
 
