@@ -184,3 +184,8 @@ kind = "lib"
 name = "echo-svc-trace"
 path = "crates/echo-svc-trace"
 kind = "lib"
+
+[[crate]]
+name = "echo-ruby"
+path = "crates/echo-ruby"
+kind = "lib"

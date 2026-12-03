@@ -1,0 +1,15 @@
+[package]
+name = "echo-ruby"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
+
+[dev-dependencies]
+serde_json = "1"
