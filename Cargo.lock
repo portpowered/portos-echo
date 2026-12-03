@@ -5512,6 +5512,7 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "p256 0.14.0",
+ "portos-device",
  "reqwest 0.12.28",
  "rustix",
  "rustls",
@@ -5695,19 +5696,8 @@ dependencies = [
 name = "echo-mcp-auth"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "echo-contracts",
- "echo-core-api",
- "jsonschema",
- "p256 0.14.0",
- "rand_core 0.6.4",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "url",
+ "portos-auth",
+ "portos-device",
 ]
 
 [[package]]
@@ -10211,6 +10201,42 @@ dependencies = [
  "shell-words",
  "winapi",
  "winreg 0.10.1",
+]
+
+[[package]]
+name = "portos-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "p256 0.14.0",
+ "portos-types",
+ "rand_core 0.6.4",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "portos-device"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "portos-auth",
+ "portos-types",
+ "rand_core 0.6.4",
+ "reqwest 0.12.28",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+ "url",
 ]
 
 [[package]]

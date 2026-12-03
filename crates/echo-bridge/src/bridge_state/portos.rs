@@ -317,13 +317,9 @@ impl Backup {
     pub(crate) fn new(options: &AuthOptions<LinkClient>, trace: &Trace) -> Option<Self> {
         let store = STORE.get()?;
         let binding = store.layout.portos.as_ref()?;
-        let client_id = match &options.client_id {
-            LinkClient::Explicit(id) => Some(id),
-            LinkClient::Automatic { .. } => None,
-        };
         if binding.path != std::path::absolute(&options.storage_dir).ok()?.join(GRANT)
             || binding.resource != options.resource_url
-            || binding.client_id.as_ref() != client_id
+            || binding.client_id.as_deref() != options.client_id.fixed_id()
         {
             return None;
         }

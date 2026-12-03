@@ -17,7 +17,9 @@ pub(crate) mod voice;
 
 use crate::bridge_mcp::Grant;
 use echo_config::{BridgeConfig, McpAuth};
+use echo_contracts::endpoint::InstallRequest;
 use echo_mcp_auth::{AuthError, EndpointExchange, EndpointRegistration, EndpointTokenSource, ExchangeError};
+use portos_device::{Attempts, auth_reason};
 use std::{
     future::{Future, pending},
     path::PathBuf,
@@ -317,10 +319,11 @@ impl Runtime {
         // follows that checkpoint rather than altering the old key's body.
         while let Some(exchange) = store.exchange(name, pairing).await? {
             if failures.count == 0 {
-                let rename = exchange.request().auth_link_id().is_some();
+                let rename = exchange.auth_link_id().is_some();
                 note(trace, "endpoint.exchanging", serde_json::json!({ "rename": rename }));
             }
-            let error = match self.exchange.submit(tokens, exchange.key(), &exchange.request()).await {
+            let request = InstallRequest::new(exchange.device_id(), exchange.device_name(), exchange.auth_link_id());
+            let error = match self.exchange.submit(tokens, exchange.key(), request.shared()).await {
                 Ok(result) => {
                     store.complete_exchange(exchange, result.auth_link_id).await?;
                     let attempts = failures.count.saturating_add(1);
@@ -430,30 +433,7 @@ impl Status {
     }
 }
 
-/// Consecutive failures of one retried step. A failure is recorded the first
-/// time, when its reason changes, and on every power-of-two repeat.
-#[derive(Default)]
-struct Attempts {
-    count: u32,
-    reason: Option<&'static str>,
-}
-
-impl Attempts {
-    /// Count one failure; `Some(attempt)` when it should be recorded.
-    fn failed(&mut self, reason: &'static str) -> Option<u32> {
-        self.count = self.count.saturating_add(1);
-        let changed = self.reason.replace(reason) != Some(reason);
-        (changed || self.count.is_power_of_two()).then_some(self.count)
-    }
-
-    /// 1 s doubling to 60 s.
-    fn backoff(&self) -> Duration {
-        let exponent = self.count.saturating_sub(1).min(6);
-        Duration::from_secs(1_u64 << exponent).min(Duration::from_secs(60))
-    }
-}
-
-fn http_class(status: u16) -> String {
+pub(super) fn http_class(status: u16) -> String {
     format!("{}xx", status / 100)
 }
 
@@ -461,19 +441,6 @@ fn auth_status(error: &AuthError) -> Status {
     match error {
         AuthError::RelinkRequired => Status::Relink,
         _ => Status::Unavailable,
-    }
-}
-
-/// A fixed reason for a grant or storage failure, for traces.
-fn auth_reason(error: &AuthError) -> &'static str {
-    match error {
-        AuthError::RelinkRequired => "relink_required",
-        AuthError::Transport => "token_transport",
-        AuthError::Protocol => "token_protocol",
-        AuthError::Storage => "storage",
-        AuthError::Discovery => "discovery",
-        AuthError::RegistrationUnavailable | AuthError::RegistrationRefused => "registration",
-        AuthError::AccessDenied | AuthError::Expired => "link",
     }
 }
 
