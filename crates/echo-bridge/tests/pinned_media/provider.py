@@ -237,7 +237,8 @@ try:
                 emit({'initialized': identity})
         elif 'runner_skills' in command:
             assert delegation is None
-            delegation = tools_provider.RunnerSkills(command['runner_skills'], command.get('skills_mcp'))
+            delegation = tools_provider.RunnerSkills(
+                command['runner_skills'], command['skills_enabled'], command.get('skills_mcp'))
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
         elif 'end_call' in command:

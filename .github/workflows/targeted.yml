@@ -178,7 +178,7 @@ jobs:
             -E 'test(t3_embedded_device_code_signin_) | test(t3_voice_overlay_) | test(t3_settings_binary_active_saves_exec_once_after_played_and_cleanup) | test(t3_embedded_voice_) | test(t3_embedded_settings_) | test(t3_trace_rotation_) | test(t3_portos_grant_) | test(/codex_operator::idle_probe::/) | test(/voice_entry::(auth_mode_isolation|last_good)::/) | test(/::restart_v2::/) | test(/::settings_link::/)' || status=$?
           cargo nextest run --locked -p echo-bridge --test bridge_codex_media --features codex-embed --no-fail-fast \
             --config-file .github/nextest.toml --profile ci --no-tests fail \
-            -E 'test(t3_pinned_voice_) | test(t3_first_wake_speech_before_live_) | test(t3_unanswered_run_) | test(/t3_pinned_(expired|invalid)_executable_/) | test(t3_pinned_tools_configured_) | test(startup_network_actual_pin_refusal_recovers_and_unauthorized_still_relinks)' || status=$?
+            -E 'test(t3_pinned_voice_) | test(t3_first_wake_speech_before_live_) | test(t3_unanswered_run_) | test(/t3_pinned_(expired|invalid)_executable_/) | test(t3_pinned_tools_configured_) | test(t3_pinned_runner_skills_) | test(t3_pinned_end_call_) | test(startup_network_actual_pin_refusal_recovers_and_unauthorized_still_relinks)' || status=$?
           exit "$status"
       - name: Verify the declaration CLI and real same-release turns
         shell: bash

@@ -4,8 +4,8 @@
 //! supersedes the delegated turn still running (owner, 2026-11-21): the
 //! bridge interrupts it instead of waiting for its answer.
 use super::runner_skills::{
-    Output, admit_journey, check_thread, configure_skills, declarations, drive_peer, read_json, read_rpc, send_json,
-    start_provider, voice_context,
+    Output, admit_journey, check_runner_prompt, configure_skills, declarations, drive_peer, read_json, send_json,
+    start_provider, tick_clock, voice_context,
 };
 use super::*;
 
@@ -28,7 +28,7 @@ async fn end_call_journey() {
     send_json(&mut control, json!({"end_call":tools})).await;
     assert_eq!(read_json(&mut observed).await, json!({"initialized":"end-call"}));
     let mut bridge = launch(root, origin);
-    let (mut satellite, stdin, mut peer, stdout) = Box::pin(admit_journey(
+    let (mut satellite, mut stdin, mut peer, mut stdout) = Box::pin(admit_journey(
         root,
         &listener,
         &config,
@@ -37,7 +37,10 @@ async fn end_call_journey() {
         &mut observed,
     ))
     .await;
-    observe_end_call(root, &tools, (&mut peer, &mut satellite), &mut control, &mut observed).await;
+    tokio::select! {
+        () = observe_end_call(root, (&mut peer, &mut satellite), &mut control, &mut observed) => (),
+        () = tick_clock(&mut stdin, &mut stdout) => unreachable!("the clock driver runs until the end receipt"),
+    }
     drop(stdin);
     let output = bridge.wait_with_output().await.unwrap();
     drop(stdout);
@@ -45,11 +48,11 @@ async fn end_call_journey() {
     peer.close();
     drop(control);
     assert!(provider.wait().await.unwrap().success());
+    drop(api_home(&config).unwrap());
 }
 
 async fn observe_end_call(
     root: &Path,
-    tools: &[Value],
     (peer, satellite): (&mut LivePeer, &mut TcpStream),
     control: &mut tokio::process::ChildStdin,
     observed: &mut Output,
@@ -69,10 +72,10 @@ async fn observe_end_call(
     writeln!(std::io::stderr(), "end call: wire {wire:?}").unwrap();
     send_json(control, json!({"release_end":true})).await;
     let released = reply(observed).await;
-    let rows = read_rpc(root);
-    check_thread(&rows[0], &context, tools, false);
     send_json(control, json!({"snapshot":"end-call"})).await;
-    check_end(root, &rows[1..], &reply(observed).await, &released);
+    let provider = reply(observed).await;
+    check_runner_prompt(&provider, &context, false);
+    check_end(root, &provider, &released);
 }
 
 /// The next fixture reply. The bridge may retire the idle call meanwhile,
@@ -120,18 +123,19 @@ async fn device_until_end(satellite: &mut TcpStream, wire: &mut Vec<String>) {
     }
 }
 
-fn check_end(root: &Path, rows: &[Value], provider: &Value, released: &Value) {
-    let ending = json!({"ending_after_reply":true}).to_string();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        rows[0]["result"],
-        json!({"contentItems":[{"type":"inputText","text":ending}],"success":true})
-    );
+fn check_end(root: &Path, provider: &Value, released: &Value) {
     assert_eq!(provider["external"], 0);
     // The interrupted turn hands nothing back to the voice.
     assert_eq!(provider["appends"], json!([]));
     let outputs = provider["end_outputs"].as_array().unwrap();
     assert!(outputs.len() <= 1);
+    for output in outputs {
+        assert_eq!(output["call_id"], "end-call-end_session");
+        assert_eq!(
+            serde_json::from_str::<Value>(output["output"].as_str().unwrap()).unwrap(),
+            json!({"ending_after_reply":true})
+        );
+    }
     assert!(
         released["models"]
             .as_u64()
