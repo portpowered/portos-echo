@@ -61,6 +61,7 @@ status: active; documentation index
 ## Original drafts
 
 - [Agent-authored screen packs and rendering optimization](design/2026-12-02-screen-packs.md)
+- [Captions of the agent's speech, with CJK readings](design/2026-12-02-agent-captions.md)
 - [Execution plan](design/echo-live-execution-plan.md)
 - [RFC](design/echo-live-rfc.md)
 - [Single-binary plan](design/2026-11-22-single-binary-plan.md)
