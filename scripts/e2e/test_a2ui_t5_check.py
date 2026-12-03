@@ -4,6 +4,7 @@ import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 
@@ -81,12 +82,26 @@ class Gallery(unittest.TestCase):
 
 
 class Voice(unittest.TestCase):
-    def test_next_needs_no_delegation(self):
-        rows = trace({"event": "screen_control", "action": "next"}, surface("updated"))
-        self.assertEqual(run("next", rows)[0], 0)
-        status, lines = run("next", rows + trace({}, {}, {"event": "delegation.created"})[2:])
+    def test_next_moves_the_gallery_in_the_page(self):
+        rows = trace(
+            {"event": "delegation.created"},
+            {"event": "screen_control", "action": "next"},
+            {"event": "a2ui.sent", "kind": "callRendererFunction"},
+            {"event": "a2ui.action", "name": "echo.gallery", "routed": "bridge"},
+            surface("updated"),
+        )
+        self.assertEqual(run("next", rows), (0, [
+            "PASS screen_control next",
+            "PASS 1 callRendererFunction sent",
+            "PASS echo.gallery routed in the bridge",
+            "PASS surface updated",
+            "PASS 1 delegation.created",
+            "PASS 0 screen_render calls",
+        ]))
+        redrawn = rows + trace(*([{}] * 5), {"event": "a2ui.tool", "name": "screen_render", "ok": True})[5:]
+        status, lines = run("next", redrawn)
         self.assertEqual(status, 1)
-        self.assertIn("FAIL 0 delegation.created (delegations=1)", lines)
+        self.assertIn("FAIL 0 screen_render calls (calls=1)", lines)
 
     def test_close_by_voice(self):
         rows = trace({"event": "screen_control", "action": "close"}, surface("deleted", reason="voice"))
@@ -100,7 +115,7 @@ class Voice(unittest.TestCase):
 
 class Map(unittest.TestCase):
     def test_with_a_key(self):
-        rows = trace(CATALOG, {"event": "maps.route", "status": "ok", "mode": "drive"}, surface("created", "Map"))
+        rows = trace(CATALOG, {"event": "maps.route", "status": "ok", "travel": "drive"}, surface("created", "Map"))
         status, lines = run("map", rows, since=0)
         self.assertEqual(status, 0)
         self.assertEqual(lines[0], "PASS maps key: present")
@@ -137,6 +152,99 @@ class Video(unittest.TestCase):
         status, lines = run("wake-video", rows)
         self.assertEqual(status, 1)
         self.assertIn("FAIL media paused at listening, before the reply starts (paused=1 started=1)", lines)
+
+
+def device(argv, stdin=""):
+    output = io.StringIO()
+    saved = sys.stdin
+    sys.stdin = io.StringIO(stdin)
+    try:
+        with redirect_stdout(output):
+            status = checker.main(argv)
+    finally:
+        sys.stdin = saved
+    return status, output.getvalue().splitlines()
+
+
+MEMINFO = """Applications Memory Usage (in Kilobytes):
+                   Pss  Private  Private  SwapPss      Rss
+                 Total    Dirty    Clean    Dirty    Total
+        TOTAL   183442   150000     2000        0   250000
+"""
+
+
+class Memory(unittest.TestCase):
+    def test_total_pss_from_the_table(self):
+        self.assertEqual(device(["pss"], MEMINFO), (0, ["183442"]))
+
+    def test_total_pss_from_the_summary_line(self):
+        self.assertEqual(checker.pss_kb(" TOTAL PSS:   99100   TOTAL RSS: 200000\n"), 99100)
+
+    def test_no_total(self):
+        self.assertEqual(device(["pss"], "No process found\n"), (1, ["none"]))
+
+
+def kmsg(uid, destination):
+    return (f"6,812,99,-;a2ui-t5-egress: IN= OUT=wlan0 SRC=192.0.2.10 DST={destination} LEN=60 "
+            f"PROTO=TCP SPT=40000 DPT=443 UID={uid} GID={uid}\n")
+
+
+PACKAGES = [
+    "package:org.portos.echoscreen uid:10071\n",
+    "package:com.amazon.device.software.ota uid:10042\n",
+    "package:com.amazon.device.software.ota.override uid:10043\n",
+    "package:com.amazon.shared uid:1000\n",
+    "package:android uid:1000\n",
+]
+
+
+class Egress(unittest.TestCase):
+    def check(self, log, skew=0.4, addresses=("198.51.100.7",)):
+        return checker.egress(log, PACKAGES, set(addresses), skew)
+
+    def test_counts_per_uid_and_a_pass(self):
+        log = [kmsg(10071, "203.0.113.5"), kmsg(10071, "203.0.113.5"), kmsg(10071, "203.0.113.6"),
+               kmsg(1000, "203.0.113.9"), "unrelated kernel line\n"]
+        report, results = self.check(log)
+        self.assertEqual(report, [
+            "uid 1000 (com.amazon.shared +1): 1 destinations, 1 connections",
+            "uid 10071 (org.portos.echoscreen): 2 destinations, 3 connections",
+        ])
+        self.assertTrue(all(ok for _, ok, _ in results))
+
+    def test_an_ota_connection_fails(self):
+        _, results = self.check([kmsg(10043, "203.0.113.5")])
+        self.assertEqual(results[0], ("OTA packages made 0 connections", False, "uids=2 connections=1"))
+
+    def test_an_update_host_destination_fails(self):
+        _, results = self.check([kmsg(10071, "198.51.100.7")])
+        self.assertEqual(results[1][1:], (False, "addresses=1 matches=1"))
+
+    def test_no_resolved_update_address_cannot_pass(self):
+        _, results = self.check([], addresses=())
+        self.assertFalse(results[1][1])
+
+    def test_clock_skew(self):
+        self.assertTrue(self.check([], skew=-1.9)[1][2][1])
+        self.assertEqual(self.check([], skew=2.5)[1][2], ("device clock within 2 s of the PC", False, "skew=+2.5s"))
+
+    def test_the_command_prints_counts_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = pathlib.Path(folder, "egress.log")
+            log.write_text(kmsg(10071, "203.0.113.5"), encoding="utf-8")
+            packages = pathlib.Path(folder, "packages.txt")
+            packages.write_text("".join(PACKAGES), encoding="utf-8")
+            status, lines = device(["egress", str(log), str(packages), "--device-time", "100.5",
+                                    "--pc-time", "100", "--update-host", "update.invalid",
+                                    "--update-address", "198.51.100.7"])
+        self.assertEqual(status, 0)
+        self.assertEqual(lines, [
+            "uid 10071 (org.portos.echoscreen): 1 destinations, 1 connections",
+            "PASS OTA packages made 0 connections",
+            "PASS no destination is a Fire OS update host",
+            "PASS device clock within 2 s of the PC",
+        ])
+        self.assertFalse(any("203.0.113" in line for line in lines))
 
 
 if __name__ == "__main__":

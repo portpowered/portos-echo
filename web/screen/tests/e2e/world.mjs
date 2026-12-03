@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -219,6 +219,6 @@ export async function openPage(t, browser, bridge, { stubs = {}, init } = {}) {
 }
 
 export async function shoot(page, name) {
-    await mkdir(shots, { recursive: true });
+    await mkdir(dirname(`${shots}/${name}.png`), { recursive: true });
     return page.screenshot({ path: `${shots}/${name}.png` });
 }

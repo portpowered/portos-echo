@@ -1,10 +1,13 @@
 //! T3 controlled firewall commands through the Android I/O adapter.
 
-use echo_boot::Role;
+use std::{net::IpAddr, path::Path};
+
+use echo_boot::{Family, Role};
 
 use super::{
     fake::Fake,
-    filter_fixture::{FilterFixture, GOLDEN4, GOLDEN6, STOCK},
+    filter_fixture::{FilterFixture, GOLDEN4, GOLDEN6, STOCK, golden},
+    fixture_result,
 };
 use crate::boot::{Mode, execute};
 
@@ -230,4 +233,132 @@ fn canonical(listing: &str) -> Vec<&str> {
     let mut lines: Vec<_> = listing.lines().collect();
     lines.sort_by_key(|line| line.split_whitespace().take(2).collect::<Vec<_>>());
     lines
+}
+
+/// The da44354a release's writer and checker, kept as a frozen fixture.
+#[path = "releases/da44354a.rs"]
+mod da44354a;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Release {
+    /// da44354a: writes the `echo_out` egress lock and accepts only it.
+    Da44354a,
+    /// This release: writes the same lock and also accepts the open-egress table.
+    AcceptsOpen,
+}
+
+const FAMILIES: [(Family, &str); 2] = [(Family::V4, "iptables"), (Family::V6, "ip6tables")];
+const OPEN_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
+
+/// T3, the update and rollback overlap (ADR 0039): init restarts the firewall
+/// writer and the supervisor from whichever `bin/boot` is installed, so either
+/// release's writer can meet either release's checker. Each writer starts from
+/// the open-egress table, which a rollback from the next release leaves behind.
+#[test]
+fn boot_firewall_writer_and_checker_pairings_across_an_update_or_rollback() {
+    let mut verdicts = Vec::new();
+    for writer in [Release::Da44354a, Release::AcceptsOpen] {
+        for checker in [Release::Da44354a, Release::AcceptsOpen] {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = FilterFixture::new(dir.path());
+            open(&fixture);
+            let fixture = write(dir.path(), writer, fixture);
+            for (_, table) in FAMILIES {
+                assert!(
+                    fixture.read(table).contains("-A echo_out -j DROP"),
+                    "{writer:?} locks egress"
+                );
+            }
+            verdicts.push((writer, checker, check(dir.path(), checker, fixture)));
+        }
+    }
+    assert_eq!(
+        verdicts,
+        [
+            (Release::Da44354a, Release::Da44354a, true),
+            (Release::Da44354a, Release::AcceptsOpen, true),
+            (Release::AcceptsOpen, Release::Da44354a, true),
+            (Release::AcceptsOpen, Release::AcceptsOpen, true),
+        ]
+    );
+}
+
+/// T3: this release's supervisor admits the next release's open-egress table
+/// without writing, so that release's writer can run beside it. The da44354a
+/// checker rejects the table, which is why the open writer ships only over a
+/// release like this one (ADR 0039, two-step rule).
+#[test]
+fn boot_firewall_check_admits_the_open_egress_table_of_the_next_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = FilterFixture::new(dir.path());
+    open(&fixture);
+    for (family, table) in FAMILIES {
+        assert!(!da44354a::accepts(&fixture.read(table), family, &resolvers()));
+    }
+    assert!(check(dir.path(), Release::AcceptsOpen, fixture));
+}
+
+/// The next release's open-egress table: the goldens without `echo_out`, and
+/// the root-only adb drop as the first OUTPUT rule.
+fn open(fixture: &FilterFixture) {
+    for (family, table) in FAMILIES {
+        let mut lines: Vec<_> = golden(family)
+            .lines()
+            .filter(|line| !line.contains("echo_out"))
+            .collect();
+        lines.insert(2, OPEN_ADB);
+        fixture.write(table, &(lines.join("\n") + "\n"));
+    }
+}
+
+fn resolvers() -> [IpAddr; 2] {
+    [
+        IpAddr::from([192, 0, 2, 53]),
+        IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x53]),
+    ]
+}
+
+fn write(dir: &Path, release: Release, fixture: FilterFixture) -> FilterFixture {
+    match release {
+        Release::Da44354a => {
+            for (family, table) in FAMILIES {
+                let listing = fixture.read(table);
+                if !da44354a::accepts(&listing, family, &resolvers()) {
+                    let transaction = da44354a::transaction(&listing, family, &resolvers());
+                    fixture_result(fixture.io.restore(&fixture.runtime, family, &transaction));
+                }
+                assert!(da44354a::accepts(&fixture.read(table), family, &resolvers()));
+            }
+            fixture
+        }
+        Release::AcceptsOpen => {
+            let journal = dir.join("writer.json");
+            let mut host = Fake::new(&journal, 100);
+            host.firewall = Some(fixture);
+            fixture_result(execute(Mode::Firewall, &mut host));
+            assert_eq!(host.logs, ["firewall ready"]);
+            fixture_result(host.firewall.ok_or("no fixture"))
+        }
+    }
+}
+
+fn check(dir: &Path, release: Release, fixture: FilterFixture) -> bool {
+    match release {
+        Release::Da44354a => FAMILIES
+            .iter()
+            .all(|&(family, table)| da44354a::accepts(&fixture.read(table), family, &resolvers())),
+        Release::AcceptsOpen => {
+            let journal = dir.join("checker.json");
+            let restores = fixture.restores();
+            let mut host = Fake::new(&journal, 100);
+            host.firewall = Some(fixture);
+            fixture_result(execute(Mode::Run, &mut host));
+            assert_eq!(
+                host.firewall.as_ref().map(FilterFixture::restores),
+                Some(restores),
+                "the check never writes"
+            );
+            host.times(Role::Device) == [0]
+        }
+    }
 }

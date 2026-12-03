@@ -19,6 +19,7 @@ fn committed_example_loads_with_all_expected_values() {
         trace: echo_config::TraceConfig::default(),
         portos_endpoint: echo_config::PortosEndpoint::default(),
         camera: echo_config::CameraConfig::default(),
+        maps: echo_config::MapsConfig::default(),
         echo: EchoConfig {
             host: "echo.example.invalid".into(),
             wyoming_port: 16700,

@@ -36,7 +36,9 @@ pub(super) struct Browser {
 }
 
 impl Browser {
-    /// Open the paired page the screen server at `address` serves.
+    /// Open the paired page the screen server at `address` serves. It is
+    /// ready once its event stream is attached: a caption sent before then
+    /// would never reach it.
     pub(super) async fn open(address: std::net::SocketAddr) -> Self {
         let pair = "token%3Dsynthetic-screen-pair";
         let mut url = reqwest::Url::parse("http://127.0.0.1/").unwrap();

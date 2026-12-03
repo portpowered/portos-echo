@@ -156,6 +156,10 @@ export async function provider(t, remoteBinary) {
     const failures = [];
     const listeners = [];
     let tools;
+    // What the runner's model was told on its latest request.
+    let runner = [];
+    // Every tool the runner's model called, in order.
+    const called = [];
     let current;
     let nextDelegation = 0;
     const changed = () => {
@@ -175,9 +179,10 @@ export async function provider(t, remoteBinary) {
     }
 
     async function startCall(request, response) {
-        const { sdp } = JSON.parse(await body(request));
+        const { sdp, session } = JSON.parse(await body(request));
         const call = {
             ...liveRemote(t, remoteBinary, sdp),
+            instructions: session?.instructions,
             sideband: deferred(),
         };
         calls.push(call);
@@ -198,6 +203,12 @@ export async function provider(t, remoteBinary) {
         tools = (input.tools ?? [])
             .filter((tool) => tool.type === "function")
             .map((tool) => tool.name);
+        runner = [
+            input.instructions,
+            ...input.input
+                .filter((item) => item.role === "developer")
+                .flatMap((item) => item.content.map((part) => part.text)),
+        ];
         const prefix = delegation.id + "-call-";
         const outputs = input.input.filter(
             (item) =>
@@ -208,6 +219,11 @@ export async function provider(t, remoteBinary) {
             delegation.results.push(toolResult(output.output));
         const index = delegation.results.length;
         const step = delegation.steps++;
+        // A repeated request for the same step is not another call.
+        if (index < delegation.calls.length && !delegation.issued.has(index)) {
+            delegation.issued.add(index);
+            called.push(delegation.calls[index][0]);
+        }
         const item =
             index < delegation.calls.length
                 ? {
@@ -334,6 +350,17 @@ export async function provider(t, remoteBinary) {
         },
         /** The function tools the runner offered its model, last turn. */
         tools: () => tools,
+        /** The tools the runner's model called, in order. */
+        called: () => [...called],
+        /**
+         * Every instruction text the Live calls and the runner's latest
+         * model request carried: what the models are told before a tool call.
+         */
+        instructions: () =>
+            [...calls.map((call) => call.instructions), ...runner]
+                .filter((text) => typeof text === "string")
+                .join("
+"),
         /** Every user text the bridge appended to a call, in order. */
         texts: () => [...texts],
         /** Resolves once the bridge has appended `count` user texts. */
@@ -355,6 +382,7 @@ export async function provider(t, remoteBinary) {
                 calls,
                 results: [],
                 steps: 0,
+                issued: new Set(),
                 appended: deferred(),
             };
             const { appended, results } = current;

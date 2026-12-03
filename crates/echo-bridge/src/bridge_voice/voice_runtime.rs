@@ -229,6 +229,9 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     let mut screen = Screen::bind_for_runtime(options.screen, send, camera, options.host.routes.is_some()).await?;
     screen.download_packs(options.delegation, &trace);
     if let Some(a2ui) = screen.a2ui() {
+        if let Some(config) = options.delegation {
+            a2ui.configure_maps(&config.maps).await;
+        }
         a2ui.attach_trace(trace.clone());
     }
     screen.settings_warning(options.settings_warning, &mut trace)?;

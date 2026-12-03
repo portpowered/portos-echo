@@ -44,6 +44,10 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/events", get(events))
         .route("/actions", post(actions_post))
         .route(echo_screen_contract::a2ui::ACTIONS_PATH, post(a2ui_post))
+        .route(
+            crate::screen_stream::a2ui::SETTINGS_PATH,
+            get(crate::screen_stream::a2ui::settings),
+        )
         .route("/_screen/wifi", post(crate::screen_wifi::post))
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))

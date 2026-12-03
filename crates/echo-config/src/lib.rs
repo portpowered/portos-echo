@@ -7,6 +7,7 @@ mod config_clock;
 mod config_codex;
 mod config_decode;
 mod config_endpoint;
+mod config_maps;
 mod config_muse;
 mod config_screen;
 mod config_settings;
@@ -20,6 +21,7 @@ pub use config_codex::{
     WebSearch, realtime_voices,
 };
 pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, SettingsEndpoint};
+pub use config_maps::{MapsConfig, MapsKey, ROUTES_URL};
 pub use config_muse::MuseConfig;
 pub use config_screen::ScreenPackDownload;
 pub use config_settings::{
@@ -139,6 +141,8 @@ pub struct BridgeConfig {
     pub portos_endpoint: PortosEndpoint,
     pub camera: CameraConfig,
     pub screen: ScreenConfig,
+    /// Google Maps for the screen's `Map` and the runner's `maps_route`.
+    pub maps: MapsConfig,
     pub audit: AuditConfig,
     pub trace: TraceConfig,
 }

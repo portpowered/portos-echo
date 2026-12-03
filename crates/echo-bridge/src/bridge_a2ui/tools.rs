@@ -15,21 +15,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const RENDER: &str = "screen_render";
 pub(crate) const CLOSE: &str = "screen_close";
 pub(crate) const CONTROL: &str = "screen_control";
-pub(crate) const NAMES: [&str; 3] = [RENDER, CLOSE, CONTROL];
+pub(crate) const MAPS_ROUTE: &str = "maps_route";
+/// Reserved for the bridge: no MCP tool may take one of these names.
+pub(crate) const NAMES: [&str; 4] = [RENDER, CLOSE, CONTROL, MAPS_ROUTE];
 const MESSAGES_MAX: usize = 16;
 const ACTIONS: [&str; 5] = ["next", "previous", "close", "pause", "play"];
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// A refused call: a code and where, never a value. `detail` goes only to the model.
-struct Refusal {
-    code: &'static str,
-    at: String,
-    detail: String,
+pub(super) struct Refusal {
+    pub(super) code: &'static str,
+    pub(super) at: String,
+    pub(super) detail: String,
 }
 
 impl Refusal {
-    fn new(code: &'static str, at: impl Into<String>, detail: impl Into<String>) -> Self {
+    pub(super) fn new(code: &'static str, at: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             code,
             at: at.into(),
@@ -39,15 +41,17 @@ impl Refusal {
 }
 
 impl A2ui {
-    pub(crate) fn specs() -> [ToolSpec; 3] {
-        [
+    /// The screen tools, and `maps_route` while a Maps key is configured.
+    pub(crate) fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs = vec![
             ToolSpec {
                 name: RENDER.into(),
                 description: "Show content on the Echo's 960x600 touch screen as A2UI 1.0 server messages \
                     (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction), \
                     applied in order. One surface at a time: a new createSurface replaces the open one. \
-                    The screen has no keyboard and never opens links. Returns the surface id, or the first \
-                    validation error to fix."
+                    The screen has no keyboard and never opens links. Read the echo-screen skill with \
+                    read_skill before the first render. Returns the surface id, or the first validation \
+                    error to fix."
                     .into(),
                 input_schema: json!({"type":"object","properties":{"messages":{"type":"array",
                     "minItems":1,"maxItems":MESSAGES_MAX,"items":{"type":"object"}}},
@@ -67,7 +71,9 @@ impl A2ui {
                 input_schema: json!({"type":"object","properties":{"action":{"type":"string","enum":ACTIONS}},
                     "required":["action"],"additionalProperties":false}),
             },
-        ]
+        ];
+        specs.extend(self.maps_offered().then(super::maps::spec));
+        specs
     }
 
     /// Run one screen tool; `None` for a name that is not one of them.
@@ -76,6 +82,7 @@ impl A2ui {
             RENDER => self.render(args).await,
             CLOSE => self.close(args).await,
             CONTROL => self.control(args).await,
+            MAPS_ROUTE => self.maps_route(args).await,
             _ => return None,
         };
         Some(match outcome {
@@ -102,7 +109,13 @@ impl A2ui {
     async fn render(&self, args: &Value) -> Result<Value, Refusal> {
         let messages = read_messages(args)?;
         let mut store = self.inner.store.lock().await;
-        check(&store, &messages)?;
+        check(
+            &store,
+            &messages,
+            Offer {
+                map: self.maps_offered(),
+            },
+        )?;
         let mut pending: Option<(&'static str, String)> = None;
         let mut last = store.open().map(|open| open.id().to_owned());
         for message in &messages {
@@ -214,7 +227,7 @@ fn read_messages(args: &Value) -> Result<Vec<ServerMessage>, Refusal> {
 }
 
 /// Check the batch in order against the surface each message finds open.
-fn check(store: &Store, messages: &[ServerMessage]) -> Result<(), Refusal> {
+fn check(store: &Store, messages: &[ServerMessage], offer: Offer) -> Result<(), Refusal> {
     let mut open = store
         .open()
         .map(|open| (open.id().to_owned(), open.catalog().map(str::to_owned)));
@@ -229,7 +242,7 @@ fn check(store: &Store, messages: &[ServerMessage]) -> Result<(), Refusal> {
                 _ => return Err(Refusal::new("unknown_surface", at, "no such surface is open")),
             }
         };
-        validate::check(message, surface.flatten(), Offer { map: false })
+        validate::check(message, surface.flatten(), offer)
             .map_err(|invalid| Refusal::new(invalid.code.as_str(), invalid.at.clone(), invalid.to_string()))?;
         match message {
             ServerMessage::CreateSurface(create) => {

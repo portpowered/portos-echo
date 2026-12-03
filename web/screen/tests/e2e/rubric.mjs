@@ -9,6 +9,12 @@ import { shoot, shots } from "./world.mjs";
 
 const DELTA = 24;
 const SHARE = 0.002;
+/**
+ * The captions strip's reserved rectangle (design 2026-12-02-agent-captions.md,
+ * layout): two 28 px lines and their ruby along the bottom of the 960x600
+ * page. A surface's text never sits under it.
+ */
+export const CAPTION_RECT = { x: 0, y: 480, width: 960, height: 120 };
 
 /** Finish animations and hold the face's current clip on its first frame. */
 export async function holdFace(page) {
@@ -104,9 +110,7 @@ export async function matchReference(page, name) {
     const current = await shoot(page, name);
     const path = new URL(`references/${name}.png`, import.meta.url);
     if (process.env.UPDATE_E2E_SNAPSHOTS === "1") {
-        await mkdir(new URL("references/", import.meta.url), {
-            recursive: true,
-        });
+        await mkdir(new URL(".", path), { recursive: true });
         await writeFile(path, current);
         return { count: 0 };
     }
@@ -130,7 +134,7 @@ export async function matchReference(page, name) {
  * its theme against the pack's.
  */
 export function surfaceRubric(page) {
-    return page.evaluate(() => {
+    return page.evaluate((caption) => {
         const rect = (node) => {
             if (!node || !node.getClientRects().length) return null;
             const { x, y, width, height } = node.getBoundingClientRect();
@@ -188,6 +192,7 @@ export function surfaceRubric(page) {
                     node.scrollWidth <= node.clientWidth + 1 &&
                     node.scrollHeight <= node.clientHeight + 1,
                 inside: inside(rect(node), area),
+                underCaption: meets(rect(node), caption),
             });
         }
         const fixed = {
@@ -230,7 +235,7 @@ export function surfaceRubric(page) {
             },
             errors: surface.querySelectorAll(".a2ui-validation-errors").length,
         };
-    });
+    }, CAPTION_RECT);
 }
 
 /** Distinct colours in the surface's part of a screenshot. */
@@ -256,11 +261,15 @@ export async function distinctColours(page, box) {
     }, shot.toString("base64"));
 }
 
-/** Assert the rubric of design 6.2 on an open surface; returns its numbers. */
-export async function assertRubric(page, name) {
+/**
+ * Assert the rubric of design 6.2 on an open surface; returns its numbers.
+ * `texts: false` is for a surface that shows only a picture (a video).
+ */
+export async function assertRubric(page, name, { texts = true } = {}) {
     const numbers = await surfaceRubric(page);
     assert.ok(numbers.fill >= 0.6, `${name}: the root fills ${numbers.fill}`);
-    assert.ok(numbers.texts.length > 0, `${name}: the surface shows text`);
+    if (texts)
+        assert.ok(numbers.texts.length > 0, `${name}: the surface shows text`);
     for (const text of numbers.texts) {
         assert.ok(text.size >= 20, `${name}: "${text.text}" is ${text.size}px`);
         assert.ok(
@@ -270,6 +279,10 @@ export async function assertRubric(page, name) {
         assert.ok(
             text.fits && text.inside,
             `${name}: "${text.text}" is clipped`,
+        );
+        assert.ok(
+            !text.underCaption,
+            `${name}: "${text.text}" sits under the captions strip`,
         );
     }
     assert.deepEqual(numbers.overlaps, [], `${name}: the surface overlaps`);

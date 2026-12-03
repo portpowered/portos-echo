@@ -331,11 +331,12 @@ where
     W: AsyncWrite + Unpin,
     P: MediaPeer,
 {
-    let (tools, clock, mut trace) = context;
+    let (mut tools, clock, mut trace) = context;
     let opened = Instant::now();
     tokio::pin!(cancelled);
-    if let Some(tools) = &tools {
+    if let Some(tools) = &mut tools {
         tools.budget.check_call()?;
+        tools.offer_screen().await;
     }
     observe(ServeNotice::Listening)?;
     if !crate::bridge_endpoint::remote_start::remote() {
