@@ -253,6 +253,57 @@ async fn mcp_error_content_never_claims_success() {
     );
 }
 
+/// T3: an MCP `image` block reaches the model as an `InputImage` data URL;
+/// text blocks stay `InputText`, and an image-free result keeps one text item.
+#[test]
+fn image_blocks_reach_the_model_as_images_and_text_stays_text() {
+    let blocks = json!([
+        {"type":"text","text":"{\"status\":\"SUCCEEDED\"}"},
+        {"type":"image","mimeType":"image/jpeg","data":"/9j/2wBD"},
+        {"type":"image","mimeType":"text/html","data":"PGh0bWw+"},
+        {"type":"resource","uri":"synthetic-resource"}
+    ]);
+    assert_eq!(
+        serde_json::to_value(content_items(&blocks)).unwrap(),
+        json!([
+            {"type":"inputText","text":"{\"status\":\"SUCCEEDED\"}"},
+            {"type":"inputImage","imageUrl":"data:image/jpeg;base64,/9j/2wBD"},
+            {"type":"inputText","text":"{\"type\":\"image\",\"omitted\":\"invalid image block\"}"},
+            {"type":"inputText","text":"{\"type\":\"resource\",\"uri\":\"synthetic-resource\"}"}
+        ])
+    );
+    let text_only = json!([{"type":"text","text":"plain"}]);
+    assert_eq!(
+        serde_json::to_value(content_items(&text_only)).unwrap(),
+        json!([{"type":"inputText","text":text_only.to_string()}])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatched_image_result_is_one_input_image() {
+    #[derive(Clone)]
+    struct Camera;
+    impl ToolHost for Camera {
+        fn list_tools(&self) -> impl Future<Output = Result<Vec<ToolSpec>, ToolError>> + Send {
+            std::future::ready(Ok(vec![]))
+        }
+        fn call_tool(&self, _: &str, _: Value, _: &str) -> impl Future<Output = Result<HostResult, ToolError>> + Send {
+            std::future::ready(Ok(HostResult {
+                content: json!([{"type":"text","text":"{}"},{"type":"image","mimeType":"image/jpeg","data":"AAAA"}]),
+                is_error: false,
+            }))
+        }
+    }
+    let mut owner = Dispatcher::new(Camera, catalog(), "thread-1".into()).unwrap();
+    owner.start_turn("thread-1", "turn-1").unwrap();
+    let outcome = owner.dispatch(&call(0)).await;
+    assert_eq!(
+        serde_json::to_value(outcome).unwrap(),
+        json!({"contentItems":[{"type":"inputText","text":"{}"},
+            {"type":"inputImage","imageUrl":"data:image/jpeg;base64,AAAA"}],"success":true})
+    );
+}
+
 #[test]
 fn malformed_or_oversized_catalog_is_not_advertised() {
     let spec = ToolSpec {

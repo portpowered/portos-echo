@@ -172,9 +172,7 @@ impl<H: ToolHost> Dispatcher<H> {
         );
         match Box::pin(self.host.call_tool(&name, call.arguments.clone(), &key)).await {
             Ok(result) => ToolResult {
-                content_items: vec![ToolContent::InputText {
-                    text: result.content.to_string(),
-                }],
+                content_items: content_items(&result.content),
                 success: !result.is_error,
             },
             Err(error) => failed(tool_error(&error)),
@@ -216,6 +214,58 @@ impl<H: ToolHost> Dispatcher<H> {
             .map(str::to_owned)
             .ok_or(DispatchError::Refused)
     }
+}
+
+/// MCP content as model input. A result with an `image` block reaches the
+/// model as images: each `text` block becomes its text, each `image` block a
+/// `data:` URL and any other block its JSON. A result without an image keeps
+/// the single serialized text it has always had.
+fn content_items(content: &serde_json::Value) -> Vec<ToolContent> {
+    let Some(blocks) = content
+        .as_array()
+        .filter(|blocks| blocks.iter().any(|block| block["type"] == "image"))
+    else {
+        return vec![ToolContent::InputText {
+            text: content.to_string(),
+        }];
+    };
+    blocks
+        .iter()
+        .map(|block| match block["type"].as_str() {
+            Some("text") if block["text"].is_string() => ToolContent::InputText {
+                text: block["text"].as_str().unwrap_or_default().to_owned(),
+            },
+            Some("image") => image_url(block).map_or_else(
+                || ToolContent::InputText {
+                    text: r#"{"type":"image","omitted":"invalid image block"}"#.into(),
+                },
+                |image_url| ToolContent::InputImage { image_url },
+            ),
+            _ => ToolContent::InputText {
+                text: block.to_string(),
+            },
+        })
+        .collect()
+}
+
+/// The `data:` URL of a well-formed base64 image block.
+fn image_url(block: &serde_json::Value) -> Option<String> {
+    let mime = block["mimeType"].as_str()?;
+    let subtype = mime.strip_prefix("image/")?;
+    let data = block["data"].as_str()?;
+    let token = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".+-".contains(&byte))
+    };
+    let base64 = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+    };
+    (token(subtype) && base64(data)).then(|| format!("data:{mime};base64,{data}"))
 }
 
 fn valid_id(value: &str) -> bool {
