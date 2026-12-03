@@ -137,8 +137,6 @@ export async function pageFor(
             close() {
                 this.closed = true;
             }
-            // Named events (the a2ui event); these tests never send one.
-            addEventListener() {}
         };
         window.fetch = (url, options) => {
             options.signal.addEventListener("abort", () => window.aborted++);
