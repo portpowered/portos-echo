@@ -51,6 +51,90 @@ impl Drop for Install {
 }
 
 #[test]
+fn preserves_private_home_and_its_files_across_lease_reopen() -> Result<(), Box<dyn std::error::Error>> {
+    let install = Install::new()?;
+    let owner = install.take(HomeMode::Single)?;
+    let marker = owner.path().join(BASE_MARKER);
+    let work = owner.cwd();
+    fs::write(&marker, b"retained-marker")?;
+    fs::write(work.join("state"), b"retained work")?;
+    assert!(matches!(install.take(HomeMode::Single), Err(ProcessError::PrivateHome)));
+    drop(owner);
+    let owner = install.take(HomeMode::Single)?;
+    assert_eq!(owner.path(), install.base());
+    assert_eq!(owner.cwd(), work);
+    assert_eq!(work.metadata()?.permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::read(marker)?, b"retained-marker");
+    assert_eq!(fs::read(work.join("state"))?, b"retained work");
+    install.assert_chatgpt_preserved()?;
+    Ok(())
+}
+
+#[test]
+fn refuses_relative_unowned_and_repository_homes() -> Result<(), Box<dyn std::error::Error>> {
+    let install = Install::new()?;
+    let owner = install.take(HomeMode::Single)?;
+    let unmarked = install.root.join("unmarked");
+    create_home(&unmarked)?;
+    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("uncreated-home");
+    for path in [
+        owner.path().to_path_buf(),
+        unmarked,
+        PathBuf::from("relative-home"),
+        repository.clone(),
+        install.base().join("../unsafe-home"),
+        install.root.ancestors().last().unwrap().to_path_buf(),
+    ] {
+        assert!(matches!(
+            install.take_at(path, HomeMode::Single),
+            Err(ProcessError::PrivateHome)
+        ));
+    }
+    assert!(!repository.exists());
+    Ok(())
+}
+
+#[test]
+fn refuses_unsafe_base_home_entries() -> Result<(), Box<dyn std::error::Error>> {
+    let install = Install::new()?;
+    let base = install.base();
+    let marker = base.join(BASE_MARKER);
+    let work = base.join("work");
+    let state = work.join("state");
+    fs::write(&state, b"retained work")?;
+    let refuse = || assert!(matches!(install.take(HomeMode::Single), Err(ProcessError::PrivateHome)));
+    fs::set_permissions(&base, fs::Permissions::from_mode(0o755))?;
+    refuse();
+    fs::set_permissions(&base, fs::Permissions::from_mode(0o700))?;
+    fs::remove_file(&marker)?;
+    symlink(&state, &marker)?;
+    refuse();
+    assert_eq!(fs::read(&state)?, b"retained work");
+    fs::remove_file(&marker)?;
+    fs::create_dir(&marker)?;
+    refuse();
+    fs::remove_dir(&marker)?;
+    fs::write(&marker, b"")?;
+    fs::write(base.join(".git"), "gitdir: missing")?;
+    refuse();
+    fs::remove_file(base.join(".git"))?;
+    let alias = install.root.join("redirect");
+    symlink(&base, &alias)?;
+    for path in [alias.clone(), alias.join("new-home")] {
+        assert!(matches!(
+            install.take_at(path, HomeMode::Single),
+            Err(ProcessError::PrivateHome)
+        ));
+    }
+    fs::remove_file(&state)?;
+    fs::remove_dir(&work)?;
+    fs::write(&work, "not a directory")?;
+    refuse();
+    install.assert_chatgpt_preserved()?;
+    Ok(())
+}
+
+#[test]
 fn selects_custom_sibling_and_cleans_only_owned_auth() -> Result<(), Box<dyn std::error::Error>> {
     let install = Install::new()?;
     drop(install.take(HomeMode::Chatgpt).unwrap());

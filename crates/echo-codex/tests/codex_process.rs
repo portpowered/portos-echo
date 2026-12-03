@@ -287,27 +287,6 @@ async fn t3_drop_kills_active_child_releases_port_and_preserves_other_session() 
     second.server()?.shutdown().await?;
     Ok(())
 }
-#[test]
-fn t3_rejects_existing_repository_and_relative_homes_before_spawn() -> Result {
-    let fixture = Fixture::new("normal")?;
-    let binary = std::env::current_exe()?;
-    let unmarked = fixture.home.join("unmarked");
-    fs::create_dir(&unmarked)?;
-    for home in [
-        fixture.home.clone(),
-        unmarked,
-        PathBuf::from("relative-home"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("uncreated-home"),
-        fixture.home.join("../unsafe-home"),
-        fixture.home.ancestors().last().ok_or("expected root")?.to_path_buf(),
-    ] {
-        assert!(matches!(
-            Supervisor::new(SupervisorConfig::new(binary.clone(), home)),
-            Err(ProcessError::PrivateHome)
-        ));
-    }
-    Ok(())
-}
 #[tokio::test]
 async fn t3_clean_shutdown_reopens_home_without_mutating_auth_or_work() -> Result {
     let mut fixture = Fixture::new("normal")?;
@@ -360,60 +339,6 @@ async fn t3_live_owner_rejects_second_supervisor_without_disturbing_first() -> R
     fixture.server()?.start().await?;
     assert_eq!(fixture.inspect("inspect").await?["initialized"], true);
     fixture.server()?.shutdown().await?;
-    Ok(())
-}
-#[test]
-fn t3_rejects_nonregular_marker_work_and_repository_pointer() -> Result {
-    let mut fixture = Fixture::new("normal")?;
-    drop(fixture.supervisor.take());
-    let marker = fixture.home.join(".echo-codex-owner");
-    fs::remove_file(&marker)?;
-    fs::create_dir(&marker)?;
-    let rejected = || -> Result {
-        assert!(matches!(
-            Supervisor::new(SupervisorConfig::new(std::env::current_exe()?, fixture.home.clone())),
-            Err(ProcessError::PrivateHome)
-        ));
-        Ok(())
-    };
-    rejected()?;
-    fs::remove_dir(&marker)?;
-    fs::write(&marker, b"")?;
-    fs::write(fixture.home.join(".git"), "gitdir: missing")?;
-    rejected()?;
-    fs::remove_file(fixture.home.join(".git"))?;
-    fs::remove_file(fixture.home.join("work/mode"))?;
-    fs::remove_file(fixture.home.join("work/app-server"))?;
-    fs::remove_dir(fixture.home.join("work"))?;
-    fs::write(fixture.home.join("work"), "not a directory")?;
-    rejected()?;
-    Ok(())
-}
-#[cfg(unix)]
-#[test]
-fn t3_rejects_public_or_redirected_home_and_marker() -> Result {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let mut fixture = Fixture::new("normal")?;
-    drop(fixture.supervisor.take());
-    let rejected = |home| -> Result {
-        assert!(matches!(
-            Supervisor::new(SupervisorConfig::new(std::env::current_exe()?, home)),
-            Err(ProcessError::PrivateHome)
-        ));
-        Ok(())
-    };
-    fs::set_permissions(&fixture.home, fs::Permissions::from_mode(0o755))?;
-    rejected(fixture.home.clone())?;
-    fs::set_permissions(&fixture.home, fs::Permissions::from_mode(0o700))?;
-    let marker = fixture.home.join(".echo-codex-owner");
-    fs::remove_file(&marker)?;
-    symlink("work/mode", &marker)?;
-    rejected(fixture.home.clone())?;
-    assert_eq!(fs::read_to_string(fixture.home.join("work/mode"))?, "normal");
-    let redirect = fixture.home.join("redirect");
-    symlink(&fixture.home, &redirect)?;
-    rejected(redirect.clone())?;
-    rejected(redirect.join("new-home"))?;
     Ok(())
 }
 #[tokio::test]
