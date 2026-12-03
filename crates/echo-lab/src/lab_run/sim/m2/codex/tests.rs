@@ -12,7 +12,10 @@ use tokio::{
 #[tokio::test]
 #[ignore = "T3 requires prebuilt production echo-bridge and offline Codex pin"]
 async fn m2_codex_owner_runs_real_pinned_media_and_settles_played_before_idle() {
-    tokio::time::timeout(DEADLINE, Box::pin(exercise())).await.unwrap();
+    let options = super::super::tests::options();
+    tokio::time::timeout(DEADLINE, Box::pin(exercise_playback(&options, Case::fixture(), None)))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -110,9 +113,10 @@ pub(super) fn continuous_command(
     let text = std::fs::read_to_string(&path).unwrap();
     let start = text.find("[[mcp.server]]").unwrap();
     let end = start + text[start..].find("[screen]").unwrap();
+    let launch = config::Launch::for_fixture().fixture_config(&mut command, root, origin);
     std::fs::write(
         path,
-        format!("{}[mcp]\nserver = []\n\n{}", &text[..start], &text[end..]),
+        format!("{}[mcp]\nserver = []\n\n{}{launch}", &text[..start], &text[end..]),
     )
     .unwrap();
     command
@@ -257,7 +261,7 @@ async fn t3_m2_codex_missing_executable_reaps_provider_and_private_configuration
     let missing = tempfile::tempdir().unwrap();
     options.bridge = Some(missing.path().join("missing-bridge"));
     let mut state = Case::default();
-    let result = state.start_bridge(&options, 1).await;
+    let result = state.start_bridge(&options, 1, None).await;
     assert_eq!(result, Err("launch: cannot spawn owned process".into()));
     let root = state.root.as_ref().unwrap().0.clone();
     let observed = tokio::time::timeout(DEADLINE, state.close()).await.unwrap().unwrap();
@@ -293,14 +297,12 @@ fn m2_finite_capture_preserves_the_nominated_waveform_in_native_host_blocks() {
     assert_eq!(pcm, original.repeat(5));
 }
 
-async fn exercise() {
-    let options = super::super::tests::options();
+pub(super) async fn exercise_playback(options: &Options, mut state: Case, ca: Option<&Path>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (wake, wake_requested) = oneshot::channel();
     let satellite = tokio::spawn(satellite(listener, wake_requested));
-    let mut state = Case::default();
-    state.start_bridge(&options, port).await.unwrap();
+    state.start_bridge(options, port, ca).await.unwrap();
     wake.send(()).unwrap();
     let settled = state.settle().await;
     let timing = state.relay.as_ref().unwrap().timing();
@@ -472,9 +474,10 @@ pub(super) async fn read(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> (V
 async fn m2_codex_negative_cases_reject_before_admission_and_release_private_homes() {
     for case in ["invalid", "expired"] {
         let options = super::super::tests::options();
-        let (measured, result) = tokio::time::timeout(DEADLINE, rejection::run(&options, case, config::Launch::Child))
-            .await
-            .unwrap();
+        let (measured, result) =
+            tokio::time::timeout(DEADLINE, rejection::run(&options, case, config::Launch::for_fixture()))
+                .await
+                .unwrap();
         assert_eq!(result, Ok(()), "{measured}");
         let refreshes = if case == "expired" {
             oracle::EXPIRED_REFRESHES

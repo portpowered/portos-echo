@@ -28,6 +28,13 @@ pub(in crate::lab_run::sim) struct Provider {
     task: Option<JoinHandle<Result<Value, String>>>,
 }
 impl Provider {
+    #[cfg(all(test, feature = "codex-embed"))]
+    pub(super) async fn start_tls(python: &str, root: &std::path::Path) -> Result<Self, String> {
+        let mut command = provider_command(python);
+        command.env("ECHO_LAB_M2_PROVIDER_TLS", root);
+        Self::start_command(command, false, false, false).await
+    }
+
     #[cfg(test)]
     pub(super) async fn start_retained(python: &str) -> Result<Self, String> {
         Self::start_mode(python, true, None, false, true, None).await
@@ -64,15 +71,20 @@ impl Provider {
         retained: bool,
         wifi: Option<&std::path::Path>,
     ) -> Result<Self, String> {
-        let mut command = tokio::process::Command::new(python);
-        command
-            .arg("-u")
-            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/m2/codex/provider.py"))
-            .args(fault);
-        command.env_remove("ECHO_LAB_WIFI_FIXTURE");
+        let mut command = provider_command(python);
+        command.args(fault);
         if let Some(path) = wifi {
             command.env("ECHO_LAB_WIFI_FIXTURE", path);
         }
+        Self::start_command(command, repeated, quiet_edges, retained).await
+    }
+
+    async fn start_command(
+        mut command: tokio::process::Command,
+        repeated: bool,
+        quiet_edges: bool,
+        retained: bool,
+    ) -> Result<Self, String> {
         let mut process = Process::start(&mut command)?;
         let ready = process.expect("provider.ready").await?;
         let origin = ready["origin"]
@@ -127,6 +139,16 @@ impl Provider {
             .map_err(|_| "m2: provider task failed")?
     }
 }
+
+fn provider_command(python: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(python);
+    command
+        .arg("-u")
+        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lab_run/sim/m2/codex/provider.py"))
+        .env_remove("ECHO_LAB_WIFI_FIXTURE")
+        .env_remove("ECHO_LAB_M2_PROVIDER_TLS");
+    command
+}
 impl Drop for Provider {
     fn drop(&mut self) {
         // A cancelled journey drops its sender, waking the task's receiver.
@@ -168,7 +190,11 @@ async fn drive(
         process.send(&json!({"snapshot":true})).await?;
         return process.expect("provider.snapshot").await;
     };
-    negotiate(process, peer, &offer).await?;
+    match offer["event"].as_str() {
+        Some("provider.offer") => negotiate(process, peer, &offer).await?,
+        Some("provider.call_pending") => ticks.try_send(()).map_err(|_| "m2: pending call observer")?,
+        _ => return Err("m2: unexpected provider call event".into()),
+    }
     let mut quiesced = peer.is_none();
     let mut reply = false;
     let mut started = false;
@@ -284,7 +310,7 @@ async fn admit(process: &mut Process, commands: &mut mpsc::Receiver<Control>) ->
     // This read is cancelled only when abandoning the entire provider, never
     // for an RTP tick or an operation that would resume a partial JSONL read.
     tokio::select! {
-        value = process.expect("provider.offer") => value.map(Some),
+        value = process.line() => value.map(Some),
         control = commands.recv() => {
             if let Some(Control::Quiesce(done)) = control { let _ = done.send(()); }
             Ok(None)

@@ -4,6 +4,16 @@ use std::{
 };
 use tokio::process::Command;
 
+#[cfg(test)]
+impl super::Case {
+    pub(super) fn fixture() -> Self {
+        Self {
+            launch: Launch::for_fixture(),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::lab_run::sim::m2) enum Launch {
     #[default]
@@ -12,6 +22,15 @@ pub(in crate::lab_run::sim::m2) enum Launch {
 }
 
 impl Launch {
+    #[cfg(test)]
+    pub(in crate::lab_run::sim::m2) fn for_fixture() -> Self {
+        if cfg!(feature = "codex-embed") {
+            Self::Embedded
+        } else {
+            Self::Child
+        }
+    }
+
     pub(in crate::lab_run::sim::m2) fn from_env() -> Result<Self, String> {
         match std::env::var_os("ECHO_LAB_M2_CODEX_LAUNCH").as_deref() {
             None => Ok(Self::Child),
@@ -20,10 +39,24 @@ impl Launch {
         }
     }
 
+    /// The embedded bridge's child count, which must be zero; `None` for the child launch.
     pub(super) fn child_count(self, pid: Option<u32>) -> Result<Option<usize>, String> {
         match self {
             Self::Child => Ok(None),
-            Self::Embedded => child_count(pid.ok_or("m2: no embedded bridge process")?).map(Some),
+            Self::Embedded => match child_count(pid.ok_or("m2: no embedded bridge process")?)? {
+                0 => Ok(Some(0)),
+                _ => Err("m2: embedded bridge owns a child process".into()),
+            },
+        }
+    }
+
+    pub(super) fn fixture_config(self, command: &mut Command, root: &Path, origin: &str) -> &'static str {
+        if self == Self::Embedded {
+            embedded_environment(command, origin);
+            command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
+            "launch = 'embedded'\n"
+        } else {
+            ""
         }
     }
 }
@@ -70,6 +103,7 @@ pub(super) fn configure(
     origin: &str,
     trace: &Path,
     launch: Launch,
+    ca_file: Option<&Path>,
 ) -> Result<(), String> {
     let template = include_str!("../../../../../../../examples/bridge.example.toml");
     let start = template
@@ -86,17 +120,15 @@ pub(super) fn configure(
         .replace("credentials/screen-pairing.txt", "pairing")
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
-    let launch = if launch == Launch::Embedded {
-        embedded_environment(command, origin);
-        command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
-        "launch = 'embedded'\n"
-    } else {
-        ""
-    };
+    let launch = launch.fixture_config(command, root, origin);
+    let ca = ca_file.map_or_else(String::new, |path| format!("ca_file = '{}'\n", path.display()));
     for (name, contents) in [
         (
             "bridge.toml",
-            format!("{text}\n[codex]\n{launch}home = '{}'\n", root.join("home").display()),
+            format!(
+                "{text}\n[codex]\n{launch}{ca}home = '{}'\n",
+                root.join("home").display()
+            ),
         ),
         ("key", "dummy-local-only\n".into()),
         ("pairing", "synthetic-local-screen".into()),
