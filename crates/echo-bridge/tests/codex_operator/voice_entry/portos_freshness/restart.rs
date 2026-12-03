@@ -1,12 +1,12 @@
 //! T3: one loopback issuer survives fresh bridge processes and offline restores.
-use super::super::auth_mode_isolation::connect_satellite;
 use super::*;
 use crate::codex_operator::{configured::settings_runtime_url, fixture::screen_address};
 
 const GUARD: &str = "last-good/portos-freshness.json";
 const GUARD_SCOPE: &str = "last-good/portos-freshness.scope";
 const RESTORE: &[&str] = &["state", "restore", "--config", "bridge.toml", "--last-good"];
-const OTHER_ITEMS: &str = "config screen_pairing chatgpt_auth settings";
+const OTHER_ITEMS: &str = "config screen_pairing chatgpt_auth codex_installation settings";
+const ALL_ITEMS: &str = "config screen_pairing portos_grant chatgpt_auth codex_installation settings";
 
 fn legacy_record(path: &Path) -> Vec<u8> {
     let mut record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
@@ -15,28 +15,26 @@ fn legacy_record(path: &Path) -> Vec<u8> {
 }
 
 struct Journey {
-    fixture: Fixture,
-    satellite: TcpListener,
+    fixture: EmbeddedVoice,
     issuer: Issuer,
     client: reqwest::Client,
 }
 
 impl Journey {
     async fn paired() -> Self {
-        let (fixture, satellite) = installation().await;
-        let issuer = Issuer::start(fixture.directory.path()).await;
-        let (mut process, _connected) = linked(&fixture, &satellite, &issuer).await;
+        let fixture = installation().await;
+        let issuer = Issuer::start(fixture.root()).await;
+        let (mut process, _connected) = linked(&fixture, &issuer).await;
         process.finish(0).await;
         Self {
             fixture,
-            satellite,
             issuer,
             client: reqwest::Client::new(),
         }
     }
 
     fn path(&self, relative: &str) -> PathBuf {
-        self.fixture.directory.path().join(relative)
+        self.fixture.root().join(relative)
     }
 
     fn spawn(&self) -> Process {
@@ -46,7 +44,7 @@ impl Journey {
 
     async fn cycle(&self, expected: &str) {
         let mut process = self.spawn();
-        let _connected = ready(&self.satellite, &mut process).await;
+        let _connected = ready(&self.fixture.satellite, &mut process).await;
         self.status(expected).await;
         process.finish(0).await;
     }
@@ -73,7 +71,7 @@ impl Journey {
 
     async fn pair_configured_store(&self) {
         let mut process = self.spawn();
-        let _connected = ready(&self.satellite, &mut process).await;
+        let _connected = ready(&self.fixture.satellite, &mut process).await;
         self.pair(&mut process, json!({"outcome":"linked"})).await;
         process.finish(0).await;
     }
@@ -131,7 +129,7 @@ impl Journey {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_upgrades_legacy_and_admits_offline_and_automatic_restore() {
     let journey = Journey::paired().await;
     let legacy = legacy_record(&journey.path(LIVE));
@@ -139,7 +137,7 @@ async fn t3_portos_grant_restart_upgrades_legacy_and_admits_offline_and_automati
     fs::remove_file(journey.path(COPY)).unwrap();
     fs::remove_file(journey.path(GUARD)).unwrap();
     let mut process = journey.spawn();
-    let connected = ready(&journey.satellite, &mut process).await;
+    let connected = ready(&journey.fixture.satellite, &mut process).await;
     journey.status("linked").await;
     assert_eq!(journey.refreshes().len(), 0);
     assert!(
@@ -157,22 +155,20 @@ async fn t3_portos_grant_restart_upgrades_legacy_and_admits_offline_and_automati
     );
     assert!(!journey.path(GUARD).exists());
     journey.operate("refresh", "refreshed").await;
-    copied(journey.fixture.directory.path(), 0);
+    copied(journey.fixture.root(), 0);
     process.finish(0).await;
     drop(connected);
     fs::remove_file(journey.path(LIVE)).unwrap();
-    journey
-        .restore("", "config screen_pairing portos_grant chatgpt_auth settings")
-        .await;
+    journey.restore("", ALL_ITEMS).await;
     assert_eq!(journey.refreshes(), [200]);
     journey.cycle("linked").await;
     journey.restore_events(1, 0);
-    copied(journey.fixture.directory.path(), 1);
+    copied(journey.fixture.root(), 1);
     assert_eq!(journey.refreshes(), [200, 200]);
     fs::write(journey.path(LIVE), b"damaged grant").unwrap();
     journey.cycle("linked").await;
     journey.restore_events(1, 0);
-    copied(journey.fixture.directory.path(), 2);
+    copied(journey.fixture.root(), 2);
     assert_eq!(journey.refreshes(), [200, 200, 200]);
     writeln!(
         std::io::stdout().lock(),
@@ -182,7 +178,7 @@ async fn t3_portos_grant_restart_upgrades_legacy_and_admits_offline_and_automati
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_untracked_backup_requires_link() {
     let journey = Journey::paired().await;
     let legacy = legacy_record(&journey.path(COPY));
@@ -199,13 +195,11 @@ async fn t3_portos_grant_restart_untracked_backup_requires_link() {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_refuses_changed_staged_bytes() {
     let journey = Journey::paired().await;
     fs::remove_file(journey.path(LIVE)).unwrap();
-    journey
-        .restore("", "config screen_pairing portos_grant chatgpt_auth settings")
-        .await;
+    journey.restore("", ALL_ITEMS).await;
     let mut record = fs::read(journey.path(LIVE)).unwrap();
     record.push(b'\n');
     fs::write(journey.path(LIVE), record).unwrap();
@@ -215,7 +209,7 @@ async fn t3_portos_grant_restart_refuses_changed_staged_bytes() {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_refuses_once_then_repairs_by_fresh_pairing() {
     let journey = Journey::paired().await;
     let old = fs::read(journey.path(COPY)).unwrap();
@@ -254,19 +248,19 @@ async fn t3_portos_grant_restart_refuses_once_then_repairs_by_fresh_pairing() {
 
 async fn assert_relinked(journey: &Journey) {
     let mut process = journey.spawn();
-    let _connected = ready(&journey.satellite, &mut process).await;
+    let _connected = ready(&journey.fixture.satellite, &mut process).await;
     journey.pair(&mut process, json!({"outcome":"linked"})).await;
     journey.status("linked").await;
-    copied(journey.fixture.directory.path(), 1);
+    copied(journey.fixture.root(), 1);
     journey.operate("refresh", "refreshed").await;
-    copied(journey.fixture.directory.path(), 2);
+    copied(journey.fixture.root(), 2);
     assert_eq!(journey.refreshes(), [400, 200]);
     process.finish(0).await;
     journey.restore_events(0, 0);
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_process_loss() {
     let journey = Journey::paired().await;
     let old = fs::read(journey.path(COPY)).unwrap();
@@ -276,7 +270,7 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
     issuer.state.lock().unwrap().hold = Some(token_path.into());
     fs::remove_file(journey.path(LIVE)).unwrap();
     let mut process = journey.spawn();
-    let connected = connect_satellite(&journey.satellite).await;
+    let connected = connect_satellite(&journey.fixture.satellite).await;
     tokio::time::timeout(Duration::from_secs(8), async {
         while !issuer.state.lock().unwrap().held {
             tokio::task::yield_now().await;
@@ -317,9 +311,9 @@ async fn t3_portos_grant_restart_does_not_replay_after_issuer_consumption_and_pr
 
 async fn assert_newer_live_wins(journey: &Journey, attempted: Vec<u8>) {
     let mut process = journey.spawn();
-    let connected = ready(&journey.satellite, &mut process).await;
+    let connected = ready(&journey.fixture.satellite, &mut process).await;
     journey.pair(&mut process, json!({"outcome":"linked"})).await;
-    let committed = copied(journey.fixture.directory.path(), 1);
+    let committed = copied(journey.fixture.root(), 1);
     process.finish(0).await;
     drop(connected);
     // Model a newer live commit made durable before its backup guard was published.
@@ -334,7 +328,7 @@ async fn assert_newer_live_wins(journey: &Journey, attempted: Vec<u8>) {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
     let journey = Journey::paired().await;
     let live = fs::read(journey.path(LIVE)).unwrap();
@@ -399,12 +393,12 @@ async fn t3_portos_grant_restart_guard_is_scoped_to_its_original_store() {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_restart_pairing_fence_failure_keeps_live_admission() {
     let journey = Journey::paired().await;
     let original = fs::read(journey.path(LIVE)).unwrap();
     let mut process = journey.spawn();
-    let _connected = ready(&journey.satellite, &mut process).await;
+    let _connected = ready(&journey.fixture.satellite, &mut process).await;
     let obstruction = journey
         .path(GUARD)
         .with_file_name(format!(".portos-freshness.json.tmp-{}", process.child.id().unwrap()));

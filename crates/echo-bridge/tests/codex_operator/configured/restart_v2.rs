@@ -1,5 +1,9 @@
 //! T3: paired V2 save and grant operations across a delivered bridge replacement.
 use super::{restart, *};
+use crate::codex_operator::{
+    embedded_signin::{CODE, Issuer},
+    fixture::embedded_voice::EmbeddedVoice,
+};
 use echo_lab::lab_mcp::Fixture as MockPortos;
 
 const ACCOUNT_OVERLAY: &str = "[agent]\ndaily_request_cap = 8\n";
@@ -7,13 +11,12 @@ const LEGACY_CLI: &str = "port1/systems/zero/oauth-clients/command-line-interfac
 const REGISTERED_CLIENT: &str = "synthetic-echo-registration";
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge, local Python and loopback OAuth"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and loopback OAuth"]
 async fn t3_settings_v2_portos_advises_relink_until_own_client_is_committed() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
     let mock = echo_mcp_auth::mock::Mock::bind().await.unwrap();
-    prepare_legacy_grant(&fixture, &mock).await;
-    let base = configure(&fixture, listener.local_addr().unwrap().port(), &mock.base);
+    prepare_legacy_grant(fixture.root(), &mock).await;
+    let base = configure(fixture.root(), &mock.base);
     let base = String::from_utf8(base)
         .unwrap()
         .replace("client_id = \"echo-lab\"\n", "")
@@ -21,19 +24,18 @@ async fn t3_settings_v2_portos_advises_relink_until_own_client_is_committed() {
             r#"scopes = ["endpoint:read", "message:send"]"#,
             r#"scopes = ["endpoint:read"]"#,
         );
-    std::fs::write(fixture.directory.path().join("bridge.toml"), base).unwrap();
-    std::fs::create_dir(fixture.directory.path().join("agent-home")).unwrap();
+    std::fs::write(fixture.root().join("bridge.toml"), base).unwrap();
+    std::fs::create_dir(fixture.root().join("agent-home")).unwrap();
 
-    let mut process = Process::spawn(&mut super::super::voice_entry::command(&fixture));
-    let _satellite = restart::binary_ready(&listener, &mut process).await;
-    relink_with_settings(screen_address(&fixture.directory.path().join("trace"), 0).await, &mock).await;
-    drop(process.input.take());
-    process.collect(0).await;
+    let mut process = Process::spawn(&mut fixture.command());
+    let _satellite = restart::embedded_ready(&fixture, &mut process).await;
+    relink_with_settings(screen_address(&fixture.root().join("trace"), 0).await, &mock).await;
+    process.finish(0).await;
     assert_eq!(process.stderr().await, "");
-    super::super::host::released(&fixture).await;
+    fixture.assert_released();
 }
 
-async fn prepare_legacy_grant(fixture: &Fixture, mock: &echo_mcp_auth::mock::Mock) {
+async fn prepare_legacy_grant(root: &Path, mock: &echo_mcp_auth::mock::Mock) {
     let resource = format!("{}/mcp", mock.base);
     let mut metadata = echo_mcp_auth::mock::metadata(&mock.base);
     metadata["registration_endpoint"] = format!("{}/register", mock.base).into();
@@ -46,7 +48,7 @@ async fn prepare_legacy_grant(fixture: &Fixture, mock: &echo_mcp_auth::mock::Moc
         resource_url: resource,
         client_id: LEGACY_CLI.into(),
         scopes: vec!["endpoint:read".into()],
-        storage_dir: fixture.directory.path().join("grant"),
+        storage_dir: root.join("grant"),
         request_timeout: Duration::from_secs(5),
     })
     .await
@@ -132,21 +134,20 @@ fn assert_registered_client_used(mock: &echo_mcp_auth::mock::Mock, requests: usi
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge, local Python and echo-lab OAuth"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and loopback OAuth"]
 async fn t3_settings_v2_restart_installs_overlay_and_links_with_saved_scopes() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
     let epoch = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let mock = MockPortos::bind(epoch).await.unwrap();
-    let base = configure(&fixture, listener.local_addr().unwrap().port(), mock.base());
-    let home = fixture.directory.path().join("agent-home");
+    let base = configure(fixture.root(), mock.base());
+    let home = fixture.root().join("agent-home");
     std::fs::create_dir(&home).unwrap();
     std::fs::write(home.join("settings.toml"), "[voice]\nsession_listen_seconds = 4\n").unwrap();
-    let mut process = Process::spawn(&mut super::super::voice_entry::command(&fixture));
+    let mut process = Process::spawn(&mut fixture.command());
     let pid = process.child.id().unwrap();
-    let mut old_satellite = restart::binary_ready(&listener, &mut process).await;
+    let mut old_satellite = restart::embedded_ready(&fixture, &mut process).await;
     let identity = restart::process_identity(pid);
-    let path = fixture.directory.path().join("trace");
+    let path = fixture.root().join("trace");
     let url = settings_runtime_url(screen_address(&path, 0).await, "/settings/v2");
     let client = reqwest::Client::new();
     let before = leaves(&snapshot(&client, &url).await);
@@ -161,7 +162,7 @@ async fn t3_settings_v2_restart_installs_overlay_and_links_with_saved_scopes() {
         ])
     );
     save(&client, &url).await;
-    let replacement = restart::binary_ready(&listener, &mut process).await;
+    let replacement = restart::embedded_ready(&fixture, &mut process).await;
     assert_eq!(process.child.id(), Some(pid));
     assert_eq!(restart::process_identity(pid), identity);
     tokio::time::timeout(OBSERVATION_TIMEOUT, old_satellite.read_to_end(&mut vec![]))
@@ -178,14 +179,17 @@ async fn t3_settings_v2_restart_installs_overlay_and_links_with_saved_scopes() {
         json!(["cached", "synthetic-runner", "6", ["endpoint:read"], ["endpoint_query"]])
     );
     assert_eq!(active["settings"]["voice"]["session_listen_seconds"], 4);
-    overlay(&fixture, &home, &base);
+    overlay(fixture.root(), &home, &base);
     tokio::time::timeout(
         OBSERVATION_TIMEOUT,
-        super::super::settings_link::replacement_grant(&fixture, address, &mock, epoch),
+        super::super::settings_link::replacement_grant(fixture.root(), address, &mock, epoch),
     )
     .await
     .unwrap();
-    restart::binary_finished(&fixture, &mut process).await;
+    process.finish(0).await;
+    assert_eq!(process.stderr().await, "");
+    fixture.assert_released();
+    restart::assert_idle_restart_trace(&path);
     mock.shutdown().await.unwrap();
     drop(replacement);
     writeln!(std::io::stdout().lock(),
@@ -214,10 +218,14 @@ async fn save(client: &reqwest::Client, url: &reqwest::Url) {
     );
 }
 
-pub(super) fn configure(fixture: &Fixture, port: u16, issuer: &str) -> Vec<u8> {
-    restart::binary_home(fixture, port);
-    let path = fixture.directory.path().join("bridge.toml");
-    let grant = fixture.directory.path().join("grant");
+fn configure(root: &Path, issuer: &str) -> Vec<u8> {
+    restart::add_binary_home(root);
+    configure_portos(root, issuer)
+}
+
+pub(in crate::codex_operator) fn configure_portos(root: &Path, issuer: &str) -> Vec<u8> {
+    let path = root.join("bridge.toml");
+    let grant = root.join("grant");
     let mcp = format!(
         r#"client_id = "echo-lab"
 state_dir = {grant:?}
@@ -260,11 +268,8 @@ fn leaves(snapshot: &Value) -> Value {
     ])
 }
 
-fn overlay(fixture: &Fixture, home: &Path, base: &[u8]) {
-    assert_eq!(
-        std::fs::read(fixture.directory.path().join("bridge.toml")).unwrap(),
-        base
-    );
+fn overlay(root: &Path, home: &Path, base: &[u8]) {
+    assert_eq!(std::fs::read(root.join("bridge.toml")).unwrap(), base);
     let path = home.join("settings.toml");
     restart::owner_only(&path);
     let decode = |text: &str| echo_config::SettingsOverlay::from_toml_str(text).unwrap();
@@ -290,26 +295,26 @@ session_listen_seconds = 4"#,
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge, local Python and echo-lab OAuth"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and loopback OAuth"]
 async fn t3_settings_account_changes_reuse_the_credential_owners() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let issuer = Issuer::bind().await;
     let epoch = 1_800_000_000;
     let mock = MockPortos::bind(epoch).await.unwrap();
-    let base = configure(&fixture, listener.local_addr().unwrap().port(), mock.base());
+    let base = configure(fixture.root(), mock.base());
     let base = String::from_utf8(base).unwrap().replace(
         r#"scopes = ["endpoint:read", "message:send"]"#,
         r#"scopes = ["endpoint:read"]"#,
     );
-    std::fs::write(fixture.directory.path().join("bridge.toml"), base).unwrap();
-    let overlay = fixture.directory.path().join("agent-home/settings.toml");
+    std::fs::write(fixture.root().join("bridge.toml"), base).unwrap();
+    let overlay = fixture.root().join("agent-home/settings.toml");
     std::fs::create_dir(overlay.parent().unwrap()).unwrap();
     std::fs::write(&overlay, ACCOUNT_OVERLAY).unwrap();
-    std::fs::write(fixture.home.join("mode"), "screen-account").unwrap();
-    std::fs::write(fixture.home.join("auth.json"), "synthetic-private-openai-value").unwrap();
-    let mut process = account_process(&fixture, &mock, epoch);
-    let mut first = restart::binary_ready(&listener, &mut process).await;
-    let address = screen_address(&fixture.directory.path().join("trace"), 0).await;
+    let mut command = fixture.command();
+    issuer.configure_login(&mut command);
+    let mut process = Process::spawn(command.args(["--sim-clock", "--sim-epoch", &epoch.to_string()]));
+    let mut first = restart::embedded_ready(&fixture, &mut process).await;
+    let address = screen_address(&fixture.root().join("trace"), 0).await;
     let url = settings_runtime_url(address, "/settings/v2/openai");
     let client = reqwest::Client::new();
     assert_fixed_clock_save_refused(address, &client, &overlay).await;
@@ -317,37 +322,37 @@ async fn t3_settings_account_changes_reuse_the_credential_owners() {
         snapshot(&client, &url).await,
         json!({"version":2,"link_status":"linked","operation_state":"idle"})
     );
-    unlink_openai(&client, &url, listener.local_addr().unwrap().port()).await;
+    unlink_openai(&client, &url, fixture.satellite.local_addr().unwrap().port()).await;
     let signed_out = wait_account(&client, &url, |state| state["link_status"] == "link_required").await;
     assert_eq!(
         signed_out,
         json!({"version":2,"link_status":"link_required","operation_state":"idle"})
     );
-    assert!(!fixture.home.join("auth.json").exists());
     tokio::time::timeout(OBSERVATION_TIMEOUT, first.read_to_end(&mut vec![]))
         .await
         .unwrap()
         .unwrap();
+    // The running bridge can reacquire its home to check the signed-out account.
+    assert!(!fixture.home().join("auth.json").exists());
     tokio::time::timeout(
         OBSERVATION_TIMEOUT,
-        super::super::settings_link::controlled_grant(&fixture, address, &mock, epoch, &mut process),
+        super::super::settings_link::controlled_grant(fixture.root(), address, &mock, epoch, &mut process),
     )
     .await
     .unwrap();
-    link_openai(&fixture, &client, &url).await;
-    let second = restart::binary_ready(&listener, &mut process).await;
+    let grant = link_openai(&issuer, &client, &url, &mut process, epoch + 305).await;
+    let second = restart::embedded_ready(&fixture, &mut process).await;
     assert_eq!(
         snapshot(&client, &url).await,
         json!({"version":2,"link_status":"linked","operation_state":"idle"})
     );
-    assert!(fixture.home.join("auth.json").is_file());
-    drop(process.input.take());
-    process.collect(0).await;
+    process.finish(0).await;
     assert_eq!(process.stderr().await, "");
     drop(second);
-    super::super::host::released(&fixture).await;
+    fixture.assert_issued_auth(&grant);
+    issuer.assert_no_extra_requests().await;
     mock.shutdown().await.unwrap();
-    assert_account_owner_receipts(&fixture);
+    assert_account_owner_receipts(fixture.root(), &grant, &issuer.verification_uri());
 }
 
 async fn assert_fixed_clock_save_refused(address: SocketAddr, client: &reqwest::Client, overlay: &Path) {
@@ -389,46 +394,34 @@ async fn assert_fixed_clock_noop_accepted(client: &reqwest::Client, v2: reqwest:
     assert_eq!(receipt, json!({"version":2,"restart_pending":false}));
 }
 
-fn account_process(fixture: &Fixture, mock: &MockPortos, epoch: u64) -> Process {
-    Process::spawn(super::super::voice_entry::command(fixture).args([
-        "--live-loopback",
-        mock.base(),
-        "--model-loopback",
-        mock.base(),
-        "--sim-clock",
-        "--sim-epoch",
-        &epoch.to_string(),
-    ]))
-}
-
-fn assert_account_owner_receipts(fixture: &Fixture) {
-    let methods = std::fs::read_to_string(fixture.home.join("methods")).unwrap();
-    let operations: Vec<_> = methods
-        .lines()
-        .filter(|method| matches!(*method, "account/logout" | "account/login/start"))
-        .collect();
-    assert_eq!(operations, ["account/logout", "account/login/start"]);
-    let rows = trace(&fixture.directory.path().join("trace"));
-    for event in ["settings.reexec_pending", "settings.restart_prepared"] {
-        assert_eq!(rows.iter().filter(|row| row["event"] == event).count(), 0);
+fn assert_account_owner_receipts(root: &Path, issued: &Value, issuer_uri: &str) {
+    let rows = trace(&root.join("trace"));
+    for (event, expected) in [
+        ("settings.reexec_pending", 0),
+        ("settings.restart_prepared", 0),
+        ("auth.signin_started", 1),
+        ("auth.signin_completed", 1),
+        ("bridge.ready", 2),
+        ("mcp.operator.listening", 1),
+    ] {
+        assert_eq!(
+            rows.iter().filter(|row| row["event"] == event).count(),
+            expected,
+            "{event}"
+        );
     }
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["event"] == "mcp.operator.listening")
-            .count(),
-        1
-    );
     let trace = serde_json::to_string(&rows).unwrap();
     for private in [
-        "synthetic-private-openai-value",
-        "synthetic@example.invalid",
-        "local-login",
+        issued["access_token"].as_str().unwrap(),
+        issued["refresh_token"].as_str().unwrap(),
+        "local@example.invalid",
+        issuer_uri,
         "TEST-CODE",
     ] {
         assert!(!trace.contains(private));
     }
     writeln!(std::io::stdout().lock(),
-        "OpenAI: linked -> link_required -> linked, logout=1 login=1, Wyoming generations=2; Port OS link/revoke while OpenAI signed out, one grant owner"
+        "OpenAI: linked -> link_required -> linked, login=1, Wyoming generations=2. Port OS linked and revoked while OpenAI was signed out, with one grant owner."
     ).unwrap();
 }
 
@@ -462,7 +455,13 @@ async fn unlink_openai(client: &reqwest::Client, url: &reqwest::Url, wyoming_por
     );
 }
 
-async fn link_openai(fixture: &Fixture, client: &reqwest::Client, url: &reqwest::Url) {
+async fn link_openai(
+    issuer: &Issuer,
+    client: &reqwest::Client,
+    url: &reqwest::Url,
+    process: &mut Process,
+    expires_at_unix: u64,
+) -> Value {
     let start = || client.post(url.clone()).json(&json!({"version":2,"operation":"link"}));
     let receipt = start().send().await.unwrap();
     assert_eq!(receipt.status(), reqwest::StatusCode::ACCEPTED);
@@ -470,16 +469,18 @@ async fn link_openai(fixture: &Fixture, client: &reqwest::Client, url: &reqwest:
         receipt.json::<Value>().await.unwrap(),
         json!({"version":2,"operation":"link"})
     );
+    issuer.issue_code(process).await;
     let value = wait_account(client, url, |state| state.get("challenge").is_some()).await;
     assert_eq!(value["operation_state"], "linking");
     assert_eq!(
         value["challenge"],
         json!({
-            "verification_uri":"http://127.0.0.1:12345/verify","user_code":"TEST-CODE","expires_at_unix":1_800_000_305_u64
+            "verification_uri":issuer.verification_uri(),"user_code":CODE,"expires_at_unix":expires_at_unix
         })
     );
     assert_eq!(start().send().await.unwrap().status(), reqwest::StatusCode::CONFLICT);
-    fixture.control().await.write_all(b"success").await.unwrap();
+    let poll = issuer.poll_login(process).await;
+    issuer.exchange(poll, process).await
 }
 
 async fn wait_account(client: &reqwest::Client, url: &reqwest::Url, ready: impl Fn(&Value) -> bool) -> Value {
