@@ -29,6 +29,22 @@ jobs:
           sudo apt-get install -y ffmpeg
           python3 tests/test_release_kit.py
           python3 tests/test_release_redirects.py
+          python3 -B tests/test_screenpacks_carry.py
+      # Packs without source here are re-hosted from their reviewed source release; fail before the build.
+      - name: Fetch and verify the carried screen packs
+        shell: sh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          if [ "$RELEASE_EVENT" = push ]; then
+            RELEASE_VERSION=${RELEASE_REF_NAME#v}
+          fi
+          python3 -B scripts/screenpacks-carry.py --list release/carried-screenpacks.json \
+            --repository "$RELEASE_REPOSITORY" --tag "v$RELEASE_VERSION" \
+            --out "$RUNNER_TEMP/carried-screenpacks"
       - uses: ./.github/actions/setup
         with:
           target: build-echo
@@ -93,9 +109,11 @@ jobs:
             RELEASE_VERSION=${RELEASE_REF_NAME#v}
           fi
           python3 -B scripts/screenpacks-index.py --dist dist --tag "v$RELEASE_VERSION" \
-            --repository "$RELEASE_REPOSITORY" --out dist/screenpacks
+            --repository "$RELEASE_REPOSITORY" --out dist/screenpacks \
+            --carried release/carried-screenpacks.json --carried-dir "$RUNNER_TEMP/carried-screenpacks"
           python3 -B tests/test_screenpacks_index.py --verify dist/screenpacks --dist dist \
-            --tag "v$RELEASE_VERSION" --repository "$RELEASE_REPOSITORY"
+            --tag "v$RELEASE_VERSION" --repository "$RELEASE_REPOSITORY" \
+            --carried release/carried-screenpacks.json --carried-dir "$RUNNER_TEMP/carried-screenpacks"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: echo-release-${{ github.sha }}
@@ -110,6 +128,7 @@ jobs:
             dist/SHA256SUMS
             dist/screenpacks/screenpacks.json
             dist/screenpacks/*.preview.png
+            dist/screenpacks/*.screenpack.tar.gz
           if-no-files-found: error
           retention-days: 7
   publish:
@@ -138,4 +157,4 @@ jobs:
             dist/companion-0.2.2.screenpack.tar.gz \
             dist/echo-setup-*-linux-x86_64 dist/echo-setup-*-windows-x86_64.exe \
             dist/install.sh dist/install.ps1 dist/SHA256SUMS \
-            dist/screenpacks/screenpacks.json dist/screenpacks/*.preview.png --verify-tag --notes-from-tag
+            dist/screenpacks/* --verify-tag --notes-from-tag

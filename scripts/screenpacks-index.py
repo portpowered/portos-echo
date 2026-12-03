@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Stage the gallery assets from the verified release pack archives."""
+"""Stage the gallery assets from the verified shipped and carried release pack archives."""
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -17,7 +18,11 @@ import zlib
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?"
 ARCHIVE = ".screenpack.tar.gz"
 INDEX = "screenpacks.json"
+PREVIEW = ".preview.png"
 MIB = 1024**2
+SHIPPED = ("default", "companion")
+CARRIED_FIELDS = {"name", "version", "sha256", "license", "source_tag"}
+LICENSE = r"[A-Za-z0-9][A-Za-z0-9.+-]*(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]*)*"
 
 
 def pack_checksums(dist, tag):
@@ -34,6 +39,48 @@ def pack_checksums(dist, tag):
     if checksums.keys() != expected:
         raise ValueError("missing shipped pack checksum")
     return sorted(checksums.items())
+
+
+def load_carried(path):
+    """Parse the reviewed carried list: packs re-hosted from an earlier release."""
+    document = json.loads(path.read_bytes())
+    if (type(document) is not dict or document.keys() != {"version", "packs"}
+            or type(document["version"]) is not int or document["version"] != 1
+            or type(document["packs"]) is not list or len(document["packs"]) > 30):
+        raise ValueError("invalid carried pack list")
+    names = set()
+    for row in document["packs"]:
+        if (type(row) is not dict or row.keys() != CARRIED_FIELDS
+                or any(type(value) is not str for value in row.values())
+                or not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", row["name"])
+                or not re.fullmatch(VERSION, row["version"])
+                or not re.fullmatch("[0-9a-f]{64}", row["sha256"])
+                or len(row["license"]) > 128 or not re.fullmatch(LICENSE, row["license"])
+                or not re.fullmatch("v" + VERSION, row["source_tag"])):
+            raise ValueError("invalid carried pack entry")
+        if row["name"] in SHIPPED or row["name"] in names:
+            raise ValueError("carried pack name collides with another pack")
+        names.add(row["name"])
+    return document["packs"]
+
+
+def carried_assets(directory, carried):
+    expected = {}
+    for row in carried:
+        stem = f"{row['name']}-{row['version']}"
+        expected[stem + ARCHIVE] = row
+        expected[stem + PREVIEW] = row
+    if {path.name for path in directory.iterdir()} != expected.keys():
+        raise ValueError("invalid carried pack membership")
+    for row in carried:
+        stem = f"{row['name']}-{row['version']}"
+        archive, preview = directory / (stem + ARCHIVE), directory / (stem + PREVIEW)
+        if preview.is_symlink() or preview.stat().st_size > 4 * MIB:
+            raise ValueError("invalid carried preview")
+        name, version, still = read_pack(archive, row["sha256"])
+        if (name, version) != (row["name"], row["version"]) or preview.read_bytes() != still:
+            raise ValueError("carried preview differs from archived rest still")
+        yield archive, row, still
 
 
 def pack_members(source):
@@ -106,20 +153,29 @@ def read_pack(path, digest):
             return manifest_rest(source, pack_members(source), path.name.removesuffix(ARCHIVE))
 
 
-def generate(dist, tag, repository, out):
+def generate(dist, tag, repository, out, carried=(), carried_dir=None):
     if out.exists() or out.is_symlink():
         raise ValueError("gallery output already exists")
     base = f"https://github.com/{repository}/releases/download/{tag}/"
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".screenpacks-", dir=out.parent) as temporary:
         stage = Path(temporary)
-        packs = []
+        rows = []
         for asset, digest in pack_checksums(dist, tag):
             name, version, still = read_pack(dist / asset, digest)
-            preview = asset.removesuffix(ARCHIVE) + ".preview.png"
-            (stage / preview).write_bytes(still)
-            packs.append({"name": name, "version": version, "asset_url": base + asset,
-                          "sha256": digest, "preview_url": base + preview, "license": "Apache-2.0"})
+            rows.append((name, version, digest, "Apache-2.0", still))
+        if carried_dir is not None:
+            # The gallery accepts only URLs on the index's own release, so carried archives are re-hosted.
+            for archive, row, still in carried_assets(carried_dir, carried):
+                shutil.copyfile(archive, stage / archive.name)
+                rows.append((row["name"], row["version"], row["sha256"], row["license"], still))
+        packs = []
+        for name, version, digest, license_id, still in sorted(rows):
+            stem = f"{name}-{version}"
+            (stage / (stem + PREVIEW)).write_bytes(still)
+            packs.append({"name": name, "version": version, "asset_url": base + stem + ARCHIVE,
+                          "sha256": digest, "preview_url": base + stem + PREVIEW,
+                          "license": license_id})
         index = json.dumps({"version": 1, "packs": packs}, indent=2) + "\n"
         (stage / INDEX).write_bytes(index.encode("utf-8"))
         stage.rename(out)
@@ -132,12 +188,17 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--carried", type=Path, help="reviewed carried pack list")
+    parser.add_argument("--carried-dir", type=Path, help="verified carried archives and previews")
     args = parser.parse_args()
     if not re.fullmatch("v" + VERSION, args.tag) or not re.fullmatch(
             r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository):
         parser.error("expected a release tag and an OWNER/REPO repository")
+    if (args.carried is None) != (args.carried_dir is None):
+        parser.error("--carried and --carried-dir go together")
     try:
-        index = generate(args.dist, args.tag, args.repository, args.out)
+        carried = load_carried(args.carried) if args.carried else ()
+        index = generate(args.dist, args.tag, args.repository, args.out, carried, args.carried_dir)
     except (EOFError, KeyError, OSError, TypeError, ValueError, AttributeError,
             struct.error, subprocess.CalledProcessError, tarfile.TarError, zlib.error):
         print("screenpacks: invalid release input or output unavailable", file=sys.stderr)

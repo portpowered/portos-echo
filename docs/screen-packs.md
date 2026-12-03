@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 03
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
@@ -461,8 +461,29 @@ before computing `MANIFEST`. For source installs, use a published pack URL and
 its digest from the same release's `SHA256SUMS`, or set `packs = []`.
 The runtime archive keeps the pack media separate. Packaging refuses full generated
 payloads embedded in the real bridge binary or the built JavaScript. The release
-workflow publishes the Default and Companion archives, `screenpacks.json`,
-and each pack's archived rest still on tag releases.
+workflow publishes the Default and Companion archives, the carried packs,
+`screenpacks.json`, and each pack's archived rest still on tag releases.
+
+### Release a pack without source
+
+A pack built outside this repository reaches the gallery through the carried
+list, `release/carried-screenpacks.json`. Each tag release re-hosts the listed
+packs, because the bridge accepts only gallery URLs on the index's own release.
+
+1. Upload `<name>-<version>.screenpack.tar.gz` and `<name>-<version>.preview.png`
+   to an existing release. The preview must be the archive's rest still, byte
+   for byte.
+2. Add an entry with `name`, `version`, the archive's `sha256` (lowercase), an
+   SPDX `license` and the `source_tag` of that release. Keep entries sorted by
+   name. A name may not match a shipped pack (`default`, `companion`) or another
+   entry.
+3. Run `python3 -B tests/test_screenpacks_carry.py` and open a pull request. The
+   list holds public URLs and digests only.
+
+The next tag release downloads each entry, refuses a digest, manifest or
+preview mismatch, and lists the pack in `screenpacks.json`. Carried archives are
+not added to `SHA256SUMS`. To retire a pack, remove its entry; later releases
+drop it from the gallery.
 
 For a local installation without device access, place the generated
 `template@0.2.0` directory under a fresh bridge home's `screens/` directory, then
