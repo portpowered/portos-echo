@@ -8,7 +8,7 @@ mod end_call;
 mod fast_mode;
 mod first_wake;
 pub(super) mod lifecycle;
-mod runner_skills;
+pub(super) mod runner_skills;
 mod unanswered;
 pub(super) use config::{configure, configure_stdio};
 use echo_contracts::wyoming::{Event as WireEvent, Header, encode};
@@ -236,7 +236,7 @@ async fn admit(
     assert!(matches!(api_home(config), Err(ProcessError::PrivateHome)));
 }
 
-fn api_home(config: &CodexConfig) -> Result<LocalHome, ProcessError> {
+pub(super) fn api_home(config: &CodexConfig) -> Result<LocalHome, ProcessError> {
     let mut owner = SupervisorConfig::new(PathBuf::new(), config.home.clone().unwrap());
     owner.home_mode = HomeMode::ApiKey;
     LocalHome::reserve(&owner)

@@ -3,7 +3,7 @@ use super::*;
 use std::{fs, future::Future, os::unix::fs::PermissionsExt};
 use tokio::io::Lines;
 
-pub(super) type Output = Lines<BufReader<tokio::process::ChildStdout>>;
+pub(in crate::pinned_media) type Output = Lines<BufReader<tokio::process::ChildStdout>>;
 const MODEL: &str = "gpt-6.1-sol";
 const SKILLS: &str =
     "\n\nEnabled owner skills (use read_skill by name to load the body):\n- brief — Keep the reply brief.";
@@ -115,7 +115,7 @@ async fn configured_journey(selection: Option<&str>, enabled: bool, mcp: Option<
 
 /// Admits the bridge and connects its call. The bridge's stdout comes back
 /// open: a closed pipe fails its next `bridge.*` line.
-pub(super) async fn admit_journey(
+pub(in crate::pinned_media) async fn admit_journey(
     root: &Path,
     listener: &TcpListener,
     config: &CodexConfig,
@@ -180,7 +180,7 @@ pub(super) fn start_provider() -> (tokio::process::Child, tokio::process::ChildS
     (provider, control, observed)
 }
 
-pub(super) async fn acknowledge_cut(satellite: &mut TcpStream) {
+pub(in crate::pinned_media) async fn acknowledge_cut(satellite: &mut TcpStream) {
     loop {
         let (header, payload) = read_wire(satellite).await;
         assert_eq!(payload, b"");
@@ -199,7 +199,7 @@ pub(super) async fn acknowledge_cut(satellite: &mut TcpStream) {
     }
 }
 
-pub(super) async fn drive_peer<T>(peer: &mut LivePeer, work: impl Future<Output = T>) -> T {
+pub(in crate::pinned_media) async fn drive_peer<T>(peer: &mut LivePeer, work: impl Future<Output = T>) -> T {
     tokio::pin!(work);
     loop {
         tokio::select! {
