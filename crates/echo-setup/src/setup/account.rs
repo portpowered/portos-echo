@@ -1,7 +1,7 @@
 //! Private account dispatch. The bridge remains the only account/grant owner.
 use super::wake::bounded;
 use crate::{Failure, Result, adb::Adb};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use tokio::time::Instant;
 
 /// A cancelled or ambiguous command cannot authorize another account owner.
@@ -95,6 +95,7 @@ pub(super) async fn guide(
             }
             AccountCommand::Link => super::Provider::Portos,
         };
+        let shown = AtomicBool::new(false);
         let pending = cancelled.until(connection.account(command));
         let prompts = observe(
             connection,
@@ -102,13 +103,21 @@ pub(super) async fn guide(
             provider,
             deadline,
             (started, now_unix),
-            &mut present,
+            (&shown, &mut present),
         );
         tokio::pin!(pending, prompts);
-        tokio::select! {
+        let result = tokio::select! {
             biased;
             result = &mut pending => result,
             result = &mut prompts => result,
+        };
+        match result {
+            // Once a code was shown, an account command that ends without
+            // completing means the code was not used in time.
+            Err(Failure("setup_account_failed")) if shown.load(Ordering::Acquire) => {
+                Err(Failure("setup_code_expired"))
+            }
+            result => result,
         }
     };
     // Both futures are dropped before settlement. Local adb cancellation alone
@@ -125,7 +134,7 @@ async fn observe(
     provider: super::Provider,
     deadline: Instant,
     clock: (Instant, u64),
-    present: &mut impl FnMut(&super::Prompt) -> Result<()>,
+    (shown, present): (&AtomicBool, &mut impl FnMut(&super::Prompt) -> Result<()>),
 ) -> Result<()> {
     let (started, now_unix) = clock;
     let mut events = bounded(deadline, async {
@@ -150,20 +159,28 @@ async fn observe(
     let mut expiry = deadline;
     loop {
         let now = now_unix.saturating_add(started.elapsed().as_secs());
-        let prompt = tokio::time::timeout_at(expiry, events.next_prompt(provider, now))
-            .await
-            .map_err(|_| {
-                Failure(if expiry < deadline {
-                    "setup_code_expired"
-                } else {
-                    "setup_timeout"
-                })
-            })??;
+        let expired = Failure(if expiry < deadline {
+            "setup_code_expired"
+        } else {
+            "setup_timeout"
+        });
+        let prompt = match tokio::time::timeout_at(expiry, events.next_prompt(provider, now)).await {
+            Err(_) => return Err(expired),
+            // After a code is shown the account command owns the result. Its
+            // screen stream ends with it (the host stops the sign-in child), so
+            // wait for that result, or for the shown code to expire.
+            Ok(Err(Failure("setup_observation_failed" | "setup_screen_closed"))) if shown.load(Ordering::Acquire) => {
+                tokio::time::sleep_until(expiry).await;
+                return Err(expired);
+            }
+            Ok(prompt) => prompt?,
+        };
         expiry = prompt.expiry(started, now_unix).unwrap_or(deadline).min(deadline);
         if Instant::now() >= expiry {
             return Err(Failure("setup_code_expired"));
         }
         present(&prompt)?;
+        shown.store(true, Ordering::Release);
         events.presented(prompt);
     }
 }
