@@ -8,10 +8,15 @@ use echo_ruby::Annotator;
 use echo_screen_contract::caption::{
     CaptionBody, CaptionEvent, CaptionLang, CaptionSegment, MAX_LINE_BYTES, MAX_LINE_SEGMENTS,
 };
+use echo_screen_server::CaptionSent;
 use echo_sub_pacer::Position;
-use serde_json::{Value, json};
-use std::{collections::VecDeque, time::Duration};
+use serde_json::Value;
+use std::{collections::VecDeque, future::Future, time::Duration};
 use tokio::time::Instant;
+
+#[path = "caption_strip/caption_reply.rs"]
+mod reply;
+use reply::Reply;
 
 const PENDING_MAX: usize = 256;
 const LEADS_MAX: usize = 1024;
@@ -28,12 +33,11 @@ const LANGS: [CaptionLang; 5] = [
 /// never fail; a line's text never changes.
 pub(crate) type Readings = &'static (dyn Annotator + Sync);
 
-/// Where caption events go. Neither call may wait.
-pub(crate) trait CaptionSink: Send {
-    /// Some screen asked for captions; none when that is unknown this instant.
-    fn wanted(&self) -> Option<bool>;
-    /// How many screens took the event.
-    fn send(&self, event: &CaptionEvent) -> usize;
+/// Where caption events go. Sending may wait for the screen: only the caption
+/// task sends, never the voice path.
+pub(crate) trait CaptionSink: Send + Sync + 'static {
+    /// How many screens took the event, and whether any screen asked for it.
+    fn send(&self, event: &CaptionEvent) -> impl Future<Output = CaptionSent> + Send;
 }
 
 /// What cleared the strip.
@@ -67,6 +71,10 @@ pub(crate) struct Audio {
     pub(crate) position: Position,
     pub(crate) reset: Reason,
     pub(crate) at: Option<Instant>,
+    /// Frames of this generation handed while the screen did not show the
+    /// face. The words said over them never show, however late this value
+    /// and the face's return reach the caption task.
+    pub(crate) quiet: u64,
 }
 
 impl Default for Audio {
@@ -75,7 +83,32 @@ impl Default for Audio {
             position: Position::default(),
             reset: Reason::End,
             at: None,
+            quiet: 0,
         }
+    }
+}
+
+impl Audio {
+    /// A hand-off at `position`, `at`, while the screen showed `face`.
+    pub(crate) fn handed(&mut self, position: Position, face: Face, at: Instant) {
+        self.moved(position);
+        self.at = Some(at);
+        if face != Face::Shown {
+            self.quiet = position.handed;
+        }
+    }
+
+    /// The pacer threw its queue away.
+    pub(crate) fn reset(&mut self, position: Position, reason: Reason) {
+        self.moved(position);
+        self.reset = reason;
+    }
+
+    fn moved(&mut self, position: Position) {
+        if position.generation != self.position.generation {
+            self.quiet = 0;
+        }
+        self.position = position;
     }
 }
 
@@ -89,74 +122,8 @@ pub(crate) struct Piece {
     pub(crate) at: Instant,
 }
 
-/// One reply's counts for `caption.reply`.
-#[derive(Default)]
-struct Reply {
-    lines: u32,
-    pieces: u32,
-    dropped: u64,
-    leads: Vec<u32>,
-    taken: bool,
-    /// The languages of the lines counted so far.
-    langs: [bool; LANGS.len()],
-    /// Lines counted so far that carried a reading.
-    annotated: u32,
-    /// The line still being said: its number, language and whether it has a
-    /// reading. Only its last form counts, as a sentence's language can
-    /// change while it grows (今日 alone reads as Chinese).
-    open: Option<(u64, CaptionLang, bool)>,
-    cleared: [bool; Reason::ALL.len()],
-}
-
-impl Reply {
-    fn note(&mut self, line: u64, lang: CaptionLang, ruby: bool) {
-        if self.open.is_some_and(|(open, ..)| open != line) {
-            self.fold();
-        }
-        self.open = Some((line, lang, ruby));
-    }
-
-    fn fold(&mut self) {
-        if let Some((_, lang, ruby)) = self.open.take() {
-            if let Some(index) = LANGS.iter().position(|each| *each == lang) {
-                self.langs[index] = true;
-            }
-            self.annotated += u32::from(ruby);
-        }
-    }
-
-    fn row(mut self) -> Value {
-        self.fold();
-        self.leads.sort_unstable();
-        let p50 = self.leads.get(self.leads.len() / 2).copied().unwrap_or(0);
-        let max = self.leads.last().copied().unwrap_or(0);
-        let cleared: Vec<_> = Reason::ALL
-            .iter()
-            .zip(self.cleared)
-            .filter(|(_, cleared)| *cleared)
-            .map(|(reason, _)| reason.name())
-            .collect();
-        let lang: Vec<CaptionLang> = LANGS
-            .iter()
-            .zip(self.langs)
-            .filter(|(_, seen)| *seen)
-            .map(|(lang, _)| *lang)
-            .collect();
-        json!({
-            "lines": self.lines,
-            "pieces": self.pieces,
-            "dropped": self.dropped,
-            "annotated": self.annotated,
-            "lang": lang,
-            "lead_ms": {"p50": p50, "max": max},
-            "taken": self.taken,
-            "cleared": cleared,
-        })
-    }
-}
-
-pub(crate) struct Strip {
-    sink: Box<dyn CaptionSink>,
+pub(crate) struct Strip<S> {
+    sink: S,
     linger: Duration,
     readings: Readings,
     /// The last text annotated and its result: a `done` repeats its line.
@@ -167,6 +134,8 @@ pub(crate) struct Strip {
     sentence: String,
     /// The utterance has had text since its last `done`.
     spoken: bool,
+    /// The face the last words taken were said under.
+    said: Face,
     line: u64,
     counted: Option<u64>,
     shown: bool,
@@ -176,8 +145,8 @@ pub(crate) struct Strip {
     rows: Vec<Value>,
 }
 
-impl Strip {
-    pub(crate) fn new(sink: Box<dyn CaptionSink>, linger: Duration, readings: Readings) -> Self {
+impl<S: CaptionSink> Strip<S> {
+    pub(crate) fn new(sink: S, linger: Duration, readings: Readings) -> Self {
         Self {
             sink,
             linger,
@@ -188,6 +157,7 @@ impl Strip {
             advanced: None,
             sentence: String::new(),
             spoken: false,
+            said: Face::Shown,
             line: 0,
             counted: None,
             shown: false,
@@ -199,7 +169,7 @@ impl Strip {
     }
 
     /// A piece waits for its audio; one from before the latest cut never shows.
-    pub(crate) fn piece(&mut self, piece: Piece) {
+    pub(crate) async fn piece(&mut self, piece: Piece) {
         if self.settled {
             self.close_reply();
         }
@@ -214,7 +184,7 @@ impl Strip {
         }
         self.pending.push_back(piece);
         // The audio may already have passed it while it was in flight.
-        self.release(Instant::now(), false);
+        self.release(Instant::now(), false).await;
     }
 
     /// Pieces the voice loop could not hand over.
@@ -225,23 +195,23 @@ impl Strip {
     }
 
     /// The pacer handed a frame or threw its queue away.
-    pub(crate) fn audio(&mut self, audio: Audio, now: Instant) {
+    pub(crate) async fn audio(&mut self, audio: Audio, now: Instant) {
         let previous = std::mem::replace(&mut self.audio, audio);
         if audio.position.generation != previous.position.generation {
             let generation = audio.position.generation;
             self.pending.retain(|piece| piece.generation >= generation);
             self.spoken = false;
-            self.clear(audio.reset, now);
+            self.clear(audio.reset, now).await;
         }
         if audio.position.handed != previous.position.handed {
             self.advanced = Some(now);
         }
-        self.release(now, false);
+        self.release(now, false).await;
     }
 
     /// The reply ended: what is still waiting shows now, then lingers.
-    pub(crate) fn settled(&mut self, now: Instant) {
-        self.release(now, true);
+    pub(crate) async fn settled(&mut self, now: Instant) {
+        self.release(now, true).await;
         self.settled = true;
         if self.shown {
             self.advanced = Some(now);
@@ -250,12 +220,12 @@ impl Strip {
         }
     }
 
-    pub(crate) fn face(&mut self, face: Face, now: Instant) {
+    pub(crate) async fn face(&mut self, face: Face, now: Instant) {
         self.face = face;
         match face {
             Face::Shown => {}
-            Face::Muted => self.clear(Reason::Mute, now),
-            Face::Hidden => self.clear(Reason::Hidden, now),
+            Face::Muted => self.clear(Reason::Mute, now).await,
+            Face::Hidden => self.clear(Reason::Hidden, now).await,
         }
     }
 
@@ -265,15 +235,15 @@ impl Strip {
             .map(|advanced| advanced + self.linger)
     }
 
-    pub(crate) fn linger(&mut self, now: Instant) {
+    pub(crate) async fn linger(&mut self, now: Instant) {
         if self.linger_due().is_some_and(|due| due <= now) {
-            self.clear(Reason::Linger, now);
+            self.clear(Reason::Linger, now).await;
         }
     }
 
     /// The run's captions are over.
-    pub(crate) fn end(&mut self, now: Instant) {
-        self.clear(Reason::End, now);
+    pub(crate) async fn end(&mut self, now: Instant) {
+        self.clear(Reason::End, now).await;
         self.close_reply();
     }
 
@@ -281,7 +251,9 @@ impl Strip {
         std::mem::take(&mut self.rows)
     }
 
-    fn release(&mut self, now: Instant, all: bool) {
+    /// Pieces whose audio was handed, or all of them once the reply settled.
+    /// One handed while the face was not shown stays off the screen.
+    async fn release(&mut self, now: Instant, all: bool) {
         let Position { generation, handed, .. } = self.audio.position;
         while let Some(front) = self.pending.front() {
             if front.generation > generation || (!all && front.anchor >= handed) {
@@ -296,11 +268,21 @@ impl Strip {
                 let lead = now.saturating_duration_since(piece.at).as_millis();
                 reply.leads.push(u32::try_from(lead).unwrap_or(u32::MAX));
             }
-            self.take(&piece.text, piece.done, now);
+            let said = if piece.anchor < self.audio.quiet {
+                Face::Muted
+            } else {
+                self.face
+            };
+            self.take(&piece.text, piece.done, said, now).await;
         }
     }
 
-    fn take(&mut self, text: &str, done: bool, now: Instant) {
+    async fn take(&mut self, text: &str, done: bool, said: Face, now: Instant) {
+        // Words said while the face was not shown never join words that show.
+        if (said == Face::Shown) != (self.said == Face::Shown) {
+            self.drop_sentence();
+        }
+        self.said = said;
         // A `done` repeats the utterance's text: it counts only when no delta came.
         if !done || !self.spoken {
             self.sentence.push_str(text);
@@ -309,18 +291,18 @@ impl Strip {
         while let Some(end) = sentence_end(&self.sentence) {
             let rest = self.sentence.split_off(end).trim_start().to_owned();
             let line = std::mem::replace(&mut self.sentence, rest);
-            self.emit(line.trim(), true, now);
+            self.emit(line.trim(), true, now).await;
         }
         if done {
             let line = std::mem::take(&mut self.sentence);
-            self.emit(line.trim(), true, now);
+            self.emit(line.trim(), true, now).await;
         } else {
             let line = self.sentence.trim().to_owned();
-            self.emit(&line, false, now);
+            self.emit(&line, false, now).await;
         }
     }
 
-    fn emit(&mut self, text: &str, done: bool, now: Instant) {
+    async fn emit(&mut self, text: &str, done: bool, now: Instant) {
         if text.is_empty() {
             return;
         }
@@ -336,7 +318,7 @@ impl Strip {
             reply.lines += 1;
         }
         reply.note(line, lang, ruby);
-        if self.face != Face::Shown {
+        if self.said != Face::Shown {
             return;
         }
         let body = CaptionBody::Line {
@@ -346,7 +328,7 @@ impl Strip {
             done,
         };
         let at_ms = self.audio.position.heard_ms;
-        self.send(body, at_ms, now);
+        self.send(body, at_ms, now).await;
     }
 
     /// The line's language and segments. Segments that do not spell the text
@@ -365,11 +347,16 @@ impl Strip {
         (lang, segments)
     }
 
-    fn clear(&mut self, reason: Reason, now: Instant) {
+    /// The sentence being said never shows; its line number is skipped.
+    fn drop_sentence(&mut self) {
         if !self.sentence.trim().is_empty() {
             self.line += 1;
         }
         self.sentence.clear();
+    }
+
+    async fn clear(&mut self, reason: Reason, now: Instant) {
+        self.drop_sentence();
         self.advanced = None;
         if self.shown {
             self.shown = false;
@@ -377,7 +364,7 @@ impl Strip {
                 Reason::Linger => self.audio.position.heard_ms + duration_ms(self.linger),
                 _ => self.clock(now),
             };
-            self.send(CaptionBody::Clear, at_ms, now);
+            self.send(CaptionBody::Clear, at_ms, now).await;
             if let Some(reply) = &mut self.reply {
                 reply.cleared[Reason::ALL.iter().position(|each| *each == reason).unwrap_or(0)] = true;
             }
@@ -387,18 +374,20 @@ impl Strip {
         }
     }
 
-    fn send(&mut self, body: CaptionBody, at_ms: u64, now: Instant) {
+    /// Waits for the screen; a screen that asked and did not take it, being
+    /// behind, counts as a drop.
+    async fn send(&mut self, body: CaptionBody, at_ms: u64, now: Instant) {
         let event = CaptionEvent {
             sent_ms: self.clock(now),
             at_ms,
             body,
         };
-        let taken = self.sink.send(&event);
+        let sent = self.sink.send(&event).await;
         let reply = self.reply.get_or_insert_default();
-        if taken != 0 {
+        if sent.taken != 0 {
             reply.taken = true;
             self.shown |= matches!(event.body, CaptionBody::Line { .. });
-        } else if self.sink.wanted() == Some(true) {
+        } else if sent.listening {
             reply.dropped += 1;
         }
     }

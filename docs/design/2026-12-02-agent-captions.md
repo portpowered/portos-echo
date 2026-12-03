@@ -46,7 +46,9 @@ Captions follow the lip-sync pattern that already exists, not the frame pattern:
   clock, so text and mouth move together.
 - **Never waits on the voice path.** The voice loop only records an anchor and `try_send`s the piece.
   Annotation, buffering and publication happen on a caption task. A full queue drops the piece and
-  counts it; audio is never delayed for a caption.
+  counts it; audio is never delayed for a caption. The caption task, not the voice loop, waits for
+  the screen server's lock when it sends, so a clear is never lost to a frame published that
+  instant (mute publishes its own frame as its clear is sent).
 - **No text in the trace.** The caption task records structure only (section 6).
 
 ### 1.1 Anchoring text to audio
@@ -77,6 +79,11 @@ device run shows whether the anchor is early or late, and by how much.
 - The strip clears `caption_linger_ms` after the reply's last audio plays (default 2500), on a
   barge-in cut immediately, on mute, on run end and on any state that hides the face (link code,
   sign-in, error, approval).
+- Words whose audio is handed while the face is muted or hidden never show, and never join the
+  words after them. Mute and hand-offs are ordered at the hand-off: the voice loop stamps each
+  hand-off with the face the screen showed, and the handed-position `watch` keeps the highest
+  position handed off-face in its generation. The caption task reads the face before it applies any
+  piece or hand-off, so its face is never older than a stamp it applies, however late it runs.
 - A reply with no audio shows nothing. Delegated fillers ("let me check") are spoken, so they caption
   like any other speech.
 
@@ -179,8 +186,9 @@ in place, so a lookup touches a few pages of read-only data and nothing is copie
 
 - **`bridge_runtime::bridge_captions`** (new): the caption task. Inputs: a bounded `(anchor, text,
   done)` channel from the voice loop and the pacer's handed-position `watch`. Owns the sentence
-  buffer, the pending anchors, the annotator and a `CaptionSender`. Mirrors `Lips`: its sink never
-  waits and reports whether any screen took the event.
+  buffer, the pending anchors, the annotator and a `CaptionSender`. Its sink waits for the server's
+  lock, never for a stream, and reports how many screens took the event and whether any asked for
+  it; a screen that asked and did not take it counts as dropped.
 - **Voice loop** ([`bridge_voice.rs`](../../crates/echo-bridge/src/bridge_voice/bridge_voice.rs)): in
   the `Event::Transcript` arm, for role `assistant`, read the pacer's received position and
   `try_send`. The `Notice::Transcript` arm in `voice_view.rs` stays a no-op.

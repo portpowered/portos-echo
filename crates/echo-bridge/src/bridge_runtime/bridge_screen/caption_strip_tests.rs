@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
@@ -8,16 +9,15 @@ struct Sink {
 }
 
 impl CaptionSink for Sink {
-    fn wanted(&self) -> Option<bool> {
-        Some(true)
-    }
-
-    fn send(&self, event: &CaptionEvent) -> usize {
-        if *self.full.lock().unwrap() {
-            return 0;
+    fn send(&self, event: &CaptionEvent) -> impl Future<Output = CaptionSent> + Send {
+        let full = *self.full.lock().unwrap();
+        if !full {
+            self.events.lock().unwrap().push(event.clone());
         }
-        self.events.lock().unwrap().push(event.clone());
-        1
+        std::future::ready(CaptionSent {
+            taken: usize::from(!full),
+            listening: true,
+        })
     }
 }
 
@@ -44,9 +44,9 @@ impl Sink {
 
 const LINGER: Duration = Duration::from_millis(2500);
 
-fn strip() -> (Strip, Sink) {
+fn strip() -> (Strip<Sink>, Sink) {
     let sink = Sink::default();
-    (Strip::new(Box::new(sink.clone()), LINGER, &echo_ruby::Builtin), sink)
+    (Strip::new(sink.clone(), LINGER, &echo_ruby::Builtin), sink)
 }
 
 fn piece(anchor: u64, text: &str, done: bool, at: Instant) -> Piece {
@@ -71,6 +71,7 @@ fn handed(generation: u64, handed: u64, sent_ms: u64, at: Instant) -> Audio {
         },
         reset: Reason::Cut,
         at: Some(at),
+        quiet: 0,
     }
 }
 
@@ -78,22 +79,22 @@ fn line(line: u64, text: &str, done: bool, at_ms: u64) -> (u64, String, bool, u6
     (line, text.into(), done, at_ms)
 }
 
-#[test]
-fn text_waits_for_the_audio_received_with_it_then_shows_at_hand_off_plus_delay() {
+#[tokio::test]
+async fn text_waits_for_the_audio_received_with_it_then_shows_at_hand_off_plus_delay() {
     let (mut strip, sink) = strip();
     let start = Instant::now();
-    strip.audio(handed(1, 0, 1000, start), start);
-    strip.piece(piece(10, "Hello", false, start));
-    strip.audio(handed(1, 10, 1200, start), start);
+    strip.audio(handed(1, 0, 1000, start), start).await;
+    strip.piece(piece(10, "Hello", false, start)).await;
+    strip.audio(handed(1, 10, 1200, start), start).await;
     assert_eq!(sink.take(), []);
     let later = start + Duration::from_millis(220);
-    strip.audio(handed(1, 11, 1220, later), later);
+    strip.audio(handed(1, 11, 1220, later), later).await;
     assert_eq!(sink.take(), [line(0, "Hello", false, 1420)]);
     assert_eq!(strip.linger_due(), Some(later + LINGER));
 }
 
-#[test]
-fn sentences_end_at_terminators_and_each_update_replaces_the_whole_line() {
+#[tokio::test]
+async fn sentences_end_at_terminators_and_each_update_replaces_the_whole_line() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
     for (anchor, text) in [
@@ -102,10 +103,12 @@ fn sentences_end_at_terminators_and_each_update_replaces_the_whole_line() {
         (2, " days"),
         (3, " away? 今日は。"),
     ] {
-        strip.piece(piece(anchor, text, false, now));
+        strip.piece(piece(anchor, text, false, now)).await;
     }
-    strip.piece(piece(4, "Hello. The Moon is 3.5 days away? 今日は。", true, now));
-    strip.audio(handed(1, 2, 0, now), now);
+    strip
+        .piece(piece(4, "Hello. The Moon is 3.5 days away? 今日は。", true, now))
+        .await;
+    strip.audio(handed(1, 2, 0, now), now).await;
     assert_eq!(
         sink.take(),
         [
@@ -114,7 +117,7 @@ fn sentences_end_at_terminators_and_each_update_replaces_the_whole_line() {
             line(1, "The Moon is 3.5", false, 200),
         ]
     );
-    strip.audio(handed(1, 5, 60, now), now);
+    strip.audio(handed(1, 5, 60, now), now).await;
     assert_eq!(
         sink.take(),
         [
@@ -125,14 +128,14 @@ fn sentences_end_at_terminators_and_each_update_replaces_the_whole_line() {
     );
 }
 
-#[test]
-fn a_done_alone_shows_its_text_and_a_long_sentence_splits_at_a_space() {
+#[tokio::test]
+async fn a_done_alone_shows_its_text_and_a_long_sentence_splits_at_a_space() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
-    strip.piece(piece(0, "Fine.", true, now));
+    strip.piece(piece(0, "Fine.", true, now)).await;
     let long = format!("{} tail", "word ".repeat(110));
-    strip.piece(piece(1, &long, false, now));
-    strip.audio(handed(1, 2, 0, now), now);
+    strip.piece(piece(1, &long, false, now)).await;
+    strip.audio(handed(1, 2, 0, now), now).await;
     let events = sink.take();
     assert_eq!(events[0], line(0, "Fine.", true, 200));
     assert_eq!((events[1].0, events[1].2), (1, true));
@@ -140,32 +143,34 @@ fn a_done_alone_shows_its_text_and_a_long_sentence_splits_at_a_space() {
     assert_eq!(events[2], line(2, &format!("{} tail", "word ".repeat(8)), false, 200));
 }
 
-#[test]
-fn a_cut_clears_at_once_and_text_from_before_it_never_shows() {
+#[tokio::test]
+async fn a_cut_clears_at_once_and_text_from_before_it_never_shows() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
-    strip.piece(piece(0, "A long story", false, now));
-    strip.piece(piece(30, " about a keeper", false, now));
-    strip.audio(handed(1, 1, 0, now), now);
+    strip.piece(piece(0, "A long story", false, now)).await;
+    strip.piece(piece(30, " about a keeper", false, now)).await;
+    strip.audio(handed(1, 1, 0, now), now).await;
     assert_eq!(sink.take(), [line(0, "A long story", false, 200)]);
     let cut = now + Duration::from_millis(100);
-    strip.audio(handed(2, 1, 0, now), cut);
+    strip.audio(handed(2, 1, 0, now), cut).await;
     assert_eq!(sink.take(), [(u64::MAX, String::new(), true, 100)]);
     // A piece the voice loop sent before the cut arrives after it.
-    strip.piece(piece(40, " and the sea", false, now));
-    strip.audio(handed(2, 60, 500, cut), cut);
+    strip.piece(piece(40, " and the sea", false, now)).await;
+    strip.audio(handed(2, 60, 500, cut), cut).await;
     assert_eq!(sink.take(), []);
-    strip.piece(Piece {
-        generation: 2,
-        anchor: 60,
-        text: "Sure.".into(),
-        done: false,
-        at: cut,
-    });
-    strip.audio(handed(2, 61, 520, cut), cut);
+    strip
+        .piece(Piece {
+            generation: 2,
+            anchor: 60,
+            text: "Sure.".into(),
+            done: false,
+            at: cut,
+        })
+        .await;
+    strip.audio(handed(2, 61, 520, cut), cut).await;
     assert_eq!(sink.take(), [line(1, "Sure.", false, 720)]);
-    strip.settled(cut);
-    strip.end(cut);
+    strip.settled(cut).await;
+    strip.end(cut).await;
     let rows = strip.take_rows();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["cleared"], json!(["cut", "end"]));
@@ -175,19 +180,19 @@ fn a_cut_clears_at_once_and_text_from_before_it_never_shows() {
     );
 }
 
-#[test]
-fn linger_clears_after_the_last_hand_off_and_closes_the_reply_row() {
+#[tokio::test]
+async fn linger_clears_after_the_last_hand_off_and_closes_the_reply_row() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
-    strip.piece(piece(0, "Bye.", true, now));
+    strip.piece(piece(0, "Bye.", true, now)).await;
     let shown = now + Duration::from_millis(30);
-    strip.audio(handed(1, 1, 5000, shown), shown);
-    strip.settled(shown);
+    strip.audio(handed(1, 1, 5000, shown), shown).await;
+    strip.settled(shown).await;
     assert_eq!(sink.take(), [line(0, "Bye.", true, 5200)]);
     assert_eq!(strip.take_rows().len(), 0);
-    strip.linger(shown + LINGER - Duration::from_millis(1));
+    strip.linger(shown + LINGER - Duration::from_millis(1)).await;
     assert_eq!(sink.take(), []);
-    strip.linger(shown + LINGER);
+    strip.linger(shown + LINGER).await;
     assert_eq!(sink.take(), [(u64::MAX, String::new(), true, 7700)]);
     assert_eq!(strip.linger_due(), None);
     assert_eq!(
@@ -197,51 +202,71 @@ fn linger_clears_after_the_last_hand_off_and_closes_the_reply_row() {
     );
 }
 
-#[test]
-fn mute_and_covering_screens_clear_and_hide_text_until_the_face_returns() {
+#[tokio::test]
+async fn mute_and_covering_screens_clear_and_hide_text_until_the_face_returns() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
-    strip.piece(piece(0, "One", false, now));
-    strip.audio(handed(1, 1, 0, now), now);
-    strip.face(Face::Muted, now);
+    strip.piece(piece(0, "One", false, now)).await;
+    strip.audio(handed(1, 1, 0, now), now).await;
+    strip.face(Face::Muted, now).await;
     assert_eq!(
         sink.take(),
         [line(0, "One", false, 200), (u64::MAX, String::new(), true, 0)]
     );
-    strip.piece(piece(1, "Two", false, now));
-    strip.audio(handed(1, 2, 20, now), now);
-    strip.face(Face::Hidden, now);
+    strip.piece(piece(1, "Two", false, now)).await;
+    strip.audio(handed(1, 2, 20, now), now).await;
+    strip.face(Face::Hidden, now).await;
     assert_eq!(sink.take(), []);
-    strip.face(Face::Shown, now);
-    strip.piece(piece(2, " three", false, now));
-    strip.audio(handed(1, 3, 40, now), now);
+    strip.face(Face::Shown, now).await;
+    strip.piece(piece(2, " three", false, now)).await;
+    strip.audio(handed(1, 3, 40, now), now).await;
     // What was said while the face was covered is gone.
     assert_eq!(sink.take(), [line(2, "three", false, 240)]);
-    strip.face(Face::Hidden, now);
-    strip.end(now);
+    strip.face(Face::Hidden, now).await;
+    strip.end(now).await;
     assert_eq!(strip.take_rows()[0]["cleared"], json!(["mute", "hidden"]));
 }
 
-#[test]
-fn an_untaken_event_is_counted_as_dropped_and_a_late_transcript_shows_at_settle() {
+/// The strip learns of a mute only from the hand-offs, after the face is
+/// back: what was handed while muted never shows, nor joins what follows.
+#[tokio::test]
+async fn words_handed_while_muted_never_show_nor_join_the_words_after_them() {
+    let (mut strip, sink) = strip();
+    let now = Instant::now();
+    strip.piece(piece(0, "Before. ", false, now)).await;
+    let mut audio = handed(1, 1, 0, now);
+    strip.audio(audio, now).await;
+    strip.piece(piece(1, "Muted words", false, now)).await;
+    strip.piece(piece(2, " and after.", false, now)).await;
+    audio.handed(handed(1, 2, 20, now).position, Face::Muted, now);
+    audio.handed(handed(1, 3, 40, now).position, Face::Shown, now);
+    strip.audio(audio, now).await;
+    assert_eq!(
+        sink.take(),
+        [line(0, "Before.", true, 200), line(2, "and after.", false, 240)]
+    );
+}
+
+#[tokio::test]
+async fn an_untaken_event_is_counted_as_dropped_and_a_late_transcript_shows_at_settle() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
     strip.dropped(2);
     *sink.full.lock().unwrap() = true;
-    strip.piece(piece(0, "Lost", false, now));
-    strip.audio(handed(1, 1, 0, now), now);
+    strip.piece(piece(0, "Lost", false, now)).await;
+    strip.audio(handed(1, 1, 0, now), now).await;
     *sink.full.lock().unwrap() = false;
     // Text that arrives after all its audio waits for the reply's end.
-    strip.piece(piece(1, " found.", false, now));
-    strip.piece(piece(2, "Lost found.", true, now));
-    strip.audio(handed(1, 1, 20, now), now);
+    strip.piece(piece(1, " found.", false, now)).await;
+    strip.piece(piece(2, "Lost found.", true, now)).await;
+    strip.audio(handed(1, 1, 20, now), now).await;
     assert_eq!(sink.take(), []);
-    strip.settled(now);
+    strip.settled(now).await;
     assert_eq!(
         sink.take(),
         [line(0, "Lost found.", false, 220), line(0, "Lost found.", true, 220)]
     );
-    strip.end(now);
+    strip.end(now).await;
     let row = &strip.take_rows()[0];
     assert_eq!((row["dropped"].clone(), row["taken"].clone()), (json!(3), json!(true)));
     assert_eq!(row["cleared"], json!(["end"]));
@@ -271,15 +296,15 @@ fn bare(text: &str) -> CaptionSegment {
     CaptionSegment::Text { text: text.into() }
 }
 
-#[test]
-fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form() {
+#[tokio::test]
+async fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form() {
     let (mut strip, sink) = strip();
     let now = Instant::now();
     // 今日 alone reads as Chinese; the whole sentence is Japanese.
-    strip.piece(piece(0, "今日", false, now));
-    strip.piece(piece(1, "は家で。 Fine. ", false, now));
-    strip.piece(piece(2, "我爱Rust！", false, now));
-    strip.audio(handed(1, 3, 0, now), now);
+    strip.piece(piece(0, "今日", false, now)).await;
+    strip.piece(piece(1, "は家で。 Fine. ", false, now)).await;
+    strip.piece(piece(2, "我爱Rust！", false, now)).await;
+    strip.audio(handed(1, 3, 0, now), now).await;
     let lines = annotated(&sink);
     assert_eq!(
         lines[0],
@@ -295,7 +320,7 @@ fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form(
     );
     assert_eq!(lines[2], (1, CaptionLang::Und, vec![bare("Fine.")]));
     assert_eq!(lines.last().unwrap().1, CaptionLang::ZhHans);
-    strip.end(now);
+    strip.end(now).await;
     let row = &strip.take_rows()[0];
     assert_eq!(
         (row["lines"].clone(), row["annotated"].clone(), row["lang"].clone()),
@@ -303,18 +328,18 @@ fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form(
     );
 }
 
-#[test]
-fn with_readings_off_lines_are_bare_but_keep_their_language() {
+#[tokio::test]
+async fn with_readings_off_lines_are_bare_but_keep_their_language() {
     let sink = Sink::default();
-    let mut strip = Strip::new(Box::new(sink.clone()), LINGER, &echo_ruby::Bare);
+    let mut strip = Strip::new(sink.clone(), LINGER, &echo_ruby::Bare);
     let now = Instant::now();
-    strip.piece(piece(0, "안녕하세요, 같이 갈까요?", true, now));
-    strip.audio(handed(1, 1, 0, now), now);
+    strip.piece(piece(0, "안녕하세요, 같이 갈까요?", true, now)).await;
+    strip.audio(handed(1, 1, 0, now), now).await;
     assert_eq!(
         annotated(&sink),
         [(0, CaptionLang::Ko, vec![bare("안녕하세요, 같이 갈까요?")])]
     );
-    strip.end(now);
+    strip.end(now).await;
     let row = &strip.take_rows()[0];
     assert_eq!(
         (row["annotated"].clone(), row["lang"].clone()),
@@ -331,13 +356,13 @@ impl echo_ruby::Annotator for Wrong {
     }
 }
 
-#[test]
-fn segments_that_do_not_spell_the_line_fall_back_to_its_bare_text() {
+#[tokio::test]
+async fn segments_that_do_not_spell_the_line_fall_back_to_its_bare_text() {
     let sink = Sink::default();
-    let mut strip = Strip::new(Box::new(sink.clone()), LINGER, &Wrong);
+    let mut strip = Strip::new(sink.clone(), LINGER, &Wrong);
     let now = Instant::now();
-    strip.piece(piece(0, "Kept as said.", true, now));
-    strip.audio(handed(1, 1, 0, now), now);
+    strip.piece(piece(0, "Kept as said.", true, now)).await;
+    strip.audio(handed(1, 1, 0, now), now).await;
     assert_eq!(annotated(&sink), [(0, CaptionLang::Ja, vec![bare("Kept as said.")])]);
     assert!(spells(&[bare("ab"), ruby("c", "x")], "abc"));
     assert!(!spells(&[bare("ab")], "abc") && !spells(&[bare("abcd")], "abc"));
