@@ -3,6 +3,7 @@ use super::*;
 use crate::bridge_operator::parse;
 use serde_json::json;
 use std::{
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -52,11 +53,10 @@ fn released(
         actions.try_recv(),
         Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
     );
-    assert!(!fixture.home.join("auth.json").exists());
 }
 
-async fn screen(fixture: &Fixture) -> tokio::io::Lines<BufReader<tokio::net::TcpStream>> {
-    let mut socket = tokio::net::TcpStream::connect(fixture.screen).await.unwrap();
+async fn screen(address: SocketAddr) -> tokio::io::Lines<BufReader<tokio::net::TcpStream>> {
+    let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
     socket
         .write_all(b"GET /events?token=synthetic-screen-pair HTTP/1.1\r\nHost: local\r\n\r\n")
         .await
@@ -89,13 +89,20 @@ async fn codex_operator_failed_completion_and_disconnect_publish_relink_before_r
 
 async fn exercise_completion(browser: bool, outcome: Completion) {
     let fixture = Fixture::new();
+    let success = matches!(outcome, Completion::Success);
+    let auth = fixture.home.join("auth.json");
+    let prior_auth = b"synthetic auth bytes";
+    if !success {
+        let lease = fixture.owner();
+        std::fs::write(&auth, prior_auth).unwrap();
+        drop(lease);
+    }
     let login = Arc::new(Login {
         browser,
         outcome,
         waiting: Default::default(),
         complete: Default::default(),
     });
-    let success = matches!(outcome, Completion::Success);
     let prompt = if browser {
         "url: http://127.0.0.1:12345/authorize\n"
     } else {
@@ -115,24 +122,8 @@ async fn exercise_completion(browser: bool, outcome: Completion) {
         (result, output)
     };
     let monitor = async {
-        let actions = observed.await.unwrap();
-        // The typed peer is already waiting to send the matching outcome.
-        // Getting here proves the foreign completion did not finish sign-in.
-        login.waiting.notified().await;
-        let mut lines = screen(&fixture).await;
-        assert_eq!(
-            next_state(&mut lines).await,
-            Some(json!({"seq":1,"state":{"state":"ready","message":prompt}}))
-        );
-        login.complete.notify_one();
-        if !success {
-            assert_eq!(
-                next_state(&mut lines).await,
-                Some(json!({"seq":2,"state":{"state":"error","relink":true,
-                "message":"Run echo-bridge signin with your config, then restart the bridge."}}))
-            );
-        }
-        assert_eq!(next_state(&mut lines).await, None);
+        let (address, actions) = observed.await.unwrap();
+        observe_completion(address, &login, prompt, success).await;
         actions
     };
     let ((result, output), mut actions) =
@@ -147,6 +138,31 @@ async fn exercise_completion(browser: bool, outcome: Completion) {
     assert_eq!(result, expected);
     assert_eq!(output, format!("{prompt}{suffix}").as_bytes());
     released(&fixture, &mut actions, 1);
+    if success {
+        assert!(!auth.exists());
+    } else {
+        assert!(std::fs::read(auth).unwrap() == prior_auth);
+    }
+}
+
+async fn observe_completion(address: SocketAddr, login: &Login, prompt: &str, success: bool) {
+    // Reaching the wait for the matching outcome proves the foreign completion
+    // did not finish sign-in.
+    login.waiting.notified().await;
+    let mut lines = screen(address).await;
+    assert_eq!(
+        next_state(&mut lines).await,
+        Some(json!({"seq":1,"state":{"state":"ready","message":prompt}}))
+    );
+    login.complete.notify_one();
+    if !success {
+        assert_eq!(
+            next_state(&mut lines).await,
+            Some(json!({"seq":2,"state":{"state":"error","relink":true,
+                "message":"Run echo-bridge signin with your config, then restart the bridge."}}))
+        );
+    }
+    assert_eq!(next_state(&mut lines).await, None);
 }
 
 #[tokio::test]
@@ -169,9 +185,9 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
         (result, output)
     };
     let monitor = async {
-        let mut actions = observed.await.unwrap();
+        let (address, mut actions) = observed.await.unwrap();
         assert_eq!(actions.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty));
-        let mut screen = screen(&fixture).await;
+        let mut screen = screen(address).await;
         assert_eq!(
             next_state(&mut screen).await,
             Some(
@@ -194,6 +210,7 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
     .await
     .unwrap();
     output_failure(&fixture).await;
+    assert!(!fixture.home.join("auth.json").exists());
 }
 
 async fn output_failure(fixture: &Fixture) {
@@ -210,7 +227,7 @@ async fn output_failure(fixture: &Fixture) {
         .await
     };
     let monitor = async {
-        let mut actions = observed.await.unwrap();
+        let (_, mut actions) = observed.await.unwrap();
         assert_eq!(actions.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty));
         actions
     };

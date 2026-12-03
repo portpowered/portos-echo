@@ -29,7 +29,6 @@ pub(super) struct Login {
 pub(super) struct Fixture {
     pub directory: tempfile::TempDir,
     pub home: PathBuf,
-    pub screen: std::net::SocketAddr,
     lifecycle: Arc<Lifecycle>,
 }
 
@@ -37,13 +36,9 @@ impl Fixture {
     pub fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("home");
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let screen = listener.local_addr().unwrap();
-        drop(listener);
         let fixture = Self {
             directory,
             home,
-            screen,
             lifecycle: Arc::default(),
         };
         fixture.configure();
@@ -54,13 +49,10 @@ impl Fixture {
         let path = self.directory.path();
         bridge_wire_auth::config(path, "chatgpt", "");
         std::fs::write(path.join("screen-token"), "synthetic-screen-pair").unwrap();
-        let text = std::fs::read_to_string(path.join("bridge.toml"))
-            .unwrap()
-            .replace(
-                "credentials/screen-pairing.txt",
-                &path.join("screen-token").display().to_string(),
-            )
-            .replace("127.0.0.1:0", &self.screen.to_string());
+        let text = std::fs::read_to_string(path.join("bridge.toml")).unwrap().replace(
+            "credentials/screen-pairing.txt",
+            &path.join("screen-token").display().to_string(),
+        );
         std::fs::write(
             path.join("bridge.toml"),
             format!("{text}\n[codex]\nhome = '{}'\n", self.home.display()),
