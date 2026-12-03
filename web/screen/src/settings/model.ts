@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*_v{1,2}.json by tools/screen-schema.mjs.
-// Schema SHA-256: 17c58ab22566c68c131e2f70226a8c9926f3fe00aa2deb5d701b7816dd10c614
+// Schema SHA-256: 631fd113636f0380b5c1dac84e404fca8c5a1b36457469ea31cb7dc78f7c2d94
 export type AgentValuesV1 = {
     daily_request_cap: DailyCapV1;
     max_tool_calls: number;
@@ -52,6 +52,7 @@ export type SaveResultV1 = {
 };
 export type SettingsErrorV1 = { version: SettingsVersionV1; message: string };
 export type AgentValuesV2 = { daily_request_cap: DailyCapV1 };
+export type CaptionReadingsV2 = "auto" | "off";
 export type CodexValuesV2 = {
     voice: string;
     web_search: WebSearchV2;
@@ -123,11 +124,16 @@ export type PortosToolV2 =
     | "subscription_inspect"
     | "subscription_cancel"
     | "subscription_label_edit";
+export type ScreenValuesV2 = {
+    captions: boolean;
+    caption_readings: CaptionReadingsV2;
+};
 export type SettingsValuesV2 = {
     voice: VoiceValuesV1;
     codex: CodexValuesV2;
     agent: AgentValuesV2;
     home?: HomeSettingsV2;
+    screen?: ScreenValuesV2;
 };
 export type SettingsVersionV2 = 2;
 export type WebSearchV2 = "live" | "cached" | "disabled";
@@ -167,12 +173,17 @@ export type PortosPermissionsPatchV2 = {
     endpoint_name?: string;
     scopes?: Array<PortosScopeV2>;
 };
+export type ScreenPatchV2 = {
+    caption_readings?: CaptionReadingsV2;
+    captions?: boolean;
+};
 export type SettingsFieldsV2 = {
     agent?: AgentPatchV2;
     codex?: CodexPatchV2;
     home?: HomeSettingsV2;
     muse?: MusePatchV2;
     portos?: PortosPermissionsPatchV2;
+    screen?: ScreenPatchV2;
     voice?: VoicePatchV1;
 };
 export type SettingsPatchV2 = {

@@ -222,6 +222,10 @@ a frame. A newer `Line` for the same `line` supersedes a queued one.
 - Ask for captions on every page, with or without a screen pack; the strip is independent of the
   pack's mouth support.
 
+**Settings.** A Captions section (Settings V2) edits `screen.captions` and `screen.caption_readings`
+through an optional `settings.screen` object; a save writes only the changed leaves to
+`settings.toml`, and the bridge applies them when it restarts at the next idle boundary.
+
 **Layout** (960x600 CSS px):
 
 - Fixed strip at the bottom, between the corners, clear of the bottom-right corner clock in pack mode

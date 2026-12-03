@@ -291,6 +291,8 @@ async fn t3_settings_host_http_prompt_exact_bytes_cache_and_validation_without_r
 mod endpoint;
 #[path = "settings_http_tests/pack_cases.rs"]
 mod pack_cases;
+#[path = "settings_http_tests/screen.rs"]
+mod screen;
 #[path = "settings_http_tests/speed.rs"]
 mod speed;
 

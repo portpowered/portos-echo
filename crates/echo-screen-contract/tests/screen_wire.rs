@@ -5,6 +5,8 @@ use std::io::Write as _;
 
 #[path = "screen_wire/openai.rs"]
 mod openai;
+#[path = "screen_wire/screen.rs"]
+mod screen;
 use std::{error::Error, fmt::Debug};
 
 fn round_trip<T>(value: &T, wire: &str) -> Result<(), Box<dyn Error>>

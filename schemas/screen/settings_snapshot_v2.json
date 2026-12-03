@@ -61,6 +61,14 @@
         "daily_request_cap"
       ]
     },
+    "CaptionReadingsV2": {
+      "description": "Whether Chinese, Japanese and Korean captions carry ruby readings.",
+      "type": "string",
+      "enum": [
+        "auto",
+        "off"
+      ]
+    },
     "CodexValuesV2": {
       "type": "object",
       "properties": {
@@ -344,6 +352,23 @@
         "runner"
       ]
     },
+    "ScreenValuesV2": {
+      "description": "The accepted captions values; they apply when the bridge restarts.",
+      "type": "object",
+      "properties": {
+        "caption_readings": {
+          "$ref": "#/$defs/CaptionReadingsV2"
+        },
+        "captions": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "captions",
+        "caption_readings"
+      ]
+    },
     "SettingsValuesV2": {
       "type": "object",
       "properties": {
@@ -355,6 +380,9 @@
         },
         "home": {
           "$ref": "#/$defs/HomeSettingsV2"
+        },
+        "screen": {
+          "$ref": "#/$defs/ScreenValuesV2"
         },
         "voice": {
           "$ref": "#/$defs/VoiceValuesV1"
