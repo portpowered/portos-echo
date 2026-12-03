@@ -86,6 +86,19 @@ test-contract:
 	cargo test --offline --locked -p echo-contracts --lib --test contracts_wyoming --test contracts_events -- --nocapture
 	cargo test --offline --locked -p echo-screen-contract --test screen_wire -- --nocapture
 
+# The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
+# echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
+# a fake Codex app server. Screenshots of synthetic content land in web/screen/test-results.
+E2E_PACK := web/screen/test-results/e2e-pack
+.PHONY: e2e-a2ui
+e2e-a2ui:
+	cd web/screen && npm ci && npm run build
+	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote
+	rm -rf $(E2E_PACK)
+	sh scripts/make-template-screenpack.sh --version 0.3.0 --name default --out $(E2E_PACK)
+	cd web/screen && E2E_SCREEN_PACK="$(CURDIR)/$(E2E_PACK)/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs
+	python -B -m unittest discover -v -s scripts/e2e -p 'test_*.py'
+
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host
 
@@ -198,7 +211,7 @@ ECHO_PACKAGES := echo-contracts echo-config echo-wyoming echo-audio echo-live ec
 build-echo:
 	sh scripts/build-echo.sh $(ECHO_PACKAGES)
 
-ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract test-sim-suites test-sim-host test-concurrency build-host build-echo
+ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract e2e-a2ui test-sim-suites test-sim-host test-concurrency build-host build-echo
 
 .PHONY: build-codex-armv7
 build-codex-armv7:

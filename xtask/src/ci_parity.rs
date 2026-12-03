@@ -14,6 +14,7 @@ pub const GATES: &[(&str, &str)] = &[
     ("lint-self-tests", "lint-self-tests"),
     ("test-unit", "test-unit"),
     ("test-contract", "test-contract"),
+    ("e2e-a2ui", "e2e-a2ui"),
     ("test-sim-suites", "test-sim-suites"),
     ("test-sim-host", "test-sim-host"),
     ("test-concurrency", "test-concurrency"),
@@ -27,7 +28,11 @@ fn job(name: &str, target: &str) -> String {
     if let Some(parts) = shards::parts(name) {
         return shards::gate(name, parts);
     }
-    let timeout = if name == "lint-self-tests" { 20 } else { 10 };
+    let timeout = if matches!(name, "lint-self-tests" | "e2e-a2ui") {
+        20
+    } else {
+        10
+    };
     let mut block = format!(
         "  {name}:\n    name: {name}\n{}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n    steps:\n{}      - name: {name}\n        run: make {target}\n",
         shards::deferral(name),
@@ -36,6 +41,11 @@ fn job(name: &str, target: &str) -> String {
     let step = format!("      - name: {name}\n");
     if matches!(name, "format" | "lint-scripts-web") {
         block = block.replace(&step, &format!("{}{step}", shards::SCREEN));
+    }
+    if name == "e2e-a2ui" {
+        let chromium = [shards::SCREEN, shards::CHROMIUM, shards::SANDBOX].concat();
+        block = block.replace(&step, &format!("{chromium}{step}"));
+        block.push_str(shards::E2E_EVIDENCE);
     }
     if name == "build-echo" {
         block = block.replace(&step, &format!("      - name: Provision pinned Android Rust target\n        run: |\n          channel=$(python -c 'import tomllib; print(tomllib.load(open(\"rust-toolchain.toml\", \"rb\"))[\"toolchain\"][\"channel\"])')\n          rustup target add --toolchain \"$channel\" armv7-linux-androideabi\n{step}"));

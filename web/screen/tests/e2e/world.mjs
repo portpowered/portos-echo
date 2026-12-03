@@ -1,0 +1,210 @@
+// The full-stack world for `make e2e-a2ui`: the real echo-bridge binary with
+// its in-process screen server and the page bundle built from this commit,
+// headless Chromium at 960x600 on the paired screen URL, a loopback Wyoming
+// satellite and a fake Codex app server that plays the Live session and the
+// runner. Nothing leaves 127.0.0.1: the Live and model origins point at a
+// closed port, and the browser aborts any request off the bridge's origin
+// unless a case routes that host to a loopback stub.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+    chmod,
+    cp,
+    mkdir,
+    mkdtemp,
+    readFile,
+    rm,
+    writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { fakeCodex } from "./codex.mjs";
+import { satellite } from "./satellite.mjs";
+
+export const width = 960;
+export const height = 600;
+export const shots = "test-results/screenshots/e2e";
+const target = new URL("../../../../target/debug/", import.meta.url);
+const bridgeBinary = fileURLToPath(new URL("echo-bridge", target));
+const remoteBinary = fileURLToPath(new URL("examples/live_remote", target));
+const pipe = new URL("codex-pipe.mjs", import.meta.url).href;
+const PAIRING = "e2e-pairing-synthetic";
+const CLOSED = "http://127.0.0.1:1";
+
+export async function launchBrowser() {
+    return chromium.launch({
+        headless: true,
+        args: ["--disable-background-networking", "--no-proxy-server"],
+    });
+}
+
+function config({ wyoming, codexHome, home, extra }) {
+    return [
+        "wake_earcon = false",
+        "[home]",
+        "dir = '" + home + "'",
+        "agent_tools = false",
+        "[echo]",
+        "host = '127.0.0.1'",
+        "wyoming_port = " + wyoming,
+        "[live]",
+        "mode = 'api_key'",
+        "credential_file = 'live-key'",
+        "session_idle_seconds = 120",
+        "[agent]",
+        "[mcp]",
+        "[screen]",
+        "listen = '127.0.0.1:0'",
+        "pairing_token_file = 'screen-token'",
+        "[audit]",
+        "log_dir = 'audit'",
+        "[codex]",
+        "binary = '" + join(codexHome, "..", "codex-app-server") + "'",
+        "home = '" + codexHome + "'",
+        ...(extra ?? []),
+        "",
+    ].join("\n");
+}
+
+/** Read the bridge's JSONL trace. */
+export async function readTrace(path) {
+    const text = await readFile(path, "utf8").catch(() => "");
+    return text
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+}
+
+/**
+ * Start the world: satellite, fake Codex, and the bridge, ready to pair.
+ * `extra` appends lines to bridge.toml.
+ */
+export async function world(t, { extra } = {}) {
+    const root = await mkdtemp(join(tmpdir(), "echo-e2e-a2ui-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const peer = await satellite(t);
+    const codex = await fakeCodex(t, remoteBinary);
+    const codexHome = join(root, "codex");
+    const wrapper = join(root, "codex-app-server");
+    await writeFile(
+        wrapper,
+        [
+            "#!" + process.execPath,
+            "globalThis.echoE2eCodexPort = " + codex.port + ";",
+            "import(" + JSON.stringify(pipe) + ");",
+            "",
+        ].join("\n"),
+    );
+    await chmod(wrapper, 0o700);
+    // The generated default pack, as the Echo shows its face.
+    const home = join(root, "home");
+    const pack = process.env.E2E_SCREEN_PACK;
+    assert.ok(pack, "E2E_SCREEN_PACK names the generated default pack");
+    await mkdir(join(home, "screens"), { recursive: true });
+    await cp(pack, join(home, "screens", basename(pack)), { recursive: true });
+    await writeFile(
+        join(home, "settings.toml"),
+        "screen_pack='" + basename(pack) + "'\n",
+    );
+    const configPath = join(root, "bridge.toml");
+    await writeFile(
+        configPath,
+        config({ wyoming: peer.port, codexHome, home, extra }),
+    );
+    await writeFile(join(root, "screen-token"), PAIRING, { mode: 0o600 });
+    await writeFile(join(root, "live-key"), "synthetic-api-key", {
+        mode: 0o600,
+    });
+    const tracePath = join(root, "trace");
+    const child = spawn(
+        bridgeBinary,
+        [
+            "--config",
+            configPath,
+            "--trace",
+            tracePath,
+            "--health-listen",
+            "127.0.0.1:0",
+            "--live-loopback",
+            CLOSED,
+            "--model-loopback",
+            CLOSED,
+        ],
+        { cwd: root, stdio: ["pipe", "pipe", "inherit"] },
+    );
+    const exited = once(child, "close");
+    t.after(async () => {
+        if (child.exitCode === null) child.stdin.end();
+        await exited;
+    });
+    const lines = createInterface({ input: child.stdout });
+    let ready = false;
+    for await (const line of lines)
+        if (JSON.parse(line).event === "bridge.ready") {
+            ready = true;
+            break;
+        }
+    assert.ok(ready, "the bridge exited before it was ready");
+    await peer.ready;
+    const rows = await readTrace(tracePath);
+    const address = rows.find(
+        (row) => row.event === "screen.listening",
+    )?.address;
+    assert.match(address ?? "", /^127\.0\.0\.1:\d+$/);
+    return {
+        root,
+        origin: "http://" + address,
+        satellite: peer,
+        codex,
+        trace: () => readTrace(tracePath),
+        async stop() {
+            child.stdin.end();
+            assert.deepEqual(await exited, [0, null]);
+        },
+    };
+}
+
+/**
+ * Open the paired page as the screen app does. Requests off the bridge's
+ * origin are aborted unless `stubs` maps their origin to a route handler;
+ * `aborted` lists every aborted URL so a case can assert it stayed empty.
+ */
+export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
+    const context = await browser.newContext({
+        viewport: { width, height },
+        locale: "en-US",
+        timezoneId: "UTC",
+        hasTouch: true,
+        serviceWorkers: "block",
+    });
+    t.after(() => context.close());
+    // The page's date is fixed for screenshots; timers and media keep running.
+    await context.clock.setFixedTime(Date.parse("2026-11-21T09:41:00Z"));
+    const aborted = [];
+    await context.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin === bridge.origin) return route.continue();
+        const stub = stubs[url.origin];
+        if (stub) return stub(route);
+        aborted.push(url.origin);
+        return route.abort();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const query = new URLSearchParams({
+        events: "/events?token=" + PAIRING,
+        actions: "/actions?token=" + PAIRING,
+    });
+    await page.goto(bridge.origin + "/?" + query);
+    await page.evaluate(() => document.fonts.ready);
+    return { page, aborted };
+}
+
+export async function shoot(page, name) {
+    await mkdir(shots, { recursive: true });
+    return page.screenshot({ path: `${shots}/${name}.png` });
+}
