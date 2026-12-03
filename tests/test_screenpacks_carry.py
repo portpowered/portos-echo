@@ -168,6 +168,39 @@ class CarriedPacks(unittest.TestCase):
         self.assertEqual(carry.returncode, 1)
         self.assertIn("source release is the release being built", carry.stderr)
 
+    def test_voice_idle_editions(self):
+        """Each pinned voice pack has a moving gesture and a long encoded hold."""
+        voices = ROOT / "scripts/packs/voice"
+        names = {"dots", "grok-bot", "meta-muse", "voice-orb"}
+        rows = [row for row in load_carried(LIST) if row["name"] in names]
+        self.assertEqual({row["name"] for row in rows}, names)
+        for row in rows:
+            path = voices / f"{row['name']}-{row['version']}{SUFFIX}"
+            self.assertEqual(digest(path), row["sha256"])
+            with tarfile.open(path) as pack:
+                character = json.load(pack.extractfile("pack.json"))["character"]
+                clip = character["states"]["idle"]["clip"]
+                self.assertEqual(clip["mode"], "loop")
+                for extension in ("mp4", "webm"):
+                    with self.subTest(name=row["name"], codec=extension):
+                        data = pack.extractfile(clip[extension]).read()
+                        info = subprocess.check_output([
+                            "ffprobe", "-v", "error", "-show_frames", "-show_entries",
+                            "frame=best_effort_timestamp_time", "-of", "json", "pipe:0",
+                        ], input=data)
+                        times = [float(f["best_effort_timestamp_time"]) for f in json.loads(info)["frames"]]
+                        self.assertEqual(times, [i / 8 for i in range(17)] + [11.875])
+                        motion = subprocess.check_output([
+                            "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=192:112",
+                            "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-",
+                        ], input=data)
+                        size = 192 * 112
+                        rest = motion[:size]
+                        peak = motion[8*size:9*size]
+                        final = motion[-size:]
+                        self.assertGreater(sum(abs(a-b) > 8 for a, b in zip(rest, peak)), 12)
+                        self.assertLess(sum(abs(a-b) for a, b in zip(rest, final)) / size, 1)
+
     def test_committed_list_is_valid(self):
         rows = load_carried(LIST)
         document = json.loads(LIST.read_bytes())

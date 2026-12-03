@@ -1,16 +1,22 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 3
 status: proposed implementation plan
 ---
 
-# Agent-authored screen packs for Echo
+# Echo screen packs, face layouts and live content
 
 An owner should be able to say “install this face,” “make me an owl,” or “change the owl's eyes.”
 The delegated agent loads an owner skill, prepares the files, installs the pack on the Echo and
 selects it. The current face stays visible until its replacement is ready. Sharing a pack online
 is optional. The same pack can also be installed from Settings or declared in configuration.
+
+A **character** supplies rest, speech and state artwork. A **face template** arranges the
+character, clock, date and optional information. A **preset** pairs a character with a template
+and style choices for one-tap selection. Today format 1 bundles one layout and one character per
+pack. Sections 1–5 cover installation and asset costs. Sections 6–8 describe the current visual
+pass and the proposed renderer work, in delivery order.
 
 ## 1. Give the agent the access the skill needs
 
@@ -94,6 +100,22 @@ from archive size. For clips with long pauses, encode held poses with variable f
 The existing Companion measurements found a static Error pose encoded at 30 fps consumed about
 71% of one core. [Companion measurements](../screen-packs.md#a-still-pose-is-a-hold)
 
+### Idle motion across artwork
+
+Author idle as a short gesture that starts and ends at the rest image, followed by a held pose.
+Choose the moving region and anchor per character: rotate a plush gently, keep the feet fixed
+for a breath, blink only the eye region, or move a procedural texture within its silhouette.
+Use one registered master or aligned pose images on the same canvas as the speaking stills.
+Keep the clock, background and native content outside the motion. Render the gesture at build
+time and encode the long hold with sparse timestamps in both codecs. The four initial editions
+use 18 frames over 12 seconds. The existing player can interrupt idle when listening begins.
+
+For future variation, let authors describe several neutral-ended gestures with a minimum rest
+interval and choose between them at gesture boundaries. Define a still-only reduced-motion
+policy and measure first-frame latency and idle CPU on hardware before adding runtime scheduling.
+Verify the first and final authored frames match rest, intermediate frames differ, and both
+encodings preserve the intended hold and total duration.
+
 ## 5. Verify the full workflow and measure the gain
 
 - **Functional checks on Linux.** From a delegated turn in a synthetic bridge home, switch to an
@@ -110,3 +132,95 @@ The existing Companion measurements found a static Error pose encoded at 30 fps 
   observed results separately from Show 5 layout previews until a supported Show 5 can be measured.
   If speaking still consumes too much memory or misses mouth timing, prototype a single base face
   with small mouth overlays and repeat the same comparison before extending the pack format.
+
+## 6. Give each existing avatar a clock using format 1
+
+Keep the opaque navy stage, large left-side character, right-aligned time and native prompt
+positions of the current gallery editions. Dots places a blue date above a bold white clock.
+Grok Bot places a cool gray date above a compact off-white clock. Muse pairs an ivory clock
+with a warm date below. Voice Orb pairs a regular-weight ice-blue clock with a softer date
+below. These are pack assets. Installing an edition selects its new style through the gallery.
+
+Format 1 supplies two independently positioned text boxes, CSS colors, sizes, alignment and
+a limited weight range. Both boxes use the page font. Time and date are each one localized
+string. Keep the device's language and 12/24-hour choice. The static design mockups illustrate
+additional typefaces, smaller day periods and different date formats. Those require renderer work.
+Gallery previews show the archived rest still; inspect the paired page to see the live clock.
+
+## 7. Share templates across packs and keep characters reusable
+
+Start with a system Classic template derived from format 1 and a Portrait template with stacked
+hours and minutes. Add Dashboard once a real data provider can fill its slots. Support named,
+validated layers for background, time, date and character. Allow a subject focal point, crop,
+anchor and draw order. Paint an opaque final frame. A portrait that crosses the digits needs
+foreground art with an alpha channel across its poses; old clips with a baked background can
+use Classic directly. Moving the subject to the opposite side and mirroring its pixels are
+independent choices.
+
+Expose hour, minute, day period and separators from Intl.DateTimeFormat.formatToParts. Provide
+a single localized accessible time label, a small set of available font families and localized
+date styles. Apply the device's hour cycle and numeral system in each variant. Keep user preset
+selection separate from automatic fitting: the same Portrait preset can use wide and tall
+arrangements based on available bounds. Add round safe areas when a round target exists.
+
+A pack can reference a system template and supply style values or declare a template using the
+same bounded layer vocabulary. Store preset selection alongside pack identity in a versioned
+contract. Resolve assets once per character. Keep format-1 selection valid and show only
+compatible presets to older clients. On resize or a clock tick, preserve the active animation
+and voice session. Before extending the catalog or manifest, land the contract and compatibility
+tests under the repository's normal contract process.
+
+Prove this first with Muse Classic and Muse Portrait sharing one set of poses. Switch during
+speech, reverse subject placement, resize, and exercise reduced motion, long localized dates,
+12/24-hour time, and approval controls at both Show sizes. Verify the minute tick does not
+decode character media again.
+
+### Captions in a face template
+
+Today the renderer times and wraps captions in a two-line strip. It measures the clock and date,
+narrows or raises the strip to clear them, and allows extra height for pronunciation guides.
+Keep that strip as the default for format-1 packs and as the fallback when a template's preferred
+region is too small. [Current caption placement](../../web/screen/src/captions/strip.ts)
+
+Give face authors three optional presentation choices in the new contract: a preferred caption
+region, text alignment and a background treatment. For example, Muse can suggest a region below
+the character and Dashboard can reserve a footer. The user's caption visibility, reading size
+and high-contrast background preferences apply across faces and take precedence. The renderer
+owns final placement and contrast, speech timing, wrapping, glyph fallback, pronunciation guides
+and reduced motion. Apply the user's settings before measuring the region. Reuse the same caption
+stream and timing when switching faces or presenting live content.
+
+Verify Classic, Portrait and a format-1 pack at both Show sizes. Exercise captions off, large text,
+a two-line utterance with Japanese readings, and a face change during speech. Check that readings
+fit, text clears the clock, and switching faces preserves the current utterance.
+
+## 8. Present live components while the agent speaks
+
+Reuse the existing A2UI surface for transient agent content. The current screen handles one
+surface, moves the avatar into a badge, and reserves room for the clock and date. Native
+pairing, approval and error states take priority. An existing HTTPS QR image can use the basic
+Image component today. [A2UI screen contract](../adr/0044-a2ui-screen-content.md)
+
+Add an optional content region to each template. The agent requests a semantic component and
+supplies its data. The renderer measures the region, reserves captions and native controls,
+and falls back to the existing badge-and-surface arrangement if the component needs more space.
+When captions are enabled, reserve the measured height of two caption lines, including room
+for readings, before placing the content. Keep the QR square, its quiet zone and native button
+bounds stable as words arrive, wrap or fade. Recompute on a viewport, preference or surface
+change. If the text no longer fits beside a card, use the renderer's fallback composition.
+A persistent dashboard slot can subscribe to a bridge-provided value such as a timer when that
+provider exists. Keep its update schedule independent of speech, character animation and time.
+
+For the first new component, add QRCode to the validated Echo catalog and the existing screen
+skill. Encode the supplied value on-device. Draw a high-contrast square with a quiet zone and a
+readable label. Use the existing rendered acknowledgement before saying the code is visible.
+Keep it steady through the reply and give the user time to scan after speech ends. Define a
+scan-friendly idle policy and support touch or spoken dismissal. Closing restores the selected
+face. No pack-specific agent tool is needed.
+
+Verify the compact and fallback compositions with captions on and a native approval arriving
+mid-reply. Compare QR bounds across one-line and two-line captions and after they fade. Check
+that successive caption events leave the approval button's touch target in place. Decode the displayed QR at both
+viewport sizes, check its value, exercise dismissal and reconnect, and confirm speech continues.
+A physical phone scan on an Echo is separate device evidence.
+Share templates and expose native QR only after these behaviors pass.
