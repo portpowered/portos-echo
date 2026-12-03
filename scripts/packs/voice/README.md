@@ -1,12 +1,14 @@
 # Voice screen packs
 
-The release gallery ships the checked-in Dots 1.3.0, Voice Orb 1.2.0, Meta Muse 1.1.0 and Grok Bot 1.1.0 archives. Each tag gets its own
+The release gallery ships the checked-in Dots 1.3.1, Voice Orb 1.2.1, Meta Muse 1.1.1 and Grok Bot 1.1.1 archives. Each tag gets its own
 download URLs and previews from those exact bytes. Keeping each edition frozen
 lets an Echo use the same pack identity across releases and encoder upgrades.
 The runtime installer uses its existing checksum list. The gallery installer
 verifies the archive digest in the release index.
 
 The character sits left of center on a 768 by 448 stage. The clock and date share the 95% right anchor used by portrait-redhair 0.1.4.
+
+Dots and Grok Bot put the date above the clock. Muse uses warm ivory and Voice Orb uses pale blue, both with the date below. Format 1 supports position, color, size and weight. The page supplies the font and the localized time and date strings. Separate AM/PM, custom date styles and layered portraits are proposed in the [screen-pack plan](../../../docs/design/2026-12-02-screen-packs.md).
 
 The characters rest as a PNG, move at 8 fps while active, and use three frames
 over ten seconds for a held pose. Setup, approval and error shift the artwork to

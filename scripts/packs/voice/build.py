@@ -10,7 +10,14 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 
-VERSIONS = {"dots": "1.3.0", "voice-orb": "1.2.0", "meta-muse": "1.1.0", "grok-bot": "1.1.0"}
+VERSIONS = {"dots": "1.3.1", "voice-orb": "1.2.1", "meta-muse": "1.1.1", "grok-bot": "1.1.1"}
+# clock top %, date top %, clock size, weight, color, date size and color.
+CLOCKS = {
+    "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
+    "grok-bot": (77, 69, 62, 600, "#F3F3EB", 22, "#BBC5D2"),
+    "meta-muse": (68, 89, 66, 500, "#F5E8CE", 25, "#D8CDBE"),
+    "voice-orb": (68, 89, 68, 400, "#E1F1FF", 24, "#B4CEE9"),
+}
 STATES = ("listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
 SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
 
@@ -44,13 +51,17 @@ def build(out, name, draw):
         clips = {state: clip(folder, state, draw) for state in STATES}
         character = {"rest": "rest.png", "mouth": mouth, "emotes": {"happy": clips.pop("happy")},
                      "states": {state: {"clip": value} for state, value in clips.items()}}
+        clock_y, date_y, size, weight, color, date_size, date_color = CLOCKS[name]
         layout = {"safe_area": {"x": 0, "y": 0, "width": 100, "height": 100},
                   "stage": {"anchor": {"x": 50, "y": 50}, "scale": 2, "background": "#101827"},
-                  "slots": {"clock": {"x": 95, "y": 71}, "date": {"x": 95, "y": 89},
+                  "slots": {"clock": {"x": 95, "y": clock_y}, "date": {"x": 95, "y": date_y},
                             "status": {"x": 80, "y": 14, "font_scale": 1},
                             **{slot: {"x": 70, "y": 24} for slot in ("approval", "error", "link_code")}},
                   "css": "theme.css"}
-        (folder/"theme.css").write_bytes(Path(__file__).with_name("clock.css").read_bytes())
+        style = Path(__file__).with_name("clock.css").read_text()
+        style += f".pack-clock {{ font-size: {size}px; font-weight: {weight}; color: {color}; }}\n"
+        style += f".pack-date {{ font-size: {date_size}px; color: {date_color}; }}\n"
+        (folder/"theme.css").write_text(style)
         (folder/"pack.json").write_text(json.dumps(dict(format=1, name=name, version=VERSIONS[name],
                                                         character=character, layout=layout), indent=2))
         with (out/f"{name}-{VERSIONS[name]}.screenpack.tar.gz").open("xb") as stream:

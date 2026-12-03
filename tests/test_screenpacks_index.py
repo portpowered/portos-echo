@@ -64,8 +64,8 @@ def verify(stage, dist, tag, repository):
     index = json.loads((stage / "screenpacks.json").read_bytes())
     check_schema(json.loads(SCHEMA.read_bytes()), index)
     base = f"https://github.com/{repository}/releases/download/{tag}/"
-    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.3.0", "voice-orb": "1.2.0",
-                "grok-bot": "1.1.0", "meta-muse": "1.1.0"}
+    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.3.1", "voice-orb": "1.2.1",
+                "grok-bot": "1.1.1", "meta-muse": "1.1.1"}
     require(len(index["packs"]) == len(expected), "wrong number of packs")
     require({row["name"]: row["version"] for row in index["packs"]} == expected,
             "wrong pack identities")
@@ -79,7 +79,8 @@ def verify(stage, dist, tag, repository):
             with tarfile.open(archive) as pack:
                 manifest = json.load(pack.extractfile("pack.json"))
                 slots = manifest["layout"]["slots"]
-                require(slots["clock"] == {"x": 95, "y": 71} and slots["date"] == {"x": 95, "y": 89},
+                clock_y, date_y = (77, 69) if row["name"] in ("dots", "grok-bot") else (68, 89)
+                require(slots["clock"] == {"x": 95, "y": clock_y} and slots["date"] == {"x": 95, "y": date_y},
                         "clock and date must share the portrait layout")
                 character = manifest["character"]
                 shapes = character["mouth"]
