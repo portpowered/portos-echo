@@ -14,6 +14,8 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested the Redhead character and time composition across the four voice packs. Match the clock, date and prompt slots of portrait-redhair 0.1.4 and enlarge the character left of center.
+
 On 2026-12-03 the owner requested Meta Muse and Grok Bot gallery packs generated from visual references, with opaque backgrounds. Both use the existing state clips and audio-driven pose selection.
 
 On 2026-12-03 the owner requested Voice Orb and Dots in each release gallery, with movement for

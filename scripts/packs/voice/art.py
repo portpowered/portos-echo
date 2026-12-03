@@ -1,11 +1,11 @@
-"""Draw the 768 x 384 pack frames. The release ships the frozen encoded archives."""
+"""Draw the 768 x 448 pack frames. The release ships the frozen encoded archives."""
 import math
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance
 
-SIZE = (768, 384)
+SIZE = (768, 448)
 BACKGROUND = (16, 24, 39)
 CARD = {"setup", "approval", "error"}
 SHAPES = {"closed": (0, 0), "half": (16, 7), "open": (23, 21),
@@ -38,24 +38,24 @@ def place_body(body, state, t):
              "approval": -10, "error": 9, "setup": -4, "happy": 10*wave}.get(state, 0)
     lift = {"listening": 3*wave, "thinking": 2*math.cos(t), "connecting": 5*wave,
             "happy": 12*abs(wave)}.get(state, 0)
-    height = 197 if state in CARD else 218
+    height = 330 if state in CARD else 368
     if state == "muted":
         body = ImageEnhance.Color(body).enhance(.18)
         height -= 15
     body = body.resize((round(w*height/h), height), Image.Resampling.LANCZOS)
     body = body.rotate(angle, Image.Resampling.BICUBIC, expand=True)
-    cx = 194 if state in CARD else 384
-    canvas.paste(body, (cx-body.width//2, round(169-body.height/2-lift)), body)
+    cx = 235 if state in CARD else 290
+    canvas.paste(body, (cx-body.width//2, round(219-body.height/2-lift)), body)
     return canvas
 
 
 def orb(state, t, shape):
     width, height = SHAPES[shape]
-    x0 = 194 if state in CARD else 384
-    radius = 78 if state in CARD else 92
+    x0 = 235 if state in CARD else 290
+    radius = 157 if state in CARD else 172
     pulse = {"listening": .045, "thinking": .02, "connecting": .085, "happy": .06}.get(state, 0)
     x = (X-x0) / (radius*(1+pulse*math.sin(t)+width*.002))
-    y = (Y-168) / (radius*(1+pulse*math.sin(t)+height*.005))
+    y = (Y-219) / (radius*(1+pulse*math.sin(t)+height*.005))
     distance = np.hypot(x, y)
     z = np.sqrt(np.maximum(0, 1-distance**2))
     tilt = {"thinking": .65, "approval": -.5, "setup": .1}.get(state, .3)

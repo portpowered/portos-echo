@@ -10,7 +10,7 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 
-VERSIONS = {"dots": "1.2.0", "voice-orb": "1.1.0", "meta-muse": "1.0.0", "grok-bot": "1.0.0"}
+VERSIONS = {"dots": "1.3.0", "voice-orb": "1.2.0", "meta-muse": "1.1.0", "grok-bot": "1.1.0"}
 STATES = ("listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
 SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
 
@@ -46,10 +46,11 @@ def build(out, name, draw):
                      "states": {state: {"clip": value} for state, value in clips.items()}}
         layout = {"safe_area": {"x": 0, "y": 0, "width": 100, "height": 100},
                   "stage": {"anchor": {"x": 50, "y": 50}, "scale": 2, "background": "#101827"},
-                  "slots": {"clock": {"x": 50, "y": 78}, "date": {"x": 50, "y": 87, "font_scale": .65},
-                            **{slot: {"x": 52, "y": 25} for slot in ("approval", "error", "link_code")}},
+                  "slots": {"clock": {"x": 95, "y": 71}, "date": {"x": 95, "y": 89},
+                            "status": {"x": 80, "y": 14, "font_scale": 1},
+                            **{slot: {"x": 70, "y": 24} for slot in ("approval", "error", "link_code")}},
                   "css": "theme.css"}
-        (folder/"theme.css").write_text(".pack-clock, .pack-date { text-align: center; }\n")
+        (folder/"theme.css").write_bytes(Path(__file__).with_name("clock.css").read_bytes())
         (folder/"pack.json").write_text(json.dumps(dict(format=1, name=name, version=VERSIONS[name],
                                                         character=character, layout=layout), indent=2))
         with (out/f"{name}-{VERSIONS[name]}.screenpack.tar.gz").open("xb") as stream:
