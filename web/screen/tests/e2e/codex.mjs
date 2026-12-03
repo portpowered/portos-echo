@@ -162,6 +162,9 @@ export async function provider(t, remoteBinary) {
     const called = [];
     let current;
     let nextDelegation = 0;
+    // Delegations the bridge ended before Codex handed back, and how to see that.
+    const ended = new Set();
+    let settle;
     const changed = () => {
         for (const listener of listeners.splice(0)) listener();
     };
@@ -262,7 +265,8 @@ export async function provider(t, remoteBinary) {
                 const done = current;
                 current = undefined;
                 done.appended.resolve();
-            } else failures.push("append for an unknown delegation");
+            } else if (!ended.has(value.delegation_item_id))
+                failures.push("append for an unknown delegation");
         }
     }
 
@@ -369,9 +373,18 @@ export async function provider(t, remoteBinary) {
             return [...texts];
         },
         /**
+         * `ended(id, stop)` resolves to the bridge's answers once the bridge
+         * ends delegation `id` short of a hand-back (end_session interrupts the
+         * turn), and to null once `stop.done` is set.
+         */
+        settleWith(ended) {
+            settle = ended;
+        },
+        /**
          * The voice model delegates the user's words; the runner's model
          * calls each tool in order, then closes the turn. Resolves with the
-         * bridge's answers once Codex appends the result to the call.
+         * bridge's answers once Codex appends the result to the call, or
+         * once the bridge interrupts the turn before that.
          */
         async delegate(words, calls) {
             assert.equal(current, undefined, "one delegation at a time");
@@ -395,7 +408,19 @@ export async function provider(t, remoteBinary) {
                     content: [{ type: "input_text", text: words }],
                 },
             });
-            await appended.promise;
+            const stop = { done: false };
+            const interrupted = settle?.(id, stop) ?? new Promise(() => {});
+            const answers = await Promise.race([
+                appended.promise.then(() => null),
+                interrupted,
+            ]);
+            stop.done = true;
+            if (answers) {
+                if (current?.id === id) current = undefined;
+                ended.add(id);
+                assert.equal(answers.length, calls.length, "every call answered");
+                return answers;
+            }
             assert.equal(results.length, calls.length, "every call answered");
             return results;
         },

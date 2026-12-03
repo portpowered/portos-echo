@@ -11,6 +11,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { provider } from "./codex.mjs";
@@ -126,6 +127,20 @@ export async function world(t, { extra, screen } = {}) {
         },
     );
     const exited = once(child, "close");
+    codex.settleWith(async (id, stop) => {
+        for (; !stop.done; await delay(20)) {
+            const rows = await readTrace(tracePath);
+            const mine = rows.filter((row) => row.delegation_id === id);
+            const resolved = mine.find(
+                (row) => row.event === "delegation.resolved",
+            );
+            if (resolved && resolved.outcome !== "completed")
+                return mine
+                    .filter((row) => row.event === "delegation.tool")
+                    .map((row) => row.response);
+        }
+        return null;
+    });
     t.after(async () => {
         if (child.exitCode === null) child.stdin.end();
         await exited;
