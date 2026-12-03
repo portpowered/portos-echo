@@ -41,7 +41,7 @@ runs:
             arm_dir="$RUNNER_TEMP/echo-codex-armv7-$BUILD_INPUTS"
             printf 'arm-dir=%s\n' "$arm_dir" >> "$GITHUB_OUTPUT"
             ;;
-          build-host|test-sim*|test-unit-screen|e2e-a2ui)
+          build-host|test-sim*|test-unit-rust|test-unit-screen|e2e-a2ui)
             printf 'profile=embed-host-%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
             ;;
         esac

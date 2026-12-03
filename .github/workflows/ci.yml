@@ -49,6 +49,7 @@ jobs:
           retention-days: 1
   test-unit-rust:
     name: test-unit-rust ${{ matrix.shard }}/4
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

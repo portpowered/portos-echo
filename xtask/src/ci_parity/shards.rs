@@ -128,7 +128,8 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
         format!("    strategy:\n      fail-fast: false\n      matrix:\n        {key}: [{values}]\n")
     });
     let warm_host = match id {
-        "test-unit-screen"
+        "test-unit-rust"
+        | "test-unit-screen"
         | "test-sim-scenarios-shards"
         | "test-sim-suites-parts"
         | "test-sim-host-shards"

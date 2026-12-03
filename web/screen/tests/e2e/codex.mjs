@@ -1,61 +1,306 @@
-// Use the same loopback HTTP and sideband provider as the pinned media tests.
+// The loopback provider behind the bridge's embedded Codex. It plays both
+// services Codex calls: the Live voice session (the call offer answered by
+// live_remote, its sideband with delegations, transcripts and appended texts)
+// and the Responses model behind the delegated runner (one function call per
+// scripted tool, then a closing message). Nothing leaves 127.0.0.1.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(
-    new URL(
-        "../../../../crates/echo-bridge/tests/pinned_media/provider.py",
-        import.meta.url,
-    ),
-);
+const SIDEBAND = "/v1/live/rtc_local";
+const ACCEPT = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+// The bridge's quiet wake-time snapshot reaches the call as a developer
+// text; the wire carries no role, so the fake drops it from `texts()`.
+const QUIET = "[Wake-time context:";
 
-function peer(t, executable, args, env) {
-    const child = spawn(executable, args, {
-        env,
-        stdio: ["pipe", "pipe", "inherit"],
+function deferred() {
+    let resolve;
+    const promise = new Promise((done) => (resolve = done));
+    return { promise, resolve };
+}
+
+function body(request) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        request.on("data", (chunk) => chunks.push(chunk));
+        request.on("end", () => resolve(Buffer.concat(chunks).toString()));
+        request.on("error", reject);
     });
-    const exited = once(child, "close");
-    const lines = createInterface({ input: child.stdout });
-    const events = lines[Symbol.asyncIterator]();
-    t.after(async () => {
-        child.stdin.end();
-        assert.deepEqual(await exited, [0, null]);
-    });
-    return {
-        send(message) {
-            child.stdin.write(JSON.stringify(message) + "\n");
+}
+
+/** One unmasked server text frame. */
+function frame(opcode, data) {
+    const payload = Buffer.from(data);
+    const length = payload.length;
+    const header =
+        length < 126
+            ? Buffer.from([0x80 | opcode, length])
+            : length < 65536
+              ? Buffer.from([0x80 | opcode, 126, length >> 8, length & 255])
+              : Buffer.concat([
+                    Buffer.from([0x80 | opcode, 127]),
+                    (() => {
+                        const size = Buffer.alloc(8);
+                        size.writeBigUInt64BE(BigInt(length));
+                        return size;
+                    })(),
+                ]);
+    return Buffer.concat([header, payload]);
+}
+
+/** Parse whole client frames from `buffer`; returns the unread rest. */
+function frames(buffer, deliver) {
+    for (;;) {
+        if (buffer.length < 2) return buffer;
+        const opcode = buffer[0] & 15;
+        let length = buffer[1] & 127;
+        let offset = 2;
+        if (length === 126) {
+            if (buffer.length < 4) return buffer;
+            length = buffer.readUInt16BE(2);
+            offset = 4;
+        } else if (length === 127) {
+            if (buffer.length < 10) return buffer;
+            length = Number(buffer.readBigUInt64BE(2));
+            offset = 10;
+        }
+        const masked = (buffer[1] & 128) !== 0;
+        const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+        if (masked) offset += 4;
+        if (buffer.length < offset + length) return buffer;
+        const data = Buffer.from(buffer.subarray(offset, offset + length));
+        if (mask) for (let i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
+        deliver(opcode, data);
+        buffer = buffer.subarray(offset + length);
+    }
+}
+
+/** The runner's tool output as the bridge answered it. */
+function toolResult(output) {
+    let items = output;
+    if (typeof output === "string") {
+        try {
+            items = JSON.parse(output);
+        } catch {
+            items = null;
+        }
+    }
+    const contentItems =
+        Array.isArray(items) && items.every((item) => "text" in item)
+            ? items.map((item) => ({ text: item.text }))
+            : [{ text: String(output) }];
+    // Responses carries no success flag: the bridge's refusals answer
+    // `{"error": ...}` and its transport failures plain text.
+    let success = false;
+    try {
+        const value = JSON.parse(contentItems[0].text);
+        success = !(value && typeof value === "object" && "error" in value);
+    } catch {
+        success = false;
+    }
+    return { contentItems, success };
+}
+
+function stream(identity, items) {
+    const events = [
+        {
+            type: "response.created",
+            response: { id: identity, status: "in_progress", output: [] },
         },
-        async next() {
-            const row = await events.next();
-            assert.equal(
-                row.done,
-                false,
-                `${executable} exited before its receipt`,
-            );
-            const message = JSON.parse(row.value);
-            assert.equal(message.failure, undefined);
-            return message;
+        ...items.map((item, index) => ({
+            type: "response.output_item.done",
+            output_index: index,
+            item,
+        })),
+        {
+            type: "response.completed",
+            response: { id: identity, status: "completed", output: items },
         },
-    };
+    ];
+    return events
+        .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+        .join("");
+}
+
+function liveRemote(t, remoteBinary, offer) {
+    const child = spawn(remoteBinary, [], { stdio: ["pipe", "pipe", "inherit"] });
+    t.after(() => child.stdin.end());
+    const events = createInterface({ input: child.stdout })[
+        Symbol.asyncIterator
+    ]();
+    child.stdin.write(JSON.stringify({ offer }) + "\n");
+    const answer = events.next().then(({ value }) => JSON.parse(value).answer);
+    const ready = (async () => {
+        await answer;
+        for (let next; !(next = await events.next()).done; )
+            if (JSON.parse(next.value).event === "remote.ready") return;
+        throw new Error("live_remote exited before media readiness");
+    })();
+    // A call the bridge abandons never becomes ready; only `live` awaits it.
+    ready.catch(() => {});
+    return { child, answer, ready };
 }
 
 export async function provider(t, remoteBinary) {
-    const backend = peer(t, "python3", [script], {
-        PATH: process.env.PATH,
-        PYTHONDONTWRITEBYTECODE: "1",
+    // Every Live call the bridge started, in order: a new run starts another.
+    const calls = [];
+    const texts = [];
+    const failures = [];
+    const listeners = [];
+    let tools;
+    let current;
+    let nextDelegation = 0;
+    const changed = () => {
+        for (const listener of listeners.splice(0)) listener();
+    };
+    const waitFor = async (ready) => {
+        while (!ready()) await new Promise((resolve) => listeners.push(resolve));
+    };
+
+    function respond(response, code, data, headers = {}) {
+        response.writeHead(code, {
+            "Content-Length": Buffer.byteLength(data),
+            ...headers,
+        });
+        response.end(data);
+    }
+
+    async function startCall(request, response) {
+        const { sdp } = JSON.parse(await body(request));
+        const call = {
+            ...liveRemote(t, remoteBinary, sdp),
+            sideband: deferred(),
+        };
+        calls.push(call);
+        changed();
+        respond(response, 201, await call.answer, {
+            "Content-Type": "application/sdp",
+            Location: SIDEBAND,
+        });
+    }
+
+    function model(request, response, text) {
+        const input = JSON.parse(text);
+        const delegation = current;
+        if (!delegation) {
+            failures.push("model request without a delegation");
+            return respond(response, 400, '{"error":{"message":"no turn"}}');
+        }
+        tools = (input.tools ?? [])
+            .filter((tool) => tool.type === "function")
+            .map((tool) => tool.name);
+        const prefix = delegation.id + "-call-";
+        const outputs = input.input.filter(
+            (item) =>
+                item.type === "function_call_output" &&
+                item.call_id.startsWith(prefix),
+        );
+        for (const output of outputs.slice(delegation.results.length))
+            delegation.results.push(toolResult(output.output));
+        const index = delegation.results.length;
+        const step = delegation.steps++;
+        const item =
+            index < delegation.calls.length
+                ? {
+                      type: "function_call",
+                      id: "fc-" + delegation.id + "-" + index,
+                      call_id: prefix + index,
+                      name: delegation.calls[index][0],
+                      arguments: JSON.stringify(delegation.calls[index][1]),
+                      status: "completed",
+                  }
+                : {
+                      type: "message",
+                      id: "msg-" + delegation.id,
+                      role: "assistant",
+                      status: "completed",
+                      content: [
+                          { type: "output_text", text: "Done.", annotations: [] },
+                      ],
+                  };
+        respond(response, 200, stream(`${delegation.id}-${step}`, [item]), {
+            "Content-Type": "text/event-stream",
+        });
+    }
+
+    function sidebandMessage(value) {
+        if (value.type === "session.context.append") {
+            const text = value.content.map((item) => item.text).join("");
+            if (!text.startsWith(QUIET)) texts.push(text);
+            changed();
+        } else if (value.type === "delegation.context.append") {
+            if (current?.id === value.delegation_item_id) {
+                const done = current;
+                current = undefined;
+                done.appended.resolve();
+            } else failures.push("append for an unknown delegation");
+        }
+    }
+
+    function sideband(request, socket, head) {
+        const call = calls.at(-1);
+        if (request.url !== SIDEBAND || !call) {
+            failures.push("unexpected upgrade " + request.url);
+            return socket.destroy();
+        }
+        const key = createHash("sha1")
+            .update(request.headers["sec-websocket-key"] + ACCEPT)
+            .digest("base64");
+        socket.write(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+                `Connection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`,
+        );
+        const send = (value) => socket.write(frame(1, JSON.stringify(value)));
+        send({ type: "session.started", session: { id: "local-media" } });
+        let pending = Buffer.from(head);
+        socket.on("data", (chunk) => {
+            pending = frames(Buffer.concat([pending, chunk]), (opcode, data) => {
+                if (opcode === 1) sidebandMessage(JSON.parse(data.toString()));
+                else if (opcode === 9) socket.write(frame(10, data));
+                else if (opcode === 8) socket.end(frame(8, data));
+            });
+        });
+        socket.on("error", () => {});
+        call.send = send;
+        call.sideband.resolve(send);
+    }
+
+    const server = createServer(async (request, response) => {
+        if (request.method === "POST" && request.url.includes("/realtime/calls"))
+            return startCall(request, response);
+        const text = await body(request);
+        if (request.method === "POST" && request.url === "/v1/responses")
+            return model(request, response, text);
+        respond(response, 403, "{}");
     });
-    const { origin } = await backend.next();
-    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-    let remote;
+    server.on("connect", (_request, socket) =>
+        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"),
+    );
+    server.on("upgrade", sideband);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    t.after(() => {
+        server.closeAllConnections();
+        server.close();
+        assert.deepEqual(failures, [], "the provider saw only scripted turns");
+    });
+
+    async function live() {
+        await waitFor(() => calls.length > 0);
+        const call = calls.at(-1);
+        await call.ready;
+        return call.sideband.promise;
+    }
+
     return {
         origin,
         environment(home) {
             return {
                 HOME: home,
-                CODEX_REFRESH_TOKEN_URL_OVERRIDE: origin + "/token",
                 HTTP_PROXY: origin,
                 HTTPS_PROXY: origin,
                 ALL_PROXY: origin,
@@ -66,21 +311,51 @@ export async function provider(t, remoteBinary) {
                 no_proxy: "127.0.0.1",
             };
         },
+        /** Resolves when the latest Live call has media and its sideband. */
         async connected() {
-            const { offer } = await backend.next();
-            remote = peer(t, remoteBinary, [], {});
-            remote.send({ offer });
-            const { answer } = await remote.next();
-            backend.send({ answer });
-            assert.deepEqual(await remote.next(), { event: "remote.ready" });
+            await live();
         },
-        async delegate(words) {
-            backend.send({ browser_turn: words });
-            return backend.next();
+        /** The function tools the runner offered its model, last turn. */
+        tools: () => tools,
+        /** Every user text the bridge appended to a call, in order. */
+        texts: () => [...texts],
+        /** Resolves once the bridge has appended `count` user texts. */
+        async appended(count) {
+            await waitFor(() => texts.length >= count);
+            return [...texts];
         },
-        speak(frames = 25) {
-            backend.send({ browser_reply: true });
-            remote.send({ speak: frames });
+        /**
+         * The voice model delegates the user's words; the runner's model
+         * calls each tool in order, then closes the turn. Resolves with the
+         * bridge's answers once Codex appends the result to the call.
+         */
+        async delegate(words, calls) {
+            assert.equal(current, undefined, "one delegation at a time");
+            const send = await live();
+            const id = "delegation-" + nextDelegation++;
+            current = { id, calls, results: [], steps: 0, appended: deferred() };
+            const { appended, results } = current;
+            send({
+                type: "delegation.created",
+                item: {
+                    type: "delegation",
+                    target: "client",
+                    id,
+                    content: [{ type: "input_text", text: words }],
+                },
+            });
+            await appended.promise;
+            assert.equal(results.length, calls.length, "every call answered");
+            return results;
+        },
+        /** The voice model speaks: a transcript and a short burst of audio. */
+        speak(text, frames = 25) {
+            const call = calls.at(-1);
+            assert.ok(call?.send, "speak on a connected call");
+            const { send } = call;
+            send({ type: "output_transcript.added", item: { text } });
+            send({ type: "turn.done", turn: { role: "assistant", transcript: text } });
+            call.child.stdin.write(JSON.stringify({ speak: frames }) + "\n");
         },
     };
 }
