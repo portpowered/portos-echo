@@ -16,6 +16,10 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 #[path = "a2/install.rs"]
 mod a2_install;
 
+#[cfg(target_os = "linux")]
+#[path = "a2/capacity/codex_tmp.rs"]
+mod codex_tmp;
+
 #[path = "a2/capacity/journeys.rs"]
 mod disk_preflight;
 

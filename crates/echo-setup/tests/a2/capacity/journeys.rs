@@ -325,3 +325,7 @@ fn assert_device_probe(fixture: &Fixture, route: &str, carried: u64, filtered: u
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[path = "tmp_journeys.rs"]
+mod tmp_journeys;

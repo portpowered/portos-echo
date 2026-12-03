@@ -1,14 +1,19 @@
 #!/bin/sh
 # Shell-owned release bookkeeping, sourced by the lifecycle driver.
 release_reclaim_entry() (
-  entry=$1 action=$2 class=$3 device_id=$4 depth=$5
-  [ "$depth" -lt 64 ] && [ ! -L "$entry" ] || return 1
+  entry=$1 action=$2 class=$3 device_id=$4 depth=$5 allow_links=$6
+  [ "$depth" -lt 64 ] || return 1
   info=$(stat -c %d:%h:%s "$entry") || return 1
   [ "${info%%:*}" = "$device_id" ] || return 1
+  if [ -L "$entry" ]; then
+    [ "$allow_links" = 1 ] && [ "$depth" -gt 0 ] || return 1
+    [ "$action" != remove ] || rm -- "$entry"
+    return
+  fi
   if [ -d "$entry" ]; then
     for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
       if [ -e "$child" ] || [ -L "$child" ]; then
-        release_reclaim_entry "$child" "$action" "$class" "$device_id" "$((depth + 1))" || return 1
+        release_reclaim_entry "$child" "$action" "$class" "$device_id" "$((depth + 1))" "$allow_links" || return 1
       fi
     done
     [ "$action" != remove ] || rmdir "$entry"
@@ -33,6 +38,10 @@ release_reclaim_walk() (
       [ "$(stat -c %d "$root")" = "$device_id" ] || return 1
   done
   setup_private_carry_policy | while read -r kind class pattern; do
+    allow_links=0
+    if [ "$pattern" = codex-home/tmp ]; then
+      allow_links=1
+    fi
     parent=$private
     case $pattern in */*) parent=$private/${pattern%/*} ;; esac
     leaf=${pattern##*/}
@@ -46,8 +55,9 @@ release_reclaim_walk() (
         case $name in "$prefix"*"$suffix") ;; *) continue ;; esac
       fi
       if [ -e "$entry" ] || [ -L "$entry" ]; then
+        test ! -L "$entry" || return 1
         case $kind in d) test -d "$entry" ;; f) test -f "$entry" ;; *) return 1 ;; esac || return 1
-        release_reclaim_entry "$entry" "$action" "$class" "$device_id" 0 || return 1
+        release_reclaim_entry "$entry" "$action" "$class" "$device_id" 0 "$allow_links" || return 1
       fi
     done
   done
