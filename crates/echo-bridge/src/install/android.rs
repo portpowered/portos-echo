@@ -1,7 +1,6 @@
 use std::{
     fs::{self, File},
     io::Write,
-    os::unix::fs::{FileTypeExt as _, MetadataExt as _},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -25,6 +24,7 @@ use super::{
     files::{self, Files, Owner},
     policy::{self, Tool},
     transaction::{self, RebootFailure, Service, Step, System, Volume},
+    volume::{self, Kernel, Marks, Mount},
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -32,9 +32,44 @@ const POLICY_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(super) struct Android {
     runtime: Runtime,
-    /// Block devices whose read-only mark this installer cleared, to put back
-    /// once their volume is read-only again.
-    cleared: Vec<(Volume, PathBuf)>,
+    marks: Marks,
+}
+
+/// Puts back any block read-only mark the installer cleared, on every exit.
+impl Drop for Android {
+    fn drop(&mut self) {
+        self.marks.restore_all(&mut Host(&self.runtime));
+    }
+}
+
+/// The kernel and toybox, as volume remounts use them.
+struct Host<'a>(&'a Runtime);
+
+impl Kernel for Host<'_> {
+    fn mount(&mut self, volume: Volume) -> Result<Mount> {
+        volume::mount_state(volume)
+    }
+
+    fn remount(&mut self, target: &str, flags: MountFlags) -> Result<()> {
+        mount_remount(target, flags, "").map_err(|_| "remount Athena volume")
+    }
+
+    fn block_device(&mut self, device: (u32, u32)) -> Result<PathBuf> {
+        volume::block_device(device)
+    }
+
+    fn set_mark(&mut self, device: &Path, readonly: bool) -> Result<()> {
+        let option = Path::new(if readonly { "--setro" } else { "--setrw" });
+        command(
+            self.0,
+            Path::new("/system/bin/blockdev"),
+            &[option, device],
+            1024,
+            DEADLINE,
+            "set Athena block device read-only mark",
+        )
+        .map(drop)
+    }
 }
 
 pub(super) fn run(request: Request<'_>) -> Result<String> {
@@ -65,7 +100,7 @@ impl Android {
                 .enable_all()
                 .build()
                 .map_err(|_| "open installer command loop")?,
-            cleared: Vec::new(),
+            marks: Marks::default(),
         };
         let model = android.property("ro.product.device")?;
         let build = android.property("ro.build.display.id")?;
@@ -102,17 +137,6 @@ impl Android {
         Ok(value.trim().to_owned())
     }
 
-    fn blockdev(&self, option: &str, device: &Path) -> Result<()> {
-        self.command(
-            Path::new("/system/bin/blockdev"),
-            &[Path::new(option), device],
-            1024,
-            DEADLINE,
-            "set Athena block device read-only mark",
-        )
-        .map(drop)
-    }
-
     fn command(
         &self,
         tool: &Path,
@@ -121,37 +145,48 @@ impl Android {
         deadline: Duration,
         failure: &'static str,
     ) -> Result<String> {
-        self.runtime.block_on(async {
-            let mut child = Command::new(tool)
-                .args(args)
-                .env_clear()
-                .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
-                .env("ANDROID_ROOT", "/system")
-                .env("ANDROID_DATA", "/data")
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|_| failure)?;
-            let output = child.stdout.take().ok_or(failure)?;
-            let mut buffer = String::new();
-            let mut reader = output.take(limit + 1);
-            let exchange = async {
-                reader.read_to_string(&mut buffer).await.map_err(|_| failure)?;
-                if buffer.len() as u64 > limit || !child.wait().await.map_err(|_| failure)?.success() {
-                    return Err(failure);
-                }
-                Ok(buffer)
-            };
-            if let Ok(Ok(buffer)) = tokio::time::timeout(deadline, exchange).await {
-                Ok(buffer)
-            } else {
-                let _ = child.kill().await;
-                Err(failure)
-            }
-        })
+        command(&self.runtime, tool, args, limit, deadline, failure)
     }
+}
+
+fn command(
+    runtime: &Runtime,
+    tool: &Path,
+    args: &[&Path],
+    limit: u64,
+    deadline: Duration,
+    failure: &'static str,
+) -> Result<String> {
+    runtime.block_on(async {
+        let mut child = Command::new(tool)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
+            .env("ANDROID_ROOT", "/system")
+            .env("ANDROID_DATA", "/data")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| failure)?;
+        let output = child.stdout.take().ok_or(failure)?;
+        let mut buffer = String::new();
+        let mut reader = output.take(limit + 1);
+        let exchange = async {
+            reader.read_to_string(&mut buffer).await.map_err(|_| failure)?;
+            if buffer.len() as u64 > limit || !child.wait().await.map_err(|_| failure)?.success() {
+                return Err(failure);
+            }
+            Ok(buffer)
+        };
+        if let Ok(Ok(buffer)) = tokio::time::timeout(deadline, exchange).await {
+            Ok(buffer)
+        } else {
+            let _ = child.kill().await;
+            Err(failure)
+        }
+    })
 }
 
 impl Tool for Android {
@@ -167,34 +202,11 @@ impl Tool for Android {
 
 impl System for Android {
     fn readonly(&mut self, volume: Volume) -> Result<bool> {
-        Ok(mount_state(volume)?.flags.contains(MountFlags::RDONLY))
+        Ok(volume::mount_state(volume)?.flags.contains(MountFlags::RDONLY))
     }
 
     fn remount(&mut self, volume: Volume, readonly: bool) -> Result<()> {
-        let mount = mount_state(volume)?;
-        let mut flags = mount.flags;
-        flags.set(MountFlags::RDONLY, readonly);
-        if mount_remount(&mount.target, flags, "").is_err() {
-            // Athena marks its vendor partition read-only in the block layer,
-            // and the kernel refuses a writable remount while it is. Clear the
-            // mark, as AOSP's adb remount and the fork's otatool do, and retry.
-            if readonly {
-                return Err("remount Athena volume");
-            }
-            let device = block_device(&mount.device)?;
-            self.blockdev("--setrw", &device)?;
-            self.cleared.push((volume, device));
-            mount_remount(&mount.target, flags, "").map_err(|_| "remount Athena volume")?;
-        }
-        if self.readonly(volume)? != readonly {
-            return Err("verify Athena remount");
-        }
-        if readonly && let Some(index) = self.cleared.iter().position(|(cleared, _)| *cleared == volume) {
-            // Best effort: the next boot marks the device read-only again.
-            let (_, device) = self.cleared.remove(index);
-            let _ = self.blockdev("--setro", &device);
-        }
-        Ok(())
+        self.marks.remount(&mut Host(&self.runtime), volume, readonly)
     }
 
     fn service(&mut self, name: &'static str) -> Result<Service> {
@@ -267,121 +279,5 @@ impl System for Android {
         let status = if restoring { "restored" } else { "completed" };
         let _ = writeln!(std::io::stderr(), "echo-bridge install: {status} {step:?}");
         Ok(())
-    }
-}
-
-struct Mount {
-    target: String,
-    flags: MountFlags,
-    /// `major:minor` of the mounted block device, from mountinfo.
-    device: String,
-}
-
-fn mount_state(volume: Volume) -> Result<Mount> {
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").map_err(|_| "read Athena mounts")?;
-    parse_mount(&mountinfo, volume)
-}
-
-fn parse_mount(mountinfo: &str, volume: Volume) -> Result<Mount> {
-    let prefix = match volume {
-        Volume::System => "/system",
-        Volume::Vendor => "/vendor",
-    };
-    let (device, mount, options) = mountinfo
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_ascii_whitespace();
-            let device = fields.nth(2)?;
-            let mount = fields.nth(1)?;
-            let flags = fields.next()?;
-            ((mount == prefix) || (mount == "/" && volume == Volume::System)).then_some((device, mount, flags))
-        })
-        .max_by_key(|(_, mount, _)| mount.len())
-        .ok_or("unsupported Athena mounts")?;
-    let mut flags = MountFlags::empty();
-    for option in options.split(',') {
-        flags |= match option {
-            "ro" => MountFlags::RDONLY,
-            "nosuid" => MountFlags::NOSUID,
-            "nodev" => MountFlags::NODEV,
-            "noexec" => MountFlags::NOEXEC,
-            "noatime" => MountFlags::NOATIME,
-            "nodiratime" => MountFlags::NODIRATIME,
-            "relatime" => MountFlags::RELATIME,
-            "strictatime" => MountFlags::STRICTATIME,
-            "lazytime" => MountFlags::LAZYTIME,
-            "sync" => MountFlags::SYNCHRONOUS,
-            "dirsync" => MountFlags::DIRSYNC,
-            "rw" | "seclabel" => MountFlags::empty(),
-            _ => return Err("unsupported Athena mount option"),
-        };
-    }
-    Ok(Mount {
-        target: mount.to_owned(),
-        flags,
-        device: device.to_owned(),
-    })
-}
-
-/// The `/dev/block` node of the mounted device `major:minor`, named by its
-/// sysfs uevent and checked to be that very block device.
-fn block_device(number: &str) -> Result<PathBuf> {
-    let (major, minor) = device_number(number).ok_or("unsupported Athena mounts")?;
-    let uevent = fs::read_to_string(format!("/sys/dev/block/{major}:{minor}/uevent"))
-        .map_err(|_| "inspect Athena block device")?;
-    let path = Path::new("/dev/block").join(device_name(&uevent).ok_or("inspect Athena block device")?);
-    let meta = fs::symlink_metadata(&path).map_err(|_| "inspect Athena block device")?;
-    if !meta.file_type().is_block_device()
-        || (rustix::fs::major(meta.rdev()), rustix::fs::minor(meta.rdev())) != (major, minor)
-    {
-        return Err("unexpected Athena block device");
-    }
-    Ok(path)
-}
-
-fn device_number(text: &str) -> Option<(u32, u32)> {
-    let (major, minor) = text.split_once(':')?;
-    Some((major.parse().ok()?, minor.parse().ok()?))
-}
-
-fn device_name(uevent: &str) -> Option<&str> {
-    uevent
-        .lines()
-        .find_map(|line| line.strip_prefix("DEVNAME="))
-        .filter(|name| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // As read on an Athena running the fork: `/` and `/vendor` are read-only.
-    const ATHENA: &str = concat!(
-        "14 0 179:21 / / ro,relatime shared:1 - ext4 /dev/root ro,seclabel,block_validity\n",
-        "21 14 179:12 / /vendor ro,relatime shared:15 - ext4 /dev/block/by-name/vendor ro,seclabel\n",
-        "31 14 179:23 / /data rw,nosuid,nodev,noatime shared:18 - ext4 /dev/block/by-name/userdata rw,seclabel\n",
-    );
-
-    #[test]
-    fn athena_mounts_name_their_block_devices() {
-        let system = parse_mount(ATHENA, Volume::System).unwrap();
-        assert_eq!((system.target.as_str(), system.device.as_str()), ("/", "179:21"));
-        assert!(system.flags.contains(MountFlags::RDONLY));
-        let vendor = parse_mount(ATHENA, Volume::Vendor).unwrap();
-        assert_eq!((vendor.target.as_str(), vendor.device.as_str()), ("/vendor", "179:12"));
-        assert!(vendor.flags.contains(MountFlags::RDONLY | MountFlags::RELATIME));
-        assert!(parse_mount("31 14 179:23 / /data rw - ext4 x rw\n", Volume::Vendor).is_err());
-    }
-
-    #[test]
-    fn block_device_names_come_only_from_a_plain_devname() {
-        assert_eq!(device_number("179:12"), Some((179, 12)));
-        assert_eq!(device_number("179"), None);
-        assert_eq!(device_number("a:12"), None);
-        let uevent = "MAJOR=179\nMINOR=12\nDEVNAME=mmcblk1p12\nDEVTYPE=partition\nPARTNAME=vendor\n";
-        assert_eq!(device_name(uevent), Some("mmcblk1p12"));
-        assert_eq!(device_name("DEVNAME=../sda\n"), None);
-        assert_eq!(device_name("DEVNAME=\n"), None);
-        assert_eq!(device_name("MAJOR=179\n"), None);
     }
 }
