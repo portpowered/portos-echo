@@ -5,6 +5,7 @@ use super::*;
 use echo_boot::layout;
 
 mod native;
+mod recarry;
 mod repair;
 
 impl Lifecycle for Fake {

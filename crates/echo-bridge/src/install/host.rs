@@ -31,6 +31,8 @@ mod observations;
 #[path = "host/private.rs"]
 mod private;
 mod reclaim;
+#[path = "host/recarry.rs"]
+pub(super) mod recarry;
 #[path = "host/stage.rs"]
 pub(super) mod stage;
 
@@ -38,6 +40,7 @@ const ROOT: &str = layout::ROOT;
 const BOOT: &str = "/data/local/echo/bin/boot";
 const CONFIG: &str = "/data/local/echo/private/bridge.toml";
 const ACCOUNT_LIMIT: Duration = Duration::from_secs(300);
+const STATUS_LIMIT: Duration = Duration::from_secs(20);
 
 pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
     if !(cfg!(target_os = "android") && process::getuid().is_root() && process::geteuid().is_root()) {
@@ -181,7 +184,7 @@ pub(super) fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&st
             let _account = account_lock(files)?;
             private::replace_key(files, leaf, read_input(16_384)?.expose())
         }
-        [operation @ ("signin" | "ensure-signin" | "api-key-status" | "link")] => account(files, operation),
+        [operation @ ("signin" | "ensure-signin" | "api-key-status" | "link")] => account(files, receipt, operation),
         _ => Err("invalid installer operation"),
     }
 }
@@ -240,7 +243,7 @@ fn lock_account_file(files: &Files<'_>, work: &Path, flags: OFlags) -> Result<Fi
     Ok(lock)
 }
 
-fn account(files: &Files<'_>, operation: &str) -> Result<()> {
+fn account(files: &Files<'_>, receipt: &transaction::Receipt, operation: &str) -> Result<()> {
     let _account = account_lock(files)?;
     let _config = private::read(files, layout::CONFIG)?;
     if operation == "link" {
@@ -251,12 +254,12 @@ fn account(files: &Files<'_>, operation: &str) -> Result<()> {
         private::parked(files)?;
     }
     match operation {
-        "ensure-signin" if child_succeeded("status", Duration::from_secs(20))? => (),
-        "api-key-status" if child_succeeded("api-key-status", Duration::from_secs(20))? => (),
+        "ensure-signin" => recarry::ensure_signin(
+            || recarry::run(files, receipt, &private::private(files)?, android::stop_fork_tree),
+            |child| child_succeeded(child, if child == "status" { STATUS_LIMIT } else { ACCOUNT_LIMIT }),
+        )?,
+        "api-key-status" if child_succeeded("api-key-status", STATUS_LIMIT)? => (),
         "api-key-status" => return Err("bridge did not report API-key mode"),
-        "ensure-signin" => {
-            require_child("signin")?;
-        }
         _ => require_child(operation)?,
     }
     output(&format!("echo-install: {operation} completed"))
