@@ -1,0 +1,48 @@
+name: Release screen diagnostic
+on:
+  push:
+    branches: [scratch/release-prepare-codex-embed-screen]
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        revision:
+          - acd4578987dbaf9b7a5b65f593e8ba9e011dcb6f
+          - 1acd139f
+    env:
+      CARGO_BUILD_JOBS: '4'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: build-echo
+      - name: Run the production screen proof and expose failed test names
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          python3 -I - <<'PY'
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          from package_screen import screen_proof
+
+          try:
+              screen_proof()
+          except subprocess.CalledProcessError as exc:
+              print(f"screen subprocess exit={exc.returncode}, executable={Path(exc.cmd[0]).name}")
+              for line in (exc.stdout or "").splitlines():
+                  if re.match(r"(^test .+ \.\.\. FAILED|^test result: FAILED|^thread .+ panicked at|^Error:)", line):
+                      print(line)
+              raise SystemExit(1)
+          PY
