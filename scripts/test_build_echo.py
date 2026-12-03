@@ -246,7 +246,7 @@ class BuildEchoTests(unittest.TestCase):
         result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk))
         self.assertEqual(result.returncode, 0, result.stderr)
         cargo, = [c for c in commands if c['name'] == 'cargo']
-        self.assertEqual(cargo['args'][-4:], ['-p', 'echo-bridge', '-p', 'echo-link'])
+        self.assertEqual(cargo['args'][-6:-2], ['-p', 'echo-bridge', '-p', 'echo-link'])
         inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
         self.assertEqual(inspector['args'][:3], ['-h', '-l', '-d'])
         self.assertIn('binary size 19 bytes', result.stdout)

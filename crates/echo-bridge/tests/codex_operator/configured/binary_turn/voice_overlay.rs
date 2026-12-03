@@ -114,7 +114,7 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     save_during_playback(root, address).await;
     if finish == Finish::Kill {
         std::fs::write(root.join("logs/audit/bridge-kill"), b"").unwrap();
-        bridge_short::send(&mut satellite, "played", json!({})).await;
+        acknowledge_flush(&mut satellite).await;
         let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
         while bridge_wire_screen::state(&mut screen).await["message"]
             != "Kill switch enabled. Run echo-bridge kill --clear with your config."
@@ -122,9 +122,8 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
         assert_eq!(process_identity(pid), identity);
         drop(process.input.take());
     } else {
-        // Submit EOF before acknowledging playback so the pending save cannot re-exec.
         drop(process.input.take());
-        bridge_short::send(&mut satellite, "played", json!({})).await;
+        acknowledge_flush(&mut satellite).await;
     }
     process.collect(0).await;
     media.abort();
@@ -135,6 +134,13 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     assert_eq!(events.iter().filter(|event| *event == "settings.saved").count(), 2);
     assert!(!events.iter().any(|event| event == ATTEMPT));
     provider.close().await;
+}
+
+async fn acknowledge_flush(satellite: &mut TcpStream) {
+    let (header, payload) = playback_frame(satellite).await;
+    assert_eq!(header["type"], "hassmic-flush");
+    assert!(payload.is_empty());
+    bridge_short::send(satellite, "played", json!({})).await;
 }
 
 #[tokio::test]

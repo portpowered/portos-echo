@@ -139,8 +139,10 @@ fn configure(root: &Path, spoof: &echo_spoof_mcp::Spoof, cap: u64) -> echo_confi
     config
 }
 fn rows(root: &Path, event: &str) -> Vec<Value> {
-    std::fs::read_to_string(root.join("trace"))
-        .unwrap_or_default()
+    let trace = std::fs::read_to_string(root.join("trace")).unwrap_or_default();
+    // The trace writer publishes the JSON row and its newline separately.
+    let complete = trace.rsplit_once('\n').map_or("", |(rows, _)| rows);
+    complete
         .lines()
         .map(|row| serde_json::from_str::<Value>(row).unwrap())
         .filter(|row| row["event"] == event)

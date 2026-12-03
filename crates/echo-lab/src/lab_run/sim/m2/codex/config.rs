@@ -134,5 +134,5 @@ pub(super) fn add_retired_keys(root: &Path) -> Result<(), String> {
         .open(root.join("bridge.toml"))
         .map_err(|_| "m2: cannot open legacy config fixture")?;
     writeln!(file, "launch = 'standalone'\nbinary = 'absent-private-legacy-binary'")
-        .map_err(|_| "m2: cannot add retired fixture keys")
+        .map_err(|_| "m2: cannot add retired fixture keys".to_owned())
 }
