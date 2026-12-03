@@ -54,11 +54,12 @@ test("maps_route sends the key in a header and a Map draws the route under its s
     });
     await page.locator('[data-ui-state="ready"]').waitFor();
     await wake(bridge);
-    assert.ok(bridge.codex.tools().includes("maps_route"));
     const asked = Date.now();
     const [result] = await bridge.codex.delegate("drive to the square", [
         ["maps_route", { destination: "Synthetic Square 1" }],
     ]);
+    // The runner's model saw maps_route offered on the turn that called it.
+    assert.ok(bridge.codex.tools().includes("maps_route"));
     const route = answer(result);
     assert.equal(route.success, true, JSON.stringify(route.value));
     // The fake Routes API saw one request, keyed in its header only.
@@ -188,6 +189,10 @@ test("without a Maps key there is no Map and no maps_route; the gallery still wo
     });
     await page.locator('[data-ui-state="ready"]').waitFor();
     await wake(bridge);
+    const [skill] = await bridge.codex.delegate("how does the screen work", [
+        ["read_skill", { name: "echo-screen" }],
+    ]);
+    // What the runner's model is offered and told, seen on its first turn.
     const tools = bridge.codex.tools();
     assert.ok(tools.includes("screen_render") && tools.includes("read_skill"));
     assert.ok(!tools.includes("maps_route"), tools.join(" "));
@@ -195,9 +200,6 @@ test("without a Maps key there is no Map and no maps_route; the gallery still wo
     const instructions = bridge.codex.instructions();
     assert.ok(instructions.includes("echo-screen"), "the skill is listed");
     assert.doesNotMatch(instructions, /\bMap\b|maps_route/);
-    const [skill] = await bridge.codex.delegate("how does the screen work", [
-        ["read_skill", { name: "echo-screen" }],
-    ]);
     const body = skill.contentItems.map((item) => item.text).join("\n");
     assert.match(body, /## Gallery/);
     assert.doesNotMatch(body, /\bMap\b|maps_route/);

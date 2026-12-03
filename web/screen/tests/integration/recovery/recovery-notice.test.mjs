@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
+import { provider } from "../../e2e/codex.mjs";
 
 const bridge = fileURLToPath(
     new URL("../../../../../target/debug/echo-bridge", import.meta.url),
@@ -73,7 +74,7 @@ async function installation(t) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const peer = await satellite(t);
     const config = join(root, "bridge.toml");
-    const app = join(root, "app-server");
+    const codex = await provider(t);
     await writeFile(
         config,
         [
@@ -91,7 +92,7 @@ async function installation(t) {
             "[audit]",
             "log_dir = 'audit'",
             "[codex]",
-            "binary = '" + app + "'",
+            "launch = 'embedded'",
             "home = '" + join(root, "codex") + "'",
             "",
         ].join("\n"),
@@ -100,31 +101,10 @@ async function installation(t) {
     await writeFile(join(root, "live-key"), "synthetic-api-key", {
         mode: 0o600,
     });
-    await writeFile(
-        app,
-        [
-            "#!" + process.execPath,
-            "const { createInterface } = require('node:readline');",
-            "const replies = {",
-            "    initialize: {},",
-            "    'account/login/start': { type: 'apiKey' },",
-            "    'account/read': { account: { type: 'apiKey' }, requiresOpenaiAuth: true },",
-            "    'thread/realtime/listVoices': { voices: { v3: ['cove'] } },",
-            "};",
-            "createInterface({ input: process.stdin }).on('line', (line) => {",
-            "    const { id, method } = JSON.parse(line);",
-            "    if (method === 'initialized') return;",
-            "    if (!Object.hasOwn(replies, method)) process.exit(2);",
-            "    process.stdout.write(JSON.stringify({ id, result: replies[method] }) + '\\n');",
-            "});",
-            "",
-        ].join("\n"),
-        { mode: 0o700 },
-    );
-    return { root, config, peer };
+    return { root, config, peer, codex };
 }
 
-async function start(t, { root, config }) {
+async function start(t, { root, config, codex }) {
     const trace = join(root, "trace");
     await rm(trace, { force: true });
     const child = spawn(
@@ -137,11 +117,15 @@ async function start(t, { root, config }) {
             "--health-listen",
             "127.0.0.1:0",
             "--live-loopback",
-            "http://127.0.0.1:1",
+            codex.origin,
             "--model-loopback",
-            "http://127.0.0.1:1",
+            codex.origin,
         ],
-        { cwd: root, stdio: ["pipe", "pipe", "inherit"] },
+        {
+            cwd: root,
+            env: codex.environment(root),
+            stdio: ["pipe", "pipe", "inherit"],
+        },
     );
     const exited = once(child, "close");
     t.after(async () => {

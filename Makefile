@@ -82,7 +82,7 @@ test-unit-python:
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
 test-unit-screen:
-	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi
+	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && ECHO_CARGO_FEATURES="$(ECHO_CARGO_FEATURES)" npm test; fi
 
 .PHONY: codex-app-server
 codex-app-server:
@@ -96,12 +96,13 @@ test-contract:
 
 # The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
 # echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
-# a fake Codex app server. Screenshots of synthetic content land in web/screen/test-results.
+# a fake Live and runner provider behind embedded Codex. Screenshots of synthetic content land in
+# web/screen/test-results.
 E2E_PACK := web/screen/test-results/e2e-pack
 .PHONY: e2e-a2ui
 e2e-a2ui:
 	cd web/screen && npm ci && npm run build
-	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture
+	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture $(ECHO_FEATURE_ARGS)
 	rm -rf $(E2E_PACK)
 	sh scripts/make-template-screenpack.sh --version 0.3.0 --name default --out $(E2E_PACK)
 	cd web/screen && E2E_SCREEN_PACK="$(CURDIR)/$(E2E_PACK)/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
