@@ -20,8 +20,12 @@ use tokio::{
 
 #[cfg(target_os = "android")]
 mod native;
+mod own;
 #[cfg(target_os = "android")]
 pub(super) use native::NativeCamera;
+pub(crate) use own::OwnCamera;
+#[cfg(test)]
+pub(crate) use own::tests as own_tests;
 
 pub(super) const CAPTURE_WINDOW: Duration = Duration::from_secs(3);
 /// Port OS refuses a `sampledAtMs` more than 300 s from its own clock.
@@ -56,10 +60,12 @@ pub(super) trait CameraSource: Send + Sync {
     fn capture(&self, deadline: Instant) -> CaptureFuture<'_>;
 }
 
-#[derive(Default)]
+/// Clones share one capture lock: the endpoint handler and the agent's own
+/// snapshot take turns on the same camera.
+#[derive(Default, Clone)]
 pub(super) struct Camera {
     pub(super) source: Option<Arc<dyn CameraSource>>,
-    capture: Mutex<()>,
+    capture: Arc<Mutex<()>>,
 }
 
 impl Camera {

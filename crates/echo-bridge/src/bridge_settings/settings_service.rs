@@ -133,6 +133,11 @@ impl SettingsService {
         self.host.permissions()
     }
 
+    /// The endpoint camera the agent's own snapshot uses; after `with_screen_camera`.
+    pub(crate) fn own_camera(&self) -> Option<bridge_endpoint::OwnCamera> {
+        self.endpoint.as_ref().map(|(runtime, _)| runtime.own_camera())
+    }
+
     pub(crate) fn muse_access(&self) -> crate::bridge_muse::Access {
         self.host.muse_access()
     }
