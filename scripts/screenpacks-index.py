@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -18,6 +19,11 @@ VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?"
 ARCHIVE = ".screenpack.tar.gz"
 INDEX = "screenpacks.json"
 MIB = 1024**2
+
+
+# These independent editions travel with the gallery, outside the runtime kit.
+VOICE = Path(__file__).resolve().parent / "packs" / "voice"
+VOICE_ARCHIVES = ("dots-1.1.0" + ARCHIVE, "voice-orb-1.1.0" + ARCHIVE)
 
 
 def pack_checksums(dist, tag):
@@ -114,8 +120,15 @@ def generate(dist, tag, repository, out):
     with tempfile.TemporaryDirectory(prefix=".screenpacks-", dir=out.parent) as temporary:
         stage = Path(temporary)
         packs = []
-        for asset, digest in pack_checksums(dist, tag):
-            name, version, still = read_pack(dist / asset, digest)
+        assets = [(dist / asset, digest) for asset, digest in pack_checksums(dist, tag)]
+        for asset in VOICE_ARCHIVES:
+            path = stage / asset
+            shutil.copyfile(VOICE / asset, path)
+            with path.open("rb") as stream:
+                assets.append((path, hashlib.file_digest(stream, "sha256").hexdigest()))
+        for path, digest in assets:
+            asset = path.name
+            name, version, still = read_pack(path, digest)
             preview = asset.removesuffix(ARCHIVE) + ".preview.png"
             (stage / preview).write_bytes(still)
             packs.append({"name": name, "version": version, "asset_url": base + asset,

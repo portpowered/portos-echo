@@ -14,6 +14,11 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested Voice Orb and Dots in each release gallery, with movement for
+conversation states and reply levels. Dots 1.1.0 uses an original plush character inspired by the
+OpenAI Dots introduction. Both packs use three amplitude poses and five vowel poses through format 1.
+Their versioned archives ship alongside the gallery previews.
+
 On 2026-12-02 the owner chose the screen's next content: "just implement image viewer, map, video viewer, and
 standard A2UI. we should support timers later though." The owner also asked to "enable the internet, remove the
 firewalls unless absolutely necessary". The [A2UI screen design](../design/2026-12-02-a2ui-screen.md) proposes A2UI

@@ -1,0 +1,71 @@
+"""Build a new immutable edition on Linux with Pillow, numpy and ffmpeg."""
+import argparse
+import gzip
+import json
+import math
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+
+from art import CARD, SHAPES, SIZE, mascot, orb
+
+VERSION = "1.1.0"
+STATES = ("listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
+SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
+
+
+def clip(folder, state, draw):
+    held = state in CARD or state == "muted"
+    frames = 3 if held else 24
+    pixels = bytearray()
+    for i in range(frames):
+        phase = math.tau*i/frames
+        shape = SYLLABLES[i//2] if state == "speaking" else "closed"
+        pixels.extend(draw(state, phase, shape).tobytes())
+    for ext, codec in (("webm", ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "26"]),
+                       ("mp4", ["-c:v", "libx264", "-bf", "0", "-crf", "18", "-movflags", "+faststart"])):
+        timing = ["-vf", "setpts=if(eq(N\\,2)\\,79\\,N)", "-fps_mode", "vfr"] if held else []
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
+                        "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", "8", "-i", "pipe:0",
+                        *timing, "-an", "-threads", "2", *codec, "-pix_fmt", "yuv420p",
+                        str(folder/f"{state}.{ext}")], input=pixels, check=True)
+    return {"mode": "once" if state == "happy" else "loop", "mp4": state+".mp4", "webm": state+".webm"}
+
+
+def build(out, name, draw):
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        mouth = {}
+        for shape in SHAPES:
+            file = "rest.png" if shape == "closed" else f"{shape}.webp"
+            mouth[shape] = file
+            draw("rest", 0, shape).save(folder/file, **({"lossless": True} if shape != "closed" else {}))
+        clips = {state: clip(folder, state, draw) for state in STATES}
+        character = {"rest": "rest.png", "mouth": mouth, "emotes": {"happy": clips.pop("happy")},
+                     "states": {state: {"clip": value} for state, value in clips.items()}}
+        layout = {"safe_area": {"x": 0, "y": 0, "width": 100, "height": 100},
+                  "stage": {"anchor": {"x": 50, "y": 50}, "scale": 2, "background": "#101827"},
+                  "slots": {"clock": {"x": 50, "y": 78}, "date": {"x": 50, "y": 87, "font_scale": .65},
+                            **{slot: {"x": 52, "y": 25} for slot in ("approval", "error", "link_code")}},
+                  "css": "theme.css"}
+        (folder/"theme.css").write_text(".pack-clock, .pack-date { text-align: center; }\n")
+        (folder/"pack.json").write_text(json.dumps(dict(format=1, name=name, version=VERSION,
+                                                        character=character, layout=layout), indent=2))
+        with (out/f"{name}-{VERSION}.screenpack.tar.gz").open("xb") as stream:
+            with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
+                with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                    for path in sorted(folder.iterdir()):
+                        info = tarfile.TarInfo(path.name)
+                        info.size = path.stat().st_size
+                        with path.open("rb") as member:
+                            archive.addfile(info, member)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    build(args.out, "dots", mascot)
+    build(args.out, "voice-orb", orb)

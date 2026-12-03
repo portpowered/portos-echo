@@ -1,0 +1,69 @@
+"""Draw the 768 x 384 pack frames. The release ships the frozen encoded archives."""
+import math
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance
+
+SIZE = (768, 384)
+BACKGROUND = (16, 24, 39)
+CARD = {"setup", "approval", "error"}
+SHAPES = {"closed": (0, 0), "half": (16, 7), "open": (23, 21),
+          "a": (21, 17), "i": (24, 5), "u": (9, 11), "e": (22, 10), "o": (14, 17)}
+MASTER = Image.open(Path(__file__).with_name("mascot.webp")).convert("RGBA")
+MASTER = MASTER.crop(MASTER.getchannel("A").point(lambda a: 255 if a > 16 else 0).getbbox())
+Y, X = np.mgrid[:SIZE[1], :SIZE[0]].astype(np.float32)
+RAMP = np.array([[240, 251, 255], [202, 236, 253], [254, 254, 255], [127, 204, 250],
+                 [62, 148, 239], [43, 99, 209], [112, 178, 242]])
+
+
+def mascot(state, t, shape):
+    canvas = Image.new("RGB", SIZE, BACKGROUND)
+    body = MASTER.copy()
+    pen = ImageDraw.Draw(body)
+    w, h = body.size
+    mx, my = round(w * .5), round(h * .58)
+    width, height = SHAPES[shape]
+    if width:
+        pen.ellipse((mx-width//2, my-height//2, mx+width//2, my+height//2), fill="#153431")
+        if height >= 10:
+            pen.ellipse((mx-width//4, my+1, mx+width//4, my+height//2-1), fill="#dc937d")
+    else:
+        pen.arc((mx-8, my-6, mx+8, my+2), 10, 170, fill="#214640", width=2)
+    wave = math.sin(t)
+    angle = {"listening": -7+2*wave, "thinking": 6+5*wave, "connecting": 4*wave,
+             "approval": -10, "error": 9, "setup": -4, "happy": 10*wave}.get(state, 0)
+    lift = {"listening": 3*wave, "thinking": 2*math.cos(t), "connecting": 5*wave,
+            "happy": 12*abs(wave)}.get(state, 0)
+    height = 197 if state in CARD else 218
+    if state == "muted":
+        body = ImageEnhance.Color(body).enhance(.18)
+        height -= 15
+    body = body.resize((round(w*height/h), height), Image.Resampling.LANCZOS)
+    body = body.rotate(angle, Image.Resampling.BICUBIC, expand=True)
+    cx = 194 if state in CARD else 384
+    canvas.paste(body, (cx-body.width//2, round(169-body.height/2-lift)), body)
+    return canvas
+
+
+def orb(state, t, shape):
+    width, height = SHAPES[shape]
+    x0 = 194 if state in CARD else 384
+    radius = 78 if state in CARD else 92
+    pulse = {"listening": .045, "thinking": .02, "connecting": .085, "happy": .06}.get(state, 0)
+    x = (X-x0) / (radius*(1+pulse*math.sin(t)+width*.002))
+    y = (Y-168) / (radius*(1+pulse*math.sin(t)+height*.005))
+    distance = np.hypot(x, y)
+    z = np.sqrt(np.maximum(0, 1-distance**2))
+    tilt = {"thinking": .65, "approval": -.5, "setup": .1}.get(state, .3)
+    motion = 2*t if state == "thinking" else t
+    band = y + tilt*x + .15*np.sin(4*x+1.8*y+.9*math.sin(motion)) + .12*np.sin(7*x+2*z+.7*math.cos(motion))
+    u = np.clip(.47+.69*band+.12*(1-z)+height*.008, 0, 1)
+    rgb = np.stack([np.interp(u, [0,.18,.34,.46,.60,.83,1], c) for c in RAMP.T], axis=-1)
+    rgb *= (.83+.17*z)[..., None]
+    if state == "muted":
+        rgb = rgb.mean(axis=-1, keepdims=True)*.65
+    if state == "error":
+        rgb = rgb[..., ::-1]
+    alpha = np.clip((1-distance)*radius+.5, 0, 1)[..., None]
+    return Image.fromarray(np.uint8(BACKGROUND+(rgb-BACKGROUND)*alpha))

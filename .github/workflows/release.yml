@@ -108,6 +108,7 @@ jobs:
             dist/install.sh
             dist/install.ps1
             dist/SHA256SUMS
+            dist/screenpacks/*.screenpack.tar.gz
             dist/screenpacks/screenpacks.json
             dist/screenpacks/*.preview.png
           if-no-files-found: error
@@ -138,4 +139,4 @@ jobs:
             dist/companion-0.2.2.screenpack.tar.gz \
             dist/echo-setup-*-linux-x86_64 dist/echo-setup-*-windows-x86_64.exe \
             dist/install.sh dist/install.ps1 dist/SHA256SUMS \
-            dist/screenpacks/screenpacks.json dist/screenpacks/*.preview.png --verify-tag --notes-from-tag
+            dist/screenpacks/*.screenpack.tar.gz dist/screenpacks/screenpacks.json dist/screenpacks/*.preview.png --verify-tag --notes-from-tag

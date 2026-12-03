@@ -64,7 +64,7 @@ def verify(stage, dist, tag, repository):
     index = json.loads((stage / "screenpacks.json").read_bytes())
     check_schema(json.loads(SCHEMA.read_bytes()), index)
     base = f"https://github.com/{repository}/releases/download/{tag}/"
-    expected = {"default": tag[1:], "companion": "0.2.2"}
+    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.1.0", "voice-orb": "1.1.0"}
     require(len(index["packs"]) == len(expected), "wrong number of packs")
     require({row["name"]: row["version"] for row in index["packs"]} == expected,
             "wrong pack identities")
@@ -72,6 +72,17 @@ def verify(stage, dist, tag, repository):
     for row in index["packs"]:
         stem = f"{row['name']}-{row['version']}"
         archive = dist / (stem + SUFFIX)
+        if row["name"] in ("voice-orb", "dots"):
+            archive = stage / archive.name
+            previews.add(archive.name)
+            with tarfile.open(archive) as pack:
+                character = json.load(pack.extractfile("pack.json"))["character"]
+                shapes = character["mouth"]
+                require(set(shapes) == set(("closed", "half", "open", *"aiueo")), "missing speech shape")
+                require(len({pack.extractfile(file).read() for file in shapes.values()}) == 8,
+                        "repeated speech artwork")
+                require(set(character["states"]) >= {"speaking", "listening", "thinking", "connecting",
+                                                      "setup", "approval", "error", "muted"}, "missing state")
         still = stem + ".preview.png"
         require(row["asset_url"] == base + archive.name, "wrong archive URL")
         require(row["preview_url"] == base + still, "wrong preview URL")

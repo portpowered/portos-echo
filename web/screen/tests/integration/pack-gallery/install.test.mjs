@@ -46,7 +46,7 @@ async function paired(t) {
 
 async function openGallery(page) {
     await browse(page).click();
-    await status(page, "2 screen packs").waitFor();
+    await status(page, "4 screen packs").waitFor();
 }
 
 async function tap(page, statusCode = 202) {
