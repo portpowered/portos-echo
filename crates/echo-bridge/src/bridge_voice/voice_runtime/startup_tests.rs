@@ -6,6 +6,7 @@ use echo_codex::{
     codex_supervisor::{HomeMode, LocalGeneration, LocalHome, LocalLauncher, Supervisor, SupervisorConfig},
 };
 use echo_config::BridgeConfig;
+use echo_core_api::{Clock as _, SystemClock};
 use echo_link::fake::{Command, FakeConnector, Observer};
 use serde_json::{Value, json};
 use std::{
@@ -191,16 +192,15 @@ impl Fixture {
         trace.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
-    #[allow(clippy::disallowed_methods, reason = "Host time for test")]
     async fn until(&self, event: &str, count: usize) -> Vec<Value> {
-        let ceiling = std::time::Instant::now();
+        let ceiling = SystemClock.now().monotonic + Duration::from_secs(8);
         loop {
             let rows: Vec<_> = self.rows().into_iter().filter(|row| row["event"] == event).collect();
             if rows.len() >= count {
                 return rows;
             }
             assert!(
-                ceiling.elapsed() < Duration::from_secs(8),
+                SystemClock.now().monotonic < ceiling,
                 "waiting for {event}: {:?}",
                 self.rows()
             );

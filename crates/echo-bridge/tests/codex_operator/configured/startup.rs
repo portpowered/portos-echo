@@ -1,6 +1,5 @@
 //! T3 startup overlay validation through the delivered CLI.
 use super::*;
-use std::time::Duration;
 
 // Exercise each rejected file through the delivered CLI, paired SSE and loopback peers.
 #[tokio::test]
