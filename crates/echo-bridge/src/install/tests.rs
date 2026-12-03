@@ -358,7 +358,7 @@ fn check_metadata(fixture: &Fixture) {
     ] {
         let metadata = fs::metadata(fixture.path(format!("{START}/{name}"))).unwrap();
         assert_eq!(files::mode(&metadata), expected, "{name}");
-        if name != "bin/current" {
+        if !matches!(name, "bin/current" | "bin/boot") {
             OWNERS.with(|owners| assert_eq!(owners.lock().unwrap()[&metadata.ino()], owner, "{name}"));
         }
     }

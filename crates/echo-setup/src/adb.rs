@@ -235,12 +235,18 @@ fn text_safe(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn a2_command(operation: &str) -> String {
+    const BIN: &str = "/data/local/echo/bin";
     const BOOT: &str = "/data/local/echo/bin/boot";
+    // `boot` is one file, or a second link to the current or previous release
+    // in the same root-owned directory; never a link from anywhere else.
     format!(
-        "for p in /data/local/echo /data/local/echo/bin; do test ! -L \"$p\" && test -d \"$p\" \
+        "for p in /data/local/echo {BIN}; do test ! -L \"$p\" && test -d \"$p\" \
         && test \"$(stat -c %u:%g:%a \"$p\")\" = 0:0:755 || exit 1; done; \
-        test ! -L {BOOT} && test -f {BOOT} && test \"$(stat -c %u:%g:%h:%a {BOOT})\" = 0:0:1:755 \
-        && exec {BOOT} install --host {operation}"
+        test ! -L {BOOT} && test -f {BOOT} || exit 1; \
+        case \"$(stat -c %u:%g:%h:%a {BOOT})\" in 0:0:1:755) ;; \
+        0:0:2:755) test {BOOT} -ef {BIN}/current || test {BOOT} -ef {BIN}/previous || exit 1 ;; \
+        *) exit 1 ;; esac; \
+        exec {BOOT} install --host {operation}"
     )
 }
 
@@ -327,6 +333,69 @@ mod tests {
         assert!(text_safe(b"\"\\u001a\\r\"\n"));
         assert!(!text_safe(b"line\r\n"));
         assert!(!text_safe(b"prefix\x1asuffix"));
+    }
+
+    #[test]
+    fn a2_guard_runs_boot_only_as_its_own_file_or_a_release_link() {
+        use std::os::unix::fs::PermissionsExt as _;
+        struct Root(std::path::PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        impl Root {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+        }
+        let root = Root(std::env::temp_dir().join(format!("echo-setup-a2-guard-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(root.path());
+        let bin = root.path().join("data/local/echo/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for dir in [bin.parent().unwrap(), bin.as_path()] {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let file = |name: &str| {
+            let path = bin.join(name);
+            std::fs::write(&path, b"release").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        // Ownership is the device's; the layout and link checks run as written.
+        let guard = || {
+            let command = a2_command("owner")
+                .replace("/data/local", &root.path().join("data/local").display().to_string())
+                .replace(
+                    &format!("exec {} install --host owner", bin.join("boot").display()),
+                    "echo ok",
+                );
+            let shim = format!(
+                "stat() {{ format=$2; shift 2; command stat -c \"0:0:${{format#%u:%g:}}\" \"$@\"; }}; {command}"
+            );
+            let output = std::process::Command::new("sh").args(["-c", &shim]).output().unwrap();
+            output.status.success() && output.stdout == b"ok\n"
+        };
+        let current = file("current");
+        let boot = file("boot");
+        assert!(guard(), "a file of its own");
+        std::fs::remove_file(&boot).unwrap();
+        std::fs::hard_link(&current, &boot).unwrap();
+        assert!(guard(), "a second link to current");
+        std::fs::remove_file(&current).unwrap();
+        std::fs::rename(&boot, bin.join("previous")).unwrap();
+        std::fs::hard_link(bin.join("previous"), &boot).unwrap();
+        assert!(guard(), "a second link to previous");
+
+        std::fs::remove_file(bin.join("previous")).unwrap();
+        std::fs::hard_link(&boot, root.path().join("elsewhere")).unwrap();
+        assert!(!guard(), "a second link outside the release directory");
+        std::fs::remove_file(root.path().join("elsewhere")).unwrap();
+        std::fs::hard_link(&boot, bin.join("next")).unwrap();
+        assert!(!guard(), "a second link under another name");
+        file("current");
+        std::fs::hard_link(&boot, bin.join("previous")).unwrap();
+        assert!(!guard(), "a third link");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use echo_boot::Result;
+use echo_boot::{Result, layout};
 use rustix::fs::{self as unix, CWD, Mode, OFlags};
 use sha2::{Digest as _, Sha256};
 
@@ -64,7 +64,11 @@ impl Files<'_> {
     pub(super) fn trusted_file(&self, path: &Path) -> Result<File> {
         let parent = self.protected(path.parent().ok_or("file parent missing")?)?;
         let name = path.file_name().ok_or("file name missing")?;
-        let file = read_at(&parent, Path::new(name))?;
+        let file = if path.parent() == Some(self.path(layout::ROOT).join(layout::BIN).as_path()) {
+            read_release_at(&parent, name)?
+        } else {
+            read_at(&parent, Path::new(name))?
+        };
         let meta = file.metadata().map_err(|_| "inspect trusted file")?;
         if meta.uid() != self.root_uid || meta.mode() & 0o7022 != 0 {
             return Err("untrusted file");
@@ -153,6 +157,46 @@ pub(super) fn read_at(dir: impl std::os::fd::AsFd, path: &Path) -> Result<File> 
     } else {
         Err("unsafe install file")
     }
+}
+
+/// As `read_at`, except that a release slot and `bin/boot` may be two links to
+/// one file in the release directory (`layout::RELEASE_LINKS`).
+fn read_release_at(dir: &File, name: &OsStr) -> Result<File> {
+    let file = unix::openat(dir, name, OPEN | OFlags::RDONLY, Mode::empty())
+        .map(File::from)
+        .map_err(|_| "open install file")?;
+    let meta = file.metadata().map_err(|_| "inspect install file")?;
+    let own = unix::fstat(&file).map_err(|_| "inspect install file")?;
+    let allowed = name.to_str().is_some_and(|name| {
+        layout::release_links_allowed(name, meta.nlink(), |other| {
+            unix::statat(dir, other, unix::AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|link| {
+                unix::FileType::from_raw_mode(link.st_mode) == unix::FileType::RegularFile
+                    && link.st_dev == own.st_dev
+                    && link.st_ino == own.st_ino
+            })
+        })
+    });
+    if meta.is_file() && allowed {
+        Ok(file)
+    } else {
+        Err("unsafe install file")
+    }
+}
+
+/// Makes `bin/boot` a second link to the release slot `slot` (see
+/// `layout::RELEASE_LINKS`). Linking happens under a transient name that the
+/// supervisor clears at start, then a rename publishes it.
+pub(super) fn link_boot(bin: &Path, slot: &str) -> Result<()> {
+    let boot = bin.join(layout::BOOT);
+    let wanted = fs::symlink_metadata(bin.join(slot)).map_err(|_| "inspect boot release")?;
+    if fs::symlink_metadata(&boot).is_ok_and(|meta| meta.dev() == wanted.dev() && meta.ino() == wanted.ino()) {
+        // Renaming a link over another link to the same file changes nothing.
+        return Ok(());
+    }
+    let temp = bin.join(layout::BOOT_LINK);
+    remove(&temp)?;
+    fs::hard_link(bin.join(slot), &temp).map_err(|_| "link boot release")?;
+    rename(&temp, &boot)
 }
 
 pub(super) fn read_text(file: File, limit: u64) -> Result<String> {
