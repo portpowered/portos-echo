@@ -418,9 +418,12 @@ Measured on update 2 (main 27b50222). Prompts were played through the Ring camer
 | C1 | PASS 10/10 | P1 2, P2 3 | P1 234/245, P2 111/118 | P2 was cut by "Stop."; `cleared` = `cut`; the reply to "Stop." was counted apart (`after_cut=1`) |
 | C2 | PASS 10/10 | P1 2, P2 2, P3–P5 1 | P1–P5 at most 207/215 | `lang`: P3 `ja`, P4 `zh-hans`, P5 `ko`, each annotated; `dropped` 0 everywhere |
 
-- **Resident memory.** VmRSS of the two bridge processes, before P1 and after P5: 45,056 to 45,148 kB, and 39,796 to 41,880 kB. That is about 2.1 MB after the first CJK answers.
-- **Ring snapshots.** Viewed, then deleted. The strip was at the bottom of the screen, below the face and clear of the clock, with at most two lines. The CJK lines showed their readings above the text.
-- **Wake clip lesson.** The wake take must be a single utterance. A take that held a stray second utterance after "Computer." got its own reply, which added a row to every prompt.
+- **Resident memory.** VmRSS of the two bridge processes, before P1 and after P5: 45,056 to 45,148 kB, and 39,796 to
+  41,880 kB. That is about 2.1 MB after the first CJK answers.
+- **Ring snapshots.** Viewed, then deleted. The strip was at the bottom of the screen, below the face and clear of the
+  clock, with at most two lines. The CJK lines showed their readings above the text.
+- **Wake clip lesson.** The wake take must be a single utterance. A take that held a stray second utterance after
+  "Computer." got its own reply, which added a row to every prompt.
 
 ## A2 update and the Codex asset (2026-12-03)
 
