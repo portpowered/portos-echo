@@ -105,6 +105,10 @@ async fn t3_graceful_shutdown_delivers_committed_failure_before_stream_eof() -> 
     // Hold the observer until teardown completes: it must receive the actual
     // committed Error frame, even when no client read races server shutdown.
     assert_eq!(server.shutdown_gracefully().await?, 0);
+    // The listener closed before shutdown returned: its address binds again
+    // at once, and stays held, so no other socket can answer for the server.
+    // A connect probe instead could reach any process that took the freed port.
+    let _closed = TcpListener::bind(address).await?;
     for (index, state) in states.into_iter().enumerate() {
         assert_eq!(
             frame(&mut stream).await?,
@@ -117,7 +121,6 @@ async fn t3_graceful_shutdown_delivers_committed_failure_before_stream_eof() -> 
     let mut tail = String::new();
     stream.read_to_string(&mut tail).await?;
     assert!(!tail.contains("data:"));
-    assert!(tokio::net::TcpStream::connect(address).await.is_err());
     Ok(())
 }
 
