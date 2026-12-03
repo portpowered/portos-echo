@@ -27,6 +27,8 @@ use super::{
     volume::{self, Kernel, Marks, Mount},
 };
 
+mod fork_tree;
+
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -254,6 +256,10 @@ impl System for Android {
             std::thread::sleep(Duration::from_millis(50));
         }
         Err("legacy init service did not settle")
+    }
+
+    fn stop_fork_tree(&mut self) -> Result<()> {
+        fork_tree::stop(Path::new("/proc"), &fork_tree::ROOTS, DEADLINE).map(drop)
     }
 
     fn label(&mut self, path: &Path, original: Option<&Path>) -> Result<()> {

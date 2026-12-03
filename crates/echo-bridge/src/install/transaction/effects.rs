@@ -118,6 +118,10 @@ pub(super) fn set_fork(ops: &mut impl System, initial: Services, restoring: bool
             ops.set_service(name, target)?;
         }
     }
+    if !restoring {
+        // The fork's bridge outlives its init services, and its data must be still.
+        ops.stop_fork_tree()?;
+    }
     Ok(())
 }
 pub(super) fn missing_layout<'a>(files: &Files<'_>, paths: &'a Paths) -> Result<Vec<&'a Path>> {
