@@ -733,12 +733,14 @@ main.settings-open {
 }
 /* The agent's speech, timed to its sound: page chrome over the face, clear of
    the clock (the script places it), at most two lines with the newest at the
-   bottom. Ruby readings get room above their line. */
+   bottom. Ruby readings get room above their line. The backing's top and
+   bottom are borders, not padding: overflow clips at the padding box, so an
+   older line never shows through the backing above the two that fit. */
 .caption-strip {
     position: fixed;
     left: 24px;
     right: 24px;
-    bottom: 24px;
+    bottom: 16px;
     z-index: 2;
     box-sizing: border-box;
     width: fit-content;
@@ -748,9 +750,12 @@ main.settings-open {
     max-height: calc(2lh + 16px);
     overflow: hidden;
     margin-inline: auto;
-    padding: 8px 20px;
+    padding: 0 20px;
+    border-block: 8px solid
+        color-mix(in srgb, var(--color-background) 80%, transparent);
     border-radius: 16px;
-    background: color-mix(in srgb, var(--color-background) 80%, transparent);
+    background: color-mix(in srgb, var(--color-background) 80%, transparent)
+        padding-box;
     color: var(--color-foreground);
     font-family: var(--font-sans);
     font-size: 30px;

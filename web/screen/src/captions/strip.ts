@@ -11,12 +11,11 @@ const LANGS: Record<CaptionLang, string> = {
     "zh-hant": "zh-Hant",
     ko: "ko",
 };
-// The strip's gap to the page edges and to the clock it keeps clear of.
+// The strip's gap to the page's sides and bottom, and to the clock it keeps
+// clear of.
 const EDGE_PX = 24;
+const BOTTOM_PX = 16;
 const GAP_PX = 12;
-// A clock right of this share of the width sits in a corner: the strip
-// narrows instead of rising.
-const CORNER_SHARE = 0.6;
 // How long the strip fades before its text goes.
 export const FADE_MS = 150;
 const CLOCKS = ".pack-clock, .pack-date, .home-clock";
@@ -49,22 +48,27 @@ function lineNode(shown: ShownLine): HTMLElement {
     return node;
 }
 
-// Keep clear of a clock along the bottom: rise above a centred one, narrow
-// away from one in a corner.
+// Keep clear of a clock along the bottom: a clock in a bottom corner (wholly
+// on one side of the centre line) leaves the strip the width between the
+// corners; a clock across the centre line lifts the strip above it.
 function place(strip: HTMLElement): void {
     const width = window.innerWidth;
     const height = window.innerHeight;
-    let bottom = EDGE_PX;
-    let side = EDGE_PX;
+    let bottom = BOTTOM_PX;
+    let left = EDGE_PX;
+    let right = EDGE_PX;
     for (const clock of document.querySelectorAll<HTMLElement>(CLOCKS)) {
         const box = clock.getBoundingClientRect();
         if (!box.width || !box.height || box.top < height / 2) continue;
-        if (box.left >= width * CORNER_SHARE)
-            side = Math.max(side, width - box.left + GAP_PX);
+        if (box.left >= width / 2)
+            right = Math.max(right, width - box.left + GAP_PX);
+        else if (box.right <= width / 2)
+            left = Math.max(left, box.right + GAP_PX);
         else bottom = Math.max(bottom, height - box.top + GAP_PX);
     }
     strip.style.bottom = `${bottom}px`;
-    strip.style.left = strip.style.right = `${side}px`;
+    strip.style.left = `${left}px`;
+    strip.style.right = `${right}px`;
 }
 
 export function mountCaptions(root: HTMLElement, stream: StreamEvents) {

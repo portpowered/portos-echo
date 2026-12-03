@@ -85,6 +85,21 @@ for await (const command of createInterface({ input: process.stdin })) {
     const [verb, name] = command.trim().split(/\s+/);
     if (verb === "shot" && /^[a-z0-9-]+$/.test(name ?? "")) {
         await mkdir(shots, { recursive: true });
+        // A strip that just emptied is still fading: shoot it settled.
+        await page.waitForFunction(() => {
+            const strip = document.querySelector(".caption-strip");
+            return (
+                strip.hasAttribute("data-shown") || strip.childElementCount === 0
+            );
+        });
+        await page.evaluate(() =>
+            Promise.all(
+                document
+                    .querySelector(".caption-strip")
+                    .getAnimations()
+                    .map((animation) => animation.finished),
+            ),
+        );
         await page.screenshot({
             path: fileURLToPath(new URL(`${name}.png`, shots)),
         });
