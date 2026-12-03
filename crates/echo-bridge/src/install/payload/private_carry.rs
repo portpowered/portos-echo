@@ -7,6 +7,7 @@ const ADAPTER: &str = include_str!("../../../../../scripts/echo-install-setup.sh
 pub(super) fn retain_capability() {
     // The host detects these bytes in the verified candidate, even after stripping.
     std::hint::black_box(b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1");
+    std::hint::black_box(b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2");
 }
 
 pub(super) fn disposable(path: &Path, kind: FileType) -> bool {
@@ -60,6 +61,7 @@ mod tests {
     fn private_carry_policy_matches_each_class_and_kind() {
         for (path, kind) in [
             ("codex-home/.tmp", FileType::Directory),
+            ("codex-home/tmp", FileType::Directory),
             ("codex-home/cache", FileType::Directory),
             ("codex-home/logs_2.sqlite", FileType::RegularFile),
             ("codex-home/logs_2.sqlite-wal", FileType::RegularFile),
@@ -88,6 +90,8 @@ mod tests {
             "codex-home/credentials/logs_2.sqlite",
             "codex-home/logs_2.sqlite.backup",
             "codex-home/credentials/cache",
+            "codex-home/credentials/tmp",
+            "snapshots/codex-home/tmp",
             "snapshots/codex-home/cache",
             "audit/bridge.log.1",
             "bridge.log",

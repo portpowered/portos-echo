@@ -15,8 +15,11 @@ setup_observation() {
       exit 0
       ;;
     install-capacity)
-      [ "$#" = 2 ] || exit 1
-      setup_install_capacity /data/local "$2" 2>/dev/null || exit 1
+      case "$#:${2:-}:${3:-}" in
+        2:a2: | 2:legacy: | 3:a2:strict-tmp) ;;
+        *) exit 1 ;;
+      esac
+      setup_install_capacity /data/local "$2" "${3:-}" 2>/dev/null || exit 1
       exit 0
       ;;
     install-free)
@@ -191,6 +194,7 @@ setup_capacity_tree() (
 setup_private_carry_policy() {
   cat <<'PRIVATE_CARRY_POLICY'
 d tmp codex-home/.tmp
+d tmp codex-home/tmp
 d cache codex-home/cache
 f sqlite codex-home/logs_*.sqlite
 f sqlite codex-home/logs_*.sqlite-wal
@@ -206,6 +210,8 @@ setup_capacity_classes() (
   private=$1
   {
     setup_private_carry_policy | while read -r kind class pattern; do
+      # Keep the historical diagnostics. The new tmp tree may contain links.
+      [ "$pattern" != codex-home/tmp ] || continue
       entry=$private/$pattern
       if [ "$kind" = d ]; then
         bytes=0
@@ -239,30 +245,33 @@ setup_capacity_classes() (
 )
 
 setup_capacity_private() (
-  private=$1 mode=$2
+  private=$1 mode=$2 prune_tmp=$3
   set -- -o -path "$private/run" -o -path "$private/bridge.pid" -o -path "$private/bridge.trace" \
     -o -path "$private/stop" -o -path "$private/finished"
-  if [ "$mode" = filtered ]; then
-    policy=$(setup_private_carry_policy) || return 1
-    while read -r kind class pattern; do
-      entry=$private/$pattern
-      if [ "$kind" = d ]; then
-        set -- "$@" -o -type d -path "$entry"
-      else
-        # find's -path wildcard can span slashes. Match only the named parent's leaves.
-        set -- "$@" -o -type f -path "$entry" ! -path "${entry%/*}/*/*"
-      fi
-    done <<EOF
+  policy=$(setup_private_carry_policy) || return 1
+  while read -r kind class pattern; do
+    if [ "$pattern" = codex-home/tmp ]; then
+      [ "$prune_tmp" = 1 ] || continue
+    else
+      [ "$mode" = filtered ] || continue
+    fi
+    entry=$private/$pattern
+    if [ "$kind" = d ]; then
+      set -- "$@" -o -type d -path "$entry"
+    else
+      # find's -path wildcard can span slashes. Match only the named parent's leaves.
+      set -- "$@" -o -type f -path "$entry" ! -path "${entry%/*}/*/*"
+    fi
+  done <<EOF
 $policy
 EOF
-  fi
   setup_capacity_tree "$private" "$@"
 )
 
 setup_capacity_carry() (
   local_data=$1
   route=$2
-  mode=$3
+  mode=$3 carry_private=$4 prune_tmp=$5
   source=$local_data/echo-bridge
   private=$source/private
   case $route in
@@ -282,8 +291,8 @@ setup_capacity_carry() (
       if [ ! -e "$target/home" ] && [ ! -L "$target/home" ]; then
         set -- "$source/home"
       fi
-      if [ ! -e "$target/private" ] && [ ! -L "$target/private" ]; then
-        setup_capacity_private "$private" "$mode" || return 1
+      if [ "$carry_private" = 1 ]; then
+        setup_capacity_private "$private" "$mode" "$prune_tmp" || return 1
       fi
       ;;
     *) return 1 ;;
@@ -295,7 +304,7 @@ setup_capacity_carry() (
 )
 
 setup_install_capacity() (
-  local_data=$1 route=$2
+  local_data=$1 route=$2 strict=${3:-}
   source=$local_data/echo-bridge
   private=$source/private
   home=$private/codex-home
@@ -305,12 +314,23 @@ setup_install_capacity() (
       test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
     fi
   done
+  carry_private=0 prune_tmp=0
+  if [ "$route" = a2 ]; then
+    test ! -L "$home/tmp" || return 1
+    if [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
+      carry_private=1
+      # Use the same opt-in to pruning for both walks, even if tmp appears mid-probe.
+      if [ -z "$strict" ] && [ -d "$home/tmp" ]; then
+        prune_tmp=1
+      fi
+    fi
+  fi
   free=$(sh -c "$(setup_disk_command)") || return 1
-  carry=$(setup_capacity_carry "$local_data" "$route" full | setup_capacity_sum) || return 1
+  carry=$(setup_capacity_carry "$local_data" "$route" full "$carry_private" "$prune_tmp" | setup_capacity_sum) || return 1
   filtered=$carry
-  if [ "$route" = a2 ] && [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
+  if [ "$carry_private" = 1 ]; then
     # Cache diagnostics can change independently while the bridge is running.
-    filtered=$(setup_capacity_carry "$local_data" "$route" filtered | setup_capacity_sum) || return 1
+    filtered=$(setup_capacity_carry "$local_data" "$route" filtered "$carry_private" "$prune_tmp" | setup_capacity_sum) || return 1
   fi
   classes=$(setup_capacity_classes "$private") || return 1
   read -r tmp cache sqlite logs trace <<EOF
@@ -319,6 +339,9 @@ EOF
   printf 'disk_free_kib=%s\ncarry_present_bytes=%s\ncarry_filtered_bytes=%s\n' "$free" "$carry" "$filtered"
   printf 'codex-home/.tmp_bytes=%s\ncodex-home/cache_bytes=%s\ncodex-home/logs_*.sqlite_bytes=%s\n' "$tmp" "$cache" "$sqlite"
   printf 'bridge.log_rotations_bytes=%s\nbridge.trace_rotations_bytes=%s\n' "$logs" "$trace"
+  if [ "$prune_tmp" = 1 ]; then
+    printf 'codex-home/tmp_pruned=1\n'
+  fi
 )
 
 setup_doctor() {

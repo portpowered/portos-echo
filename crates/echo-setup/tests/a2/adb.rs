@@ -93,6 +93,11 @@ fn capacity(root: &Path, command: &str) -> io::Result<bool> {
     if !command.starts_with("sh -s -- --device install-capacity ") {
         return Ok(false);
     }
+    #[cfg(target_os = "linux")]
+    if root.join("free-kib").is_file() {
+        driver::adapter(root, command)?;
+        return Ok(true);
+    }
     io::copy(&mut io::stdin().lock(), &mut io::sink())?;
     notify(root, "capacity-barrier", b"ready")?;
     if root.join("capacity-failed").exists() {
@@ -101,11 +106,6 @@ fn capacity(root: &Path, command: &str) -> io::Result<bool> {
     let report = root.join("capacity");
     if report.exists() {
         io::stdout().write_all(&fs::read(report)?)?;
-        return Ok(true);
-    }
-    #[cfg(target_os = "linux")]
-    if root.join("free-kib").is_file() {
-        driver::capacity(root, command)?;
         return Ok(true);
     }
     writeln!(

@@ -1,5 +1,5 @@
 //! Check the complete removal set before unlinking anything. Resolve children
-//! relative to open directories and refuse links, special files and foreign devices.
+//! relative to open directories. Only descendants of Codex tmp may be symlinks.
 use std::{ffi::OsString, fs::File, os::unix::ffi::OsStrExt as _, path::Path};
 
 use super::super::{files, payload::private_carry};
@@ -51,11 +51,20 @@ struct Candidate<'a> {
     name: OsString,
     kind: FileType,
     class: usize,
+    allow_links: bool,
 }
 
 impl Candidate<'_> {
     fn visit(&self, device: Dev, removed: Option<&mut u64>) -> Result<()> {
-        visit(self.parent, Path::new(&self.name), device, Some(self.kind), 0, removed)
+        visit(
+            self.parent,
+            Path::new(&self.name),
+            device,
+            Some(self.kind),
+            0,
+            self.allow_links,
+            removed,
+        )
     }
 }
 
@@ -63,12 +72,14 @@ fn candidates<'a>(parent: &'a File, relative: &Path) -> Result<Vec<Candidate<'a>
     let mut result = Vec::new();
     for name in names(parent)? {
         let name = name?;
-        if let Some((kind, class)) = private_carry::class(&relative.join(&name)) {
+        let path = relative.join(&name);
+        if let Some((kind, class)) = private_carry::class(&path) {
             result.push(Candidate {
                 parent,
                 name,
                 kind,
                 class,
+                allow_links: path == Path::new("codex-home/tmp"),
             });
         }
     }
@@ -90,6 +101,7 @@ fn visit(
     device: Dev,
     expected: Option<FileType>,
     depth: u8,
+    allow_links: bool,
     mut removed: Option<&mut u64>,
 ) -> Result<()> {
     let meta = unix::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| UNSAFE)?;
@@ -107,6 +119,7 @@ fn visit(
                     device,
                     None,
                     depth + 1,
+                    allow_links,
                     removed.as_deref_mut(),
                 )?;
             }
@@ -120,6 +133,11 @@ fn visit(
                 let next = total.checked_add(size).ok_or(UNSAFE)?;
                 unix::unlinkat(parent, name, AtFlags::empty()).map_err(|_| "remove cache file")?;
                 *total = next;
+            }
+        }
+        FileType::Symlink if allow_links && depth > 0 => {
+            if removed.is_some() {
+                unix::unlinkat(parent, name, AtFlags::empty()).map_err(|_| "remove cache link")?;
             }
         }
         _ => return Err(UNSAFE),

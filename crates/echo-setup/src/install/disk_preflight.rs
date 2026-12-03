@@ -5,12 +5,14 @@ use crate::{
     adb::Adb,
     cli::{InstallPath, Options},
 };
-use std::{fs, io::Read as _, path::Path, time::Duration};
+use std::{fs, future::Future, io::Read as _, path::Path, time::Duration};
 
 const MIB: u64 = 1024 * 1024;
 const MARGIN: u64 = 64 * MIB;
 const UNVERIFIED: Failure = Failure("device_space_unverified");
 const FILTER_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
+const TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2";
+const TMP_PRUNED: &str = "codex-home/tmp_pruned";
 const FIELDS: [&str; 8] = [
     "disk_free_kib",
     "carry_present_bytes",
@@ -33,13 +35,23 @@ struct Observation {
     available: u64,
     carried: u64,
     classes: [u64; 5],
+    tmp_pruned: bool,
 }
 
 impl Observation {
     fn parse(frame: &str, use_filtered: bool) -> Option<Self> {
         let mut fields = [None; FIELDS.len()];
-        for line in frame.lines() {
+        let mut tmp_pruned = false;
+        let mut lines = frame.lines().peekable();
+        while let Some(line) = lines.next() {
             let (name, value) = line.split_once('=')?;
+            if name == TMP_PRUNED {
+                if value != "1" || lines.peek().is_some() {
+                    return None;
+                }
+                tmp_pruned = true;
+                continue;
+            }
             let index = FIELDS.iter().position(|field| *field == name)?;
             if fields[index].replace(unsigned(value)?).is_some() {
                 return None;
@@ -65,6 +77,7 @@ impl Observation {
             available: kib.checked_mul(1024)?,
             carried: if use_filtered { filtered } else { carried },
             classes: [tmp, cache, sqlite, log, trace],
+            tmp_pruned,
         })
     }
 
@@ -105,7 +118,7 @@ pub(super) fn unsigned(value: &str) -> Option<u64> {
 }
 
 pub(super) async fn free(adb: &Adb, options: &Options, cancelled: &Cancellation) -> Result<()> {
-    let frame = observe(adb, "install-free", options, cancelled).await?;
+    let frame = within_budget(options, cancelled, observe(adb, "install-free")).await?;
     unsigned(frame.strip_suffix('\n').ok_or(UNVERIFIED)?)
         .and_then(|kib| kib.checked_mul(1024))
         .ok_or(UNVERIFIED)?;
@@ -121,50 +134,77 @@ pub(super) async fn check(
     cancelled: &Cancellation,
 ) -> Result<()> {
     let release = release_bytes(input, path, options.config.as_deref())?;
-    let use_filtered = path == InstallPath::A2 && has_filter(&input.bundle().root.join("bin/echo-bridge"))?;
+    let [filter, tmp] = if path == InstallPath::A2 {
+        capabilities(&input.bundle().root.join("bin/echo-bridge"))?
+    } else {
+        [false; 2]
+    };
+    let observed = within_budget(options, cancelled, capacity(adb, path, filter, filter && tmp)).await?;
+    observed.admit(release, instruct)
+}
+
+async fn capacity(adb: &Adb, path: InstallPath, filter: bool, supports_pruned: bool) -> Result<Observation> {
     let operation = match path {
         InstallPath::Legacy => "install-capacity legacy",
         InstallPath::A2 => "install-capacity a2",
     };
-    let frame = observe(adb, operation, options, cancelled).await?;
-    Observation::parse(&frame, use_filtered)
-        .ok_or(UNVERIFIED)?
-        .admit(release, instruct)
+    let frame = observe(adb, operation).await?;
+    let observed = Observation::parse(&frame, filter).ok_or(UNVERIFIED)?;
+    if !observed.tmp_pruned {
+        return Ok(observed);
+    }
+    if path != InstallPath::A2 {
+        return Err(UNVERIFIED);
+    }
+    if supports_pruned {
+        return Ok(observed);
+    }
+    let strict = observe(adb, "install-capacity a2 strict-tmp").await?;
+    Observation::parse(&strict, filter)
+        .filter(|observation| !observation.tmp_pruned)
+        .ok_or(UNVERIFIED)
 }
 
-async fn observe(adb: &Adb, operation: &str, options: &Options, cancelled: &Cancellation) -> Result<String> {
+async fn within_budget<T>(
+    options: &Options,
+    cancelled: &Cancellation,
+    operation: impl Future<Output = Result<T>>,
+) -> Result<T> {
     cancelled
         .until(async {
             let deadline = Duration::from_secs(options.timeout_seconds);
-            let (success, frame) = tokio::time::timeout(deadline, adb.adapter(operation))
+            tokio::time::timeout(deadline, operation)
                 .await
                 .map_err(|_| UNVERIFIED)?
-                .map_err(|_| UNVERIFIED)?;
-            if !success {
-                return Err(UNVERIFIED);
-            }
-            Ok(frame)
         })
         .await
 }
 
-fn has_filter(path: &Path) -> Result<bool> {
+async fn observe(adb: &Adb, operation: &str) -> Result<String> {
+    let (success, frame) = adb.adapter(operation).await.map_err(|_| UNVERIFIED)?;
+    success.then_some(frame).ok_or(UNVERIFIED)
+}
+
+fn capabilities(path: &Path) -> Result<[bool; 2]> {
     let mut file = fs::File::open(path).map_err(|_| UNVERIFIED)?;
+    let markers = [FILTER_CAPABILITY, TMP_CAPABILITY];
+    let longest = FILTER_CAPABILITY.len().max(TMP_CAPABILITY.len());
+    let mut found = [false; 2];
     let mut buffer = [0; 8192];
     let mut overlap = 0;
     loop {
         let size = file.read(&mut buffer[overlap..]).map_err(|_| UNVERIFIED)?;
         if size == 0 {
-            return Ok(false);
+            return Ok(found);
         }
         let end = overlap + size;
-        if buffer[..end]
-            .windows(FILTER_CAPABILITY.len())
-            .any(|bytes| bytes == FILTER_CAPABILITY)
-        {
-            return Ok(true);
+        for (present, marker) in found.iter_mut().zip(markers) {
+            *present |= buffer[..end].windows(marker.len()).any(|bytes| bytes == marker);
         }
-        overlap = end.min(FILTER_CAPABILITY.len() - 1);
+        if found == [true; 2] {
+            return Ok(found);
+        }
+        overlap = end.min(longest - 1);
         buffer.copy_within(end - overlap..end, 0);
     }
 }
@@ -301,10 +341,17 @@ mod tests {
             FRAME.replace("carry_filtered_bytes=0", "carry_filtered_bytes=1025"),
             format!("{FRAME}disk_free_kib=65537\n"),
             format!("{FRAME}unknown=0\n"),
+            format!("{FRAME}{TMP_PRUNED}=0\n"),
+            format!("{FRAME}{TMP_PRUNED}=01\n"),
+            format!("{TMP_PRUNED}=1\n{FRAME}"),
+            format!("{FRAME}{TMP_PRUNED}=1\n{TMP_PRUNED}=1\n"),
         ] {
             assert!(Observation::parse(&frame, false).is_none(), "{frame}");
         }
         assert_eq!(sum([u64::MAX, 1]), Err(UNVERIFIED));
+        let observed = Observation::parse(&format!("{FRAME}{TMP_PRUNED}=1\n"), true).expect("pruned frame");
+        assert!(observed.tmp_pruned);
+        assert_eq!(observed.carried, 0);
     }
 
     #[test]
@@ -314,10 +361,14 @@ mod tests {
         let path = scratch.0.join("candidate");
         let mut image = vec![0; 8191];
         image.extend_from_slice(FILTER_CAPABILITY);
+        image.resize(2 * 8192 - 1, 0);
+        image.extend_from_slice(TMP_CAPABILITY);
         fs::write(&path, &image)?;
-        assert_eq!(has_filter(&path), Ok(true));
+        assert_eq!(capabilities(&path), Ok([true, true]));
         fs::write(&path, &image[..image.len() - 1])?;
-        assert_eq!(has_filter(&path), Ok(false));
+        assert_eq!(capabilities(&path), Ok([true, false]));
+        fs::write(&path, TMP_CAPABILITY)?;
+        assert_eq!(capabilities(&path), Ok([false, true]));
         Ok(())
     }
 
