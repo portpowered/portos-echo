@@ -10,7 +10,8 @@ use std::sync::{
 pub(crate) const FULL: &str = "port1/principals/p-synthetic/endpoints/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
 pub(crate) const COMPACT: &str = "me/ep/Dx4tPEtaaXiHlqW0w9Lh8A";
 pub(crate) const OTHER: &str = "me/ep/AAAAAAAAAAAAAAAAAAAAAA";
-/// The fake camera's four-byte JPEG, base64.
+/// The fake camera's four-byte JPEG, and the same bytes in base64.
+pub(crate) const JPEG: [u8; 4] = [0xFF, 0xD8, 0xFF, 0xD9];
 pub(crate) const FRAME: &str = "/9j/2Q==";
 
 /// A camera with a shutter and a capture count; it never holds a real frame.
@@ -42,7 +43,7 @@ impl CameraSource for FakeCamera {
         self.captures.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {
             Ok(Sample {
-                jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9],
+                jpeg: JPEG.to_vec(),
                 width: 2,
                 height: 1,
                 sampled_at: crate::bridge_time::now(),
