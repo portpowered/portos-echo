@@ -105,7 +105,7 @@ fn t3_a2_device_ensure_signin_recarries_newer_fork_credentials_and_drops_last_go
     // Carried once: a second sign-in check finds nothing newer and stops nothing.
     let mut again = Vec::new();
     assert_eq!(ensure_signin(&fixture, &mut again), Ok((0, vec!["status"])));
-    assert!(again.is_empty());
+    assert_eq!(again, Vec::<usize>::new());
 }
 
 #[test]
@@ -117,13 +117,13 @@ fn t3_a2_device_ensure_signin_keeps_a2_credentials_the_fork_does_not_lead() {
 
     // Nothing newer: no stop, no change, and the dead chain still needs sign-in.
     assert_eq!(ensure_signin(&fixture, &mut stops), Ok((0, vec!["status", "signin"])));
-    assert!(stops.is_empty());
+    assert_eq!(stops, Vec::<usize>::new());
     assert_eq!(snapshot(fixture.root.path()), before);
 
     // A fork credential that does not say how fresh it is never wins.
     fixture.write(&format!("{FORK}/{AUTH}"), br#"{"last_refresh":"yesterday"}"#);
     assert_eq!(ensure_signin(&fixture, &mut stops), Ok((0, vec!["status", "signin"])));
-    assert!(stops.is_empty());
+    assert_eq!(stops, Vec::<usize>::new());
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn t3_a2_device_ensure_signin_recarries_only_into_the_first_release() {
     let mut stops = Vec::new();
 
     assert_eq!(ensure_signin(&fixture, &mut stops), Ok((0, vec!["status", "signin"])));
-    assert!(stops.is_empty());
+    assert_eq!(stops, Vec::<usize>::new());
     assert_eq!(snapshot(fixture.root.path()), before);
 }
 
