@@ -104,6 +104,7 @@ impl Core {
         self.attach_with(cancel, false, false)
     }
 
+    #[cfg(test)]
     pub fn attach_with(&mut self, cancel: watch::Sender<bool>, mouth: bool, captions: bool) -> Option<Client> {
         self.attach_streams(cancel, mouth, captions, false)
     }
