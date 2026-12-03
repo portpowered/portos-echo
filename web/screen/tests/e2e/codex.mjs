@@ -334,6 +334,7 @@ export async function provider(t, remoteBinary) {
         environment(home) {
             return {
                 HOME: home,
+                CODEX_REFRESH_TOKEN_URL_OVERRIDE: origin + "/token",
                 HTTP_PROXY: origin,
                 HTTPS_PROXY: origin,
                 ALL_PROXY: origin,
