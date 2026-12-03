@@ -17,6 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class CameraWire {
     static final String NONCE = "X-Echo-Camera-Nonce";
     static final String PROOF = "X-Echo-Camera-Proof";
+    static final String CAPTURE = "X-Echo-Camera-Capture";
     static final int MAX_JPEG = 4 * 1024 * 1024;
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern PROOF_TEXT = Pattern.compile("[0-9a-f]{64}");
@@ -47,9 +48,12 @@ final class CameraWire {
         return hex(sign("app", "attach"));
     }
 
-    String result(String id, String contentType, String width, String height, String sampledAt, byte[] body)
-            throws GeneralSecurityException {
-        return hex(sign("app", "result", id, contentType, width, height, sampledAt, hex(digest(body))));
+    /** The capture report, when present, is signed after the body digest. */
+    String result(String id, String contentType, String width, String height, String sampledAt, byte[] body,
+            String capture) throws GeneralSecurityException {
+        String digest = hex(digest(body));
+        return hex(capture == null ? sign("app", "result", id, contentType, width, height, sampledAt, digest)
+                : sign("app", "result", id, contentType, width, height, sampledAt, digest, capture));
     }
 
     final class Stream {
