@@ -380,9 +380,10 @@ class EndCall(Delegation):
 def runner_prompt(body, previous):
     prompt = body.get('instructions')
     if prompt is None:
-        first = body['input'][0]
-        assert first['role'] == 'developer', 'runner prompt was not a developer message'
-        prompt = first['content'][0]['text']
+        messages = [item for item in body['input']
+                    if item.get('type') == 'message' and item.get('role') == 'developer' and item.get('content')]
+        assert messages, 'missing runner developer message'
+        prompt = messages[0]['content'][0]['text']
     assert previous is None or prompt == previous, 'runner prompt changed across model requests'
     return prompt
 
