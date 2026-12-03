@@ -1,16 +1,12 @@
-//! T3: real Settings dispatch and Codex wire across failed replacement recovery.
-use super::super::tools::Media;
+//! T3: real Settings dispatch and typed Codex catalog across failed replacement recovery.
 use super::*;
-use echo_bridge::{bridge_settings::SettingsHost, bridge_voice::RuntimeCompletion};
+use crate::{bridge_settings::SettingsHost, bridge_voice::RuntimeCompletion};
 use echo_config::{EffectiveConfig, MuseConfig, SettingsOverlay};
-use echo_media::PeerState;
-use std::sync::{Arc, OnceLock};
 
 #[tokio::test]
-#[ignore = "T3 requires Linux openssl and the local Codex operator fixture"]
 async fn t3_settings_muse_clear_withdraws_next_catalog_after_failed_replacement() {
-    let fixture = Fixture::new("chatgpt");
-    let mut startup = settings_startup(&fixture);
+    let fixture = Fixture::new(Scenario::MuseReplacement);
+    let mut startup = settings_startup(&fixture, None);
     let muse = configure(&fixture, &mut startup);
     let base = startup.base.clone();
     let home = base.home.as_ref().unwrap().dir.clone();
@@ -82,11 +78,6 @@ fn configure(fixture: &Fixture, startup: &mut EffectiveConfig) -> MuseConfig {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    startup.base.home.as_mut().unwrap().agent_tools = echo_config::AgentTools {
-        notes: false,
-        prompts: false,
-    };
-    startup.base.mcp.server.clear();
     startup.base.muse = Some(muse.clone());
     startup.config = startup.overlay.apply_to(&startup.base).unwrap();
     muse
@@ -99,24 +90,12 @@ async fn catalog_turn(
     retained: Option<Box<SettingsHost>>,
     before_clear: bool,
 ) -> RuntimeCompletion {
-    let mode = if before_clear {
-        "tool-muse-before"
-    } else {
-        "tool-muse-after"
-    };
-    std::fs::write(fixture.home.join("mode"), mode).unwrap();
+    fixture.peer.requests.lock().unwrap().clear();
     let observer = Observer::default();
     let (stop, stopping) = tokio::sync::oneshot::channel();
-    let work = runtime.execute_generation(
+    let work = fixture.launch(runtime.execute_generation(
         FakeConnector::new(observer.clone()),
-        async || {
-            Ok(Media {
-                state: tokio::sync::watch::channel(PeerState::New).0,
-                closed: Arc::default(),
-                setup: OnceLock::new(),
-                lost: Arc::default(),
-            })
-        },
+        async || Ok(media(&Arc::default())),
         vec![],
         async {
             // The first journey releases playback and lets the Settings owner
@@ -126,16 +105,15 @@ async fn catalog_turn(
             }
         },
         retained,
-    );
+    ));
     let journey = async {
         let address = screen_address(path, usize::from(!before_clear)).await;
-        let (_control, _screen) = settings_ready(fixture, address, before_clear).await;
+        let _screen = settings_ready(address, before_clear).await;
         observer.wake("catalog fixture", vec![]);
         while !observer.commands().contains(&Command::Stop) {
             tokio::task::yield_now().await;
         }
-        let thread: Value =
-            serde_json::from_slice(&std::fs::read(fixture.home.join("thread-config")).unwrap()).unwrap();
+        let thread = fixture.peer.parameters("thread/start");
         let tools = thread["dynamicTools"].as_array().unwrap();
         assert_eq!(
             tools.iter().filter(|tool| tool["name"] == "ask_muse").count(),
@@ -154,25 +132,19 @@ async fn catalog_turn(
     }))
     .await
     .unwrap();
-    super::super::host::released(fixture).await;
-    std::fs::remove_file(fixture.home.join("peer-port")).unwrap();
+    fixture.released(if before_clear { 1 } else { 2 });
     completion.unwrap()
 }
 
-async fn settings_ready(
-    fixture: &Fixture,
-    address: SocketAddr,
-    before_clear: bool,
-) -> (tokio::net::TcpStream, Lines<BufReader<tokio::net::TcpStream>>) {
-    let control = fixture.control().await;
-    let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
+async fn settings_ready(address: SocketAddr, before_clear: bool) -> Screen {
+    let mut screen = super::super::super::test_observers::screen_stream(address).await;
     let message = if before_clear {
         "Echo Live ready"
     } else {
         "Could not restart bridge; saved settings remain pending"
     };
-    while bridge_wire_screen::state(&mut screen).await["message"] != message {}
-    (control, screen)
+    while screen_state(&mut screen).await["message"] != message {}
+    screen
 }
 
 async fn clear(address: SocketAddr) {

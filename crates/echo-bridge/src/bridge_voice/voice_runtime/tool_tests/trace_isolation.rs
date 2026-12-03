@@ -11,7 +11,7 @@ async fn owner(server: &str) {
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = fixture.config(spoof.url());
+    let mut config = fixture.config(Some(spoof.url()));
     config.mcp.server[0].name = server.into();
     for generation_number in 0..2 {
         let result = generation(&fixture, config.clone(), 0, None).await;

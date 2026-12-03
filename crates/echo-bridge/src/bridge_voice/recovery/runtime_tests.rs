@@ -19,6 +19,10 @@ mod tool_tests;
 #[path = "../voice_runtime/test_observers.rs"]
 mod test_observers;
 
+#[cfg(target_os = "linux")]
+#[path = "../voice_runtime/test_media.rs"]
+mod test_media;
+
 // Keep the paused clock from auto-advancing while waiting for loopback I/O.
 #[cfg(target_os = "linux")]
 struct Clock(tokio::task::JoinHandle<()>);

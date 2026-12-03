@@ -19,11 +19,9 @@ use std::{
 };
 use tokio::sync::{Notify, oneshot, watch};
 
-#[path = "../../../tests/codex_operator/tools/media_peer.rs"]
-mod media_peer;
 #[path = "recovery_peer.rs"]
 mod recovery_peer;
-use media_peer::Media;
+use super::test_media::Media;
 use recovery_peer::{Launcher, Peer, Reply};
 
 const FOLLOWUP_SECONDS: u32 = 3;

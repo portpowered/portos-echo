@@ -20,7 +20,7 @@ impl Fixture {
         self.directory.path().join("codex-home")
     }
 
-    pub fn config(&self, url: &str) -> echo_config::BridgeConfig {
+    pub fn config(&self, url: Option<&str>) -> echo_config::BridgeConfig {
         let root = self.directory.path();
         let input = include_str!("../../../../../../examples/bridge.example.toml");
         let mut config = echo_config::BridgeConfig::from_toml_str(input).unwrap();
@@ -31,13 +31,17 @@ impl Fixture {
         config.audit.log_dir = root.join("audit");
         config.wake_earcon = false;
         config.voice.session_listen_seconds = 3;
-        let server = &mut config.mcp.server[0];
-        server.url = url.into();
-        server.auth = echo_config::McpAuth::None;
-        server.bearer_file = None;
-        server.allow_tools = ["test.echo", "test.wait", "test.requires_approval", "ui.show_emotion"]
-            .map(String::from)
-            .to_vec();
+        if let Some(url) = url {
+            let server = &mut config.mcp.server[0];
+            server.url = url.into();
+            server.auth = echo_config::McpAuth::None;
+            server.bearer_file = None;
+            server.allow_tools = ["test.echo", "test.wait", "test.requires_approval", "ui.show_emotion"]
+                .map(String::from)
+                .to_vec();
+        } else {
+            config.mcp.server.clear();
+        }
         config
     }
 

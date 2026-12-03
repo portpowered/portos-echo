@@ -11,7 +11,6 @@ mod host;
 mod idle_probe;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod settings_link;
-mod tools;
 mod voice_entry;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 use fixture::signin_screen;

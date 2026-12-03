@@ -59,7 +59,7 @@ async fn t3_clock_configured_call_tells_the_models_the_measured_time() {
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = fixture.config(spoof.url());
+    let mut config = fixture.config(Some(spoof.url()));
     config.clock.servers = Some(vec![time_server().await, time_server().await, time_server().await]);
     let path = fixture.directory.path().join("clock-trace");
     let owner = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();

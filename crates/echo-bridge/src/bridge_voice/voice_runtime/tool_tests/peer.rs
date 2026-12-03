@@ -18,7 +18,9 @@ use tokio::sync::Notify;
 pub(super) enum Scenario {
     Echo,
     Approval,
+    Idle,
     Reply,
+    MuseReplacement,
     UnlinkedReply,
     Trace,
     EarlyTool,
@@ -172,10 +174,14 @@ impl Transport {
 
     fn thread(&self, params: &Value) -> Value {
         let mut expected = Vec::new();
-        if self.peer.scenario != Scenario::UnlinkedReply {
+        let scenario = self.peer.scenario;
+        if !matches!(scenario, Scenario::UnlinkedReply | Scenario::MuseReplacement) {
             expected.extend(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"]);
         }
         expected.extend(["extend_session", "end_session"]);
+        if scenario == Scenario::MuseReplacement && self.peer.started.load(Ordering::SeqCst) == 1 {
+            expected.push("ask_muse");
+        }
         let names: Vec<_> = params["dynamicTools"]
             .as_array()
             .unwrap()
@@ -196,7 +202,10 @@ impl Transport {
         )?;
         self.response(request, json!({}))?;
         let scenario = self.peer.scenario;
-        if matches!(scenario, Scenario::Reply | Scenario::UnlinkedReply) {
+        if matches!(
+            scenario,
+            Scenario::Reply | Scenario::UnlinkedReply | Scenario::MuseReplacement
+        ) {
             return self.event(
                 "thread/realtime/transcript/done",
                 json!({"threadId":"fixture-thread","role":"assistant","text":"fixture reply"}),

@@ -8,7 +8,7 @@ async fn delegation_trace_configured_declined_and_failed_tools_resolve_once_with
         let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
             .await
             .unwrap();
-        let mut config = fixture.config(spoof.url());
+        let mut config = fixture.config(Some(spoof.url()));
         config.trace.payloads = payloads;
         let output = generation(&fixture, config, 0, Some(accepted)).await;
         assert_eq!(output["success"], false);

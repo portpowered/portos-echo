@@ -28,7 +28,7 @@ async fn journey(cause: &'static str) {
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = fixture.config(spoof.url());
+    let mut config = fixture.config(Some(spoof.url()));
     if cause == "timeout" {
         config.voice.session_max_seconds = 1;
     }

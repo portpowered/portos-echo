@@ -1,14 +1,5 @@
 use serde_json::json;
-use std::{net::SocketAddr, path::Path};
-
-pub(super) fn seed_settings(home: &Path) -> echo_config::SettingsOverlay {
-    std::fs::create_dir_all(home.join("prompts")).unwrap();
-    std::fs::write(home.join("prompts/voice.md"), "admitted voice").unwrap();
-    std::fs::write(home.join("prompts/runner.md"), "admitted runner").unwrap();
-    let overlay = echo_config::SettingsOverlay::from_toml_str("[agent]\ndaily_request_cap = 8\n").unwrap();
-    std::fs::write(home.join("settings.toml"), overlay.to_toml_string().unwrap()).unwrap();
-    overlay
-}
+use std::net::SocketAddr;
 
 pub(crate) fn settings_runtime_url(address: SocketAddr, path: &str) -> reqwest::Url {
     let mut url = reqwest::Url::parse("http://127.0.0.1").unwrap();

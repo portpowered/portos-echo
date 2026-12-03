@@ -6,7 +6,7 @@ use super::*;
 async fn t3_portos_unlinked_call_starts_without_server_tools_and_plays_reply() {
     let fixture = Fixture::new(Scenario::UnlinkedReply);
     let mock = echo_mcp_auth::mock::Mock::bind().await.unwrap();
-    let mut config = fixture.config(&format!("{}/mcp", mock.base));
+    let mut config = fixture.config(Some(&format!("{}/mcp", mock.base)));
     config.mcp.server[0].auth = echo_config::McpAuth::PortosDeviceCode;
     config.mcp.client_id = Some("synthetic-cli".into());
     config.mcp.state_dir = Some(fixture.directory.path().join("grant"));

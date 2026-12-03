@@ -2,10 +2,17 @@
 //! Typed Codex, fake media/device, and loopback application interfaces.
 use super::*;
 use echo_link::fake::Command;
-use settings_fixture::{seed_settings, settings_runtime_patch, settings_runtime_url};
+use settings_editing_cases::seed_settings;
+use settings_fixture::{settings_runtime_patch, settings_runtime_url};
+
+#[path = "../../../../tests/codex_operator/configured/settings_editing_cases.rs"]
+mod settings_editing_cases;
 
 #[path = "../../../../tests/codex_operator/configured/settings_fixture.rs"]
 mod settings_fixture;
+
+mod muse;
+mod recovery;
 
 #[tokio::test]
 async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanup() {
@@ -13,7 +20,7 @@ async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanu
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let startup = settings_startup(&fixture, spoof.url());
+    let startup = settings_startup(&fixture, Some(spoof.url()));
     let path = fixture.directory.path().join("active-settings-trace");
     let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();
@@ -43,7 +50,7 @@ async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanu
     spoof.shutdown().await.unwrap();
 }
 
-fn settings_startup(fixture: &Fixture, url: &str) -> echo_config::EffectiveConfig {
+fn settings_startup(fixture: &Fixture, url: Option<&str>) -> echo_config::EffectiveConfig {
     let mut base = fixture.config(url);
     let home = fixture.directory.path().join("agent-home");
     base.home = Some(echo_config::HomeConfig {
@@ -137,7 +144,7 @@ async fn t3_settings_configured_saved_prompts_reach_next_call_without_restart() 
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let startup = settings_startup(&fixture, spoof.url());
+    let startup = settings_startup(&fixture, Some(spoof.url()));
     let path = fixture.directory.path().join("prompt-settings-trace");
     let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();
@@ -200,7 +207,7 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
     );
     let voice = snapshot(
         &voice["prompt"],
-        format!("{}\n\nsaved voice\nèªž \n", echo_config::LIVE_SESSION_GUIDANCE),
+        format!("{}\n\nsaved voice\nÃƒÂ¨Ã‚ÂªÃ…Â¾ \n", echo_config::LIVE_SESSION_GUIDANCE),
     );
     assert_eq!(voice, suffix);
     observer.finish(Ok(()));
@@ -210,7 +217,7 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
 }
 
 async fn save_prompts(fixture: &Fixture, address: SocketAddr) {
-    for (kind, text) in [("voice", "saved voice\nèªž \n"), ("runner", "saved runner\n")] {
+    for (kind, text) in [("voice", "saved voice\nÃƒÂ¨Ã‚ÂªÃ…Â¾ \n"), ("runner", "saved runner\n")] {
         let response = reqwest::Client::new()
             .post(settings_runtime_url(address, &format!("/settings/v1/prompts/{kind}")))
             .json(&json!({"version":1,"text":text}))

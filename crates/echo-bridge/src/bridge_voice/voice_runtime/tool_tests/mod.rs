@@ -20,17 +20,15 @@ use tokio::{
 
 mod clock;
 mod fixture;
-#[path = "../../../../tests/codex_operator/tools/media_peer.rs"]
-mod media_peer;
 mod peer;
 mod portos_unlinked;
 mod settings;
 mod trace_exits;
 mod trace_failures;
 mod trace_isolation;
+use super::test_media::Media;
 use super::test_observers::{Screen, ready, screen_address, screen_state, trace};
 use fixture::Fixture;
-use media_peer::Media;
 use peer::{Launcher, Peer, Scenario};
 
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
@@ -145,7 +143,7 @@ async fn codex_configured_tools_correlate_catalog_mcp_and_persist_no_replay() {
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let config = fixture.config(spoof.url());
+    let config = fixture.config(Some(spoof.url()));
     let first = generation(&fixture, config.clone(), 0, None).await;
     assert_eq!(
         first,
@@ -191,7 +189,7 @@ async fn codex_configured_tools_approval_denial_has_no_mcp_and_acceptance_has_on
         let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
             .await
             .unwrap();
-        let output = generation(&fixture, fixture.config(spoof.url()), 0, Some(accepted)).await;
+        let output = generation(&fixture, fixture.config(Some(spoof.url())), 0, Some(accepted)).await;
         assert_eq!(output["success"], false);
         assert_eq!(spoof.snapshot().unwrap().calls.len(), usize::from(accepted));
         let mut expected = vec![receipt("item/tool/call", "test.requires_approval")];
@@ -214,7 +212,7 @@ async fn codex_configured_tools_exhausted_call_admission_never_opens_media_or_mo
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = fixture.config(spoof.url());
+    let mut config = fixture.config(Some(spoof.url()));
     config.agent.daily_request_cap = 0;
     let observer = Observer::default();
     let prepared = Configured::new(
@@ -301,7 +299,7 @@ async fn delegation_trace_configured_search_and_mcp_complete_once_with_payload_s
         let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
             .await
             .unwrap();
-        let mut config = fixture.config(spoof.url());
+        let mut config = fixture.config(Some(spoof.url()));
         config.mcp.server[0].name = "spoof-trace".into();
         config.trace.payloads = payloads;
         let output = generation(&fixture, config, 0, None).await;
