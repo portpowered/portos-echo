@@ -1,5 +1,6 @@
 """T2 witness for carried screen packs: fetched from file: fixtures only, never the network."""
 
+import importlib.util
 from io import BytesIO
 import json
 from pathlib import Path
@@ -150,6 +151,17 @@ class CarriedPacks(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 self.carried.rmdir()
         print("C04 shipped-name collision=refused duplicate=refused", flush=True)
+
+    def test_index_refuses_a_name_the_release_ships(self):
+        # The loader knows only default and companion; generation checks every pack the release ships.
+        spec = importlib.util.spec_from_file_location("screenpacks_index", INDEX)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.carried.mkdir()
+        with self.assertRaisesRegex(ValueError, "collides with a shipped pack"):
+            module.generate(self.dist, TAG, REPOSITORY, self.gallery,
+                            [self.row | {"name": "companion"}], self.carried)
+        self.assertFalse(self.gallery.exists())
 
     def test_source_release_must_precede_the_release_being_built(self):
         carry = self.run_carry(self.write_list(self.row | {"source_tag": TAG}))

@@ -42,7 +42,8 @@ listed archive and preview from its source release. It refuses a digest
 mismatch, a manifest identity that differs from the entry, an invalid rest
 still, or a preview that differs from that still. The index step admits the
 shipped packs plus exactly the carried list. It refuses unlisted archives and
-a carried name equal to a shipped pack's or another carried pack's.
+a carried name equal to another carried pack's or to any pack the release
+ships, so a pack that gains source here leaves the carried list.
 
 The release re-hosts each carried archive and preview. The bridge accepts only
 index entries whose archive and preview URLs name the release that served the

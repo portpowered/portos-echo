@@ -164,6 +164,8 @@ def generate(dist, tag, repository, out, carried=(), carried_dir=None):
         for asset, digest in pack_checksums(dist, tag):
             name, version, still = read_pack(dist / asset, digest)
             rows.append((name, version, digest, "Apache-2.0", still))
+        if {row[0] for row in rows} & {row["name"] for row in carried}:
+            raise ValueError("carried pack name collides with a shipped pack")
         if carried_dir is not None:
             # The gallery accepts only URLs on the index's own release, so carried archives are re-hosted.
             for archive, row, still in carried_assets(carried_dir, carried):

@@ -475,8 +475,9 @@ packs, because the bridge accepts only gallery URLs on the index's own release.
    for byte.
 2. Add an entry with `name`, `version`, the archive's `sha256` (lowercase), an
    SPDX `license` and the `source_tag` of that release. Keep entries sorted by
-   name. A name may not match a shipped pack (`default`, `companion`) or another
-   entry.
+   name. A name may not match another entry or any pack the release ships
+   (`default`, `companion` and any pack built from this repository). Remove
+   the entry when the pack gains source here.
 3. Run `python3 -B tests/test_screenpacks_carry.py` and open a pull request. The
    list holds public URLs and digests only.
 
