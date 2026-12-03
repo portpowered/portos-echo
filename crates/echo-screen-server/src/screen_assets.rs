@@ -8,6 +8,9 @@ const CSS: &str = concat!(
     include_str!("../../../web/screen/src/screen.css"),
     "\n",
     include_str!("../../../web/screen/src/chrome/screen.css"),
+    "
+",
+    include_str!("../../../web/screen/src/a2ui/surface.css"),
 );
 
 // The identity of the page this server serves: a digest of the document, both stylesheets and the script

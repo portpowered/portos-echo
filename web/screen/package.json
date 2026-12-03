@@ -23,5 +23,10 @@
     "typescript": "6.0.2",
     "typescript-eslint": "8.72.1",
     "v8-to-istanbul": "9.3.0"
+  },
+  "dependencies": {
+    "@a2ui/lit": ">=0.17.0",
+    "@a2ui/web_core": ">=0.17.0",
+    "lit": ">=3.3.3"
   }
 }

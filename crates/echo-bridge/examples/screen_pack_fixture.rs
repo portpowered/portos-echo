@@ -122,6 +122,13 @@ async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: 
                     server.shutdown_gracefully().await?;
                     return Ok(());
                 }
+                if let Some(a2ui) = command.get("a2ui") {
+                    // One A2UI message and the replay it leaves, as the bridge sends them.
+                    let message = serde_json::from_value(a2ui["message"].clone())?;
+                    let replay: Vec<_> = serde_json::from_value(a2ui["replay"].clone())?;
+                    emit(&json!({"a2ui":server.a2ui().send(&message, &replay).await?}))?;
+                    continue;
+                }
                 if let Some(batch) = command.get("mouth") {
                     // A lip-sync batch, as the bridge offers one: how many streams took it.
                     let taken = server.mouth().send(&serde_json::from_value(batch.clone())?);
@@ -133,6 +140,9 @@ async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: 
             }
             action = server.actions.recv() => {
                 emit(&json!({"action":action.ok_or("action channel closed")?}))?;
+            }
+            message = server.a2ui_messages.recv() => {
+                emit(&json!({"page":message.ok_or("a2ui channel closed")?}))?;
             }
         }
     }

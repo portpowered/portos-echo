@@ -55,3 +55,14 @@ with the page change that adds them.
 - A2UI's version moves on its own schedule. A version other than 1.0 is a new contract change.
 - The contract keeps no network or runtime dependency (`rules.md`, layering): the module uses only `serde` and
   `serde_json`.
+
+## Page dependencies (amendment, 2026-12-03)
+
+The page renderer adds three runtime dependencies to `web/screen`, bundled into `screen.js` at build time:
+`@a2ui/web_core` (the message processor, validation and the basic catalog's elements) and `@a2ui/lit` (the
+`a2ui-surface` element), both Apache-2.0, and `lit` (BSD-3-Clause). They bring the rest of the Lit family
+(`lit-html`, `lit-element`, `@lit/reactive-element`, `@lit/context`, `@lit-labs/signals`,
+`@lit-labs/ssr-dom-shim`; BSD-3-Clause), `signal-polyfill` (Apache-2.0), `signal-utils`, `@preact/signals-core`,
+`zod`, `validate-color` and `@types/trusted-types` (MIT) and `zod-to-json-schema` (ISC). All are permissive. Owner
+(2026-11-21): no version pins; `package.json` names lower bounds and `package-lock.json` records the
+versions built. The Google Maps loader is recorded with the `Map` component (design step 6).
