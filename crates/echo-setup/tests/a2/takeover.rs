@@ -43,7 +43,7 @@ const RETAINED: [(&str, &[u8]); 8] = [
 pub(super) fn driver() -> Test<PathBuf> {
     std::env::var_os("ECHO_SETUP_TEST_C1_DRIVER")
         .map(PathBuf::from)
-        .ok_or_else(|| "missing prebuilt echo-bridge test".into())
+        .ok_or("missing prebuilt echo-bridge test".into())
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Test {
@@ -73,6 +73,12 @@ fn seed_fork(root: &Scratch, free_kib: u64) -> Test {
     Ok(())
 }
 
+fn seed_native_fork(root: &Scratch, executable: &Path, free_kib: u64) -> Test {
+    make_native(root)?;
+    seed_device(root, executable)?;
+    seed_fork(root, free_kib)
+}
+
 async fn install(root: &Scratch, options: &mut Options) -> Test {
     let _service = ready(root)?;
     let server = serve_release(options, bundle_archive(root, None)?).await?;
@@ -99,13 +105,9 @@ async fn install(root: &Scratch, options: &mut Options) -> Test {
 #[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
 async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
     let executable = driver()?;
+    let capability = candidate_markers(&executable, &[CAPABILITY])?;
     let (root, mut options) = quickstart_fixture()?;
-    let image = fs::read(&executable)?;
-    let capability = image
-        .windows(CAPABILITY.len())
-        .find(|part| *part == CAPABILITY)
-        .ok_or("driver filter capability was not linked")?;
-    native_fixture::make_native_with(&root, capability)?;
+    native_fixture::make_native_with(&root, &capability)?;
     seed_device(&root, &executable)?;
     seed_fork(&root, 1_363_148)?;
     let source = root.0.join(FORK);
@@ -140,10 +142,7 @@ async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
     for leaf in ["codex-home/.tmp", "codex-home/cache"] {
         assert!(!target.join("private").join(leaf).exists(), "{leaf}");
     }
-    writeln!(
-        std::io::stdout(),
-        "F05: free_kib=1363148, disposable classes copied=0/9, retained byte matches=9/9, fork unchanged"
-    )?;
+    println!("F05: free_kib=1363148, disposable classes copied=0/9, retained byte matches=9/9, fork unchanged");
     Ok(())
 }
 
@@ -152,9 +151,7 @@ async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
 async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
     let executable = driver()?;
     let (root, mut options) = quickstart_fixture()?;
-    make_native(&root)?;
-    seed_device(&root, &executable)?;
-    seed_fork(&root, 1_363_148)?;
+    seed_native_fork(&root, &executable, 1_363_148)?;
     let configs = [
         "bridge.toml",
         "last-good/current/bridge.toml",
@@ -186,10 +183,7 @@ async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
         }
         assert_eq!(fs::read(legacy.join(leaf))?, CONFIG.as_bytes());
     }
-    writeln!(
-        std::io::stdout(),
-        "F07: live, last-good and snapshot installer paths migrated; all three source configurations unchanged"
-    )?;
+    println!("F07: live, last-good and snapshot installer paths migrated; all three source configurations unchanged");
     Ok(())
 }
 
@@ -198,9 +192,7 @@ async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
 async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
     let executable = driver()?;
     let (root, mut options) = quickstart_fixture()?;
-    make_native(&root)?;
-    seed_device(&root, &executable)?;
-    seed_fork(&root, 1_363_148)?;
+    seed_native_fork(&root, &executable, 1_363_148)?;
     install(&root, &mut options).await?;
     let active = root.0.join(A2);
     let config = fs::read(active.join("private/bridge.toml"))?;
@@ -236,10 +228,9 @@ async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
     assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
     assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
     assert!(!active.join("private/run/stop").exists());
-    writeln!(
-        std::io::stdout(),
+    println!(
         "F12 active: 9 exact removals, 45 bytes; 9 retained byte matches; two probes; resumed with 0 new stages or reboots"
-    )?;
+    );
     Ok(())
 }
 
@@ -283,6 +274,8 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         }
         let source = root.0.join(FORK).join("private");
         let destination = root.0.join(A2).join("private");
+        fs::create_dir(source.join("run"))?;
+        fifo(&source.join("run/stdin"))?;
         codex_tmp::seed_tmp(&source, !historical)?;
         let mut retained: Vec<(&str, &[u8])> = vec![("codex-home/auth.json", AUTH), ("screen-pairing.txt", PAIRING)];
         if lookalike {
@@ -303,6 +296,8 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         assert_eq!(private_entries(&source)?, before);
         codex_tmp::assert_scratch(&source.join(TMP), !historical)?;
         assert_absent(&destination.join(TMP));
+        assert!(source.join("run/stdin").exists());
+        assert_absent(&destination.join("run/stdin"));
         let ledger = fs::read_to_string(root.0.join("ledger"))?;
         assert_eq!(ledger.matches("--device install-capacity a2").count(), 1);
         assert!(!ledger.contains("strict-tmp"));
@@ -329,10 +324,8 @@ fn candidate_markers(executable: &Path, scopes: &[&[u8]]) -> Test<Vec<u8>> {
 }
 
 fn assert_absent(path: &Path) {
-    assert_eq!(
-        fs::symlink_metadata(path).unwrap_err().kind(),
-        std::io::ErrorKind::NotFound
-    );
+    let error = fs::symlink_metadata(path).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 }
 
 async fn refusal(options: &Options, expected: &'static str) {
@@ -360,9 +353,7 @@ async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -
             "open install file"
         };
         let (root, options) = fixture(&[])?;
-        make_native(&root)?;
-        seed_device(&root, &executable)?;
-        seed_fork(&root, 1_022_200)?;
+        seed_native_fork(&root, &executable, 1_022_200)?;
         // The synthetic capacity reply admits this attempt so the real native
         // transaction has to make its own decision about the unsafe tree.
         fs::remove_file(root.0.join("free-kib"))?;
@@ -373,17 +364,18 @@ async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -
             fs::remove_file(private.join(API_MARKER))?;
         }
         let (link, target, sentinel) = codex_tmp::inject_link(&private, fault)?;
-        refusal(&options, "a2_install_failed").await;
-        assert_eq!(fs::read_to_string(root.0.join("transaction-error"))?, error);
+        assert_native_carry_failure(&root, &options, error).await?;
         assert_eq!(fs::read(sentinel)?, AUTH);
         assert_eq!(fs::read_link(link)?, target);
-        assert_absent(&root.0.join(A2).join("private"));
-        assert_eq!(fs::read(root.0.join("boot-count"))?, b"0");
-        writeln!(
-            std::io::stdout(),
-            "native {fault:?} under private: a2_install_failed ({error}), 0 published private trees, 0 boots, link and target unchanged"
-        )?;
+        println!("native {fault:?}: a2_install_failed ({error}), 0 trees and 0 boots, link and target unchanged");
     }
+    let (root, options) = fixture(&[])?;
+    seed_native_fork(&root, &executable, 1_022_200)?;
+    fs::remove_file(root.0.join("free-kib"))?;
+    let peer = handback::replace_lab_peer(&root)?;
+    assert_native_carry_failure(&root, &options, "unverified legacy lab residue").await?;
+    assert_eq!(fs::read(peer)?, b"replacement");
+    println!("replacement refused by native carry, published private trees=0, synthetic boots=0");
     Ok(())
 }
 
@@ -392,9 +384,7 @@ async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -
 async fn t3_c1_install_native_transaction_reclaims_tmp_links_after_park() -> Test {
     let executable = driver()?;
     let (root, mut options) = quickstart_fixture()?;
-    make_native(&root)?;
-    seed_device(&root, &executable)?;
-    seed_fork(&root, 1_363_148)?;
+    seed_native_fork(&root, &executable, 1_363_148)?;
     install(&root, &mut options).await?;
     let private = root.0.join(A2).join("private");
     codex_tmp::seed_tmp(&private, true)?;
@@ -421,10 +411,9 @@ async fn t3_c1_install_native_transaction_reclaims_tmp_links_after_park() -> Tes
     assert!(last.contains("--host startup"));
     assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
     assert!(!private.join("run/stop").exists());
-    writeln!(
-        std::io::stdout(),
+    println!(
         "native tmp: 4 links and 1 file removed, 11 bytes, sentinel and auth match, free/parked reclaim/free/startup"
-    )?;
+    );
     Ok(())
 }
 
@@ -434,9 +423,7 @@ async fn t3_c1_install_native_transaction_refuses_unsafe_reclaim_before_any_unli
     let executable = driver()?;
     for fault in ["codex-home/tmp", "codex-home/cache/linked"] {
         let (root, mut options) = quickstart_fixture()?;
-        make_native(&root)?;
-        seed_device(&root, &executable)?;
-        seed_fork(&root, 1_363_148)?;
+        seed_native_fork(&root, &executable, 1_363_148)?;
         install(&root, &mut options).await?;
         let private = root.0.join(A2).join("private");
         let sentinel = private.join("retained");
@@ -460,10 +447,53 @@ async fn t3_c1_install_native_transaction_refuses_unsafe_reclaim_before_any_unli
         assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
         let ledger = fs::read_to_string(root.0.join("ledger"))?;
         assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
-        writeln!(
-            std::io::stdout(),
-            "native {fault}: reclaim_failed, 0 unlinks/stages, earlier cache and sentinel match"
-        )?;
+        println!("native {fault}: reclaim_failed, 0 unlinks/stages, earlier cache and sentinel match");
     }
+    Ok(())
+}
+
+async fn rollback(root: &Scratch, options: &Options) -> Test {
+    let transaction_error = root.0.join("transaction-error");
+    if transaction_error.is_file() {
+        fs::remove_file(&transaction_error)?;
+    }
+    assert_eq!(
+        crate::lifecycle::execute(options).await,
+        Ok(serde_json::json!({"type":"result", "command":"rollback", "ok":true})),
+        "{:?}",
+        fs::read_to_string(transaction_error)
+    );
+    assert_eq!(fs::read(root.0.join("boot-count"))?, b"2");
+    Ok(())
+}
+
+async fn refuse_handback(root: &Scratch, options: &Options, reason: &[u8]) -> Test {
+    assert_eq!(
+        crate::lifecycle::execute(options).await,
+        Err(Failure("rollback_failed"))
+    );
+    assert_eq!(fs::read(root.0.join("transaction-error"))?, reason);
+    assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+    let reason = std::str::from_utf8(reason)?;
+    println!("handback refusal: {reason}, 0 rollback reboots");
+    Ok(())
+}
+
+fn fifo(path: &Path) -> Test {
+    assert!(
+        std::process::Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(path)
+            .status()?
+            .success()
+    );
+    Ok(())
+}
+
+async fn assert_native_carry_failure(root: &Scratch, options: &Options, error: &str) -> Test {
+    refusal(options, "a2_install_failed").await;
+    assert_eq!(fs::read_to_string(root.0.join("transaction-error"))?, error);
+    assert_absent(&root.0.join(A2).join("private"));
+    assert_eq!(fs::read(root.0.join("boot-count"))?, b"0");
     Ok(())
 }

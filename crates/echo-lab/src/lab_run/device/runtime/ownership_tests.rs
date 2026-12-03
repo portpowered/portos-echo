@@ -207,6 +207,43 @@ async fn t3_on_device_unacknowledged_launch_without_holder_retains_uncertain_res
 }
 
 #[test]
+fn t3_on_device_interrupted_release_retains_the_exact_lab_layout() {
+    let mut fixture = Fixture::new();
+    let private = fixture.path(".");
+    fixture.remote.launcher.config = fixture.path("bridge.toml").to_str().unwrap().into();
+    fixture.remote.launcher.trace = fixture.path("trace.jsonl").to_str().unwrap().into();
+    fs::remove_file(private.join("bridge.toml")).unwrap();
+    fs::remove_file(private.join("trace.jsonl")).unwrap();
+    fixture.stage().unwrap();
+
+    let owner = private.join("bridge.toml.lab-owner");
+    assert_eq!(fs::metadata(&owner).unwrap().mode() & 0o777, 0o700);
+    for (source, destination, kind) in [
+        ("config", "bridge.toml", 0o100_000),
+        ("1", "trace.jsonl", 0o100_000),
+        ("2", "lab-stdin", 0o010_000),
+        ("3", "lab-holder.pid", 0o100_000),
+        ("4", "lab-stdout.log", 0o100_000),
+        ("5", "lab-stderr.log", 0o100_000),
+    ] {
+        let source = fs::symlink_metadata(owner.join(source)).unwrap();
+        let destination = fs::symlink_metadata(private.join(destination)).unwrap();
+        assert_eq!(source.mode(), kind | 0o600);
+        assert_eq!(destination.mode(), kind | 0o600);
+        assert_eq!(source.nlink(), 2);
+        assert_eq!(destination.nlink(), 2);
+        assert_eq!((source.dev(), source.ino()), (destination.dev(), destination.ino()));
+    }
+    fixture.state.borrow_mut().fail = "lab-stdin".into();
+    let foreign = private.join("lab-stdout.log");
+    fs::remove_file(&foreign).unwrap();
+    fs::write(&foreign, b"foreign replacement").unwrap();
+    assert!(fixture.remote.release().is_err());
+    assert_eq!(fs::read(&foreign).unwrap(), b"foreign replacement");
+    assert_eq!(fs::symlink_metadata(owner.join("2")).unwrap().nlink(), 2);
+}
+
+#[test]
 fn t3_on_device_partial_acquisition_and_cleanup_errors_attempt_independent_entries() {
     for failure in ["chown ", "chmod ", "mkfifo ", "lab-stdout.log"] {
         let mut fixture = Fixture::new();

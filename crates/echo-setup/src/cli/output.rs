@@ -105,6 +105,15 @@ fn install_fix(error: &str) -> &'static str {
     match error {
         "insufficient_device_space" => "Free space on /data and run install again.",
         "device_space_unverified" => "Check the selected device and /data access, then run install again.",
+        "a2_lab_launcher_active" => {
+            "Stop the echo-lab launcher and its FIFO holder through the owning bench session, then run install again."
+        }
+        "a2_lab_residue_unverified" => {
+            "Have the bench coordinator verify the stop and inspect the lab ownership links. For one remaining FIFO, use setup_recover_lab_fifo from scripts/echo-install-setup.sh, then run install again."
+        }
+        "a2_lab_residue_unsupported" => {
+            "Select a verified A2 release with lab residue support, then run install again."
+        }
         "reclaim_failed" => "Inspect installer status and retry or free space manually.",
         "magiskpolicy_checksum_mismatch" => crate::install::POLICY_CHECKSUM_FIX,
         "a2_root_required" => "Select an already rooted Athena with root adb.",

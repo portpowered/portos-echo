@@ -172,14 +172,16 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
     let private = work.join(layout::PRIVATE);
     files.directory(&private, CORE, 0o700)?;
     let source = legacy_dir(files, layout::PRIVATE)?;
+    let mut residue = private_carry::LabResidue::default();
     if let Some(source) = &source {
-        migrate_private(files, source, &private)?;
+        residue = private_carry::LabResidue::inspect(files, source)?;
+        migrate_private(files, source, &private, &residue)?;
         migrate_saved_configs(files, &private, work, true)?;
     }
     let staged_config = release.stage.join(HOST_CONFIG);
     let config = match &source {
         Some(source) if present(source, Path::new(layout::CONFIG))? => {
-            read_text(read_at(source, Path::new(layout::CONFIG))?, CONFIG_LIMIT)?
+            read_text(residue.read(source, Path::new(layout::CONFIG))?, CONFIG_LIMIT)?
         }
         _ if files::exists(&staged_config)? => read_text(files.trusted_file(&staged_config)?, CONFIG_LIMIT)?,
         _ => release.default_config(files)?,
@@ -193,6 +195,9 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
         CORE,
         0o600,
     )?;
+    if let Some(source) = &source {
+        residue.unchanged(files, source)?;
+    }
     files.directory(&private.join(layout::RUN), CORE, 0o700)
 }
 
@@ -268,8 +273,16 @@ pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result
 #[path = "payload/private_carry.rs"]
 pub(super) mod private_carry;
 
-fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()> {
-    private_carry::retain_capability();
+fn retain_private_carry_capabilities() {
+    // The host detects these bytes in the verified candidate, even after stripping.
+    std::hint::black_box(b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1");
+    std::hint::black_box(b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2");
+    std::hint::black_box(private_carry::API_TMP_CAPABILITY);
+    std::hint::black_box(b"PORTOS_ECHO_A2_LAB_RESIDUE_V1");
+}
+
+fn migrate_private(files: &Files<'_>, source: &File, target: &Path, residue: &private_carry::LabResidue) -> Result<()> {
+    retain_private_carry_capabilities();
     let entries = rustix::fs::Dir::read_from(source).map_err(|_| "read legacy private data")?;
     for entry in entries {
         let entry = entry.map_err(|_| "read legacy private entry")?;
@@ -281,6 +294,9 @@ fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()
             continue;
         }
         let name = Path::new(OsStr::from_bytes(name));
+        if residue.skip(name) {
+            continue;
+        }
         let meta = rustix::fs::statat(source, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|_| "inspect legacy private entry")?;
         let kind = rustix::fs::FileType::from_raw_mode(meta.st_mode);
@@ -298,7 +314,7 @@ fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()
                     || (managed_api && private_carry::startup_tmp(child, kind))
             })?;
         } else {
-            files.copy(read_at(source, name)?, &target, CORE, 0o600)?;
+            files.copy(residue.read(source, name)?, &target, CORE, 0o600)?;
         }
     }
     Ok(())

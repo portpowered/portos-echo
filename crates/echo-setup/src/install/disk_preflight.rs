@@ -13,6 +13,7 @@ const UNVERIFIED: Failure = Failure("device_space_unverified");
 const FILTER_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
 const TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2";
 const API_TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_API_KEY_TMP_V3";
+const LAB_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_LAB_RESIDUE_V1";
 const TMP_PRUNED: [&str; 2] = ["codex-home/tmp_pruned", "codex-home-api-key/tmp_pruned"];
 const FIELDS: [&str; 8] = [
     "disk_free_kib",
@@ -37,14 +38,23 @@ struct Observation {
     carried: u64,
     classes: [u64; 5],
     tmp_pruned: [bool; 2],
+    lab_stopped: bool,
 }
 
 impl Observation {
     fn parse(frame: &str, use_filtered: bool) -> Option<Self> {
         let mut fields = [None; FIELDS.len()];
+        let mut lab_stopped = false;
         let mut tmp_pruned = [false; 2];
         for line in frame.strip_suffix('\n')?.split('\n') {
             let (name, value) = line.split_once('=')?;
+            if name == "lab_residue" {
+                if value != "stopped" || lab_stopped || tmp_pruned.contains(&true) || fields.contains(&None) {
+                    return None;
+                }
+                lab_stopped = true;
+                continue;
+            }
             if let Some(index) = TMP_PRUNED.iter().position(|marker| *marker == name) {
                 if value != "1" || tmp_pruned[index..].contains(&true) {
                     return None;
@@ -53,7 +63,7 @@ impl Observation {
                 continue;
             }
             let index = FIELDS.iter().position(|field| *field == name)?;
-            if tmp_pruned.contains(&true) || fields[index].replace(unsigned(value)?).is_some() {
+            if lab_stopped || tmp_pruned.contains(&true) || fields[index].replace(unsigned(value)?).is_some() {
                 return None;
             }
         }
@@ -78,6 +88,7 @@ impl Observation {
             carried: if use_filtered { filtered } else { carried },
             classes: [tmp, cache, sqlite, log, trace],
             tmp_pruned,
+            lab_stopped,
         })
     }
 
@@ -137,24 +148,20 @@ pub(super) async fn check(
     let capabilities = if path == InstallPath::A2 {
         capabilities(&input.bundle().root.join("bin/echo-bridge"))?
     } else {
-        [false; 3]
+        [false; 4]
     };
     let observed = within_budget(options, cancelled, capacity(adb, path, capabilities)).await?;
     observed.admit(release, instruct)
 }
 
-async fn capacity(adb: &Adb, path: InstallPath, [filter, tmp, api_tmp]: [bool; 3]) -> Result<Observation> {
+async fn capacity(adb: &Adb, path: InstallPath, [filter, tmp, api_tmp, lab]: [bool; 4]) -> Result<Observation> {
     let operation = match path {
         InstallPath::Legacy => "install-capacity legacy",
         InstallPath::A2 => "install-capacity a2",
     };
-    let frame = observe(adb, operation).await?;
-    let observed = Observation::parse(&frame, filter).ok_or(UNVERIFIED)?;
+    let observed = capacity_frame(&observe(adb, operation).await?, path, filter, lab)?;
     if observed.tmp_pruned == [false; 2] {
         return Ok(observed);
-    }
-    if path != InstallPath::A2 {
-        return Err(UNVERIFIED);
     }
     let supports_tmp = filter && tmp;
     let strict_operation = match (supports_tmp, api_tmp, observed.tmp_pruned[1]) {
@@ -162,10 +169,30 @@ async fn capacity(adb: &Adb, path: InstallPath, [filter, tmp, api_tmp]: [bool; 3
         (true, false, true) => "install-capacity a2 strict-api-tmp",
         _ => return Ok(observed),
     };
-    let strict = observe(adb, strict_operation).await?;
-    Observation::parse(&strict, filter)
-        .filter(|observation| !observation.tmp_pruned[1] && (supports_tmp || !observation.tmp_pruned[0]))
-        .ok_or(UNVERIFIED)
+    let checked = capacity_frame(&observe(adb, strict_operation).await?, path, filter, lab)?;
+    if checked.lab_stopped != observed.lab_stopped || checked.tmp_pruned[1] || (!supports_tmp && checked.tmp_pruned[0])
+    {
+        return Err(UNVERIFIED);
+    }
+    Ok(checked)
+}
+
+fn capacity_frame(frame: &str, path: InstallPath, filter: bool, lab: bool) -> Result<Observation> {
+    if path == InstallPath::A2 {
+        match frame {
+            "lab_residue=active\n" => return Err(Failure("a2_lab_launcher_active")),
+            "lab_residue=ambiguous\n" => return Err(Failure("a2_lab_residue_unverified")),
+            _ => {}
+        }
+    }
+    let observed = Observation::parse(frame, filter).ok_or(UNVERIFIED)?;
+    if path != InstallPath::A2 && (observed.tmp_pruned != [false; 2] || observed.lab_stopped) {
+        return Err(UNVERIFIED);
+    }
+    if observed.lab_stopped && !lab {
+        return Err(Failure("a2_lab_residue_unsupported"));
+    }
+    Ok(observed)
 }
 
 async fn within_budget<T>(
@@ -188,11 +215,11 @@ async fn observe(adb: &Adb, operation: &str) -> Result<String> {
     success.then_some(frame).ok_or(UNVERIFIED)
 }
 
-fn capabilities(path: &Path) -> Result<[bool; 3]> {
+fn capabilities(path: &Path) -> Result<[bool; 4]> {
     let mut file = fs::File::open(path).map_err(|_| UNVERIFIED)?;
-    let markers = [FILTER_CAPABILITY, TMP_CAPABILITY, API_TMP_CAPABILITY];
+    let markers = [FILTER_CAPABILITY, TMP_CAPABILITY, API_TMP_CAPABILITY, LAB_CAPABILITY];
     let longest = markers.iter().map(|marker| marker.len()).max().ok_or(UNVERIFIED)?;
-    let mut found = [false; 3];
+    let mut found = [false; 4];
     let mut buffer = [0; 8192];
     let mut overlap = 0;
     loop {
@@ -204,7 +231,7 @@ fn capabilities(path: &Path) -> Result<[bool; 3]> {
         for (present, marker) in found.iter_mut().zip(markers) {
             *present |= buffer[..end].windows(marker.len()).any(|bytes| bytes == marker);
         }
-        if found == [true; 3] {
+        if found == [true; 4] {
             return Ok(found);
         }
         overlap = end.min(longest - 1);
@@ -302,6 +329,25 @@ fn sum(sizes: impl IntoIterator<Item = u64>) -> Result<u64> {
         .try_fold(0u64, |total, size| total.checked_add(size).ok_or(UNVERIFIED))
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn observe_lab_fixture(
+    root: &Path,
+    operation: &str,
+    args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    let lab = include_str!("../../../../scripts/echo-install-lab-residue.sh");
+    let adapter = include_str!("../../../../scripts/echo-install-setup.sh");
+    let mut path = root.as_os_str().to_owned();
+    path.push(":/usr/bin:/bin");
+    std::process::Command::new("sh")
+        .args(["-c", &format!("{lab}\n{adapter}\n{operation} \"$@\""), "sh"])
+        .arg(root.join("data/local"))
+        .args(args)
+        .env("PATH", path)
+        .env("ECHO_SETUP_TEST_FREE_KIB", "1022200")
+        .output()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +391,10 @@ mod tests {
             FRAME.replace("carry_filtered_bytes=0", "carry_filtered_bytes=1025"),
             format!("{FRAME}disk_free_kib=65537\n"),
             format!("{FRAME}unknown=0\n"),
+            format!("{FRAME}lab_residue=unknown\n"),
+            format!("{FRAME}lab_residue=stopped\nlab_residue=stopped\n"),
+            format!("{FRAME}codex-home/tmp_pruned=1\nlab_residue=stopped\n"),
+            format!("{FRAME}lab_residue=stopped"),
             FRAME.trim_end().to_owned(),
             format!("{FRAME}{primary}=0\n"),
             format!("{FRAME}{api}=01\n"),
@@ -373,18 +423,18 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let scratch = super::super::Scratch::create().map_err(|_| "disk preflight scratch")?;
         let path = scratch.0.join("candidate");
-        for (index, marker) in [FILTER_CAPABILITY, TMP_CAPABILITY, API_TMP_CAPABILITY]
+        for (index, marker) in [FILTER_CAPABILITY, TMP_CAPABILITY, API_TMP_CAPABILITY, LAB_CAPABILITY]
             .into_iter()
             .enumerate()
         {
             let mut image = vec![0; 8191];
             image.extend_from_slice(marker);
-            let mut expected = [false; 3];
+            let mut expected = [false; 4];
             expected[index] = true;
             fs::write(&path, &image)?;
             assert_eq!(capabilities(&path), Ok(expected));
             fs::write(&path, &image[..image.len() - 1])?;
-            assert_eq!(capabilities(&path), Ok([false; 3]));
+            assert_eq!(capabilities(&path), Ok([false; 4]));
         }
         Ok(())
     }
@@ -419,5 +469,31 @@ mod tests {
         let remote = Input::Remote(download, bundle);
         assert_eq!(release_bytes(&remote, InstallPath::A2, None), Ok(121));
         Ok(())
+    }
+
+    #[test]
+    fn disk_preflight_requires_exact_residue_status_and_candidate_support() {
+        let frame = format!("{FRAME}lab_residue=stopped\ncodex-home/tmp_pruned=1\n");
+        let stopped = capacity_frame(&frame, InstallPath::A2, false, true).expect("stopped frame");
+        assert!(stopped.lab_stopped && stopped.tmp_pruned == [true, false]);
+        assert_eq!(
+            capacity_frame(&frame, InstallPath::A2, false, false).err(),
+            Some(Failure("a2_lab_residue_unsupported"))
+        );
+        assert_eq!(
+            capacity_frame(&frame, InstallPath::Legacy, false, false).err(),
+            Some(UNVERIFIED)
+        );
+        for (status, error) in [
+            ("active", "a2_lab_launcher_active"),
+            ("ambiguous", "a2_lab_residue_unverified"),
+        ] {
+            let refusal = format!("lab_residue={status}\n");
+            let actual = capacity_frame(&refusal, InstallPath::A2, false, true);
+            assert_eq!(actual.err(), Some(Failure(error)));
+            let legacy = capacity_frame(&refusal, InstallPath::Legacy, false, false);
+            assert_eq!(legacy.err(), Some(UNVERIFIED));
+            assert!(Observation::parse(&format!("{FRAME}{refusal}"), false).is_none());
+        }
     }
 }
