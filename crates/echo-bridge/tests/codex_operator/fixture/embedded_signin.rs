@@ -11,7 +11,7 @@ const CODE: &str = "TEST-CODE";
 const DEVICE: &str = "synthetic-device";
 const AUTHORIZATION: &str = "synthetic-authorization";
 const VERIFIER: &str = "synthetic-verifier";
-const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
+pub(super) const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
 const ISSUER_TIMEOUT: Duration = Duration::from_secs(8);
 
 struct Issuer {
@@ -184,7 +184,7 @@ async fn refuse_proxy(listener: TcpListener) {
     }
 }
 
-async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
+pub(super) async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let base = "http://127.0.0.1";

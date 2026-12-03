@@ -54,23 +54,18 @@ async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eo
             std::fs::create_dir(fixture.root().join("credential")).unwrap();
         }
         let mut process = Process::spawn(&mut fixture.command());
-        let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, async {
-            tokio::select! {
-                accepted = fixture.satellite.accept() => accepted.unwrap().0,
-                status = process.child.wait() => {
-                    panic!("bridge exited before readiness: {status:?}; {}", process.stderr().await);
-                }
-            }
+        let mut satellite = fixture.ready_socket(&mut process).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(
+                fixture::registration(&mut satellite).await,
+                json!({"hassmic_failsafe_seconds":failsafe})
+            );
+            assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
+            bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
+            assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
         })
         .await
-        .unwrap();
-        assert_eq!(
-            fixture::registration(&mut satellite).await,
-            json!({"hassmic_failsafe_seconds":failsafe})
-        );
-        assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
-        bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-        assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+        .unwrap_or_else(|_| panic!("embedded {name} registration stalled: {:?}", fixture.trace_events()));
         fixture.assert_owned();
         drop(process.input.take());
         process.collect(0).await;
@@ -262,7 +257,7 @@ async fn recover(fixture: &EmbeddedVoice, path: &Path) {
     fixture.restore_auth();
     std::fs::remove_file(path).unwrap();
     let mut process = Process::spawn(&mut fixture.command());
-    let _satellite = admitted(&mut process, &fixture.satellite).await;
+    let _satellite = admitted(fixture, &mut process).await;
     fixture.assert_owned();
     let address = screen_address(path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
@@ -277,16 +272,16 @@ async fn recover(fixture: &EmbeddedVoice, path: &Path) {
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
-async fn admitted(process: &mut Process, listener: &TcpListener) -> tokio::net::TcpStream {
-    let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
-        .await
-        .unwrap()
-        .unwrap()
-        .0;
-    assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "run-satellite");
-    assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
-    bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+async fn admitted(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net::TcpStream {
+    let mut satellite = fixture.ready_socket(process).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "run-satellite");
+        assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
+        bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
+        assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    })
+    .await
+    .unwrap_or_else(|_| panic!("embedded recovery registration stalled: {:?}", fixture.trace_events()));
     satellite
 }
 

@@ -124,7 +124,7 @@ async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_st
     let mut process = Process::spawn(&mut fixture.command());
     let pid = process.child.id().unwrap();
     let original = process_identity(pid);
-    let mut satellite = binary_ready(&fixture.satellite, &mut process).await;
+    let mut satellite = embedded_ready(&fixture, &mut process).await;
     fixture.assert_owned();
     let trace_path = fixture.root().join("trace");
     let address = screen_address(&trace_path, 0).await;
@@ -142,7 +142,7 @@ async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_st
         bridge_wire_screen::state(&mut screen).await["message"],
         "Restarting bridge..."
     );
-    let replacement = binary_ready(&fixture.satellite, &mut process).await;
+    let replacement = embedded_ready(&fixture, &mut process).await;
     fixture.assert_owned();
     assert_eq!(process.child.id(), Some(pid));
     assert_eq!(process_identity(pid), original);
@@ -220,11 +220,24 @@ pub(super) async fn binary_ready(listener: &tokio::net::TcpListener, process: &m
         }
     }).await.unwrap();
     let mut satellite = accepted.unwrap();
-    assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "run-satellite");
-    assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
-    bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    finish_registration(&mut satellite, process).await;
     satellite
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+pub(super) async fn embedded_ready(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net::TcpStream {
+    let mut satellite = fixture.ready_socket(process).await;
+    tokio::time::timeout(Duration::from_secs(5), finish_registration(&mut satellite, process))
+        .await
+        .unwrap_or_else(|_| panic!("embedded settings registration stalled: {:?}", fixture.trace_events()));
+    satellite
+}
+
+async fn finish_registration(satellite: &mut tokio::net::TcpStream, process: &mut Process) {
+    assert_eq!(bridge_short::read(satellite).await.0["type"], "run-satellite");
+    assert_eq!(bridge_short::read(satellite).await.0["type"], "describe");
+    bridge_short::send(satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
+    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
 }
 
 pub(super) async fn binary_snapshot(address: SocketAddr) -> Value {
@@ -253,7 +266,7 @@ async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_withou
     let mut process = Process::spawn(&mut command);
     let pid = process.child.id().unwrap();
     let original = process_identity(pid);
-    let satellite = binary_ready(&fixture.satellite, &mut process).await;
+    let satellite = embedded_ready(&fixture, &mut process).await;
     let trace_path = fixture.root().join("trace");
     let address = screen_address(&trace_path, 0).await;
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -261,7 +274,7 @@ async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_withou
         settings_runtime_patch(address, json!({"voice":{"session_listen_seconds":4}})).await,
         json!({"version":1,"restart_pending":true})
     );
-    let recovery = binary_ready(&fixture.satellite, &mut process).await;
+    let recovery = embedded_ready(&fixture, &mut process).await;
     fixture.assert_owned();
     assert_eq!(process_identity(pid), original);
     let address = screen_address(&trace_path, 1).await;
@@ -290,7 +303,7 @@ async fn binary_retry(fixture: &EmbeddedVoice, address: SocketAddr, process: &mu
         settings_runtime_patch(address, json!({"agent":{"daily_request_cap":"3"}})).await,
         json!({"version":1,"restart_pending":true})
     );
-    let replacement = binary_ready(&fixture.satellite, process).await;
+    let replacement = embedded_ready(fixture, process).await;
     fixture.assert_owned();
     let snapshot = binary_snapshot(screen_address(&fixture.root().join("trace"), 2).await).await;
     assert_eq!(snapshot["restart_pending"], false);

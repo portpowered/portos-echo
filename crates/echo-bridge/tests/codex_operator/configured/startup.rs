@@ -302,7 +302,7 @@ async fn t3_embedded_settings_overlay_invalid_startup_reports_and_ignores_entire
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn rejected_overlay(overlay: &str, reason: &str, deprecated: bool) {
     use super::super::fixture::embedded_voice::EmbeddedVoice;
-    use super::restart::{add_binary_home, binary_ready};
+    use super::restart::{add_binary_home, embedded_ready};
 
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
     add_binary_home(fixture.root());
@@ -313,7 +313,7 @@ async fn rejected_overlay(overlay: &str, reason: &str, deprecated: bool) {
     let overlay_path = home.join("settings.toml");
     std::fs::write(&overlay_path, overlay).unwrap();
     let mut process = Process::spawn(&mut fixture.command());
-    let _satellite = binary_ready(&fixture.satellite, &mut process).await;
+    let _satellite = embedded_ready(&fixture, &mut process).await;
     fixture.assert_owned();
     let path = fixture.root().join("trace");
     check_rejected_startup(&mut process, &path, reason, deprecated).await;

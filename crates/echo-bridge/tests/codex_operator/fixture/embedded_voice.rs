@@ -1,4 +1,5 @@
 //! Configured voice CLI with a real embedded generation and an isolated home.
+use super::super::embedded_signin::{ACCOUNT, managed_backend};
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::sync::{
@@ -14,6 +15,7 @@ pub(in crate::codex_operator) struct EmbeddedVoice {
     pub satellite: TcpListener,
     origin: String,
     provider: tokio::task::JoinHandle<()>,
+    managed: Option<tokio::task::JoinHandle<()>>,
     owner: SupervisorConfig,
     auth: Option<Vec<u8>>,
     refreshes: Arc<AtomicUsize>,
@@ -44,9 +46,12 @@ impl EmbeddedVoice {
         };
         owner.credential_source = Some(root.join("credential"));
         let lease = LocalHome::reserve(&owner).unwrap();
-        if let Some(auth) = &auth {
+        let managed = if let Some(auth) = &auth {
             std::fs::write(lease.path().join("auth.json"), auth).unwrap();
-        }
+            Some(managed_backend(lease.path()).await)
+        } else {
+            None
+        };
         drop(lease);
         bridge_wire_auth::config(root, mode_name, "");
         std::fs::create_dir(root.join("credentials")).unwrap();
@@ -57,6 +62,7 @@ impl EmbeddedVoice {
             satellite,
             origin,
             provider,
+            managed,
             owner,
             auth,
             refreshes,
@@ -155,11 +161,40 @@ impl EmbeddedVoice {
     pub fn refreshes(&self) -> usize {
         self.refreshes.load(Ordering::SeqCst)
     }
+
+    pub async fn ready_socket(&self, process: &mut Process) -> tokio::net::TcpStream {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                accepted = self.satellite.accept() => accepted.unwrap().0,
+                status = process.child.wait() => {
+                    panic!("bridge exited before device admission: {status:?}; {}", process.stderr().await);
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "missing Wyoming connection on embedded startup: {:?}",
+                self.trace_events()
+            )
+        })
+    }
+
+    pub fn trace_events(&self) -> Vec<Value> {
+        let path = self.root().join("trace");
+        if !path.is_file() {
+            return vec![];
+        }
+        trace(&path).into_iter().map(|row| row["event"].clone()).collect()
+    }
 }
 
 impl Drop for EmbeddedVoice {
     fn drop(&mut self) {
         self.provider.abort();
+        if let Some(managed) = &self.managed {
+            managed.abort();
+        }
     }
 }
 
@@ -181,12 +216,12 @@ pub(in crate::codex_operator) fn chatgpt_auth(expired: bool) -> Vec<u8> {
         (4_000_000_000_u64, "2099-01-01T00:00:00Z")
     };
     let claims = json!({"exp":exp,"email":"local@example.invalid",
-        "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-account-1234","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
+        "https://api.openai.com/auth":{"chatgpt_account_id":ACCOUNT,"chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
     let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
     serde_json::to_vec(&json!({
         "auth_mode":"chatgpt", "OPENAI_API_KEY":null,
         "tokens":{"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh",
-            "account_id":"synthetic-account-1234"},
+            "account_id":ACCOUNT},
         "last_refresh":last_refresh
     }))
     .unwrap()
