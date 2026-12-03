@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 3
 status: active; measured facts, each with its date and source
 ---
 
@@ -347,6 +347,19 @@ recordings were deleted after analysis.
 | Barge-in | the mouth is shut within 30 ms of hassmic's flush and no mouth still shows after it |
 | Speaking clip showing after a reply, before the fix | about 0.4 s of its own mouth animation, starting 0.5 s after every reply and barge-in; after the fix at most one frame as the next clip eases in |
 | Ring camera | its sound leads its picture by about 180 to 200 ms; its microphone is ducked while its speaker plays; the wake earcon, written to a cold output, is heard up to 85 ms later than the kernel's timestamps say |
+
+## CJK fonts on the Echo (2026-12-03)
+
+Probed read-only by the coordinator with the commands in the captions design (section 7.2) for captions phase 6.
+The Echo already has CJK fonts, so captions build no font into the binary; the page sets `lang` on each line and the
+system fallback picks the glyph forms.
+
+| Fact | Value |
+| --- | --- |
+| `/system/fonts/NotoSansCJK-Regular.ttc` | present, owner root, mode 644, 19,474,972 bytes |
+| Other CJK fonts in `/system/fonts` | `NotoSerifCJK-Regular.ttc`, `NotoSansJP-Regular.otf`, `NotoSansHans-Regular.otf`; no `DroidSansFallback` |
+| Files in `/system/fonts` | 347 |
+| `/system/etc/fonts.xml` fallback | lang `zh-Hans` to `NotoSansCJK-Regular.ttc` index 2, `zh-Hant zh-Bopo` index 3, `ja` index 0, `ko` index 1; `NotoSerifCJK-Regular.ttc` is the serif fallback |
 
 ## Milestones
 

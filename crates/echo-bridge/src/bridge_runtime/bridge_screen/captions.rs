@@ -1,11 +1,12 @@
 //! Captions of the agent's speech, mirroring `Lips`: the voice loop hands
 //! each assistant transcript piece over with its audio anchor and never
 //! waits; a caption task shows the text when its audio is handed to the Echo
-//! and writes one structure-only `caption.reply` row per reply.
-use super::caption_strip::{Audio, CaptionSink, Piece, Reason, Strip};
+//! and writes one structure-only `caption.reply` row per reply. Readings are
+//! added there too, never on the voice path.
+use super::caption_strip::{Audio, CaptionSink, Piece, Readings, Reason, Strip};
 use crate::bridge_mcp::bridge_presentation::Face;
 use crate::bridge_trace::Trace;
-use echo_config::ScreenConfig;
+use echo_config::{CaptionReadings, ScreenConfig};
 use echo_screen_contract::caption::CaptionEvent;
 use echo_sub_pacer::Position;
 use std::future::Future;
@@ -66,7 +67,18 @@ impl super::Screen {
         let config = config.filter(|config| config.captions)?;
         let sink = Box::new(self.server.as_ref()?.captions());
         let linger = Duration::from_millis(config.caption_linger_ms.into());
-        Some(spawn(sink, self.presentation.faces(), linger, trace.clone()))
+        let readings = readings(config.caption_readings);
+        Some(spawn(sink, self.presentation.faces(), linger, readings, trace.clone()))
+    }
+}
+
+/// `auto` adds Chinese, Japanese and Korean readings; `off` never does. Both
+/// tag each line with the language of its script, so the page picks the
+/// right glyph forms.
+pub(crate) fn readings(readings: CaptionReadings) -> Readings {
+    match readings {
+        CaptionReadings::Auto => &echo_ruby::Builtin,
+        CaptionReadings::Off => &echo_ruby::Bare,
     }
 }
 
@@ -74,6 +86,7 @@ pub(crate) fn spawn(
     sink: Box<dyn CaptionSink>,
     faces: watch::Receiver<Face>,
     linger: Duration,
+    readings: Readings,
     trace: Trace,
 ) -> CaptionTask {
     let (input, inputs) = mpsc::channel(INPUT_CAPACITY);
@@ -85,7 +98,7 @@ pub(crate) fn spawn(
         faces,
         dropped: dropped.clone(),
     };
-    let task = tokio::spawn(run(Strip::new(sink, linger), feeds, trace));
+    let task = tokio::spawn(run(Strip::new(sink, linger, readings), feeds, trace));
     CaptionTask {
         captions: Captions { input, audio, dropped },
         task,
