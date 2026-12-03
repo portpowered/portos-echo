@@ -773,10 +773,14 @@ main.settings-open {
     opacity: 1;
 }
 /* The page's own p rule sets each line's line height, so ruby room goes on
-   the lines too, or the readings overflow the strip's top and are clipped. */
+   the lines too. The line box holds a reading's em box only; the padding
+   keeps the rest of its font's ascent inside the strip, never clipped. */
 .caption-strip[data-ruby],
 .caption-strip[data-ruby] .caption-line {
     line-height: 2;
+}
+.caption-strip[data-ruby] {
+    padding-top: 4px;
 }
 .caption-line {
     margin: 0;
@@ -785,12 +789,9 @@ main.settings-open {
 .caption-strip ruby {
     ruby-position: over;
 }
-/* A tight box: the reading's bottom sits on its base, so its own leading
-   would only push its box past the strip's top. */
 .caption-strip rt {
     font-size: 0.5em;
     font-weight: 500;
-    line-height: 1;
 }
 .screen-presentation[hidden] ~ .caption-strip {
     display: none;
