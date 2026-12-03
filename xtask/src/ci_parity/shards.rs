@@ -23,6 +23,16 @@ pub(super) const E2E_EVIDENCE: &str = "      - name: Publish e2e screenshot evid
           path: web/screen/test-results/screenshots/e2e/**
           if-no-files-found: error
 ";
+// The captions full-stack test drives the built page in Chromium inside test-sim-bridge and keeps
+// its synthetic screenshots, never device images.
+const CAPTIONS_EVIDENCE: &str = "      - name: Publish captions e2e screenshot evidence
+        if: always() && matrix.part == 'test-sim-bridge'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-captions-evidence-${{ github.sha }}
+          path: web/screen/test-results/e2e-captions/**
+          if-no-files-found: error
+";
 const PYTHON: &str = "      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065\n        with:\n          python-version: '3.12'\n";
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
@@ -119,7 +129,8 @@ pub(super) fn part(id: &str) -> String {
         "test-sim-suites-parts" => {
             let parts = "test-sim-bridge, test-sim-components";
             let block = header(id, "${{ matrix.part }}", 15, Some(("part", parts)));
-            block + &setup("test-sim-suites", true) + &step("test-sim-suites", "make ${{ matrix.part }}")
+            let page = [SCREEN, CHROMIUM, SANDBOX].concat();
+            block + &setup("test-sim-suites", true) + &page + &step("test-sim-suites", "make ${{ matrix.part }}") + CAPTIONS_EVIDENCE
         }
         "test-sim-host-shards" => {
             let run = "make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/3";

@@ -2,7 +2,7 @@
 //! every change of its caption strip's text, with the time it happened, and
 //! screenshots for the visual rubric.
 use super::*;
-use std::{process::Stdio, time::SystemTime};
+use std::process::Stdio;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, Command},
@@ -107,7 +107,7 @@ impl Browser {
 /// The page stamps each change with its wall clock; the test reads them on
 /// its monotonic clock, through one pair of readings taken together.
 async fn read(stdout: BufReader<tokio::process::ChildStdout>, seen: Arc<Mutex<Seen>>) {
-    let base = (Instant::now(), epoch_ms(SystemTime::now()));
+    let base = (Instant::now(), wall_ms());
     let mut lines = stdout.lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let record: Value = serde_json::from_str(&line).unwrap();
@@ -115,7 +115,8 @@ async fn read(stdout: BufReader<tokio::process::ChildStdout>, seen: Arc<Mutex<Se
         match record["kind"].as_str() {
             Some("ready") => seen.ready = true,
             Some("shot") => seen.shots.push(record["name"].as_str().unwrap().to_owned()),
-            Some("strip") => {
+            kind => {
+                assert_eq!(kind, Some("strip"), "a known page record");
                 let at = record["at"].as_i64().unwrap() - base.1;
                 let at = if at >= 0 {
                     base.0 + Duration::from_millis(at.unsigned_abs())
@@ -128,13 +129,14 @@ async fn read(stdout: BufReader<tokio::process::ChildStdout>, seen: Arc<Mutex<Se
                     ruby: serde_json::from_value(record["ruby"].clone()).unwrap(),
                 });
             }
-            _ => panic!("unknown page record"),
         }
     }
 }
 
-fn epoch_ms(time: SystemTime) -> i64 {
-    let since = time.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+/// The page stamps changes with `Date.now()`, the host's wall clock.
+#[allow(clippy::disallowed_methods, reason = "the page's stamps are host wall time")]
+fn wall_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     i64::try_from(since.as_millis()).unwrap()
 }
 
@@ -142,6 +144,7 @@ fn epoch_ms(time: SystemTime) -> i64 {
 pub(super) fn bounded(shown: &[Shown], words: &[&str]) {
     for change in shown {
         assert!(change.lines.len() <= 2, "the strip held {} lines", change.lines.len());
+        assert_eq!(change.ruby.len(), change.lines.len(), "one reading list per line");
         for word in words {
             assert!(
                 !change.lines.iter().any(|line| line.contains(word)),

@@ -15,12 +15,16 @@ async fn caption_e2e_mute_and_run_end_each_clear() {
     within(Box::pin(clears())).await;
 }
 
-/// A sentence, the screen muted for the next, then unmuted for the last.
-async fn muted_reply(script: Script, page: &Page, screen: &VoiceScreen, muted: &OnceLock<Instant>) {
+/// A sentence, the screen muted for the next once the page shows the first,
+/// then unmuted for the last.
+async fn muted_reply(script: Script, seen: (&Page, &Browser), screen: &VoiceScreen, muted: &OnceLock<Instant>) {
+    let (page, browser) = seen;
     script.said("user", reply::USER, true).await;
     script.said("assistant", &format!("{BEFORE} "), false).await;
     script.paced(10, 3000).await;
     page.until(|caption| caption.text == BEFORE && caption.done).await;
+    // Mute drops what waits for its sound, so it comes once the page shows it.
+    browser.until(|shown| shown.lines == [BEFORE]).await;
     muted.set(Instant::now()).unwrap();
     screen.mute(true).unwrap();
     script.said("assistant", HIDDEN, false).await;
@@ -36,8 +40,8 @@ async fn clears() {
     let page = stage.page(true).await;
     let browser = Browser::open(stage.address).await;
     let muted = OnceLock::new();
-    let (shared, screen, at) = (&page, &stage.screen, &muted);
-    let wire = Box::pin(stage.call(|script| muted_reply(script, shared, screen, at))).await;
+    let (seen, screen, at) = ((&page, &browser), &stage.screen, &muted);
+    let wire = Box::pin(stage.call(|script| muted_reply(script, seen, screen, at))).await;
     page.cleared(2).await;
     browser.emptied(2).await;
     on_the_page(&browser.shown(), *muted.get().unwrap(), &wire);
