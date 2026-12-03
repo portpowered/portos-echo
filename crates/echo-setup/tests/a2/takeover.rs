@@ -10,6 +10,9 @@ use std::{
 mod codex_tmp;
 use codex_tmp::{ALIASES, AUTH, PAIRING, TMP};
 
+#[path = "takeover/handback.rs"]
+mod handback;
+
 const FORK: &str = "data/local/echo-bridge";
 const A2: &str = "data/local/echo";
 const CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
@@ -268,7 +271,12 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         let bytes = image.windows(marker.len()).find(|part| *part == marker);
         markers.extend_from_slice(bytes.ok_or("driver capability was not linked")?);
     }
-    for (fork_hook, lookalike) in [(false, false), (false, true), (true, false)] {
+    for (fork_hook, lookalike, historical) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, false, true),
+    ] {
         let (root, mut options) = quickstart_fixture()?;
         native_fixture::make_native_with(&root, &markers)?;
         seed_device(&root, &executable)?;
@@ -281,7 +289,7 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         }
         let source = root.0.join(FORK).join("private");
         let destination = root.0.join(A2).join("private");
-        codex_tmp::seed_tmp(&source, true)?;
+        codex_tmp::seed_tmp(&source, !historical)?;
         let mut retained: Vec<(&str, &[u8])> = vec![("codex-home/auth.json", AUTH), ("screen-pairing.txt", PAIRING)];
         if lookalike {
             retained.push(("codex-home/credentials/tmp/retained", b"retained"));
@@ -290,7 +298,7 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
             write(&source.join(name), bytes)?;
         }
         let before = private_entries(&source)?;
-        assert_eq!(before, (retained.len() + 1, 3));
+        assert_eq!(before, (retained.len() + 1, if historical { 0 } else { 3 }));
         install(&root, &mut options).await?;
         for (name, bytes) in &retained {
             assert_eq!(fs::read(source.join(name))?, *bytes);
@@ -309,6 +317,9 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
             "native fork_hook={fork_hook} lookalike={lookalike}: private files/links {before:?} -> {after:?}, {} retained file matches, 0 tmp entries, 1 capacity request, source unchanged",
             retained.len()
         )?;
+        if fork_hook {
+            handback::run(&root, &mut options, historical).await?;
+        }
     }
     Ok(())
 }
