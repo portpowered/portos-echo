@@ -28,7 +28,14 @@ pub(super) async fn run(root: &Scratch, options: &mut Options, historical: bool)
     }
     codex_tmp::seed_tmp(&active, true)?;
     fs::write(active.join("codex-home/auth.json"), b"updated")?;
-    assert_eq!(crate::lifecycle::execute(options).await?["ok"], true);
+    let transaction_error = root.0.join("transaction-error");
+    fs::remove_file(&transaction_error)?;
+    assert_eq!(
+        crate::lifecycle::execute(options).await,
+        Ok(serde_json::json!({"type":"result", "command":"rollback", "ok":true})),
+        "{:?}",
+        fs::read_to_string(transaction_error)
+    );
     assert_eq!(fs::read(source.join("codex-home/auth.json"))?, b"updated");
     assert_eq!(fs::read(source.join("screen-pairing.txt"))?, PAIRING);
     assert_eq!(private_entries(&source)?, (2, 0));
