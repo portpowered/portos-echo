@@ -49,7 +49,7 @@ async fn info(peer: &mut (impl tokio::io::AsyncWrite + Unpin)) {
     bridge_short::send(peer, "info", json!({"satellite":{"name":"synthetic"}})).await;
 }
 
-async fn advance(process: &mut Process, milliseconds: u64) {
+pub(super) async fn advance(process: &mut Process, milliseconds: u64) {
     let receipt = process
         .command(&json!({"action":"advance_clock","milliseconds":milliseconds}).to_string())
         .await;

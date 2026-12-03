@@ -42,13 +42,15 @@ async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     )
     .unwrap();
     let path = fixture.root().join("trace");
-    let mut process = Process::spawn(&mut fixture.command());
+    let mut process = Process::spawn(fixture.command().arg("--sim-clock"));
     let address = screen_address(&path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
     assert_device_refused(&mut screen).await;
     assert!(process.child.try_wait().unwrap().is_none());
     let listener = device.listen(1).unwrap();
-    let _satellite = restart::binary_ready(&listener, &mut process).await;
+    super::voice_entry::assert_no_dial(&listener).await;
+    super::idle_probe::advance(&mut process, 1001).await;
+    let mut satellite = restart::binary_ready(&listener, &mut process).await;
     assert_eq!(
         bridge_wire_screen::state(&mut screen).await,
         json!({"state":"ready","message":"Echo Live ready"})
@@ -56,6 +58,7 @@ async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     fixture.assert_owned();
     process.finish(0).await;
     assert_eq!(process.stderr().await, "");
+    assert_eq!(satellite.read(&mut [0]).await.unwrap(), 0);
     super::voice_entry::screen_ended(&mut screen).await;
     fixture.assert_released();
     assert_eq!(fixture.refreshes(), 0);
