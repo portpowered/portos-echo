@@ -20,7 +20,7 @@ struct Rule {
 const RULES: &[Rule] = &[
     Rule {
         id: "R1",
-        sources: &["echo-contracts", "echo-config", "echo-screen-contract", "echo-link"],
+        sources: &["echo-contracts", "echo-config", "echo-screen-contract", "echo-link", "echo-ruby"],
         except_sources: &[],
         targets: &[
             "tokio",
@@ -38,7 +38,7 @@ const RULES: &[Rule] = &[
         except_targets: &["echo-contracts", "echo-config", "echo-screen-contract", "echo-link"],
         include_dev: false,
         allow_same_name: false,
-        explanation: "contract/config crates allow only contract peers and pure external dependencies",
+        explanation: "contract/config crates and the pure echo-ruby tables allow only contract peers and pure external dependencies",
     },
     Rule {
         id: "R2",
