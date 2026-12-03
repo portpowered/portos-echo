@@ -31,14 +31,16 @@ def local(code="OK", jpeg=JPEG, duration=1530):
     return row
 
 
-def turn(*rows, image=JPEG, outcome="success"):
+def turn(*rows, image=JPEG, outcome="success", started=True):
     head = [{"event": "item/tool/call", "name": "control", "request_id": 7},
             {"event": "tools/call", "name": "control"}]
     tail = [{"event": "mcp.tool.completed", "name": "control", "server": "portos", "outcome": outcome}]
     if image is not None:
         tail.append({"event": "item/tool/image", "name": "control", "success": True,
                      "images": [{"type": "inputImage", "media_type": "image/jpeg", "bytes": image}]})
-    tail += [{"event": "reply.started"}, {"event": "reply.played", "outcome": "played"}]
+    if started:
+        tail.append({"event": "reply.started"})
+    tail.append({"event": "reply.played", "outcome": "played", "frames": 212})
     return "\n".join(json.dumps(row) for row in head + list(rows) + tail) + "\n"
 
 
@@ -65,8 +67,32 @@ class Open(unittest.TestCase):
         self.assertEqual(failed("open", turn(capture(mean=250, sd=3), local())), ["luma_mean", "luma_sd"])
         self.assertEqual(failed("open", turn(capture(sd=6), local())), ["luma_sd"])
 
+    def test_a_voice_path_trace_with_only_reply_played_passes(self):
+        # The voice path writes no reply.started: delegation, then reply.played.
+        resolved = {"event": "delegation.resolved", "outcome": "completed", "answer": {"text": "A mug on a desk."}}
+        raw = turn(capture(), local(), image=JPEG, started=False)
+        rows = raw.splitlines()
+        raw = "\n".join(rows[:-1] + [json.dumps(resolved), rows[-1]]) + "\n"
+        checks = results("open", raw)
+        self.assertEqual([name for name, (_, ok) in checks.items() if not ok], [])
+        self.assertIs(checks["reply_after_image"][0], True)
+
+    def test_a_reply_played_before_the_image_is_not_after_it(self):
+        rows = [json.loads(line) for line in turn(capture(), local(), started=False).splitlines()]
+        reply = rows.pop()
+        image = next(i for i, row in enumerate(rows) if row["event"] == "item/tool/image")
+        rows.insert(image, reply)
+        raw = "\n".join(json.dumps(row) for row in rows) + "\n"
+        self.assertEqual(failed("open", raw), ["reply_after_image", "reply_played"])
+
+    def test_a_dark_scene_converged_without_flash_passes_ae(self):
+        checks = results("open", turn(capture(ae="flash_required"), local()))
+        self.assertEqual([name for name, (_, ok) in checks.items() if not ok], [])
+        self.assertEqual(checks["ae"][0], "flash_required")
+
     def test_an_unsettled_exposure_or_a_slow_still_fails(self):
         self.assertEqual(failed("open", turn(capture(ae="searching"), local())), ["ae"])
+        self.assertEqual(failed("open", turn(capture(ae="precapture"), local())), ["ae"])
         self.assertEqual(failed("open", turn(capture(), local(duration=3200))), ["duration_ms"])
 
     def test_the_model_must_be_handed_these_exact_bytes(self):
@@ -106,6 +132,7 @@ class Open(unittest.TestCase):
 class Shuttered(unittest.TestCase):
     def test_a_shuttered_refusal_without_a_capture_passes(self):
         self.assertEqual(failed("shuttered", turn(local(code="SHUTTERED"), image=None)), [])
+        self.assertEqual(failed("shuttered", turn(local(code="SHUTTERED"), image=None, started=False)), [])
 
     def test_a_capture_or_image_while_shuttered_fails(self):
         self.assertEqual(failed("shuttered", turn(capture(), local())),
@@ -115,6 +142,7 @@ class Shuttered(unittest.TestCase):
 class Other(unittest.TestCase):
     def test_another_endpoint_goes_to_portos_and_never_the_camera(self):
         self.assertEqual(failed("other", turn(image=None)), [])
+        self.assertEqual(failed("other", turn(image=None, started=False)), [])
         self.assertEqual(results("other", turn(image=None, outcome="error"))["portos_outcome"][0], "error")
 
     def test_a_local_capture_for_another_endpoint_fails(self):
@@ -122,10 +150,10 @@ class Other(unittest.TestCase):
 
 
 class Bench(unittest.TestCase):
-    def raw(self, settled):
+    def raw(self, settled, ae="converged"):
         rows = []
         for number in range(10):
-            rows += [capture(ae="converged" if number < settled else "searching"), local()]
+            rows += [capture(ae=ae if number < settled else "searching"), local()]
         return turn(*rows, image=None)
 
     def test_nine_settled_of_ten_inside_three_seconds_passes(self):
@@ -133,6 +161,10 @@ class Bench(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(failed("bench", self.raw(9)), [])
         self.assertEqual(len([line for line in output.getvalue().splitlines() if line.startswith("# ")]), 11)
+
+    def test_flash_required_counts_as_settled(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(failed("bench", self.raw(9, ae="flash_required")), [])
 
     def test_eight_settled_or_too_few_snapshots_fails(self):
         with contextlib.redirect_stdout(io.StringIO()):

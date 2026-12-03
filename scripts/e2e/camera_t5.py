@@ -27,7 +27,9 @@ FRAMES = (1, 15)
 LUMA_MEAN = (30, 225)
 LUMA_SD_MIN = 10
 DEADLINE_MS = 3000
-SETTLED = ("converged", "locked")
+# flash_required is Camera2's converged state for a dark scene on a camera with no
+# flash: exposure is final, and the luma checks judge whether the frame is usable.
+SETTLED = ("converged", "locked", "flash_required")
 BENCH_SETTLED = 0.9
 REFUSAL = re.compile(
     r"can(?:'|’)?t see|cannot see|unable to (?:see|view|access)|"
@@ -100,8 +102,14 @@ def answers(rows):
 
 
 def reply_after(rows, index):
+    """Whether a reply started after row `index`, and whether one played out.
+
+    The voice path writes only `reply.played` when a reply ends; the journey
+    path also writes `reply.started`. Either row after `index` means the reply
+    started after it.
+    """
     played = [row for position, row in events(rows, "reply.played") if position > index]
-    started = any(position > index for position, _ in events(rows, "reply.started"))
+    started = bool(played) or any(position > index for position, _ in events(rows, "reply.started"))
     return started, any(row.get("outcome") == "played" for row in played)
 
 
