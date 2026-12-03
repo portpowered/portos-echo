@@ -166,6 +166,13 @@ pub(super) fn run(files: &Files<'_>, receipt: &transaction::Receipt, args: &[&st
             private::park(files)?;
             output("echo-install: stopped")
         }
+        // Carry only: never checks status or signs in, so it cannot prompt.
+        ["recarry"] => {
+            let _account = account_lock(files)?;
+            private::parked(files)?;
+            let carried = recarry::run(files, receipt, &private::private(files)?, android::stop_fork_tree)?;
+            output(&format!("echo-install: recarried {carried}"))
+        }
         ["request-park"] => {
             let _account = account_lock(files)?;
             private::request_park(files)
