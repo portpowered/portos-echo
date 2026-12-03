@@ -217,7 +217,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 
 Building, testing and running from source is supported on Linux only; `echo-setup` also runs on Windows x86_64.
 Install Rust through rustup (`rust-toolchain.toml` pins the toolchain), then follow
-[Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo`, `make build-codex-armv7`,
+[Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo` (with Codex inside the bridge),
 `make build-echo-screen` and `scripts/echo-install.sh`. `make dist DIST_VERSION=X.Y.Z` builds the release assets
 listed under [Release assets and maintenance](#release-assets-and-maintenance).
 Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate. Locally, run

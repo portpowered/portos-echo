@@ -232,10 +232,6 @@ build-echo:
 
 ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract e2e-a2ui test-sim-suites test-sim-host test-concurrency build-host build-echo
 
-.PHONY: build-codex-armv7
-build-codex-armv7:
-	nice -n 10 sh scripts/build-codex-armv7.sh
-
 .PHONY: prepare-codex-embed
 prepare-codex-embed:
 	python3 scripts/codex_release.py embed .

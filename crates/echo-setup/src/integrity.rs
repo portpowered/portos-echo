@@ -16,7 +16,6 @@ pub(crate) const MANIFEST_LIMIT: u64 = 1024 * 1024;
 
 pub const REQUIRED: &[&str] = &[
     "bin/echo-bridge",
-    "bin/codex-app-server",
     "bin/cacert.pem",
     "apk/echo-screen.apk",
     "scripts/echo-install.sh",

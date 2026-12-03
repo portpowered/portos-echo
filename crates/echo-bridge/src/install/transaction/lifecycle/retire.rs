@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::ASSETS};
+use super::super::{Mounts, Phase, Service, Volume, effects::mount, payload::Release};
 use super::{
     Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, checkpoint, files, handback,
     layout, park, parked_path, save,
@@ -268,7 +268,7 @@ fn finish_owned_files(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, pe
     }
     for name in [layout::BOOT_STATE, layout::CURRENT, layout::PREVIOUS]
         .into_iter()
-        .chain(ASSETS.iter().map(|(_, name, _)| *name))
+        .chain(Release::owned_names())
     {
         files::remove(&p.bin.join(name))?;
     }

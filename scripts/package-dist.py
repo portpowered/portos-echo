@@ -15,7 +15,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-import package_carry
+from package_codex import codex_inputs
 from package_screen import BundleError, digest, embedded_screen, screen_bundle, screen_proof
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,7 @@ COMPANION_VERSION = "0.2.2"
 COMPANION_ASSET = f"companion-{COMPANION_VERSION}.screenpack.tar.gz"
 MANIFEST_LIMIT = 1024**2
 REQUIRED = {
-    "bin/echo-bridge", "bin/codex-app-server", "bin/cacert.pem",
+    "bin/echo-bridge", "bin/cacert.pem",
     "examples/bridge.echo.toml", "examples/prompts/voice.md",
     "examples/prompts/runner.md", "LICENSE", "NOTICE", "licenses/codex/LICENSE",
     "licenses/codex/NOTICE", "licenses/ca/MPL-2.0.txt", "licenses/ca/NOTICE",
@@ -160,8 +160,11 @@ def checksum_assets(archive, release, pack_asset, has_setup=True):
     return (archive.name, *setup, pack_asset)
 
 
-def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, installers, carried=None):
-    """Only explicit runtime inputs and license texts can enter the archive."""
+def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, installers):
+    """Only explicit runtime inputs and license texts can enter the archive.
+
+    `codex` holds the pinned cacert.pem and the embedded Codex source's LICENSE and NOTICE.
+    """
     version(release)
     default_pack = out / f"default-{release}.screenpack.tar.gz"
     companion = out / COMPANION_ASSET
@@ -173,7 +176,6 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         raise BundleError("embedded screen APK differs from the signed build input")
     payload = {
         "bin/echo-bridge": executable,
-        "bin/codex-app-server": (codex / "codex-app-server").read_bytes(),
         "bin/cacert.pem": (codex / "cacert.pem").read_bytes(),
         "examples/bridge.echo.toml": config_projection((ROOT / "examples/bridge.echo.toml").read_bytes(), release, digest(default_pack.read_bytes())),
         "examples/prompts/voice.md": (ROOT / "examples/prompts/voice.md").read_bytes(),
@@ -187,7 +189,7 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         "format": 2, "version": release, "source_commit": source,
         "components": {
             "echo_bridge": {"version": tomllib.loads((ROOT / "crates/echo-bridge/Cargo.toml").read_text())["package"]["version"], "source_commit": source},
-            "codex": {"source_commit": codex_commit, **({"carried_from": carried} if carried else {})},
+            "codex": {"source_commit": codex_commit},
             "echo_screen": {
                 "version": ET.parse(ROOT / "apps/echo-screen/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"],
                 "sha256": digest(signed),
@@ -196,8 +198,6 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         },
         "files": {name: digest(data) for name, data in sorted(payload.items())},
     }
-    if carried is not None:
-        package_carry.check_record(carried, manifest["files"], version)
     payload["MANIFEST"] = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
     if len(payload["MANIFEST"]) > MANIFEST_LIMIT:
         raise BundleError("release manifest exceeds the installer limit")
@@ -206,7 +206,7 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         for name, data in sorted(payload.items()):
             info = tarfile.TarInfo(name)
             info.size = len(data)
-            info.mode = 0o755 if name in ("bin/echo-bridge", "bin/codex-app-server") else 0o644
+            info.mode = 0o755 if name == "bin/echo-bridge" else 0o644
             target.addfile(info, io.BytesIO(data))
     for name, binary in zip(installer_names(release), installers, strict=True):
         shutil.copyfile(binary, out / name)
@@ -282,16 +282,14 @@ def verify_payload(payload, archive_name=None):
     if components["echo_bridge"]["source_commit"] != manifest["source_commit"] or not re.fullmatch(r"[0-9a-f]{40}", components["codex"]["source_commit"]):
         raise BundleError("invalid source provenance")
     screen_keys = {"version", "sha256"} if native else {"version"}
-    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) - {"carried_from"} != {"source_commit"} or set(components["echo_screen"]) != screen_keys:
+    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) != {"source_commit"} or set(components["echo_screen"]) != screen_keys:
         raise BundleError("invalid component fields")
-    if "carried_from" in components["codex"]:
-        package_carry.check_record(components["codex"]["carried_from"], manifest["files"], version)
     if not all(isinstance(components[key]["version"], str) and components[key]["version"] for key in ("echo_bridge", "echo_screen")):
         raise BundleError("missing component version")
     if components["ca_bundle"] != {"sha256": digest(payload["bin/cacert.pem"])}:
         raise BundleError("invalid CA provenance")
     for name, data in payload.items():
-        binary = name in ("bin/echo-bridge", "bin/codex-app-server", "apk/echo-screen.apk")
+        binary = name in ("bin/echo-bridge", "apk/echo-screen.apk")
         # Crypto executables contain PEM parser delimiters, not embedded key material.
         if (PERSONAL if binary else PRIVATE).search(data):
             if binary:
@@ -334,27 +332,28 @@ def verify_asset_digests(archive, checksums, release, has_setup, require_compani
     return pack_name, paths[pack_asset], actual[pack_asset], paths.get(COMPANION_ASSET)
 
 
-def license_inputs(codex_work, env):
-    """Collect attribution from resolved packages, never copy their build trees."""
+def license_inputs(env):
+    """Collect attribution from resolved packages, never copy their build trees.
+
+    The embedded Codex crates resolve in Echo's own graph, so one locked graph covers both.
+    """
     result = {}
     expressions = set()
-    # A carried Codex (no work tree) brings its attribution from the earlier release.
-    for label, root in (("echo", ROOT), *((("codex", codex_work / "source/codex-rs"),) if codex_work else ())):
-        command = ["cargo", "+1.100.0", "metadata", "--locked", "--format-version", "1", "--filter-platform", "armv7-linux-androideabi"]
-        metadata = json.loads(subprocess.check_output(command, cwd=root, env=env))
-        for package in metadata["packages"]:
-            identity = package["name"] + "-" + package["version"]
-            prefix = f'licenses/{label}/' + digest(identity.encode())[:16]
-            declaration = package.get("license") or "See accompanying license file"
-            expressions.update(re.findall(r"[A-Za-z0-9.+-]+", declaration) if package.get("license") else [])
-            result[prefix + "/NOTICE"] = (package["name"] + " " + package["version"] + "\n" + declaration + "\n" + (package.get("repository") or "") + "\n").encode()
-            directory = Path(package["manifest_path"]).parent
-            candidates = list(directory.iterdir())
-            if package.get("license_file"):
-                candidates.append(directory / package["license_file"])
-            for path in candidates:
-                if path.is_file() and re.fullmatch(r"(?:LICEN[CS]E|COPYING|NOTICE)(?:[._-][A-Za-z0-9_.-]+)?", path.name, re.I):
-                    result[prefix + "/" + path.name] = path.read_bytes()
+    command = ["cargo", "+1.100.0", "metadata", "--locked", "--format-version", "1", "--filter-platform", "armv7-linux-androideabi"]
+    metadata = json.loads(subprocess.check_output(command, cwd=ROOT, env=env))
+    for package in metadata["packages"]:
+        identity = package["name"] + "-" + package["version"]
+        prefix = "licenses/echo/" + digest(identity.encode())[:16]
+        declaration = package.get("license") or "See accompanying license file"
+        expressions.update(re.findall(r"[A-Za-z0-9.+-]+", declaration) if package.get("license") else [])
+        result[prefix + "/NOTICE"] = (package["name"] + " " + package["version"] + "\n" + declaration + "\n" + (package.get("repository") or "") + "\n").encode()
+        directory = Path(package["manifest_path"]).parent
+        candidates = list(directory.iterdir())
+        if package.get("license_file"):
+            candidates.append(directory / package["license_file"])
+        for path in candidates:
+            if path.is_file() and re.fullmatch(r"(?:LICEN[CS]E|COPYING|NOTICE)(?:[._-][A-Za-z0-9_.-]+)?", path.name, re.I):
+                result[prefix + "/" + path.name] = path.read_bytes()
     # Standard license texts cover declarations even where registry packages omit a file.
     for identifier in sorted(expressions - {"AND", "OR", "WITH"}):
         url = f"https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/{identifier}.txt"
@@ -375,9 +374,7 @@ def build_environment(work):
     # bare response-file arguments before the compiler can expand them.
     cargo_home = work / "cargo-home"
     cargo_home.mkdir(mode=0o700)
-    env = dict(os.environ, CARGO_HOME=str(cargo_home),
-               CODEX_ARMV7_WORK_DIR=str(work / "codex-work"),
-               CODEX_ARMV7_OUTPUT_DIR=str(work / "codex-out"))
+    env = dict(os.environ, CARGO_HOME=str(cargo_home))
     flags = [flag for flag in env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f") if flag]
     flags += ["--remap-path-prefix=" + str(Path.home()) + "=/build/user",
               "--remap-path-prefix=" + str(ROOT) + "=/build/echo"]
@@ -423,7 +420,6 @@ def build(args):
         work = Path(work)
         stage = Path(stage)
         env = build_environment(work)
-        carry = package_carry.prepare(sys.modules[__name__], env, work / "codex-out")
         installers = build_installers(work, args.version, env)
         screen_bundle(env)
         javascript = (ROOT / "web/screen/dist/screen.js").read_bytes()
@@ -443,20 +439,15 @@ def build(args):
                                              cwd=ROOT, env=env, text=True).strip()
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
                        env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config}, check=True)
-        if carry is None:
-            result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
-            identity = re.findall(r"(?m)^source_commit=([0-9a-f]{40})$", result.stdout)
-            if len(identity) != 1:
-                raise BundleError("missing Codex build identity")
-        codex_commit, carried, carried_licenses = carry or (identity[0], None, {})
+        codex_commit = codex_inputs(work / "codex-out", env)
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
         print("release-kit: collecting license texts", flush=True)
-        licenses = {**carried_licenses, **license_inputs(None if carry else work / "codex-work", env)}
+        licenses = license_inputs(env)
         print("release-kit: assembling and verifying bundle", flush=True)
         assemble(stage, args.version, source, codex_commit, work / "codex-out",
                  target / "armv7-linux-androideabi/release/echo-bridge", apk,
-                 licenses, installers, carried)
+                 licenses, installers)
         os.rename(stage, out)
         # TemporaryDirectory tolerates the moved stage on exit.
 

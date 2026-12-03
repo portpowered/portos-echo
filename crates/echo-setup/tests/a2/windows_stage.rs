@@ -66,8 +66,8 @@ async fn raw_staging_baseline(root: &Scratch, options: &Options) -> Test {
 }
 
 pub(super) fn assert_native_bytes(root: &Scratch, transport: &str) -> Test {
-    let staged = fs::read(root.0.join("received-app-server"))?;
-    let installed = fs::read(root.0.join("data/local/echo/bin/codex-app-server"))?;
+    let staged = fs::read(root.0.join("received-cacert"))?;
+    let installed = fs::read(root.0.join("data/local/echo/bin/cacert.pem"))?;
     let sha = integrity::digest(&staged);
     assert_eq!(staged, native_fixture::BINARY_MEMBER);
     assert_eq!(sha, native_fixture::BINARY_SHA);

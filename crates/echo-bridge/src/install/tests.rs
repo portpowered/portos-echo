@@ -104,7 +104,6 @@ impl Fixture {
         let mut sums = BTreeMap::new();
         for (name, bytes) in [
             ("bin/echo-bridge", b"verified bridge".as_slice()),
-            ("bin/codex-app-server", b"codex"),
             ("bin/cacert.pem", b"pem"),
             ("apk/echo-screen.apk", b"apk"),
             ("examples/bridge.echo.toml", CONFIG.as_bytes()),
@@ -368,7 +367,6 @@ fn check_metadata(fixture: &Fixture) {
         ("bin/.boot", 0o700, (0, 0)),
         ("bin/.install", 0o700, (0, 0)),
         ("bin/.install/receipt.json", 0o600, (0, 0)),
-        ("bin/codex-app-server", 0o755, (0, 0)),
         ("bin/cacert.pem", 0o644, (0, 0)),
         ("bin/echo-screen.apk", 0o644, (0, 0)),
         ("private", 0o700, (9999, 9999)),
@@ -467,7 +465,7 @@ fn t3_a2_device_install_rejects_symlink_and_parallel_writer() {
     lock.try_lock().unwrap();
     assert_eq!(fixture.call(false), Err("installer already running"));
     drop(lock);
-    let entry = fixture.path("data/local/stage/bin/codex-app-server");
+    let entry = fixture.path("data/local/stage/bin/cacert.pem");
     fs::remove_file(&entry).unwrap();
     symlink(fixture.path(format!("{START}/bin/next")), entry).unwrap();
     assert_eq!(fixture.call(false), Err("open install file"));

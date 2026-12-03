@@ -203,7 +203,7 @@ rm -f '${device:?}/releases/pending'
 rm -rf '${device:?}/releases/retry'"
 }
 release_verify_previous() {
-  run_adb shell "for name in echo-bridge codex-app-server cacert.pem; do
+  run_adb shell "for name in echo-bridge cacert.pem; do
   test -f '${device:?}/releases/previous/bin/'\$name || exit 1
 done"
   release_verify_snapshot previous
@@ -233,7 +233,9 @@ for name in bin apk scripts MANIFEST; do
 done
 chown -R 0:0 '${device:?}/bin'
 if test -f '${device:?}/bin/echo-bridge'; then
-  chmod 755 '${device:?}/bin' '${device:?}/bin/echo-bridge' '${device:?}/bin/codex-app-server'
+  chmod 755 '${device:?}/bin' '${device:?}/bin/echo-bridge'
+  # Releases before the bridge-only one also shipped the Codex executable.
+  test ! -f '${device:?}/bin/codex-app-server' || chmod 755 '${device:?}/bin/codex-app-server'
   chmod 644 '${device:?}/bin/cacert.pem'
 fi"
 }

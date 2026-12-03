@@ -199,10 +199,7 @@ pub(crate) fn stage_child(operation: &OsStr) -> io::Result<()> {
             .ok_or_else(|| io::Error::other("missing receive path"))?;
         fs::write(root.join("receive-length"), input.len().to_string())?;
         transact(&root, &harness, &format!("receive /{path}"), Some(&input))?;
-        fs::copy(
-            root.join(path).join("bin/codex-app-server"),
-            root.join("received-app-server"),
-        )?;
+        fs::copy(root.join(path).join("bin/cacert.pem"), root.join("received-cacert"))?;
     } else if operation == "config-write" {
         fs::write(root.join("received-config"), &input)?;
         transact(&root, &harness, "config-write", Some(&input))?;

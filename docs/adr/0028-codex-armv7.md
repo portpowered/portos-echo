@@ -1,11 +1,16 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
-status: proposed; Android build evidence pending
+last modified: 2026, december, 3
+status: superseded by in-process Codex (B1); the standalone build is retired
 ---
 
 # Codex Android ARM build
+
+> **Retired (B1 story 003, 2026-12-03).** Codex now runs inside `echo-bridge`, and releases ship no
+> `codex-app-server`. `scripts/build-codex-armv7.sh` and `make build-codex-armv7` are gone, and the ARMv7
+> workflow builds and inspects `echo-bridge` alone. The pagable layout patch below still applies to the embedded
+> build through `scripts/prepare-codex-embed-armv7.sh`. The rest of this record is history.
 
 The owner's W2d decision authorizes building OpenAI Codex for the W4 deployment.
 No release is pinned (owner, 2026-11-21): the build takes the newest stable

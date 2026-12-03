@@ -126,7 +126,6 @@ fn pack(path: &Path, bundle: &Path, policy: &[u8]) -> Result<()> {
     let mut frame = File::create_new(path).map_err(|_| STAGE_FAILED)?;
     for (name, limit) in [
         ("MANIFEST", MANIFEST_LIMIT),
-        ("bin/codex-app-server", 384 * 1024 * 1024),
         ("bin/cacert.pem", PRIVATE_LIMIT),
         ("examples/bridge.echo.toml", PRIVATE_LIMIT),
     ] {

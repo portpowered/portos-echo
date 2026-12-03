@@ -86,8 +86,7 @@ fn candidate(fixture: &Fixture, image: &[u8], carry_limit: u64) -> Result<(PathB
     let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
     manifest["files"]["bin/echo-bridge"] = digest(image).into();
     let mut bytes = serde_json::to_vec(&manifest)?;
-    let others = fs::metadata(bundle.join("bin/codex-app-server"))?.len() * 2
-        + fs::metadata(bundle.join("bin/cacert.pem"))?.len() * 2
+    let others = fs::metadata(bundle.join("bin/cacert.pem"))?.len() * 2
         + fs::metadata(bundle.join("examples/bridge.echo.toml"))?.len();
     let release = 8 * 1024 - carry_limit;
     bytes.resize(usize::try_from(release - others)? - 3 * image.len(), b' ');

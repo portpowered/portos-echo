@@ -450,8 +450,12 @@ fresh dist could update an A2 Echo.
 The new `MANIFEST` records the carry as `components.codex.carried_from`: the source version, its commit, the form,
 the dist archive digest, and the two asset digests.
 
-The input expires with B1: once Codex runs in-process, `codex-app-server` leaves `release.assets()` and the asset
-check no longer applies.
+The input expired with B1 story 003 (2026-12-03), which removed `ECHO_CODEX_ARMV7_FROM` and the carry. The
+bridge-only release ships no `codex-app-server`: it left `release.assets()`, so the asset check compares only
+`bin/cacert.pem`, which stays byte-identical because every release takes the same pinned curl.se bundle
+(`427c0642…`). An update from a release that installed `bin/codex-app-server` leaves that file in place for the
+previous slot's rollback; the T3 test `t3_b1_lifecycle_update_from_codex_release_keeps_its_asset_and_rolls_back`
+covers update and rollback.
 
 ## Milestones
 

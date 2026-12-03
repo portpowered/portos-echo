@@ -1,14 +1,14 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 3
 status: active; Windows/Linux installer and Linux source guide
 ---
 
 # Run Echo on your Echo Show
 
 Echo uses the rooted Echo Show 8 (2nd gen, `athena`) as a voice assistant. hassmic handles the microphone,
-speaker and wake word; `echo-bridge` and its pinned Codex app-server child run beside it on the Echo.
+speaker and wake word; `echo-bridge`, with the pinned Codex running inside it, runs beside it on the Echo.
 A Windows or Linux x86_64 PC installs and maintains them. It need not stay in the audio path.
 Start with the [configuration guide](configuration.md), especially voice access and permissions.
 
@@ -93,21 +93,27 @@ them as well. The installer uses the bundled shell to maintain the device and re
 Use Linux with POSIX sh, Git, GNU Make, Python 3.12 and adb on PATH. Use a matching checkout and provision the
 tools pinned in [CI setup](../.github/actions/setup/action.yml) before building. The bridge needs Rust 1.100.0,
 the `armv7-linux-androideabi` target, Android NDK 27.3.13750724 (Linux API-24 clang), CMake and cached dependencies.
-Codex also needs Git, curl, file, patch, Perl, Python, tar and sha256sum; its helper fetches the pinned Codex source.
-Set `ANDROID_NDK_HOME` to the installed NDK. Set `CODEX_ARMV7_WORK_DIR` and `CODEX_ARMV7_OUTPUT_DIR`
-to distinct new or empty absolute directories **outside the checkout**, with existing parents:
+Codex runs inside `echo-bridge`, so the bridge build also needs Git, curl, patch, Perl, Python, tar and
+sha256sum: `make prepare-codex-embed` fetches the pinned Codex source and the helper prepares its ARMv7 overrides.
+Set `ANDROID_NDK_HOME` to the installed NDK, then:
 
 ```sh
-export CODEX_ARMV7_WORK_DIR=/tmp/echo-codex-work
-export CODEX_ARMV7_OUTPUT_DIR=/tmp/echo-codex-output
+make prepare-codex-embed
+export ECHO_CODEX_EMBED_ARMV7_CONFIG="$(sh scripts/prepare-codex-embed-armv7.sh)"
 make build-echo
-make build-codex-armv7
 make build-echo-screen
+```
+
+The Echo has no system CA store. Fetch the pinned Mozilla CA bundle that releases ship as `bin/cacert.pem`
+and check its digest:
+
+```sh
+curl --fail --location -o /tmp/echo-cacert.pem https://curl.se/ca/cacert-2026-11-05.pem
+echo '427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285  /tmp/echo-cacert.pem' | sha256sum -c -
 ```
 
 The screen build needs Java and `ANDROID_HOME` pointing to Android SDK platform 34/build-tools 35.0.0.
 Use an operator keystore via `ECHO_SCREEN_KEYSTORE` for a stable update identity; preserve it privately.
-The Codex output includes `codex-app-server`, a PEM `cacert.pem` and redistribution notices.
 The bridge output is `target/armv7-linux-androideabi/release/echo-bridge` (or under `CARGO_TARGET_DIR`).
 The APK is `target/echo-screen/echo-screen.apk`.
 
@@ -123,13 +129,11 @@ or stale staging file or lock needs coordinator recovery first. Keep the backups
 ## Prepare and install configuration
 
 Copy [the Echo example](../examples/bridge.echo.toml) to a private local `bridge.toml` and edit it.
-The example's Codex binary and CA paths predate the installer's `bin/` layout: change those two values to:
+The example's CA path predates the installer's `bin/` layout: change it to:
 
 ```toml
 [codex]
 home = "/data/local/echo-bridge/private/codex-home"
-binary = "/data/local/echo-bridge/bin/codex-app-server"
-launch = "standalone"
 ca_file = "/data/local/echo-bridge/bin/cacert.pem"
 ```
 
@@ -154,8 +158,7 @@ For source builds, from the checkout:
 ```sh
 sh scripts/echo-install.sh install --config ./bridge.toml \
   --bridge target/armv7-linux-androideabi/release/echo-bridge \
-  --codex "$CODEX_ARMV7_OUTPUT_DIR/codex-app-server" \
-  --ca "$CODEX_ARMV7_OUTPUT_DIR/cacert.pem"
+  --ca /tmp/echo-cacert.pem
 sh scripts/echo-screen-install.sh
 ```
 
@@ -235,8 +238,7 @@ For a Linux source build, run the following from the checkout. Continue after ea
 sh scripts/echo-install.sh stop
 sh scripts/echo-install.sh install --config ./bridge.toml \
   --bridge target/armv7-linux-androideabi/release/echo-bridge \
-  --codex "$CODEX_ARMV7_OUTPUT_DIR/codex-app-server" \
-  --ca "$CODEX_ARMV7_OUTPUT_DIR/cacert.pem" --force
+  --ca /tmp/echo-cacert.pem --force
 sh scripts/echo-install.sh start
 ```
 
