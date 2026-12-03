@@ -373,9 +373,9 @@ export async function provider(t, remoteBinary) {
             return [...texts];
         },
         /**
-         * `ended(id, stop)` resolves to the bridge's answers once the bridge
-         * ends delegation `id` short of a hand-back (end_session interrupts the
-         * turn), and to null once `stop.done` is set.
+         * `ended(id)` resolves once the bridge has seen delegation `id` end:
+         * to `{ completed, answers }` with the bridge's answers, so a turn the
+         * bridge interrupts (end_session) settles without a hand-back.
          */
         settleWith(ended) {
             settle = ended;
@@ -408,19 +408,20 @@ export async function provider(t, remoteBinary) {
                     content: [{ type: "input_text", text: words }],
                 },
             });
-            const stop = { done: false };
-            const interrupted = settle?.(id, stop) ?? new Promise(() => {});
-            const answers = await Promise.race([
-                appended.promise.then(() => null),
-                interrupted,
-            ]);
-            stop.done = true;
-            if (answers) {
+            // Codex clears its active hand-off before the bridge sees the turn
+            // end; a delegation sent sooner would lose its hand-off.
+            const resolved = settle ? await settle(id) : null;
+            if (resolved && !resolved.completed) {
                 if (current?.id === id) current = undefined;
                 ended.add(id);
-                assert.equal(answers.length, calls.length, "every call answered");
-                return answers;
+                assert.equal(
+                    resolved.answers.length,
+                    calls.length,
+                    "every call answered",
+                );
+                return resolved.answers;
             }
+            await appended.promise;
             assert.equal(results.length, calls.length, "every call answered");
             return results;
         },

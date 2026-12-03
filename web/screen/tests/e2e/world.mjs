@@ -127,21 +127,27 @@ export async function world(t, { extra, screen } = {}) {
         },
     );
     const exited = once(child, "close");
-    codex.settleWith(async (id, stop) => {
-        for (; !stop.done; await delay(20)) {
-            const rows = await readTrace(tracePath);
-            const mine = rows.filter((row) => row.delegation_id === id);
-            const resolved = mine.find(
+    let closed = false;
+    codex.settleWith(async (id) => {
+        for (; !closed; await delay(20)) {
+            const rows = (await readTrace(tracePath)).filter(
+                (row) => row.delegation_id === id,
+            );
+            const resolved = rows.find(
                 (row) => row.event === "delegation.resolved",
             );
-            if (resolved && resolved.outcome !== "completed")
-                return mine
-                    .filter((row) => row.event === "delegation.tool")
-                    .map((row) => row.response);
+            if (resolved)
+                return {
+                    completed: resolved.outcome === "completed",
+                    answers: rows
+                        .filter((row) => row.event === "delegation.tool")
+                        .map((row) => row.response),
+                };
         }
         return null;
     });
     t.after(async () => {
+        closed = true;
         if (child.exitCode === null) child.stdin.end();
         await exited;
     });
