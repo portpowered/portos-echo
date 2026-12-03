@@ -48,7 +48,6 @@ mod hook;
 mod lifecycle;
 mod migration;
 mod snapshot;
-
 use migration::legacy_config;
 pub(super) use snapshot::{Snapshot, snapshot};
 
