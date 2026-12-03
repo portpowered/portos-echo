@@ -1,414 +1,82 @@
 name: Targeted
 on:
   workflow_dispatch:
-    inputs:
-      nextest_filter:
-        description: Optional nextest -E expression
-        type: string
-        required: false
-        default: ''
-      scenarios:
-        description: Optional space-separated scenario stems or .yaml filenames
-        type: string
-        required: false
-        default: ''
-      repeat:
-        description: Number of executions, integer 1-10
-        type: number
-        required: false
-        default: 1
-      ignored:
-        description: Include ignored tests in the filter selection
-        type: boolean
-        required: false
-        default: true
-      codex_embed_source:
-        description: Restore and verify the recorded embedded Codex source on Linux
-        type: boolean
-        required: false
-        default: false
-      codex_embed_m2:
-        description: Build the embedded bridge and run M2 and the B0 declaration witness
-        type: boolean
-        required: false
-        default: false
-      codex_embed_quality:
-        description: Run existing Linux lint and suite selections with embedded Codex enabled
-        type: boolean
-        required: false
-        default: false
-      release_bundle:
-        description: Build and verify the distributable release bundle
-        type: boolean
-        required: false
-        default: false
 permissions:
   contents: read
 jobs:
-  targeted:
-    if: ${{ inputs.nextest_filter != '' || inputs.scenarios != '' || (!inputs.release_bundle && !inputs.codex_embed_source && !inputs.codex_embed_m2 && !inputs.codex_embed_quality) }}
-    runs-on: ubuntu-latest
+  baseline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the real baseline and candidate probes on the same fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d)
+          export FIXTURE_DATA="$fixture/data/local"
+          export PATH="$fixture:$PATH"
+          private="$FIXTURE_DATA/echo-bridge/private"
+          aliases="$private/codex-home/tmp/arg0/codex-arg0XXXX"
+          mkdir -p "$aliases"
+          printf '%s' elevenbytes > "$aliases/codex-app-server"
+          for name in apply_patch applypatch codex-execve-wrapper; do
+            ln -s codex-app-server "$aliases/$name"
+          done
+          printf '%s' fixture > "$private/codex-home/auth.json"
+          printf '%064d' 0 > "$private/screen-pairing.txt"
+          cat > "$fixture/df" <<'SH'
+          #!/bin/sh
+          test "$1 $2" = '-k /data/local' || exit 1
+          printf 'header\ndata 2000000 0 1022200 0%% /data\n'
+          SH
+          chmod +x "$fixture/df"
+          git show 1acd139f:scripts/echo-install-setup.sh > "$fixture/base.sh"
+          for version in baseline candidate; do
+            source=scripts/echo-install-setup.sh
+            if [ "$version" = baseline ]; then source="$fixture/base.sh"; fi
+            sed 's@setup_install_capacity /data/local @setup_install_capacity "$FIXTURE_DATA" @' "$source" > "$fixture/probe.sh"
+            printf '\nsetup_observation "$@"\n' >> "$fixture/probe.sh"
+            status=0
+            sh -s -- install-capacity a2 < "$fixture/probe.sh" > "$fixture/stdout" 2> "$fixture/stderr" || status=$?
+            printf '%s exit=%s stdout_bytes=%s stderr_bytes=%s\n' "$version" "$status" "$(wc -c < "$fixture/stdout")" "$(wc -c < "$fixture/stderr")"
+            cat "$fixture/stdout" "$fixture/stderr"
+            test ! -s "$fixture/stderr"
+            if [ "$version" = baseline ]; then
+              test "$status" = 1 && test ! -s "$fixture/stdout"
+            else
+              test "$status" = 0
+              grep -Fx 'carry_present_bytes=71' "$fixture/stdout"
+              grep -Fx 'carry_filtered_bytes=71' "$fixture/stdout"
+              grep -Fx 'codex-home/tmp_pruned=1' "$fixture/stdout"
+            fi
+          done
+  focused:
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-sim
-          sim: 'true'
-      - name: Execute requested selections
-        id: selections
-        shell: sh
-        env:
-          TARGETED_FILTER: ${{ inputs.nextest_filter }}
-          TARGETED_SCENARIOS: ${{ inputs.scenarios }}
-          TARGETED_REPEAT: ${{ inputs.repeat }}
-          TARGETED_IGNORED: ${{ inputs.ignored }}
-        run: |
-          python - <<'PY'
-          import os
-          import re
-          import subprocess
-          import tempfile
-          from pathlib import Path
-          selection = os.environ["TARGETED_FILTER"].strip()
-          names = os.environ["TARGETED_SCENARIOS"].split()
-          count = os.environ["TARGETED_REPEAT"]
-          ignored = os.environ["TARGETED_IGNORED"]
-          if not re.fullmatch(r"(?:[1-9]|10)", count) or ignored not in ("true", "false"):
-              raise SystemExit("targeted: repeat must be 1-10 and ignored must be boolean")
-          if not selection and not names:
-              raise SystemExit("targeted: provide nextest_filter or scenarios")
-          paths = []
-          for name in names:
-              if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.yaml)?", name):
-                  raise SystemExit("targeted: use scenario names within tests/scenarios")
-              path = Path("tests/scenarios") / (name if name.endswith(".yaml") else name + ".yaml")
-              if not path.is_file() or path.resolve().parent != Path("tests/scenarios").resolve():
-                  raise SystemExit("targeted: missing or unsafe scenario")
-              paths.append(path)
-          subprocess.run(["cargo", "build", "--locked", "-p", "echo-lab", "-p", "echo-bridge",
-                          "-p", "echo-muse-bridge", "--bins"], check=True)
-          report_root = Path(tempfile.mkdtemp(prefix="targeted-reports-", dir=os.environ["RUNNER_TEMP"])).resolve()
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"report_root={report_root}", file=output)
-          failed = False
-          for number in range(1, int(count) + 1):
-              code = 0
-              if selection:
-                  command = ["cargo", "nextest", "run", "--locked", "--workspace", "--all-targets",
-                             "--config-file", ".github/nextest.toml", "--profile", "ci",
-                             "--no-tests", "fail", "-E", selection]
-                  if ignored == "true":
-                      command += ["--run-ignored", "all"]
-                  code = subprocess.run(command).returncode
-              for index, path in enumerate(paths):
-                  parent = report_root / ("repeat-" + str(number))
-                  parent.mkdir(parents=True, exist_ok=True)
-                  destination = parent / (str(index) + "-" + path.stem)
-                  result = subprocess.run(["target/debug/echo-lab", "run", str(path),
-                                           "--driver", "sim", "--out", str(destination)]).returncode
-                  if result and not code:
-                      code = result
-              print(f"TARGETED_RESULT repeat={number} exit={code}", flush=True)
-              failed = failed or code != 0
-          raise SystemExit(1 if failed else 0)
-          PY
-      - name: Upload echo-lab reports
-        if: always() && steps.selections.outputs.report_root != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: targeted-reports-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.selections.outputs.report_root }}
-          if-no-files-found: ignore
-          retention-days: 3
-  codex-embed-source:
-    if: ${{ inputs.codex_embed_source }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Restore the prepared release and check cache behavior
-        run: |
-          make prepare-codex-embed
-          python3 -B -m unittest discover -v -s scripts -p test_codex_release.py -k EmbeddedReleaseTests
-          python3 -B third_party/codex/test_prepare_source.py
-  codex-embed-m2:
-    if: ${{ inputs.codex_embed_m2 }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_BUILD_JOBS: '3'
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-sim
-          sim: 'true'
-      - name: Build the embedded bridge and run M2
-        env:
-          ECHO_LAB_M2_CODEX_LAUNCH: embedded
-        run: |
-          cargo build --locked -p echo-lab -p echo-bridge -p echo-muse-bridge --bins --features echo-bridge/codex-embed
-          status=0
-          target/debug/echo-lab run tests/scenarios/m2-live-connect.yaml --driver sim \
-            --bridge "$PWD/target/debug/echo-bridge" --out "$RUNNER_TEMP/codex-embed-m2" || status=$?
-          echo "TARGETED_RESULT repeat=1 exit=$status"
-          cargo nextest run --locked -p echo-codex -p echo-codex-embed -p echo-bridge --lib \
-            --features echo-bridge/codex-embed --config-file .github/nextest.toml --profile ci \
-            --no-tests fail -E 'test(embedded_io_correlates_typed_envelopes_and_retires_the_generation) | test(cancelled_embedded_start_keeps_the_home_until_shutdown_then_reopens) | test(event_queue_full_retires_with_the_generation_high_water_mark) | test(embedded_ca_bundle_requires_the_same_path_at_process_launch) | test(t3_endpoint_exchange_and_gateway_trust_the_configured_bundle)' || exit "$?"
-          exit "$status"
-      - name: Verify the declaration CLI and real same-release turns
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -o pipefail
-          CODEX_RELEASE=$(python3 -c 'import tomllib; print(tomllib.load(open("third_party/codex/embedded-source.toml", "rb"))["tag"])')
-          export CODEX_RELEASE
-          sh scripts/codex-app-server.sh
-          unset GH_TOKEN
-          target/debug/echo-bridge codex tools --json | jq -e 'type == "array"'
-          cargo nextest run --locked -p echo-lab --bin echo-lab --features codex-embed \
-            --run-ignored only --config-file .github/nextest.toml --profile ci --no-tests fail \
-            --success-output immediate -E 'test(t3_b0_codex_tool_declarations_match_same_release_child)'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: targeted-reports-${{ github.run_id }}-${{ github.run_attempt }}-codex-embed-m2
-          path: ${{ runner.temp }}/codex-embed-m2
-          if-no-files-found: ignore
-          retention-days: 3
-  codex-embed-policy:
-    if: ${{ inputs.codex_embed_m2 }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: lint-deps
-      - name: Check both dependency graphs and activation modes
-        shell: sh
-        run: |
-          for target in x86_64-unknown-linux-gnu armv7-linux-androideabi; do
-            for features in '' echo-bridge/codex-embed; do
-              echo "target=$target features=${features:-default}"
-              make lint-deps ECHO_DENY_TARGET="$target" ECHO_CARGO_FEATURES="$features" || exit "$?"
-              set -- -p echo-bridge --target "$target" -e normal,build
-              if [ -n "$features" ]; then
-                set -- "$@" --features codex-embed
-              fi
-              cargo tree --offline --locked "$@" --prefix none > "$RUNNER_TEMP/codex-graph"
-              if grep -Eq '^(v8|codex-code-mode-(host|runtime)) v' "$RUNNER_TEMP/codex-graph"; then
-                echo "Unexpected executable host or V8 in the build graph"
-                exit 1
-              fi
-              if [ -z "$features" ] && grep -Eq '^echo-codex-embed v' "$RUNNER_TEMP/codex-graph"; then
-                echo "The default bridge activates embedded Codex"
-                exit 1
-              fi
-            done
-          done
-          sh scripts/prepare-codex-embed-armv7.sh
-  codex-embed-quality:
-    if: ${{ inputs.codex_embed_quality }}
-    name: Embedded / ${{ matrix.target }} ${{ matrix.partition }}
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ (startsWith(matrix.target, 'test-sim-') || matrix.target == 'test-unit-rust' || matrix.target == 'test-alloc') && 15 || 10 }}
-    env:
-      ECHO_CARGO_FEATURES: echo-bridge/codex-embed
-      ECHO_DENY_TARGET: x86_64-unknown-linux-gnu
-      CARGO_INCREMENTAL: '0'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: lint-rust
-          - target: lint-deps
-          - target: test-alloc
-          - target: test-unit-rust
-            partition: count:1/4
-          - target: test-unit-rust
-            partition: count:2/4
-          - target: test-unit-rust
-            partition: count:3/4
-          - target: test-unit-rust
-            partition: count:4/4
-          - target: test-contract
-          - target: test-sim-scenarios
-            partition: SCENARIO_PARTITION=1/2
-          - target: test-sim-scenarios
-            partition: SCENARIO_PARTITION=2/2
-          - target: test-sim-bridge
-            partition: NEXTEST_PARTITION=count:1/2
-          - target: test-sim-bridge
-            partition: NEXTEST_PARTITION=count:2/2
-          - target: test-sim-components
-          - target: test-sim-host
-            partition: NEXTEST_PARTITION=count:1/3
-          - target: test-sim-host
-            partition: NEXTEST_PARTITION=count:2/3
-          - target: test-sim-host
-            partition: NEXTEST_PARTITION=count:3/3
-          - target: test-concurrency
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: ${{ startsWith(matrix.target, 'test-sim-') && 'test-sim' || matrix.target == 'test-alloc' && 'test-unit-rust' || matrix.target }}
-          sim: ${{ startsWith(matrix.target, 'test-sim-') }}
-      - name: Select the newest stable Codex release
-        if: matrix.target == 'test-unit-rust'
-        id: codex
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh scripts/codex-app-server.sh --resolve >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: matrix.target == 'test-unit-rust'
-        with:
-          path: ~/.cache/portos-echo/codex
-          key: codex-${{ runner.os }}-${{ steps.codex.outputs.tag }}
-      - name: Provision verified Codex and enable isolated network namespaces
-        if: matrix.target == 'test-unit-rust'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}
-        run: |
-          sh scripts/codex-app-server.sh
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # The first CI shard also calls test-alloc. Run that separate Cargo graph
-      # in its own job so both cold builds get the existing 15-minute budget.
-      - name: Run the existing unit selection
-        if: matrix.target == 'test-unit-rust'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}
-          ECHO_CODEX_OFFLINE: '1'
-          NEXTEST_PARTITION: ${{ matrix.partition }}
-        run: |
-          cargo nextest run --workspace --all-targets --locked --features "$ECHO_CARGO_FEATURES" \
-            --config-file .github/nextest.toml --profile ci --partition "$NEXTEST_PARTITION" --no-tests=pass
-      - name: Run the existing make target
-        if: matrix.target != 'test-unit-rust'
-        run: make ${{ matrix.target }} ${{ matrix.partition }}
-  release-bundle:
-    if: ${{ inputs.release_bundle }}
-    runs-on: ubuntu-24.04
-    # Existing standalone Codex job allows 180 minutes for a cold build.
-    timeout-minutes: 240
-    env:
-      CARGO_BUILD_JOBS: '4'
-      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.3.13750724
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Focused wrapper and packaging tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python3 tests/test_release_kit.py
-          python3 tests/test_release_redirects.py
       - uses: ./.github/actions/setup
         with:
           target: build-echo
-      - name: Provision release tools
-        shell: sh
+      - name: Run the focused frame and install commands
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake clang perl pkg-config file python3 gcc-mingw-w64-x86-64-posix
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.3.13750724" "platforms;android-34" "build-tools;35.0.0"
-          rustup target add --toolchain 1.100.0 armv7-linux-androideabi x86_64-unknown-linux-gnu x86_64-pc-windows-gnu
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Cheap release checks
-        env:
-          GH_TOKEN: ${{ github.token }}
+          cargo test --locked -p echo-setup --lib disk_preflight
+          cargo test --locked -p echo-setup --test install -- --nocapture
+          cargo test --locked -p echo-bridge --bin echo-bridge private_carry_policy
+          cargo test --locked -p echo-bridge --bin echo-bridge t3_a2_device_lifecycle
+      - name: Run the prebuilt native transaction
         run: |
-          actionlint .github/workflows/release.yml .github/workflows/targeted.yml
-          python3 tests/test_release_kit.py --configure-native
-      - name: Prepare signed screen fixtures
-        shell: bash
-        run: |
-          set -o pipefail
-          umask 077
-          fixture=$(mktemp -d "$RUNNER_TEMP/echo-screen-fixture.XXXXXXXX")
-          echo "ECHO_C1_SIGNER_FIXTURES=$fixture" >> "$GITHUB_ENV"
-          apk=target/echo-screen/echo-screen.apk
-          make build-echo-screen
-          cp "$apk" "$fixture/foreign.apk"
-          export ECHO_SCREEN_KEYSTORE="$fixture/screen.p12"
-          # The fixture key and password are disposable.
-          export ECHO_SCREEN_KEYSTORE_PASSWORD=android
-          keytool -genkeypair -keystore "$ECHO_SCREEN_KEYSTORE" -storepass:env ECHO_SCREEN_KEYSTORE_PASSWORD \
-            -alias echo-screen -dname 'CN=Echo Screen Release Fixture' -keyalg RSA -keysize 2048
-          signer=$(keytool -exportcert -keystore "$ECHO_SCREEN_KEYSTORE" -storepass:env ECHO_SCREEN_KEYSTORE_PASSWORD \
-            -alias echo-screen | sha256sum | cut -d ' ' -f 1)
-          ECHO_SCREEN_SIGNER_SHA256="$signer" make build-echo-screen
-          cp "$apk" "$fixture/first.apk"
-          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$apksigner" sign --ks "$ECHO_SCREEN_KEYSTORE" --ks-pass env:ECHO_SCREEN_KEYSTORE_PASSWORD \
-            --v2-signing-enabled true --v3-signing-enabled false --out "$fixture/second.apk" "$apk"
-          "$apksigner" verify "$fixture/second.apk"
-          "$apksigner" verify "$fixture/foreign.apk"
-          if ECHO_SCREEN_SIGNER_SHA256="$(printf '%064d' 0)" make build-echo-screen > "$fixture/pin.log" 2>&1; then
-            echo 'An APK with the wrong release signer was accepted' >&2
-            exit 1
-          fi
-          grep -Fx 'echo-screen: APK signer differs from the pinned release certificate' "$fixture/pin.log"
-          cmp "$apk" "$fixture/first.apk"
-          echo 'C1 pinned signer witness: accepted matching pin, rejected wrong pin, preserved signed APK'
-      - name: Verify the native install transaction
-        shell: bash
-        run: |
-          cargo build --locked -p echo-setup --bins
           cargo test --locked -p echo-bridge --bin echo-bridge --no-run --message-format=json > "$RUNNER_TEMP/echo-bridge-test"
-          ECHO_SETUP_TEST_C1_DRIVER=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "echo-bridge" and .profile.test) | .executable' "$RUNNER_TEMP/echo-bridge-test")
+          ECHO_SETUP_TEST_C1_DRIVER=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "echo-bridge" and .profile.test) | .executable' "$RUNNER_TEMP/echo-bridge-test")
           export ECHO_SETUP_TEST_C1_DRIVER
           test -x "$ECHO_SETUP_TEST_C1_DRIVER"
           cargo test --locked -p echo-setup t3_c1_install_native_transaction -- --ignored --nocapture
-          cargo test --locked -p echo-bridge --bin echo-bridge t3_a2_lifecycle_native_cli -- --ignored --nocapture
-          cargo test --locked -p echo-bridge --bin echo-bridge t3_c1_lifecycle_checks_real_apk_signers -- --ignored --nocapture
-      - name: Build and verify release bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk" make dist
-          python3 tests/test_release_kit.py --assets dist
-      - name: Verify the embedded APK
-        shell: bash
-        run: |
-          export ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk"
-          cargo build --locked -p echo-bridge --bin echo-bridge
-          apk_digest=$(sha256sum "$ECHO_SCREEN_APK" | cut -d ' ' -f 1)
-          target/debug/echo-bridge --version | tee "$RUNNER_TEMP/echo-bridge-version"
-          grep -Fx "screen APK SHA-256: $apk_digest" "$RUNNER_TEMP/echo-bridge-version"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: targeted-release-${{ github.sha }}
-          path: |
-            dist/echo-*-armv7.tar.gz
-            dist/default-*.screenpack.tar.gz
-            dist/companion-0.2.2.screenpack.tar.gz
-            dist/echo-setup-*-linux-x86_64
-            dist/echo-setup-*-windows-x86_64.exe
-            dist/install.sh
-            dist/install.ps1
-            dist/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
+          echo TARGETED_RESULT repeat=1 exit=0
+      - name: Lint the affected Rust packages
+        run: cargo clippy --locked -p echo-bridge -p echo-setup --all-targets -- -D warnings
+        if: always()
