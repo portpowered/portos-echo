@@ -21,7 +21,6 @@ mod settings_editing_cases;
 mod settings_fixture;
 #[cfg(target_os = "linux")]
 mod startup;
-use echo_link::fake::Command;
 #[cfg(target_os = "linux")]
 use settings_editing_cases::{seed_settings, settings_runtime_requests};
 use settings_fixture::settings_runtime_patch;

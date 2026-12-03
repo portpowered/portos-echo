@@ -19,8 +19,8 @@ async fn t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh() {
 }
 
 // Seed the selected home with an expired fixture. No nominated API key means
-// authenticate returns before issuing account RPCs, so both refresh requests
-// originate during pinned-server startup.
+// authenticate returns before issuing account RPCs, so the one refresh
+// originates during embedded startup.
 #[tokio::test]
 async fn t3_pinned_startup_refreshes_before_bridge_account_authentication() {
     if run_isolated(
@@ -31,21 +31,18 @@ async fn t3_pinned_startup_refreshes_before_bridge_account_authentication() {
     {
         return;
     }
-    tokio::time::timeout(Duration::from_secs(25), rejection(true, LiveMode::ApiKey))
+    tokio::time::timeout(Duration::from_secs(25), rejection(true, LiveMode::ApiKey, 1))
         .await
         .unwrap();
 }
 
-// Codex performs two startup refreshes (first measured at rust-v0.160.0); a release that changes the count fails here.
-const EXPIRED_REFRESHES: u64 = 2;
-
 async fn exercise() {
-    for expired in [false, true] {
-        rejection(expired, LiveMode::Chatgpt).await;
-    }
+    rejection(false, LiveMode::Chatgpt, 0).await;
+    // Account admission makes the second refresh after embedded startup.
+    rejection(true, LiveMode::Chatgpt, 2).await;
 }
 
-async fn rejection(expired: bool, mode: LiveMode) {
+async fn rejection(expired: bool, mode: LiveMode, refreshes: u64) {
     let directory = tempfile::tempdir().unwrap();
     let config = pinned_config(directory.path());
     let lease = reserve_home(&config, mode);
@@ -79,10 +76,7 @@ async fn rejection(expired: bool, mode: LiveMode) {
     assert_eq!(observed["calls"], json!([]));
     assert_eq!(observed["external"], 0);
     assert_eq!(observed["sidebands"], 0);
-    assert_eq!(
-        observed["refreshes"].as_u64().unwrap_or(0),
-        if expired { EXPIRED_REFRESHES } else { 0 }
-    );
+    assert_eq!(observed["refreshes"].as_u64().unwrap_or(0), refreshes);
     drop(input);
     assert!(provider.wait().await.unwrap().success());
     assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);

@@ -209,20 +209,8 @@ async fn m2_t3_concurrent_cases_are_independent_and_reap_all_endpoints() {
     second_options.python = second_host.python().into();
     let utterance = utterance();
     let ((success, a), (expired, b)) = tokio::join!(
-        journey::run(
-            &first_options,
-            first.path(),
-            "success",
-            &utterance,
-            Launch::for_fixture()
-        ),
-        journey::run(
-            &second_options,
-            second.path(),
-            "expired",
-            &utterance,
-            Launch::for_fixture()
-        )
+        journey::run(&first_options, first.path(), "success", &utterance),
+        journey::run(&second_options, second.path(), "expired", &utterance)
     );
     assert_eq!(a, Ok(()));
     assert_eq!(b, Ok(()));

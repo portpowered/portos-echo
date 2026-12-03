@@ -67,21 +67,20 @@ async fn t3_codex_tool_declarations_match_default_cli_and_configured_catalog() {
     for observed in [&default, &configured] {
         assert!(declarations(observed).all(|tool| !is_wrapper(tool) && tool["defer_loading"] != true));
     }
+    let mcp = ["test_echo", "test_requires_approval", "test_wait", "ui_show_emotion"];
+    let is_mcp = |tool: &Value| tool["name"].as_str().is_some_and(|name| mcp.contains(&name));
+    let mut observed: Vec<_> = declarations(&configured)
+        .filter(|tool| is_mcp(tool))
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    observed.sort_unstable();
+    assert_eq!(observed, mcp);
     let mut common = configured.clone();
     for namespace in common.as_array_mut().unwrap() {
         if namespace["name"] == "functions" {
-            namespace["tools"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|tool| tool["name"] != "test_echo");
+            namespace["tools"].as_array_mut().unwrap().retain(|tool| !is_mcp(tool));
         }
     }
-    assert_eq!(
-        declarations(&configured)
-            .filter(|tool| tool["name"] == "test_echo")
-            .count(),
-        1
-    );
     assert_eq!(common, default, "configured MCP changed the default declarations");
     writeln!(
         std::io::stdout(),

@@ -31,6 +31,9 @@ async fn replace_after_playback(fixture: &EmbeddedVoice, delegated: bool) {
     save_during_playback(root, address).await;
     bridge_short::send(&mut satellite, "played", json!({})).await;
     if delegated {
+        while !fixture.trace_events().iter().any(|event| event == "reply.played") {
+            tokio::task::yield_now().await;
+        }
         assert_eq!(binary_snapshot(address).await["restart_pending"], true);
         for event in [PREPARED, ATTEMPT, "bridge.run_completed"] {
             assert!(!fixture.trace_events().iter().any(|observed| observed == event));
@@ -111,16 +114,18 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     save_during_playback(root, address).await;
     if finish == Finish::Kill {
         std::fs::write(root.join("logs/audit/bridge-kill"), b"").unwrap();
+        bridge_short::send(&mut satellite, "played", json!({})).await;
         let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
         while bridge_wire_screen::state(&mut screen).await["message"]
             != "Kill switch enabled. Run echo-bridge kill --clear with your config."
         {}
         assert_eq!(process_identity(pid), identity);
+        drop(process.input.take());
+    } else {
+        // Submit EOF before acknowledging playback so the pending save cannot re-exec.
+        drop(process.input.take());
+        bridge_short::send(&mut satellite, "played", json!({})).await;
     }
-    // Acknowledge the owned playback after submitting the stop. EOF keeps the
-    // durable saves and releases the original process without another image.
-    drop(process.input.take());
-    bridge_short::send(&mut satellite, "played", json!({})).await;
     process.collect(0).await;
     media.abort();
     assert!(media.await.unwrap_err().is_cancelled());

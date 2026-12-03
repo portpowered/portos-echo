@@ -139,6 +139,7 @@ pub struct Prepared {
 
 impl Prepared {
     /// Fixed deprecation diagnostics for this admitted configuration.
+    #[must_use]
     pub fn warnings(&self) -> &[echo_config::ConfigError] {
         &self.warnings
     }
