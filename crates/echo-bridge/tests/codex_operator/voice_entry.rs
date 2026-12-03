@@ -2,6 +2,7 @@
 use super::*;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 use fixture::embedded_voice::{EmbeddedVoice, chatgpt_auth};
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 use tokio::net::TcpListener;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod auth_mode_isolation;

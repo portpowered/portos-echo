@@ -206,10 +206,12 @@ mod tests {
             ] {
                 expected.insert(key.into(), "false".into());
             }
+            let count = config.config_overrides.len();
             let mut observed = config
                 .config_overrides
                 .into_iter()
                 .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(observed.len(), count, "every override must have one value");
             assert_fake_routes(&mut observed);
             assert_eq!(observed, expected);
         }
