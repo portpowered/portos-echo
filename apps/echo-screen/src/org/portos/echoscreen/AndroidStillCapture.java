@@ -3,6 +3,8 @@ package org.portos.echoscreen;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -11,6 +13,8 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureFailure;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
@@ -18,8 +22,10 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.util.Size;
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.BiConsumer;
@@ -27,6 +33,13 @@ import java.util.function.Consumer;
 
 /** Adapts Camera2 and the process-wide callback looper to a single JPEG capture. */
 final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
+    /** The warm-up preview: small, two buffers, every frame discarded. */
+    private static final int WARMUP_WIDTH = 640;
+    private static final int WARMUP_HEIGHT = 480;
+    private static final byte STILL_QUALITY = 90;
+    private static final int SCALED_QUALITY = 85;
+    /** A full-view source is scaled down before the wire's 4 MiB limit applies. */
+    private static final int MAX_SOURCE = 4 * CameraWire.MAX_JPEG;
     private final Context context;
     private final CameraManager cameras;
     private final Handler handler = CallbackThread.HANDLER;
@@ -78,12 +91,30 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
     }
 
     @Override public Reader reader(Mode mode, Runnable ready) {
-        JpegReader reader = new JpegReader(ImageReader.newInstance(mode.width, mode.height, ImageFormat.JPEG, 1));
+        JpegReader reader = new JpegReader(ImageReader.newInstance(mode.width, mode.height, ImageFormat.JPEG, 1), mode);
         try {
             reader.images.setOnImageAvailableListener(received -> ready.run(), handler);
             return reader;
         } catch (RuntimeException error) {
             reader.close();
+            throw error;
+        }
+    }
+
+    @Override public Resource warmup() {
+        ImageReader images = ImageReader.newInstance(WARMUP_WIDTH, WARMUP_HEIGHT, ImageFormat.YUV_420_888, 2);
+        WarmupOutput output = new WarmupOutput(images);
+        try {
+            images.setOnImageAvailableListener(received -> {
+                try (Image image = received.acquireLatestImage()) {
+                    // Discarded: the warm-up exists only to run auto-exposure.
+                } catch (RuntimeException ignored) {
+                    // A closed reader or a full queue drops the frame.
+                }
+            }, handler);
+            return output;
+        } catch (RuntimeException error) {
+            output.close();
             throw error;
         }
     }
@@ -116,21 +147,55 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
         }
     }
 
+    private static final class WarmupOutput implements Resource {
+        final ImageReader images;
+
+        WarmupOutput(ImageReader images) {
+            this.images = images;
+        }
+
+        @Override public void close() {
+            images.close();
+        }
+    }
+
     private static final class JpegReader implements Reader {
         private final ImageReader images;
+        private final Mode mode;
 
-        JpegReader(ImageReader images) {
+        JpegReader(ImageReader images, Mode mode) {
             this.images = images;
+            this.mode = mode;
         }
 
         @Override public Result read() {
             try (Image image = images.acquireNextImage()) {
                 if (image == null) return null;
+                long sampledAt = System.currentTimeMillis();
                 ByteBuffer buffer = image.getPlanes()[0].getBuffer();
-                if (buffer.remaining() > CameraWire.MAX_JPEG) return Result.failure(Failure.CAMERA);
+                int limit = mode.scaled() ? MAX_SOURCE : CameraWire.MAX_JPEG;
+                if (buffer.remaining() > limit) return Result.failure(Failure.CAMERA);
                 byte[] bytes = new byte[buffer.remaining()];
                 buffer.get(bytes);
-                return Result.jpeg(bytes, image.getWidth(), image.getHeight(), System.currentTimeMillis());
+                if (!mode.scaled()) return Result.jpeg(bytes, image.getWidth(), image.getHeight(), sampledAt);
+                byte[] scaled = scale(bytes, mode);
+                return scaled == null ? Result.failure(Failure.CAMERA)
+                        : Result.jpeg(scaled, mode.outputWidth, mode.outputHeight, sampledAt);
+            }
+        }
+
+        /** Decode, scale with filtering and re-encode; the frame stays in memory only. */
+        private static byte[] scale(byte[] source, Mode mode) {
+            Bitmap decoded = BitmapFactory.decodeByteArray(source, 0, source.length);
+            if (decoded == null) return null;
+            Bitmap scaled = null;
+            try {
+                scaled = Bitmap.createScaledBitmap(decoded, mode.outputWidth, mode.outputHeight, true);
+                ByteArrayOutputStream output = new ByteArrayOutputStream(source.length / 2);
+                return scaled.compress(Bitmap.CompressFormat.JPEG, SCALED_QUALITY, output) ? output.toByteArray() : null;
+            } finally {
+                if (scaled != null && scaled != decoded) scaled.recycle();
+                decoded.recycle();
             }
         }
 
@@ -146,15 +211,17 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
             this.device = device;
         }
 
-        @Override public void configure(Reader reader, Consumer<Session> ready, Consumer<Session> failed) throws Fault {
+        @Override public void configure(Reader reader, Resource warmup, Consumer<Session> ready,
+                Consumer<Session> failed) throws Fault {
             JpegReader jpeg = (JpegReader) reader;
+            WarmupOutput preview = (WarmupOutput) warmup;
             try {
-                device.createCaptureSession(Collections.singletonList(jpeg.images.getSurface()),
+                device.createCaptureSession(Arrays.asList(jpeg.images.getSurface(), preview.images.getSurface()),
                         new CameraCaptureSession.StateCallback() {
                     private SessionHandle session;
 
                     private SessionHandle handle(CameraCaptureSession received) {
-                        if (session == null) session = new SessionHandle(device, received, jpeg);
+                        if (session == null) session = new SessionHandle(device, received, jpeg, preview);
                         return session;
                     }
 
@@ -180,18 +247,48 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
         private final CameraDevice device;
         private final CameraCaptureSession session;
         private final JpegReader jpeg;
+        private final WarmupOutput preview;
 
-        SessionHandle(CameraDevice device, CameraCaptureSession session, JpegReader jpeg) {
+        SessionHandle(CameraDevice device, CameraCaptureSession session, JpegReader jpeg, WarmupOutput preview) {
             this.device = device;
             this.session = session;
             this.jpeg = jpeg;
+            this.preview = preview;
         }
 
-        @Override public void expose(Runnable failed) throws Fault {
+        @Override public void warm(Frame frame) throws Fault {
             try {
+                CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                request.addTarget(preview.images.getSurface());
+                request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                session.setRepeatingRequest(request.build(), new CameraCaptureSession.CaptureCallback() {
+                    @Override public void onCaptureCompleted(CameraCaptureSession owner, CaptureRequest request,
+                            TotalCaptureResult result) {
+                        frame.completed(result.get(CaptureResult.CONTROL_AE_STATE));
+                    }
+                }, handler);
+            } catch (CameraAccessException error) {
+                throw access(error.getReason());
+            }
+        }
+
+        @Override public void expose(Exposed exposed, Runnable failed) throws Fault {
+            try {
+                session.stopRepeating();
                 CaptureRequest.Builder request = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                 request.addTarget(jpeg.images.getSurface());
+                request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
+                request.set(CaptureRequest.JPEG_QUALITY, STILL_QUALITY);
                 session.capture(request.build(), new CameraCaptureSession.CaptureCallback() {
+                    @Override public void onCaptureCompleted(CameraCaptureSession owner, CaptureRequest request,
+                            TotalCaptureResult result) {
+                        exposed.completed(result.get(CaptureResult.CONTROL_AE_STATE),
+                                result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+                                result.get(CaptureResult.SENSOR_SENSITIVITY));
+                    }
+
                     @Override public void onCaptureFailed(CameraCaptureSession owner,
                             CaptureRequest request, CaptureFailure failure) {
                         failed.run();
