@@ -27,6 +27,8 @@ def mascot(state, t, shape):
         pen.ellipse((mx-width//2, my-height//2, mx+width//2, my+height//2), fill="#153431")
         if height >= 10:
             pen.ellipse((mx-width//4, my+1, mx+width//4, my+height//2-1), fill="#dc937d")
+    if state == "idle":
+        body = body.rotate(2.4*(1-math.cos(t))/2, Image.Resampling.BICUBIC, expand=True)
     return place_body(body, state, t)
 
 
@@ -60,6 +62,8 @@ def orb(state, t, shape):
     z = np.sqrt(np.maximum(0, 1-distance**2))
     tilt = {"thinking": .65, "approval": -.5, "setup": .1}.get(state, .3)
     motion = 2*t if state == "thinking" else t
+    if state == "idle":
+        motion = .95*(1-math.cos(t))/2
     band = y + tilt*x + .15*np.sin(4*x+1.8*y+.9*math.sin(motion)) + .12*np.sin(7*x+2*z+.7*math.cos(motion))
     u = np.clip(.47+.69*band+.12*(1-z)+height*.008, 0, 1)
     rgb = np.stack([np.interp(u, [0,.18,.34,.46,.60,.83,1], c) for c in RAMP.T], axis=-1)
@@ -88,6 +92,16 @@ def muse(state, t, shape):
         pen.ellipse((x-width//2, y-height//2, x+width//2, y+height//2), fill="#4b3833")
         if height >= 10:
             pen.ellipse((x-width//4, y+2, x+width//4, y+height//2), fill="#cf9384")
+    if state == "idle":
+        # Expand the plush slightly from its feet while keeping the floor line fixed.
+        breath = (1-math.cos(t))/2
+        body = body.resize((round(body.width*(1-.018*breath)), body.height), Image.Resampling.LANCZOS)
+        canvas = place_body(body, state, t)
+        top, floor = 35, 403
+        rise = round(5*breath)
+        pose = canvas.crop((0, top, SIZE[0], floor)).resize((SIZE[0], floor-top+rise), Image.Resampling.LANCZOS)
+        canvas.paste(pose, (0, top-rise))
+        return canvas
     return place_body(body, state, t)
 
 
@@ -100,6 +114,8 @@ def grok_bot(state, t, shape):
     eyes = body.crop(patch)
     width, height = SHAPES[shape]
     scale_y = 1 + height*.016 - width*.017
+    if state == "idle":
+        scale_y -= .85*((1-math.cos(t))/2)**6
     if state == "muted":
         scale_y = .32
     squint = eyes.resize((eyes.width, round(eyes.height*scale_y)), Image.Resampling.LANCZOS)

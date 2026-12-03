@@ -100,6 +100,22 @@ from archive size. For clips with long pauses, encode held poses with variable f
 The existing Companion measurements found a static Error pose encoded at 30 fps consumed about
 71% of one core. [Companion measurements](../screen-packs.md#a-still-pose-is-a-hold)
 
+### Idle motion across artwork
+
+Author idle as a short gesture that starts and ends at the rest image, followed by a held pose.
+Choose the moving region and anchor per character: rotate a plush gently, keep the feet fixed
+for a breath, blink only the eye region, or move a procedural texture within its silhouette.
+Use one registered master or aligned pose images on the same canvas as the speaking stills.
+Keep the clock, background and native content outside the motion. Render the gesture at build
+time and encode the long hold with sparse timestamps in both codecs. The four initial editions
+use 18 frames over 12 seconds. The existing player can interrupt idle when listening begins.
+
+For future variation, let authors describe several neutral-ended gestures with a minimum rest
+interval and choose between them at gesture boundaries. Define a still-only reduced-motion
+policy and measure first-frame latency and idle CPU on hardware before adding runtime scheduling.
+Verify the first and final authored frames match rest, intermediate frames differ, and both
+encodings preserve the intended hold and total duration.
+
 ## 5. Verify the full workflow and measure the gain
 
 - **Functional checks on Linux.** From a delegated turn in a synthetic bridge home, switch to an

@@ -1,6 +1,6 @@
 # Voice screen packs
 
-The release gallery ships the checked-in Dots 1.3.1, Voice Orb 1.2.1, Meta Muse 1.1.1 and Grok Bot 1.1.1 archives. Each tag gets its own
+The release gallery ships the checked-in Dots 1.4.0, Voice Orb 1.3.0, Meta Muse 1.2.0 and Grok Bot 1.2.0 archives. Each tag gets its own
 download URLs and previews from those exact bytes. Keeping each edition frozen
 lets an Echo use the same pack identity across releases and encoder upgrades.
 The runtime installer uses its existing checksum list. The gallery installer
@@ -10,7 +10,7 @@ The character sits left of center on a 768 by 448 stage. The clock and date shar
 
 Dots and Grok Bot put the date above the clock. Muse uses warm ivory and Voice Orb uses pale blue, both with the date below. Format 1 supports position, color, size and weight. The page supplies the font and the localized time and date strings. Separate AM/PM, custom date styles and layered portraits are proposed in the [screen-pack plan](../../../docs/design/2026-12-02-screen-packs.md).
 
-The characters rest as a PNG, move at 8 fps while active, and use three frames
+Idle plays one two-second gesture followed by a ten-second neutral hold. Dots tilts its beret, Muse breathes, Grok blinks and the orb shifts its cloud band. The PNG supplies the neutral pose and gallery preview. The characters move at 8 fps while active, and use three frames
 over ten seconds for a held pose. Setup, approval and error shift the artwork to
 the left of the native prompt. Each pack has a speaking loop and eight
 audio-driven stills. The bridge selects closed, half or open from reply amplitude
@@ -25,7 +25,7 @@ python3 scripts/packs/voice/build.py /tmp/voice-pack-edition
 ```
 
 Review and copy the new archives here, then update the shipped filenames in
-scripts/screenpacks-index.py and the expected versions in tests/test_screenpacks_index.py.
+release/carried-screenpacks.json with the source tag and archive digest.
 
 The built-in image generator used the central character in the [supplied banner](https://pinggy.io/images/use_openai_dots_as_chief_of_staff/use_openai_dots_as_chief_of_staff_banner.webp) as a visual reference.
 

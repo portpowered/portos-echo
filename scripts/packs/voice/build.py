@@ -10,7 +10,7 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 
-VERSIONS = {"dots": "1.3.1", "voice-orb": "1.2.1", "meta-muse": "1.1.1", "grok-bot": "1.1.1"}
+VERSIONS = {"dots": "1.4.0", "voice-orb": "1.3.0", "meta-muse": "1.2.0", "grok-bot": "1.2.0"}
 # clock top %, date top %, clock size, weight, color, date size and color.
 CLOCKS = {
     "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
@@ -18,21 +18,25 @@ CLOCKS = {
     "meta-muse": (68, 89, 66, 500, "#F5E8CE", 25, "#D8CDBE"),
     "voice-orb": (68, 89, 68, 400, "#E1F1FF", 24, "#B4CEE9"),
 }
-STATES = ("listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
+STATES = ("idle", "listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
 SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
 
 
 def clip(folder, state, draw):
     held = state in CARD or state == "muted"
-    frames = 3 if held else 24
+    # One idle gesture over two seconds, then ten seconds in the neutral pose.
+    idle = state == "idle"
+    frames = 18 if idle else (3 if held else 24)
     pixels = bytearray()
     for i in range(frames):
-        phase = math.tau*i/frames
+        phase = math.tau*(min(i, 16) % 16)/16 if idle else math.tau*i/frames
         shape = SYLLABLES[i//2] if state == "speaking" else "closed"
         pixels.extend(draw(state, phase, shape).tobytes())
     for ext, codec in (("webm", ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "26"]),
                        ("mp4", ["-c:v", "libx264", "-bf", "0", "-crf", "18", "-movflags", "+faststart"])):
         timing = ["-vf", "setpts=if(eq(N\\,2)\\,79\\,N)", "-fps_mode", "vfr"] if held else []
+        if idle:
+            timing = ["-vf", r"setpts=if(eq(N\,17)\,95\,N)", "-fps_mode", "vfr"]
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
                         "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", "8", "-i", "pipe:0",
                         *timing, "-an", "-threads", "2", *codec, "-pix_fmt", "yuv420p",
