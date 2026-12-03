@@ -1,13 +1,50 @@
 //! Read the same installer path table used by the streamed device adapter.
-use rustix::fs::FileType;
-use std::{os::unix::ffi::OsStrExt as _, path::Path};
+use rustix::fs::{AtFlags, FileType, Stat, statat};
+use std::{fs::File, os::unix::ffi::OsStrExt as _, path::Path};
+
+use super::{Result, files};
 
 const ADAPTER: &str = include_str!("../../../../../scripts/echo-install-setup.sh");
+pub(in crate::install) const PRIMARY_HOME: &str = "codex-home";
+pub(in crate::install) const API_HOME: &str = "codex-home-api-key";
+pub(in crate::install) const API_TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_API_KEY_TMP_V3";
 
 pub(super) fn retain_capability() {
     // The host detects these bytes in the verified candidate, even after stripping.
     std::hint::black_box(b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1");
     std::hint::black_box(b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2");
+    std::hint::black_box(API_TMP_CAPABILITY);
+}
+
+pub(in crate::install) fn has_managed_api_home(private: &File) -> Result<bool> {
+    if !entry(private, API_HOME)?.is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::Directory) {
+        return Ok(false);
+    }
+    managed_api_home(&files::source_dir(private, Path::new(API_HOME))?)
+}
+
+// Match the Codex API-key reservation layout without relying on the current
+// live mode or auth.json, which is removed when the fork switches to ChatGPT.
+pub(in crate::install) fn managed_api_home(home: &File) -> Result<bool> {
+    let meta = home.metadata().map_err(|_| "inspect Codex API-key home")?;
+    Ok(files::mode(&meta) & 0o777 == 0o700
+        && entry(home, ".echo-codex-api-key-owner")?
+            .is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile && meta.st_nlink == 1)
+        && entry(home, "work")?.is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::Directory)
+        && entry(home, ".echo-codex-owner")?.is_none()
+        && entry(home, ".git")?.is_none())
+}
+
+fn entry(dir: &File, name: &str) -> Result<Option<Stat>> {
+    match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(_) => Err("inspect Codex API-key home"),
+    }
+}
+
+pub(in crate::install) fn startup_tmp(child: &Path, kind: FileType) -> bool {
+    child == Path::new("tmp") && kind == FileType::Directory
 }
 
 pub(super) fn disposable(path: &Path, kind: FileType) -> bool {
@@ -101,6 +138,20 @@ mod tests {
             for kind in [FileType::RegularFile, FileType::Directory] {
                 assert!(!disposable(Path::new(name), kind), "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn private_carry_policy_prunes_only_the_immediate_tmp_directory() {
+        assert!(startup_tmp(Path::new("tmp"), FileType::Directory));
+        for (path, kind) in [
+            ("tmp", FileType::Symlink),
+            ("tmp", FileType::RegularFile),
+            (".tmp", FileType::Directory),
+            ("credentials/tmp", FileType::Directory),
+            ("codex-home-api-key/tmp", FileType::Directory),
+        ] {
+            assert!(!startup_tmp(Path::new(path), kind), "{path}");
         }
     }
 }

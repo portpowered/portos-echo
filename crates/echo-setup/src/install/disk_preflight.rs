@@ -12,7 +12,8 @@ const MARGIN: u64 = 64 * MIB;
 const UNVERIFIED: Failure = Failure("device_space_unverified");
 const FILTER_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
 const TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2";
-const TMP_PRUNED: &str = "codex-home/tmp_pruned";
+const API_TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_API_KEY_TMP_V3";
+const TMP_PRUNED: [&str; 2] = ["codex-home/tmp_pruned", "codex-home-api-key/tmp_pruned"];
 const FIELDS: [&str; 8] = [
     "disk_free_kib",
     "carry_present_bytes",
@@ -35,25 +36,24 @@ struct Observation {
     available: u64,
     carried: u64,
     classes: [u64; 5],
-    tmp_pruned: bool,
+    tmp_pruned: [bool; 2],
 }
 
 impl Observation {
     fn parse(frame: &str, use_filtered: bool) -> Option<Self> {
         let mut fields = [None; FIELDS.len()];
-        let mut tmp_pruned = false;
-        let mut lines = frame.lines().peekable();
-        while let Some(line) = lines.next() {
+        let mut tmp_pruned = [false; 2];
+        for line in frame.strip_suffix('\n')?.split('\n') {
             let (name, value) = line.split_once('=')?;
-            if name == TMP_PRUNED {
-                if value != "1" || lines.peek().is_some() {
+            if let Some(index) = TMP_PRUNED.iter().position(|marker| *marker == name) {
+                if value != "1" || tmp_pruned[index..].contains(&true) {
                     return None;
                 }
-                tmp_pruned = true;
+                tmp_pruned[index] = true;
                 continue;
             }
             let index = FIELDS.iter().position(|field| *field == name)?;
-            if fields[index].replace(unsigned(value)?).is_some() {
+            if tmp_pruned.contains(&true) || fields[index].replace(unsigned(value)?).is_some() {
                 return None;
             }
         }
@@ -134,34 +134,37 @@ pub(super) async fn check(
     cancelled: &Cancellation,
 ) -> Result<()> {
     let release = release_bytes(input, path, options.config.as_deref())?;
-    let [filter, tmp] = if path == InstallPath::A2 {
+    let capabilities = if path == InstallPath::A2 {
         capabilities(&input.bundle().root.join("bin/echo-bridge"))?
     } else {
-        [false; 2]
+        [false; 3]
     };
-    let observed = within_budget(options, cancelled, capacity(adb, path, filter, filter && tmp)).await?;
+    let observed = within_budget(options, cancelled, capacity(adb, path, capabilities)).await?;
     observed.admit(release, instruct)
 }
 
-async fn capacity(adb: &Adb, path: InstallPath, filter: bool, supports_pruned: bool) -> Result<Observation> {
+async fn capacity(adb: &Adb, path: InstallPath, [filter, tmp, api_tmp]: [bool; 3]) -> Result<Observation> {
     let operation = match path {
         InstallPath::Legacy => "install-capacity legacy",
         InstallPath::A2 => "install-capacity a2",
     };
     let frame = observe(adb, operation).await?;
     let observed = Observation::parse(&frame, filter).ok_or(UNVERIFIED)?;
-    if !observed.tmp_pruned {
+    if observed.tmp_pruned == [false; 2] {
         return Ok(observed);
     }
     if path != InstallPath::A2 {
         return Err(UNVERIFIED);
     }
-    if supports_pruned {
-        return Ok(observed);
-    }
-    let strict = observe(adb, "install-capacity a2 strict-tmp").await?;
+    let supports_tmp = filter && tmp;
+    let strict_operation = match (supports_tmp, api_tmp, observed.tmp_pruned[1]) {
+        (false, _, _) => "install-capacity a2 strict-tmp",
+        (true, false, true) => "install-capacity a2 strict-api-tmp",
+        _ => return Ok(observed),
+    };
+    let strict = observe(adb, strict_operation).await?;
     Observation::parse(&strict, filter)
-        .filter(|observation| !observation.tmp_pruned)
+        .filter(|observation| !observation.tmp_pruned[1] && (supports_tmp || !observation.tmp_pruned[0]))
         .ok_or(UNVERIFIED)
 }
 
@@ -185,11 +188,11 @@ async fn observe(adb: &Adb, operation: &str) -> Result<String> {
     success.then_some(frame).ok_or(UNVERIFIED)
 }
 
-fn capabilities(path: &Path) -> Result<[bool; 2]> {
+fn capabilities(path: &Path) -> Result<[bool; 3]> {
     let mut file = fs::File::open(path).map_err(|_| UNVERIFIED)?;
-    let markers = [FILTER_CAPABILITY, TMP_CAPABILITY];
-    let longest = FILTER_CAPABILITY.len().max(TMP_CAPABILITY.len());
-    let mut found = [false; 2];
+    let markers = [FILTER_CAPABILITY, TMP_CAPABILITY, API_TMP_CAPABILITY];
+    let longest = markers.iter().map(|marker| marker.len()).max().ok_or(UNVERIFIED)?;
+    let mut found = [false; 3];
     let mut buffer = [0; 8192];
     let mut overlap = 0;
     loop {
@@ -201,7 +204,7 @@ fn capabilities(path: &Path) -> Result<[bool; 2]> {
         for (present, marker) in found.iter_mut().zip(markers) {
             *present |= buffer[..end].windows(marker.len()).any(|bytes| bytes == marker);
         }
-        if found == [true; 2] {
+        if found == [true; 3] {
             return Ok(found);
         }
         overlap = end.min(longest - 1);
@@ -334,6 +337,7 @@ mod tests {
 
     #[test]
     fn disk_preflight_rejects_incomplete_invalid_or_overflowing_observations() {
+        let [primary, api] = TMP_PRUNED;
         for frame in [
             FRAME.replace("disk_free_kib=65537\n", ""),
             FRAME.replace("65537", "+65537"),
@@ -341,17 +345,27 @@ mod tests {
             FRAME.replace("carry_filtered_bytes=0", "carry_filtered_bytes=1025"),
             format!("{FRAME}disk_free_kib=65537\n"),
             format!("{FRAME}unknown=0\n"),
-            format!("{FRAME}{TMP_PRUNED}=0\n"),
-            format!("{FRAME}{TMP_PRUNED}=01\n"),
-            format!("{TMP_PRUNED}=1\n{FRAME}"),
-            format!("{FRAME}{TMP_PRUNED}=1\n{TMP_PRUNED}=1\n"),
+            FRAME.trim_end().to_owned(),
+            format!("{FRAME}{primary}=0\n"),
+            format!("{FRAME}{api}=01\n"),
+            format!("{primary}=1\n{FRAME}"),
+            format!("{api}=1\n{FRAME}"),
+            format!("{FRAME}{primary}=1\n{primary}=1\n"),
+            format!("{FRAME}{api}=1\n{api}=1\n"),
+            format!("{FRAME}{api}=1\n{primary}=1\n"),
         ] {
             assert!(Observation::parse(&frame, false).is_none(), "{frame}");
         }
         assert_eq!(sum([u64::MAX, 1]), Err(UNVERIFIED));
-        let observed = Observation::parse(&format!("{FRAME}{TMP_PRUNED}=1\n"), true).expect("pruned frame");
-        assert!(observed.tmp_pruned);
-        assert_eq!(observed.carried, 0);
+        for (suffix, markers) in [
+            (format!("{primary}=1\n"), [true, false]),
+            (format!("{api}=1\n"), [false, true]),
+            (format!("{primary}=1\n{api}=1\n"), [true, true]),
+        ] {
+            let observed = Observation::parse(&format!("{FRAME}{suffix}"), true).expect("pruned frame");
+            assert_eq!(observed.tmp_pruned, markers);
+            assert_eq!(observed.carried, 0);
+        }
     }
 
     #[test]
@@ -359,16 +373,19 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let scratch = super::super::Scratch::create().map_err(|_| "disk preflight scratch")?;
         let path = scratch.0.join("candidate");
-        let mut image = vec![0; 8191];
-        image.extend_from_slice(FILTER_CAPABILITY);
-        image.resize(2 * 8192 - 1, 0);
-        image.extend_from_slice(TMP_CAPABILITY);
-        fs::write(&path, &image)?;
-        assert_eq!(capabilities(&path), Ok([true, true]));
-        fs::write(&path, &image[..image.len() - 1])?;
-        assert_eq!(capabilities(&path), Ok([true, false]));
-        fs::write(&path, TMP_CAPABILITY)?;
-        assert_eq!(capabilities(&path), Ok([false, true]));
+        for (index, marker) in [FILTER_CAPABILITY, TMP_CAPABILITY, API_TMP_CAPABILITY]
+            .into_iter()
+            .enumerate()
+        {
+            let mut image = vec![0; 8191];
+            image.extend_from_slice(marker);
+            let mut expected = [false; 3];
+            expected[index] = true;
+            fs::write(&path, &image)?;
+            assert_eq!(capabilities(&path), Ok(expected));
+            fs::write(&path, &image[..image.len() - 1])?;
+            assert_eq!(capabilities(&path), Ok([false; 3]));
+        }
         Ok(())
     }
 
