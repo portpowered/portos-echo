@@ -72,7 +72,7 @@ fn text_free_replies(path: &std::path::Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn row_has(row: &serde_json::Value, expected: serde_json::Value) {
+fn row_has(row: &serde_json::Value, expected: &serde_json::Value) {
     for (key, value) in expected.as_object().unwrap() {
         assert_eq!(&row[key], value, "{key}");
     }
@@ -121,11 +121,11 @@ async fn the_task_shows_handed_text_and_writes_one_text_free_row_per_reply() {
     assert_eq!(replies.len(), 2);
     row_has(
         &replies[0],
-        serde_json::json!({"lines": 1, "pieces": 2, "dropped": 0, "annotated": 0,
+        &serde_json::json!({"lines": 1, "pieces": 2, "dropped": 0, "annotated": 0,
             "lang": ["und"], "taken": true, "cleared": []}),
     );
     row_has(
         &replies[1],
-        serde_json::json!({"lines": 1, "annotated": 1, "lang": ["ja"], "cleared": ["end"]}),
+        &serde_json::json!({"lines": 1, "annotated": 1, "lang": ["ja"], "cleared": ["end"]}),
     );
 }
