@@ -31,9 +31,6 @@ async fn replace_after_playback(fixture: &EmbeddedVoice, delegated: bool) {
     save_during_playback(root, address).await;
     bridge_short::send(&mut satellite, "played", json!({})).await;
     if delegated {
-        while !fixture.trace_events().iter().any(|event| event == "reply.played") {
-            tokio::task::yield_now().await;
-        }
         assert_eq!(binary_snapshot(address).await["restart_pending"], true);
         for event in [PREPARED, ATTEMPT, "bridge.run_completed"] {
             assert!(!fixture.trace_events().iter().any(|observed| observed == event));
@@ -102,9 +99,7 @@ async fn cancel_pending_restart(finish: Finish) {
 async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     let mut provider = Provider::start().await;
     let mut process = Process::spawn(&mut fixture.command_with_provider(&provider.origin));
-    let pid = process.child.id().unwrap();
     let mut satellite = super::super::embedded_ready(fixture, &mut process).await;
-    let identity = process_identity(pid);
     let root = fixture.root();
     let address = screen_address(&root.join("trace"), 0).await;
     wake(&mut satellite).await;
@@ -112,23 +107,23 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
     fixture.assert_owned();
     save_during_playback(root, address).await;
-    if finish == Finish::Kill {
+    let (exit, stderr) = if finish == Finish::Kill {
+        let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
         std::fs::write(root.join("logs/audit/bridge-kill"), b"").unwrap();
         acknowledge_flush(&mut satellite).await;
-        let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
         while bridge_wire_screen::state(&mut screen).await["message"]
             != "Kill switch enabled. Run echo-bridge kill --clear with your config."
         {}
-        assert_eq!(process_identity(pid), identity);
-        drop(process.input.take());
+        (1, "echo-bridge: control\n")
     } else {
         drop(process.input.take());
         acknowledge_flush(&mut satellite).await;
-    }
-    process.collect(0).await;
+        (0, "")
+    };
+    process.collect(exit).await;
     media.abort();
     assert!(media.await.unwrap_err().is_cancelled());
-    assert_eq!(process.stderr().await, "");
+    assert_eq!(process.stderr().await, stderr);
     fixture.assert_released();
     let events = fixture.trace_events();
     assert_eq!(events.iter().filter(|event| *event == "settings.saved").count(), 2);

@@ -36,10 +36,12 @@ async fn t3_pinned_startup_refreshes_before_bridge_account_authentication() {
         .unwrap();
 }
 
+const CHATGPT_EXPIRED_REFRESHES: u64 = 2;
+
 async fn exercise() {
     rejection(false, LiveMode::Chatgpt, 0).await;
     // Account admission makes the second refresh after embedded startup.
-    rejection(true, LiveMode::Chatgpt, 2).await;
+    rejection(true, LiveMode::Chatgpt, CHATGPT_EXPIRED_REFRESHES).await;
 }
 
 async fn rejection(expired: bool, mode: LiveMode, refreshes: u64) {
@@ -236,7 +238,7 @@ async fn provider_closed(
     let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
     let mut expected = json!({"calls":[], "sidebands":0, "external":0});
     if expired {
-        expected["refreshes"] = EXPIRED_REFRESHES.into();
+        expected["refreshes"] = CHATGPT_EXPIRED_REFRESHES.into();
     }
     assert_eq!(observed, expected);
     drop(input);
