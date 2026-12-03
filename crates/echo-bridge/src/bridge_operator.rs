@@ -3,10 +3,12 @@ use crate::Error;
 use echo_config::BridgeConfig;
 use echo_signin::OperatorCommand;
 pub(crate) mod codex_host;
+pub use codex_host::prepare_codex_ca;
 mod codex_operator;
 pub(crate) use codex_operator::screen_account;
 mod codex_routes;
 pub use codex_routes::LocalRoutes;
+pub(crate) use codex_routes::validate_configured_origin;
 use std::{io::Write, path::PathBuf};
 
 pub const HELP: &str = "echo-bridge --config PATH --trace PATH [--health-listen 127.0.0.1:PORT] [--live-loopback ORIGIN --model-loopback ORIGIN] [--sim-clock [--sim-epoch UNIX_SECONDS]]\n\
@@ -144,6 +146,22 @@ pub struct Prepared {
     operation: OperatorCommand,
 }
 
+impl Prepared {
+    /// Admit the configured CA before starting an account operation's runtime.
+    ///
+    /// # Errors
+    /// Returns a fixed diagnostic if configured trust cannot be prepared.
+    pub fn prepare_process_ca(&self) -> Result<(), Error> {
+        if matches!(self.operation, OperatorCommand::Status)
+            || matches!(self.operation, OperatorCommand::Signin { .. })
+                && self.config.live.mode == echo_config::LiveMode::Chatgpt
+        {
+            prepare_codex_ca(&self.config.codex)?;
+        }
+        Ok(())
+    }
+}
+
 impl Command {
     /// Load offline configuration without touching credentials or the app-server home.
     /// # Errors
@@ -188,14 +206,7 @@ pub async fn execute_controlled(
             .and_then(|()| writer.flush())
             .map_err(|_| Error::Control);
     }
-    codex_operator::execute(
-        command,
-        writer,
-        cancelled,
-        #[cfg(test)]
-        None,
-    )
-    .await
+    codex_operator::execute(command, writer, cancelled).await
 }
 
 #[cfg(test)]

@@ -11,6 +11,12 @@ use tokio::time::Instant;
 
 const ACCOUNT_TIMEOUT: Duration = Duration::from_secs(300);
 
+#[cfg(test)]
+type ScreenObserver = tokio::sync::oneshot::Sender<(
+    std::net::SocketAddr,
+    tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>,
+)>;
+
 /// Run an account operation after the voice generation has released its home.
 pub(crate) async fn screen_account(
     host: &crate::bridge_codex::HostOptions<'_>,
@@ -56,9 +62,6 @@ pub(super) async fn execute(
     command: Prepared,
     writer: &mut impl Write,
     cancelled: impl std::future::Future<Output = ()>,
-    #[cfg(test)] release: Option<
-        tokio::sync::oneshot::Sender<tokio::sync::mpsc::Receiver<echo_screen_contract::UiAction>>,
-    >,
 ) -> Result<(), Error> {
     if matches!(command.operation, OperatorCommand::Signin { .. }) && command.config.live.mode != LiveMode::Chatgpt {
         return Err(Error::Authorization);
@@ -66,12 +69,31 @@ pub(super) async fn execute(
     let live = &command.config.live;
     let supervisor =
         codex_host::routed_supervisor(&command.config.codex, live.mode, Some(&live.credential_file), None).await?;
+    execute_with_supervisor(
+        command,
+        supervisor,
+        writer,
+        cancelled,
+        #[cfg(test)]
+        None,
+    )
+    .await
+}
+
+async fn execute_with_supervisor(
+    command: Prepared,
+    supervisor: echo_codex::codex_supervisor::Supervisor,
+    writer: &mut impl Write,
+    cancelled: impl std::future::Future<Output = ()>,
+    #[cfg(test)] release: Option<ScreenObserver>,
+) -> Result<(), Error> {
     let mut screen =
         Screen::bind(matches!(command.operation, OperatorCommand::Signin { .. }).then_some(&command.config.screen))
             .await?;
     #[cfg(test)]
     if let Some(release) = release {
-        let _ = release.send(screen.release_observer());
+        let address = screen.address().ok_or(Error::Screen)?;
+        let _ = release.send((address, screen.release_observer()));
     }
     let deadline = Instant::now() + ACCOUNT_TIMEOUT;
     let mut terminal_published = false;

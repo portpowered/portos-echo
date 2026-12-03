@@ -42,7 +42,9 @@ runs:
             printf 'arm-dir=%s\n' "$arm_dir" >> "$GITHUB_OUTPUT"
             ;;
           build-host|test-sim*|test-unit-rust|test-unit-screen|e2e-a2ui)
-            printf 'profile=embed-host-%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+            # The host features change what the warm build compiles, so they key the cache too.
+            features=$(make --no-print-directory -s print-features | tr -c 'A-Za-z0-9\n' '_')
+            printf 'profile=embed-host-%s-%s\n' "$features" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
             ;;
         esac
         printf 'paths<<EOF\ntarget\n~/.cargo/registry\n~/.cargo/git\n%s\n%s\nEOF\n' \
@@ -83,7 +85,7 @@ runs:
       shell: sh
       run: |
         case "$BUILD_TARGET" in
-          build-host) cargo build --workspace --locked ;;
+          build-host) cargo build --workspace --locked --features "$(make --no-print-directory -s print-features)" ;;
           build-echo) make build-echo ;;
           *) exit 2 ;;
         esac

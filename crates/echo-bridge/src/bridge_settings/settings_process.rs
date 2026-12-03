@@ -129,6 +129,25 @@ impl ProcessImage {
         Ok(command)
     }
 
+    /// Install the configured trust bundle in the next image, before Codex can
+    /// create an HTTP client. A matching value also terminates the exec loop.
+    pub(crate) fn prepare_codex_ca(bundle: &str) -> Result<(), Error> {
+        const KEY: &str = "CODEX_CA_CERTIFICATE";
+        if std::env::var(KEY).as_deref() == Ok(bundle) {
+            return Ok(());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let _ = Self::capture()
+                .command()
+                .map_err(|_| Error::CodexCaFile)?
+                .env(KEY, bundle)
+                .exec();
+        }
+        Err(Error::CodexCaFile)
+    }
+
     /// Replace this process after all runtime owners have released resources.
     /// Success never returns; failure leaves the process and stdin observer alive.
     /// The caller owns safe-turn admission, shutdown/kill precedence and recovery.

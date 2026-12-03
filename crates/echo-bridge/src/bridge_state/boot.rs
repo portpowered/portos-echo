@@ -5,7 +5,11 @@
 //! they fail to load or validate and the copy passes, keeps each broken file as
 //! `<name>.rejected-<stamp>`, and installs the store the runtime hooks use.
 use super::{STORE, Store, layout, store_io};
-use crate::{bridge_operator::codex_host::check_launch, bridge_trace::Trace};
+use crate::{
+    Error,
+    bridge_operator::codex_host::{check_launch, prepare_codex_ca},
+    bridge_trace::Trace,
+};
 use echo_config::BridgeConfig;
 use serde_json::json;
 use std::{
@@ -25,20 +29,42 @@ struct Restored {
 /// Prepare this bridge run. Without a `--config` file that loads or has a last-good
 /// copy, or while another bridge holds the run lock, nothing is written and the hooks
 /// stay inactive.
-pub fn boot(args: &[String]) {
+///
+/// # Errors
+/// Returns a fixed error if the configured embedded CA cannot be prepared.
+pub fn boot(args: &[String]) -> Result<(), Error> {
     let Some(config_path) = flag(args, "--config").map(PathBuf::from) else {
-        return;
+        return Ok(());
     };
     let private = layout::private_dir(&config_path);
     // A missing or broken config without a copy is the caller's start-up error:
     // nothing, not even the run lock, is created beside it.
-    if !can_boot(&config_path, &private) {
-        return;
+    if !config_path.is_file() {
+        return Ok(());
     }
-    let Some(lock) = run_lock(&private) else { return };
+    let base = BridgeConfig::load(&config_path);
+    let last_good = private.join(LAST_GOOD_CONFIG);
+    match &base {
+        Ok(base) if check_launch(base.codex.launch).is_err() => return Ok(()),
+        Err(_) if !last_good.is_file() => return Ok(()),
+        _ => (),
+    }
+    let Some(lock) = run_lock(&private) else {
+        return Ok(());
+    };
+    // Choose trust before repair writes or diagnostics. A successful exec
+    // releases this image's lock and the final image performs the repair.
+    if let Ok(base) = base.or_else(|_| BridgeConfig::load(last_good)) {
+        prepare_codex_ca(&base.codex)?;
+    }
+    reconcile(args, &config_path, &private, lock);
+    Ok(())
+}
+
+fn reconcile(args: &[String], config_path: &Path, private: &Path, lock: File) {
     let mut restored = Vec::new();
     let mut failed = Vec::new();
-    match repair_config(&config_path, &private) {
+    match repair_config(config_path, private) {
         Ok(true) => restored.push(Restored {
             item: "config",
             file: "bridge.toml",
@@ -47,7 +73,7 @@ pub fn boot(args: &[String]) {
         Err(reason) => failed.push(("config", reason)),
     }
     let trace = flag(args, "--trace").map(PathBuf::from);
-    let Ok(base) = BridgeConfig::load(&config_path) else {
+    let Ok(base) = BridgeConfig::load(config_path) else {
         if let Some(path) = &trace {
             record(path, "chatgpt", &restored, &failed);
         }
@@ -56,7 +82,7 @@ pub fn boot(args: &[String]) {
     if check_launch(base.codex.launch).is_err() {
         return;
     }
-    let layout = layout::Layout::new(&config_path, &base);
+    let layout = layout::Layout::new(config_path, &base);
     match repair_settings(&layout, &base) {
         Ok(true) => restored.push(Restored {
             item: "settings",
@@ -84,16 +110,6 @@ pub fn boot(args: &[String]) {
         updates: std::sync::Mutex::default(),
         _lock: lock,
     });
-}
-
-fn can_boot(config_path: &Path, private: &Path) -> bool {
-    if !config_path.is_file() {
-        return false;
-    }
-    match BridgeConfig::load_with_warnings(config_path) {
-        Ok((base, _)) => check_launch(base.codex.launch).is_ok(),
-        Err(_) => private.join(LAST_GOOD_CONFIG).is_file(),
-    }
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

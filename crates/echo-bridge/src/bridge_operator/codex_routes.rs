@@ -19,6 +19,16 @@ impl LocalRoutes {
         })
     }
 
+    pub(crate) fn configured(live: &str, model: &str, codex: &echo_config::CodexConfig) -> Result<Self, Error> {
+        for origin in [live, model] {
+            validate_configured_origin(origin, codex)?;
+        }
+        Ok(Self {
+            live: live.into(),
+            model: model.into(),
+        })
+    }
+
     pub(super) fn configure(&self, config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
         let values = [
             ("model_provider", json!("local")),
@@ -103,6 +113,15 @@ impl LocalRoutes {
     }
 }
 
+pub(crate) fn validate_configured_origin(origin: &str, codex: &echo_config::CodexConfig) -> Result<(), Error> {
+    let tls = codex.launch == echo_config::CodexLaunch::Embedded && codex.home.is_some() && codex.ca_file.is_some();
+    let address = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://").filter(|_| tls))
+        .ok_or(Error::Input)?;
+    crate::bridge_input::loopback(address, false).map(|_| ())
+}
+
 pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
     for key in [
         "features.plugins",
@@ -144,13 +163,14 @@ mod tests {
 
     #[test]
     fn web_search_overrides_preserve_complete_local_restrictions() {
+        let routes = LocalRoutes::new("http://127.0.0.1:7", "http://127.0.0.1:8").unwrap();
         for mode in [
             echo_config::WebSearch::Live,
             echo_config::WebSearch::Cached,
             echo_config::WebSearch::Disabled,
         ] {
             let mut config = SupervisorConfig::new("/unused/binary".into(), "/unused/home".into());
-            restrictions(&mut config, mode);
+            routes.configure(&mut config, mode);
             let mut expected = std::collections::BTreeMap::from([
                 ("features.skip_host_skill_discovery".to_owned(), "true".to_owned()),
                 (
@@ -186,12 +206,38 @@ mod tests {
             ] {
                 expected.insert(key.into(), "false".into());
             }
-            let observed = config
+            let count = config.config_overrides.len();
+            let mut observed = config
                 .config_overrides
                 .into_iter()
                 .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(observed.len(), count, "every override must have one value");
+            assert_fake_routes(&mut observed);
             assert_eq!(observed, expected);
         }
+    }
+
+    fn assert_fake_routes(observed: &mut std::collections::BTreeMap<String, String>) {
+        for (key, value) in [
+            ("model_provider", "local"),
+            (
+                "experimental_realtime_webrtc_call_base_url",
+                "http://127.0.0.1:7/backend-api/codex",
+            ),
+            ("experimental_realtime_ws_base_url", "http://127.0.0.1:7/v1"),
+        ] {
+            assert_eq!(observed.remove(key), Some(json!(value).to_string()));
+        }
+        let model = observed.remove("model_providers.local").unwrap();
+        let parsed: toml::Table = toml::from_str(&format!("local = {model}")).unwrap();
+        assert_eq!(
+            serde_json::to_value(&parsed["local"]).unwrap(),
+            json!({
+                "name":"local", "base_url":"http://127.0.0.1:8/v1", "wire_api":"responses",
+                "requires_openai_auth":true, "supports_standalone_web_search":true,
+                "experimental_bearer_token":"dummy-local-only"
+            })
+        );
     }
 
     #[test]
@@ -214,6 +260,21 @@ mod tests {
                 LocalRoutes::new("http://127.0.0.1:8", invalid),
                 Err(Error::Input)
             ));
+        }
+    }
+
+    #[test]
+    fn configured_tls_requires_embedded_home_and_ca_and_preserves_numeric_loopback() {
+        let mut codex = echo_config::CodexConfig::default();
+        let origin = "https://127.0.0.1:8";
+        assert!(validate_configured_origin(origin, &codex).is_err());
+        codex.launch = echo_config::CodexLaunch::Embedded;
+        codex.home = Some("/unused/home".into());
+        assert!(validate_configured_origin(origin, &codex).is_err());
+        codex.ca_file = Some("/unused/ca.pem".into());
+        assert_eq!(validate_configured_origin(origin, &codex), Ok(()));
+        for invalid in ["https://localhost:8", "https://127.0.0.1:0", "https://127.0.0.1:8/path"] {
+            assert_eq!(validate_configured_origin(invalid, &codex), Err(Error::Input));
         }
     }
 }

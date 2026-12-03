@@ -176,7 +176,9 @@ impl Supervisor {
         let local = self.local.as_mut().ok_or(ProcessError::Unavailable)?;
         let home = LocalHome(self.home.clone());
         let generation = local.generation.insert(local.launcher.launch(&self.config, home));
-        let transport = generation.ready().await?;
+        let transport = timeout(self.config.request_timeout, generation.ready())
+            .await
+            .map_err(|_| RpcError::Deadline)??;
         self.io = Some(RpcIo::new_local(transport, self.config.limits())?);
         self.ready = true;
         Ok(())
