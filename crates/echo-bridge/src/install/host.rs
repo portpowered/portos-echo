@@ -39,7 +39,13 @@ pub(super) mod stage;
 const ROOT: &str = layout::ROOT;
 const BOOT: &str = "/data/local/echo/bin/boot";
 const CONFIG: &str = "/data/local/echo/private/bridge.toml";
-const ACCOUNT_LIMIT: Duration = Duration::from_secs(300);
+/// A sign-in child must outlive the code it shows: the ChatGPT device code
+/// lasts 15 minutes (`echo-chatgpt-auth` device flow). Stopping it sooner
+/// leaves the user with a dead code.
+const SIGNIN_LIMIT: Duration = Duration::from_mins(20);
+/// The Port OS link code lives for the server's `expires_in` (1800 s in the
+/// `echo-mcp-auth` fixtures).
+const LINK_LIMIT: Duration = Duration::from_mins(35);
 const STATUS_LIMIT: Duration = Duration::from_secs(20);
 
 pub(super) fn dispatch(child: bool, args: &[OsString]) -> Result<()> {
@@ -263,7 +269,7 @@ fn account(files: &Files<'_>, receipt: &transaction::Receipt, operation: &str) -
     match operation {
         "ensure-signin" => recarry::ensure_signin(
             || recarry::run(files, receipt, &private::private(files)?, android::stop_fork_tree),
-            |child| child_succeeded(child, if child == "status" { STATUS_LIMIT } else { ACCOUNT_LIMIT }),
+            |child| child_succeeded(child, if child == "status" { STATUS_LIMIT } else { SIGNIN_LIMIT }),
         )?,
         "api-key-status" if child_succeeded("api-key-status", STATUS_LIMIT)? => (),
         "api-key-status" => return Err("bridge did not report API-key mode"),
@@ -273,7 +279,8 @@ fn account(files: &Files<'_>, receipt: &transaction::Receipt, operation: &str) -
 }
 
 fn require_child(operation: &str) -> Result<()> {
-    if child_succeeded(operation, ACCOUNT_LIMIT)? {
+    let limit = if operation == "link" { LINK_LIMIT } else { SIGNIN_LIMIT };
+    if child_succeeded(operation, limit)? {
         Ok(())
     } else {
         Err("account operation failed")
