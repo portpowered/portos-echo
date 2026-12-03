@@ -220,6 +220,6 @@ face. No pack-specific agent tool is needed.
 
 Verify the compact and fallback compositions with captions on and a native approval arriving
 mid-reply. Compare QR bounds across one-line and two-line captions and after they fade. Check
-that successive caption events leave the approval button's touch target in place. Decode the displayed QR at both viewport sizes, check its value, exercise dismissal
-and reconnect, and confirm speech continues. A physical phone scan on an Echo is separate
-device evidence. Share templates and expose native QR only after these behaviors pass.
+that successive caption events leave the approval button's touch target in place. Decode the displayed QR at both
+viewport sizes, check its value, exercise dismissal and reconnect, and confirm speech continues.
+A physical phone scan on an Echo is separate device evidence. Share templates and expose native QR only after these behaviors pass.
