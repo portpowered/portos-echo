@@ -1,5 +1,5 @@
 //! A2UI 1.0 on the screen: the agent's messages to the page and the page's
-//! messages back, with the two catalogs the page registers. See ADR 0041.
+//! messages back, with the two catalogs the page registers. See ADR 0044.
 //!
 //! The bridge sends each [`ServerMessage`] as one named `a2ui` SSE event to
 //! streams that opted in with `a2ui=1`; the page posts each [`ClientMessage`] to
