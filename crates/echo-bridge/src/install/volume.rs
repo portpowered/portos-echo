@@ -75,9 +75,11 @@ impl Marks {
         let device = kernel.block_device(mount.device)?;
         // Record first, so every later exit puts the mark back.
         self.0.push((volume, device.clone()));
-        let cleared = kernel
-            .set_mark(&device, false)
-            .and_then(|()| kernel.remount(&mount.target, flags).map_err(|_| "remount Athena volume"));
+        let cleared = kernel.set_mark(&device, false).and_then(|()| {
+            kernel
+                .remount(&mount.target, flags)
+                .map_err(|_| "remount Athena volume")
+        });
         if cleared.is_err() {
             // The volume is still read-only, so the mark can go back now.
             self.restore(kernel, volume);
