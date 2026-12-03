@@ -84,7 +84,7 @@ test-unit-rust coverage: codex-app-server
 
 test-contract:
 	cargo test --offline --locked -p echo-contracts --lib --test contracts_wyoming --test contracts_events -- --nocapture
-	cargo test --offline --locked -p echo-screen-contract --test screen_wire -- --nocapture
+	cargo test --offline --locked -p echo-screen-contract --test screen_wire --test screen_a2ui -- --nocapture
 
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host
