@@ -30,9 +30,9 @@ use super::{
 mod observations;
 #[path = "host/private.rs"]
 mod private;
-mod reclaim;
 #[path = "host/recarry.rs"]
 pub(super) mod recarry;
+mod reclaim;
 #[path = "host/stage.rs"]
 pub(super) mod stage;
 

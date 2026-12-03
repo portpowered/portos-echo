@@ -37,7 +37,7 @@ const TEMPORARY: &str = ".credential-carry";
 
 /// `ensure-signin`: re-carry first, so the status check sees the live chain,
 /// and sign in only when status fails.
-pub(super) fn ensure_signin(
+pub(in crate::install) fn ensure_signin(
     recarry: impl FnOnce() -> Result<usize>,
     mut child: impl FnMut(&'static str) -> Result<bool>,
 ) -> Result<()> {
@@ -51,7 +51,7 @@ pub(super) fn ensure_signin(
 
 /// Replaces each A2 credential the fork holds newer; returns how many.
 /// `stop_fork` stops the fork's tree and returns how many processes it signalled.
-pub(super) fn run(
+pub(in crate::install) fn run(
     files: &Files<'_>,
     receipt: &transaction::Receipt,
     a2: &File,
@@ -130,8 +130,7 @@ fn read(dir: &File, directory: &str, leaf: &str) -> Result<Option<Secret<String>
         return Ok(None);
     };
     match unix::statat(&parent, leaf, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => files::read_text(files::read_at(&parent, Path::new(leaf))?, LIMIT)
-            .map(|text| Some(Secret::new(text))),
+        Ok(_) => files::read_text(files::read_at(&parent, Path::new(leaf))?, LIMIT).map(|text| Some(Secret::new(text))),
         Err(rustix::io::Errno::NOENT) => Ok(None),
         Err(_) => Err("inspect carried credential"),
     }
@@ -161,8 +160,12 @@ fn forget(a2: &File, directory: &str, leaf: &str) -> Result<()> {
         if name != "current" && !name.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        let Some(set) = child_dir(&last_good, name)? else { continue };
-        let Some(parent) = child_dir(&set, directory)? else { continue };
+        let Some(set) = child_dir(&last_good, name)? else {
+            continue;
+        };
+        let Some(parent) = child_dir(&set, directory)? else {
+            continue;
+        };
         match unix::unlinkat(&parent, leaf, AtFlags::empty()) {
             Ok(()) | Err(rustix::io::Errno::NOENT) => (),
             Err(_) => return Err("drop last-good credential"),
@@ -197,7 +200,10 @@ mod tests {
         let parsed = |text| instant(text).expect(text);
         assert!(parsed("2026-12-03T12:04:31Z") > parsed("2026-11-23T12:06:59.999999999Z"));
         assert!(parsed("2026-12-03T12:04:31.5Z") > parsed("2026-12-03T12:04:31.123456Z"));
-        assert_eq!(parsed("2026-12-03T12:04:31.1Z"), parsed("2026-12-03T12:04:31.100000000+00:00"));
+        assert_eq!(
+            parsed("2026-12-03T12:04:31.1Z"),
+            parsed("2026-12-03T12:04:31.100000000+00:00")
+        );
         for invalid in [
             "",
             "2026-12-03T12:04:31",

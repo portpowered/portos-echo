@@ -308,6 +308,17 @@ Only then does `echo-setup install` replace it with the staged binary (`install 
 leaving the device as a fresh install of that release would. Every other state goes through
 the installed `bin/boot`, and the divergence guard and rollback refusal are unchanged.
 
+The coordinator's A2 credential answer (2026-12-03): a refresh-token chain has one writer. A
+fork that ran again after the takeover carried its credentials refreshed them, so the A2
+copies are dead. Before `ensure-signin` checks status, the installer re-carries the fork's
+`codex-home/auth.json` and `portos/grant.json` into a release that is still the first one a
+fresh install selected (no update, rollback or boot fallback). It does so only when the fork's
+copy is strictly newer (`last_refresh`, `grant_generation`). It stops the fork's whole tree
+first, and fails if the tree restarts during the copy. Every last-good copy of a carried
+credential (`current` and the dated generations) is dropped before the live copy changes, so
+a fallback cannot bring the dead chain back. Operator snapshots are kept. The owner's
+device-code sign-in stays the fallback.
+
 ## Open
 
 | Question | Recommendation | Decides |
