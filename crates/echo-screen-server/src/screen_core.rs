@@ -1,3 +1,4 @@
+use crate::caption::{CaptionQueue, Slot};
 use crate::screen_mouth::Samples;
 use echo_contracts::secret::Secret;
 use echo_screen_contract::mouth::MouthSample;
@@ -11,6 +12,7 @@ pub(crate) enum Publication {
     Frame(String),
     PackReload(String),
     Mouth(Samples),
+    Caption(Slot),
 }
 
 impl Publication {
@@ -20,6 +22,7 @@ impl Publication {
             Self::Frame(data) => event.data(data),
             Self::PackReload(data) => event.event("screen-pack-reload").data(data),
             Self::Mouth(samples) => event.event("mouth").data(samples.json()),
+            Self::Caption(slot) => slot.event(event),
         }
     }
 
@@ -29,6 +32,7 @@ impl Publication {
             Self::Frame(_) => None,
             Self::PackReload(_) => Some("screen-pack-reload"),
             Self::Mouth(_) => Some("mouth"),
+            Self::Caption(_) => Some("caption"),
         }
     }
 
@@ -37,6 +41,7 @@ impl Publication {
         match self {
             Self::Frame(data) | Self::PackReload(data) => data.clone(),
             Self::Mouth(samples) => samples.json(),
+            Self::Caption(slot) => slot.data(),
         }
     }
 }
@@ -46,15 +51,17 @@ pub(crate) struct Client {
     pub cancelled: watch::Receiver<bool>,
 }
 
-struct Writer {
-    frames: mpsc::Sender<Publication>,
+pub(crate) struct Writer {
+    pub(crate) frames: mpsc::Sender<Publication>,
     cancel: watch::Sender<bool>,
     /// The client asked for lip-sync batches on this stream.
     mouth: bool,
+    /// The client asked for captions on this stream: what it has queued.
+    pub(crate) captions: Option<CaptionQueue>,
 }
 
 /// Queue slots a lip-sync batch never takes: screen frames keep them.
-const MOUTH_RESERVE: usize = 24;
+pub(crate) const MOUTH_RESERVE: usize = 24;
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum PackObservation {
@@ -71,7 +78,7 @@ pub(crate) struct Core {
     pub pack_publication: Option<([u8; 32], Option<String>)>,
     pub pack_identity: PackObservation,
     current: Option<String>,
-    clients: Vec<Writer>,
+    pub(crate) clients: Vec<Writer>,
 }
 
 impl Core {
@@ -127,10 +134,10 @@ impl Core {
 
     #[cfg(test)]
     pub fn attach(&mut self, cancel: watch::Sender<bool>) -> Option<Client> {
-        self.attach_with(cancel, false)
+        self.attach_with(cancel, false, false)
     }
 
-    pub fn attach_with(&mut self, cancel: watch::Sender<bool>, mouth: bool) -> Option<Client> {
+    pub fn attach_with(&mut self, cancel: watch::Sender<bool>, mouth: bool, captions: bool) -> Option<Client> {
         if self.draining {
             return None;
         }
@@ -147,6 +154,7 @@ impl Core {
             frames: tx,
             cancel,
             mouth,
+            captions: captions.then(CaptionQueue::default),
         });
         Some(Client { frames, cancelled })
     }

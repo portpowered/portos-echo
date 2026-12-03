@@ -1,5 +1,7 @@
 //! Authenticated, bounded loopback screen transport. LAN exposure requires W3 TLS.
 mod camera;
+#[path = "caption/screen_caption.rs"]
+mod caption;
 mod packs;
 mod screen_assets;
 mod screen_core;
@@ -14,6 +16,7 @@ pub use camera::{
     Camera, CaptureError, CaptureReport as CameraCapture, ImageHealth as CameraImage, Link as CameraLink,
     Refused as CameraRefused, Sample as CameraSample,
 };
+pub use caption::CaptionSender;
 pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
 pub use screen_mouth::MouthSender;
@@ -122,6 +125,13 @@ impl ScreenServer {
     #[must_use]
     pub fn mouth(&self) -> MouthSender {
         MouthSender::new(self.core.clone())
+    }
+
+    /// A handle that offers captions to the streams that asked for them. Like
+    /// `mouth`, it never waits and sends to nobody after shutdown.
+    #[must_use]
+    pub fn captions(&self) -> CaptionSender {
+        CaptionSender::new(self.core.clone())
     }
 
     /// Acknowledge states admitted before this call through the existing pump.
