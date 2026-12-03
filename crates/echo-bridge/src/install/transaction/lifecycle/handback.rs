@@ -16,6 +16,7 @@ const DATA: [&str; 2] = [layout::PRIVATE, layout::HOME];
 const CODEX_HOME: &str = "codex-home";
 const TMP: &str = "tmp";
 
+#[derive(Clone, Copy)]
 enum DigestScope {
     Private { prune_tmp: bool },
     CodexHome,
