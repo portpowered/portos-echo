@@ -169,6 +169,17 @@ impl EmbeddedVoice {
         }
     }
 
+    pub(in crate::codex_operator) fn assert_issued_auth(&self, issued: &Value) {
+        let lease = LocalHome::reserve(&self.owner).unwrap();
+        let auth: Value = serde_json::from_slice(&std::fs::read(lease.path().join("auth.json")).unwrap()).unwrap();
+        for field in ["id_token", "access_token", "refresh_token"] {
+            assert!(
+                auth["tokens"][field] == issued[field],
+                "saved {field} differs from issuer response"
+            );
+        }
+    }
+
     pub fn restore_auth(&self) {
         self.replace_auth(self.auth.as_deref());
     }

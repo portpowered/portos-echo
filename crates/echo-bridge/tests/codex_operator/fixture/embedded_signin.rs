@@ -7,14 +7,14 @@ use tokio::net::{TcpListener, TcpStream};
 #[path = "embedded_signin_tls.rs"]
 mod tls;
 
-const CODE: &str = "TEST-CODE";
+pub(super) const CODE: &str = "TEST-CODE";
 const DEVICE: &str = "synthetic-device";
 const AUTHORIZATION: &str = "synthetic-authorization";
 const VERIFIER: &str = "synthetic-verifier";
 pub(super) const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
 const ISSUER_TIMEOUT: Duration = Duration::from_secs(8);
 
-struct Issuer {
+pub(super) struct Issuer {
     listener: TcpListener,
     origin: String,
     proxy_origin: String,
@@ -22,7 +22,7 @@ struct Issuer {
 }
 
 impl Issuer {
-    async fn bind() -> Self {
+    pub(super) async fn bind() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = "http://127.0.0.1";
         let origin = format!("{base}:{}", listener.local_addr().unwrap().port());
@@ -70,6 +70,14 @@ impl Issuer {
         command
     }
 
+    pub(super) fn configure_login(&self, command: &mut Command) {
+        command.env("CODEX_APP_SERVER_LOGIN_ISSUER", &self.origin);
+    }
+
+    pub(super) fn verification_uri(&self) -> String {
+        format!("{}/codex/device", self.origin)
+    }
+
     async fn request(&self, path: &str, process: &mut Process) -> (TcpStream, String) {
         let receive = tokio::time::timeout(ISSUER_TIMEOUT, async {
             let mut stream = self.listener.accept().await.unwrap().0;
@@ -85,7 +93,7 @@ impl Issuer {
         }
     }
 
-    async fn prompt(&self, process: &mut Process) -> String {
+    pub(super) async fn issue_code(&self, process: &mut Process) {
         let (stream, request) = self.request("/api/accounts/deviceauth/usercode", process).await;
         let request: Value = serde_json::from_str(&request).unwrap();
         assert!(request["client_id"].as_str().is_some_and(|id| !id.is_empty()));
@@ -95,13 +103,17 @@ impl Issuer {
             json!({"device_auth_id":DEVICE,"user_code":CODE,"interval":"1"}),
         )
         .await;
-        let url = format!("url: {}/codex/device", self.origin);
+    }
+
+    async fn prompt(&self, process: &mut Process) -> String {
+        self.issue_code(process).await;
+        let url = format!("url: {}", self.verification_uri());
         assert_eq!(process.line().await, format!("code: {CODE}"));
         assert_eq!(process.line().await, url);
         format!("code: {CODE}\n{url}\n")
     }
 
-    async fn poll_login(&self, process: &mut Process) -> TcpStream {
+    pub(super) async fn poll_login(&self, process: &mut Process) -> TcpStream {
         let (stream, body) = self.request("/api/accounts/deviceauth/token", process).await;
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap(),
@@ -110,7 +122,11 @@ impl Issuer {
         stream
     }
 
-    async fn exchange(&self, poll: TcpStream, process: &mut Process) -> Value {
+    pub(super) async fn refuse(&self, poll: TcpStream) {
+        respond(poll, 400, json!({"error":"synthetic-private-provider-error"})).await;
+    }
+
+    pub(super) async fn exchange(&self, poll: TcpStream, process: &mut Process) -> Value {
         respond(
             poll,
             200,
@@ -138,7 +154,7 @@ impl Issuer {
         issued
     }
 
-    async fn assert_no_extra_requests(&self) {
+    pub(super) async fn assert_no_extra_requests(&self) {
         assert!(!self.deny_proxy.is_finished());
         // The bridge has exited. A queued connection can have been closed
         // before its HTTP request was sent, so inspect its request line.
@@ -359,7 +375,7 @@ async fn t3_embedded_device_code_signin_refusal_keeps_existing_auth() {
         Some(json!({"seq":1,"state":{"state":"ready","message":prompt}}))
     );
     let poll = issuer.poll_login(&mut process).await;
-    respond(poll, 400, json!({"error":"synthetic-private-provider-error"})).await;
+    issuer.refuse(poll).await;
     assert_eq!(
         events.next("waiting for the relink error").await.unwrap(),
         Some(json!({"seq":2,"state":{"state":"error","relink":true,
