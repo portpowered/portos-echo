@@ -130,7 +130,11 @@ pub(super) fn part(id: &str) -> String {
             let parts = "test-sim-bridge, test-sim-components";
             let block = header(id, "${{ matrix.part }}", 15, Some(("part", parts)));
             let page = [SCREEN, CHROMIUM, SANDBOX].concat();
-            block + &setup("test-sim-suites", true) + &page + &step("test-sim-suites", "make ${{ matrix.part }}") + CAPTIONS_EVIDENCE
+            block
+                + &setup("test-sim-suites", true)
+                + &page
+                + &step("test-sim-suites", "make ${{ matrix.part }}")
+                + CAPTIONS_EVIDENCE
         }
         "test-sim-host-shards" => {
             let run = "make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/3";

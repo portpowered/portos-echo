@@ -39,10 +39,12 @@ impl Browser {
     /// Open the paired page the screen server at `address` serves.
     pub(super) async fn open(address: std::net::SocketAddr) -> Self {
         let pair = "token%3Dsynthetic-screen-pair";
-        let url = format!("http://{address}/?events=%2Fevents%3F{pair}&actions=%2Factions%3F{pair}");
+        let mut url = reqwest::Url::parse("http://127.0.0.1/").unwrap();
+        url.set_port(Some(address.port())).unwrap();
+        url.set_query(Some(&format!("events=%2Fevents%3F{pair}&actions=%2Factions%3F{pair}")));
         let mut child = Command::new("node")
             .arg(SCRIPT)
-            .arg(url)
+            .arg(url.as_str())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -52,11 +54,7 @@ impl Browser {
         let stdout = child.stdout.take().unwrap();
         tokio::spawn(read(BufReader::new(stdout), seen.clone()));
         let commands = tokio::sync::Mutex::new(child.stdin.take().unwrap());
-        let browser = Self {
-            child,
-            commands,
-            seen,
-        };
+        let browser = Self { child, commands, seen };
         browser.wait(|seen| seen.ready).await;
         browser
     }
@@ -136,7 +134,9 @@ async fn read(stdout: BufReader<tokio::process::ChildStdout>, seen: Arc<Mutex<Se
 /// The page stamps changes with `Date.now()`, the host's wall clock.
 #[allow(clippy::disallowed_methods, reason = "the page's stamps are host wall time")]
 fn wall_ms() -> i64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
     i64::try_from(since.as_millis()).unwrap()
 }
 

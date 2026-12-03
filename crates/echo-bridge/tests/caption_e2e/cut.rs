@@ -107,5 +107,8 @@ fn on_the_page(shown: &[browser::Shown], wire: &Wire) {
     let flush = echo::arrived(wire, "hassmic-flush").unwrap();
     let after = ms(flush, browser::emptied(shown, shown[0].at));
     writeln!(std::io::stdout(), "CAPTIONS page cut: cleared_after_flush_ms={after}").unwrap();
-    assert!(after.abs() <= CLEAR_ALLOWANCE_MS, "the page cleared {after} ms from the flush");
+    assert!(
+        after.abs() <= CLEAR_ALLOWANCE_MS,
+        "the page cleared {after} ms from the flush"
+    );
 }

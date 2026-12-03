@@ -53,7 +53,12 @@ async fn full() {
     browser.close().await;
     browser::bounded(&shown, &["Ultraviolet"]);
     let flooded = shown.iter().filter(|change| !change.lines.is_empty()).count();
-    writeln!(std::io::stdout(), "CAPTIONS page full queue: changes={} shown={flooded}", shown.len()).unwrap();
+    writeln!(
+        std::io::stdout(),
+        "CAPTIONS page full queue: changes={} shown={flooded}",
+        shown.len()
+    )
+    .unwrap();
     assert!(flooded > 0 && shown.last().unwrap().lines.is_empty());
     let last = UiState::Ready {
         message: "synthetic end".into(),

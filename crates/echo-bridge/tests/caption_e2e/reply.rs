@@ -198,7 +198,11 @@ async fn caption_e2e_captions_off_sends_no_caption_events() {
         page.stop();
         let rows = stage.finish(&words()).await;
         assert_eq!(replies(&rows).len(), 0);
-        writeln!(std::io::stdout(), "CAPTIONS off: caption_events=0 caption_rows=0 page_changes=0").unwrap();
+        writeln!(
+            std::io::stdout(),
+            "CAPTIONS off: caption_events=0 caption_rows=0 page_changes=0"
+        )
+        .unwrap();
     }))
     .await;
 }
