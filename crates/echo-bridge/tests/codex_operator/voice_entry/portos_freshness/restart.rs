@@ -5,7 +5,8 @@ use crate::codex_operator::{configured::settings_runtime_url, fixture::screen_ad
 const GUARD: &str = "last-good/portos-freshness.json";
 const GUARD_SCOPE: &str = "last-good/portos-freshness.scope";
 const RESTORE: &[&str] = &["state", "restore", "--config", "bridge.toml", "--last-good"];
-const OTHER_ITEMS: &str = "config screen_pairing chatgpt_auth settings";
+const OTHER_ITEMS: &str = "config screen_pairing chatgpt_auth codex_installation settings";
+const ALL_ITEMS: &str = "config screen_pairing portos_grant chatgpt_auth codex_installation settings";
 
 fn legacy_record(path: &Path) -> Vec<u8> {
     let mut record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
@@ -158,9 +159,7 @@ async fn t3_portos_grant_restart_upgrades_legacy_and_admits_offline_and_automati
     process.finish(0).await;
     drop(connected);
     fs::remove_file(journey.path(LIVE)).unwrap();
-    journey
-        .restore("", "config screen_pairing portos_grant chatgpt_auth settings")
-        .await;
+    journey.restore("", ALL_ITEMS).await;
     assert_eq!(journey.refreshes(), [200]);
     journey.cycle("linked").await;
     journey.restore_events(1, 0);
@@ -200,9 +199,7 @@ async fn t3_portos_grant_restart_untracked_backup_requires_link() {
 async fn t3_portos_grant_restart_refuses_changed_staged_bytes() {
     let journey = Journey::paired().await;
     fs::remove_file(journey.path(LIVE)).unwrap();
-    journey
-        .restore("", "config screen_pairing portos_grant chatgpt_auth settings")
-        .await;
+    journey.restore("", ALL_ITEMS).await;
     let mut record = fs::read(journey.path(LIVE)).unwrap();
     record.push(b'\n');
     fs::write(journey.path(LIVE), record).unwrap();

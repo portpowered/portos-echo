@@ -288,6 +288,7 @@ async fn t3_portos_grant_freshness() {
     let initial = copied(root, 0);
     process.finish(0).await;
     drop(connected);
+    let installation = fs::read(root.join("codex-home/installation_id")).unwrap();
     fixture
         .invoke(
             &[
@@ -299,7 +300,7 @@ async fn t3_portos_grant_freshness() {
                 "before-rotation",
             ],
             0,
-            "snapshot before-rotation: config,screen_pairing,portos_grant,chatgpt_auth,settings\n",
+            "snapshot before-rotation: config,screen_pairing,portos_grant,chatgpt_auth,codex_installation,settings\n",
             "",
         )
         .await;
@@ -316,6 +317,7 @@ async fn t3_portos_grant_freshness() {
     let final_record = rotate_gateway(&fixture, &issuer, &path).await;
     fs::write(root.join(COPY), initial).unwrap();
     assert_stale_restore(&fixture, &final_record).await;
+    assert_eq!(fs::read(root.join("codex-home/installation_id")).unwrap(), installation);
     writeln!(
         std::io::stdout().lock(),
         "three issuer rotations; generation 3 live equals last-good; portos_grant: skipped (older than live)"
@@ -357,7 +359,10 @@ async fn assert_stale_restore(fixture: &EmbeddedVoice, final_record: &[u8]) {
             .invoke(
                 &args,
                 0,
-                "portos_grant: skipped (older than live)\nrestored: config screen_pairing chatgpt_auth settings\n",
+                concat!(
+                    "portos_grant: skipped (older than live)\n",
+                    "restored: config screen_pairing chatgpt_auth codex_installation settings\n"
+                ),
                 "",
             )
             .await;
