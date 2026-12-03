@@ -14,11 +14,12 @@ synthetic SDP; it cannot establish a working media connection.
 
 ## Reproduce
 
-Provision outside the test, then execute the component witness:
+The current component witness runs the prepared release in-process. Prepare
+its source outside the test, then run the witness on Linux:
 
 ```sh
-sh scripts/codex-app-server.sh
-cargo test --locked -p echo-codex --test codex_s5 -- --nocapture
+make prepare-codex-embed
+cargo test --locked -p echo-codex-embed --features embedded --test codex_s5 -- --nocapture
 ```
 
 For offline schema generation, use the helper's returned executable:
@@ -34,9 +35,12 @@ interface inventory and empty routes, then verifies a connection to the
 documentation-only address `192.0.2.1` is refused. Missing namespace support
 fails the witness. Historical Windows evidence covered portable routing and the refusing proxy;
 it does not claim Linux confinement. The fixture uses allocated IPv4 loopback
-ports and a fresh external CODEX_HOME/cwd, with an allowlisted child environment.
+ports and a fresh external Codex home and working directory, with an allowlisted probe environment.
 No inherited provider credential is passed. The Linux fixture sets a refusing
 HTTP/HTTPS/ALL proxy and `NO_PROXY=127.0.0.1`.
+It checks that the home can be reopened and the provider sockets close before
+the probe process exits. Dropping one held generation must leave the other
+able to complete its tool call.
 
 ## Supported redirects and settings
 

@@ -1,56 +1,76 @@
-//! Test-only real process adapter. Cargo builds this once with the integration test.
+//! Run an embedded generation inside the probe's loopback-only namespace.
 use echo_codex::{
     DynamicTool, ThreadSettings,
     codex_protocol::{
-        Account, AccountRead, AccountReadResult, LoginParams, LoginResult, Message, RealtimeStart, ThreadId,
-        ThreadStartResult, ToolCall, ToolContent, ToolResult, TurnInterrupt,
+        Account, AccountRead, AccountReadResult, LoginResult, Message, RealtimeStart, ThreadId, ThreadStartResult,
+        ToolCall, ToolContent, ToolResult, TurnInterrupt,
     },
-    codex_supervisor::{Supervisor, SupervisorConfig},
+    codex_supervisor::{LocalHome, ProcessError, Supervisor, SupervisorConfig},
 };
-use echo_contracts::secret::Secret;
+use echo_codex_embed::Embedded;
 use serde_json::{Value, json};
 use std::{
     error::Error,
     io::{BufRead, Write},
     path::PathBuf,
+    time::Duration,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
 pub fn run(config: &str) -> Result {
     let config: Value = serde_json::from_str(config)?;
-    tokio::runtime::Builder::new_current_thread()
+    let case = config["case"].as_str().ok_or("missing case")?;
+    let home = PathBuf::from(config["home"].as_str().ok_or("missing home")?);
+    let mut settings = SupervisorConfig::new(PathBuf::new(), home);
+    settings.config_overrides = serde_json::from_value(config["overrides"].clone())?;
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
         .build()?
-        .block_on(async {
-            let mut supervisor = configure(&config)?;
-            supervisor.start().await?;
-            if config["case"] == "drop" {
-                return drop_active(supervisor).await;
+        .block_on(Box::pin(probe(settings, case)))
+}
+
+async fn probe(settings: SupervisorConfig, case: &str) -> Result {
+    let home = SupervisorConfig::new(PathBuf::new(), settings.codex_home.clone());
+    let mut supervisor = Supervisor::new_local(settings, Embedded)?;
+    supervisor.start().await?;
+    let report = if case == "drop" {
+        drop_active(supervisor).await?;
+        json!({"dropped": true})
+    } else {
+        let result = tokio::time::timeout(Duration::from_secs(20), async {
+            if ["call-", "sideband-", "responses-"]
+                .iter()
+                .any(|prefix| case.starts_with(prefix))
+            {
+                failure(&mut supervisor, case).await
+            } else {
+                journey(&mut supervisor, case).await
             }
-            let result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-                if !config["case"].as_str().unwrap_or("happy").starts_with("call-")
-                    && !config["case"].as_str().unwrap_or("happy").starts_with("sideband-")
-                    && !config["case"].as_str().unwrap_or("happy").starts_with("responses-")
-                {
-                    journey(&mut supervisor, config["case"].as_str().unwrap_or("happy")).await
-                } else {
-                    failure(&mut supervisor, config["case"].as_str().ok_or("missing case")?).await
-                }
-            })
-            .await;
-            supervisor.shutdown().await?;
-            let mut report = result??;
-            report["reaped"] = json!(supervisor.pid().is_none());
-            writeln!(std::io::stdout(), "RUST_REPORT={report}")?;
-            Ok(())
         })
+        .await;
+        supervisor.shutdown().await?;
+        assert!(matches!(supervisor.io(), Err(ProcessError::Unavailable)));
+        drop(supervisor);
+        result??
+    };
+    let _lease = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(lease) = LocalHome::reserve(&home) {
+                return lease;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    signal(&format!("RUST_REPORT={report}"), "shutdown-observed")
 }
 
 async fn drop_active(mut supervisor: Supervisor) -> Result {
     sign_in(&mut supervisor).await?;
     let tid = start_thread(&mut supervisor).await?;
-    let pid = supervisor.pid().ok_or("missing child")?;
     let io = supervisor.io()?;
     let id = io.begin_request(
         "thread/realtime/start",
@@ -62,17 +82,15 @@ async fn drop_active(mut supervisor: Supervisor) -> Result {
             assert_eq!(method, "item/tool/call");
             assert_eq!(params["threadId"], tid);
             assert_eq!(params["tool"], "echo_test");
-            held(pid, "drop")?;
+            signal("RUST_TOOL_HELD", "drop")?;
             drop(supervisor);
-            tokio::task::yield_now().await;
-            writeln!(std::io::stdout(), "RUST_REPORT={}", json!({"dropped":true}))?;
             return Ok(());
         }
     }
 }
 
-fn held(pid: u32, expected: &str) -> Result {
-    writeln!(std::io::stdout(), "RUST_TOOL_HELD={pid}")?;
+fn signal(receipt: &str, expected: &str) -> Result {
+    writeln!(std::io::stdout(), "{receipt}")?;
     std::io::stdout().flush()?;
     let mut signal = String::new();
     std::io::stdin().lock().read_line(&mut signal)?;
@@ -159,27 +177,6 @@ async fn failed_turn(supervisor: &mut Supervisor, tid: &str) -> Result<Value> {
     }
 }
 
-fn configure(config: &Value) -> Result<Supervisor> {
-    let text = |key: &str| config[key].as_str().ok_or("missing fixture setting");
-    let mut settings = SupervisorConfig::new(PathBuf::from(text("binary")?), PathBuf::from(text("home")?));
-    settings.config_overrides = serde_json::from_value(config["overrides"].clone())?;
-    let mut supervisor = Supervisor::new(settings)?;
-    for key in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-    ] {
-        supervisor.set_environment(key, text("base")?.into())?;
-    }
-    for key in ["NO_PROXY", "no_proxy"] {
-        supervisor.set_environment(key, "127.0.0.1".into())?;
-    }
-    Ok(supervisor)
-}
-
 async fn sign_in(supervisor: &mut Supervisor) -> Result {
     let io = supervisor.io()?;
     let id = io.begin_request(
@@ -190,8 +187,10 @@ async fn sign_in(supervisor: &mut Supervisor) -> Result {
     )?;
     let before: AccountReadResult = serde_json::from_value(io.wait_reply(&id).await?)?;
     assert!(before.account.is_none());
-    let key = Secret::new("dummy-local-only".to_owned());
-    let id = io.begin_request("account/login/start", &LoginParams::ApiKey { api_key: &key })?;
+    let id = io.begin_request(
+        "account/login/start",
+        &json!({"type":"apiKey","apiKey":"dummy-local-only"}),
+    )?;
     let login: LoginResult = serde_json::from_value(io.wait_reply(&id).await?)?;
     assert!(matches!(login, LoginResult::ApiKey));
     let id = io.begin_request(
@@ -230,11 +229,7 @@ async fn journey(supervisor: &mut Supervisor, case: &str) -> Result<Value> {
     io.wait_reply(&id).await?;
     let mut report = json!({"sdp":[], "tools":[], "started":[], "closed":false, "transcripts":[]});
     delegation(supervisor, &tid, &mut report, case).await?;
-    writeln!(std::io::stdout(), "RUST_TURN_COMPLETE")?;
-    std::io::stdout().flush()?;
-    let mut signal = String::new();
-    std::io::stdin().lock().read_line(&mut signal)?;
-    assert_eq!(signal.trim_end(), "append-observed");
+    signal("RUST_TURN_COMPLETE", "append-observed")?;
     let io = supervisor.io()?;
     let id = io.begin_request("thread/realtime/stop", &ThreadId { thread_id: tid.clone() })?;
     io.wait_reply(&id).await?;
@@ -252,7 +247,6 @@ async fn journey(supervisor: &mut Supervisor, case: &str) -> Result<Value> {
 }
 
 async fn delegation(supervisor: &mut Supervisor, tid: &str, report: &mut Value, case: &str) -> Result {
-    let pid = supervisor.pid().ok_or("missing child")?;
     let io = supervisor.io()?;
     loop {
         match io.next_event().await? {
@@ -265,7 +259,7 @@ async fn delegation(supervisor: &mut Supervisor, tid: &str, report: &mut Value, 
                 report["tools"].as_array_mut().ok_or("tools array")?.push(params);
                 report["turn_id"] = json!(tool.turn_id);
                 if case == "survivor" {
-                    held(pid, "resume")?;
+                    signal("RUST_TOOL_HELD", "resume")?;
                 }
                 if case == "interrupt" {
                     let id = io.begin_request(

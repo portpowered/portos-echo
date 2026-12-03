@@ -1,4 +1,4 @@
-"""T3 two live pinned sessions: drop one before allowing the other to finish."""
+"""T3 two live embedded sessions: drop one before the other can finish."""
 import pathlib
 import queue
 import subprocess
@@ -36,7 +36,7 @@ def main():
     try:
         for case in ('drop', 'survivor'):
             child = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).with_name('codex_probe.py')),
-                                      sys.argv[1], '--rust-client', sys.argv[2], '--case', case],
+                                      sys.argv[1], '--case', case],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             output = queue.Queue()
             threading.Thread(target=read_lines, args=(child, output), daemon=True).start()
@@ -52,7 +52,7 @@ def main():
         survivor.stdin.write('resume\n')
         survivor.stdin.flush()
         finish(survivor, output)
-        print('DROP_SURVIVOR_PASS held_sessions=2 victim_exited=true victim_sockets=0 survivor_append=1')
+        print('DROP_SURVIVOR_PASS held_sessions=2 victim_home_released=true victim_sockets=0 survivor_append=1')
     finally:
         for child, _ in children:
             if child.poll() is None:

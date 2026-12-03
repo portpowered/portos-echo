@@ -172,6 +172,8 @@ jobs:
             -E 'test(/::m2::.*::(codex_lifecycle_|m1_codex_continuous_|m2_codex_owner_|m2_codex_negative_|m2_t3_|t3_m2_configured_ca_|t3_mouth_sync_|t3_(native_|configured_)?wake_earcon_)/)' || status=$?
           cargo nextest run --locked -p echo-codex --test codex_process \
             --config-file .github/nextest.toml --profile ci --no-tests fail || status=$?
+          cargo nextest run --locked -p echo-codex-embed --features embedded --test codex_s5 \
+            --config-file .github/nextest.toml --profile ci --no-tests fail --success-output immediate || status=$?
           cargo nextest run --locked -p echo-codex -p echo-codex-embed -p echo-bridge --lib \
             --features echo-bridge/codex-embed --no-fail-fast --config-file .github/nextest.toml --profile ci \
             --no-tests fail -E 'test(embedded_io_correlates_typed_envelopes_and_retires_the_generation) | test(cancelled_embedded_start_keeps_the_home_until_shutdown_then_reopens) | test(event_queue_full_retires_with_the_generation_high_water_mark) | test(embedded_ca_bundle_requires_the_same_path_at_process_launch) | test(configured_tls_requires_embedded_home) | test(web_search_overrides_preserve_complete_local_restrictions) | test(t3_endpoint_exchange_and_gateway_trust_the_configured_bundle) | test(t3_settings_process_real_exec_keeps_pid_image_argv_and_stdin) | test(/codex_operator::tests::codex_operator_/) | test(t3_configured_startup_) | test(/::(tool_tests|device_tests|screen_recheck_tests)::/) | test(codex_host_admission_uses_only_the_requested_account_mode) | test(t3_voice_overlay_without_catalog_is_sent_and_traced)' || status=$?
