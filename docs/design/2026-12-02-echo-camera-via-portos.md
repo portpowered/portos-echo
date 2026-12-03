@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 3
 status: proposed; design approved by the owner 2026-12-02, not yet submitted to the factory
 ---
 
@@ -177,8 +177,39 @@ The screen app holds `android.permission.CAMERA` (granted).
 | T3 (JVM, `CameraTest`) | Cancellation and failure during warm-up release the YUV reader, session, device and JPEG reader in order |
 | T3 (JVM, `CameraTest`) | The 1440x1080 mode is chosen from a 2560x1920 source; without one, 1280x720 is chosen |
 | T3 | `camera-vectors.tsv` gains a result vector with the capture fields; the bridge rejects a result whose fields fail the proof |
-| T5 (coordinator) | Ten snapshots with the shutter open in a lit room: AE converged in at least 9; each finishes inside 3 s; trace records AE state, exposure, sensitivity, frames, timings and JPEG size; results go to `baselines.md` |
-| T5 (coordinator, after pairing) | Shutter open, "what am I holding?" → the trace shows `control` with `get-snapshot` served locally, an answer spoken. Shutter closed → a spoken refusal. Check JPEG size only; never view or keep the frame |
+| T3 | Through the dispatcher, `control` naming this Echo comes back as one `InputImage` whose data URL decodes to the camera's exact bytes; Port OS sees no `control` call; the trace has no frame (`t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes`) |
+| T3 | A tool result that hands the model an image leaves one `item/tool/image` row with the media type and decoded size, never the frame |
+| T3 (JVM, `CameraTest`) | The decoded size and luma mean and spread of the sent JPEG end the signed capture report; black, white and two-tone samples give the expected luma |
+| T0 (`scripts/e2e/test_camera_t5.py`) | The T5 checks pass a lit local still handed to the model, and fail a black, blown or flat frame, an unsettled or slow still, other bytes handed to the model, a Port OS-served snapshot, a refusal in the reply, and any frame in the trace |
+| T5 (coordinator) | Section 6.1: the end-to-end proof that a capture works, from the trace and from numbers the app measured on the Echo |
+
+### 6.1 End-to-end T5 proof
+
+Owner (2026-12-03): test end to end that the capture actually works, not only that the code merged. The camera
+rule still holds: no frame is viewed, saved or pulled off the Echo. The proof comes from the trace and from numbers
+the screen app measures on the device:
+
+- After encoding, the app decodes the JPEG it is about to send and adds `decoded=WxH;luma_mean=N;luma_sd=N` to the
+  signed capture report. Luma is BT.601 over a 1-in-4 grid, rounded down. A JPEG that does not decode fails the
+  capture with `CAMERA_ERROR`. The bridge writes the report to `endpoint.snapshot_capture` as `capture.image`.
+- A tool result that hands the model an image writes `item/tool/image` with each image's type, media type and
+  decoded size. A delegated call's `delegation.tool` row shows the same placeholder.
+- `scripts/e2e/camera-t5.sh` reads only the trace rows written after a mark, through adb, and prints numbers and
+  PASS or FAIL. `scripts/e2e/camera_t5.py` holds the expected values. Reply text, from a delegated answer or from
+  the operator's `--heard` file, is scanned for refusal markers and never printed.
+
+Run it after the install, with the bridge paired and the screen app restarted. For each phase, run
+`camera-t5.sh mark`, speak the turn through the Ring, then run `camera-t5.sh check PHASE OFFSET`:
+
+| Phase | Turn | Must print |
+| --- | --- | --- |
+| `open` | Shutter open, lit room: "what do you see?" | `local_served=1`, `captures=1`, `output=1440x1080`, `jpeg_bytes` 40000 to 1500000 and equal to the local row, `ae` converged or locked, `warmup=<reason>/<frames>` with 1 to 15 frames, `exposure_ns` 100000 to 200000000, `iso` 50 to 6400, `source=2560x1920`, `decoded=1440x1080`, `luma_mean` 30 to 225, `luma_sd` at least 10, `duration_ms` and `encoded_ms` at most 3000, `model_input_image=True` (an `inputImage` of `image/jpeg` with exactly `jpeg_bytes`), `reply_after_image=True`, `reply_played=True`, `refusal_markers=0`, `frame_in_trace=0` |
+| `shuttered` | Shutter closed: "what do you see?" | `local_refused=SHUTTERED`, `captures=0`, `model_images=0`, `reply_played=True`, `frame_in_trace=0` |
+| `other` | "What does the Ring camera see?" | `control_calls` at least 1, `portos_completed` at least 1, `local_served=0`, `captures=0`, `reply_played=True`, `frame_in_trace=0` |
+| `bench` | Ten "what do you see?" turns, shutter open | `snapshots=10`, `ae_settled` at least 9/10, `within_3s=10/10`; the per-still numbers it prints go to `baselines.md` |
+
+Each phase ends `camera-t5 PHASE: PASS (n/n)`. The bench numbers also set the warm-up frame cap and the still's
+time reserve (section 7).
 
 ## 7. Left to the builder
 
