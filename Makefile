@@ -211,7 +211,8 @@ prepare-codex-embed:
 DIST_VERSION ?= 0.0.0-dev.$(shell git rev-parse --short=12 HEAD)
 
 .PHONY: dist test-release-screen
-test-release-screen:
+# The offline screen proof needs the embedded Codex path manifests.
+test-release-screen: prepare-codex-embed
 	python3 scripts/package-dist.py screen-proof
 
 dist: test-release-screen
