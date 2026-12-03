@@ -1,0 +1,197 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 2
+status: proposed; design approved by the owner 2026-12-02, not yet submitted to the factory
+---
+
+# The Echo's camera through Port OS
+
+Owner (2026-12-02): the agent should not get a separate camera tool. Taking a picture "should just be a port OS call
+to take a snapshot that gets mapped to a device side invocation".
+
+## 1. Intent
+
+Two things, one mechanism:
+
+- **Port OS can see through the Echo.** Any Port OS client asks the Echo endpoint for `snapshot/get-snapshot` and gets
+  one JPEG. This exists today ([ADR 0033](../adr/0033-native-camera-shutter.md),
+  [decisions 2026-11-21](../program/decisions.md)).
+- **The agent on the Echo can see what the Echo sees.** It uses the same Port OS call it would use for any other
+  camera, aimed at its own endpoint. The bridge serves that call from the local camera instead of sending it through
+  Port OS and back.
+
+### Goals
+
+- "What am I holding?" → the agent snapshots its own endpoint, looks at the picture and answers.
+- The agent can also look through other Port OS cameras (a Ring, a TV's screen) and actually see the picture.
+- One camera rule for every caller: capture only on request, refuse while the physical shutter is closed, microphone
+  mute does not block, no frame is kept.
+
+- The frame is usable: exposure has settled, the whole field of view is in it, and the trace proves both without
+  anyone viewing it (section 5).
+
+### Non-goals
+
+- A bridge-owned `look`, `camera` or `snapshot` tool. There is no new tool name.
+- Continuous watching, video or live view from the Echo.
+- Face or object recognition on the device, and gaze wake (single-binary plan item 7; blinking is on hold).
+- Any change on the Port OS side.
+
+### Anti-goals
+
+- A frame stored anywhere: a trace, a receipt, a log, the workspace or a file on disk.
+- A second camera code path with its own shutter or deadline rules.
+- A Port OS answer and a local answer that look different to the agent.
+
+## 2. What exists today
+
+| Piece | Where | State |
+| --- | --- | --- |
+| Endpoint snapshot | `bridge_endpoint/commands.rs` handles `snapshot` / `get-snapshot` through `snapshot::Camera::reply` | Built and deployed; the on-device check was waiting on pairing |
+| Shutter and capture | `Camera` (`bridge_endpoint/snapshot/mod.rs`): fresh shutter reading, 3 s `CAPTURE_WINDOW`, one capture at a time, `MAX_SNAPSHOT_BYTES` 4 MiB | Shared by every caller |
+| The Echo's endpoint id | `remember_endpoint` in `bridge_endpoint/mod.rs`, stored after pairing | Known to the bridge |
+| Agent's Port OS calls | `Mcp::call` in `bridge_voice/controls/voice_tools.rs` | Forwards every call to Port OS |
+| Tool result to the model | `Dispatcher::dispatch` in `echo-delegation/src/codex_dispatch.rs` | Stringifies the whole MCP result into one `InputText`; an image arrives as base64 text |
+| Image content for Codex | `ToolContent::InputImage { image_url }` in `echo-codex/src/codex_protocol.rs` | Defined, never used |
+| Trace of tool results | `bridge_trace/native_tools.rs` copies `contentItems` into the trace | Would record a frame once images pass through |
+
+Port OS's `control` tool returns a snapshot (`waitForResult: true`) as "a separate image content block in the tool
+result, not in the structured body".
+
+## 3. Approaches considered
+
+| Approach | Trade-off | Outcome |
+| --- | --- | --- |
+| A bridge-owned `look` tool | Simple and fast, but a second way to reach a camera and a tool name outside Port OS | Rejected by the owner |
+| Port OS round trip only: the agent calls Port OS, Port OS calls the Echo endpoint, the frame comes back | No bridge mapping code; but a cloud round trip for a camera on the same device, and the frame leaves the device twice | Kept as the fallback path (section 4.1) |
+| **Port OS call, served on the device** when it targets the Echo itself | A small interception and an id comparison; same answer shape, no round trip | **Chosen** |
+
+## 4. Design
+
+### 4.1 Device-side mapping
+
+In `Mcp::call`, before forwarding, the bridge checks whether the call is the Port OS `control` tool with:
+
+- `message` naming `snapshot/get-snapshot` (compact or full reference, with or without `@version`), and
+- `id` naming the Echo's own endpoint (compact `me/ep/<base64url UUID>` or full form).
+
+When both match, the bridge does not call Port OS. It calls the same `Camera::reply` the endpoint handler uses, with
+the call's `payload` as the `get-snapshot` body. The result goes back to the agent in the MCP shape Port OS returns
+for a snapshot: the structured body as text and the JPEG as one `image` content block (`mimeType` `image/jpeg`). A
+refusal (shutter closed, camera busy, deadline missed, unsupported) returns the same error text and `isError` that
+the Port OS path would show.
+
+Anything else goes to Port OS unchanged. That includes a snapshot of another device, and a `query`-selected target
+even if the query matches the Echo. Such a call still reaches the Echo's endpoint handler through Port OS, so it
+still works, just more slowly.
+
+The local path keeps the agent's Port OS rules. It still requires a linked grant and passes the same
+`PortosPermissions` check as a forwarded `control` call. It records the same tool attempt and completion receipts.
+
+### 4.2 Images reach the model as images
+
+`Dispatcher::dispatch` maps each MCP content block:
+
+- `text` → `ToolContent::InputText`
+- `image` → `ToolContent::InputImage` with a `data:<mimeType>;base64,<data>` URL
+- anything else → `InputText` of that block's JSON, as today
+
+This applies to every Port OS tool result, so Ring and TV snapshots become visible too. Codex's own `view_image`
+stays off: the picture arrives in the tool result, not in the workspace.
+
+### 4.3 No frame is kept
+
+Wherever a tool result is written to a trace or receipt (`native_tools.rs`, `tool_receipts.rs`), an `inputImage` item
+is replaced by a placeholder carrying only its media type and byte length. The frame lives only in memory, for the
+one tool result.
+
+### 4.4 Who sees the picture
+
+The voice delegates to the runner, which makes the Port OS call. The runner thread gets the image and describes it;
+the voice speaks the answer. The voice model never receives the frame.
+
+## 5. The capture at the camera HAL
+
+The agent is only useful if the frame is. Today's capture returns a JPEG of the right size, but nothing has checked
+that it is well exposed, and the code cannot tell.
+
+### 5.1 What the Echo's HAL reports
+
+Read on 2026-12-02 with `dumpsys media.camera` and `getevent -lp` (read-only; no capture):
+
+| Property | Camera 0 (the configured `camera.id`) |
+| --- | --- |
+| HAL | Camera provider 2.4, device 3.4, hardware level `LIMITED` |
+| Capabilities | `BACKWARD_COMPATIBLE`, `MANUAL_POST_PROCESSING`, `READ_SENSOR_SETTINGS` |
+| Sensor | Front facing, 4224x3136 active array (4:3), BGGR, orientation 0 |
+| Focus | Fixed: AF mode `OFF` only, one focal length |
+| Exposure | AE `OFF` and `ON`; no AE lock; no exposure compensation; exposure 0.1 ms to 400 ms; target fps ranges 10 to 15 |
+| Flash | None |
+| JPEG sizes | 320x240, 640x480, 1280x720, 1920x1088, 2560x1920, 3264x2448, 3840x2160, 4096x2304, 4096x3072, 4224x3136 |
+| Face detection | `OFF` and `SIMPLE` |
+| Shutter | `SW_CAMERA_LENS_COVER` on `gpio-keys`, the device `echo-camera` selects |
+
+Camera 1 is also front facing with the same active array and no 4224x3136 JPEG size. What it is for is unknown, and
+nothing uses it.
+
+The screen app holds `android.permission.CAMERA` (granted).
+
+### 5.2 Gaps
+
+1. **No exposure convergence.** `AndroidStillCapture` opens the camera, configures a session with only the JPEG
+   surface and sends one `TEMPLATE_STILL_CAPTURE` request. No frame runs before it, so auto-exposure starts from its
+   default. On a `LIMITED` HAL with AE on, the first frame is often dark or off-colour.
+2. **The capture result is ignored.** Only `onCaptureFailed` is handled. The `TotalCaptureResult` carries
+   `CONTROL_AE_STATE`, `SENSOR_EXPOSURE_TIME` and `SENSOR_SENSITIVITY`. These say whether the frame is usable without
+   anyone viewing it, and the camera rule forbids viewing it.
+3. **A 16:9 crop of a 4:3 sensor.** `Mode.largest` caps at 1920x1080, which drops 1920x1088 and picks 1280x720. That
+   frame loses about a quarter of the sensor's height. Under the cap, only 640x480 shows the whole field of view.
+4. **One manual capture is the only device evidence.** The 2026-11-21 baseline recorded a 1280x720 JPEG and nothing
+   about exposure or timing against the 3 s window.
+
+### 5.3 Fixes
+
+1. **Warm up, then capture.** The session gets a second, small YUV output (640x480, two buffers, frames discarded).
+   A repeating `TEMPLATE_PREVIEW` request on it runs auto-exposure. The still is taken when `CONTROL_AE_STATE` reports
+   `CONVERGED`, or after a frame cap, or when the time left drops to the still's reserve, whichever comes first. A
+   capture that did not converge is still returned, and its result says so. The 3 s `CAPTURE_WINDOW` is unchanged.
+2. **Report the capture result.** The app sends the still's AE state, exposure time, sensitivity, the number of
+   warm-up frames and its open, configured, converged and captured times with the JPEG. These go over the paired
+   screen exchange (`CameraWire`), are covered by its HMAC proof and are written to the bridge trace beside the
+   snapshot's size. They are numbers only, never pixels. The Port OS snapshot contract does not change.
+3. **Full field of view.** Capture 2560x1920 (4:3) and scale it in the app to 1440x1080 before encoding. If that
+   misses the time budget on the device, fall back to today's 1280x720 and record which one ran. This is my call;
+   640x480 keeps the full view without scaling but is likely too small to read text or labels.
+
+## 6. Acceptance
+
+| Tier | Check |
+| --- | --- |
+| T3 | A `control` call naming the Echo's own endpoint and `snapshot/get-snapshot` never reaches the Port OS mock; the result has one `image` block and the Port OS-shaped body |
+| T3 | The same call naming another endpoint, or using `query`, reaches the Port OS mock unchanged |
+| T3 | Shutter closed → the same refusal as the endpoint handler, `isError` true, no capture started |
+| T3 | An MCP `image` block becomes `InputImage` with a `data:image/jpeg;base64,` URL; text stays `InputText` |
+| T3 | The trace and receipts for a snapshot call contain no base64 image data, only media type and size |
+| T3 (JVM, `CameraTest`) | Warm-up ends on `CONVERGED`; on the frame cap; and on the time reserve, with the still still taken. Each case reports its AE state and frame count |
+| T3 (JVM, `CameraTest`) | Cancellation and failure during warm-up release the YUV reader, session, device and JPEG reader in order |
+| T3 (JVM, `CameraTest`) | The 1440x1080 mode is chosen from a 2560x1920 source; without one, 1280x720 is chosen |
+| T3 | `camera-vectors.tsv` gains a result vector with the capture fields; the bridge rejects a result whose fields fail the proof |
+| T5 (coordinator) | Ten snapshots with the shutter open in a lit room: AE converged in at least 9; each finishes inside 3 s; trace records AE state, exposure, sensitivity, frames, timings and JPEG size; results go to `baselines.md` |
+| T5 (coordinator, after pairing) | Shutter open, "what am I holding?" → the trace shows `control` with `get-snapshot` served locally, an answer spoken. Shutter closed → a spoken refusal. Check JPEG size only; never view or keep the frame |
+
+## 7. Left to the builder
+
+- Where the endpoint `Camera` handle and the stored endpoint id are shared into `Mcp`. Both already live in the
+  bridge runtime.
+- Exact parsing of compact and full endpoint and message references. Match Port OS's documented forms; when unsure,
+  do not map and let the call go to Port OS.
+- How the local result's structured body is built from `SnapshotReply`, so that it matches what Port OS relays.
+- Image size: frames are at most 4 MiB JPEG, within the 8 MiB MCP limit (PR 388). Whether the runner model needs a
+  smaller frame is a T5 measurement, not a design change.
+- The warm-up frame cap and the still's time reserve. Start from about 15 frames (1 to 1.5 s at 10 to 15 fps) and a
+  reserve measured on the device for one still, then set both from the T5 run.
+- The JPEG quality setting, and how the app scales 2560x1920 to 1440x1080 within the budget.
+- Which wire fields are required and which may be absent, so an older app still pairs with a newer bridge or fails
+  closed. A wire change is a contract change: stop and report it in the lane.
+- Camera 1 stays unused. Identifying it is out of scope.
