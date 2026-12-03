@@ -4,6 +4,7 @@ use super::super::{Action, report_install, transaction::lifecycle::Lifecycle};
 use super::*;
 use echo_boot::layout;
 
+mod device_roles;
 mod native;
 mod recarry;
 mod repair;

@@ -27,7 +27,7 @@ use super::{
 };
 
 #[path = "host/observations.rs"]
-mod observations;
+pub(super) mod observations;
 #[path = "host/private.rs"]
 mod private;
 #[path = "host/recarry.rs"]
