@@ -5,7 +5,7 @@
 //! bridge interrupts it instead of waiting for its answer.
 use super::runner_skills::{
     Output, admit_journey, check_runner_prompt, configure_skills, declarations, drive_peer, read_json, send_json,
-    start_provider, tick_clock, voice_context,
+    start_provider, tick_until, voice_context,
 };
 use super::*;
 
@@ -37,10 +37,12 @@ async fn end_call_journey() {
         &mut observed,
     ))
     .await;
-    tokio::select! {
-        () = observe_end_call(root, (&mut peer, &mut satellite), &mut control, &mut observed) => (),
-        () = tick_clock(&mut stdin, &mut stdout) => unreachable!("the clock driver runs until the end receipt"),
-    }
+    tokio::join!(
+        observe_end_call(root, (&mut peer, &mut satellite), &mut control, &mut observed),
+        tick_until(&mut stdin, &mut stdout, |row| {
+            *row == json!({"event":"bridge.run_completed","run_id":"run-1"})
+        })
+    );
     drop(stdin);
     let output = bridge.wait_with_output().await.unwrap();
     drop(stdout);
