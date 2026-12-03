@@ -780,6 +780,7 @@ main.settings-open {
     line-height: 2;
 }
 .caption-strip[data-ruby] {
+    max-height: calc(2lh + 20px);
     padding-top: 4px;
 }
 .caption-line {
