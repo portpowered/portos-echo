@@ -1,6 +1,7 @@
-//! T3: paired Settings commit and replacement, then real pinned start requests.
+//! T3: paired Settings saves and replacement, then real Live and Responses requests.
+use super::runner_skills::{acknowledge_cut, drive_peer, read_json, send_json, start_provider, tick_clock};
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 type Lines = tokio::io::Lines<BufReader<ChildStdout>>;
@@ -10,62 +11,44 @@ const SIM_EPOCH: &str = "1800000000";
 async fn t3_pinned_runner_fast_mode() {
     let cases = Box::pin(async { tokio::join!(exercise(true), exercise(false)) });
     let (on, off) = tokio::time::timeout(Duration::from_secs(25), cases).await.unwrap();
-    let (priority, live_on) = compared_start(&on, "priority".into(), "priority");
-    let (standard, live_off) = compared_start(&off, Value::Null, "default");
+    let priority = observed_request(on, "priority".into());
+    let standard = observed_request(off, Value::Null);
     assert_eq!(priority, standard);
-    assert_eq!(live_on, live_off);
     writeln!(
         std::io::stdout(),
-        "Paired on/off: each saved pending, reloaded, then returned no-op. Pinned runner accepts priority and present null (standard). Full Live prompts match at the fixed epoch."
+        "Paired on/off: each saved pending, reloaded, then returned no-op. Responses receives priority only for Fast. Live prompts and offer shape match at the fixed epoch."
     )
     .unwrap();
 }
 
-async fn exercise(fast: bool) -> Vec<Value> {
+async fn exercise(fast: bool) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut config = configure_stdio(root, listener.local_addr().unwrap().port());
+    let config = configure(root, listener.local_addr().unwrap().port());
     let base = root.join("bridge.toml");
-    let home = root.join("agent-home");
-    let settings = home.join("settings.toml");
-    let original = configure_fast_mode(&mut config, &base, &settings, fast);
-    let (mut provider, origin, mut provider_output) = start_provider().await;
-    save_and_reload(root, &listener, &config, &origin, fast).await;
+    let settings = root.join("agent-home/settings.toml");
+    let original = configure_fast_mode(&base, &settings, fast);
+    let (mut provider, mut input, mut output) = start_provider();
+    let ready = read_json(&mut output).await;
+    let origin = ready["origin"].as_str().unwrap();
+    save_and_reload(root, &listener, &config, origin, fast).await;
     assert_persisted(&base, &settings, &original, fast);
-    let mut provider_input = provider.stdin.take().unwrap();
-    Box::pin(pinned_call(
+    send_json(&mut input, json!({"delegate_speed":true})).await;
+    assert_eq!(read_json(&mut output).await, json!({"initialized":"delegate-speed"}));
+    let observed = Box::pin(pinned_call(
         root,
         &listener,
         &config,
-        &origin,
+        origin,
         fast,
-        (&mut provider_input, &mut provider_output),
+        (&mut input, &mut output),
     ))
     .await;
-    drop(provider_input);
+    drop(input);
     assert!(provider.wait().await.unwrap().success());
-    drop(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.binary.unwrap(),
-            config.home.unwrap(),
-        ))
-        .unwrap(),
-    );
-    observations(root)
-}
-
-async fn start_provider() -> (Child, String, Lines) {
-    let mut provider = Command::new("python3")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned_media/provider.py"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut provider_output = BufReader::new(provider.stdout.take().unwrap()).lines();
-    let ready: Value = serde_json::from_str(&provider_output.next_line().await.unwrap().unwrap()).unwrap();
-    (provider, ready["origin"].as_str().unwrap().to_owned(), provider_output)
+    drop(api_home(&config).unwrap());
+    observed
 }
 
 async fn save_and_reload(root: &Path, listener: &TcpListener, config: &CodexConfig, origin: &str, fast: bool) {
@@ -100,7 +83,7 @@ async fn pinned_call(
     origin: &str,
     fast: bool,
     (provider_input, provider_output): (&mut ChildStdin, &mut Lines),
-) {
+) -> Value {
     let mut bridge = run_bridge(root, origin, true);
     let mut input = bridge.stdin.take().unwrap();
     let mut output = BufReader::new(bridge.stdout.take().unwrap()).lines();
@@ -112,17 +95,37 @@ async fn pinned_call(
         fast,
     )
     .await;
-    let mut peer = connect_call(
+    let (mut peer, offer) = connect_call(
         root,
         &mut satellite,
         (provider_input, provider_output),
         (&mut input, &mut output),
     )
     .await;
+    let observed = tokio::select! {
+        value = drive_peer(&mut peer, model_receipt(provider_input, provider_output)) => value,
+        () = tick_clock(&mut input, &mut output) => unreachable!("the clock driver runs until the receipt"),
+    };
     drop(input);
     acknowledge_cut(&mut satellite).await;
     assert_clean_exit(bridge).await;
     peer.close();
+    assert_eq!(count(root, "call.service_tier_downgraded"), 0);
+    json!({"provider":observed, "offer":normalized_sdp(&offer)})
+}
+
+async fn model_receipt(input: &mut ChildStdin, output: &mut Lines) -> Value {
+    send_json(input, json!({"session":true})).await;
+    let live = read_json(output).await;
+    send_json(input, json!({"transcripts":true})).await;
+    assert_eq!(read_json(output).await, json!({"append":"delegate-speed"}));
+    send_json(input, json!({"snapshot":"delegate-speed"})).await;
+    let request = read_json(output).await;
+    assert_eq!(request["sidebands"], 1);
+    assert_eq!(request["external"], 0);
+    assert_eq!(request["appends"], json!(["delegate-speed"]));
+    assert_eq!(request["models"].as_array().unwrap().len(), 1);
+    json!({"runner":request["models"][0], "live":live["session"]})
 }
 
 async fn assert_clean_exit(bridge: Child) {
@@ -130,24 +133,10 @@ async fn assert_clean_exit(bridge: Child) {
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
 }
 
-fn configure_fast_mode(config: &mut CodexConfig, base: &Path, settings: &Path, fast: bool) -> String {
-    let root = base.parent().unwrap();
+fn configure_fast_mode(base: &Path, settings: &Path, fast: bool) -> String {
     let home = settings.parent().unwrap();
     fs::create_dir(home).unwrap();
-    let observer = root.join("observe-stdio");
-    let pin: PathBuf = config.binary.replace(observer.clone()).unwrap();
-    let text = format!(
-        "#!/usr/bin/python3\nPIN = {}\nCAPTURE = {}\n{}",
-        json!(pin),
-        json!(root.join("starts")),
-        include_str!("observe_stdio.py"),
-    );
-    fs::write(&observer, text).unwrap();
-    fs::set_permissions(&observer, fs::Permissions::from_mode(0o700)).unwrap();
-    let text = fs::read_to_string(base).unwrap().replace(
-        &format!("binary = '{}'", pin.display()),
-        &format!("binary = '{}'", observer.display()),
-    );
+    let text = fs::read_to_string(base).unwrap();
     let text = format!(
         "{text}\ndelegate_model = 'gpt-6-sol'\ndelegate_effort = 'low'\ndelegate_fast = true\n\n[home]\ndir = '{}'\nagent_tools = false\n",
         home.display()
@@ -165,29 +154,11 @@ const fn speed(fast: bool) -> &'static str {
 }
 
 fn run_bridge(root: &Path, origin: &str, fixed_clock: bool) -> Child {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_echo-bridge"));
-    command.current_dir(root).args([
-        "--config",
-        "bridge.toml",
-        "--trace",
-        "trace",
-        "--health-listen",
-        "127.0.0.1:0",
-        "--live-loopback",
-        origin,
-        "--model-loopback",
-        origin,
-    ]);
+    let mut command = configured_command(root, origin);
     if fixed_clock {
         command.args(["--sim-clock", "--sim-epoch", SIM_EPOCH]);
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap()
+    command.spawn().unwrap()
 }
 
 async fn replace(
@@ -248,14 +219,15 @@ async fn connect_call(
     satellite: &mut TcpStream,
     (provider_input, provider_output): (&mut ChildStdin, &mut Lines),
     (clock_input, clock_output): (&mut ChildStdin, &mut Lines),
-) -> LivePeer {
+) -> (LivePeer, String) {
     let mut screen = lifecycle::screen(root).await;
     wake(satellite).await;
     let request: Value = serde_json::from_str(&provider_output.next_line().await.unwrap().unwrap()).unwrap();
     let mut peer = LivePeer::bind(([127, 0, 0, 1], 0).into(), Instant::now().into_std())
         .await
         .unwrap();
-    let answer = peer.answer(request["offer"].as_str().unwrap()).await.unwrap();
+    let offer = request["offer"].as_str().unwrap().to_owned();
+    let answer = peer.answer(&offer).await.unwrap();
     provider_input
         .write_all(format!("{}\n", json!({"answer":answer})).as_bytes())
         .await
@@ -269,72 +241,23 @@ async fn connect_call(
             () = step(&mut peer) => advance(clock_input, clock_output).await,
         }
     }
-    peer
+    (peer, offer)
 }
 
-async fn acknowledge_cut(satellite: &mut TcpStream) {
-    loop {
-        let (header, payload) = read_wire(satellite).await;
-        assert_eq!(payload, [] as [u8; 0]);
-        if header["type"] == "hassmic-flush" {
-            send(satellite, "played", json!({}), vec![]).await;
-            return;
-        }
-        assert_eq!(header["type"], "audio-start");
-    }
-}
-
-fn observations(root: &Path) -> Vec<Value> {
-    fs::read_to_string(root.join("starts"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-fn compared_start(rows: &[Value], sent: Value, accepted: &str) -> (Value, Value) {
-    let [runner, live]: &[Value; 2] = rows.try_into().expect("one runner and one Live start");
-    let mut runner_start = runner["request"].clone();
-    let mut live_start = live["request"].clone();
-    assert_eq!(runner_start["method"], "thread/start");
-    assert_eq!(live_start["method"], "thread/realtime/start");
-    assert_eq!(runner_start["params"]["model"], "gpt-6-sol");
-    assert_eq!(runner_start["params"]["config"]["model_reasoning_effort"], "low");
-    assert_eq!(runner["reply"]["result"]["serviceTier"], accepted);
-    assert_eq!(live["reply"]["result"], json!({}));
-    let thread = runner["reply"]["result"]["thread"]["id"].as_str().unwrap();
-    assert_ne!(thread, "");
-    assert_eq!(live_start["params"]["threadId"], thread);
-    for (row, request) in [(runner, &mut runner_start), (live, &mut live_start)] {
-        assert_eq!(row["reply"]["id"], request["id"]);
-        assert!(request.as_object_mut().unwrap().remove("id").unwrap().is_number());
-    }
-    assert_eq!(
-        runner_start["params"].as_object_mut().unwrap().remove("serviceTier"),
-        Some(sent)
-    );
-    live_start["params"]["threadId"] = "<generated thread>".into();
-    assert_fixed_context(&runner_start, &live_start);
-    let sdp = &mut live_start["params"]["transport"]["sdp"];
-    *sdp = normalized_sdp(sdp.as_str().unwrap()).into();
-    writeln!(
-        std::io::stdout(),
-        "Pinned thread/start accepted tier {accepted}; paired save and exactly one restart"
-    )
-    .unwrap();
-    (runner_start, live_start)
-}
-
-fn assert_fixed_context(runner: &Value, live: &Value) {
+fn observed_request(mut observed: Value, tier: Value) -> Value {
+    let runner = observed["provider"]["runner"].as_object_mut().unwrap();
+    assert_eq!(runner.remove("service_tier"), Some(tier));
+    assert_eq!(runner["model"], "gpt-6-sol");
+    assert_eq!(runner["reasoning"]["effort"], "low");
     let context = "[Call-start context: 2027-01-15 Friday 08:00:00 UTC+00:00; local offset unavailable]"; // lint-rules: allow-literal UTC calendar expectation, never an endpoint
-    let base = runner["params"]["baseInstructions"].as_str().unwrap();
-    let prompt = live["params"]["prompt"].as_str().unwrap();
-    assert_eq!(live["params"]["version"], "v3");
-    assert_eq!(live["params"].get("voice"), None);
-    assert_eq!(live["params"].get("model"), None);
-    assert_eq!(base.lines().last(), Some(context));
-    assert_eq!(prompt.lines().last(), Some(context));
-    assert_eq!(live["params"]["initialItems"][0]["text"], prompt);
+    assert_eq!(runner["runner_prompt"].as_str().unwrap().lines().last(), Some(context));
+    let live = &observed["provider"]["live"];
+    assert_eq!(live["instructions"].as_str().unwrap().lines().last(), Some(context));
+    assert_eq!(
+        live["initial_items"],
+        json!([{"type":"message","role":"developer","content":[{"type":"input_text","text":live["instructions"]}]}])
+    );
+    observed
 }
 
 fn normalized_sdp(offer: &str) -> String {

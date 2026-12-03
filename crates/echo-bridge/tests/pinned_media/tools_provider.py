@@ -387,6 +387,26 @@ def runner_prompt(body, previous):
     return prompt
 
 
+class DelegateSpeed(Delegation):
+    def __init__(self):
+        super().__init__([], False, model='gpt-6-sol', identity='delegate-speed')
+        self.reply = 'The requested speed was observed.'
+
+    def respond(self, body):
+        assert not self.models, 'delegate speed request was repeated'
+        self.models.append({'model': body['model'], 'service_tier': body.get('service_tier'),
+                            'reasoning': body['reasoning'], 'runner_prompt': runner_prompt(body, None)})
+        return stream('delegate-speed', [{'type': 'message', 'id': 'msg-speed', 'role': 'assistant',
+                      'status': 'completed', 'content': [{'type': 'output_text', 'text': self.reply,
+                      'annotations': []}]}])
+
+    def append(self, value):
+        assert not self.appends and len(self.models) == 1
+        assert value['delegation_item_id'] == self.identity
+        assert value['content'] == [{'type': 'input_text', 'text': self.reply}]
+        self.appends.append(self.identity)
+
+
 class NativeExtras(Delegation):
     """The app server's own tools beyond the bridge's catalog are called once each.
 

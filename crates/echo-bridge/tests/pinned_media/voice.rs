@@ -181,6 +181,10 @@ fn settle_receipt(observed: &Value, pending: &mut bool, completed: &mut bool, ru
 }
 
 pub(super) fn launch(root: &Path, origin: &str) -> tokio::process::Child {
+    configured_command(root, origin).arg("--sim-clock").spawn().unwrap()
+}
+
+fn configured_command(root: &Path, origin: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_echo-bridge"));
     // Keep the embedded refresh and proxy policy in the executable's
     // environment. Each journey routes every provider request to its own fake.
@@ -210,14 +214,12 @@ pub(super) fn launch(root: &Path, origin: &str) -> tokio::process::Child {
             origin,
             "--model-loopback",
             origin,
-            "--sim-clock",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap()
+        .kill_on_drop(true);
+    command
 }
 
 async fn admit(

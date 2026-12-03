@@ -246,6 +246,11 @@ try:
             delegation = tools_provider.EndCall(command['end_call'])
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
+        elif command == {'delegate_speed': True}:
+            assert delegation is None
+            delegation = tools_provider.DelegateSpeed()
+            manual_cases[delegation.identity] = delegation
+            emit({'initialized': delegation.identity})
         elif command == {'release_end': True}:
             delegation.held.set()
             emit({'models': len(delegation.models)})
