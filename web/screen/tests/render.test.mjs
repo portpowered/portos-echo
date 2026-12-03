@@ -10,6 +10,7 @@ import "./settings/page.mjs";
 import "./settings/wifi/read.mjs";
 import "./settings/page-v2.mjs";
 import "./settings/codex/speed.mjs";
+import "./settings/display/captions.mjs";
 import "./settings/accounts.mjs";
 import "./settings/codex/recovery.mjs";
 import "./settings/packs.mjs";

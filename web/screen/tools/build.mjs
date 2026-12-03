@@ -23,6 +23,8 @@ await build({
         "src/emotion.ts",
         "src/packs/player.ts",
         "src/packs/mouth.ts",
+        "src/captions/captions.ts",
+        "src/captions/sender-clock.ts",
     ],
     outdir: "dist/lib",
     platform: "neutral",

@@ -4,6 +4,7 @@ use echo_config::SettingsOverlay;
 mod endpoint;
 mod fallback;
 mod muse;
+mod screen;
 mod speed;
 
 fn overlay(input: &str) -> SettingsOverlay {
@@ -179,7 +180,7 @@ const INVALID_SETTINGS: &[(&str, &str)] = &[
     ("[codex]\ninstructions='SYNTHETIC_VALUE'", "codex: unknown field"),
     ("[home]\ndir='SYNTHETIC_VALUE'", "home: unknown field"),
     ("[live]\nvoice='alloy'", "config: unknown field"),
-    ("[screen]\nlisten='SYNTHETIC_VALUE'", "config: unknown field"),
+    ("[screen]\nlisten='SYNTHETIC_VALUE'", "screen: unknown field"),
     ("voice=[]", "voice: expected table"),
     (
         "[voice]\nsession_listen_enabled=0",

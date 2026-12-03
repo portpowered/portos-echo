@@ -1,12 +1,14 @@
 //! The screen's sparse, non-secret overlay. Never rewrites the operator's base.
-use crate::{
-    AgentTools, BridgeConfig, ConfigError, DelegateSpeed, McpAuth, SettingsEndpoint, WebSearch, config_decode::Fields,
-};
+use crate::{BridgeConfig, ConfigError, DelegateSpeed, McpAuth, SettingsEndpoint, WebSearch, config_decode::Fields};
 #[path = "config_settings/settings_muse.rs"]
 mod settings_muse;
+#[path = "config_settings/settings_screen.rs"]
+mod settings_screen;
 #[path = "config_settings/settings_validate.rs"]
 mod settings_validate;
 pub use settings_muse::SettingsMuse;
+pub use settings_screen::SettingsScreen;
+use settings_validate::{home_tools, single_server};
 use std::{collections::BTreeMap, io::Read, path::Path};
 
 const MAX_OVERLAY_BYTES: u64 = 65_536;
@@ -24,6 +26,7 @@ pub struct SettingsOverlay {
     options: SettingsOptions,
     muse: Option<SettingsMuse>,
     endpoint: SettingsEndpoint,
+    screen: SettingsScreen,
 }
 
 /// Additional sparse leaves admitted by Settings V2.
@@ -79,6 +82,7 @@ impl SettingsOverlay {
             options: SettingsOptions::default(),
             muse: None,
             endpoint: SettingsEndpoint::default(),
+            screen: SettingsScreen::default(),
         }
     }
 
@@ -97,6 +101,12 @@ impl SettingsOverlay {
     #[must_use]
     pub fn with_endpoint(mut self, endpoint: SettingsEndpoint) -> Self {
         self.endpoint = endpoint;
+        self
+    }
+
+    #[must_use]
+    pub fn with_screen(mut self, screen: SettingsScreen) -> Self {
+        self.screen = screen;
         self
     }
 
@@ -134,9 +144,6 @@ impl SettingsOverlay {
             screen_pack: fields.optional("screen_pack")?,
             ..Self::default()
         };
-        if let Some(value) = result.screen_pack() {
-            crate::config_screen::selection(value)?;
-        }
         if let Some(mut voice) = fields.section("voice")? {
             result.listen_enabled = voice.optional("session_listen_enabled")?;
             result.listen_seconds = voice.optional("session_listen_seconds")?;
@@ -179,6 +186,11 @@ impl SettingsOverlay {
             result.endpoint.device_name = endpoint.optional("device_name")?;
             endpoint.finish()?;
         }
+        if let Some(mut screen) = fields.section("screen")? {
+            result.screen.captions = screen.optional("captions")?;
+            result.screen.caption_readings = screen.optional("caption_readings")?;
+            screen.finish()?;
+        }
         fields.finish()?;
         result.validate()?;
         Ok(result)
@@ -217,6 +229,7 @@ impl SettingsOverlay {
         }
         self.options.apply_to(&mut config)?;
         self.endpoint.apply_to(&mut config.portos_endpoint);
+        self.screen.apply_to(&mut config.screen);
         if let Some(muse) = &self.muse {
             config.muse = muse.resolve(base.home.as_ref().map(|home| home.dir.as_path()))?;
         }
@@ -237,6 +250,7 @@ impl SettingsOverlay {
             options: self.options.merge(&patch.options),
             muse: patch.muse.clone().or_else(|| self.muse.clone()),
             endpoint: self.endpoint.merge(&patch.endpoint),
+            screen: self.screen.merge(&patch.screen),
         }
     }
 
@@ -277,6 +291,7 @@ impl SettingsOverlay {
         }
         self.options.encode(&mut tables)?;
         self.endpoint.encode(&mut tables);
+        self.screen.encode(&mut tables);
         if let Some(muse) = &self.muse {
             tables.insert("muse", muse.encode());
         }
@@ -401,34 +416,8 @@ impl SettingsOptions {
     }
 }
 
-fn single_server(servers: Option<Vec<SettingsServerTools>>) -> Result<Option<SettingsServerTools>, ConfigError> {
-    let Some(mut servers) = servers else { return Ok(None) };
-    if servers.len() != 1 {
-        return Err(ConfigError::new("mcp.server", "expected one Port OS server override"));
-    }
-    Ok(servers.pop())
-}
-
 fn nonempty_override(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
-}
-
-fn home_tools(groups: &[String]) -> Result<AgentTools, ConfigError> {
-    let mut tools = AgentTools {
-        notes: false,
-        prompts: false,
-    };
-    for group in groups {
-        let enabled = match group.as_str() {
-            "notes" => &mut tools.notes,
-            "prompts" => &mut tools.prompts,
-            _ => return Err(ConfigError::new("home.agent_tools", "unsupported group")),
-        };
-        if std::mem::replace(enabled, true) {
-            return Err(ConfigError::new("home.agent_tools", "duplicate group"));
-        }
-    }
-    Ok(tools)
 }
 
 fn toml_array(values: Vec<String>) -> toml::Value {

@@ -164,6 +164,7 @@ function options(value: unknown, choices: readonly string[]) {
 export const searchModes = ["live", "cached", "disabled"] as const;
 export const speeds = ["standard", "fast", "ultrafast"] as const;
 export const groups = ["notes", "prompts"] as const;
+export const readingModes = ["auto", "off"] as const;
 
 function decodeV2(value: unknown): SnapshotV2 {
     const data = record(value);
@@ -171,7 +172,7 @@ function decodeV2(value: unknown): SnapshotV2 {
     const codex = record(settings.codex);
     const agent = record(settings.agent);
     assertShape(data, [...snapshotKeys, "portos"], ["muse"]);
-    assertShape(settings, ["voice", "codex", "agent"], ["home"]);
+    assertShape(settings, ["voice", "codex", "agent"], ["home", "screen"]);
     assertShape(codex, [
         "voice",
         "delegate_model",
@@ -193,6 +194,15 @@ function decodeV2(value: unknown): SnapshotV2 {
         const home = record(settings.home);
         assertShape(home, ["agent_tools"]);
         if (!options(home.agent_tools, groups)) invalid();
+    }
+    if ("screen" in settings) {
+        const screen = record(settings.screen);
+        assertShape(screen, ["captions", "caption_readings"]);
+        if (
+            typeof screen.captions !== "boolean" ||
+            !readingModes.some((mode) => mode === screen.caption_readings)
+        )
+            invalid();
     }
     validatePortos(data.portos);
     if ("muse" in data) validateMuseStatus(data.muse);

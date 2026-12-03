@@ -1,5 +1,6 @@
 import type { MouthBatch, MouthSample } from "../model";
 import type { Schedule } from "./player";
+import { SenderClock } from "../captions/sender-clock";
 
 // Stills of the whole character, one per mouth shape. The bridge sends what
 // the voice is doing; the still for the sample due now covers the speaking
@@ -36,8 +37,6 @@ export const OPEN_AT = 55;
 // After speaking, the shut mouth covers the speaking clip until the stage
 // shows another clip. A stage that never does uncovers it after this long.
 export const UNCOVER_MAX_MS = 2000;
-// A sender clock this far from the last one has restarted.
-const CLOCK_JUMP_MS = 2000;
 const QUEUE_MAX = 64;
 
 const timer: Schedule = (run, ms) => {
@@ -62,12 +61,11 @@ export function mouthEvents(events: string): string {
     return url.href;
 }
 
-// Each sample is shown when its sound is heard, not when it arrives. The
-// sender stamps samples on its own clock; the quickest batch seen gives the
-// offset to this page's clock.
+// Each sample is shown when its sound is heard, not when it arrives, on the
+// sender's clock as captions are.
 export class Lips {
     private queue: { due: number; sample: MouthSample }[] = [];
-    private offset: number | undefined;
+    private clock = new SenderClock();
     private allowed = false;
     private shown: MouthShape | undefined;
     private applied = 0;
@@ -84,15 +82,9 @@ export class Lips {
     ) {}
 
     receive(batch: MouthBatch): void {
-        const transit = this.now() - Number(batch.sent_ms);
-        const jumped =
-            this.offset !== undefined &&
-            Math.abs(transit - this.offset) > CLOCK_JUMP_MS;
-        if (jumped) this.queue = [];
-        if (this.offset === undefined || jumped || transit < this.offset)
-            this.offset = transit;
+        if (this.clock.learn(batch.sent_ms, this.now())) this.queue = [];
         for (const sample of batch.samples) {
-            const due = Number(sample.at_ms) + this.offset;
+            const due = this.clock.due(sample.at_ms);
             // A sample due before ones already held replaces them: the
             // reply was cut, and their sound will never be heard.
             while (

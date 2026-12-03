@@ -40,6 +40,14 @@
       "additionalProperties": false,
       "minProperties": 1
     },
+    "CaptionReadingsV2": {
+      "description": "Whether Chinese, Japanese and Korean captions carry ruby readings.",
+      "type": "string",
+      "enum": [
+        "auto",
+        "off"
+      ]
+    },
     "CodexPatchV2": {
       "type": "object",
       "properties": {
@@ -187,6 +195,20 @@
         "subscription_label_edit"
       ]
     },
+    "ScreenPatchV2": {
+      "description": "A sparse captions edit: only the leaves the operator changed.",
+      "type": "object",
+      "properties": {
+        "caption_readings": {
+          "$ref": "#/$defs/CaptionReadingsV2"
+        },
+        "captions": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
     "SettingsFieldsV2": {
       "type": "object",
       "properties": {
@@ -204,6 +226,9 @@
         },
         "portos": {
           "$ref": "#/$defs/PortosPermissionsPatchV2"
+        },
+        "screen": {
+          "$ref": "#/$defs/ScreenPatchV2"
         },
         "voice": {
           "$ref": "#/$defs/VoicePatchV1"

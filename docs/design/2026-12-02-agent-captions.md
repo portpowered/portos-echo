@@ -222,6 +222,10 @@ a frame. A newer `Line` for the same `line` supersedes a queued one.
 - Ask for captions on every page, with or without a screen pack; the strip is independent of the
   pack's mouth support.
 
+**Settings.** A Captions section (Settings V2) edits `screen.captions` and `screen.caption_readings`
+through an optional `settings.screen` object; a save writes only the changed leaves to
+`settings.toml`, and the bridge applies them when it restarts at the next idle boundary.
+
 **Layout** (960x600 CSS px):
 
 - Fixed strip at the bottom, between the corners, clear of the bottom-right corner clock in pack mode
@@ -281,8 +285,8 @@ output of `make e2e-captions` and, from phase 3 on, the armv7 size and memory fi
 
 One command runs the production voice path, the real screen server and the real page, with local
 fakes only. It is a T3 test by the tier definitions in `rules.md`: the Live session is scripted and
-nothing reaches Port OS, OpenAI or the Echo. CI runs it in the `test-sim-bridge` job, a required
-check.
+nothing reaches Port OS, OpenAI or the Echo. CI runs it in the `test-sim-bridge` part of the
+required `test-sim-suites` check, which provisions the screen page's npm cache and Chromium for it.
 
 - **Bridge.** `#[ignore]` T3 tests in `echo-bridge` (`tests/caption_e2e/`, part of the `bridge_t3`
   target) run the production voice loop, `bridge_voice::run`, inside `VoiceScreen`: the runtime's
@@ -295,7 +299,7 @@ check.
   The script reports every change of the caption strip's DOM text, with `Date.now()` at the
   mutation, as one JSON line, and takes screenshots when the test asks.
 - **Before phase 4** the same test reads the paired SSE stream directly instead of the DOM, so it
-  is green from phase 3.
+  is green from phase 3. From phase 4 it checks both: the stream's events and the strip's DOM.
 
 Assertions (values, not presence):
 
@@ -386,8 +390,9 @@ Noto Sans CJK into the binary; one is listed (section 5, Fonts).
 `/proc/<bridge pid>/status`; the difference after the first CJK answers is the readings' resident
 cost on the device (section 7.4 gives the bench figure).
 
-**Rollback.** Set `screen.captions = false` in Settings (or `[screen] captions = false` in
-`bridge.toml` and restart the bridge); captions stop at once and nothing else changes. For a bad
+**Rollback.** Set `screen.captions = false` in Settings, which applies it when the bridge restarts
+at the next idle boundary (or set `[screen] captions = false` in `bridge.toml` and restart the
+bridge); from that restart no caption is sent and nothing else changes. For a bad
 build, reinstall the previous release (`bin/echo-bridge.prev`) with the installer, then restart the
 screen app.
 

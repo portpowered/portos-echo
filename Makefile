@@ -118,13 +118,17 @@ test-sim-scenarios: sim-prereqs
 	cargo run --locked -p echo-lab -- run --all --driver sim $(SCENARIO_SHARD)
 
 # Nextest builds the bridge executable with the integration tests.
-test-sim-bridge: hassmic-host
+test-sim-bridge: hassmic-host screen-page
 	cargo build --locked -p echo-lab -p echo-muse-bridge --bins
 	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
 
 # The captions full-stack test (design 2026-12-02-agent-captions, section 7.1). test-sim-bridge runs it too.
-.PHONY: e2e-captions
-e2e-captions:
+# The screen server reads this commit's page bundle from web/screen/dist; headless Chromium loads it.
+.PHONY: e2e-captions screen-page
+screen-page:
+	cd web/screen && npm ci && npm run build
+
+e2e-captions: screen-page
 	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate -E 'test(/^caption_e2e::/)'
 
 test-sim-components: sim-prereqs

@@ -13,6 +13,7 @@ use echo_link::{EchoLink, LinkConnector, LinkEvent, LinkEvents};
 use std::sync::{Arc, Mutex};
 use tokio::{sync::mpsc, time::Instant};
 
+mod browser;
 mod clears;
 mod cut;
 mod echo;
@@ -22,6 +23,7 @@ mod readings;
 mod reply;
 mod script;
 
+use browser::Browser;
 use echo::Wire;
 use page::Page;
 use script::Script;
