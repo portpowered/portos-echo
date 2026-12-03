@@ -8,10 +8,11 @@ use echo_screen_contract::{ScreenFrame, UiAction, UiState};
 use support::{Result, TOKEN, events, frame, page_build, post, report, request, server};
 use tokio::{io::AsyncReadExt, net::TcpListener};
 
-const SCREEN_STYLES: [&str; 3] = [
+const SCREEN_STYLES: [&str; 4] = [
     include_str!("../../../web/screen/src/screen.css"),
     include_str!("../../../web/screen/src/chrome/screen.css"),
     include_str!("../../../web/screen/src/a2ui/surface.css"),
+    include_str!("../../../web/screen/src/a2ui/catalog.css"),
 ];
 
 #[cfg(echo_screen_embedded)]

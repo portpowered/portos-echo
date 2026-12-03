@@ -20,12 +20,18 @@ import "@a2ui/lit";
 import type { A2uiSurface } from "@a2ui/lit";
 import type { UiState } from "../model";
 import type { StreamEvents } from "../transport";
+import { echoCatalog } from "./catalog";
+import { GALLERY_EVENT, type EchoGallery } from "./gallery";
+import { FAILED_EVENT, setSettingsUrl } from "./map";
+import { pauseAll, playAll, resume, type Playable } from "./media";
 import { measure, place } from "./place";
+import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 
 export const EVENT = "a2ui";
 const VERSION = "1.0";
 /** Error codes the page sends besides A2UI's own (contract `a2ui::page`). */
 export const RENDER_FAILED = "RENDER_FAILED";
+export const EMBED_REFUSED = "EMBED_REFUSED";
 /** States that show a native card or the emote: the surface steps aside. */
 const COVERED = new Set([
     "link_code",
@@ -36,6 +42,7 @@ const COVERED = new Set([
     "open_ai_signin",
 ]);
 const IDLE = new Set(["ready", "connected"]);
+const GALLERY_TAG = "echo-gallery";
 
 /** The events URL with the A2UI opt-in, as `mouth=1` opts into lip sync. */
 export function a2uiEvents(events: string): string {
@@ -48,6 +55,13 @@ export function a2uiEvents(events: string): string {
 export function a2uiActions(actions: string): string {
     const url = new URL(actions);
     url.pathname = "/a2ui/actions";
+    return url.href;
+}
+
+/** `/a2ui/settings` beside it: the page's Maps key, for a paired page only. */
+export function a2uiSettings(actions: string): string {
+    const url = new URL(actions);
+    url.pathname = "/a2ui/settings";
     return url.href;
 }
 
@@ -126,10 +140,11 @@ export function mountA2ui(
     stream: StreamEvents,
 ) {
     const target = a2uiActions(actions);
+    setSettingsUrl(a2uiSettings(actions));
     let disposed = false;
     let state = "ready";
     let open: Open | undefined;
-    const held = new Set<HTMLMediaElement>();
+    const held = new Set<Playable>();
     function post(body: Body | undefined): void {
         if (!body || disposed) return;
         void fetch(target, {
@@ -151,12 +166,16 @@ export function mountA2ui(
         });
     }
     let styled = false;
-    const processor = new MessageProcessor([screenCatalog()], undefined, {
-        validationConfig: STRICT_VALIDATION,
-        outboundListener: (message) => post(wire(message)),
-        unifiedOutbound: true,
-        reportErrorsOnly: true,
-    });
+    const processor = new MessageProcessor(
+        [screenCatalog(), echoCatalog()],
+        undefined,
+        {
+            validationConfig: STRICT_VALIDATION,
+            outboundListener: (message) => post(wire(message)),
+            unifiedOutbound: true,
+            reportErrorsOnly: true,
+        },
+    );
     /** Forget a surface here; the bridge's own delete for it is then a no-op. */
     function drop(surfaceId: string): void {
         if (processor.getSurface(surfaceId))
@@ -222,6 +241,30 @@ export function mountA2ui(
             fail(current.id, error);
         }
     }
+    // What our catalog's elements tell the page: a gallery move, a video
+    // playing or ended, an embed its owner refused, a Map with no key.
+    function listen(node: HTMLElement, id: string): void {
+        const detail = (event: Event) => (event as CustomEvent<Body>).detail;
+        node.addEventListener(GALLERY_EVENT, (event) =>
+            report("echo.gallery", id, { index: detail(event).index }),
+        );
+        node.addEventListener(MEDIA_EVENT, (event) =>
+            report("echo.media", id, { state: detail(event).state }),
+        );
+        node.addEventListener(REFUSED_EVENT, () =>
+            post({
+                version: VERSION,
+                error: {
+                    code: EMBED_REFUSED,
+                    message: "This video can't play here",
+                    surfaceId: id,
+                },
+            }),
+        );
+        node.addEventListener(FAILED_EVENT, (event) =>
+            fail(id, new Error(String(detail(event).message))),
+        );
+    }
     function show(surface: SurfaceModel): void {
         // The catalog's styles go in with the first surface, not at mount.
         if (!styled) injectBasicCatalogStyles();
@@ -259,6 +302,7 @@ export function mountA2ui(
             (event) => event.preventDefault(),
             true,
         );
+        listen(node, id);
         node.append(view, close);
         theme(node);
         open = { id, node };
@@ -289,7 +333,7 @@ export function mountA2ui(
             return;
         }
         const call = message.callRendererFunction as Body | undefined;
-        if (call && voiceMedia(call)) return;
+        if (call && ownFunction(call)) return;
         const removal = message.deleteSurface as Body | undefined;
         // A surface the page already let go (closed, or failed to draw) is
         // gone here; the bridge's delete for it is not an error.
@@ -305,7 +349,7 @@ export function mountA2ui(
     function media(next: string): void {
         if (!open) return;
         if (next === "listening") {
-            for (const element of pauseAll()) held.add(element);
+            for (const element of pauseAll(open.node)) held.add(element);
             if (held.size)
                 report("echo.media", open.id, {
                     state: "paused",
@@ -313,50 +357,39 @@ export function mountA2ui(
                 });
         } else if (IDLE.has(next) && held.size) {
             for (const element of held)
-                if (element.isConnected && element.paused)
-                    void element.play().catch(() => {});
+                if (element.isConnected && element.paused) resume(element);
             held.clear();
             report("echo.media", open.id, { state: "resumed" });
         }
     }
-    /** Every playing video or audio on the open surface, paused. */
-    function pauseAll(): HTMLMediaElement[] {
-        const paused: HTMLMediaElement[] = [];
-        if (!open) return paused;
-        for (const element of open.node.querySelectorAll<HTMLMediaElement>(
-            "video, audio",
-        ))
-            if (!element.paused) {
-                element.pause();
-                paused.push(element);
-            }
-        return paused;
-    }
-    // The bridge's own renderer functions: a voice "pause" or "play" for the
-    // surface's video and audio (design 4.4). Answered here, never by web_core.
-    function voiceMedia(call: Body): boolean {
+    // The bridge's own renderer functions (design 4.4): a voice "next" or
+    // "previous" for the gallery, "pause" or "play" for the surface's media.
+    // Answered here, never by web_core.
+    function ownFunction(call: Body): boolean {
         const name = (call.callFunction as Body | undefined)?.["@call"];
-        if (name !== "media.pause" && name !== "media.play") return false;
+        const step = { "gallery.next": 1, "gallery.previous": -1 }[
+            String(name)
+        ];
+        if (!step && name !== "media.pause" && name !== "media.play")
+            return false;
         const surfaceId = String(call.surfaceId);
-        if (open?.id === surfaceId && name === "media.pause") {
+        const node = open?.id === surfaceId ? open.node : undefined;
+        let value = !!node;
+        if (node && step)
+            value =
+                node.querySelector<EchoGallery>(GALLERY_TAG)?.step(step) ??
+                false;
+        else if (node && name === "media.pause") {
             held.clear();
-            if (pauseAll().length)
+            if (pauseAll(node).length)
                 report("echo.media", surfaceId, {
                     state: "paused",
                     reason: "voice",
                 });
-        } else if (open?.id === surfaceId) {
+        } else if (node) {
             const resumed = held.size > 0;
             held.clear();
-            let played = false;
-            for (const element of open.node.querySelectorAll<HTMLMediaElement>(
-                "video, audio",
-            ))
-                if (element.paused) {
-                    void element.play().catch(() => {});
-                    played = true;
-                }
-            if (played)
+            if (playAll(node))
                 report("echo.media", surfaceId, {
                     state: resumed ? "resumed" : "playing",
                     reason: "voice",
@@ -366,7 +399,7 @@ export function mountA2ui(
             version: VERSION,
             rendererFunctionResponse: {
                 functionCallId: String(call.functionCallId),
-                value: open?.id === surfaceId,
+                value,
             },
         });
         return true;
