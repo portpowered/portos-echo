@@ -112,21 +112,39 @@ async fn service_idle_probes(process: &mut Process, peer: TcpStream, steps: u64,
     let mut lines = BufReader::new(reader).lines();
     let mut serviced = 0;
     for _ in 0..steps {
-        let step = advance(process, step_ms);
-        tokio::pin!(step);
-        loop {
-            tokio::select! {
-                biased;
-                line = lines.next_line() => {
-                    assert_eq!(serde_json::from_str::<Value>(&line.unwrap().unwrap()).unwrap()["type"], "describe");
-                    info(&mut writer).await;
-                    serviced += 1;
-                },
-                () = &mut step => break,
-            }
+        if idle_probe_step(process, &mut lines, &mut writer, step_ms).await {
+            serviced += 1;
+            // Give the bridge's loopback and presentation tasks a drain
+            // before further ticks charge time to the next probe.
+            let receipt = process
+                .command(r#"{"action":"advance_playout","milliseconds":0}"#)
+                .await;
+            let receipt: Value = serde_json::from_str(&receipt).unwrap();
+            assert_eq!(receipt["event"], "bridge.clock_advanced");
+            assert_eq!(receipt["milliseconds"], 0);
         }
     }
     serviced
+}
+
+async fn idle_probe_step(
+    process: &mut Process,
+    lines: &mut Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    step_ms: u64,
+) -> bool {
+    let step = advance(process, step_ms);
+    tokio::pin!(step);
+    tokio::select! {
+        biased;
+        line = lines.next_line() => {
+            assert_eq!(serde_json::from_str::<Value>(&line.unwrap().unwrap()).unwrap(), probe_request());
+            info(writer).await;
+            step.await;
+            true
+        },
+        () = &mut step => false,
+    }
 }
 
 #[tokio::test]
