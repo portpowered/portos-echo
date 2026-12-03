@@ -231,3 +231,48 @@ mouth_delay_ms={value}"
         );
     }
 }
+
+#[test]
+fn screen_captions_default_on_with_readings_and_a_bounded_linger() {
+    let with = |line: &str| {
+        MINIMAL.replace(
+            "[screen]",
+            &format!(
+                "[screen]
+{line}"
+            ),
+        )
+    };
+    let screen = BridgeConfig::from_toml_str(MINIMAL).unwrap().screen;
+    assert_eq!(
+        (screen.captions, screen.caption_readings, screen.caption_linger_ms),
+        (true, echo_config::CaptionReadings::Auto, 2500)
+    );
+    let off = BridgeConfig::from_toml_str(&with(
+        "captions=false
+caption_readings='off'
+caption_linger_ms=0",
+    ))
+    .unwrap()
+    .screen;
+    assert_eq!(
+        (off.captions, off.caption_readings, off.caption_linger_ms),
+        (false, echo_config::CaptionReadings::Off, 0)
+    );
+    assert_eq!(
+        BridgeConfig::from_toml_str(&with("caption_linger_ms=60001"))
+            .unwrap_err()
+            .to_string(),
+        "screen.caption_linger_ms: must be at most 60000"
+    );
+    for (line, key) in [
+        ("captions='yes'", "screen.captions"),
+        ("caption_readings='pinyin'", "screen.caption_readings"),
+        ("caption_linger_ms=-1", "screen.caption_linger_ms"),
+    ] {
+        assert_eq!(
+            BridgeConfig::from_toml_str(&with(line)).unwrap_err().to_string(),
+            format!("{key}: invalid type or value")
+        );
+    }
+}

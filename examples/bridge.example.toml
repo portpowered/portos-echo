@@ -57,6 +57,12 @@ listen = "0.0.0.0:16900"
 pairing_token_file = "credentials/screen-pairing.txt"
 # Lip sync: milliseconds from a reply frame's hand-off until the Echo's speaker plays it.
 # mouth_delay_ms = 40
+# Captions: the agent's speech at the bottom of the screen, in time with the audio.
+# captions = true
+# Ruby readings over Chinese, Japanese and Korean captions: "auto" or "off".
+# caption_readings = "auto"
+# Milliseconds the last line stays after the reply's audio ends (0 to 60000).
+# caption_linger_ms = 2500
 
 # Duplex run listening after activity/reply. This differs from live.session_idle_seconds,
 # which retains the Live call between separate wake runs. Omitted table/keys use these defaults.

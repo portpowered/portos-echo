@@ -1,5 +1,6 @@
 use super::Controller;
 use crate::bridge_runtime::bridge_pacing::reply_lips::Lips;
+use crate::bridge_runtime::bridge_screen::captions::{self, Mark};
 use echo_core_api::{Command, Commands, Event, PacerCommand, PacerCommands, PacerEvent, Subsystem};
 use echo_sub_pacer::{LipStats, Pacer, State};
 use std::{future::Future, sync::Arc, time::Duration};
@@ -61,6 +62,7 @@ impl PacerPort {
     }
 
     pub(crate) fn send(&self, mut event: PacerEvent) -> PacerCommands {
+        let mark = caption_mark(&event);
         let mut out = self.dispatch(&mut event);
         if matches!(out.notification(), Some(Command::Pacer(PacerCommand::LipBatch)))
             && let Some(batch) = out.take_lips()
@@ -70,7 +72,15 @@ impl PacerPort {
                 .unwrap_or(false);
             self.dispatch(&mut PacerEvent::LipDelivered { taken });
         }
+        if let Some(mark) = mark {
+            captions::mark(self.read(State::position), mark);
+        }
         out
+    }
+
+    /// An assistant transcript piece, anchored to the reply audio received so far.
+    pub(crate) fn caption(&self, text: &str, done: bool) {
+        captions::piece(self.read(State::position), text, done);
     }
 
     pub(crate) fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
@@ -112,8 +122,22 @@ impl PacerPort {
     }
 }
 
+/// What captions learn from a pacer input: hand-offs, discarded queues and reply ends.
+fn caption_mark(event: &PacerEvent) -> Option<Mark> {
+    use crate::bridge_runtime::bridge_screen::caption_strip::Reason;
+    match event {
+        PacerEvent::FrameHanded { .. } => Some(Mark::Handed),
+        PacerEvent::Cut => Some(Mark::Reset(Reason::Cut)),
+        PacerEvent::RemoteEnd | PacerEvent::RunOpened { .. } => Some(Mark::Reset(Reason::End)),
+        PacerEvent::ReplySettled => Some(Mark::Settled),
+        _ => None,
+    }
+}
+
 impl Drop for PacerPort {
     fn drop(&mut self) {
         self.dispatch(&mut PacerEvent::RunClosed);
+        let end = Mark::Reset(crate::bridge_runtime::bridge_screen::caption_strip::Reason::End);
+        captions::mark(self.read(State::position), end);
     }
 }

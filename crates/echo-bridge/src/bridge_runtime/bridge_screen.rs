@@ -11,8 +11,12 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 pub(crate) mod approval;
+pub(crate) mod caption_strip;
+pub(crate) mod captions;
 pub(crate) mod emotion;
 mod mute;
+mod voice_screen;
+pub use voice_screen::VoiceScreen;
 
 pub(crate) struct Screen {
     mute: Arc<Mutex<mute::Mute>>,
@@ -368,6 +372,9 @@ mod tests {
                 pairing_token_file: pairing,
                 packs,
                 mouth_delay_ms: 200,
+                captions: true,
+                caption_readings: echo_config::CaptionReadings::Auto,
+                caption_linger_ms: 2500,
             },
             ..base
         }

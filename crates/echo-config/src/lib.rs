@@ -308,6 +308,19 @@ pub struct ScreenConfig {
     /// From a reply frame's hand-off to the Echo until its sound leaves the
     /// speaker: lip-sync samples are stamped this far after the hand-off.
     pub mouth_delay_ms: u16,
+    /// Show the agent's speech at the bottom of the screen.
+    pub captions: bool,
+    pub caption_readings: CaptionReadings,
+    /// How long the last line stays after the reply's audio ends.
+    pub caption_linger_ms: u32,
+}
+
+/// Whether Chinese, Japanese and Korean captions carry ruby readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptionReadings {
+    Auto,
+    Off,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

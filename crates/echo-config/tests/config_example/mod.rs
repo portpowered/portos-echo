@@ -50,6 +50,9 @@ fn committed_example_loads_with_all_expected_values() {
             pairing_token_file: "credentials/screen-pairing.txt".into(),
             packs: Vec::new(),
             mouth_delay_ms: 40,
+            captions: true,
+            caption_readings: echo_config::CaptionReadings::Auto,
+            caption_linger_ms: 2500,
         },
         audit: AuditConfig {
             log_dir: "logs/audit".into(),
