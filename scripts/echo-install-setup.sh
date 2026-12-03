@@ -335,9 +335,8 @@ setup_install_capacity() (
   if [ "$route" = a2 ]; then
     test ! -L "$home/tmp" || return 1
     if [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
-      api=$private/codex-home-api-key
+      carry_private=1 api=$private/codex-home-api-key
       test ! -L "$api" && test ! -L "$api/tmp" || return 1
-      carry_private=1
       # Use the same opt-in to pruning for both walks, even if tmp appears mid-probe.
       if [ "$strict" != strict-tmp ] && [ -d "$home/tmp" ]; then prune_tmp=1; fi
       if [ -z "$strict" ] && [ -d "$api/tmp" ] && setup_managed_api_home "$api"; then prune_api_tmp=1; fi
