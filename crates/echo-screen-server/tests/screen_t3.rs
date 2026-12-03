@@ -5,7 +5,7 @@ mod support;
 #[path = "screen_settings/wifi.rs"]
 mod wifi;
 use echo_screen_contract::{ScreenFrame, UiAction, UiState};
-use support::{Result, TOKEN, events, frame, page_build, post, report, request, server};
+use support::{Result, TOKEN, events, frame, listening_here, page_build, post, report, request, server};
 use tokio::{io::AsyncReadExt, net::TcpListener};
 
 const SCREEN_STYLES: [&str; 4] = [
@@ -105,7 +105,11 @@ async fn t3_graceful_shutdown_delivers_committed_failure_before_stream_eof() -> 
         .await?;
     // Hold the observer until teardown completes: it must receive the actual
     // committed Error frame, even when no client read races server shutdown.
+    assert!(listening_here(address)?, "the server listens before shutdown");
     assert_eq!(server.shutdown_gracefully().await?, 0);
+    // Its listener closed before shutdown returned. Only this process's own
+    // sockets are read: a connect to the freed port could reach any process.
+    assert!(!listening_here(address)?, "shutdown closed the listener");
     for (index, state) in states.into_iter().enumerate() {
         assert_eq!(
             frame(&mut stream).await?,
@@ -118,7 +122,6 @@ async fn t3_graceful_shutdown_delivers_committed_failure_before_stream_eof() -> 
     let mut tail = String::new();
     stream.read_to_string(&mut tail).await?;
     assert!(!tail.contains("data:"));
-    assert!(tokio::net::TcpStream::connect(address).await.is_err());
     Ok(())
 }
 

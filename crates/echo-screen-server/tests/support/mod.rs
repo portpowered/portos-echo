@@ -83,6 +83,31 @@ pub async fn post(addr: SocketAddr, body: &str) -> Result<(u16, String)> {
     .await
 }
 
+/// Whether this process holds a listening TCP socket on `addr`'s port (Linux).
+/// It matches the kernel's socket table against this process's own
+/// descriptors, so a socket another process opened on a freed port never counts.
+pub fn listening_here(addr: SocketAddr) -> Result<bool> {
+    let mut owned = std::collections::HashSet::new();
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        // A descriptor closed while listing has no link left to read.
+        if let Ok(target) = std::fs::read_link(entry?.path())
+            && let Some(inode) = target
+                .to_str()
+                .and_then(|target| target.strip_prefix("socket:["))
+                .and_then(|target| target.strip_suffix(']'))
+        {
+            owned.insert(inode.to_owned());
+        }
+    }
+    let port = format!(":{:04X}", addr.port());
+    let table = std::fs::read_to_string("/proc/net/tcp")? + &std::fs::read_to_string("/proc/net/tcp6")?;
+    // Columns: slot, local address, remote address, state (0A is LISTEN), ..., inode.
+    Ok(table.lines().any(|row| {
+        let columns: Vec<_> = row.split_whitespace().collect();
+        columns.len() > 9 && columns[1].ends_with(&port) && columns[3] == "0A" && owned.contains(columns[9])
+    }))
+}
+
 pub fn report(message: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stdout(), "{message}");
