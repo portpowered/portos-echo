@@ -143,6 +143,16 @@ fn rotate(
         return Err(error);
     }
     files::remove(&work)?;
+    // The supervisor follows the release that already ran: the retained one
+    // after an update, the restored one after a rollback. Its earlier file
+    // goes with its last link. A failure here keeps the earlier supervisor,
+    // which is still a whole release.
+    let boot = if change.retain.is_some() {
+        layout::PREVIOUS
+    } else {
+        layout::CURRENT
+    };
+    let _ = files::link_boot(&p.bin, boot);
     Ok(Outcome::Rotated(change.version.clone()))
 }
 

@@ -24,6 +24,10 @@ impl Layout {
         let state = boot_state()?;
         let lock = lock_state(&state.join(LOCK)).map_err(|_| "supervisor already active or cleanup pending")?;
         rustix::io::fcntl_setfd(&lock, rustix::io::FdFlags::empty()).map_err(|_| "inherit supervisor lock")?;
+        // An installer stopped between linking and renaming `bin/boot` leaves
+        // a third link to a slot, which the slot check refuses.
+        // Best effort: a name that cannot be removed leaves that check to refuse.
+        let _ = remove(&Path::new(layout::ROOT).join(layout::BIN).join(layout::BOOT_LINK));
         Ok(Self { state, _lock: lock })
     }
 
@@ -144,21 +148,22 @@ pub(super) fn candidate(slot: Slot) -> Result<(PathBuf, File)> {
     check_directory(root)?;
     check_directory(&bin)?;
     let path = bin.join(slot.name());
-    let file = candidate_file(&path)?;
+    let file = candidate_file(&bin, slot.name())?;
     Ok((path, file))
 }
 
-fn candidate_file(path: &Path) -> Result<File> {
-    check_candidate(&metadata(path)?)?;
-    let file = state_file(path, OFlags::RDONLY).map_err(|_| "open selected binary")?;
-    check_candidate(&file.metadata().map_err(|_| "inspect selected binary")?)?;
+fn candidate_file(bin: &Path, name: &str) -> Result<File> {
+    let path = bin.join(name);
+    check_candidate(&metadata(&path)?, bin, name)?;
+    let file = state_file(&path, OFlags::RDONLY).map_err(|_| "open selected binary")?;
+    check_candidate(&file.metadata().map_err(|_| "inspect selected binary")?, bin, name)?;
     Ok(file)
 }
 
-fn check_candidate(meta: &Metadata) -> Result<()> {
+fn check_candidate(meta: &Metadata, bin: &Path, name: &str) -> Result<()> {
     if meta.is_file()
         && meta.uid() == 0
-        && meta.nlink() == 1
+        && links_allowed(meta, bin, name)
         && meta.mode() & 0o7022 == 0
         && meta.mode() & 0o111 == 0o111
     {
@@ -166,6 +171,14 @@ fn check_candidate(meta: &Metadata) -> Result<()> {
     } else {
         Err("unsafe selected binary")
     }
+}
+
+/// `bin/boot` may be the slot's second link (`layout::RELEASE_LINKS`).
+fn links_allowed(meta: &Metadata, bin: &Path, name: &str) -> bool {
+    layout::release_links_allowed(name, meta.nlink(), |other| {
+        metadata(&bin.join(other))
+            .is_ok_and(|link| link.is_file() && link.dev() == meta.dev() && link.ino() == meta.ino())
+    })
 }
 
 pub(super) fn digest(slot: Slot) -> Result<Digest> {
@@ -259,6 +272,43 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("current");
         std::os::unix::fs::symlink("/proc/self/exe", &path).unwrap();
-        assert_eq!(super::candidate_file(&path).unwrap_err(), "unsafe selected binary");
+        assert_eq!(
+            super::candidate_file(dir.path(), "current").unwrap_err(),
+            "unsafe selected binary"
+        );
+    }
+
+    #[test]
+    fn boot_supervision_accepts_boot_only_as_a_sibling_link() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let current = bin.join("current");
+        std::fs::write(&current, b"release").unwrap();
+        let allowed = |name: &str| super::links_allowed(&super::metadata(&bin.join(name)).unwrap(), &bin, name);
+        assert!(allowed("current"));
+
+        std::fs::hard_link(&current, bin.join("boot")).unwrap();
+        assert!(allowed("current") && allowed("boot"));
+
+        // A second link outside the release directory, or under another name.
+        std::fs::remove_file(bin.join("boot")).unwrap();
+        std::fs::hard_link(&current, root.path().join("boot")).unwrap();
+        assert!(!allowed("current"));
+        std::fs::remove_file(root.path().join("boot")).unwrap();
+        std::fs::hard_link(&current, bin.join("next")).unwrap();
+        assert!(!allowed("current"));
+        std::fs::remove_file(bin.join("next")).unwrap();
+
+        // A boot that is a different file with two links of its own.
+        std::fs::write(bin.join("boot"), b"release").unwrap();
+        std::fs::hard_link(bin.join("boot"), root.path().join("elsewhere")).unwrap();
+        assert!(!allowed("boot"));
+
+        // A third link, such as a stale transient one.
+        std::fs::remove_file(bin.join("boot")).unwrap();
+        std::fs::hard_link(&current, bin.join("boot")).unwrap();
+        std::fs::hard_link(&current, bin.join(echo_boot::layout::BOOT_LINK)).unwrap();
+        assert!(!allowed("current") && !allowed("boot"));
     }
 }

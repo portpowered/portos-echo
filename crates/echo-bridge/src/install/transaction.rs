@@ -420,8 +420,9 @@ fn promote(files: &Files<'_>, p: &Paths, plan: &Plan) -> Result<()> {
         files.copy(files.trusted_file(candidate)?, &p.work.join(layout::NEXT), ROOT, 0o755)?;
         files::rename(&p.work.join(layout::NEXT), &next)?;
     }
-    plan.release.prepare_slots(files, &p.work, &next)?;
+    // Hash before `prepare_slots` gives `next` its second link.
     let digest = files::digest(files.trusted_file(&next)?)?;
+    plan.release.prepare_slots(files, &p.work, &next)?;
     files.write(&p.work.join("current.sha256"), digest.as_bytes(), ROOT, 0o600)?;
     for name in plan
         .release

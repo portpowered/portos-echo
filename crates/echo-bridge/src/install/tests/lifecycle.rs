@@ -311,45 +311,53 @@ fn t3_a2_device_lifecycle_retirement_requires_an_idle_acknowledged_onboarding_pa
 fn t3_a2_device_lifecycle_rotation_keeps_good_fallback_and_stable_boot() {
     let mut fixture = Fixture::new(false);
     assert_eq!(fixture.call(false), Ok("installed"));
-    let original = fs::read(fixture.path(format!("{START}/bin/current"))).unwrap();
+    let original = slot_bytes(&fixture, "current");
+    // One file per release: boot is the installed release's second link.
+    assert_eq!(boot_links(&fixture), Some("current"));
     let update = Action::Update("/data/local/stage");
     seed_selection(fixture.root.path(), "current", false, 0);
     stage_upgrade(&fixture, "0.2.1");
     assert_eq!(action(&mut fixture, update), Ok("parked 0.2.1".to_owned()));
-    assert_eq!(
-        fs::read(fixture.path(format!("{START}/bin/previous"))).unwrap(),
-        original
-    );
-    assert_eq!(fs::read(fixture.path(format!("{START}/bin/boot"))).unwrap(), original);
-    assert_eq!(
-        fs::read(fixture.path(format!("{START}/bin/current"))).unwrap(),
-        b"0.2.1"
-    );
+    assert_eq!(slot_bytes(&fixture, "previous"), original);
+    assert_eq!(slot_bytes(&fixture, "boot"), original);
+    // The supervisor stays the release that already ran, not the update.
+    assert_eq!(boot_links(&fixture), Some("previous"));
+    assert_eq!(slot_bytes(&fixture, "current"), b"0.2.1");
     Lifecycle::resume(&mut fixture.host, &files(fixture.root.path())).unwrap();
     seed_selection(fixture.root.path(), "current", false, 0);
     let before = snapshot(fixture.root.path());
-    assert_eq!(
-        action(&mut fixture, Action::Update("/data/local/stage")),
-        Ok("unchanged 0.2.1".to_owned())
-    );
+    assert_eq!(action(&mut fixture, update), Ok("unchanged 0.2.1".to_owned()));
     assert_eq!(snapshot(fixture.root.path()), before);
     seed_selection(fixture.root.path(), "previous", false, 0);
     stage_upgrade(&fixture, "0.2.2");
-    assert_eq!(
-        action(&mut fixture, Action::Update("/data/local/stage")),
-        Ok("parked 0.2.2".to_owned())
-    );
-    assert_eq!(
-        fs::read(fixture.path(format!("{START}/bin/previous"))).unwrap(),
-        original
-    );
+    assert_eq!(action(&mut fixture, update), Ok("parked 0.2.2".to_owned()));
+    assert_eq!(slot_bytes(&fixture, "previous"), original);
     Lifecycle::resume(&mut fixture.host, &files(fixture.root.path())).unwrap();
-    assert_eq!(action(&mut fixture, Action::Rollback), Ok("parked 0.2.0".to_owned()));
-    assert_eq!(
-        fs::read(fixture.path(format!("{START}/bin/current"))).unwrap(),
-        original
-    );
+    rollback_returns_to_the_retained_release(&mut fixture, &original);
+}
+
+fn rollback_returns_to_the_retained_release(fixture: &mut Fixture, original: &[u8]) {
+    assert_eq!(boot_links(fixture), Some("previous"));
+    assert_eq!(action(fixture, Action::Rollback), Ok("parked 0.2.0".to_owned()));
+    assert_eq!(slot_bytes(fixture, "current"), original);
     assert!(!fixture.path(format!("{START}/bin/previous")).exists());
+    assert_eq!(boot_links(fixture), Some("current"));
+}
+
+fn slot_bytes(fixture: &Fixture, slot: &str) -> Vec<u8> {
+    fs::read(fixture.path(format!("{START}/bin/{slot}"))).unwrap()
+}
+
+/// The release slot `bin/boot` is a second link to, when it is one.
+fn boot_links(fixture: &Fixture) -> Option<&'static str> {
+    use std::os::unix::fs::MetadataExt as _;
+    let boot = fs::metadata(fixture.path(format!("{START}/bin/boot"))).unwrap();
+    let found = ["current", "previous"].into_iter().find(|slot| {
+        fs::metadata(fixture.path(format!("{START}/bin/{slot}")))
+            .is_ok_and(|meta| meta.dev() == boot.dev() && meta.ino() == boot.ino())
+    });
+    assert_eq!(boot.nlink(), if found.is_some() { 2 } else { 1 });
+    found
 }
 
 #[test]

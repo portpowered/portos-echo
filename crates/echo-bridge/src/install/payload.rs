@@ -82,7 +82,10 @@ impl Release {
                 mode,
             )?;
         }
-        files.copy(files.trusted_file(next)?, &work.join(layout::BOOT), ROOT, 0o755)
+        // `bin/boot` is the same file as the release, not a copy
+        // (`layout::RELEASE_LINKS`). `next` is already root-owned 0755.
+        files.trusted_file(next)?;
+        std::fs::hard_link(next, work.join(layout::BOOT)).map_err(|_| "link boot release")
     }
 
     pub(super) fn default_config(&self, files: &Files<'_>) -> Result<String> {
