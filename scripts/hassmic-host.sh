@@ -11,8 +11,9 @@ command=${1:-}
 [ "$#" -gt 0 ] && shift
 case $command in
   build | path) [ "$#" -eq 0 ] || fail 'build/path take no arguments' ;;
+  stage) [ "$#" -eq 1 ] || fail 'stage takes one prebuilt bridge' ;;
   run) ;;
-  *) fail 'usage: hassmic-host.sh build|path|run [args...]' ;;
+  *) fail 'usage: hassmic-host.sh build|path|stage <bridge>|run [args...]' ;;
 esac
 cache_root="$root/.cache/hassmic-host"
 verify_source() {
@@ -58,10 +59,14 @@ build_vendored() {
 }
 publish() {
   [ -x "$built" ] || fail 'build did not produce an executable'
-  if [ -x "$binary" ] && cmp -s "$built" "$binary"; then
+  cp "$built" "$lock/hassmic-host"
+  # The simulator is copied at each isolated launch. Keep only runtime sections.
+  if [ -z "$mode" ]; then
+    strip "$lock/hassmic-host"
+  fi
+  if [ -x "$binary" ] && cmp -s "$lock/hassmic-host" "$binary"; then
     printf 'hassmic-host: cached %s\n' "$binary"
   else
-    cp "$built" "$lock/hassmic-host"
     mkdir -p "$cache"
     mv "$lock/hassmic-host" "$binary"
     printf 'hassmic-host: built %s\n' "$binary"
@@ -74,7 +79,7 @@ case $mode in
   *) fail 'HASSMIC_HOST_FROM_FORK must be empty or 1' ;;
 esac
 binary="$cache/hassmic-host"
-if [ "$command" = build ]; then
+if [ "$command" = build ] || [ "$command" = stage ]; then
   if [ "$mode" = 1 ] && [ -x "$binary" ]; then
     printf 'hassmic-host: cached %s\n' "$binary"
     exit 0
@@ -86,6 +91,8 @@ if [ "$command" = build ]; then
   trap 'exit 1' HUP INT TERM
   if [ "$mode" = 1 ]; then
     build_fork
+  elif [ "$command" = stage ]; then
+    built=$1
   else
     build_vendored
   fi

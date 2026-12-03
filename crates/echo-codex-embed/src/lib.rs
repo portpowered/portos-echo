@@ -1,5 +1,5 @@
 //! In-process Codex app-server adapter for Echo.
-#![cfg(feature = "embedded")]
+#![cfg(all(feature = "embedded", any(target_os = "linux", target_os = "android")))]
 
 mod declarations;
 mod generation;

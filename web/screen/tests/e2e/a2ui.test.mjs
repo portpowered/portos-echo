@@ -59,9 +59,12 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
     await bridge.codex.connected();
     // Without agent tools the voice session offers only its own two tools;
     // step 5 adds screen_render, screen_close and screen_control here.
-    assert.deepEqual(bridge.codex.tools(), ["extend_session", "end_session"]);
-    assert.deepEqual(await bridge.codex.delegate("say hello", []), []);
-    bridge.codex.speak("Hello.");
+    assert.deepEqual(await bridge.codex.delegate("say hello"), {
+        append: "browser-turn",
+        tools: ["extend_session", "end_session"],
+        content: [{ type: "input_text", text: "Hello." }],
+    });
+    bridge.codex.speak();
     await bridge.satellite.received("audio-stop");
     const rows = await waitForTrace(bridge, "reply.played");
     const count = (event) => rows.filter((row) => row.event === event).length;

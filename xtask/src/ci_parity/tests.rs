@@ -247,7 +247,7 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         echo.replace("    name: build-echo", "    if: false\n    name: build-echo"),
         echo.replace("run: make build-echo", "run: make build-echo || true"),
         echo.replace("armv7-linux-androideabi", "aarch64-linux-android"),
-        echo.replace("rustup target add --toolchain", "rustup target add"),
+        echo.replace("    needs: [warm-embedded-armv7]\n", ""),
         echo.replace("          if-no-files-found: error\n", ""),
         echo.replace("crates/echo-bridge/Cargo.toml", "crates/other/Cargo.toml"),
         echo.replace("target/armv7-linux-androideabi/release/echo-bridge", "target/stale"),
@@ -260,6 +260,15 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         &(echo + &job("build-host", "build-host")),
     );
     assert!(evaluate(&makefile, &reordered).is_err());
+    let sim = shared::expected_sim_action();
+    let setup = include_str!("../../../.github/actions/setup/action.yml");
+    for (from, to) in [
+        ("        rustup target add armv7-linux-androideabi\n", ""),
+        ("scripts/prepare-codex-embed-armv7.sh", "scripts/other.sh"),
+    ] {
+        let error = shared::check_setup(&sim, &setup.replace(from, to)).unwrap_err();
+        assert!(error.contains("unsupported shared Android provisioning"), "{error}");
+    }
 }
 #[test]
 fn missing_extra_duplicate_and_reordered_gates_fail() {
@@ -369,8 +378,6 @@ fn shared_sim_provisioning_requires_each_exact_host_step() {
         "        sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n",
         "        path: .cache/hassmic-host\n",
         "        key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n",
-        "    - name: Build vendored hassmic-host\n",
-        "      run: make hassmic-host\n",
         "      run: sh scripts/codex-app-server.sh\n",
         "      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n",
     ] {
@@ -386,7 +393,6 @@ fn shared_sim_provisioning_requires_each_exact_host_step() {
         ("0057852bfaa89a56745cba8c7296529d2fc39830", "v4"),
         ("path: .cache/hassmic-host", "path: .cache"),
         ("'third_party/hassmic/**', ", ""),
-        ("run: make hassmic-host\n", "run: make hassmic-host || true\n"),
     ] {
         assert!(shared::check_setup(&sim.replace(from, to), setup).is_err());
     }

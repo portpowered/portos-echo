@@ -4,6 +4,8 @@ SHELL := sh
 COVERAGE_BASE ?= origin/main
 # Select the bridge feature for the Rust quality and simulation entry points.
 ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARGO_FEATURES)")
+# Audit each shipped graph independently. On Windows only echo-setup ships.
+ECHO_DENY_TARGET ?= x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-msvc
 
 .PHONY: fmt-check lint-shape lint lint-rust lint-deps lint-rules lint-scripts-web lint-docs lint-docs-online lint-ci-parity lint-self-tests test-unit test-contract test-sim test-sim-suites test-sim-host test-concurrency coverage deps-fresh build-host ci
 .NOTPARALLEL: lint ci
@@ -23,7 +25,7 @@ lint-rust:
 
 lint-deps:
 	cargo xtask lint-deps
-	cargo deny --offline --locked $(if $(ECHO_DENY_TARGET),--target $(ECHO_DENY_TARGET)) $(ECHO_FEATURE_ARGS) check
+	for target in $(ECHO_DENY_TARGET); do cargo deny --offline --locked --target "$$target" $(ECHO_FEATURE_ARGS) check || exit "$$?"; done
 
 lint-rules:
 	cargo xtask lint-rules && python scripts/lint_secrets.py
@@ -90,7 +92,7 @@ test-contract:
 
 # The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
 # echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
-# a fake Codex app server. Screenshots of synthetic content land in web/screen/test-results.
+# a fake Live and runner provider. Screenshots of synthetic content land in web/screen/test-results.
 E2E_PACK := web/screen/test-results/e2e-pack
 .PHONY: e2e-a2ui
 e2e-a2ui:
@@ -105,21 +107,20 @@ e2e-a2ui:
 test-sim: test-sim-suites test-sim-host
 
 .PHONY: sim-prereqs
-sim-prereqs: hassmic-host
-	cargo build --locked -p echo-bridge -p echo-muse-bridge --bins $(ECHO_FEATURE_ARGS)
-	cargo build --locked -p echo-lab --bins
+sim-prereqs:
+	cargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
+	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
 
 # CI runs the three parts of test-sim-suites as parallel jobs; `make test-sim-suites` runs all three.
 .PHONY: test-sim-scenarios test-sim-bridge test-sim-components
 test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components
 
 test-sim-scenarios: sim-prereqs
-	cargo run --locked -p echo-lab -- validate
-	cargo run --locked -p echo-lab -- run --all --driver sim $(SCENARIO_SHARD)
+	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" validate
+	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" run --all --driver sim $(SCENARIO_SHARD)
 
 # Nextest builds the bridge executable with the integration tests.
-test-sim-bridge: hassmic-host
-	cargo build --locked -p echo-lab -p echo-muse-bridge --bins
+test-sim-bridge: sim-prereqs
 	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
 
 # The captions full-stack test (design 2026-12-02-agent-captions, section 7.1). test-sim-bridge runs it too.
@@ -176,7 +177,8 @@ coverage: hassmic-host
 	cargo xtask coverage-check target/llvm-cov/coverage.lcov "$(COVERAGE_BASE)"
 
 deps-fresh:
-	cargo deny fetch && cargo deny check
+	cargo deny fetch
+	$(MAKE) lint-deps
 
 # CI runs the two halves of build-host as parallel jobs; `make build-host` runs both.
 .PHONY: build-host-workspace

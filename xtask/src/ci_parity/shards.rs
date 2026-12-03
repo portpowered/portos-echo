@@ -9,7 +9,7 @@ pub(super) const CHROMIUM: &str = "      - name: Provision pinned screen Chromiu
 // The host packages' .deb files are cached and installed with dpkg, skipping the apt lists and
 // the mirrors, which sometimes crawl at about 50 kB/s. A missing or partial cache falls back to
 // apt, whose -f also repairs anything a partial dpkg install left unconfigured.
-pub(super) const HOST: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/apt-archives\n          key: sim-apt-${{ runner.os }}-v1\n      - name: Host build dependencies\n        run: |\n          mkdir -p .cache/apt-archives/partial\n          if ! { sudo dpkg -i .cache/apt-archives/*.deb && dpkg -s libopus-dev zlib1g-dev >/dev/null; }; then\n            sudo apt-get update\n            sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n          fi\n          sudo chown -R \"$(id -u):$(id -g)\" .cache/apt-archives\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/hassmic-host\n          key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n      - name: Build vendored hassmic-host\n        run: make hassmic-host\n";
+pub(super) const HOST: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/apt-archives\n          key: sim-apt-${{ runner.os }}-v1\n      - name: Host build dependencies\n        run: |\n          mkdir -p .cache/apt-archives/partial\n          if ! { sudo dpkg -i .cache/apt-archives/*.deb && dpkg -s libopus-dev zlib1g-dev >/dev/null; }; then\n            sudo apt-get update\n            sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n          fi\n          sudo chown -R \"$(id -u):$(id -g)\" .cache/apt-archives\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/hassmic-host\n          key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n";
 pub(super) const CODEX: &str = "      - name: Select the newest stable Codex release\n        id: codex\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: sh scripts/codex-app-server.sh --resolve >> \"$GITHUB_OUTPUT\"\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: ~/.cache/portos-echo/codex\n          key: codex-${{ runner.os }}-${{ steps.codex.outputs.tag }}\n      - name: Provision verified Codex\n        env:\n          GH_TOKEN: ${{ github.token }}\n          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n        run: sh scripts/codex-app-server.sh\n";
 pub(super) const NAMESPACE: &str = "      - name: Enable isolated Codex network namespace\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
 pub(super) const SANDBOX: &str = "      - name: Chromium sandbox user namespaces\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
@@ -27,14 +27,15 @@ const PYTHON: &str = "      - uses: actions/setup-python@a26af69be951a213d495a4c
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
 // parts run in CI. The *_SHARD and part variables are empty unless a part names its partition.
-pub(super) const MAKE_SPLITS: [&str; 10] = [
+pub(super) const MAKE_SPLITS: [&str; 11] = [
     "NEXTEST_SHARD = $(if $(NEXTEST_PARTITION),--partition $(NEXTEST_PARTITION) --no-tests=pass)\n",
     "SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))\n",
     "test-unit: test-unit-rust test-unit-python test-unit-screen\n",
     "test-unit-rust:\n\tcargo nextest run --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)\n\tif [ -z \"$(NEXTEST_PARTITION)\" ] || [ \"$(NEXTEST_PARTITION)\" = count:1/4 ]; then $(MAKE) test-alloc; fi\n\n",
     "test-alloc:\n\tcargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate\n\n",
     "test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components\n",
-    "test-sim-scenarios: sim-prereqs\n\tcargo run --locked -p echo-lab -- validate\n\tcargo run --locked -p echo-lab -- run --all --driver sim $(SCENARIO_SHARD)\n\n",
+    "sim-prereqs:\n\tcargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)\n\tsh scripts/hassmic-host.sh stage \"$${CARGO_TARGET_DIR:-target}/debug/echo-bridge\"\n",
+    "test-sim-scenarios: sim-prereqs\n\t\"$${CARGO_TARGET_DIR:-target}/debug/echo-lab\" validate\n\t\"$${CARGO_TARGET_DIR:-target}/debug/echo-lab\" run --all --driver sim $(SCENARIO_SHARD)\n\n",
     "test-sim-host: sim-prereqs\n\tcargo nextest run -p echo-lab --test sim_host --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)\n\tcargo nextest run -p echo-lab --bin echo-lab --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)\n\n",
     "build-host: build-host-workspace test-echo-install\n",
     "test-echo-install:\n\tpython tests/test_echo_install.py $(if $(ECHO_INSTALL_PART),--part $(ECHO_INSTALL_PART))\n",
@@ -51,8 +52,7 @@ pub(super) const SPLIT: [(&str, &[&str]); 4] = [
     ("build-host", &["build-host-workspace", "test-echo-install-parts"]),
 ];
 
-// The free plan runs at most 20 jobs at once. The 15 part jobs and the five longest single gates
-// start first; these gates start when `build-host-workspace` ends, whatever its result.
+// Defer the short gates until `build-host-workspace` ends, whatever its result.
 pub(super) const DEFERRED: [&str; 8] = [
     "format",
     "lint-shape",
@@ -65,11 +65,29 @@ pub(super) const DEFERRED: [&str; 8] = [
 ];
 
 pub(super) fn deferral(name: &str) -> &'static str {
-    if DEFERRED.contains(&name) {
+    if name == "build-echo" {
+        "    needs: [warm-embedded-armv7]\n    if: ${{ !cancelled() }}\n"
+    } else if DEFERRED.contains(&name) {
         "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n"
     } else {
         ""
     }
+}
+
+pub(super) fn warm_builds() -> [(String, String); 2] {
+    [
+        ("host", 30, "build-host", "host", "build-host-workspace"),
+        ("armv7", 45, "build-echo", "ARMv7", "build-echo"),
+    ]
+    .map(|(id, timeout, target, label, command)| {
+        let name = format!("warm-embedded-{id}");
+        let block = header(&name, &format!("Warm embedded {label} build"), timeout, None)
+            + CHECKOUT
+            + &format!(
+                "      - uses: ./.github/actions/setup\n        id: setup\n        with:\n          target: {target}\n          warm: 'true'\n      - name: Compile cold {label} dependencies\n        if: steps.setup.outputs.cache-hit != 'true'\n        run: make {command}\n"
+            );
+        (name, block)
+    })
 }
 
 pub(super) fn parts(gate: &str) -> Option<&'static [&'static str]> {
@@ -80,8 +98,16 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
     let strategy = matrix.map_or_else(String::new, |(key, values)| {
         format!("    strategy:\n      fail-fast: false\n      matrix:\n        {key}: [{values}]\n")
     });
+    let warm_host = match id {
+        "test-unit-screen"
+        | "test-sim-scenarios-shards"
+        | "test-sim-suites-parts"
+        | "test-sim-host-shards"
+        | "build-host-workspace" => "    needs: [warm-embedded-host]\n",
+        _ => "",
+    };
     format!(
-        "  {id}:\n    name: {name}\n    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n{strategy}    steps:\n"
+        "  {id}:\n    name: {name}\n{warm_host}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n{strategy}    steps:\n"
     )
 }
 

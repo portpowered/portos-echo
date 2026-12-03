@@ -48,7 +48,6 @@ fn job(name: &str, target: &str) -> String {
         block.push_str(shards::E2E_EVIDENCE);
     }
     if name == "build-echo" {
-        block = block.replace(&step, &format!("      - name: Provision pinned Android Rust target\n        run: |\n          channel=$(python -c 'import tomllib; print(tomllib.load(open(\"rust-toolchain.toml\", \"rb\"))[\"toolchain\"][\"channel\"])')\n          rustup target add --toolchain \"$channel\" armv7-linux-androideabi\n{step}"));
         block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-${{ github.sha }}\n          path: target/armv7-linux-androideabi/release/echo-bridge\n          if-no-files-found: error\n");
     }
     block
@@ -63,7 +62,7 @@ fn canonical() -> Vec<(String, String)> {
     let gates = GATES
         .iter()
         .map(|(name, target)| ((*name).to_string(), job(name, target)));
-    parts.chain(gates).collect()
+    shards::warm_builds().into_iter().chain(parts).chain(gates).collect()
 }
 fn make_targets(makefile: &str) -> Result<Vec<&str>, String> {
     let declarations: Vec<_> = makefile.lines().filter_map(|line| line.strip_prefix("ci:")).collect();

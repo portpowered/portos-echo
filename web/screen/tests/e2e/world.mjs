@@ -1,28 +1,19 @@
 // The full-stack world for `make e2e-a2ui`: the real echo-bridge binary with
 // its in-process screen server and the page bundle built from this commit,
 // headless Chromium at 960x600 on the paired screen URL, a loopback Wyoming
-// satellite and a fake Codex app server that plays the Live session and the
-// runner. Nothing leaves 127.0.0.1: the Live and model origins point at a
-// closed port, and the browser aborts any request off the bridge's origin
+// satellite and embedded Codex talking to a loopback Live and model provider.
+// The browser aborts any request off the bridge's origin
 // unless a case routes that host to a loopback stub.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import {
-    chmod,
-    cp,
-    mkdir,
-    mkdtemp,
-    readFile,
-    rm,
-    writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { fakeCodex } from "./codex.mjs";
+import { provider } from "./codex.mjs";
 import { satellite } from "./satellite.mjs";
 
 export const width = 960;
@@ -31,9 +22,7 @@ export const shots = "test-results/screenshots/e2e";
 const target = new URL("../../../../target/debug/", import.meta.url);
 const bridgeBinary = fileURLToPath(new URL("echo-bridge", target));
 const remoteBinary = fileURLToPath(new URL("examples/live_remote", target));
-const pipe = new URL("codex-pipe.mjs", import.meta.url).href;
 const PAIRING = "e2e-pairing-synthetic";
-const CLOSED = "http://127.0.0.1:1";
 
 export async function launchBrowser() {
     return chromium.launch({
@@ -63,8 +52,9 @@ function config({ wyoming, codexHome, home, extra }) {
         "[audit]",
         "log_dir = 'audit'",
         "[codex]",
-        "binary = '" + join(codexHome, "..", "codex-app-server") + "'",
         "home = '" + codexHome + "'",
+        "delegate_model = 'gpt-5.4'",
+        "web_search = 'disabled'",
         ...(extra ?? []),
         "",
     ].join("\n");
@@ -80,26 +70,15 @@ export async function readTrace(path) {
 }
 
 /**
- * Start the world: satellite, fake Codex, and the bridge, ready to pair.
+ * Start the satellite, provider and embedded bridge, ready to pair.
  * `extra` appends lines to bridge.toml.
  */
 export async function world(t, { extra } = {}) {
     const root = await mkdtemp(join(tmpdir(), "echo-e2e-a2ui-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const peer = await satellite(t);
-    const codex = await fakeCodex(t, remoteBinary);
+    const codex = await provider(t, remoteBinary);
     const codexHome = join(root, "codex");
-    const wrapper = join(root, "codex-app-server");
-    await writeFile(
-        wrapper,
-        [
-            "#!" + process.execPath,
-            "globalThis.echoE2eCodexPort = " + codex.port + ";",
-            "import(" + JSON.stringify(pipe) + ");",
-            "",
-        ].join("\n"),
-    );
-    await chmod(wrapper, 0o700);
     // The generated default pack, as the Echo shows its face.
     const home = join(root, "home");
     const pack = process.env.E2E_SCREEN_PACK;
@@ -130,11 +109,15 @@ export async function world(t, { extra } = {}) {
             "--health-listen",
             "127.0.0.1:0",
             "--live-loopback",
-            CLOSED,
+            codex.origin,
             "--model-loopback",
-            CLOSED,
+            codex.origin,
         ],
-        { cwd: root, stdio: ["pipe", "pipe", "inherit"] },
+        {
+            cwd: root,
+            env: codex.environment(root),
+            stdio: ["pipe", "pipe", "inherit"],
+        },
     );
     const exited = once(child, "close");
     t.after(async () => {

@@ -33,12 +33,8 @@ delegate_speed = "standard"
 skills = []
 # The bridge creates this home with mode 0700 and refuses one whose mode differs.
 home = "/data/local/echo-bridge/private/codex-home"
-# `make build-codex-armv7` produces a standalone app server, not the `codex` multi-tool:
-# it takes no `app-server` subcommand. Omitted, launch is "subcommand".
-# The child starts with a cleared environment and the Echo has no system bundle it can find.
-# This PEM file reaches the child as SSL_CERT_FILE and supplies explicit additional
-# trust roots to the bridge's Port OS OAuth and MCP HTTPS clients.
-# Omitted, no certificate variable or additional trust roots are set.
+# The Echo has no system CA bundle. This PEM file adds trust roots for embedded
+# Codex and the bridge's Port OS OAuth and MCP HTTPS clients.
 ca_file = "/data/local/echo-bridge/cacert.pem"
 
 [agent]

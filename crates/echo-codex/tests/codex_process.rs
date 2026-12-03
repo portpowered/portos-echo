@@ -51,10 +51,11 @@ impl LocalLauncher for Launcher {
         );
         assert_eq!(home.path(), config.codex_home);
         assert_eq!(home.cwd(), home.path().join("work"));
-        self.receipts.lock().unwrap().push(Receipt::Launch(number));
+        let launch = record(&self.receipts, Receipt::Launch(number));
         Box::new(Generation {
             _home: home,
             number,
+            launch,
             startup: if number == 0 { self.first } else { Startup::Ready },
             receipts: self.receipts.clone(),
         })
@@ -64,6 +65,7 @@ impl LocalLauncher for Launcher {
 struct Generation {
     _home: LocalHome,
     number: usize,
+    launch: std::result::Result<(), RpcError>,
     startup: Startup,
     receipts: Receipts,
 }
@@ -71,6 +73,7 @@ struct Generation {
 impl LocalGeneration for Generation {
     fn ready(&mut self) -> LocalFuture<'_, Box<dyn LocalTransport>> {
         Box::pin(async {
+            self.launch?;
             match self.startup {
                 Startup::Ready => Ok(Box::new(Peer {
                     number: self.number,
@@ -86,16 +89,20 @@ impl LocalGeneration for Generation {
     fn shutdown(&mut self) -> LocalFuture<'_, ()> {
         Box::pin(async {
             tokio::task::yield_now().await;
-            self.receipts.lock().unwrap().push(Receipt::Shutdown(self.number));
-            Ok(())
+            record(&self.receipts, Receipt::Shutdown(self.number))
         })
     }
 }
 
 impl Drop for Generation {
     fn drop(&mut self) {
-        self.receipts.lock().unwrap().push(Receipt::Retired(self.number));
+        let _ = record(&self.receipts, Receipt::Retired(self.number));
     }
+}
+
+fn record(receipts: &Receipts, receipt: Receipt) -> std::result::Result<(), RpcError> {
+    receipts.lock().map_err(|_| RpcError::Disconnected)?.push(receipt);
+    Ok(())
 }
 
 struct Peer {
@@ -113,7 +120,7 @@ impl LocalTransport for Peer {
                     None => std::future::pending().await,
                 };
             };
-            let method = request["method"].as_str().unwrap();
+            let method = request["method"].as_str().ok_or(RpcError::Malformed)?;
             self.requests.push(method.into());
             let message = match method {
                 "inspect" => json!({"id":request["id"], "result":{
@@ -121,7 +128,7 @@ impl LocalTransport for Peer {
                 }}),
                 "hold" => json!({"method":"holding","params":{"generation":self.number}}),
                 "disconnect" => return Err(RpcError::Disconnected),
-                other => panic!("unexpected request {other}"),
+                _ => return Err(RpcError::Malformed),
             };
             assert!(self.queued.replace(decode_value(message)?).is_none());
             Ok(LocalProgress::Sent)

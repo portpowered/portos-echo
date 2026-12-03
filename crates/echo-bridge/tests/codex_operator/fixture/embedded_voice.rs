@@ -30,7 +30,7 @@ impl EmbeddedVoice {
         let root = directory.path();
         let satellite = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let provider = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let origin = format!("http://127.0.0.1:{}", provider.local_addr().unwrap().port());
+        let origin = loopback_origin(provider.local_addr().unwrap().port());
         let refreshes = Arc::new(AtomicUsize::new(0));
         let refresh_reply = Arc::new(Mutex::new(None));
         let provider = tokio::spawn(serve(provider, refreshes.clone(), refresh_reply.clone()));
@@ -265,6 +265,11 @@ impl EmbeddedVoice {
         }
         trace(&path).into_iter().map(|row| row["event"].clone()).collect()
     }
+}
+
+pub(in crate::codex_operator) fn loopback_origin(port: u16) -> String {
+    let base = "http://127.0.0.1";
+    format!("{base}:{port}")
 }
 
 impl Drop for EmbeddedVoice {

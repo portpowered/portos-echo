@@ -118,9 +118,11 @@ pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Res
     let mut fields = Fields::new(value, "codex")?;
     fields.reject("instructions", "removed; use <home>/prompts/runner.md")?;
     fields.reject("live_instructions", "removed; use <home>/prompts/voice.md")?;
-    for key in ["launch", "binary"] {
-        if fields.optional::<String>(key)?.is_some() {
-            warnings.push(ConfigError::new(format!("codex.{key}"), "deprecated and ignored"));
+    let launch: Option<String> = fields.compatibility_value("launch")?;
+    let binary: Option<String> = fields.compatibility_value("binary")?;
+    for (key, present) in [("codex.launch", launch.is_some()), ("codex.binary", binary.is_some())] {
+        if present {
+            warnings.push(ConfigError::new(key, "deprecated and ignored"));
         }
     }
     let config = CodexConfig {
