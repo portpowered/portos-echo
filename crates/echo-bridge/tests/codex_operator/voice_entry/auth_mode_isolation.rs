@@ -183,7 +183,14 @@ async fn start_and_stop(fixture: &EmbeddedVoice, home_mode: HomeMode, mode: &str
         .await
         .unwrap()
         .unwrap();
-    let home = fixture.lease(home_mode).unwrap();
+    // Probing the base lease after ChatGPT shuts down must leave sibling auth
+    // untouched so the caller can observe what the bridge itself removed.
+    let probe_mode = if home_mode == HomeMode::Chatgpt {
+        HomeMode::Single
+    } else {
+        home_mode
+    };
+    let home = fixture.lease(probe_mode).unwrap();
     let expected = if home_mode == HomeMode::ApiKey {
         api_path(fixture)
     } else {
