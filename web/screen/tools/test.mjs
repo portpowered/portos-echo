@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 await mkdir("test-results", { recursive: true });
+// The bridge runs Codex in process, as `make` builds it for the host.
+const features = process.env.ECHO_CARGO_FEATURES ?? "echo-bridge/codex-embed";
 const fixture = spawnSync(
     "cargo",
     [
@@ -21,6 +23,7 @@ const fixture = spawnSync(
         "echo-bridge",
         "--example",
         "screen_pack_fixture",
+        ...(features.trim() ? ["--features", features] : []),
     ],
     {
         cwd: new URL("../../../", import.meta.url),
