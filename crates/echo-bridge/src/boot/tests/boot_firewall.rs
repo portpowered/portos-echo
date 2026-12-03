@@ -264,7 +264,10 @@ fn boot_firewall_writer_and_checker_pairings_across_an_update_or_rollback() {
             open(&fixture);
             let fixture = write(dir.path(), writer, fixture);
             for (_, table) in FAMILIES {
-                assert!(fixture.read(table).contains("-A echo_out -j DROP"), "{writer:?} locks egress");
+                assert!(
+                    fixture.read(table).contains("-A echo_out -j DROP"),
+                    "{writer:?} locks egress"
+                );
             }
             verdicts.push((writer, checker, check(dir.path(), checker, fixture)));
         }
