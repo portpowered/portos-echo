@@ -421,7 +421,10 @@ async fn t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes() {
             .filter(|row| row["event"] == "endpoint.snapshot_local")
             .collect();
         assert_eq!(local.len(), 1);
-        assert_eq!((&local[0]["code"], &local[0]["jpeg_bytes"]), (&json!("OK"), &json!(JPEG.len())));
+        assert_eq!(
+            (&local[0]["code"], &local[0]["jpeg_bytes"]),
+            (&json!("OK"), &json!(JPEG.len()))
+        );
         tools.close().await;
         assert_eq!(
             peer.finish().await,
