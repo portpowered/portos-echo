@@ -395,6 +395,13 @@ fn lab_command(data: &Path, operation: &str, args: &[&str]) -> Result<Output> {
         .output()?)
 }
 
+#[track_caller]
+fn assert_lab_recovery_status(data: &Path, leaf: &str, identity: &str, expected: i32) -> Result {
+    let output = lab_command(data, "setup_recover_lab_fifo", &[leaf, identity])?;
+    assert_eq!(output.status.code(), Some(expected));
+    Ok(())
+}
+
 #[test]
 fn t3_install_disk_preflight_quarantines_only_the_observed_singleton() -> Result {
     for (leaf, other) in [
@@ -412,37 +419,17 @@ fn t3_install_disk_preflight_quarantines_only_the_observed_singleton() -> Result
         let (bundle, _) = verified_bundle(&fixture, 1, 81)?;
         assert_install_refused(&fixture, bundle, "a2_lab_residue_unverified", &[DEFAULT])?;
         let stale = "0:0"; // lint-rules: allow-literal inert synthetic device and inode for a stale FIFO observation
-        assert_eq!(
-            lab_command(&data, "setup_recover_lab_fifo", &[leaf, stale])?
-                .status
-                .code(),
-            Some(1)
-        );
+        assert_lab_recovery_status(&data, leaf, stale, 1)?;
         holder_process(&fixture.0, "sleep\n", &source)?;
-        assert_eq!(
-            lab_command(&data, "setup_recover_lab_fifo", &[leaf, &identity])?
-                .status
-                .code(),
-            Some(1)
-        );
+        assert_lab_recovery_status(&data, leaf, &identity, 1)?;
         fs::remove_dir_all(fixture.0.join("proc/4000000"))?;
         let quarantine = data.join(".echo-lab-quarantine");
         symlink(&private, &quarantine)?;
-        assert_eq!(
-            lab_command(&data, "setup_recover_lab_fifo", &[leaf, &identity])?
-                .status
-                .code(),
-            Some(1)
-        );
+        assert_lab_recovery_status(&data, leaf, &identity, 1)?;
         assert_eq!(fs::read_link(&quarantine)?, private);
         fs::remove_file(&quarantine)?;
         assert_eq!(fs::symlink_metadata(&source)?.ino(), before.ino());
-        assert_eq!(
-            lab_command(&data, "setup_recover_lab_fifo", &[leaf, &identity])?
-                .status
-                .code(),
-            Some(0)
-        );
+        assert_lab_recovery_status(&data, leaf, &identity, 0)?;
         assert!(fs::symlink_metadata(&source).is_err());
         let moved = fs::symlink_metadata(quarantine.join("lab-stdin"))?;
         assert_eq!(
