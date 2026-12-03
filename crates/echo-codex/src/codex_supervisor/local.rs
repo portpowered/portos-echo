@@ -1,5 +1,5 @@
 //! The embedded app server's lifecycle plugs into the ordinary supervisor.
-use super::{SupervisorConfig, codex_home::ReservedHome};
+use super::{ProcessError, SupervisorConfig, codex_home::ReservedHome};
 use crate::codex_io::{LocalFuture, LocalTransport};
 use std::{
     path::{Path, PathBuf},
@@ -10,6 +10,14 @@ use std::{
 pub struct LocalHome(pub(super) Arc<ReservedHome>);
 
 impl LocalHome {
+    /// Reserve the same private home the supervisor will use, without starting a generation.
+    ///
+    /// # Errors
+    /// The configured home is unsafe or another owner holds the lease.
+    pub fn reserve(config: &SupervisorConfig) -> Result<Self, ProcessError> {
+        config.prepare().map(Arc::new).map(Self)
+    }
+
     /// The reserved, mode-specific Codex home.
     #[must_use]
     pub fn path(&self) -> &Path {

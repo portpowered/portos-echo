@@ -2,7 +2,9 @@
 SHELL := sh
 .SHELLFLAGS := -ec
 COVERAGE_BASE ?= origin/main
-# Select the bridge feature for the Rust quality and simulation entry points.
+# Select the bridge feature for the Rust quality and simulation entry points. Host builds include
+# embedded Codex; the ARMv7 release (build-echo) reads only the environment and stays without it.
+ECHO_CARGO_FEATURES ?= echo-bridge/codex-embed
 ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARGO_FEATURES)")
 # Audit each shipped graph independently. On Windows only echo-setup ships.
 ECHO_DENY_TARGETS = $(or $(strip $(ECHO_DENY_TARGET)),x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-gnu x86_64-pc-windows-msvc)
@@ -107,6 +109,10 @@ e2e-a2ui:
 
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host
+
+.PHONY: print-features
+print-features:
+	@echo '$(ECHO_CARGO_FEATURES)'
 
 .PHONY: sim-prereqs
 sim-prereqs:

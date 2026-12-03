@@ -310,8 +310,7 @@ fn configured_origins(
     };
     // Overrides must be origins, not endpoint URLs (including a trailing slash).
     for origin in [live, model] {
-        let address = origin.strip_prefix("http://").ok_or(Error::Input)?;
-        loopback(address, false)?;
+        crate::bridge_operator::validate_configured_origin(origin, &config.codex)?;
     }
     loopback(&format!("{}:{}", config.echo.host, config.echo.wyoming_port), false)?;
     loopback(&config.screen.listen.to_string(), true)?;

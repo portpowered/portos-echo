@@ -307,8 +307,9 @@ class Host:
             raise self.failure("stage-requires-linux-storage")
         binary = folder / "hassmic-host"
         shutil.copy2(pinned, binary)
-        if hashlib.sha256(binary.read_bytes()).digest() != hashlib.sha256(pinned.read_bytes()).digest():
-            raise self.failure("stage-hash-mismatch")
+        with binary.open('rb') as staged, pinned.open('rb') as original:
+            if hashlib.file_digest(staged, 'sha256').digest() != hashlib.file_digest(original, 'sha256').digest():
+                raise self.failure("stage-hash-mismatch")
         return binary
 
     def unstage(self):
