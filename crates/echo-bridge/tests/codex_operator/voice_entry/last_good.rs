@@ -5,7 +5,7 @@ use super::*;
 use echo_codex::codex_supervisor::HomeMode;
 use std::fs;
 
-const API_SHAPED: &[u8] = b"{\"auth_mode\":\"api_key\",\"OPENAI_API_KEY\":\"synthetic-overwrite-key\"}\n";
+const API_SHAPED: &[u8] = b"{\"auth_mode\":\"apikey\",\"OPENAI_API_KEY\":\"synthetic-overwrite-key\"}\n";
 const ROTATED_REFRESH: &str = "synthetic-rotated-refresh";
 const SECRETS: [&str; 5] = [
     "synthetic-refresh",
@@ -28,6 +28,11 @@ impl Recorded {
     fn assert_no_secret(&self) {
         for secret in SECRETS {
             assert!(!self.0.contains(secret), "a fake secret reached the output");
+        }
+        for expired in [false, true] {
+            let auth: Value = serde_json::from_slice(&chatgpt_auth(expired)).unwrap();
+            let access = auth["tokens"]["access_token"].as_str().unwrap();
+            assert!(!self.0.contains(access), "a fake access token reached the output");
         }
     }
 }

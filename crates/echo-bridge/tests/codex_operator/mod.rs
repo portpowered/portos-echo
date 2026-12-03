@@ -167,12 +167,15 @@ async fn codex_operator_failed_completion_and_eof_preserve_auth_and_release_reso
     Ok(())
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_operator_import_missing_binary_home_exclusion_and_kill_are_safe() {
-    let fixture = Fixture::new("chatgpt");
-    let path = fixture.directory.path();
-    std::fs::write(path.join("source"), "synthetic source bytes").unwrap();
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_import_and_kill_work_without_claiming_the_codex_home() {
+    use echo_codex::codex_supervisor::HomeMode;
+    let fixture = fixture::embedded_voice::EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let owner = fixture.lease(HomeMode::Chatgpt).unwrap();
+    let source = fixture.root().join("source");
+    std::fs::write(&source, "synthetic source bytes").unwrap();
     fixture
         .invoke(
             &["import-codex", "--config", "bridge.toml", "--path", "source"],
@@ -181,10 +184,7 @@ async fn codex_operator_import_missing_binary_home_exclusion_and_kill_are_safe()
             "echo-bridge: use signin with the configured Codex home\n",
         )
         .await;
-    assert_eq!(std::fs::read(path.join("source")).unwrap(), b"synthetic source bytes");
-    assert!(!path.join("credential").exists());
-    assert!(!fixture.home.join("peer-pid").exists());
-    let owner = fixture.owner();
+    assert_eq!(std::fs::read(&source).unwrap(), b"synthetic source bytes");
     fixture
         .invoke(
             &["status", "--config", "bridge.toml"],
@@ -205,23 +205,9 @@ async fn codex_operator_import_missing_binary_home_exclusion_and_kill_are_safe()
         )
         .await;
     drop(owner);
-    let config = path.join("bridge.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    let missing = path.join("absent-binary");
-    std::fs::write(
-        &config,
-        text.replace(&fixture.binary.display().to_string(), &missing.display().to_string()),
-    )
-    .unwrap();
-    fixture
-        .invoke(
-            &["status", "--config", "bridge.toml"],
-            2,
-            "",
-            "echo-bridge: codex.binary: unavailable\n",
-        )
-        .await;
-    assert!(!fixture.home.join("peer-pid").exists());
+    assert!(!fixture.root().join("credential").exists());
+    assert_eq!(fixture.refreshes(), 0);
+    fixture.assert_released();
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
@@ -256,40 +242,30 @@ async fn t3_embedded_voice_api_key_status_and_invalid_argv_do_not_acquire_legacy
     assert_eq!(fixture.refreshes(), 0);
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and the offline helper"]
-async fn codex_operator_required_home_and_offline_cache_miss_fail_before_spawn() {
-    let fixture = Fixture::new("chatgpt");
-    let path = fixture.directory.path().join("bridge.toml");
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_status_requires_home_and_works_with_an_empty_binary_cache() {
+    let fixture = fixture::embedded_voice::EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let path = fixture.root().join("bridge.toml");
     let text = std::fs::read_to_string(&path).unwrap();
     let (without_codex, _) = text.split_once("\n[codex]\n").unwrap();
     std::fs::write(&path, without_codex).unwrap();
+    let status = ["status", "--config", "bridge.toml"];
     fixture
-        .invoke(
-            &["status", "--config", "bridge.toml"],
-            2,
-            "",
-            "echo-bridge: codex.home: required for Codex runtime\n",
-        )
+        .invoke(&status, 2, "", "echo-bridge: codex.home: required for Codex runtime\n")
         .await;
-    let binary_line = format!("binary = '{}'\n", fixture.binary.display());
-    std::fs::write(&path, text.replace(&binary_line, "")).unwrap();
-    let output = tokio::time::timeout(
-        OBSERVATION_TIMEOUT,
-        bridge_wire_auth::command(fixture.directory.path(), &["status", "--config", "bridge.toml"])
-            .env("ECHO_CODEX_CACHE_DIR", fixture.directory.path().join("empty-cache"))
-            .env("ECHO_CODEX_OFFLINE", "0")
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(output.stdout, b"");
-    assert_eq!(output.stderr, b"echo-bridge: codex.binary: unavailable\n");
-    assert!(!fixture.home.join("peer-pid").exists());
-    assert!(!fixture.directory.path().join("credential").exists());
-    drop(fixture.owner());
+    std::fs::write(&path, &text).unwrap();
+    let mut command = fixture.operator_command(&status);
+    command
+        .env("ECHO_CODEX_CACHE_DIR", fixture.root().join("empty-cache"))
+        .env("ECHO_CODEX_OFFLINE", "1");
+    assert_cli(&mut command, 0, "mode: chatgpt\naccount: ****\nexpires: n/a\n", "").await;
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    assert!(!fixture.root().join("empty-cache").exists());
+    assert!(!fixture.root().join("credential").exists());
+    assert_eq!(fixture.refreshes(), 0);
+    fixture.assert_released();
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]

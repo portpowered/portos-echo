@@ -8,21 +8,7 @@ import sys
 import tomllib
 
 home = pathlib.Path(os.environ["CODEX_HOME"])
-isolated_restart = pathlib.Path(__file__).name == "auth-mode-peer"
-auth_file = home.joinpath("auth.json")
 mode_file = home.joinpath("mode")
-if isolated_restart:
-    mode_file = pathlib.Path(__file__).with_name("auth-mode-fixture")
-    cache = home.joinpath("models_cache.json")
-    logs = home.joinpath("logs_1.sqlite")
-    work = pathlib.Path("work-fixture")
-    for path, value in ((cache, "API model cache"), (logs, "API logs fixture"), (work, "API work state")):
-        if not path.exists():
-            path.write_text(value)
-    home.joinpath("home-state.json").write_text(json.dumps({
-        "codex_home": os.environ["CODEX_HOME"], "home": os.environ["HOME"],
-        "cwd": os.getcwd(), "cache": cache.read_text(), "logs": logs.read_text(), "work": work.read_text(),
-    }))
 overrides = {}
 for index, argument in enumerate(sys.argv):
     if argument == "-c":
@@ -157,9 +143,6 @@ for line in sys.stdin:
         kind = request["params"]["type"]
         if kind == "apiKey":
             assert request["params"]["apiKey"] == "synthetic-nominated-key"
-            if isolated_restart:
-                auth_file.write_text(json.dumps({
-                    "auth_mode": "api_key", "OPENAI_API_KEY": request["params"]["apiKey"]}))
             emit({"id": request["id"], "result": {"type": "apiKey"}})
             continue
         assert kind in ("chatgptDeviceCode", "chatgpt")
@@ -195,17 +178,6 @@ for line in sys.stdin:
     elif method == "account/read":
         assert request["params"] == {"refreshToken": False}
         mode = mode_file.read_text()
-        if isolated_restart:
-            state = json.loads(auth_file.read_text()) if auth_file.is_file() else {}
-            if state.get("auth_mode") == "api_key" and state.get("OPENAI_API_KEY") == "synthetic-nominated-key":
-                mode = "api_key"
-            elif state.get("auth_mode") != "chatgpt" or state.get("tokens") != {"access_token": "synthetic-chat-session"}:
-                mode = "signed-out"
-            rotate = mode_file.with_name("auth-rotate")
-            if mode != "signed-out" and state.get("auth_mode") == "chatgpt" and rotate.is_file():
-                # A token refresh rewrites the active auth.json after an admitted read.
-                auth_file.write_bytes(rotate.read_bytes())
-                rotate.unlink()
         if mode == "startup-network":
             try:
                 with socket.create_connection(("127.0.0.1", int(home.joinpath("provider-port").read_text()))):

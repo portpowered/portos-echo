@@ -24,7 +24,7 @@ async fn auth_mode_isolation_switches_homes_and_preserves_chatgpt_account() {
     set_mode(&fixture, "chatgpt", "api_key");
     start_and_stop(&fixture, HomeMode::ApiKey, "api_key").await;
     let stored: Value = serde_json::from_slice(&fs::read(api_home.join("auth.json")).unwrap()).unwrap();
-    assert_eq!(stored["auth_mode"], "api_key");
+    assert_eq!(stored["auth_mode"], "apikey");
     assert!(
         stored["OPENAI_API_KEY"] == KEY,
         "API login did not persist the nominated value"

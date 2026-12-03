@@ -103,7 +103,14 @@ async fn t3_embedded_voice_requires_home_and_readable_ca_before_dialing_wyoming(
             format!("{text}\nca_file = '{}'\n", fixture.root().join("absent.pem").display())
         };
         std::fs::write(path, text).unwrap();
-        let mut process = Process::spawn(&mut fixture.command());
+        let mut process = Process::spawn(&mut fixture.operator_command(&[
+            "--config",
+            "bridge.toml",
+            "--trace",
+            "trace",
+            "--health-listen",
+            "127.0.0.1:0",
+        ]));
         process.collect(2).await;
         assert_eq!(process.stderr().await, expected);
         assert!(process.lines.next_line().await.unwrap().is_none());
