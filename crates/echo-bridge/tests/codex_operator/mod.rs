@@ -15,9 +15,12 @@ mod recovery;
 mod settings_link;
 mod tools;
 mod voice_entry;
-use fixture::{Fixture, screen_address, signin_screen};
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+use fixture::signin_screen;
+use fixture::{Fixture, screen_address};
 use std::net::SocketAddr;
 
+#[cfg(not(feature = "codex-embed"))]
 impl Fixture {
     pub async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
         let mut command = bridge_wire_auth::command(self.directory.path(), args);
@@ -73,99 +76,6 @@ fn presentation_released(path: &Path, mode: &str, screen: bool) {
         assert_eq!(receipt["provider_auth_mode"], mode);
         assert!(receipt["elapsed_ms"].is_u64());
     }
-}
-
-#[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_operator_signin_screen_matching_completion_and_reopened_status() {
-    for browser in [false, true] {
-        let fixture = Fixture::new("chatgpt");
-        let args = if browser {
-            vec!["signin", "--config", "bridge.toml", "--browser"]
-        } else {
-            vec!["signin", "--config", "bridge.toml"]
-        };
-        let mut process = Process::spawn(&mut bridge_wire_auth::command(fixture.directory.path(), &args));
-        let prompt = if browser {
-            assert_eq!(process.line().await, "url: http://127.0.0.1:12345/authorize");
-            "url: http://127.0.0.1:12345/authorize\n"
-        } else {
-            assert_eq!(process.line().await, "code: TEST-CODE");
-            assert_eq!(process.line().await, "url: http://127.0.0.1:12345/verify");
-            "code: TEST-CODE\nurl: http://127.0.0.1:12345/verify\n"
-        };
-        let mut control = fixture.control().await;
-        let mut screen = bridge_wire_screen::stream(&signin_screen(&mut process).await.to_string()).await;
-        let state = bridge_wire_screen::state(&mut screen).await;
-        assert_eq!(state, json!({"state":"ready", "message":prompt}));
-        // The peer has already sent a successful foreign completion. It cannot finish login.
-        assert!(process.child.try_wait().unwrap().is_none());
-        assert!(!fixture.home.join("auth.json").exists());
-        control.write_all(b"success").await.unwrap();
-        assert_eq!(process.line().await, "signed in");
-        process.collect(0).await;
-        assert_eq!(process.stderr().await, "");
-        assert!(process.lines.next_line().await.unwrap().is_none());
-        voice_entry::screen_ended(&mut screen).await;
-        let before = std::fs::read(fixture.home.join("auth.json")).unwrap();
-        assert_eq!(before, b"{\"synthetic\":\"local-only\"}\n");
-        fixture
-            .invoke(
-                &["status", "--config", "bridge.toml"],
-                0,
-                "mode: chatgpt\naccount: ****\nexpires: n/a\n",
-                "",
-            )
-            .await;
-        assert_eq!(std::fs::read(fixture.home.join("auth.json")).unwrap(), before);
-        assert!(!fixture.directory.path().join("credential").exists());
-        // Collection destroys this executable's exclusively owned listeners.
-        assert_eq!(process.child.id(), None);
-        drop(fixture.owner());
-    }
-}
-
-#[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_operator_failed_completion_and_eof_preserve_auth_and_release_resources() -> Result<(), String> {
-    for outcome in ["failure", "eof"] {
-        let fixture = Fixture::new("chatgpt");
-        std::fs::write(fixture.home.join("auth.json"), b"synthetic prior state").unwrap();
-        let mut process = Process::spawn(&mut bridge_wire_auth::command(
-            fixture.directory.path(),
-            &["signin", "--config", "bridge.toml"],
-        ));
-        assert_eq!(process.line().await, "code: TEST-CODE");
-        assert_eq!(process.line().await, "url: http://127.0.0.1:12345/verify");
-        let mut control = fixture.control().await;
-        let mut screen = bridge_wire_screen::ScreenEvents::connect(signin_screen(&mut process).await.port()).await;
-        assert_eq!(
-            screen.next(&format!("{outcome}: waiting for sign-in Ready")).await?,
-            Some(json!({"seq":1,"state":{"state":"ready",
-                "message":"code: TEST-CODE\nurl: http://127.0.0.1:12345/verify\n"}}))
-        );
-        control.write_all(outcome.as_bytes()).await.unwrap();
-        assert_eq!(
-            screen.next(&format!("{outcome}: waiting for relink Error")).await?,
-            Some(json!({"seq":2,"state":{"state":"error", "relink":true,
-                "message":"Run echo-bridge signin with your config, then restart the bridge."}})),
-            "{outcome}: relink Error must precede screen EOF"
-        );
-        assert_eq!(screen.next(&format!("{outcome}: waiting for screen EOF")).await?, None);
-        process.collect(1).await;
-        assert_eq!(process.stderr().await, "echo-bridge: authorization\n");
-        assert!(process.lines.next_line().await.unwrap().is_none());
-        assert_eq!(
-            std::fs::read(fixture.home.join("auth.json")).unwrap(),
-            b"synthetic prior state"
-        );
-        drop(fixture.owner());
-        tokio::time::timeout(OBSERVATION_TIMEOUT, fixture.children_released())
-            .await
-            .expect("sign-in child exits");
-        assert_eq!(process.child.id(), None);
-    }
-    Ok(())
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]

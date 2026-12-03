@@ -10,6 +10,21 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+use tokio::sync::Notify;
+
+#[derive(Clone, Copy)]
+pub(super) enum Completion {
+    Success,
+    Refused,
+    Disconnected,
+}
+
+pub(super) struct Login {
+    pub browser: bool,
+    pub outcome: Completion,
+    pub waiting: Notify,
+    pub complete: Notify,
+}
 
 pub(super) struct Fixture {
     pub directory: tempfile::TempDir,
@@ -54,9 +69,13 @@ impl Fixture {
     }
 
     pub fn owner(&self) -> Supervisor {
+        self.owner_with_login(None)
+    }
+
+    pub fn owner_with_login(&self, login: Option<Arc<Login>>) -> Supervisor {
         let mut config = SupervisorConfig::new(PathBuf::new(), self.home.clone());
         config.home_mode = HomeMode::Chatgpt;
-        Supervisor::new_local(config, Launcher(self.lifecycle.clone())).unwrap()
+        Supervisor::new_local(config, Launcher(self.lifecycle.clone(), login)).unwrap()
     }
 
     pub fn assert_released(&self, generations: usize) {
@@ -72,7 +91,7 @@ struct Lifecycle {
     joined: AtomicUsize,
 }
 
-struct Launcher(Arc<Lifecycle>);
+struct Launcher(Arc<Lifecycle>, Option<Arc<Login>>);
 
 impl LocalLauncher for Launcher {
     fn launch(&self, _: &SupervisorConfig, home: LocalHome) -> Box<dyn LocalGeneration> {
@@ -80,6 +99,7 @@ impl LocalLauncher for Launcher {
         Box::new(Generation {
             _home: home,
             lifecycle: self.0.clone(),
+            login: self.1.clone(),
         })
     }
 }
@@ -87,11 +107,17 @@ impl LocalLauncher for Launcher {
 struct Generation {
     _home: LocalHome,
     lifecycle: Arc<Lifecycle>,
+    login: Option<Arc<Login>>,
 }
 
 impl LocalGeneration for Generation {
     fn ready(&mut self) -> LocalFuture<'_, Box<dyn LocalTransport>> {
-        Box::pin(async { Ok(Box::new(Transport::default()) as Box<dyn LocalTransport>) })
+        Box::pin(async {
+            Ok(Box::new(Transport {
+                incoming: Default::default(),
+                login: self.login.clone(),
+            }) as Box<dyn LocalTransport>)
+        })
     }
 
     fn shutdown(&mut self) -> LocalFuture<'_, ()> {
@@ -103,29 +129,48 @@ impl LocalGeneration for Generation {
     }
 }
 
-#[derive(Default)]
-struct Transport(std::collections::VecDeque<Message>);
+struct Transport {
+    incoming: std::collections::VecDeque<Message>,
+    login: Option<Arc<Login>>,
+}
 
 impl LocalTransport for Transport {
     fn step<'a>(&'a mut self, outgoing: Option<&'a Value>) -> LocalFuture<'a, LocalProgress> {
         Box::pin(async move {
             if let Some(request) = outgoing {
                 assert_eq!(request["method"], "account/login/start");
-                assert_eq!(request["params"], json!({"type":"chatgptDeviceCode"}));
-                self.0.push_back(decode_value(json!({"id":request["id"], "result":{
-                    "type":"chatgptDeviceCode", "loginId":"local-login", "userCode":"TEST-CODE",
-                    "verificationUrl":"http://127.0.0.1:12345/verify"
-                }}))?);
-                self.0
-                    .push_back(decode_value(json!({"method":"account/login/completed", "params":{
-                        "loginId":"foreign-login", "success":true
-                    }}))?);
+                let result = if self.login.as_ref().is_some_and(|login| login.browser) {
+                    json!({"type":"chatgpt", "loginId":"local-login", "authUrl":"http://127.0.0.1:12345/authorize"})
+                } else {
+                    json!({"type":"chatgptDeviceCode", "loginId":"local-login", "userCode":"TEST-CODE",
+                        "verificationUrl":"http://127.0.0.1:12345/verify"})
+                };
+                assert_eq!(request["params"], json!({"type":result["type"]}));
+                self.incoming
+                    .push_back(decode_value(json!({"id":request["id"], "result":result}))?);
+                self.incoming.push_back(completion("foreign-login", true)?);
                 Ok(LocalProgress::Sent)
-            } else if let Some(event) = self.0.pop_front() {
+            } else if let Some(event) = self.incoming.pop_front() {
                 Ok(LocalProgress::Received(event))
+            } else if let Some(login) = &self.login {
+                login.waiting.notify_one();
+                login.complete.notified().await;
+                let outcome = login.outcome;
+                self.login = None;
+                match outcome {
+                    Completion::Success => Ok(LocalProgress::Received(completion("local-login", true)?)),
+                    Completion::Refused => Ok(LocalProgress::Received(completion("local-login", false)?)),
+                    Completion::Disconnected => Err(RpcError::Disconnected),
+                }
             } else {
-                std::future::pending::<Result<LocalProgress, RpcError>>().await
+                std::future::pending().await
             }
         })
     }
+}
+
+fn completion(login_id: &str, success: bool) -> Result<Message, RpcError> {
+    decode_value(json!({"method":"account/login/completed", "params":{
+        "loginId":login_id, "success":success
+    }}))
 }

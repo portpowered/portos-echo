@@ -179,6 +179,7 @@ fn traced_screen(path: &Path, generation: usize) -> Option<SocketAddr> {
 
 /// Standalone sign-in publishes a prompt without a runtime trace. Resolve
 /// only IPv4 listeners whose socket inodes are held by that bridge child.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) async fn signin_screen(process: &mut Process) -> SocketAddr {
     let pid = process.child.id().expect("sign-in child PID after prompt");
     let proc = PathBuf::from(format!("/proc/{pid}"));

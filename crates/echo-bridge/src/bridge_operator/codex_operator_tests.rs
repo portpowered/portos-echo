@@ -1,8 +1,10 @@
 //! T3: real operator/screen/supervisor with a controlled in-process account generation.
 use super::*;
 use crate::bridge_operator::parse;
+use serde_json::json;
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -11,7 +13,7 @@ const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[path = "codex_fixture.rs"]
 mod fixture;
-use fixture::Fixture;
+use fixture::{Completion, Fixture, Login};
 
 mod bridge_wire_auth {
     use super::*;
@@ -26,19 +28,16 @@ mod bridge_wire_auth {
     }
 }
 
-fn prepare(fixture: &Fixture) -> Prepared {
-    parse(
-        &[
-            "signin".into(),
-            "--config".into(),
-            fixture.directory.path().join("bridge.toml").display().to_string(),
-        ],
-        false,
-    )
-    .unwrap()
-    .unwrap()
-    .prepare()
-    .unwrap()
+fn prepare(fixture: &Fixture, browser: bool) -> Prepared {
+    let mut args = vec![
+        "signin".into(),
+        "--config".into(),
+        fixture.directory.path().join("bridge.toml").display().to_string(),
+    ];
+    if browser {
+        args.push("--browser".into());
+    }
+    parse(&args, false).unwrap().unwrap().prepare().unwrap()
 }
 
 fn released(
@@ -56,6 +55,100 @@ fn released(
     assert!(!fixture.home.join("auth.json").exists());
 }
 
+async fn screen(fixture: &Fixture) -> tokio::io::Lines<BufReader<tokio::net::TcpStream>> {
+    let mut socket = tokio::net::TcpStream::connect(fixture.screen).await.unwrap();
+    socket
+        .write_all(b"GET /events?token=synthetic-screen-pair HTTP/1.1\r\nHost: local\r\n\r\n")
+        .await
+        .unwrap();
+    let mut lines = BufReader::new(socket).lines();
+    assert_eq!(lines.next_line().await.unwrap().unwrap(), "HTTP/1.1 200 OK");
+    lines
+}
+
+async fn next_state(lines: &mut tokio::io::Lines<BufReader<tokio::net::TcpStream>>) -> Option<serde_json::Value> {
+    while let Some(line) = lines.next_line().await.unwrap() {
+        if let Some(data) = line.strip_prefix("data: ") {
+            return Some(serde_json::from_str(data).unwrap());
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn codex_operator_matching_completion_handles_both_prompts() {
+    exercise_completion(false, Completion::Success).await;
+    exercise_completion(true, Completion::Success).await;
+}
+
+#[tokio::test]
+async fn codex_operator_failed_completion_and_disconnect_publish_relink_before_release() {
+    exercise_completion(false, Completion::Refused).await;
+    exercise_completion(false, Completion::Disconnected).await;
+}
+
+async fn exercise_completion(browser: bool, outcome: Completion) {
+    let fixture = Fixture::new();
+    let login = Arc::new(Login {
+        browser,
+        outcome,
+        waiting: Default::default(),
+        complete: Default::default(),
+    });
+    let success = matches!(outcome, Completion::Success);
+    let prompt = if browser {
+        "url: http://127.0.0.1:12345/authorize\n"
+    } else {
+        "code: TEST-CODE\nurl: http://127.0.0.1:12345/verify\n"
+    };
+    let (observe, observed) = tokio::sync::oneshot::channel();
+    let operation = async {
+        let mut output = Vec::new();
+        let result = execute_with_supervisor(
+            prepare(&fixture, browser),
+            fixture.owner_with_login(Some(login.clone())),
+            &mut output,
+            std::future::pending(),
+            Some(observe),
+        )
+        .await;
+        (result, output)
+    };
+    let monitor = async {
+        let actions = observed.await.unwrap();
+        // The typed peer is already waiting to send the matching outcome.
+        // Getting here proves the foreign completion did not finish sign-in.
+        login.waiting.notified().await;
+        let mut lines = screen(&fixture).await;
+        assert_eq!(
+            next_state(&mut lines).await,
+            Some(json!({"seq":1,"state":{"state":"ready","message":prompt}}))
+        );
+        login.complete.notify_one();
+        if !success {
+            assert_eq!(
+                next_state(&mut lines).await,
+                Some(json!({"seq":2,"state":{"state":"error","relink":true,
+                "message":"Run echo-bridge signin with your config, then restart the bridge."}}))
+            );
+        }
+        assert_eq!(next_state(&mut lines).await, None);
+        actions
+    };
+    let ((result, output), mut actions) =
+        tokio::time::timeout(OBSERVATION_TIMEOUT, async { tokio::join!(operation, monitor) })
+            .await
+            .expect("operator sign-in did not settle after the controlled outcome");
+    let (expected, suffix) = if success {
+        (Ok(()), "signed in\n")
+    } else {
+        (Err(Error::Authorization), "")
+    };
+    assert_eq!(result, expected);
+    assert_eq!(output, format!("{prompt}{suffix}").as_bytes());
+    released(&fixture, &mut actions, 1);
+}
+
 #[tokio::test]
 async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
     let fixture = Fixture::new();
@@ -64,7 +157,7 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
     let operation = async {
         let mut output = Vec::new();
         let result = execute_with_supervisor(
-            prepare(&fixture),
+            prepare(&fixture, false),
             fixture.owner(),
             &mut output,
             async {
@@ -78,22 +171,13 @@ async fn codex_operator_cancellation_and_output_failure_await_cleanup() {
     let monitor = async {
         let mut actions = observed.await.unwrap();
         assert_eq!(actions.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty));
-        let mut socket = tokio::net::TcpStream::connect(fixture.screen).await.unwrap();
-        socket
-            .write_all(b"GET /events?token=synthetic-screen-pair HTTP/1.1\r\nHost: local\r\n\r\n")
-            .await
-            .unwrap();
-        let mut screen = BufReader::new(socket).lines();
-        assert_eq!(screen.next_line().await.unwrap().unwrap(), "HTTP/1.1 200 OK");
-        loop {
-            let line = screen.next_line().await.unwrap().unwrap();
-            if let Some(data) = line.strip_prefix("data: ") {
-                let state: serde_json::Value = serde_json::from_str(data).unwrap();
-                if state["state"]["message"] == "code: TEST-CODE\nurl: http://127.0.0.1:12345/verify\n" {
-                    break;
-                }
-            }
-        }
+        let mut screen = screen(&fixture).await;
+        assert_eq!(
+            next_state(&mut screen).await,
+            Some(
+                json!({"seq":1,"state":{"state":"ready","message":"code: TEST-CODE\nurl: http://127.0.0.1:12345/verify\n"}})
+            )
+        );
         assert_eq!(actions.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty));
         cancel.send(()).unwrap();
         (actions, screen)
@@ -117,7 +201,7 @@ async fn output_failure(fixture: &Fixture) {
     let operation = async {
         let mut writer = std::io::Cursor::new([0_u8; 0]);
         execute_with_supervisor(
-            prepare(fixture),
+            prepare(fixture, false),
             fixture.owner(),
             &mut writer,
             std::future::pending(),
