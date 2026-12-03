@@ -11,6 +11,10 @@ mod restart_muse;
 #[path = "configured/restart_v2.rs"]
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod restart_v2;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+pub(super) use restart::{add_binary_home, embedded_ready};
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+pub(super) use restart_v2::configure_portos;
 #[path = "configured/screen_signin.rs"]
 mod screen_signin;
 mod startup;

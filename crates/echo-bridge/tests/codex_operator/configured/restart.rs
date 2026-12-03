@@ -214,7 +214,10 @@ pub(super) async fn binary_ready(listener: &tokio::net::TcpListener, process: &m
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
-pub(super) async fn embedded_ready(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net::TcpStream {
+pub(in crate::codex_operator) async fn embedded_ready(
+    fixture: &EmbeddedVoice,
+    process: &mut Process,
+) -> tokio::net::TcpStream {
     let mut satellite = fixture.ready_socket(process).await;
     tokio::time::timeout(Duration::from_secs(5), finish_registration(&mut satellite, process))
         .await
@@ -329,7 +332,7 @@ pub(super) fn binary_home(fixture: &Fixture, port: u16) {
     add_binary_home(fixture.directory.path());
 }
 
-pub(super) fn add_binary_home(root: &Path) -> String {
+pub(in crate::codex_operator) fn add_binary_home(root: &Path) -> String {
     let base = root.join("bridge.toml");
     let home = root.join("agent-home");
     let text = format!(

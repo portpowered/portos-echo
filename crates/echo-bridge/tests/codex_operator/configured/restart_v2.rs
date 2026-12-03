@@ -223,7 +223,7 @@ fn configure(root: &Path, issuer: &str) -> Vec<u8> {
     configure_portos(root, issuer)
 }
 
-pub(super) fn configure_portos(root: &Path, issuer: &str) -> Vec<u8> {
+pub(in crate::codex_operator) fn configure_portos(root: &Path, issuer: &str) -> Vec<u8> {
     let path = root.join("bridge.toml");
     let grant = root.join("grant");
     let mcp = format!(
