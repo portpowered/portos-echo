@@ -1,7 +1,7 @@
 //! T3: real pinned auth manager, inert private store and refusing local refresh.
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use echo_codex::codex_supervisor::{HomeMode, Supervisor, SupervisorConfig};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use std::path::PathBuf;
 
 #[tokio::test]
@@ -33,8 +33,9 @@ async fn exercise() {
 async fn rejection(expired: bool, mode: LiveMode) {
     let directory = tempfile::tempdir().unwrap();
     let config = pinned_config(directory.path());
-    let (home, owner) = reserve_home(&config, mode);
-    drop(owner);
+    let lease = reserve_home(&config, mode);
+    let home = lease.path().to_owned();
+    drop(lease);
     let auth = synthetic(expired);
     std::fs::write(home.join("auth.json"), &auth).unwrap();
     let (mut provider, mut input, mut output, origin) = provider().await;
@@ -70,18 +71,14 @@ async fn rejection(expired: bool, mode: LiveMode) {
     drop(input);
     assert!(provider.wait().await.unwrap().success());
     assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
-    drop(reserve_home(&config, mode).1);
+    drop(reserve_home(&config, mode));
 }
 
-fn reserve_home(config: &CodexConfig, mode: LiveMode) -> (PathBuf, Supervisor) {
-    let base = config.home.clone().unwrap();
-    let mut supervisor = SupervisorConfig::new(config.binary.clone().unwrap(), base.clone());
-    let (home, home_mode) = match mode {
-        LiveMode::Chatgpt => (base, HomeMode::Chatgpt),
-        LiveMode::ApiKey => (base.with_file_name("home-api-key"), HomeMode::ApiKey),
-    };
-    supervisor.home_mode = home_mode;
-    (home, Supervisor::new(supervisor).unwrap())
+fn reserve_home(config: &CodexConfig, mode: LiveMode) -> LocalHome {
+    match mode {
+        LiveMode::Chatgpt => chatgpt_home(config.home.as_ref().unwrap()),
+        LiveMode::ApiKey => voice::api_home(config).unwrap(),
+    }
 }
 
 fn synthetic(expired: bool) -> Vec<u8> {
@@ -158,7 +155,7 @@ async fn executable_rejection(expired: bool) {
     executable_trace(root);
     provider_closed(provider, input, output, expired).await;
     assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
-    drop(Supervisor::new(SupervisorConfig::new(binary(), home)).unwrap());
+    drop(chatgpt_home(&home));
 }
 
 fn executable_trace(root: &Path) {
@@ -186,10 +183,16 @@ fn prepare_auth(root: &Path, home: &Path, expired: bool) -> Vec<u8> {
         .unwrap()
         .replace("mode = \"api_key\"", "mode = \"chatgpt\"");
     std::fs::write(path, text).unwrap();
-    drop(Supervisor::new(SupervisorConfig::new(binary(), home.into())).unwrap());
+    let lease = chatgpt_home(home);
     let auth = synthetic(expired);
-    std::fs::write(home.join("auth.json"), &auth).unwrap();
+    std::fs::write(lease.path().join("auth.json"), &auth).unwrap();
     auth
+}
+
+pub(super) fn chatgpt_home(home: &Path) -> LocalHome {
+    let mut owner = SupervisorConfig::new(PathBuf::new(), home.into());
+    owner.home_mode = HomeMode::Chatgpt;
+    LocalHome::reserve(&owner).unwrap()
 }
 
 async fn rejected_child(child: tokio::process::Child, screen: &mut tokio::io::Lines<BufReader<tokio::net::TcpStream>>) {
