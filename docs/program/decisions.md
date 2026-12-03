@@ -14,6 +14,11 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested a smaller Redhead screen pack. Edition 0.1.5 scales the portrait from
+1280 × 748 to 960 × 560, uses quality-92 WebP for the seven mouth variants, and keeps a PNG rest preview.
+The VP9 and H.264 clips retain the source WebM presentation times and sparse holds. The archive falls from
+23,733,925 to 3,456,730 bytes.
+
 On 2026-12-03 the owner requested idle animation for the four voice packs and a reusable approach to motion
 across images. Ship short neutral-ended gestures with a sparse hold through the existing idle state.
 

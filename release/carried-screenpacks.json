@@ -24,8 +24,8 @@
     },
     {
       "name": "portrait-redhair",
-      "version": "0.1.4",
-      "sha256": "44fc6cfcc90c3fa40a09c46a51a08e6ffd93d0dabe33dcdc25b0caea9613c39f",
+      "version": "0.1.5",
+      "sha256": "bc51d76933c7f716d217e78faa617e5552ad2bc4d958be2a7ca7b77cd43a8dc1",
       "license": "Apache-2.0",
       "source_tag": "v0.1.1"
     },
