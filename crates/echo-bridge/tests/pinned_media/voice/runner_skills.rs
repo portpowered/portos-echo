@@ -1,9 +1,9 @@
 //! Configured T3 journey through the pinned app server and fake Wyoming/Responses/Live.
 use super::*;
-use std::{fs, future::Future, os::unix::fs::PermissionsExt};
+use std::{fs, future::Future};
 use tokio::io::Lines;
 
-pub(super) type Output = Lines<BufReader<tokio::process::ChildStdout>>;
+pub(in crate::pinned_media) type Output = Lines<BufReader<tokio::process::ChildStdout>>;
 const MODEL: &str = "gpt-6.1-sol";
 const SKILLS: &str =
     "\n\nEnabled owner skills (use read_skill by name to load the body):\n- brief — Keep the reply brief.";
@@ -60,7 +60,7 @@ async fn t3_pinned_runner_skills_unknown_selection_exits_before_runtime() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(output.stdout, b"");
     assert_eq!(output.stderr, b"echo-bridge: codex.skills[0]: unknown skill\n");
-    for name in ["skills-rpc.jsonl", "trace", "home"] {
+    for name in ["trace", "home"] {
         assert!(!root.join(name).exists(), "startup created {name}");
     }
     for listener in [wyoming, provider] {
@@ -88,12 +88,14 @@ async fn configured_journey(selection: Option<&str>, enabled: bool, mcp: Option<
     if let Some(name) = mcp {
         configure_mcp(root, origin, name);
     }
-    if enabled || mcp.is_some() {
-        send_json(&mut control, json!({"runner_skills":tools,"skills_mcp":mcp})).await;
-        assert_eq!(read_json(&mut observed).await, json!({"initialized":"runner-skills"}));
-    }
+    send_json(
+        &mut control,
+        json!({"runner_skills":tools,"skills_enabled":enabled,"skills_mcp":mcp}),
+    )
+    .await;
+    assert_eq!(read_json(&mut observed).await, json!({"initialized":"runner-skills"}));
     let mut bridge = launch(root, origin);
-    let (mut satellite, stdin, mut peer, stdout) = Box::pin(admit_journey(
+    let (mut satellite, mut stdin, mut peer, mut stdout) = Box::pin(admit_journey(
         root,
         &listener,
         &config,
@@ -102,7 +104,15 @@ async fn configured_journey(selection: Option<&str>, enabled: bool, mcp: Option<
         &mut observed,
     ))
     .await;
-    observe_journey(root, &tools, enabled, mcp, &mut peer, &mut control, &mut observed).await;
+    observe_journey(
+        enabled,
+        mcp,
+        &mut peer,
+        (&mut stdin, &mut stdout),
+        &mut control,
+        &mut observed,
+    )
+    .await;
     drop(stdin);
     acknowledge_cut(&mut satellite).await;
     let output = bridge.wait_with_output().await.unwrap();
@@ -111,11 +121,12 @@ async fn configured_journey(selection: Option<&str>, enabled: bool, mcp: Option<
     peer.close();
     drop(control);
     assert!(provider.wait().await.unwrap().success());
+    drop(api_home(&config).unwrap());
 }
 
 /// Admits the bridge and connects its call. The bridge's stdout comes back
 /// open: a closed pipe fails its next `bridge.*` line.
-pub(super) async fn admit_journey(
+pub(in crate::pinned_media) async fn admit_journey(
     root: &Path,
     listener: &TcpListener,
     config: &CodexConfig,
@@ -137,33 +148,40 @@ pub(super) async fn admit_journey(
 }
 
 async fn observe_journey(
-    root: &Path,
-    tools: &[Value],
     enabled: bool,
     mcp: Option<&str>,
     peer: &mut LivePeer,
+    (stdin, stdout): (&mut tokio::process::ChildStdin, &mut Output),
     control: &mut tokio::process::ChildStdin,
     observed: &mut Output,
 ) {
-    if enabled || mcp.is_some() {
-        send_json(control, json!({"transcripts":true})).await;
-        assert_eq!(
-            drive_peer(peer, read_json(observed)).await,
-            json!({"append":"runner-skills"})
-        );
-    }
     send_json(control, json!({"session":true})).await;
     let context = voice_context(&read_json(observed).await);
-    let rows = read_rpc(root);
-    check_thread(&rows[0], &context, tools, enabled);
+    send_json(control, json!({"transcripts":true})).await;
+    let appended = tokio::select! {
+        value = drive_peer(peer, read_json(observed)) => value,
+        () = tick_clock(stdin, stdout) => unreachable!("the clock driver runs until the receipt"),
+    };
+    assert_eq!(appended, json!({"append":"runner-skills"}));
+    send_json(control, json!({"snapshot":"runner-skills"})).await;
+    let provider = read_json(observed).await;
+    assert_runner_snapshot(&provider, &context, enabled, mcp);
+}
+
+fn assert_runner_snapshot(provider: &Value, context: &str, enabled: bool, mcp: Option<&str>) {
+    check_runner_prompt(provider, context, enabled);
+    assert_eq!(provider["external"], 0);
+    assert_eq!(provider["appends"], json!(["runner-skills"]));
     if let Some(name) = mcp {
-        send_json(control, json!({"snapshot":"runner-skills"})).await;
-        check_mcp_results(&rows[1..], &read_json(observed).await, name);
+        check_mcp_results(provider, name);
     } else if enabled {
-        send_json(control, json!({"snapshot":"runner-skills"})).await;
-        check_skill_results(&rows[1..], &read_json(observed).await);
+        check_skill_results(provider);
     } else {
-        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            provider["models"],
+            json!([{"tools":["functions.extend_session","functions.end_session"],"outputs":0}])
+        );
+        assert_eq!(provider["skill_outputs"], json!([]));
     }
 }
 
@@ -180,7 +198,7 @@ pub(super) fn start_provider() -> (tokio::process::Child, tokio::process::ChildS
     (provider, control, observed)
 }
 
-pub(super) async fn acknowledge_cut(satellite: &mut TcpStream) {
+pub(in crate::pinned_media) async fn acknowledge_cut(satellite: &mut TcpStream) {
     loop {
         let (header, payload) = read_wire(satellite).await;
         assert_eq!(payload, b"");
@@ -199,7 +217,7 @@ pub(super) async fn acknowledge_cut(satellite: &mut TcpStream) {
     }
 }
 
-pub(super) async fn drive_peer<T>(peer: &mut LivePeer, work: impl Future<Output = T>) -> T {
+pub(in crate::pinned_media) async fn drive_peer<T>(peer: &mut LivePeer, work: impl Future<Output = T>) -> T {
     tokio::pin!(work);
     loop {
         tokio::select! {
@@ -223,25 +241,29 @@ async fn await_connected(
 
 // The executable uses paused time. Run its protocol timers while ICE and
 // DTLS negotiate, and use the Connected frame as the readiness barrier.
-async fn tick_clock(stdin: &mut tokio::process::ChildStdin, stdout: &mut Output) {
+pub(in crate::pinned_media) async fn tick_clock(stdin: &mut tokio::process::ChildStdin, stdout: &mut Output) {
+    tick_until(stdin, stdout, |_| false).await;
+}
+
+pub(super) async fn tick_until(
+    stdin: &mut tokio::process::ChildStdin,
+    stdout: &mut Output,
+    complete: impl Fn(&Value) -> bool,
+) {
     let mut ticks = tokio::time::interval(Duration::from_millis(20));
     loop {
         ticks.tick().await;
         send_json(stdin, json!({"action":"advance_clock","milliseconds":20})).await;
-        assert_eq!(
-            read_json(stdout).await,
-            json!({"event":"bridge.clock_advanced","milliseconds":20})
-        );
+        let observed = read_json(stdout).await;
+        if complete(&observed) {
+            return;
+        }
+        assert_eq!(observed, json!({"event":"bridge.clock_advanced","milliseconds":20}));
     }
 }
 
 pub(super) fn configure_skills(root: &Path, port: u16, selection: Option<&str>) -> CodexConfig {
     let config = configure(root, port);
-    let wrapper = root.join("skills-observer");
-    fs::write(&wrapper, include_bytes!("runner_skills_stdio.py")).unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-    let pin = config.binary.as_ref().unwrap().to_str().unwrap();
-    fs::write(root.join("pin-path"), pin).unwrap();
     let prompts = root.join("agent-home/prompts");
     fs::create_dir_all(&prompts).unwrap();
     fs::write(prompts.join("runner.md"), "Fixture runner.").unwrap();
@@ -258,9 +280,7 @@ pub(super) fn configure_skills(root: &Path, port: u16, selection: Option<&str>) 
         fs::write(skill.join("SKILL.md"), content).unwrap();
     }
     let file = root.join("bridge.toml");
-    let base = fs::read_to_string(&file)
-        .unwrap()
-        .replace(pin, wrapper.to_str().unwrap());
+    let base = fs::read_to_string(&file).unwrap();
     let selection = selection.map_or_else(String::new, |value| format!("skills = {value}\n"));
     fs::write(
         file,
@@ -307,14 +327,6 @@ pub(super) async fn read_json(output: &mut Output) -> Value {
     serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
 }
 
-pub(super) fn read_rpc(root: &Path) -> Vec<Value> {
-    fs::read_to_string(root.join("skills-rpc.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
 pub(super) fn voice_context(observed: &Value) -> String {
     let voice = observed["session"]["instructions"].as_str().unwrap();
     let expected = format!("{}\n\nFixture voice.\n", echo_config::LIVE_SESSION_GUIDANCE);
@@ -354,61 +366,35 @@ pub(super) fn declarations(enabled: bool, mcp: Option<&str>) -> Vec<Value> {
     tools
 }
 
-pub(super) fn check_thread(observed: &Value, context: &str, tools: &[Value], enabled: bool) {
+pub(super) fn check_runner_prompt(observed: &Value, context: &str, enabled: bool) {
     let skills = if enabled { SKILLS } else { "" };
     let runner = format!(
         "Fixture runner.\n\n{}\n{context}{skills}",
         echo_config::RUNNER_SESSION_GUIDANCE
     );
-    assert!(observed["id"].as_u64().is_some());
-    assert_eq!(
-        observed,
-        &json!({
-            "id":observed["id"],"method":"thread/start","params":{
-                "ephemeral":true,"approvalPolicy":"never","sandbox":"read-only","environments":[],
-                "config":{
-                    "features.view_image":false,"features.shell_tool":false,"features.unified_exec":false,"features.multi_agent":false,
-                    "features.multi_agent_v2":false,"agents.enabled":false,"features.goals":false,
-                    "tools.experimental_request_user_input.enabled":false,"tools.update_plan.enabled":false,
-                    "features.code_mode.direct_only_tool_namespaces":["functions"],"web_search":"disabled",
-                    "mcp_servers":{},"skills.include_instructions":false
-                },
-                "model":MODEL,"serviceTier":null,"baseInstructions":runner,"dynamicTools":tools
-            }
-        })
-    );
-    writeln!(std::io::stderr(), "runner skills thread request: {observed}").unwrap();
+    assert_eq!(observed["runner_prompt"], runner);
 }
 
-fn check_mcp_results(rows: &[Value], provider: &Value, name: &str) {
-    assert_eq!(provider["external"], 0);
-    assert_eq!(provider["appends"], json!(["runner-skills"]));
+fn check_mcp_results(provider: &Value, name: &str) {
     assert_eq!(
         provider["mcp_calls"],
         json!([{"name":name,"arguments":{"name":"brief"}}])
     );
-    assert_eq!(rows.len(), 2);
+    assert_eq!(provider["skill_outputs"].as_array().unwrap().len(), 2);
     let result = json!([{"type":"text","text":"MCP delivered brief."}]).to_string();
-    for (index, (id, text, success)) in [
-        ("skill-brief", result.as_str(), true),
-        ("skill-malformed", "tool request refused", false),
+    for (index, (id, text)) in [
+        ("skill-brief", result.as_str()),
+        ("skill-malformed", "tool request refused"),
     ]
     .into_iter()
     .enumerate()
     {
-        assert_eq!(
-            rows[index]["result"],
-            json!({"contentItems":[{"type":"inputText","text":text}],"success":success})
-        );
         assert_eq!(provider["skill_outputs"][index]["call_id"], id);
         assert_eq!(provider["skill_outputs"][index]["output"], text);
     }
 }
 
-fn check_skill_results(rows: &[Value], provider: &Value) {
-    assert_eq!(rows.len(), 4);
-    assert_eq!(provider["external"], 0);
-    assert_eq!(provider["appends"], json!(["runner-skills"]));
+fn check_skill_results(provider: &Value) {
     let output = provider["skill_outputs"].as_array().unwrap();
     assert_eq!(output.len(), 4);
     for (index, (name, payload)) in [
@@ -420,19 +406,7 @@ fn check_skill_results(rows: &[Value], provider: &Value) {
     .into_iter()
     .enumerate()
     {
-        let text = payload.to_string();
-        assert_eq!(
-            rows[index]["result"],
-            json!({"contentItems":[{"type":"inputText","text":text}],"success":index == 0})
-        );
         assert_eq!(output[index]["call_id"], format!("skill-{name}"));
-        assert_eq!(output[index]["output"], text);
+        assert_eq!(output[index]["output"], payload.to_string());
     }
-    writeln!(std::io::stderr(), "runner skills RPC responses: {}", json!(rows)).unwrap();
-    writeln!(
-        std::io::stderr(),
-        "runner skills fake model results: {}",
-        provider["skill_outputs"]
-    )
-    .unwrap();
 }

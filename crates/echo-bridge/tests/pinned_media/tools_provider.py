@@ -257,17 +257,23 @@ class RunnerSkills(Delegation):
 
     mcp_content = [{'type': 'text', 'text': 'MCP delivered brief.'}]
 
-    def __init__(self, tools, mcp):
+    def __init__(self, tools, enabled, mcp):
         super().__init__(tools, False, model='gpt-6.1-sol', web_search='disabled', identity='runner-skills')
         self.prompt = 'Fixture delegation runner-skills. Check brief, unused, unlisted, and malformed arguments.'
         self.reply = 'Finished checking the enabled skill.'
         self.mcp = mcp
         self.mcp_calls = []
+        self.runner_prompt = None
         if mcp:
             self.names = ('brief', 'malformed')
             self.expected = (self.mcp_content, 'tool request refused')
             self.prompt = 'Fixture delegation runner-skills. Try the configured MCP reader and malformed arguments.'
             self.reply = 'Finished checking the MCP reader.'
+        elif not enabled:
+            self.names = ()
+            self.expected = ()
+            self.prompt = 'Fixture delegation runner-skills. Reply without calling a skill.'
+            self.reply = 'No skill was requested.'
 
     def mcp_response(self, request):
         assert self.mcp is not None and request['jsonrpc'] == '2.0'
@@ -287,6 +293,7 @@ class RunnerSkills(Delegation):
 
     def respond(self, body):
         assert body['model'] == self.model
+        self.runner_prompt = runner_prompt(body, self.runner_prompt)
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
         for tool in expected:
@@ -320,7 +327,8 @@ class RunnerSkills(Delegation):
         self.appends.append(self.identity)
 
     def snapshot(self):
-        return {**super().snapshot(), 'skill_outputs': self.outputs, 'mcp_calls': self.mcp_calls}
+        return {**super().snapshot(), 'skill_outputs': self.outputs, 'mcp_calls': self.mcp_calls,
+                'runner_prompt': self.runner_prompt}
 
 
 class EndCall(Delegation):
@@ -331,11 +339,13 @@ class EndCall(Delegation):
         self.call_id = 'end-call-end_session'
         self.prompt = 'Fixture delegation end-call. The user said: thanks, that is all, please end the call now.'
         self.reply = 'Ending the call now.'
+        self.runner_prompt = None
         # The turn keeps running after end_session's result until released.
         self.held = threading.Event()
 
     def respond(self, body):
         assert body['model'] == self.model
+        self.runner_prompt = runner_prompt(body, self.runner_prompt)
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
         for tool in expected:
@@ -351,6 +361,7 @@ class EndCall(Delegation):
                     'name': 'end_session', 'arguments': '{}', 'status': 'completed'}
         else:
             assert outputs[0]['call_id'] == self.call_id, 'wrong end_session call ID'
+            assert json.loads(outputs[0]['output']) == {'ending_after_reply': True}
             item = {'type': 'message', 'id': 'msg-end', 'role': 'assistant', 'status': 'completed',
                     'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
         self.models.append({'tools': tools, 'outputs': index})
@@ -363,7 +374,38 @@ class EndCall(Delegation):
         self.appends.append(self.identity)
 
     def snapshot(self):
-        return {**super().snapshot(), 'end_outputs': self.outputs}
+        return {**super().snapshot(), 'end_outputs': self.outputs, 'runner_prompt': self.runner_prompt}
+
+
+def runner_prompt(body, previous):
+    prompt = body.get('instructions')
+    if prompt is None:
+        messages = [item for item in body['input']
+                    if item.get('type') == 'message' and item.get('role') == 'developer' and item.get('content')]
+        assert messages, 'missing runner developer message'
+        prompt = messages[0]['content'][0]['text']
+    assert previous is None or prompt == previous, 'runner prompt changed across model requests'
+    return prompt
+
+
+class DelegateSpeed(Delegation):
+    def __init__(self):
+        super().__init__([], False, model='gpt-6-sol', identity='delegate-speed')
+        self.reply = 'The requested speed was observed.'
+
+    def respond(self, body):
+        assert not self.models, 'delegate speed request was repeated'
+        self.models.append({'model': body['model'], 'service_tier': body.get('service_tier'),
+                            'reasoning': body['reasoning'], 'runner_prompt': runner_prompt(body, None)})
+        return stream('delegate-speed', [{'type': 'message', 'id': 'msg-speed', 'role': 'assistant',
+                      'status': 'completed', 'content': [{'type': 'output_text', 'text': self.reply,
+                      'annotations': []}]}])
+
+    def append(self, value):
+        assert not self.appends and len(self.models) == 1
+        assert value['delegation_item_id'] == self.identity
+        assert value['content'] == [{'type': 'input_text', 'text': self.reply}]
+        self.appends.append(self.identity)
 
 
 class NativeExtras(Delegation):
