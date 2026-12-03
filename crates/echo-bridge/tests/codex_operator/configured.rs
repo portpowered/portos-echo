@@ -17,6 +17,7 @@ pub(super) use restart::{add_binary_home, embedded_ready};
 pub(super) use restart_v2::configure_portos;
 #[path = "configured/screen_signin.rs"]
 mod screen_signin;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod startup;
 #[path = "configured/turn.rs"]
 mod turn;
