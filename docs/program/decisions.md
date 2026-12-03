@@ -14,6 +14,9 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested more frequent idle motion. Start a gesture every five seconds across the four
+voice packs, with two seconds of motion and a three-second hold.
+
 On 2026-12-03 the owner requested idle animation for the four voice packs and a reusable approach to motion
 across images. Ship short neutral-ended gestures with a sparse hold through the existing idle state.
 

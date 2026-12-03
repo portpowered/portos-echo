@@ -10,7 +10,7 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 
-VERSIONS = {"dots": "1.4.0", "voice-orb": "1.3.0", "meta-muse": "1.2.0", "grok-bot": "1.2.0"}
+VERSIONS = {"dots": "1.4.1", "voice-orb": "1.3.1", "meta-muse": "1.2.1", "grok-bot": "1.2.1"}
 # clock top %, date top %, clock size, weight, color, date size and color.
 CLOCKS = {
     "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
@@ -24,7 +24,7 @@ SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i"
 
 def clip(folder, state, draw):
     held = state in CARD or state == "muted"
-    # One idle gesture over two seconds, then ten seconds in the neutral pose.
+    # One idle gesture over two seconds, then three seconds in the neutral pose.
     idle = state == "idle"
     frames = 18 if idle else (3 if held else 24)
     pixels = bytearray()
@@ -36,7 +36,7 @@ def clip(folder, state, draw):
                        ("mp4", ["-c:v", "libx264", "-bf", "0", "-crf", "18", "-movflags", "+faststart"])):
         timing = ["-vf", "setpts=if(eq(N\\,2)\\,79\\,N)", "-fps_mode", "vfr"] if held else []
         if idle:
-            timing = ["-vf", r"setpts=if(eq(N\,17)\,95\,N)", "-fps_mode", "vfr"]
+            timing = ["-vf", r"setpts=if(eq(N\,17)\,39\,N)", "-fps_mode", "vfr"]
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
                         "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", "8", "-i", "pipe:0",
                         *timing, "-an", "-threads", "2", *codec, "-pix_fmt", "yuv420p",
