@@ -18,9 +18,9 @@ use super::{
 };
 
 const HOOK_GOLDEN: &str = concat!(
-    "service portos_echo_fw /data/local/echo/bin/boot boot firewall\n",
+    "service portos_echo_fw /system/bin/sh -c \"exec /data/local/echo/bin/boot boot firewall\"\n",
     "    disabled\n    seclabel u:r:su:s0\non boot\n    start portos_echo_fw\n",
-    "service portos_echo /data/local/echo/bin/boot boot run\n",
+    "service portos_echo /system/bin/sh -c \"exec /data/local/echo/bin/boot boot run\"\n",
     "    disabled\n    seclabel u:r:su:s0\non property:sys.boot_completed=1\n    start portos_echo\n",
 );
 const RULE_GOLDEN: &[&str] = &[
@@ -43,8 +43,12 @@ const CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
 const STOCK: &str = "system/local/models/keyword/en-US/COMPUTER";
 const START: &str = "data/local/echo";
 
+mod hook;
 mod lifecycle;
 mod migration;
+mod snapshot;
+
+pub(super) use snapshot::{Snapshot, snapshot};
 
 thread_local! {
     static OWNERS: Mutex<BTreeMap<u64, (u32, u32)>> = const { Mutex::new(BTreeMap::new()) };
@@ -165,6 +169,7 @@ pub(super) struct Fake {
     fail: Option<Step>,
     reboot_failure: Option<RebootFailure>,
     fail_stop: bool,
+    label_failure: Option<&'static str>,
 }
 
 impl Fake {
@@ -187,6 +192,7 @@ impl Fake {
             fail: None,
             reboot_failure: None,
             fail_stop: false,
+            label_failure: None,
         }
     }
 }
@@ -256,6 +262,9 @@ impl System for Fake {
 
     fn label(&mut self, _new: &Path, _: Option<&Path>) -> Result<()> {
         self.step_and_label_calls += 1;
+        if let Some(failure) = self.label_failure {
+            return Err(failure);
+        }
         Ok(())
     }
 
@@ -469,26 +478,6 @@ fn t3_a2_device_install_keeps_receipt_when_reboot_is_ambiguous() {
     assert_eq!(fixture.call(true), Ok("unchanged"));
     assert_eq!(snapshot(fixture.root.path()), before);
     assert_eq!(fixture.host.calls, Vec::<String>::new());
-}
-
-pub(super) type Snapshot = BTreeMap<PathBuf, (u32, u32, u32, Option<Vec<u8>>)>;
-
-pub(super) fn snapshot(root: &Path) -> Snapshot {
-    fn walk(directory: &Path, result: &mut Snapshot) {
-        for path in fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path()) {
-            let meta = fs::symlink_metadata(&path).unwrap();
-            let content = if meta.is_dir() {
-                walk(&path, result);
-                None
-            } else {
-                Some(fs::read(&path).unwrap())
-            };
-            result.insert(path, (meta.uid(), meta.gid(), files::mode(&meta), content));
-        }
-    }
-    let mut paths = BTreeMap::new();
-    walk(root, &mut paths);
-    paths
 }
 
 fn assert_restored(fixture: &Fixture, before: &Snapshot) {

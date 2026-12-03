@@ -28,6 +28,11 @@ pub(super) fn read(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
 }
 
 pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
+    read_owned(files, p, |hook| hook == HOOK)
+}
+
+/// Reads a whole active install whose init hook text `owned` accepts.
+pub(super) fn read_owned(files: &Files<'_>, p: &Paths, owned: impl FnOnce(&str) -> bool) -> Result<Receipt> {
     let receipt = read(files, p)?;
     if receipt.version != 1
         || receipt.purge
@@ -46,6 +51,7 @@ pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
     for pending in [
         p.work.join("rotation"),
         p.work.join("retirement"),
+        p.work.join(super::repair::WORK),
         p.bin.join(layout::NEXT),
     ] {
         if files::exists(&pending)? {
@@ -54,7 +60,7 @@ pub(super) fn read_active(files: &Files<'_>, p: &Paths) -> Result<Receipt> {
     }
     let hook = files::read_text(files.trusted_file(&p.hook)?, 4096)?;
     slot(files, p, layout::CURRENT)?;
-    if hook != HOOK
+    if !owned(&hook)
         || files::exists(&p.legacy_hook)?
         || !files::exists(&p.saved_policy)?
         || files::exists(&p.saved_hook)? != receipt.fork.hook_present

@@ -88,6 +88,79 @@ fn t3_a2_install_rejects_unverified_owner_root_and_version_before_account_work()
     Ok(())
 }
 
+fn shell_commands(fixture: &Fixture) -> Result<Vec<String>> {
+    Ok(fixture
+        .ledger()?
+        .into_iter()
+        .filter_map(|mut argv| argv.pop())
+        .collect())
+}
+
+#[test]
+fn t3_a2_install_repairs_a_release_that_never_ran_with_the_staged_binary() -> Result {
+    let fixture = retained()?;
+    fs::write(fixture.0.join("a2-installed"), "0.1.0\n")?;
+    fs::write(fixture.0.join("repairable"), b"")?;
+    let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
+    let result = private_output(&output)?;
+    assert_eq!(output.status.code(), Some(0), "{result}");
+    assert_eq!(result["version"], "0.2.0");
+    assert_eq!(result["setup"], "complete");
+    let commands = shell_commands(&fixture)?;
+    let index = |operation: &str| {
+        commands
+            .iter()
+            .position(|command| command.contains(operation))
+            .ok_or("missing repair operation")
+    };
+    assert!(index("h=/system/etc/init/portos-echo.rc; ")? < index(" install --repair --stage ")?);
+    assert!(index(" install --repair --stage ")? < index("--host request-park")?);
+    let reboot = commands
+        .iter()
+        .position(|command| command == "reboot")
+        .ok_or("missing reboot")?;
+    assert!(index("--host request-park")? < reboot);
+    assert!(reboot < index("--host startup")?);
+    assert!(!commands.iter().any(|command| command.contains("--magiskpolicy")));
+    assert!(fixture.0.join("rebooted").exists());
+    Ok(())
+}
+
+#[test]
+fn t3_a2_install_resumes_through_installed_boot_unless_repairable() -> Result {
+    // A release that ran keeps the version guard.
+    let fixture = retained()?;
+    fs::write(fixture.0.join("a2-installed"), "0.1.0\n")?;
+    let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(private_output(&output)?["error"], "a2_version_mismatch");
+    let commands = shell_commands(&fixture)?;
+    assert!(
+        commands
+            .iter()
+            .any(|command| command.starts_with("h=/system/etc/init/portos-echo.rc; "))
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command.contains(" install --repair ") || command.contains("--magiskpolicy"))
+    );
+    assert!(!fixture.0.join("rebooted").exists());
+
+    // The release already installed never repairs itself.
+    let fixture = retained()?;
+    fs::write(fixture.0.join("repairable"), b"")?;
+    let output = fixture.install().arg("--from-dir").arg(fixture.bundle()?).output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", private_output(&output)?);
+    assert!(
+        !shell_commands(&fixture)?
+            .iter()
+            .any(|command| command.contains(" install --repair ") || command.contains("--magiskpolicy"))
+    );
+    assert!(!fixture.0.join("rebooted").exists());
+    Ok(())
+}
+
 #[test]
 fn t3_a2_install_preserves_active_owner_and_drains_forwards_if_doctor_fails() -> Result {
     let fixture = retained()?;

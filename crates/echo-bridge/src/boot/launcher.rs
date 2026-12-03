@@ -159,11 +159,7 @@ fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {
             .open("/proc/self/attr/exec")
             .and_then(|mut attr| attr.write_all(domain.as_bytes()))
             .map_err(|_| "set device exec context")?;
-        let _error = Command::new(SHELL)
-            .args(["-c", DEVICE_TRAMPOLINE, "echo-bridge-boot-device"])
-            .arg(path)
-            .args(["device", "-P", "wyoming", "-D", "-E"])
-            .exec();
+        let _error = device_command(SHELL, &path).exec();
     } else {
         process::kill_process(process::getpid(), Signal::STOP).map_err(|_| "pause core launch")?;
         let root = Path::new(layout::ROOT);
@@ -177,6 +173,18 @@ fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {
             .exec();
     }
     Err("execute selected binary")
+}
+
+/// The device role's real group (3990, for egress) differs from its effective
+/// group. Without `-p` the shell resets the effective group to the real one
+/// before the attestation reads it.
+fn device_command(shell: &str, path: &Path) -> Command {
+    let mut command = Command::new(shell);
+    command
+        .args(["-p", "-c", DEVICE_TRAMPOLINE, "echo-bridge-boot-device"])
+        .arg(path)
+        .args(["device", "-P", "wyoming", "-D", "-E"]);
+    command
 }
 
 fn drop_identity(identity: Identity, parent: &str) -> Result<()> {
@@ -201,5 +209,105 @@ fn guard_parent(parent: &str) -> Result<()> {
         Ok(())
     } else {
         Err("role supervisor exited")
+    }
+}
+
+/// T3 device role trampoline: the shell keeps the role's effective group.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::{ffi::OsStr, fs, io::Write as _, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+    use super::device_command;
+
+    const STATUS: &str = "grep ^Gid: /proc/self/status";
+
+    #[test]
+    fn t3_a2_device_trampoline_runs_privileged_shell() {
+        let command = device_command("/system/bin/sh", Path::new("/data/local/echo/bin/current"));
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+
+        assert_eq!(command.get_program(), OsStr::new("/system/bin/sh"));
+        assert_eq!(args[..2], ["-p", "-c"]);
+        assert!(args[2].contains("exec \"$@\""));
+        assert_eq!(
+            args[3..],
+            [
+                "echo-bridge-boot-device",
+                "/data/local/echo/bin/current",
+                "device",
+                "-P",
+                "wyoming",
+                "-D",
+                "-E"
+            ]
+        );
+    }
+
+    /// A setgid launcher gives the shell a real group that differs from its
+    /// effective group, as the device role's 3990/1000 split does on the Echo.
+    #[test]
+    fn t3_a2_device_trampoline_keeps_effective_group() {
+        let Some(group) = supplementary_group() else {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "CI runner needs a supplementary group"
+            );
+            writeln!(
+                std::io::stdout(),
+                "skipped: no supplementary group distinct from the primary group"
+            )
+            .unwrap();
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = dir.path().join("env");
+        fs::copy("/usr/bin/env", &launcher).unwrap();
+        rustix::fs::chown(&launcher, None, Some(rustix::process::Gid::from_raw(group))).unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o2755)).unwrap();
+        let real = rustix::process::getgid().as_raw();
+        let direct = gids(Command::new(&launcher).args(["sh", "-p", "-c", STATUS])).unwrap();
+        if direct[1] != group {
+            assert!(std::env::var_os("CI").is_none(), "setgid launcher had no effect");
+            writeln!(
+                std::io::stdout(),
+                "skipped: setgid has no effect on {}",
+                dir.path().display()
+            )
+            .unwrap();
+            return;
+        }
+
+        let device = device_command("/bin/sh", Path::new("/unused"));
+        let flags: Vec<_> = device.get_args().take_while(|arg| *arg != "-c").collect();
+        let privileged = gids(Command::new(&launcher).arg("/bin/sh").args(&flags).args(["-c", STATUS])).unwrap();
+        let plain = gids(Command::new(&launcher).args(["/bin/sh", "-c", STATUS])).unwrap();
+
+        assert_eq!(flags, ["-p"]);
+        assert_eq!(privileged, [real, group, group, group]);
+        assert_eq!(
+            plain[1], real,
+            "fixture shell must reset the effective group without -p"
+        );
+        writeln!(std::io::stdout(), "privileged={privileged:?} plain={plain:?}").unwrap();
+    }
+
+    fn supplementary_group() -> Option<u32> {
+        let primary = rustix::process::getgid().as_raw();
+        rustix::process::getgroups()
+            .ok()?
+            .into_iter()
+            .map(rustix::process::Gid::as_raw)
+            .find(|group| *group != primary)
+    }
+
+    fn gids(command: &mut Command) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
+        let output = command.output()?;
+        assert!(output.status.success(), "{output:?}");
+        let gids = String::from_utf8(output.stdout)?
+            .split_ascii_whitespace()
+            .skip(1)
+            .map(str::parse)
+            .collect::<Result<_, _>>()?;
+        Ok(gids)
     }
 }

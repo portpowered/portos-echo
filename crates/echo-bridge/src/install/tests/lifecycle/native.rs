@@ -208,6 +208,7 @@ fn t3_a2_device_lifecycle_public_cli_dispatches_to_the_android_root_guard() {
     let help = String::from_utf8(help.stdout).unwrap();
     for form in [
         "echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]",
+        "echo-bridge install --repair --stage ABSOLUTE_PATH --host-stage --no-reboot",
         "echo-bridge install --rollback [--no-reboot]",
         "echo-bridge install --uninstall [--purge] [--no-reboot]",
     ] {
@@ -215,6 +216,7 @@ fn t3_a2_device_lifecycle_public_cli_dispatches_to_the_android_root_guard() {
     }
     for args in [
         &["--update", "--stage", "/public-fixture", "--no-reboot"][..],
+        &["--repair", "--stage", "/public-fixture", "--host-stage", "--no-reboot"][..],
         &["--rollback"][..],
         &["--uninstall", "--purge", "--no-reboot"][..],
     ] {
@@ -228,6 +230,8 @@ fn t3_a2_device_lifecycle_public_cli_dispatches_to_the_android_root_guard() {
         &["--update", "--stage", "relative"][..],
         &["--rollback", "--purge"][..],
         &["--uninstall", "--update"][..],
+        &["--repair", "--stage", "/public-fixture", "--no-reboot"][..],
+        &["--repair", "--stage", "/public-fixture", "--host-stage"][..],
     ] {
         let invalid = run(args);
         assert_eq!(invalid.status.code(), Some(2), "{args:?}");
