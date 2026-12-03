@@ -65,16 +65,15 @@ forward owners handle ChatGPT, Port OS and API-key mode. Setup verifies that the
 after account admission, then captures the local run cursor before asking the operator to wake the device.
 A2 wake confirmation uses a fresh run from the local satellite and the existing paired setup observations.
 
-An A2 update verifies the staged release, waits for the supervisor to park, and promotes the candidate
-while retaining the last stable release. `bin/boot`, the supervisor the init hook runs, is never a copy: a
-first install makes it a second hard link to the installed release, and every update or rollback re-links it
-to the release that already ran (the retained previous slot, or the restored current one). One file exists per
-release, and a bad update can never be the supervisor that judges it. The slot checks allow a link count of
-two only when the other link is `boot`, `current` or `previous` in the same root-owned `bin` directory. The current and previous slots
-share the Codex executable, CA bundle and screen APK. Updates require those assets to match byte for byte
-so boot can switch slots without changing their dependencies. Boot owns candidate readiness and the
-three-tries policy. Setup checks the boot journal and observed core identity before reporting the
-requested version as running.
+An A2 update verifies the staged release, waits for the supervisor to park, and promotes the candidate while retaining
+the last stable release. `bin/boot`, the supervisor the init hook runs, is never a copy: a first install makes it a
+second hard link to the installed release, and every update or rollback re-links it to the release that already ran
+(the retained previous slot, or the restored current one). One file exists per release, and a bad update can never be
+the supervisor that judges it. The slot checks allow a link count of two only when the other link is `boot`, `current`
+or `previous` in the same root-owned `bin` directory. The current and previous slots share the Codex executable, CA
+bundle and screen APK. Updates require those assets to match byte for byte so boot can switch slots without changing
+their dependencies. Boot owns candidate readiness and the three-tries policy. Setup checks the boot journal and
+observed core identity before reporting the requested version as running.
 
 Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
 fork hook and hands back the latest private state and home data if the fork copy still matches its

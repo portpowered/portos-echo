@@ -335,6 +335,7 @@ mod tests {
         assert!(!text_safe(b"prefix\x1asuffix"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a2_guard_runs_boot_only_as_its_own_file_or_a_release_link() {
         use std::os::unix::fs::PermissionsExt as _;
