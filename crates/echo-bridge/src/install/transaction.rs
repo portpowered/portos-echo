@@ -18,7 +18,6 @@ pub(in crate::install) mod repair;
 
 use effects::{install_hook, install_policy, restore_hook, restore_mounts, restore_policy, set_fork};
 pub(super) use receipt::selected_slot;
-use receipt::{read_active, save};
 
 const HOOK: &str = "\
 service portos_echo_fw /system/bin/sh -c \"exec /data/local/echo/bin/boot boot firewall\"
@@ -133,6 +132,7 @@ pub(super) trait System: Tool {
     fn remount(&mut self, volume: Volume, readonly: bool) -> Result<()>;
     fn service(&mut self, name: &'static str) -> Result<Service>;
     fn set_service(&mut self, name: &'static str, state: Service) -> Result<()>;
+    fn stop_fork_tree(&mut self) -> Result<()>;
     fn label(&mut self, new: &Path, original: Option<&Path>) -> Result<()>;
     fn reboot(&mut self) -> std::result::Result<(), RebootFailure>;
     fn step(&mut self, step: Step, restoring: bool) -> Result<()>;
@@ -180,7 +180,7 @@ pub(super) fn run(files: &Files<'_>, ops: &mut impl System, input: Install) -> R
     let paths = Paths::new(files);
     let missing = effects::missing_layout(files, &paths)?;
     if files::exists(&paths.work)? {
-        return read_active(files, &paths).map(|_| "unchanged");
+        return receipt::read_active(files, &paths).map(|_| "unchanged");
     }
     let Install {
         magiskpolicy,
@@ -372,15 +372,15 @@ fn apply(
     files.directory(&paths.work, ROOT, 0o700)?;
     for step in STEPS {
         receipt.in_flight = Some(step);
-        save(files, paths, receipt)?;
+        receipt::save(files, paths, receipt)?;
         apply_step(files, ops, paths, plan, tool, step)?;
         ops.step(step, false)?;
         receipt.completed.push(step);
         receipt.in_flight = None;
-        save(files, paths, receipt)?;
+        receipt::save(files, paths, receipt)?;
     }
     receipt.phase = Phase::Active;
-    save(files, paths, receipt)
+    receipt::save(files, paths, receipt)
 }
 
 fn apply_step(files: &Files<'_>, ops: &mut impl System, p: &Paths, plan: &Plan, tool: &Path, step: Step) -> Result<()> {
@@ -442,7 +442,7 @@ fn undo(files: &Files<'_>, ops: &mut impl System, p: &Paths, plan: &Plan, receip
     if !files::exists(&p.work)? {
         return Ok(());
     }
-    let _journal = save(files, p, receipt);
+    let _journal = receipt::save(files, p, receipt);
     let restored = undo_steps(ops, p, plan, receipt);
     let mounts = restore_mounts(ops, plan);
     restored.and(mounts)?;
@@ -496,5 +496,5 @@ fn restore_slots(p: &Paths, host_stage: bool) -> Result<()> {
 }
 
 pub(super) fn active_receipt(files: &Files<'_>) -> Result<Receipt> {
-    read_active(files, &Paths::new(files))
+    receipt::read_active(files, &Paths::new(files))
 }

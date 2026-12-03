@@ -170,6 +170,7 @@ pub(super) struct Fake {
     reboot_failure: Option<RebootFailure>,
     fail_stop: bool,
     label_failure: Option<&'static str>,
+    pub(super) fork_tree_stops: usize,
 }
 
 impl Fake {
@@ -193,6 +194,7 @@ impl Fake {
             reboot_failure: None,
             fail_stop: false,
             label_failure: None,
+            fork_tree_stops: 0,
         }
     }
 }
@@ -260,6 +262,13 @@ impl System for Fake {
         Ok(())
     }
 
+    fn stop_fork_tree(&mut self) -> Result<()> {
+        // Runs after init stops the fork, before its data is recorded.
+        assert_ne!(self.services["hassmic"], Service::Running);
+        self.fork_tree_stops += 1;
+        Ok(())
+    }
+
     fn label(&mut self, _new: &Path, _: Option<&Path>) -> Result<()> {
         self.step_and_label_calls += 1;
         if let Some(failure) = self.label_failure {
@@ -315,6 +324,7 @@ fn t3_a2_device_install_fork_takeover_and_repeat() {
         [Service::Stopped; 2]
     );
     assert!(!fixture.path("system/etc/init/hassmic.rc").exists());
+    assert_eq!(fixture.host.fork_tree_stops, 1);
     check_takeover_data(&fixture);
     check_metadata(&fixture);
     let before = snapshot(fixture.root.path());
