@@ -35,10 +35,9 @@ pub(super) async fn run(root: &Scratch, options: &mut Options, historical: bool)
     assert_eq!(fs::read(source.join("screen-pairing.txt"))?, PAIRING);
     assert_eq!(private_entries(&source)?, (2, 0));
     assert!(!source.join(TMP).exists());
-    println!(
+    report(&format!(
         "handback historical={historical}: 2 retained byte matches, 0 tmp entries, 2 synthetic boots including install"
-    );
-    Ok(())
+    ))
 }
 
 #[tokio::test]
@@ -53,7 +52,7 @@ async fn t3_c1_install_native_transaction_hands_back_managed_api_home() -> Test 
         codex_tmp::seed_api_home(&source, managed, with_auth)?;
         if with_auth {
             codex_tmp::set_api_home_setgid(&source)?;
-            println!("Native mode-2700 API-key home fixture");
+            report("Native mode-2700 API-key home fixture")?;
             install_api_mode(&root, &mut options).await?;
         } else {
             if !managed {
@@ -90,7 +89,9 @@ async fn t3_c1_install_native_transaction_hands_back_managed_api_home() -> Test 
         if !with_auth {
             assert_eq!(fs::read(source.join(LOOKALIKE))?, b"retained");
         }
-        println!("handback managed={managed}, api_auth={with_auth}: retained bytes and scratch assertions passed");
+        report(&format!(
+            "Handback managed={managed}, api_auth={with_auth}: bytes and scratch verified"
+        ))?;
     }
     Ok(())
 }
@@ -169,8 +170,7 @@ async fn t3_c1_install_native_transaction_retains_unmanaged_api_tmp_after_mode_n
     rollback(&root, &options).await?;
     codex_tmp::assert_api_state(&source, b"memo", false)?;
     codex_tmp::assert_scratch(&source.join(API_TMP), false)?;
-    println!("unmanaged sibling regular tmp bytes survived takeover and handback after mode normalization");
-    Ok(())
+    report("unmanaged sibling regular tmp bytes survived takeover and handback after mode normalization")
 }
 
 fn assert_active_copy(root: &Scratch, source: &Path, active: &Path, with_auth: bool, managed: bool) -> Test {
@@ -192,8 +192,9 @@ fn assert_active_copy(root: &Scratch, source: &Path, active: &Path, with_auth: b
     assert_eq!(ledger.matches("--device install-capacity a2").count(), 1);
     assert!(!ledger.contains("strict-"));
     assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
-    println!("takeover managed={managed}, api_auth={with_auth}: retained bytes and scratch assertions passed");
-    Ok(())
+    report(&format!(
+        "Takeover managed={managed}, api_auth={with_auth}: bytes and scratch verified"
+    ))
 }
 
 fn assert_primary(private: &Path, auth: &[u8]) -> Test {
@@ -248,7 +249,7 @@ async fn assert_dual_refusals(root: &Scratch, options: &Options, source: &Path, 
         if moved {
             fs::rename(spare, &link)?;
         }
-        println!("active {fault}: original publication, link and target unchanged");
+        report(&format!("Active {fault}: publication, link and target unchanged"))?;
     }
     Ok(())
 }
@@ -284,10 +285,7 @@ async fn t3_c1_install_native_transaction_preserves_historical_primary_preimage(
     codex_tmp::seed_api_home(&active, true, false)?;
     rollback(&root, &options).await?;
     assert_private(&source, true, false, AUTH, b"memo")?;
-    println!(
-        "historical primary-only receipt: sibling scratch divergence refused, restored receipt handed back both homes, 0 tmp roots"
-    );
-    Ok(())
+    report("Historical receipt: divergence refused, both homes restored, 0 tmp roots")
 }
 
 fn write_fork_receipt(root: &Scratch, private_digest: &str) -> Test {
@@ -375,7 +373,7 @@ fn lab_frame(root: &Scratch, stopped: bool, bytes: usize) -> Test {
     let frame = String::from_utf8(output.stdout)?;
     assert_eq!(frame.matches("lab_residue=stopped\n").count(), usize::from(stopped));
     output.stdout = frame.replace("lab_residue=stopped\n", "").into_bytes();
-    print!("{frame}");
+    std::io::Write::write_all(&mut std::io::stdout(), frame.as_bytes())?;
     codex_tmp::assert_frame(&output, 1_022_200, bytes as u64, [true, false]).map_err(Into::into)
 }
 
@@ -425,7 +423,9 @@ async fn t3_c1_install_native_transaction_carries_and_recovers_lab_residue() -> 
         if survivor.is_none() {
             assert_eq!(source_pairs(&private)?, before);
         }
-        println!("install ok=true, hook={hook}, recovery={survivor:?}, retained bytes match, synthetic boots=1");
+        report(&format!(
+            "install ok=true, hook={hook}, recovery={survivor:?}, retained bytes match, synthetic boots=1"
+        ))?;
         if hook && survivor.is_none() {
             rollback_lab(&root, &mut options, &private, &active).await?;
         }
@@ -460,7 +460,7 @@ async fn quarantine(root: &Scratch, options: &mut Options, private: &Path, leaf:
     if !full {
         assert!(quarantine.join(OWNER).is_dir());
     }
-    println!("{leaf}: ordinary admission refused, quarantined FIFO inode matches");
+    report(&format!("{leaf}: install refused, same FIFO inode quarantined"))?;
     Ok(full)
 }
 
@@ -495,6 +495,5 @@ async fn rollback_lab(root: &Scratch, options: &mut Options, private: &Path, act
     assert_eq!(fs::read(root.0.join(FORK).join("home/notes"))?, b"latest home");
     assert_absent(&private.join(OWNER));
     assert_absent(&private.join("lab-stdin"));
-    println!("rollback ok=true, retained byte matches=6, synthetic boots=2");
-    Ok(())
+    report("rollback ok=true, retained byte matches=6, synthetic boots=2")
 }

@@ -46,6 +46,10 @@ pub(super) fn driver() -> Test<PathBuf> {
         .ok_or("missing prebuilt echo-bridge test".into())
 }
 
+fn report(message: &str) -> Test {
+    writeln!(std::io::stdout(), "{message}").map_err(Into::into)
+}
+
 fn write(path: &Path, bytes: &[u8]) -> Test {
     fs::create_dir_all(path.parent().ok_or("missing fixture parent")?)?;
     fs::write(path, bytes)?;
@@ -142,8 +146,7 @@ async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
     for leaf in ["codex-home/.tmp", "codex-home/cache"] {
         assert!(!target.join("private").join(leaf).exists(), "{leaf}");
     }
-    println!("F05: free_kib=1363148, disposable classes copied=0/9, retained byte matches=9/9, fork unchanged");
-    Ok(())
+    report("F05: free_kib=1363148, disposable classes copied=0/9, retained byte matches=9/9, fork unchanged")
 }
 
 #[tokio::test]
@@ -183,8 +186,7 @@ async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
         }
         assert_eq!(fs::read(legacy.join(leaf))?, CONFIG.as_bytes());
     }
-    println!("F07: live, last-good and snapshot installer paths migrated; all three source configurations unchanged");
-    Ok(())
+    report("F07: live, last-good and snapshot installer paths migrated; all three source configurations unchanged")
 }
 
 #[tokio::test]
@@ -228,10 +230,9 @@ async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
     assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
     assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
     assert!(!active.join("private/run/stop").exists());
-    println!(
-        "F12 active: 9 exact removals, 45 bytes; 9 retained byte matches; two probes; resumed with 0 new stages or reboots"
-    );
-    Ok(())
+    report(
+        "F12 active: 9 exact removals, 45 bytes; 9 retained byte matches; two probes; resumed with 0 new stages or reboots",
+    )
 }
 
 fn private_entries(path: &Path) -> Test<(usize, usize)> {
@@ -367,7 +368,9 @@ async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -
         assert_native_carry_failure(&root, &options, error).await?;
         assert_eq!(fs::read(sentinel)?, AUTH);
         assert_eq!(fs::read_link(link)?, target);
-        println!("native {fault:?}: a2_install_failed ({error}), 0 trees and 0 boots, link and target unchanged");
+        report(&format!(
+            "native {fault:?}: a2_install_failed ({error}), 0 trees and 0 boots, link and target unchanged"
+        ))?;
     }
     let (root, options) = fixture(&[])?;
     seed_native_fork(&root, &executable, 1_022_200)?;
@@ -375,8 +378,7 @@ async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -
     let peer = handback::replace_lab_peer(&root)?;
     assert_native_carry_failure(&root, &options, "unverified legacy lab residue").await?;
     assert_eq!(fs::read(peer)?, b"replacement");
-    println!("replacement refused by native carry, published private trees=0, synthetic boots=0");
-    Ok(())
+    report("replacement refused by native carry, published private trees=0, synthetic boots=0")
 }
 
 #[tokio::test]
@@ -411,10 +413,9 @@ async fn t3_c1_install_native_transaction_reclaims_tmp_links_after_park() -> Tes
     assert!(last.contains("--host startup"));
     assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
     assert!(!private.join("run/stop").exists());
-    println!(
-        "native tmp: 4 links and 1 file removed, 11 bytes, sentinel and auth match, free/parked reclaim/free/startup"
-    );
-    Ok(())
+    report(
+        "native tmp: 4 links and 1 file removed, 11 bytes, sentinel and auth match, free/parked reclaim/free/startup",
+    )
 }
 
 #[tokio::test]
@@ -447,7 +448,7 @@ async fn t3_c1_install_native_transaction_refuses_unsafe_reclaim_before_any_unli
         assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
         let ledger = fs::read_to_string(root.0.join("ledger"))?;
         assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
-        println!("native {fault}: reclaim_failed, 0 unlinks/stages, earlier cache and sentinel match");
+        report(&format!("{fault}: reclaim_failed, 0 unlinks/stages, bytes match"))?;
     }
     Ok(())
 }
@@ -475,8 +476,7 @@ async fn refuse_handback(root: &Scratch, options: &Options, reason: &[u8]) -> Te
     assert_eq!(fs::read(root.0.join("transaction-error"))?, reason);
     assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
     let reason = std::str::from_utf8(reason)?;
-    println!("handback refusal: {reason}, 0 rollback reboots");
-    Ok(())
+    report(&format!("handback refusal: {reason}, 0 rollback reboots"))
 }
 
 fn fifo(path: &Path) -> Test {
