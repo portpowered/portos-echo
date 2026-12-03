@@ -72,7 +72,7 @@ impl AccountPeer {
                 assert_eq!(fs::read(&self.auth).unwrap(), AUTH);
                 json!({"account":{"type":"chatgpt","planType":"synthetic"},"requiresOpenaiAuth":true})
             }
-            other => panic!("unexpected account method: {other:?}"),
+            _ => return Err(RpcError::Disconnected),
         };
         self.messages
             .push_back(decode_value(json!({"id":request["id"], "result":result}))?);

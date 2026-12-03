@@ -305,7 +305,7 @@ async fn t3_embedded_voice_local_routes_require_isolation_before_admission() {
     ] {
         let fixture = EmbeddedVoice::new(mode).await;
         let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let model_origin = format!("http://{}", model.local_addr().unwrap());
+        let model_origin = format!("http://127.0.0.1:{}", model.local_addr().unwrap().port());
         if let Some(search) = search {
             let path = fixture.root().join("bridge.toml");
             let text = std::fs::read_to_string(&path).unwrap();

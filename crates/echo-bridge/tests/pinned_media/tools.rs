@@ -1,5 +1,4 @@
 //! T3: actual pinned engine -> production `ToolSession` -> loopback MCP -> append.
-//! Component witness only; the full M4 scenario/golden remains independently required.
 use super::*;
 use echo_agent_api::ToolHost;
 use echo_bridge::bridge_codex::{ToolBudget, ToolSession};
@@ -10,7 +9,6 @@ use echo_spoof_mcp::{Fault, Spoof};
 use std::io::Write as _;
 mod native_extras;
 mod reserved_search;
-
 struct NoToken;
 impl TokenProvider for NoToken {
     fn token(&self) -> impl Future<Output = Result<Secret<String>, TokenError>> {
@@ -124,7 +122,6 @@ async fn t3_pinned_tools_daily_cap_interrupts_without_mcp() {
     .await
     .unwrap();
 }
-
 macro_rules! search_case {
     ($name:ident, $model:literal, $mode:ident) => {
         #[tokio::test]
@@ -163,8 +160,6 @@ async fn t3_pinned_tools_web_search_concurrent_homes_keep_distinct_modes() {
     );
     assert!(live && disabled);
 }
-
-/// The fake backend's line once an exhausted turn's model request arrived.
 static MODEL_STARTED: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| json!({"model_started":true}));
 
 async fn exercise(negative: bool) {

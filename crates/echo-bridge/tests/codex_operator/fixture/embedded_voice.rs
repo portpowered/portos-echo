@@ -2,6 +2,8 @@
 use super::super::embedded_signin::{ACCOUNT, managed_backend};
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
+use echo_config::LiveMode;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -28,7 +30,7 @@ impl EmbeddedVoice {
         let root = directory.path();
         let satellite = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let provider = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let origin = format!("http://{}", provider.local_addr().unwrap());
+        let origin = format!("http://127.0.0.1:{}", provider.local_addr().unwrap().port());
         let refreshes = Arc::new(AtomicUsize::new(0));
         let refresh_reply = Arc::new(Mutex::new(None));
         let provider = tokio::spawn(serve(provider, refreshes.clone(), refresh_reply.clone()));

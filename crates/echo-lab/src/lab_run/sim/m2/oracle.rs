@@ -162,3 +162,35 @@ fn rejection(measured: &Value, records: &[Value]) -> Result<(), String> {
         true,
     )
 }
+
+pub(super) fn collect_observations(clock: &mut Value, row: &Value) -> Result<(), String> {
+    if clock["earcon_pcm"].is_null() {
+        clock["earcon_pcm"] = json!([]);
+    }
+    let pcm = row["pcm"].as_array().ok_or("playout: missing receipt observations")?;
+    for frame in pcm {
+        let key = match frame["source"].as_str() {
+            Some("reply") => "pcm",
+            Some("earcon") => "earcon_pcm",
+            _ => return Err("playout: unknown PCM source".into()),
+        };
+        clock[key]
+            .as_array_mut()
+            .ok_or("playout: malformed stored clock")?
+            .push(frame.clone());
+    }
+    let states = row["states"]
+        .as_array()
+        .ok_or("playout: missing receipt observations")?;
+    clock["states"]
+        .as_array_mut()
+        .ok_or("playout: malformed stored clock")?
+        .extend(states.iter().cloned());
+    Ok(())
+}
+
+pub(super) fn connected(clock: &Value) -> bool {
+    clock["states"]
+        .as_array()
+        .is_some_and(|states| states.iter().any(|row| row["state"]["state"] == "connected"))
+}

@@ -164,7 +164,6 @@ impl Case {
             origin,
             origin,
         );
-        crate::lab_run::sim::m2::codex::config::embedded_environment(&mut command, origin);
         command.arg("--sim-clock");
         #[cfg(test)]
         if let Some(fixture) = self.parity {

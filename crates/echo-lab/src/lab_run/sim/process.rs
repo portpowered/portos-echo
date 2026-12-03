@@ -73,11 +73,6 @@ impl Process {
         self.child.id()
     }
 
-    #[cfg(test)]
-    pub(super) fn stderr_summary(&self) -> &'static str {
-        self.diagnostic.summary()
-    }
-
     pub(super) fn exit_summary(&self) -> String {
         self.status.map_or_else(
             || "unavailable".into(),

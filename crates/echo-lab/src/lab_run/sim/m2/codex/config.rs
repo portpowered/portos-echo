@@ -125,3 +125,14 @@ pub(super) fn child_count(pid: u32) -> Result<usize, String> {
     }
     Ok(children.len())
 }
+
+#[cfg(test)]
+pub(super) fn add_retired_keys(root: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("bridge.toml"))
+        .map_err(|_| "m2: cannot open legacy config fixture")?;
+    writeln!(file, "launch = 'standalone'\nbinary = 'absent-private-legacy-binary'")
+        .map_err(|_| "m2: cannot add retired fixture keys")
+}

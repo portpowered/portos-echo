@@ -14,6 +14,7 @@ mod wake;
 
 use super::{
     DEADLINE, oracle,
+    oracle::{collect_observations, connected},
     process_trace::{self, ProcessTrace},
 };
 use crate::lab_run::{
@@ -102,7 +103,14 @@ impl Case {
         }
         let observed = false;
         #[cfg(test)]
-        let observed = observed || self.observe_deprecations(&root.0)?;
+        let observed = if let Some(retired) = self.check_deprecations {
+            if retired {
+                config::add_retired_keys(&root.0)?;
+            }
+            true
+        } else {
+            observed
+        };
         self.bridge
             .insert(Process::start_bridge(&mut command, observed)?)
             .expect("bridge.ready")
@@ -119,20 +127,6 @@ impl Case {
             }
         }
         self.open_screen().await
-    }
-
-    #[cfg(test)]
-    fn observe_deprecations(&self, root: &Path) -> Result<bool, String> {
-        if self.check_deprecations == Some(true) {
-            use std::io::Write as _;
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .open(root.join("bridge.toml"))
-                .map_err(|_| "m2: cannot open legacy config fixture")?;
-            writeln!(file, "launch = 'standalone'\nbinary = 'absent-private-legacy-binary'")
-                .map_err(|_| "m2: cannot add retired fixture keys")?;
-        }
-        Ok(self.check_deprecations.is_some())
     }
 
     async fn open_screen(&mut self) -> Result<(), String> {
@@ -264,7 +258,10 @@ impl Case {
             } else {
                 "empty"
             };
-            if bridge.as_ref().map(Process::stderr_summary) != Some(expected) {
+            if !bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.exit_summary().ends_with(&format!("; diagnostic={expected}")))
+            {
                 errors.push("m2: unexpected retired Codex key diagnostics".into());
             }
         }
@@ -498,36 +495,4 @@ pub(in crate::lab_run::sim) async fn collect_run_playout(
             event => return Err(format!("playout: unexpected bridge clock observation {event:?}")),
         }
     }
-}
-
-fn collect_observations(clock: &mut Value, row: &Value) -> Result<(), String> {
-    if clock["earcon_pcm"].is_null() {
-        clock["earcon_pcm"] = json!([]);
-    }
-    let pcm = row["pcm"].as_array().ok_or("playout: missing receipt observations")?;
-    for frame in pcm {
-        let key = match frame["source"].as_str() {
-            Some("reply") => "pcm",
-            Some("earcon") => "earcon_pcm",
-            _ => return Err("playout: unknown PCM source".into()),
-        };
-        clock[key]
-            .as_array_mut()
-            .ok_or("playout: malformed stored clock")?
-            .push(frame.clone());
-    }
-    let states = row["states"]
-        .as_array()
-        .ok_or("playout: missing receipt observations")?;
-    clock["states"]
-        .as_array_mut()
-        .ok_or("playout: malformed stored clock")?
-        .extend(states.iter().cloned());
-    Ok(())
-}
-
-fn connected(clock: &Value) -> bool {
-    clock["states"]
-        .as_array()
-        .is_some_and(|states| states.iter().any(|row| row["state"]["state"] == "connected"))
 }

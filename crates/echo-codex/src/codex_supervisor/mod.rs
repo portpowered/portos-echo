@@ -18,7 +18,6 @@ pub enum ProcessError {
     InvalidConfig,
     PrivateHome,
     Unavailable,
-    Reap,
     Rpc(RpcError),
 }
 impl fmt::Display for ProcessError {
