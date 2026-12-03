@@ -328,11 +328,12 @@ async fn t3_settings_account_changes_reuse_the_credential_owners() {
         signed_out,
         json!({"version":2,"link_status":"link_required","operation_state":"idle"})
     );
-    fixture.assert_auth(None);
     tokio::time::timeout(OBSERVATION_TIMEOUT, first.read_to_end(&mut vec![]))
         .await
         .unwrap()
         .unwrap();
+    // The running bridge can reacquire its home to check the signed-out account.
+    assert!(!fixture.home().join("auth.json").exists());
     tokio::time::timeout(
         OBSERVATION_TIMEOUT,
         super::super::settings_link::controlled_grant(fixture.root(), address, &mock, epoch, &mut process),
