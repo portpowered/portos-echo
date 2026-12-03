@@ -257,7 +257,8 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone());
     let lips = screen.lips(options.screen);
     let work = work(options, connector, &mut peer, cancelled, &mut view, &requested, &link);
-    let work = crate::bridge_runtime::bridge_screen::captions::scope(captions, work);
+    // Boxed before the caption scope wraps it: the voice future is large.
+    let work = crate::bridge_runtime::bridge_screen::captions::scope(captions, Box::pin(work));
     let work = Box::pin(crate::bridge_world::scope(world, lips, work));
     let (result, settings) = if let Some((service, account)) = service.zip(account) {
         let (result, completion) = Box::pin(service.with_account(account).scope_with_grant(

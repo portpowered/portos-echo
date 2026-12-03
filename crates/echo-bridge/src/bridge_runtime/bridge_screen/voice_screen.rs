@@ -41,7 +41,7 @@ impl VoiceScreen {
     /// Run voice work with the runtime's lip sync and captions bound to it.
     pub async fn scope<F: Future>(&self, work: F) -> F::Output {
         let lips = self.screen.lips(Some(&self.config));
-        let work = captions::scope(self.screen.captions(Some(&self.config), &self.trace), work);
+        let work = captions::scope(self.screen.captions(Some(&self.config), &self.trace), Box::pin(work));
         crate::bridge_world::scope(self.trace.world(), lips, work).await
     }
 

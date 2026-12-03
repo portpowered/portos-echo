@@ -71,12 +71,13 @@ pub fn normalize(trace: &Trace) -> Result<Vec<String>, String> {
         .iter()
         // Reply quality, the bridge's `timing` samples and how long a speech
         // start was latched (`speech.latched`) are measurements, not steps:
-        // their values follow the run's pace.
+        // their values follow the run's pace. So is the reply's caption row
+        // (`caption.reply`), written by the caption task when the reply ends.
         .filter(|record| {
             !incidental_probe(record)
                 && !matches!(
                     record["event"].as_str(),
-                    Some("reply.quality" | "timing" | "speech.latched")
+                    Some("reply.quality" | "timing" | "speech.latched" | "caption.reply")
                 )
         })
         .map(|record| {
