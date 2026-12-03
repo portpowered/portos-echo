@@ -219,20 +219,51 @@ you see?", the voice delegated, the runner called `endpoint_query` and then answ
 the trace had no `endpoint.snapshot_local` or `endpoint.snapshot_capture` row. Neither prompt mentioned the camera,
 and nothing told the agent which Port OS endpoint is the Echo itself.
 
+The owner then used the Echo in person the same day. By voice, they taught the agent about its camera, and the
+runner rewrote both prompts with `prompt_write`. After that the local snapshot worked, but each turn took 13 to 14 s
+from delegation to answer:
+
+| Turn | Before `control` | Capture | After the image |
+| --- | --- | --- | --- |
+| A, 14.0 s | `endpoint_query` by its own endpoint id at +2.7 s returned no results; a second `endpoint_query` by model (about 10k characters) at +5.2 s; `control` at +9.5 s | 1.31 s | 3.1 s |
+| B, 13.1 s | `endpoint_query` by its own id at +2.4 s (2.9k characters); `control` at +8.0 s | 1.46 s: open 14 ms, configured 189, AE settled 777, captured 1190, encoded 1343; `ae=flash_required/searching`; 1440x1080, about 135 KB | 3.7 s |
+
+About 5 to 9 s of each turn is model round trips spent finding its own endpoint. The capture itself fits the 3 s
+window.
+
 So the call admission now adds one line to each prompt while this Echo is paired and has a camera
 (`OwnCamera::guidance`, joined by `Tools::append_guidance` in `admitted_instructions`):
 
 - The runner hears that this device is Port OS endpoint `me/ep/<id>`. The id is the paired id in compact form, so
   the principal never enters the prompt. It also hears that the camera faces the room in front of the screen, and
-  to look by calling `control` on that id with `snapshot/get-snapshot`, payload `{"responseFormat":"BASE64"}`,
-  `waitForResult` true and a new `idempotencyKey`. A closed-shutter refusal means it says the camera is covered.
-  Other cameras, such as a Ring or a TV, are found with `endpoint_query` and snapshotted the same way.
+  to look by calling `control` directly on that id with `snapshot/get-snapshot`, payload
+  `{"responseFormat":"BASE64"}`, `waitForResult` true and a new `idempotencyKey`. It is told not to look itself up
+  with `endpoint_query` first. A closed-shutter refusal means it says the camera is covered. Other cameras, such as
+  a Ring or a TV, are found with `endpoint_query` and snapshotted the same way.
 - The voice hears that a request to look or see, such as "what am I holding" or "read this", goes to the
   background agent with the user's words, and that it never says it can't see.
 
-Unpaired, or without a camera, neither line is added. The id is runtime data: it reaches the model's instructions
-only, never a trace, a document or a test (tests use synthetic ids). The prompt seeds do not change. The next
-camera T5 proves that the real model makes the call.
+The lines are runtime context, not prompt text. They join the admitted prompts after the prompt files are read, as
+the session and Muse guidance do. So a `prompt_write` can neither remove nor duplicate them, and the owner's edited
+prompts stay byte for byte. Unpaired, or without a camera, neither line is added. The id is runtime data: it
+reaches the model's instructions only, never a trace, a document or a test (tests use synthetic ids). The prompt
+seeds do not change. The next camera T5 proves that the real model makes the call first.
+
+Open points from the same evidence:
+
+- **Own id in `endpoint_query`.** The bridge stores the id as the endpoint routes API returns it
+  (`associatedEndpointId`, the full `port1/principals/<principal>/endpoints/<uuid>` form). Port OS MCP tools return
+  and accept compact `me/ep/...` references. An `endpoint_query` filter on `id` with the full form, or with any form
+  the owner dictated, probably matches nothing, which would explain the empty result. This was not checked against
+  Port OS: workers do not use real accounts. The local `control` path accepts both forms, and the instruction now
+  gives the compact one, so the agent no longer needs that query.
+- **Runner effort.** `codex.delegate_effort` is unset on the Echo, so the model's default applies.
+  `bridge.example.toml` already recommends `"low"`. Setting it in the device config would shorten each model round
+  trip. That is an operator setting, so the default does not change here.
+- **Frame size.** A 1440x1080 JPEG of about 135 KB costs well under a second to upload and, by estimate, about 1k to 1.5k image tokens, depending on how the
+  model scales it.
+  Codex's `inputImage` has no detail setting. A smaller frame, such as 1024x768, saves tokens but not round trips.
+  It is a camera app and T5 threshold change (section 6.1 expects `output=1440x1080`), so it is left as an option.
 
 ## 7. Left to the builder
 

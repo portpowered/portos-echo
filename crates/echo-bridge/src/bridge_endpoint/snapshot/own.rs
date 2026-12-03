@@ -62,9 +62,10 @@ impl OwnCamera {
         let runner = format!(
             "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. To see what is \
              in front of you, such as when the user asks what you see, what they are holding, how they look, or to \
-             read something, call control with id {id}, message snapshot/get-snapshot, payload \
+             read something, call control directly with id {id}, message snapshot/get-snapshot, payload \
              {{\"responseFormat\":\"BASE64\"}}, waitForResult true and a new idempotencyKey, then look at the \
-             returned image and answer from it. If the result says the shutter is closed, say the camera is \
+             returned image and answer from it. Do not look this device up with endpoint_query first: this id is \
+             already the one to use. If the result says the shutter is closed, say the camera is \
              covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
              same way with its own id."
         );
