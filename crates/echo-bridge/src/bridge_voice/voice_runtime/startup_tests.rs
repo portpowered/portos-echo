@@ -2,8 +2,7 @@
 use super::Clock;
 use crate::{Error, bridge_operator::codex_host::TEST_LAUNCHER, bridge_voice::Configured};
 use echo_codex::{
-    codex_io::{LocalFuture, LocalProgress, LocalTransport},
-    codex_protocol::{Message, decode_value},
+    codex_io::{LocalFuture, LocalTransport},
     codex_supervisor::{HomeMode, LocalGeneration, LocalHome, LocalLauncher, Supervisor, SupervisorConfig},
 };
 use echo_config::BridgeConfig;
@@ -31,12 +30,18 @@ const CONNECTED: [Command; 4] = [Command::Connect, Command::Capture, Command::Pr
 
 #[path = "device_tests/mod.rs"]
 mod device_tests;
+#[path = "screen_recheck_tests.rs"]
+mod screen_recheck_tests;
+#[path = "startup_transport.rs"]
+mod startup_transport;
+use startup_transport::Transport;
 
 #[derive(Clone, Copy)]
 enum Reply {
     Chatgpt,
     ApiKey,
     SignedOut,
+    SignInWithoutAccount,
     Rejected(&'static str),
     DiscoveryTimeout,
     DiscoveryUnauthorized,
@@ -51,6 +56,8 @@ struct Backend {
     started: AtomicUsize,
     joined: AtomicUsize,
     voice_catalogs: AtomicUsize,
+    login_requests: AtomicUsize,
+    complete_login: Notify,
 }
 
 impl Backend {
@@ -62,6 +69,8 @@ impl Backend {
             started: AtomicUsize::new(0),
             joined: AtomicUsize::new(0),
             voice_catalogs: AtomicUsize::new(0),
+            login_requests: AtomicUsize::new(0),
+            complete_login: Notify::new(),
         })
     }
 
@@ -81,7 +90,7 @@ impl Backend {
         let account = match reply {
             Reply::Chatgpt => chatgpt(),
             Reply::ApiKey => json!({"type":"apiKey"}),
-            Reply::SignedOut => Value::Null,
+            Reply::SignedOut | Reply::SignInWithoutAccount => Value::Null,
             Reply::Rejected(reason) => {
                 return Some(json!({"id":id,"error":{
                     "code":-32000,"message":"synthetic private error","data":{"reason":reason}
@@ -135,7 +144,7 @@ struct Generation {
 
 impl LocalGeneration for Generation {
     fn ready(&mut self) -> LocalFuture<'_, Box<dyn LocalTransport>> {
-        Box::pin(async { Ok(Box::new(Transport(self.backend.clone(), None)) as Box<dyn LocalTransport>) })
+        Box::pin(async { Ok(Box::new(Transport::new(self.backend.clone())) as Box<dyn LocalTransport>) })
     }
 
     fn shutdown(&mut self) -> LocalFuture<'_, ()> {
@@ -143,35 +152,6 @@ impl LocalGeneration for Generation {
             tokio::task::yield_now().await;
             self.backend.joined.fetch_add(1, Ordering::SeqCst);
             Ok(())
-        })
-    }
-}
-
-struct Transport(Arc<Backend>, Option<Message>);
-
-impl LocalTransport for Transport {
-    fn step<'a>(&'a mut self, outgoing: Option<&'a Value>) -> LocalFuture<'a, LocalProgress> {
-        Box::pin(async move {
-            if let Some(request) = outgoing {
-                let id = &request["id"];
-                let response = match request["method"].as_str().unwrap() {
-                    "account/read" => {
-                        assert_eq!(request["params"], json!({"refreshToken":false}));
-                        self.0.read(id).await
-                    }
-                    "thread/realtime/listVoices" => {
-                        self.0.voice_catalogs.fetch_add(1, Ordering::SeqCst);
-                        Some(json!({"id":id,"result":{"voices":{"v3":["maple"]}}}))
-                    }
-                    method => panic!("unexpected startup method {method}"),
-                };
-                self.1 = response.map(decode_value).transpose()?;
-                Ok(LocalProgress::Sent)
-            } else if let Some(reply) = self.1.take() {
-                Ok(LocalProgress::Received(reply))
-            } else {
-                std::future::pending().await
-            }
         })
     }
 }

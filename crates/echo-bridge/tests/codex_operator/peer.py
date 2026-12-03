@@ -5,28 +5,11 @@ import os
 import pathlib
 import socket
 import sys
-import tomllib
 
 home = pathlib.Path(os.environ["CODEX_HOME"])
 mode_file = home.joinpath("mode")
-overrides = {}
-for index, argument in enumerate(sys.argv):
-    if argument == "-c":
-        key, value = sys.argv[index + 1].split("=", 1)
-        assert key not in overrides
-        overrides[key] = tomllib.loads("value=" + value)["value"]
-routing_keys = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-                "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-                "CODEX_REFRESH_TOKEN_URL_OVERRIDE")
-home.joinpath("routing.json").write_text(json.dumps({
-    "config": overrides, "proxy": {key: os.environ[key] for key in routing_keys if key in os.environ}}))
 assert "OPENAI_API_KEY" not in os.environ
 assert "OPENAI_ACCESS_TOKEN" not in os.environ
-screen_recovery = home.joinpath("screen-recovery").is_file()
-if screen_recovery and home.joinpath("peer-pid").exists():
-    # Linux leaves an exited but unreaped process in /proc.
-    previous = int(home.joinpath("peer-pid").read_text())
-    assert not pathlib.Path(f"/proc/{previous}").exists()
 control = socket.socket()
 control.bind(("127.0.0.1", 0))
 control.listen(1)
@@ -38,7 +21,6 @@ lifetime = socket.create_connection(("127.0.0.1", int(lifetime_port.read_text())
 lifetime.sendall(b"O")
 assert lifetime.recv(1) == b"A"
 home.joinpath("peer-port").write_text(str(control.getsockname()[1]))
-home.joinpath("peer-pid").write_text(str(os.getpid()))
 with home.joinpath("launches").open("a") as launches:
     launches.write("started\n")
 
@@ -50,66 +32,14 @@ def emit(value):
 for line in sys.stdin:
     request = json.loads(line)
     method = request["method"]
-    home.joinpath("last-method").write_text(method)
-    with home.joinpath("methods").open("a") as methods:
-        methods.write(method + "\n")
     if method == "initialize":
         assert request["params"]["capabilities"]["experimentalApi"] is True
-        if mode_file.read_text() == "blocked-initialize":
-            connection, _ = control.accept()
-            with connection:
-                connection.recv(64)
         emit({"id": request["id"], "result": {}})
     elif method == "initialized":
         pass
-    elif method == "account/login/start":
-        kind = request["params"]["type"]
-        if kind == "apiKey":
-            assert request["params"]["apiKey"] == "synthetic-nominated-key"
-            emit({"id": request["id"], "result": {"type": "apiKey"}})
-            continue
-        assert kind in ("chatgptDeviceCode", "chatgpt")
-        result = {"type": kind, "loginId": "local-login"}
-        if kind == "chatgptDeviceCode":
-            uri = "https://example.invalid/verify" if screen_recovery else "http://127.0.0.1:12345/verify"
-            code = "TEST-CODE"
-            if screen_recovery and home.joinpath("login-type").exists():
-                uri, code = "https://example.invalid/renew", "NEXT-CODE"
-            result.update(verificationUrl=uri, userCode=code)
-        if screen_recovery:
-            home.joinpath("login-type").write_text(kind)
-        else:
-            result.update(authUrl="http://127.0.0.1:12345/authorize")
-        emit({"id": request["id"], "result": result})
-        emit({"method": "account/login/completed", "params": {
-            "loginId": "foreign-login", "success": True}})
-        connection, _ = control.accept()
-        with connection:
-            outcome = connection.recv(64)
-        if outcome == b"eof":
-            break
-        success = outcome in (b"success", b"success-no-account")
-        if outcome == b"success":
-            home.joinpath("auth.json").write_bytes(b'{"synthetic":"local-only"}\n')
-        emit({"method": "account/login/completed", "params": {
-            "loginId": "local-login", "success": success, "error": "synthetic private error"}})
-    elif method == "account/logout":
-        assert request.get("params") is None
-        assert home.joinpath("mode").read_text() == "screen-account"
-        home.joinpath("auth.json").unlink()
-        emit({"id": request["id"], "result": {}})
     elif method == "account/read":
         assert request["params"] == {"refreshToken": False}
-        mode = mode_file.read_text()
-        if mode == "rejected-account":
-            emit({"id": request["id"], "error": {
-                "code": -32000, "message": "synthetic private error",
-                "data": {"reason": "invalid_token", "detail": "synthetic-provider-private-detail"}}})
-            continue
-        account = {"type": "apiKey"} if mode == "api_key" else {
-            "type": "chatgpt", "email": "synthetic@example.invalid", "planType": "synthetic"}
-        if mode == "signed-out" or (mode == "screen-account" and not home.joinpath("auth.json").is_file()):
-            account = None
+        account = {"type": "chatgpt", "email": "synthetic@example.invalid", "planType": "synthetic"}
         emit({"id": request["id"], "result": {"account": account, "requiresOpenaiAuth": True}})
     elif method == "thread/realtime/listVoices":
         assert request["params"] == {}

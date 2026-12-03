@@ -1,104 +1,13 @@
 //! T3: paired HTTP and app-server handoff through the prebuilt Linux bridge.
 use super::*;
 use reqwest::{Client, StatusCode, Url};
-use tokio::net::TcpListener;
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[path = "screen_signin/embedded.rs"]
 mod embedded;
 
 const CODE: &str = "TEST-CODE";
 const VERIFY: &str = "https://example.invalid/verify"; // lint-rules: allow-literal fake sign-in URI is displayed only
 const EPOCH: &str = "1800000000";
-
-struct Journey {
-    fixture: Fixture,
-    listener: TcpListener,
-    process: Process,
-    client: Client,
-    screen: SocketAddr,
-    trace: PathBuf,
-}
-
-impl Journey {
-    async fn start() -> Self {
-        let fixture = Fixture::new("chatgpt");
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        restart::binary_home(&fixture, port);
-        std::fs::write(fixture.home.join("mode"), "screen-account").unwrap();
-        std::fs::write(fixture.home.join("screen-recovery"), "").unwrap();
-        let process = Process::spawn(super::super::voice_entry::command(&fixture).args([
-            "--live-loopback",
-            "http://127.0.0.1:1",
-            "--model-loopback",
-            "http://127.0.0.1:1",
-            "--sim-clock",
-            "--sim-epoch",
-            EPOCH,
-        ]));
-        let trace = fixture.directory.path().join("trace");
-        let screen = screen_address(&trace, 0).await;
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(OBSERVATION_TIMEOUT)
-            .build()
-            .unwrap();
-        Self {
-            fixture,
-            listener,
-            process,
-            client,
-            screen,
-            trace,
-        }
-    }
-
-    async fn action(&self, action: &Value, token: Option<&str>, origin: Option<&str>) -> StatusCode {
-        post_action(&self.client, self.screen, action, token, origin).await
-    }
-
-    async fn relink(&self) {
-        assert_eq!(
-            self.action(&json!({"action":"relink"}), Some("synthetic-screen-pair"), None)
-                .await,
-            204
-        );
-    }
-
-    async fn health(&self) -> Value {
-        health_snapshot(&self.trace).await
-    }
-
-    fn methods(&self) -> Vec<String> {
-        std::fs::read_to_string(self.fixture.home.join("methods"))
-            .unwrap()
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-
-    fn launches(&self) -> usize {
-        std::fs::read_to_string(self.fixture.home.join("launches"))
-            .unwrap()
-            .lines()
-            .count()
-    }
-
-    async fn finish(&mut self, code: i32) {
-        self.process.finish(code).await;
-        let logs = self.process.stderr().await;
-        let mut stdout = String::new();
-        while let Some(line) = self.process.lines.next_line().await.unwrap() {
-            stdout.push_str(&line);
-            stdout.push('\n');
-        }
-        let trace = std::fs::read_to_string(&self.trace).unwrap();
-        assert_private(&[&logs, &stdout, &trace]);
-        assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(self.listener.poll_accept(cx).is_pending())).await);
-        super::super::host::released(&self.fixture).await;
-    }
-}
 
 async fn post_action(
     client: &Client,
@@ -158,55 +67,4 @@ fn attempt_id(state: &mut Value, number: u64) -> String {
     assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
     state["attempt_id"] = json!(format!("attempt-{number}"));
     id
-}
-
-async fn challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEvents, muted: bool, number: u64) {
-    let mut signin = state(events, "open_ai_signin").await;
-    attempt_id(&mut signin, number);
-    assert_eq!(
-        signin,
-        json!({"state":"open_ai_signin","attempt_id":format!("attempt-{number}"),"user_code":CODE,
-            "verification_uri":VERIFY,"expires_at_unix":1_800_000_300_u64,"muted":muted})
-    );
-    let kind = std::fs::read_to_string(journey.fixture.home.join("login-type")).unwrap();
-    assert_eq!(kind, "chatgptDeviceCode");
-    assert_eq!(
-        journey
-            .methods()
-            .iter()
-            .filter(|method| *method == "account/login/start")
-            .count(),
-        1
-    );
-    assert_eq!(journey.health().await["relink_required"], true);
-}
-
-#[tokio::test]
-#[ignore = "T3 uses a prebuilt Linux bridge, local Python, and paired IPv4 HTTP"]
-async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() {
-    let mut journey = Journey::start().await;
-    let mut events = bridge_wire_screen::ScreenEvents::connect(journey.screen.port()).await;
-    assert_eq!(
-        state(&mut events, "open_ai_relink").await,
-        relink_state("Relink to sign in to ChatGPT.", false)
-    );
-    journey.relink().await;
-    challenge(&journey, &mut events, false, 1).await;
-    journey
-        .fixture
-        .control()
-        .await
-        .write_all(b"success-no-account")
-        .await
-        .unwrap();
-    let unlinked = relink_state("ChatGPT still needs sign-in. Relink to try again.", false);
-    while state(&mut events, "open_ai_relink").await != unlinked {}
-    assert_eq!(journey.health().await["relink_required"], true);
-    assert_eq!(journey.launches(), 3);
-    drop(events);
-    journey.finish(1).await;
-    let rows = trace(&journey.trace);
-    assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 0);
-    let receipt = rows.iter().find(|row| row["event"] == "auth.signin_completed").unwrap();
-    assert_eq!(receipt["reason"], Value::Null);
 }
