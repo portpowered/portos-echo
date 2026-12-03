@@ -71,7 +71,7 @@ fn t3_a2_device_install_preserves_existing_wake_selection_and_model() {
 #[test]
 fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     let mut fixture = Fixture::new(true);
-    let config = legacy_config();
+    let legacy = legacy_config();
     let sets = [
         "last-good/current",
         "last-good/20231114T221320Z",
@@ -80,7 +80,7 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     for set in sets {
         fixture.write(
             &format!("data/local/echo-bridge/private/{set}/bridge.toml"),
-            config.as_bytes(),
+            legacy.as_bytes(),
         );
         fixture.write(
             &format!("data/local/echo-bridge/private/{set}/preferences"),
@@ -109,7 +109,7 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
             b"opaque saved data"
         );
         let old = fixture.path(format!("data/local/echo-bridge/private/{set}/bridge.toml"));
-        assert_eq!(fs::read(old).unwrap(), config.as_bytes());
+        assert_eq!(fs::read(old).unwrap(), legacy.as_bytes());
     }
     let live = private.join("bridge.toml");
     fs::write(&live, "invalid config").unwrap();

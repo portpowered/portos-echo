@@ -85,16 +85,13 @@ pub(super) fn deferral(name: &str) -> &'static str {
 }
 
 pub(super) fn warm_builds() -> [(String, String); 2] {
-    [
-        ("host", 30, "build-host", "host", "build-host-workspace"),
-        ("armv7", 45, "build-echo", "ARMv7", "build-echo"),
-    ]
-    .map(|(id, timeout, target, label, command)| {
+    [("host", 30, "build-host", "host"), ("armv7", 45, "build-echo", "ARMv7")]
+    .map(|(id, timeout, target, label)| {
         let name = format!("warm-embedded-{id}");
         let block = header(&name, &format!("Warm embedded {label} build"), timeout, None)
             + CHECKOUT
             + &format!(
-                "      - uses: ./.github/actions/setup\n        id: setup\n        with:\n          target: {target}\n          warm: 'true'\n      - name: Compile cold {label} dependencies\n        if: steps.setup.outputs.cache-hit != 'true'\n        run: make {command}\n"
+                "      - uses: ./.github/actions/setup\n        with:\n          target: {target}\n          warm: 'true'\n"
             );
         (name, block)
     })

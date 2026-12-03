@@ -267,7 +267,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn retired_launch_keys_are_ignored_and_warn_independently() {
         let load = |codex: &str| BridgeConfig::from_toml_str_with_warnings(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
         let (config, no_warnings) = load("").unwrap();

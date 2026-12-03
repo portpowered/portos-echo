@@ -10,10 +10,6 @@ inputs:
   warm:
     description: Populate the shared compiler cache for this profile
     default: 'false'
-outputs:
-  cache-hit:
-    description: Exact cache match for the selected build profile
-    value: ${{ steps.rust-cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -33,38 +29,41 @@ runs:
       shell: sh
       env:
         BUILD_TARGET: ${{ inputs.target }}
-        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-codex-armv7.sh', 'scripts/build-echo.sh') }}
+        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-codex-armv7.sh', 'scripts/build-echo.sh') }}
       run: |
         make prepare-codex-embed
         source=$(realpath .cache/codex-embed)
-        printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
         case "$BUILD_TARGET" in
           build-echo)
             ndk=${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}
             revision=$(sha256sum "$ndk/source.properties" | cut -d ' ' -f 1)
             printf 'profile=embed-armv7-%s-%s\n' "$revision" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
-            printf 'arm-dir=%s/echo-codex-armv7-%s\n' "$RUNNER_TEMP" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+            arm_dir="$RUNNER_TEMP/echo-codex-armv7-$BUILD_INPUTS"
+            printf 'arm-dir=%s\n' "$arm_dir" >> "$GITHUB_OUTPUT"
             ;;
           build-host|test-sim*|test-unit-screen|e2e-a2ui)
             printf 'profile=embed-host-%s\n' "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
             ;;
         esac
+        printf 'paths<<EOF\ntarget\n~/.cargo/registry\n~/.cargo/git\n%s\n%s\nEOF\n' \
+          "$source" "${arm_dir:-}" >> "$GITHUB_OUTPUT"
+        printf 'CARGO_INCREMENTAL=0\n' >> "$GITHUB_ENV"
+    # rust-cache prunes the prepared Codex path crates under the checkout. Keep
+    # the complete target and its matching sources in the two build profile caches.
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: steps.codex.outputs.profile != ''
+      id: embedded-cache
+      with:
+        path: ${{ steps.codex.outputs.paths }}
+        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
-      id: rust-cache
+      if: steps.embedded-cache.outputs.cache-hit != 'true'
       with:
         # The virtual workspace root is absent from rust-cache's package manifests.
         key: ${{ inputs.target }}-${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
-        shared-key: ${{ steps.codex.outputs.profile }}
-        cache-workspace-crates: ${{ steps.codex.outputs.profile != '' }}
-        cache-directories: |
-          ${{ steps.codex.outputs.profile != '' && steps.codex.outputs.source || '' }}
-          ${{ steps.codex.outputs.arm-dir }}
-        # Runner image rollouts change the environment hash and split every cache in two;
-        # the pinned toolchain is in the key instead.
+        # The pinned toolchain is in the key, independent of runner image rollouts.
         add-rust-environment-hash-key: false
-        # A single producer per profile saves the shared cache, including on a cold PR.
-        # Keep separate caches main-only and avoid writes from parallel consumers.
-        save-if: ${{ inputs.warm == 'true' || (steps.codex.outputs.profile == '' && github.ref == 'refs/heads/main') }}
+        save-if: ${{ steps.codex.outputs.profile == '' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
       shell: sh
       run: cargo fetch --locked
@@ -77,6 +76,22 @@ runs:
         rustup target add armv7-linux-androideabi
         config=$(sh scripts/prepare-codex-embed-armv7.sh)
         printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
+    - name: Compile cold embedded dependencies
+      if: inputs.warm == 'true' && steps.embedded-cache.outputs.cache-hit != 'true'
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+      shell: sh
+      run: |
+        case "$BUILD_TARGET" in
+          build-host) cargo build --workspace --locked ;;
+          build-echo) make build-echo ;;
+          *) exit 2 ;;
+        esac
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: inputs.warm == 'true' && steps.embedded-cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.codex.outputs.paths }}
+        key: ${{ steps.embedded-cache.outputs.cache-primary-key }}
     - name: Shell tools
       if: contains(fromJSON('["fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519

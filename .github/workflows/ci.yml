@@ -19,13 +19,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
-        id: setup
         with:
           target: build-host
           warm: 'true'
-      - name: Compile cold host dependencies
-        if: steps.setup.outputs.cache-hit != 'true'
-        run: make build-host-workspace
   warm-embedded-armv7:
     name: Warm embedded ARMv7 build
     runs-on: ubuntu-latest
@@ -36,13 +32,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
-        id: setup
         with:
           target: build-echo
           warm: 'true'
-      - name: Compile cold ARMv7 dependencies
-        if: steps.setup.outputs.cache-hit != 'true'
-        run: make build-echo
   test-unit-rust:
     name: test-unit-rust ${{ matrix.shard }}/4
     runs-on: ubuntu-latest

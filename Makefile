@@ -5,7 +5,7 @@ COVERAGE_BASE ?= origin/main
 # Select the bridge feature for the Rust quality and simulation entry points.
 ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARGO_FEATURES)")
 # Audit each shipped graph independently. On Windows only echo-setup ships.
-ECHO_DENY_TARGET ?= x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-msvc
+ECHO_DENY_TARGETS = $(or $(strip $(ECHO_DENY_TARGET)),x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-gnu x86_64-pc-windows-msvc)
 
 .PHONY: fmt-check lint-shape lint lint-rust lint-deps lint-rules lint-scripts-web lint-docs lint-docs-online lint-ci-parity lint-self-tests test-unit test-contract test-sim test-sim-suites test-sim-host test-concurrency coverage deps-fresh build-host ci
 .NOTPARALLEL: lint ci
@@ -25,7 +25,7 @@ lint-rust:
 
 lint-deps:
 	cargo xtask lint-deps
-	for target in $(ECHO_DENY_TARGET); do cargo deny --offline --locked --target "$$target" $(ECHO_FEATURE_ARGS) check || exit "$$?"; done
+	for target in $(ECHO_DENY_TARGETS); do cargo deny --offline --locked --target "$$target" $(ECHO_FEATURE_ARGS) check || exit "$$?"; done
 
 lint-rules:
 	cargo xtask lint-rules && python scripts/lint_secrets.py
@@ -191,7 +191,7 @@ build-host: build-host-workspace test-echo-install
 build-host-workspace:
 	cargo build --workspace --locked $(ECHO_FEATURE_ARGS)
 	git diff --exit-code HEAD -- Cargo.lock
-	$(MAKE) check-echo-screen
+	$(MAKE) check-echo-screen ECHO_SCREEN_INSTALL_PREBUILT=1
 
 # ECHO_INSTALL_PART=K/2 runs one of the installer test's two case groups; unset, it runs both.
 ECHO_INSTALL_PART ?=
@@ -211,7 +211,7 @@ test-echo-screen-url:
 
 .PHONY: test-echo-screen-install check-echo-screen
 test-echo-screen-install:
-	cargo build --offline --locked -p echo-lab --bin echo-lab-fake-adb
+	if [ "$(ECHO_SCREEN_INSTALL_PREBUILT)" != 1 ]; then cargo build --offline --locked -p echo-lab --bin echo-lab-fake-adb; fi
 	python tests/test_echo_screen_install.py
 
 check-echo-screen: build-echo-screen test-echo-screen-jvm test-echo-screen-url test-echo-screen-install

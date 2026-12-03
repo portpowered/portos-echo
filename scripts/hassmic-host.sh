@@ -59,7 +59,7 @@ build_vendored() {
 }
 publish() {
   [ -x "$built" ] || fail 'build did not produce an executable'
-  cp "$built" "$lock/hassmic-host"
+  cp -- "$built" "$lock/hassmic-host"
   # The simulator is copied at each isolated launch. Keep only runtime sections.
   if [ -z "$mode" ]; then
     strip "$lock/hassmic-host"

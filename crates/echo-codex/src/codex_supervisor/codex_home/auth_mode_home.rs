@@ -29,10 +29,10 @@ impl Install {
     }
 
     fn take(&self, mode: HomeMode) -> Result<LocalHome, ProcessError> {
-        self.take_at(self.base(), mode)
+        Self::take_at(self.base(), mode)
     }
 
-    fn take_at(&self, base: PathBuf, mode: HomeMode) -> Result<LocalHome, ProcessError> {
+    fn take_at(base: PathBuf, mode: HomeMode) -> Result<LocalHome, ProcessError> {
         let mut config = SupervisorConfig::new(base);
         config.home_mode = mode;
         LocalHome::reserve(&config)
@@ -86,7 +86,7 @@ fn refuses_relative_unowned_and_repository_homes() -> Result<(), Box<dyn std::er
         install.root.ancestors().last().unwrap().to_path_buf(),
     ] {
         assert!(matches!(
-            install.take_at(path, HomeMode::Single),
+            Install::take_at(path, HomeMode::Single),
             Err(ProcessError::PrivateHome)
         ));
     }
@@ -122,7 +122,7 @@ fn refuses_unsafe_base_home_entries() -> Result<(), Box<dyn std::error::Error>> 
     symlink(&base, &alias)?;
     for path in [alias.clone(), alias.join("new-home")] {
         assert!(matches!(
-            install.take_at(path, HomeMode::Single),
+            Install::take_at(path, HomeMode::Single),
             Err(ProcessError::PrivateHome)
         ));
     }
@@ -145,7 +145,7 @@ fn selects_custom_sibling_and_cleans_only_owned_auth() -> Result<(), Box<dyn std
     assert_eq!(owner.path().metadata().unwrap().permissions().mode() & 0o777, 0o700);
     drop(owner);
     assert!(matches!(
-        install.take_at(install.api(), HomeMode::Single),
+        Install::take_at(install.api(), HomeMode::Single),
         Err(ProcessError::PrivateHome)
     ));
     fs::write(install.api().join("auth.json"), b"synthetic API auth").unwrap();
@@ -165,7 +165,7 @@ fn chatgpt_uses_existing_home_when_sibling_name_exceeds_the_filesystem_limit() -
 {
     let install = Install::new()?;
     let base = install.root.join("h".repeat(248));
-    drop(install.take_at(base.clone(), HomeMode::Single)?);
+    drop(Install::take_at(base.clone(), HomeMode::Single)?);
     let auth = base.join("auth.json");
     fs::write(&auth, CHATGPT_AUTH)?;
     let sibling = api_path(&base)?;
@@ -173,11 +173,11 @@ fn chatgpt_uses_existing_home_when_sibling_name_exceeds_the_filesystem_limit() -
         fs::symlink_metadata(sibling).unwrap_err().kind(),
         ErrorKind::InvalidFilename
     );
-    let chatgpt = install.take_at(base.clone(), HomeMode::Chatgpt)?;
+    let chatgpt = Install::take_at(base.clone(), HomeMode::Chatgpt)?;
     assert_eq!(chatgpt.path(), base);
     drop(chatgpt);
     assert!(matches!(
-        install.take_at(base, HomeMode::ApiKey),
+        Install::take_at(base, HomeMode::ApiKey),
         Err(ProcessError::PrivateHome)
     ));
     assert!(fs::read(auth)? == CHATGPT_AUTH);
