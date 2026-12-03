@@ -152,7 +152,7 @@ impl Fixture {
         config
     }
 
-    fn owner(&self, home: &str, first: Startup, receipts: &Receipts) -> Result<Supervisor, ProcessError> {
+    fn owner(&self, home: &str, first: Startup, receipts: &Receipts) -> std::result::Result<Supervisor, ProcessError> {
         Supervisor::new_local(
             self.config(home),
             Launcher {
