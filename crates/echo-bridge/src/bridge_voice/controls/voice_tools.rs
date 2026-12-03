@@ -149,6 +149,8 @@ pub(super) struct Tools {
     own_camera: Option<crate::bridge_endpoint::OwnCamera>,
     trace: Option<Trace>,
     a2ui: Option<A2ui>,
+    /// A page that draws A2UI was attached when this call started.
+    screen_offered: bool,
 }
 
 impl Tools {
@@ -172,6 +174,7 @@ impl Tools {
             own_camera: None,
             trace: None,
             a2ui: None,
+            screen_offered: false,
         }
     }
 
@@ -241,11 +244,26 @@ impl Tools {
         });
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
-        self.skills.with_screen(self.a2ui.as_ref().map(A2ui::skill));
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
         Ok(())
+    }
+
+    /// Offer this call the screen tools and the built-in echo-screen skill
+    /// only while a page that draws A2UI is attached; a headless screen cannot
+    /// honour them (4.4). Once per call, before its instructions and catalog.
+    pub(in crate::bridge_voice) async fn offer_screen(&mut self) {
+        self.screen_offered = match &self.a2ui {
+            Some(a2ui) => a2ui.attached().await,
+            None => false,
+        };
+        let offered = self.a2ui.as_ref().filter(|_| self.screen_offered);
+        if let Some(a2ui) = offered {
+            a2ui.offered();
+        }
+        let skill = offered.map(A2ui::skill);
+        self.skills.with_screen(skill);
     }
 
     pub fn grant(&self) -> Option<Arc<bridge_mcp::Grant>> {
@@ -269,12 +287,7 @@ impl Tools {
         // Link can complete through the operator endpoint before the first wake.
         // Discovery occurs once, before thread/start, and never grants authority.
         let mut local = session_specs().to_vec();
-        // Screen tools only while a page that draws A2UI is attached at
-        // thread/start; a headless screen cannot honour them (4.4).
-        if let Some(a2ui) = &self.a2ui
-            && a2ui.attached().await
-        {
-            a2ui.offered();
+        if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
             local.extend(a2ui.specs());
         }
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
