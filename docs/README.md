@@ -69,6 +69,7 @@ status: active; documentation index
 - [Single-binary quick start](design/2026-11-22-single-binary-quickstart.md)
 - [The Echo as a Muse gadget](design/2026-11-22-muse-direct-gadget.md)
 - [The Echo's camera through Port OS](design/2026-12-02-echo-camera-via-portos.md)
+- [Agent-driven screen content with A2UI](design/2026-12-02-a2ui-screen.md)
 
 ## Checking documentation
 
