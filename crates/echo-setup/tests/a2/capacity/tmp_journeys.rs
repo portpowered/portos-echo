@@ -57,7 +57,7 @@ fn probe(fixture: &Fixture, route: &[&str]) -> Result<Output> {
 
 fn assert_frame(output: Output, carry: u64, marker: bool) -> Result {
     assert_eq!(output.status.code(), Some(0));
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, b"");
     let marker = if marker { "codex-home/tmp_pruned=1\n" } else { "" };
     let stdout = String::from_utf8(output.stdout)?;
     assert_eq!(
@@ -70,7 +70,8 @@ fn assert_frame(output: Output, carry: u64, marker: bool) -> Result {
 
 fn assert_refused(output: &Output) {
     assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, b"");
+    assert_eq!(output.stderr, b"");
 }
 
 #[test]
