@@ -400,11 +400,7 @@ fn admitted_instructions(
     let (now, zone) = (clock(), call.time_zone);
     let mut runner = super::voice_config::call_instructions(&runner, now, zone)?;
     if let Some(tools) = tools {
-        tools.skills.append_instructions(&mut runner);
-        if tools.muse_enabled() {
-            voice.push_str("\n\nHand off an explicit request to use Muse and wait for its result.");
-            runner.push_str("\n\nWhen the user asks to use Muse, call ask_muse with the request itself. Leave transcripts, credentials, and unrelated context out of the request. Relay the tool's outcome honestly.");
-        }
+        tools.append_guidance(&mut runner, &mut voice);
     }
     Ok((runner, super::voice_config::call_instructions(&voice, now, zone)?))
 }

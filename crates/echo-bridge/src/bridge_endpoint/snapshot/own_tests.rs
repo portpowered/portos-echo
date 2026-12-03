@@ -214,3 +214,32 @@ async fn t3_own_snapshot_with_the_shutter_closed_is_the_portos_refusal_without_a
             .contains("\"INVALID_VALUE\"")
     );
 }
+
+#[test]
+fn own_endpoint_guidance_names_the_compact_id_only_while_paired_with_a_camera() {
+    assert_eq!(compact(FULL).as_deref(), Some(COMPACT));
+    let (upper, longer) = (FULL.to_uppercase(), format!("{FULL}/x"));
+    for id in [COMPACT, "", upper.as_str(), longer.as_str()] {
+        assert_eq!(compact(id), None, "{id}");
+    }
+    let (own, _) = own_camera(Some(FULL));
+    let (runner, voice) = own.guidance().unwrap();
+    assert!(runner.starts_with(&format!("This device is Port OS endpoint {COMPACT}. Its camera faces the room")));
+    assert!(runner.contains(&format!(
+        "call control with id {COMPACT}, message snapshot/get-snapshot, payload {{\"responseFormat\":\"BASE64\"}}, \
+         waitForResult true and a new idempotencyKey"
+    )));
+    assert!(runner.contains("If the result says the shutter is closed, say the camera is covered."));
+    assert!(runner.contains("find it with endpoint_query and snapshot it the same way"));
+    // The principal in the full id stays out of the instructions.
+    assert!(!runner.contains("p-synthetic") && !voice.contains("me/ep/"));
+    assert_eq!(voice, VOICE_GUIDANCE);
+    // The advertised call is the one this device serves itself.
+    let call = json!({"id": COMPACT, "message": "snapshot/get-snapshot",
+        "payload": {"responseFormat": "BASE64"}, "waitForResult": true, "idempotencyKey": "k-1"});
+    assert_eq!(own.admits(CONTROL, &call), Some((COMPACT, json!({"responseFormat": "BASE64"}))));
+    let (unpaired, _) = own_camera(None);
+    assert_eq!(unpaired.guidance(), None);
+    let (_, paired) = watch::channel(Some(FULL.to_owned()));
+    assert_eq!(OwnCamera::new(Camera::default(), paired).guidance(), None);
+}

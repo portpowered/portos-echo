@@ -180,6 +180,7 @@ The screen app holds `android.permission.CAMERA` (granted).
 | T3 | Through the dispatcher, `control` naming this Echo comes back as one `InputImage` whose data URL decodes to the camera's exact bytes; Port OS sees no `control` call; the trace has no frame (`t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes`) |
 | T3 | A tool result that hands the model an image leaves one `item/tool/image` row with the media type and decoded size, never the frame |
 | T3 (JVM, `CameraTest`) | The decoded size and luma mean and spread of the sent JPEG end the signed capture report; black, white and two-tone samples give the expected luma |
+| T3 | While paired with a camera, the assembled runner instructions carry one own-endpoint line naming the stored id in compact form and the `control` call that snapshots it, and the voice is told to hand a request to look to the runner; unpaired, or without a camera, neither is added (`own_endpoint_guidance_names_the_compact_id_only_while_paired_with_a_camera`, `admitted_instructions_name_the_own_endpoint_only_while_paired`) |
 | T0 (`scripts/e2e/test_camera_t5.py`) | The T5 checks pass a lit local still handed to the model, and fail a black, blown or flat frame, an unsettled or slow still, other bytes handed to the model, a Port OS-served snapshot, a refusal in the reply, and any frame in the trace |
 | T5 (coordinator) | Section 6.1: the end-to-end proof that a capture works, from the trace and from numbers the app measured on the Echo |
 
@@ -210,6 +211,28 @@ Run it after the install, with the bridge paired and the screen app restarted. F
 
 Each phase ends `camera-t5 PHASE: PASS (n/n)`. The bench numbers also set the warm-up frame cap and the still's
 time reserve (section 7).
+
+### 6.2 How the agent learns its own endpoint
+
+The first camera T5 (release d9de92f1, 2026-12-03) found a gap the scripted T3 model could not show. Asked "what do
+you see?", the voice delegated, the runner called `endpoint_query` and then answered without any `control` call:
+the trace had no `endpoint.snapshot_local` or `endpoint.snapshot_capture` row. Neither prompt mentioned the camera,
+and nothing told the agent which Port OS endpoint is the Echo itself.
+
+So the call admission now adds one line to each prompt while this Echo is paired and has a camera
+(`OwnCamera::guidance`, joined by `Tools::append_guidance` in `admitted_instructions`):
+
+- The runner hears that this device is Port OS endpoint `me/ep/<id>`. The id is the paired id in compact form, so
+  the principal never enters the prompt. It also hears that the camera faces the room in front of the screen, and
+  to look by calling `control` on that id with `snapshot/get-snapshot`, payload `{"responseFormat":"BASE64"}`,
+  `waitForResult` true and a new `idempotencyKey`. A closed-shutter refusal means it says the camera is covered.
+  Other cameras, such as a Ring or a TV, are found with `endpoint_query` and snapshotted the same way.
+- The voice hears that a request to look or see, such as "what am I holding" or "read this", goes to the
+  background agent with the user's words, and that it never says it can't see.
+
+Unpaired, or without a camera, neither line is added. The id is runtime data: it reaches the model's instructions
+only, never a trace, a document or a test (tests use synthetic ids). The prompt seeds do not change. The next
+camera T5 proves that the real model makes the call.
 
 ## 7. Left to the builder
 

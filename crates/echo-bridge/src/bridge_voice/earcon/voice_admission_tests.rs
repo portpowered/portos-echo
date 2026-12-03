@@ -432,3 +432,35 @@ pub(crate) async fn endpoint_fixture(
     health.close().await;
     result
 }
+
+/// The assembled runner instructions name this Echo's own Port OS endpoint
+/// by its stored (synthetic) id only while it is paired, and the voice is
+/// told to hand a request to look to the runner; unpaired adds neither.
+#[test]
+fn admitted_instructions_name_the_own_endpoint_only_while_paired() {
+    use crate::bridge_endpoint::own_tests::{COMPACT, FULL, own_camera};
+    let text = include_str!("../../../../../examples/bridge.example.toml");
+    let config = echo_config::BridgeConfig::from_toml_str(text).unwrap();
+    let options = options();
+    let assemble = |endpoint: Option<&str>| {
+        let (own, _) = own_camera(endpoint);
+        let tools =
+            super::super::voice_tools::Tools::new(&config, std::sync::Arc::new(|| 0)).with_own_camera(Some(own));
+        admitted_instructions(&options.call, Some(&tools), || std::time::UNIX_EPOCH, &mut None).unwrap()
+    };
+    let (runner, voice) = assemble(Some(FULL));
+    let line = format!("This device is Port OS endpoint {COMPACT}.");
+    assert_eq!(runner.matches(&line).count(), 1);
+    assert_eq!(runner.matches(&format!("call control with id {COMPACT}")).count(), 1);
+    assert_eq!(voice.matches("delegate it with the user's exact words").count(), 1);
+    assert!(voice.contains("Never say you can't see.") && !voice.contains(COMPACT));
+    let (unpaired_runner, unpaired_voice) = assemble(None);
+    for absent in ["Port OS endpoint", "snapshot/get-snapshot", "me/ep/"] {
+        assert!(!unpaired_runner.contains(absent), "{absent}");
+    }
+    assert!(!unpaired_voice.contains("can look through"));
+    // Paired only adds the two lines: the admitted prompts stay byte for byte.
+    let (runner_line, voice_line) = own_camera(Some(FULL)).0.guidance().unwrap();
+    assert_eq!(runner, format!("{unpaired_runner}\n\n{runner_line}"));
+    assert_eq!(voice.replacen(&format!("\n\n{voice_line}"), "", 1), unpaired_voice);
+}

@@ -18,6 +18,10 @@ use tokio::{sync::watch, time::Instant};
 const CONTROL: &str = "control";
 const INTERFACE: &str = "snapshot";
 const MESSAGE: &str = "get-snapshot";
+/// The voice hands every request to look to the runner, which holds the camera.
+const VOICE_GUIDANCE: &str = "This device has a camera the background agent can look through. When the user asks \
+     you to look or see, such as what do you see, what am I holding, how do I look, or read this, delegate it with \
+     the user's exact words and wait for its result. Never say you can't see.";
 
 /// A cloneable view of the endpoint's camera and its paired endpoint id.
 #[derive(Clone)]
@@ -45,6 +49,26 @@ impl OwnCamera {
             Some(payload) => payload.clone(),
         };
         (names_endpoint(id, &own) && names_snapshot(message)).then_some((id, payload))
+    }
+
+    /// The runner and voice lines that tell the agent this device is its
+    /// own Port OS endpoint and how to look through its camera, or `None`
+    /// while it is unpaired or has no camera. The id is runtime data: it goes
+    /// to the model's instructions only, never to a trace.
+    pub(crate) fn guidance(&self) -> Option<(String, String)> {
+        self.camera.source.as_ref()?;
+        let own = self.endpoint.borrow().clone()?;
+        let id = compact(&own).unwrap_or(own);
+        let runner = format!(
+            "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. To see what is \
+             in front of you, such as when the user asks what you see, what they are holding, how they look, or to \
+             read something, call control with id {id}, message snapshot/get-snapshot, payload \
+             {{\"responseFormat\":\"BASE64\"}}, waitForResult true and a new idempotencyKey, then look at the \
+             returned image and answer from it. If the result says the shutter is closed, say the camera is \
+             covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
+             same way with its own id."
+        );
+        Some((runner, VOICE_GUIDANCE.into()))
     }
 
     /// Capture under the endpoint camera's rules and answer as Port OS would.
@@ -78,12 +102,11 @@ impl OwnCamera {
 
 /// The compact (`me/ep/<base64url UUID>`) or full form of the paired id.
 fn names_endpoint(id: &str, own: &str) -> bool {
-    if id == own {
-        return true;
-    }
-    let Some(compact) = id.strip_prefix("me/ep/") else {
-        return false;
-    };
+    id == own || (id.starts_with("me/ep/") && compact(own).is_some_and(|compact| compact == id))
+}
+
+/// The compact form of a full, canonical lower-case paired id.
+fn compact(own: &str) -> Option<String> {
     let mut segments = own.split('/');
     let full = (
         segments.next(),
@@ -93,9 +116,12 @@ fn names_endpoint(id: &str, own: &str) -> bool {
         segments.next(),
     );
     let (Some("port1"), Some("principals"), Some(_), Some("endpoints"), Some(uuid)) = full else {
-        return false;
+        return None;
     };
-    segments.next().is_none() && uuid_bytes(uuid).is_some_and(|bytes| URL_SAFE_NO_PAD.encode(bytes) == compact)
+    if segments.next().is_some() {
+        return None;
+    }
+    uuid_bytes(uuid).map(|bytes| format!("me/ep/{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 
 /// The canonical lower-case UUID text as 16 bytes.
