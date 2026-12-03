@@ -4,6 +4,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The screen module with one build-only change: the device role names the
+/// folder of the screen UI it extracted from its own binary, instead of the
+/// folder next to the executable that the fork's bundles used.
+pub fn screen(vendor: &Path, out: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let mut source = fs::read_to_string(vendor.join("src/hassmic/screen.c"))?;
+    let upstream = "static const char *next_to_me(const char *file, char *buf, size_t n)
+{
+";
+    if source.matches(upstream).count() != 1 {
+        return Err("hassmic screen no longer contains exactly one `next_to_me`".into());
+    }
+    source = source.replacen(upstream, SCREEN_DIR, 1);
+    let screen = out.join("hassmic_screen.c");
+    fs::write(&screen, source)?;
+    Ok(screen)
+}
+
+const SCREEN_DIR: &str = r#"static const char *echo_screen_dir;
+void echo_hassmic_screen_dir(const char *dir) { echo_screen_dir = dir; }
+
+static const char *next_to_me(const char *file, char *buf, size_t n)
+{
+    if (echo_screen_dir) { snprintf(buf, n, "%s/%s", echo_screen_dir, file); return buf; }
+"#;
+
 // Keep the pinned source available for comparisons. These build-only changes
 // stop the shared dispatcher from selecting excluded optional services.
 pub fn source(vendor: &Path, out: &Path) -> Result<PathBuf, Box<dyn Error>> {

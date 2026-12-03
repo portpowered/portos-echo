@@ -56,9 +56,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .file(main)
         .define("main", "echo_hassmic_main")
         .try_compile("echo_hassmic_entry")?;
-    compile_satellite(&mut build, &vendor, &local, if athena { HOST } else { ATHENA })?;
+    let screen = entry::screen(&vendor, out)?;
+    compile_satellite(&mut build, &vendor, &local, &screen, if athena { HOST } else { ATHENA })?;
     if athena {
         android::wifi_dex(Path::new(&manifest), out)?;
+        android::screen_ui(&vendor, Path::new(&manifest), out)?;
         android::link(&vendor, out)?;
     } else {
         for library in ["pthread", "m", "dl"] {
@@ -72,6 +74,7 @@ fn compile_satellite(
     build: &mut cc::Build,
     vendor: &Path,
     local: &Path,
+    screen: &Path,
     other_backend: &[&str],
 ) -> Result<(), Box<dyn Error>> {
     let manifest = fs::read_to_string(vendor.join("sources.sha256"))?;
@@ -83,8 +86,16 @@ fn compile_satellite(
                 .file_name()
                 .and_then(OsStr::to_str)
                 .ok_or("missing hassmic filename")?;
-            if !["main.c", "proto_wyoming.c"].contains(&basename) && !other_backend.contains(&basename) {
-                build.file(vendor.join(path));
+            // src/ui is the screen UI's own library (libhmui.so), never the satellite's.
+            if !path.starts_with("src/ui")
+                && !["main.c", "proto_wyoming.c"].contains(&basename)
+                && !other_backend.contains(&basename)
+            {
+                build.file(if basename == "screen.c" {
+                    screen.to_path_buf()
+                } else {
+                    vendor.join(path)
+                });
             }
         }
     }

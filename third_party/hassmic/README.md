@@ -24,6 +24,7 @@ firmware and never runs in the build or CI. The build consumes the pinned
 | Inventory paths | Licence and role |
 | --- | --- |
 | `LICENSE`, `src/hassmic/*`, `src/include/*`, `devices/athena/board.c`, `devices/athena/stubs/*.syms`, `tools/mkstubs.sh.txt` | Upstream MIT. The headers also include declarations required by common satellite code whose optional implementations are absent. |
+| `src/ui/*` | Upstream MIT. The screen UI: the device role builds it as `libhmui.so`, embeds it with its loader dex (`crates/echo-device-sys/build/screen/Screen.java`) and extracts both at start. It is never linked into the satellite. |
 | `src/third_party/monocypher.c`, `src/third_party/monocypher.h` | BSD-2-Clause or CC0-1.0 as declared in both files. The shared dispatcher links the arbitration helpers, which reference Monocypher even though Wyoming has no arbitration callback. |
 | `src/third_party/minimp3.h` | CC0-1.0. `sounds.c` uses it to decode the satellite's sounds. A local translation unit provides the implementation that the fork builds in its ESPHome source. |
 

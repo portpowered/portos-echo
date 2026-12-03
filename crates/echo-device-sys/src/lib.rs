@@ -2,6 +2,7 @@
 
 mod core;
 mod listener;
+pub mod screen_ui;
 mod wire;
 
 pub use core::{Action, Core, Protocol};
@@ -38,6 +39,8 @@ static ENTERED: AtomicBool = AtomicBool::new(false);
 #[expect(unsafe_code, reason = "The satellite exposes a process entry through C")]
 unsafe extern "C" {
     fn echo_hassmic_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+    #[cfg(target_os = "android")]
+    fn echo_hassmic_screen_dir(dir: *const c_char);
 }
 
 #[derive(Debug)]
@@ -73,6 +76,8 @@ pub fn run(
         return Err(Error::AlreadyEntered);
     }
     listener::select(socket, wifi);
+    #[cfg(target_os = "android")]
+    screen();
     core::register(protocol);
     #[expect(unsafe_code, reason = "Enter the C satellite once with owned mutable argv")]
     // SAFETY: argc is the checked count before the NULL sentinel. C may reorder
@@ -81,4 +86,51 @@ pub fn run(
     let status = unsafe { echo_hassmic_main(count, pointers.as_mut_ptr()) };
     listener::cleanup();
     std::process::exit(status);
+}
+
+/// Extracts the embedded screen UI and points the satellite at it. Without it
+/// the satellite looks next to its executable, as the fork's bundles did.
+#[cfg(target_os = "android")]
+fn screen() {
+    use std::{io::Write, path::Path};
+    let mut log = std::io::stderr().lock();
+    let state =
+        std::env::var_os("HASSMIC_STATE").map_or_else(|| PathBuf::from("/data/local/hassmic/state"), PathBuf::from);
+    match screen_ui::default_home(&state, screen_ui::HOME_PACKAGE) {
+        Ok(true) => {
+            let _ = writeln!(log, "hassmic: screen home app set to {}", screen_ui::HOME_PACKAGE);
+        }
+        Ok(false) => (),
+        Err(error) => {
+            let _ = writeln!(log, "hassmic: screen home app not set: {error}");
+        }
+    }
+    let dir = Path::new(screen_ui::DIR);
+    match screen_ui::extract(dir, &screen_ui::FILES) {
+        Ok(digests) => {
+            let Ok(path) = CString::new(screen_ui::DIR) else {
+                return;
+            };
+            let files = screen_ui::FILES
+                .iter()
+                .zip(&digests)
+                .map(|((name, _), digest)| format!("{name} sha256={digest}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                log,
+                "hassmic: screen UI from echo-bridge in {} ({files})",
+                screen_ui::DIR
+            );
+            // The satellite keeps the pointer for the life of the process.
+            let path: &'static CString = Box::leak(Box::new(path));
+            #[expect(unsafe_code, reason = "Name the screen UI folder before the satellite starts")]
+            // SAFETY: called once, before any native thread starts; the string is
+            // NUL-terminated and leaked, so it outlives every reader.
+            let () = unsafe { echo_hassmic_screen_dir(path.as_ptr()) };
+        }
+        Err(error) => {
+            let _ = writeln!(log, "hassmic: embedded screen UI unavailable: {error}");
+        }
+    }
 }
