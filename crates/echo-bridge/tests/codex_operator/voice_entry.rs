@@ -357,7 +357,7 @@ async fn refuses_mismatched_proxy(fixture: &EmbeddedVoice, model: &str) {
     assert!(process.lines.next_line().await.unwrap().is_none());
     assert_no_dial(&fixture.satellite).await;
     assert_eq!(fixture.refreshes(), 0);
-    fixture.assert_released();
+    fixture.assert_unadmitted();
     let path = fixture.root().join("trace");
     if path.exists() {
         assert!(trace(&path).iter().all(|row| row["event"] != "bridge.ready"));

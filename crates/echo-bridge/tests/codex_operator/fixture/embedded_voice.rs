@@ -191,6 +191,10 @@ impl EmbeddedVoice {
         }
     }
 
+    pub fn assert_unadmitted(&self) {
+        self.assert_auth(self.auth.as_deref());
+    }
+
     pub(in crate::codex_operator) fn assert_issued_auth(&self, issued: &Value) {
         let lease = LocalHome::reserve(&self.owner).unwrap();
         let auth: Value = serde_json::from_slice(&std::fs::read(lease.path().join("auth.json")).unwrap()).unwrap();
