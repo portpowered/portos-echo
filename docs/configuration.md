@@ -439,6 +439,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `screen.captions` | Boolean, default `true`: show the agent's speech in a strip at the bottom of the screen, timed to the audio like lip sync. `false` sends no caption events. Caption text never reaches the trace. See [captions](design/2026-12-02-agent-captions.md). | restart / yes |
 | `screen.caption_readings` | `"auto"` (default) or `"off"`: whether Chinese, Japanese and Korean captions carry ruby readings (pinyin, hiragana, Revised Romanization). | restart / yes |
 | `screen.caption_linger_ms` | Integer 0 to 60000, default `2500`: how long the last caption stays after the reply's audio ends. A barge-in cut, mute, run end or a screen that hides the face clears it at once. | restart / no |
+| `screen.surface_idle_seconds` | Integer 1 to 4294967295, default `300`: an agent screen surface (A2UI) that nobody touched for this many seconds is closed and the face returns. A tap, a gallery move or a page action counts as a touch. | restart / no |
 | `screen_pack` | Sparse settings.toml root only: omitted chooses highest installed template, empty string disables packs, exact local name or name@version selects installed data. Never triggers a voice restart. | selection save / no |
 | `audit` | Required audit table. | restart / no |
 | `audit.log_dir` | Required literal directory path; runtime creates private audit files. | restart / no |

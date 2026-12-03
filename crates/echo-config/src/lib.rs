@@ -315,6 +315,8 @@ pub struct ScreenConfig {
     pub caption_readings: CaptionReadings,
     /// How long the last line stays after the reply's audio ends.
     pub caption_linger_ms: u32,
+    /// An agent surface with no touch for this long is closed.
+    pub surface_idle_seconds: u32,
 }
 
 /// Whether Chinese, Japanese and Korean captions carry ruby readings.

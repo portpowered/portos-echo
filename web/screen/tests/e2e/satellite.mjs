@@ -30,22 +30,43 @@ export async function satellite(t) {
                     (header.data_length ?? 0) +
                     (header.payload_length ?? 0);
                 if (input.length < length) break;
+                const extra = header.data_length
+                    ? JSON.parse(
+                          input.subarray(end + 1, end + 1 + header.data_length),
+                      )
+                    : {};
                 input = input.subarray(length);
-                receive(header);
+                receive(header, { ...header.data, ...extra });
             }
         });
     });
     function send(type, data = {}) {
         socket.write(JSON.stringify({ type, data }) + "\n");
     }
-    function receive(header) {
+    /** The wake-word pipeline, or a bridge-requested run when `requestId`. */
+    function run(requestId) {
+        send(
+            "run-pipeline",
+            requestId
+                ? { ...pipeline, requestId, wake_word_name: "" }
+                : pipeline,
+        );
+        send("audio-start", { rate: 16000, width: 2, channels: 1 });
+        send("audio-stop");
+    }
+    function receive(header, data) {
         seen.push(header.type);
         if (header.type === "describe") {
             send("info", { satellite: { name: "synthetic" } });
             connected();
         }
-        // A reply ends with audio-stop; the device reports it played.
-        if (header.type === "audio-stop") send("played");
+        // A reply ends with audio-stop and a cut with a flush; either way the
+        // device reports what it played.
+        if (header.type === "audio-stop" || header.type === "hassmic-flush")
+            send("played");
+        // A session the bridge starts (a screen action after the call ended)
+        // asks the device to run; it runs as it would on a wake.
+        if (header.type === "hassmic-start-run") run(data.requestId);
         for (const waiter of waiters.splice(0)) waiter();
     }
     server.listen(0, "127.0.0.1");
@@ -61,9 +82,7 @@ export async function satellite(t) {
         seen,
         /** The recorded wake: run-pipeline, then an empty utterance. */
         wake() {
-            send("run-pipeline", pipeline);
-            send("audio-start", { rate: 16000, width: 2, channels: 1 });
-            send("audio-stop");
+            run();
         },
         /** Resolves when the bridge has sent `count` events of `type`. */
         async received(type, count = 1) {

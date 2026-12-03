@@ -5,6 +5,7 @@ use echo_screen_contract::settings_v1::{LinkStatusV1, PromptTextsV1};
 use reqwest::{Client, StatusCode};
 use std::fs;
 use std::io::Write as _;
+use tokio::sync::oneshot;
 
 #[tokio::test(start_paused = true)]
 async fn t3_settings_v2_live_narrowing() {

@@ -1,9 +1,9 @@
 //! One process-owned MCP/policy/ledger lifetime spans every voice call.
-use super::session_tools::{END, EXTEND};
 use super::tool_policy::Policy;
 use crate::{
     Error,
-    bridge_codex::{SessionCommand, SessionRequest, ToolBudget},
+    bridge_a2ui::A2ui,
+    bridge_codex::{SessionWiring, ToolBudget},
     bridge_mcp::{self, Token},
     bridge_notes::{Local, NAMES, Notes},
     bridge_runtime::bridge_screen::Screen,
@@ -17,14 +17,17 @@ use echo_mcp_client::{McpClient, McpError};
 use echo_screen_contract::settings_v1::LinkStatusV1;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 #[path = "voice_tools/muse.rs"]
 mod muse;
 #[path = "voice_tools/runner_skills.rs"]
 mod runner_skills;
+#[path = "voice_tools/session_host.rs"]
+mod session_host;
 use runner_skills::READ_SKILL;
 pub use runner_skills::RunnerSkills;
 pub(crate) use runner_skills::normalize_skill_arguments;
+pub(super) use session_host::{Session, session_specs};
 
 /// Bounds Port OS catalog discovery well inside the call's connect deadline.
 const DISCOVERY: Duration = Duration::from_secs(5);
@@ -131,80 +134,6 @@ impl ToolHost for Mcp {
     }
 }
 
-/// Bridge-owned session tools, advertised after the discovered MCP tools.
-pub(super) fn session_specs() -> [ToolSpec; 2] {
-    [
-        ToolSpec {
-            name: EXTEND.into(),
-            description: "Extend listening for this voice session within its configured bound.".into(),
-            input_schema: json!({"type":"object","properties":{"seconds":{"type":"integer","minimum":1}},
-                "required":["seconds"],"additionalProperties":false}),
-        },
-        ToolSpec {
-            name: END.into(),
-            description: "End this voice session now, stopping any reply and work still in progress.".into(),
-            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
-        },
-    ]
-}
-
-/// Routes session builtins to the run owner as validated commands; every
-/// other name keeps the MCP policy host's consent, ledger and authorization.
-#[derive(Clone)]
-pub(super) struct Session<H> {
-    host: H,
-    skills: RunnerSkills,
-    requests: mpsc::Sender<SessionRequest>,
-    run: tokio::sync::watch::Receiver<Option<Arc<()>>>,
-}
-
-impl<H> Session<H> {
-    pub(super) fn new(
-        host: H,
-        skills: RunnerSkills,
-        requests: mpsc::Sender<SessionRequest>,
-        run: tokio::sync::watch::Receiver<Option<Arc<()>>>,
-    ) -> Self {
-        Self {
-            host,
-            skills,
-            requests,
-            run,
-        }
-    }
-}
-
-impl<H: ToolHost + Sync> ToolHost for Session<H> {
-    async fn list_tools(&self) -> Result<Vec<ToolSpec>, ToolError> {
-        self.host.list_tools().await
-    }
-    async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
-        // Raw arguments never leave this host; only the parsed command does.
-        let command = match name {
-            READ_SKILL if self.skills.is_enabled() => return Ok(self.skills.read(&args)),
-            EXTEND => match args.as_object().map(|object| (object.len(), object.get("seconds"))) {
-                Some((1, Some(seconds))) => seconds
-                    .as_u64()
-                    .filter(|seconds| *seconds > 0)
-                    .map_or(SessionCommand::Invalid { end: false }, SessionCommand::Extend),
-                _ => SessionCommand::Invalid { end: false },
-            },
-            END if args.as_object().is_some_and(serde_json::Map::is_empty) => SessionCommand::End,
-            END => SessionCommand::Invalid { end: true },
-            _ => return self.host.call_tool(name, args, key).await,
-        };
-        let (reply, answer) = oneshot::channel();
-        let request = SessionRequest {
-            command,
-            key: key.into(),
-            run: self.run.borrow().clone(),
-            reply,
-        };
-        self.requests.send(request).await.map_err(|_| ToolError::Transport)?;
-        answer.await.map_err(|_| ToolError::Transport)
-    }
-}
-
 pub(super) struct Tools {
     pub host: Option<Local<Policy<Mcp>>>,
     pub budget: ToolBudget,
@@ -219,6 +148,7 @@ pub(super) struct Tools {
     portos_permissions: Option<PortosPermissions>,
     own_camera: Option<crate::bridge_endpoint::OwnCamera>,
     trace: Option<Trace>,
+    a2ui: Option<A2ui>,
 }
 
 impl Tools {
@@ -241,6 +171,7 @@ impl Tools {
             portos_permissions: None,
             own_camera: None,
             trace: None,
+            a2ui: None,
         }
     }
 
@@ -309,6 +240,10 @@ impl Tools {
             notes: Notes::new(config.home.as_ref(), trace.clone()),
         });
         self.trace = Some(trace.clone());
+        self.a2ui = screen.a2ui();
+        if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
+            a2ui.attach_voice(voice);
+        }
         Ok(())
     }
 
@@ -333,6 +268,14 @@ impl Tools {
         // Link can complete through the operator endpoint before the first wake.
         // Discovery occurs once, before thread/start, and never grants authority.
         let mut local = session_specs().to_vec();
+        // Screen tools only while a page that draws A2UI is attached at
+        // thread/start; a headless screen cannot honour them (4.4).
+        if let Some(a2ui) = &self.a2ui
+            && a2ui.attached().await
+        {
+            a2ui.offered();
+            local.extend(A2ui::specs());
+        }
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
@@ -407,11 +350,34 @@ pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Resul
 
 fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>) -> Result<Catalog, Error> {
     let mut reserved = NAMES.to_vec();
+    reserved.extend(crate::bridge_a2ui::NAMES);
     reserved.push(crate::bridge_muse::TOOL);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
     Catalog::with_local(specs, allowed, local, &reserved).map_err(|_| Error::Input)
+}
+
+/// The runner tool host of one call.
+type CallSession = Session<Local<Policy<Mcp>>>;
+
+impl Tools {
+    /// One call's session tools and the run owner's side of them. One
+    /// bounded request at a time; the dispatch awaits the run's answer.
+    fn session_parts(&self) -> Result<(CallSession, SessionWiring), Error> {
+        let (requests, receiver) = mpsc::channel(1);
+        let (run_token, active) = tokio::sync::watch::channel(None);
+        let host = self.host.as_ref().ok_or(Error::Unavailable)?.clone();
+        let session = Session::new(host, self.skills.clone(), requests, active, self.a2ui.clone());
+        let wiring = SessionWiring {
+            requests: receiver,
+            run: run_token,
+            skills_enabled: self.skills.is_enabled(),
+            muse: self.muse_for_call(),
+            screen: self.a2ui.as_ref().map(A2ui::inbox),
+        };
+        Ok((session, wiring))
+    }
 }
 
 pub(super) async fn conversation<L, R, W, P>(
@@ -461,24 +427,13 @@ where
         )
         .await?;
         observe(super::SessionNotice::Connected)?;
-        // One bounded request at a time; the dispatch awaits the run's answer.
-        let (requests, receiver) = mpsc::channel(1);
-        let (run_token, active) = tokio::sync::watch::channel(None);
+        let (session, wiring) = tools.session_parts()?;
         // Keep the retained scheduler/run future off the Windows main stack.
         Box::pin(super::voice_session::session_conversation(
             device,
             &mut call,
-            (
-                Session::new(
-                    tools.host.as_ref().ok_or(Error::Unavailable)?.clone(),
-                    tools.skills.clone(),
-                    requests,
-                    active,
-                ),
-                catalog,
-                tools.budget.clone(),
-            ),
-            Some((receiver, run_token, tools.skills.is_enabled(), tools.muse_for_call())),
+            (session, catalog, tools.budget.clone()),
+            Some(wiring),
             (options.session, opened, Some(run)),
             cancelled.as_mut(),
             &mut observe,

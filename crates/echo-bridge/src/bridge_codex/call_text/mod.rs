@@ -1,5 +1,6 @@
 //! Bounded appendText operations on the existing call and event owner.
 use super::{Call, Error, Phase, rpc_error};
+use echo_codex::{codex_protocol::Message, codex_rpc::RpcError};
 use serde_json::json;
 use std::{future::Future, task::Poll};
 use tokio::{
@@ -60,5 +61,73 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         };
         self.io.cancel(&id);
         result
+    }
+}
+
+/// What the event loop read while a queued text waited for its reply.
+enum Read {
+    Event(Result<Message, RpcError>),
+    Reply(Result<serde_json::Value, RpcError>),
+    Late,
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
+    /// Queue one user text without awaiting it: `next` reads its reply with
+    /// the call's events, so a cancelled poll keeps both.
+    pub(super) fn queue_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
+        if self.phase != Phase::Active || self.queued_text.is_some() {
+            return Err(Error::Unavailable);
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::Deadline);
+        }
+        let params = json!({"threadId":self.thread, "role":"user", "text":text});
+        let id = self
+            .io
+            .begin_request("thread/realtime/appendText", &params)
+            .map_err(rpc_error)?;
+        self.queued_text = Some((id, deadline));
+        Ok(())
+    }
+
+    /// The next event. A queued text's reply is read alongside; a refusal or
+    /// a missed reply drops the text and keeps the call, a transport error ends it.
+    pub(super) async fn next_message(&mut self) -> Result<Message, RpcError> {
+        if let Some((id, deadline)) = self.queued_text.clone() {
+            let read = tokio::select! {
+                biased;
+                read = std::future::poll_fn(|cx| {
+                    if let Poll::Ready(message) = std::pin::pin!(self.io.next_event()).poll(cx) {
+                        return Poll::Ready(Read::Event(message));
+                    }
+                    std::pin::pin!(self.io.wait_reply(&id)).poll(cx).map(Read::Reply)
+                }) => read,
+                () = tokio::time::sleep_until(deadline) => Read::Late,
+            };
+            match read {
+                Read::Event(message) => return message,
+                Read::Reply(Err(error)) if !matches!(error, RpcError::Remote(_)) => {
+                    self.queued_text = None;
+                    return Err(error);
+                }
+                Read::Reply(_) | Read::Late => {
+                    self.io.cancel(&id);
+                    self.queued_text = None;
+                }
+            }
+        }
+        self.io.next_event().await
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
+    /// Queue a screen action's text on the running call (design 4.4).
+    pub(crate) fn queue_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
+        self.call.queue_text(text, deadline)
+    }
+
+    /// The last queued text still waits for its reply.
+    pub(crate) fn text_pending(&self) -> bool {
+        self.call.queued_text.is_some()
     }
 }

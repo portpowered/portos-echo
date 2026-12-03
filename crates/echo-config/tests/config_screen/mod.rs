@@ -276,3 +276,35 @@ caption_linger_ms=0",
         );
     }
 }
+
+#[test]
+fn screen_surface_idle_defaults_to_five_minutes_and_refuses_zero() {
+    let with = |value: &str| {
+        MINIMAL.replace(
+            "[screen]",
+            &format!(
+                "[screen]
+surface_idle_seconds={value}"
+            ),
+        )
+    };
+    assert_eq!(
+        BridgeConfig::from_toml_str(MINIMAL)
+            .unwrap()
+            .screen
+            .surface_idle_seconds,
+        300
+    );
+    for value in [1, 2, 86_400] {
+        let config = BridgeConfig::from_toml_str(&with(&value.to_string())).unwrap();
+        assert_eq!(config.screen.surface_idle_seconds, value);
+    }
+    assert_eq!(
+        BridgeConfig::from_toml_str(&with("0")).unwrap_err().to_string(),
+        "screen.surface_idle_seconds: must be at least 1"
+    );
+    assert_eq!(
+        BridgeConfig::from_toml_str(&with("-1")).unwrap_err().to_string(),
+        "screen.surface_idle_seconds: invalid type or value"
+    );
+}

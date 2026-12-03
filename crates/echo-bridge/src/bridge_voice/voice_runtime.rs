@@ -228,6 +228,9 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     let camera = cfg!(target_os = "android") && options.delegation.is_some_and(|config| config.camera.enabled);
     let mut screen = Screen::bind_for_runtime(options.screen, send, camera, options.host.routes.is_some()).await?;
     screen.download_packs(options.delegation, &trace);
+    if let Some(a2ui) = screen.a2ui() {
+        a2ui.attach_trace(trace.clone());
+    }
     screen.settings_warning(options.settings_warning, &mut trace)?;
     let health = match Health::bind(options.health).await {
         Ok(health) => health,
