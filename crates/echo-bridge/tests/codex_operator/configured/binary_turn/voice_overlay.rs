@@ -1,87 +1,195 @@
-//! Observe the saved overlay at the prebuilt bridge's RPC and trace boundaries.
+//! Observe saved settings through the embedded bridge and loopback Live.
 use super::*;
+use crate::codex_operator::fixture::embedded_voice::EmbeddedVoice;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand};
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
+async fn t3_settings_binary_active_saves_exec_once_after_played_and_cleanup() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
+    super::super::add_binary_home(fixture.root());
+    tokio::time::timeout(Duration::from_secs(23), replace_after_playback(&fixture))
+        .await
+        .map_err(|_| format!("active settings replacement stalled: {:?}", fixture.trace_events()))
+        .unwrap();
+}
+
+async fn replace_after_playback(fixture: &EmbeddedVoice) {
+    let mut provider = Provider::start().await;
+    let mut process = Process::spawn(&mut fixture.command_with_provider(&provider.origin));
+    let pid = process.child.id().unwrap();
+    let mut satellite = super::super::embedded_ready(fixture, &mut process).await;
+    let identity = process_identity(pid);
+    let root = fixture.root();
+    let address = screen_address(&root.join("trace"), 0).await;
+    wake(&mut satellite).await;
+    let media = provider.answer().await;
+    receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
+    fixture.assert_owned();
+    save_during_playback(root, address).await;
+    bridge_short::send(&mut satellite, "played", json!({})).await;
+    played_receipt(&mut process).await;
+    finish_generation(root, &fixture.satellite, &mut process, Finish::Replace, (pid, identity)).await;
+    stop_media(media).await;
+    fixture.assert_released();
+    assert_replaced(root, &mut process).await;
+    provider.close().await;
+}
+
+async fn assert_replaced(root: &Path, process: &mut Process) {
+    assert_eq!(process.stderr().await, "");
+    let output = remaining_output(process).await;
+    completed(root, Finish::Replace, &output);
+}
+
+async fn played_receipt(process: &mut Process) {
+    assert_eq!(
+        process.line().await,
+        r#"{"event":"bridge.run_completed","run_id":"run-1"}"#
+    );
+}
+
+async fn stop_media(media: tokio::task::JoinHandle<()>) {
+    media.abort();
+    assert!(media.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
 async fn t3_voice_overlay_listed_is_sent_and_traced() {
-    exercise_voice("haetsal", Some(&["cove", "haetsal"]), Some("haetsal"), Some(true)).await;
+    exercise_voice("himari", Some("himari")).await;
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
 async fn t3_voice_overlay_unlisted_is_omitted_and_traced() {
-    exercise_voice("haetsal", Some(&["cove", "maple"]), None, Some(false)).await;
+    exercise_voice("unlistedvoice", None).await;
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_voice_overlay_without_catalog_is_sent_with_unknown_membership() {
-    exercise_voice("haetsal", None, Some("haetsal"), None).await;
-}
-
-#[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
 async fn t3_voice_overlay_default_omits_without_a_drop() {
-    exercise_voice("default", Some(&["cove", "haetsal"]), None, Some(false)).await;
+    exercise_voice("default", None).await;
 }
 
-async fn exercise_voice(overlay: &str, catalog: Option<&[&str]>, sent: Option<&str>, listed: Option<bool>) {
-    let fixture = Fixture::new("chatgpt");
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    configure(&fixture, listener.local_addr().unwrap().port());
-    let home = fixture.directory.path().join("agent-home");
+async fn exercise_voice(overlay: &str, sent: Option<&str>) {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
+    super::super::add_binary_home(fixture.root());
+    let home = fixture.root().join("agent-home");
     std::fs::create_dir(&home).unwrap();
     std::fs::write(
         home.join("settings.toml"),
         format!("[codex]\nvoice = '{overlay}'\n[voice]\nsession_listen_enabled = false\n"),
     )
     .unwrap();
-    std::fs::write(fixture.home.join("voice-catalog.json"), json!(catalog).to_string()).unwrap();
-    let mut process = binary_process(&fixture);
-    tokio::time::timeout(
-        OBSERVATION_TIMEOUT,
-        complete_voice_run(&fixture, &listener, &mut process),
-    )
-    .await
-    .unwrap();
-    let params: Value = serde_json::from_slice(&std::fs::read(fixture.home.join("realtime-config")).unwrap()).unwrap();
-    assert_eq!(params.get("voice").cloned(), sent.map(Value::from));
-    let dropped = overlay != "default" && listed == Some(false);
+    tokio::time::timeout(Duration::from_secs(23), observe_voice(&fixture, overlay, sent))
+        .await
+        .map_err(|_| format!("voice overlay stalled: {:?}", fixture.trace_events()))
+        .unwrap();
+}
+
+async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str>) {
+    let mut provider = Provider::start().await;
+    let mut process = Process::spawn(&mut fixture.command_with_provider(&provider.origin));
+    let mut satellite = super::super::embedded_ready(fixture, &mut process).await;
+    fixture.assert_owned();
+    wake(&mut satellite).await;
+    let media = provider.answer().await;
+    receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
+    bridge_short::send(&mut satellite, "played", json!({})).await;
+    played_receipt(&mut process).await;
+    process.finish(0).await;
+    stop_media(media).await;
+    fixture.assert_released();
+    assert_call_voices(provider, sent).await;
+    let dropped = overlay != "default" && sent.is_none();
     let warning = if dropped {
         "echo-bridge: codex.voice is not listed by the app server; using its default voice\n"
     } else {
         ""
     };
     assert_eq!(process.stderr().await, warning);
-    check_voice_trace(&fixture, overlay, sent, listed, dropped);
+    check_voice_trace(fixture.root(), overlay, sent, dropped);
 }
 
-async fn complete_voice_run(fixture: &Fixture, listener: &TcpListener, process: &mut Process) {
-    let mut satellite = binary_ready(listener, process).await;
-    let mut signal = BufReader::new(fixture.control().await);
-    wake(&mut satellite).await;
-    let media = remote(&mut signal).await;
-    receive_playback(&mut satellite, &mut signal).await;
-    bridge_short::send(&mut satellite, "played", json!({})).await;
+async fn assert_call_voices(mut provider: Provider, sent: Option<&str>) {
+    provider.send(json!({"call_voices":true})).await;
     assert_eq!(
-        process.line().await,
-        r#"{"event":"bridge.run_completed","run_id":"run-1"}"#
+        message(&mut provider.output).await,
+        json!({"call_voices":[sent.unwrap_or("cove")]})
     );
-    // Played completes the run. EOF then shuts down its retained Live call.
-    drop(process.input.take());
-    closing(&mut signal).await;
-    signal.get_mut().write_all(b"close\n").await.unwrap();
-    process.collect(0).await;
-    media.abort();
-    super::super::super::host::released(fixture).await;
+    provider.close().await;
 }
 
-fn check_voice_trace(fixture: &Fixture, overlay: &str, sent: Option<&str>, listed: Option<bool>, dropped: bool) {
-    let contents = std::fs::read_to_string(fixture.directory.path().join("trace")).unwrap();
-    let rows: Vec<_> = contents
-        .lines()
-        .map(|line| (line, serde_json::from_str::<Value>(line).unwrap()))
-        .filter(|(_, row)| {
+struct Provider {
+    child: Child,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+    origin: String,
+}
+
+impl Provider {
+    async fn start() -> Self {
+        let mut child = ProcessCommand::new("python3")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned_media/provider.py"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready = message(&mut output).await;
+        let origin = ready["origin"].as_str().unwrap().to_owned();
+        Self {
+            child,
+            input,
+            output,
+            origin,
+        }
+    }
+
+    async fn send(&mut self, command: Value) {
+        self.input.write_all(format!("{command}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn answer(&mut self) -> tokio::task::JoinHandle<()> {
+        let request = message(&mut self.output).await;
+        let mut peer = LivePeer::bind(([127, 0, 0, 1], 0).into(), Instant::now().into_std())
+            .await
+            .unwrap();
+        let answer = peer.answer(request["offer"].as_str().unwrap()).await.unwrap();
+        self.send(json!({"answer":answer})).await;
+        tokio::spawn(async move {
+            while !peer.ready() {
+                step(&mut peer).await;
+            }
+            send_audio(&mut peer).await;
+            loop {
+                step(&mut peer).await;
+            }
+        })
+    }
+
+    async fn close(mut self) {
+        self.send(json!({"snapshot":true})).await;
+        let snapshot = message(&mut self.output).await;
+        assert_eq!(snapshot["calls"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot["external"], 0);
+        assert_eq!(snapshot["sidebands"], 1);
+        drop(self.input);
+        assert!(self.child.wait().await.unwrap().success());
+    }
+}
+
+async fn message(output: &mut Lines<BufReader<ChildStdout>>) -> Value {
+    serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
+}
+
+fn check_voice_trace(root: &Path, overlay: &str, sent: Option<&str>, dropped: bool) {
+    let rows: Vec<_> = trace(&root.join("trace"))
+        .into_iter()
+        .filter(|row| {
             matches!(
                 row["event"].as_str(),
                 Some("call.voice_dropped" | "call.realtime_start_sent")
@@ -90,16 +198,12 @@ fn check_voice_trace(fixture: &Fixture, overlay: &str, sent: Option<&str>, liste
         .collect();
     assert_eq!(rows.len(), 1 + usize::from(dropped));
     if dropped {
-        let drop_row = &rows[0].1;
-        assert_eq!(drop_row["event"], "call.voice_dropped");
-        assert_eq!(drop_row["configured_voice"], overlay);
-        assert_eq!(drop_row["listed_count"], 2);
+        assert_eq!(rows[0]["event"], "call.voice_dropped");
+        assert_eq!(rows[0]["configured_voice"], overlay);
+        assert!(rows[0]["listed_count"].as_u64().unwrap() >= 9);
     }
-    let (line, start) = &rows[usize::from(dropped)];
+    let start = &rows[usize::from(dropped)];
     assert_eq!(start["event"], "call.realtime_start_sent");
     assert_eq!(start["voice"], sent.unwrap_or("omitted"));
-    assert_eq!(start.get("voice_listed"), Some(&json!(listed)));
-    if listed == Some(true) {
-        writeln!(std::io::stdout(), "{line}").unwrap();
-    }
+    assert_eq!(start["voice_listed"], sent.is_some());
 }
