@@ -27,7 +27,7 @@ test("B01/B02 paired release gallery loads and filters exact cards", async (t) =
     await status(page, "Loading screen packs…").waitFor();
     leave.release();
     behavior.hold = null;
-    await status(page, "4 screen packs").waitFor();
+    await status(page, "6 screen packs").waitFor();
     const searchBox = page.getByRole("searchbox", {
         name: "Search screen packs",
     });
@@ -58,7 +58,7 @@ test("B01/B02 paired release gallery loads and filters exact cards", async (t) =
     await status(page, "No matching screen packs").waitFor();
     assert.equal(await cards(page).count(), 0);
     await search(page, "");
-    assert.equal(await cards(page).count(), 4);
+    assert.equal(await cards(page).count(), 6);
     await browse(page).click();
     behavior.mode = "empty";
     await browse(page).click();
@@ -66,7 +66,7 @@ test("B01/B02 paired release gallery loads and filters exact cards", async (t) =
     assert.equal(await cards(page).count(), 0);
     assert.deepEqual(outside, []);
     console.log(
-        "B01/B02 initial=4 filtered=1 companion_width=768 restored=4 no_match=0 empty=0 remote_browser_requests=0",
+        "B01/B02 initial=6 filtered=1 companion_width=768 restored=6 no_match=0 empty=0 remote_browser_requests=0",
     );
 });
 
@@ -92,10 +92,10 @@ test("B03 offline link focuses Wi-Fi and Retry loads the release", async (t) => 
     await status(page, "Advanced").waitFor();
     await peer.resume();
     await button(page, "Retry").click();
-    await status(page, "4 screen packs").waitFor();
+    await status(page, "6 screen packs").waitFor();
     assert.deepEqual(peer.requests.slice(0, 2), [latest, index]);
     console.log(
-        "B03 offline=true wifi_open=true wifi_focused=true retry_cards=4",
+        "B03 offline=true wifi_open=true wifi_focused=true retry_cards=6",
     );
 });
 
@@ -130,7 +130,7 @@ test("B05 a failed preview leaves the card and its action available", async (t) 
     const { page, behavior } = await session(t);
     behavior.mode = "preview";
     await browse(page).click();
-    await status(page, "4 screen packs").waitFor();
+    await status(page, "6 screen packs").waitFor();
     await search(page, "companion");
     await status(page, "1 screen pack").waitFor();
     await cards(page).scrollIntoViewIfNeeded();
@@ -186,10 +186,10 @@ test("B07 Back cancels a stalled browse and reopen reads a fresh catalog", async
     assert.equal(await cards(page).count(), 0);
     await button(page, "Settings").click();
     await browse(page).click();
-    await status(page, "4 screen packs").waitFor();
+    await status(page, "6 screen packs").waitFor();
     assert.equal(peer.requests.filter((url) => url === latest).length, 2);
     console.log(
-        "B07 canceled=true closed_cards=0 reopened_cards=4 catalog_requests=2",
+        "B07 canceled=true closed_cards=0 reopened_cards=6 catalog_requests=2",
     );
 });
 

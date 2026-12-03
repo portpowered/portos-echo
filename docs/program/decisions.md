@@ -14,6 +14,8 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested Meta Muse and Grok Bot gallery packs generated from visual references, with opaque backgrounds. Both use the existing state clips and audio-driven pose selection.
+
 On 2026-12-03 the owner requested Voice Orb and Dots in each release gallery, with movement for
 conversation states and reply levels. The owner selected the blue beret-wearing cloud in the Pinggy banner as the reference for Dots 1.2.0. Both packs use three amplitude poses and five vowel poses through format 1.
 Their versioned archives ship alongside the gallery previews.

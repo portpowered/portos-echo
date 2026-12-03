@@ -8,9 +8,9 @@ import subprocess
 import tarfile
 import tempfile
 
-from art import CARD, SHAPES, SIZE, mascot, orb
+from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 
-VERSIONS = {"dots": "1.2.0", "voice-orb": "1.1.0"}
+VERSIONS = {"dots": "1.2.0", "voice-orb": "1.1.0", "meta-muse": "1.0.0", "grok-bot": "1.0.0"}
 STATES = ("listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
 SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
 
@@ -65,7 +65,9 @@ def build(out, name, draw):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    renderers = {"dots": mascot, "voice-orb": orb, "meta-muse": muse, "grok-bot": grok_bot}
+    parser.add_argument("--pack", choices=renderers, action="append")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    build(args.out, "dots", mascot)
-    build(args.out, "voice-orb", orb)
+    for name in args.pack or renderers:
+        build(args.out, name, renderers[name])

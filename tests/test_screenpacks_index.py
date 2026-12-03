@@ -64,7 +64,8 @@ def verify(stage, dist, tag, repository):
     index = json.loads((stage / "screenpacks.json").read_bytes())
     check_schema(json.loads(SCHEMA.read_bytes()), index)
     base = f"https://github.com/{repository}/releases/download/{tag}/"
-    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.2.0", "voice-orb": "1.1.0"}
+    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.2.0", "voice-orb": "1.1.0",
+                "grok-bot": "1.0.0", "meta-muse": "1.0.0"}
     require(len(index["packs"]) == len(expected), "wrong number of packs")
     require({row["name"]: row["version"] for row in index["packs"]} == expected,
             "wrong pack identities")
@@ -72,7 +73,7 @@ def verify(stage, dist, tag, repository):
     for row in index["packs"]:
         stem = f"{row['name']}-{row['version']}"
         archive = dist / (stem + SUFFIX)
-        if row["name"] in ("voice-orb", "dots"):
+        if row["name"] in ("voice-orb", "dots", "meta-muse", "grok-bot"):
             archive = stage / archive.name
             previews.add(archive.name)
             with tarfile.open(archive) as pack:
