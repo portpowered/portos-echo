@@ -64,10 +64,7 @@ impl CaptureReport {
             return None;
         }
         let mut fields = text.split(';').map(|field| field.split_once('='));
-        let mut next = |key: &str| match fields.next() {
-            Some(Some((name, value))) if name == key => Some(value),
-            _ => None,
-        };
+        let mut next = |key: &str| take(&mut fields, key);
         let ae = word(next("ae")?, &AE)?;
         let warmup = word(next("warmup")?, &WARMUP)?;
         let frames = decimal::<u32>(next("frames")?).filter(|frames| *frames <= MAX_FRAMES)?;
@@ -81,18 +78,10 @@ impl CaptureReport {
             *time = decimal::<u32>(next(key)?).filter(|ms| *ms <= MAX_MS)?;
         }
         let (width, height) = next("source")?.split_once('x')?;
-        let source = |text| decimal::<u32>(text).filter(|value| (1..=MAX_SOURCE).contains(value));
-        let image = match next("decoded") {
+        let image = match fields.next() {
             None => None,
-            Some(decoded) => {
-                let (decoded_width, decoded_height) = decoded.split_once('x')?;
-                Some(ImageHealth {
-                    decoded_width: source(decoded_width)?,
-                    decoded_height: source(decoded_height)?,
-                    luma_mean: decimal::<u8>(next("luma_mean")?)?,
-                    luma_sd: decimal::<u8>(next("luma_sd")?).filter(|sd| *sd <= MAX_LUMA_SD)?,
-                })
-            }
+            Some(Some(("decoded", decoded))) => Some(ImageHealth::parse(decoded, &mut fields)?),
+            Some(_) => return None,
         };
         let report = Self {
             ae,
@@ -105,13 +94,38 @@ impl CaptureReport {
             settled_ms: times[2],
             captured_ms: times[3],
             encoded_ms: times[4],
-            source_width: source(width)?,
-            source_height: source(height)?,
+            source_width: size(width)?,
+            source_height: size(height)?,
             image,
         };
         let ordered = times.windows(2).all(|pair| pair[0] <= pair[1]);
         (fields.next().is_none() && ordered).then_some(report)
     }
+}
+
+impl ImageHealth {
+    /// `decoded=WxH;luma_mean=N;luma_sd=N`, after the `decoded` key was read.
+    fn parse<'a>(decoded: &str, fields: &mut impl Iterator<Item = Option<(&'a str, &'a str)>>) -> Option<Self> {
+        let (width, height) = decoded.split_once('x')?;
+        Some(Self {
+            decoded_width: size(width)?,
+            decoded_height: size(height)?,
+            luma_mean: decimal::<u8>(take(fields, "luma_mean")?)?,
+            luma_sd: decimal::<u8>(take(fields, "luma_sd")?).filter(|sd| *sd <= MAX_LUMA_SD)?,
+        })
+    }
+}
+
+/// The next field's value when its key is exactly `key`.
+fn take<'a>(fields: &mut impl Iterator<Item = Option<(&'a str, &'a str)>>, key: &str) -> Option<&'a str> {
+    match fields.next() {
+        Some(Some((name, value))) if name == key => Some(value),
+        _ => None,
+    }
+}
+
+fn size(text: &str) -> Option<u32> {
+    decimal::<u32>(text).filter(|value| (1..=MAX_SOURCE).contains(value))
 }
 
 fn word(text: &str, words: &[&'static str]) -> Option<&'static str> {
