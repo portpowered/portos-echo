@@ -167,7 +167,30 @@ impl ToolTrace {
         .into();
         params["item"]["success"] = result.success.into();
         params["item"]["contentItems"] = serde_json::to_value(&result.content_items).map_err(|_| Error::Trace)?;
+        self.image(id, &params, result.success)?;
         self.native.tool("item/completed", &params, &self.names, Some(id))
+    }
+
+    /// A result that hands the model an image leaves one row with each image's
+    /// media type and size, for direct voice calls as well as delegations.
+    fn image(&mut self, id: &RequestId, params: &serde_json::Value, success: bool) -> Result<(), Error> {
+        let item = &params["item"];
+        let images = super::delegation_payload::images(&item["contentItems"]);
+        if images.is_empty() {
+            return Ok(());
+        }
+        let name = self
+            .names
+            .iter()
+            .find(|(alias, _)| item["tool"] == alias.as_str())
+            .map(|(_, name)| name.as_str());
+        let run = self.trace.current_run()?;
+        self.trace.record(
+            "item/tool/image",
+            run.as_deref(),
+            json!({"name":name,"thread_id":params["threadId"],"turn_id":params["turnId"],"call_id":item["id"],
+                "request_id":id,"success":success,"images":images}),
+        )
     }
 }
 
@@ -282,6 +305,51 @@ mod tests {
         idle.as_object_mut().unwrap().remove("run_id");
         idle["call_id"] = json!("next");
         assert_eq!(rows, vec![requested, expected, idle]);
+    }
+
+    #[test]
+    fn a_result_that_hands_the_model_an_image_leaves_its_size_and_never_the_frame() {
+        use echo_codex::codex_protocol::ToolContent;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("trace");
+        let trace = Trace::open(&path, "api_key").unwrap();
+        let mut receipts = ToolTrace::new(trace, &catalog());
+        for (request, call) in [(7, "call-1"), (8, "call-2")] {
+            let call: ToolCall = serde_json::from_value(json!({"threadId":"thread", "turnId":"turn",
+                "callId":call, "tool":"test_echo", "arguments":{}}))
+            .unwrap();
+            receipts.request(&RequestId::Number(request), &call).unwrap();
+        }
+        let text = ToolContent::InputText { text: "{}".into() };
+        let image = ToolContent::InputImage {
+            image_url: "data:image/jpeg;base64,/9j/2Q==".into(),
+        };
+        let with_image = ToolResult {
+            content_items: vec![text, image],
+            success: true,
+        };
+        receipts.answer(&RequestId::Number(7), &with_image).unwrap();
+        let text_only = ToolResult {
+            content_items: vec![ToolContent::InputText { text: "{}".into() }],
+            success: true,
+        };
+        receipts.answer(&RequestId::Number(8), &text_only).unwrap();
+        let raw = std::fs::read_to_string(path).unwrap();
+        assert!(!raw.contains("/9j/2Q=="));
+        let mut rows: Vec<serde_json::Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["event"] == "item/tool/image")
+            .collect();
+        assert_eq!(rows.len(), 1);
+        rows[0]["elapsed_ms"] = json!(0);
+        assert_eq!(
+            rows[0],
+            json!({"event":"item/tool/image","name":"test.echo","thread_id":"thread","turn_id":"turn",
+                "call_id":"call-1","request_id":7,"success":true,
+                "images":[{"type":"inputImage","media_type":"image/jpeg","bytes":4}],
+                "elapsed_ms":0,"provider_auth_mode":"api_key"})
+        );
     }
 
     #[test]

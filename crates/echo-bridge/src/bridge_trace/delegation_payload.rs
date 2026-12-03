@@ -86,6 +86,14 @@ fn redact(value: &mut Value) {
     }
 }
 
+/// The image items of a tool result as placeholders, in order; never a frame.
+pub(super) fn images(items: &Value) -> Vec<Value> {
+    let Some(items) = items.as_array() else {
+        return Vec::new();
+    };
+    items.iter().filter_map(image_placeholder).collect()
+}
+
 /// No frame reaches a trace: an image item (an MCP `image` block or a model
 /// `inputImage`) keeps only its kind, media type and decoded byte length.
 fn image_placeholder(value: &Value) -> Option<Value> {

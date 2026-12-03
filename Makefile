@@ -72,6 +72,7 @@ test-unit-python:
 	python -B tests/test_companion_holds.py
 	python -B tests/test_screen_pack_css.py
 	python -B -m unittest discover -v -s scripts -p test_codex_release.py
+	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
 test-unit-screen:
 	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi

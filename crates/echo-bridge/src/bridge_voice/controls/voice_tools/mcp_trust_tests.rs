@@ -369,3 +369,65 @@ async fn t3_portos_own_snapshot_is_served_locally_and_other_targets_reach_portos
     })
     .await;
 }
+
+/// T3: the whole local chain as the delegated model sees it. A `control`
+/// call through the dispatcher reaches this Echo's camera, never Port OS, and
+/// comes back as one `InputImage` whose data URL holds the camera's exact
+/// bytes; the trace keeps the size and never the frame.
+#[tokio::test(start_paused = true)]
+async fn t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes() {
+    use crate::bridge_endpoint::own_tests::{COMPACT, FRAME, FULL, JPEG, own_camera};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use echo_delegation::codex_dispatch::{Catalog, Dispatcher};
+    drive(async {
+        let peer = TlsPeer::with_scopes(false, echo_config::McpConfig::default().scopes).await;
+        let screen = Screen::bind(None).await.unwrap();
+        let path = peer.directory.path().join("trace");
+        let mut trace = Trace::open(&path, "api_key").unwrap();
+        let (own, camera) = own_camera(Some(FULL));
+        let mut tools = Tools::new(&peer.config, Arc::new(|| 0)).with_own_camera(Some(own));
+        tools.open(&peer.config, &screen, &mut trace, None).await.unwrap();
+        relink(tools.runtime.as_ref().unwrap()).await;
+        let control = ToolSpec {
+            name: "control".into(),
+            description: "Port OS control".into(),
+            input_schema: json!({"type":"object"}),
+        };
+        let catalog = Catalog::new(vec![control], &["control".into()]).unwrap();
+        let alias = catalog.tools()[0].name.clone();
+        let host = tools.host.clone().unwrap();
+        let mut dispatcher = Dispatcher::new(host, catalog, "thread-1".into()).unwrap();
+        dispatcher.start_turn("thread-1", "turn-1").unwrap();
+        let call = serde_json::from_value(json!({"threadId":"thread-1","turnId":"turn-1","callId":"call-1",
+            "tool":alias,"arguments":{"id":COMPACT,"message":"snapshot/get-snapshot","waitForResult":true}}))
+        .unwrap();
+        let result = serde_json::to_value(dispatcher.dispatch(&call).await).unwrap();
+        assert_eq!(result["success"], true);
+        let items = result["contentItems"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["type"], "inputText");
+        let body: Value = serde_json::from_str(items[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["status"], "SUCCEEDED");
+        assert_eq!(items[1]["type"], "inputImage");
+        let url = items[1]["imageUrl"].as_str().unwrap();
+        let encoded = url.strip_prefix("data:image/jpeg;base64,").unwrap();
+        assert_eq!(STANDARD.decode(encoded).unwrap(), JPEG);
+        assert_eq!(camera.captures(), 1);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains(FRAME) && !raw.contains("base64,"));
+        let local: Vec<Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["event"] == "endpoint.snapshot_local")
+            .collect();
+        assert_eq!(local.len(), 1);
+        assert_eq!(
+            (&local[0]["code"], &local[0]["jpeg_bytes"]),
+            (&json!("OK"), &json!(JPEG.len()))
+        );
+        tools.close().await;
+        // Port OS saw the link and its token, and no control call left the bridge.
+        assert_eq!(peer.finish().await, json!({"link":1,"token":1,"catalog":0,"query":0}));
+    })
+    .await;
+}
