@@ -574,7 +574,7 @@ no parent environment mutation, inherited provider key or new credential path
 is used. Ordinary runs receive none of these overrides. Codex simulation no
 longer constructs a legacy credential provider during input preparation.
 
-The pinned S5 fixture (`crates/echo-codex/tests/support/codex_probe.py`) is the
+The S5 fixture (`crates/echo-codex-embed/tests/support/codex_probe.py`) is the
 source of these routing settings; this does not move the pin or edit Codex.
 Controlled prebuilt-executable witnesses inspect effective child argv as parsed
 TOML, exact proxy settings, account-before-Ready and EOF/reap for both auth modes.
