@@ -442,6 +442,17 @@ resident memory the dictionaries add: an `echo-ruby` example annotates the golde
 prints `VmRSS` before and after each language's first sentence, run on the armv7 build under
 `qemu-arm` and on the host.
 
+Measured: phases 1 to 3 add 70,128 bytes to the stripped armv7 `echo-bridge` (#414); the reading
+tables of phases 5 and 6 add 1,988,480 bytes (#419: 17,410,980 to 19,399,460), with about 0.8 MB
+(Japanese) and 0.4 MB (Chinese) of clean file-backed pages resident after the first sentence in each
+language. The owner's coordinator accepted the 2.0 MB on 2026-12-03 (`baselines.md`).
+
+**Open item (not built):** shrink what the tables cost the binary. Two easy routes, either one a
+change inside `echo-ruby` only: compress each table at build time and inflate it on the language's
+first sentence (a heap copy of about 1.4 MB for Japanese instead of mapped read-only pages), or ship
+the tables as a data file next to the binary and map it lazily (no heap copy, but the install carries
+and verifies one more file). Measure both against the golden sentences before choosing.
+
 ## 8. Owner decisions (2026-12-02)
 
 1. **Korean:** Revised Romanization over hangul.

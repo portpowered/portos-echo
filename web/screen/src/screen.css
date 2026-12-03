@@ -784,6 +784,8 @@ main.settings-open {
 }
 .caption-line {
     margin: 0;
+    /* The strip's size and line height, not the page's own p rule. */
+    font: inherit;
     overflow-wrap: anywhere;
 }
 .caption-strip ruby {
