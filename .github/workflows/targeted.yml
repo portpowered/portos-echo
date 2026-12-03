@@ -75,3 +75,6 @@ jobs:
           export ECHO_SETUP_TEST_C1_DRIVER
           test -x "$ECHO_SETUP_TEST_C1_DRIVER"
           cargo test --locked -p echo-setup t3_c1_install_native_transaction -- --ignored --nocapture
+      - name: Lint the affected Rust packages
+        run: cargo clippy --locked -p echo-bridge -p echo-setup --all-targets -- -D warnings
+        if: always()
