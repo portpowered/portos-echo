@@ -7,7 +7,7 @@ exclude = [".cache/codex-embed/codex-rs"]
 edition = "2024"
 license = "Apache-2.0"
 
-# Shared Port OS client crates from portos-rs (ADR 0044), pinned by rev to a portos-rs
+# Shared Port OS client crates from portos-rs (ADR 0046), pinned by rev to a portos-rs
 # commit. To move them, change the three revs together and run
 # `cargo update -p portos-types -p portos-auth -p portos-device`.
 [workspace.dependencies]
