@@ -14,6 +14,29 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested idle animation for the four voice packs and a reusable approach to motion
+across images. Ship short neutral-ended gestures with a sparse hold through the existing idle state.
+
+On 2026-12-03 the owner requested that the [face-template
+plan](../design/2026-12-02-screen-packs.md#captions-in-a-face-template) cover caption placement and
+styling, user reading preferences, and stable space for live content and controls during speech.
+
+On 2026-12-03 the owner requested avatar-specific format-1 clocks now and an updated [screen-pack
+plan](../design/2026-12-02-screen-packs.md) for shared face templates, structured clocks and live A2UI
+content including QR. Renderer extensions remain proposed.
+
+On 2026-12-03 the owner requested the Redhead character and time composition across the four voice packs.
+Match the clock, date and prompt slots of portrait-redhair 0.1.4 and enlarge the character left of center.
+
+On 2026-12-03 the owner requested Meta Muse and Grok Bot gallery packs generated from visual references,
+with opaque backgrounds. Both use the existing state clips and audio-driven pose selection.
+
+On 2026-12-03 the owner requested Voice Orb and Dots in each release gallery, with movement for
+conversation states and reply levels. The owner selected the blue beret-wearing cloud in the Pinggy banner
+as the reference for Dots 1.2.0. Both packs use three amplitude poses and five vowel poses through format
+1.
+Their versioned archives ship alongside the gallery previews.
+
 On 2026-12-02 the owner chose the screen's next content: "just implement image viewer, map, video viewer, and
 standard A2UI. we should support timers later though." The owner also asked to "enable the internet, remove the
 firewalls unless absolutely necessary". The [A2UI screen design](../design/2026-12-02-a2ui-screen.md) proposes A2UI

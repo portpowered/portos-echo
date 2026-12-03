@@ -1,0 +1,89 @@
+"""Build a new immutable edition on Linux with Pillow, numpy and ffmpeg."""
+import argparse
+import gzip
+import json
+import math
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+
+from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
+
+VERSIONS = {"dots": "1.4.0", "voice-orb": "1.3.0", "meta-muse": "1.2.0", "grok-bot": "1.2.0"}
+# clock top %, date top %, clock size, weight, color, date size and color.
+CLOCKS = {
+    "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
+    "grok-bot": (77, 69, 62, 600, "#F3F3EB", 22, "#BBC5D2"),
+    "meta-muse": (68, 89, 66, 500, "#F5E8CE", 25, "#D8CDBE"),
+    "voice-orb": (68, 89, 68, 400, "#E1F1FF", 24, "#B4CEE9"),
+}
+STATES = ("idle", "listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
+SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
+
+
+def clip(folder, state, draw):
+    held = state in CARD or state == "muted"
+    # One idle gesture over two seconds, then ten seconds in the neutral pose.
+    idle = state == "idle"
+    frames = 18 if idle else (3 if held else 24)
+    pixels = bytearray()
+    for i in range(frames):
+        phase = math.tau*(min(i, 16) % 16)/16 if idle else math.tau*i/frames
+        shape = SYLLABLES[i//2] if state == "speaking" else "closed"
+        pixels.extend(draw(state, phase, shape).tobytes())
+    for ext, codec in (("webm", ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "26"]),
+                       ("mp4", ["-c:v", "libx264", "-bf", "0", "-crf", "18", "-movflags", "+faststart"])):
+        timing = ["-vf", "setpts=if(eq(N\\,2)\\,79\\,N)", "-fps_mode", "vfr"] if held else []
+        if idle:
+            timing = ["-vf", r"setpts=if(eq(N\,17)\,95\,N)", "-fps_mode", "vfr"]
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
+                        "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", "8", "-i", "pipe:0",
+                        *timing, "-an", "-threads", "2", *codec, "-pix_fmt", "yuv420p",
+                        str(folder/f"{state}.{ext}")], input=pixels, check=True)
+    return {"mode": "once" if state == "happy" else "loop", "mp4": state+".mp4", "webm": state+".webm"}
+
+
+def build(out, name, draw):
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        mouth = {}
+        for shape in SHAPES:
+            file = "rest.png" if shape == "closed" else f"{shape}.webp"
+            mouth[shape] = file
+            draw("rest", 0, shape).save(folder/file, **({"lossless": True} if shape != "closed" else {}))
+        clips = {state: clip(folder, state, draw) for state in STATES}
+        character = {"rest": "rest.png", "mouth": mouth, "emotes": {"happy": clips.pop("happy")},
+                     "states": {state: {"clip": value} for state, value in clips.items()}}
+        clock_y, date_y, size, weight, color, date_size, date_color = CLOCKS[name]
+        layout = {"safe_area": {"x": 0, "y": 0, "width": 100, "height": 100},
+                  "stage": {"anchor": {"x": 50, "y": 50}, "scale": 2, "background": "#101827"},
+                  "slots": {"clock": {"x": 95, "y": clock_y}, "date": {"x": 95, "y": date_y},
+                            "status": {"x": 80, "y": 14, "font_scale": 1},
+                            **{slot: {"x": 70, "y": 24} for slot in ("approval", "error", "link_code")}},
+                  "css": "theme.css"}
+        style = Path(__file__).with_name("clock.css").read_text()
+        style += f".pack-clock {{ font-size: {size}px; font-weight: {weight}; color: {color}; }}\n"
+        style += f".pack-date {{ font-size: {date_size}px; color: {date_color}; }}\n"
+        (folder/"theme.css").write_text(style)
+        (folder/"pack.json").write_text(json.dumps(dict(format=1, name=name, version=VERSIONS[name],
+                                                        character=character, layout=layout), indent=2))
+        with (out/f"{name}-{VERSIONS[name]}.screenpack.tar.gz").open("xb") as stream:
+            with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
+                with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                    for path in sorted(folder.iterdir()):
+                        info = tarfile.TarInfo(path.name)
+                        info.size = path.stat().st_size
+                        with path.open("rb") as member:
+                            archive.addfile(info, member)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    renderers = {"dots": mascot, "voice-orb": orb, "meta-muse": muse, "grok-bot": grok_bot}
+    parser.add_argument("--pack", choices=renderers, action="append")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name in args.pack or renderers:
+        build(args.out, name, renderers[name])

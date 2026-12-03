@@ -17,7 +17,7 @@ pub use camera::{
     Camera, CaptureError, CaptureReport as CameraCapture, ImageHealth as CameraImage, Link as CameraLink,
     Refused as CameraRefused, Sample as CameraSample,
 };
-pub use caption::CaptionSender;
+pub use caption::{CaptionSender, CaptionSent};
 pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
 pub use screen_mouth::MouthSender;
@@ -132,8 +132,9 @@ impl ScreenServer {
         MouthSender::new(self.core.clone())
     }
 
-    /// A handle that offers captions to the streams that asked for them. Like
-    /// `mouth`, it never waits and sends to nobody after shutdown.
+    /// A handle that offers captions to the streams that asked for them. It
+    /// waits for the server's lock, never for a stream, and sends to nobody
+    /// after shutdown.
     #[must_use]
     pub fn captions(&self) -> CaptionSender {
         CaptionSender::new(self.core.clone())

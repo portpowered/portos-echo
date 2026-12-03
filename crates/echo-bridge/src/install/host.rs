@@ -26,6 +26,8 @@ use super::{
     transaction::lifecycle::Lifecycle,
 };
 
+#[path = "host/egress.rs"]
+pub(super) mod egress;
 #[path = "host/observations.rs"]
 pub(super) mod observations;
 #[path = "host/private.rs"]
@@ -336,10 +338,11 @@ fn run_child(args: &[&str]) -> Result<()> {
         command
     };
     if *operation == "egress" {
-        let _error = command("/system/bin/nc")
-            .args(["-z", "-w", "5", "chatgpt.com", "443"])
-            .exec();
-        return Err("execute A2 egress probe");
+        return if egress::reachable("chatgpt.com", 443, Duration::from_secs(5)) {
+            Ok(())
+        } else {
+            Err("A2 egress probe failed")
+        };
     }
     let mut bridge = command("/data/local/echo/bin/current");
     let verb = if *operation == "api-key-status" {

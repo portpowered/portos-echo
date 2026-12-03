@@ -28,8 +28,20 @@ case $trace in /data/*/bridge.trace) ;; *)
   ;;
 esac
 
+# adbd on the Echo already runs as root and the Echo has no su binary, so
+# commands go through plain adb shell; su wraps them only when adb shell is
+# not root (a debug image with a non-root adbd).
+uid=
+probe() {
+  uid=$("$adb_cmd" shell id -u | tr -d '\r')
+}
+
 device() {
-  "$adb_cmd" shell "su -c '$1'" | tr -d '\r'
+  if [ "$uid" = 0 ]; then
+    "$adb_cmd" shell "$1" | tr -d '\r'
+  else
+    "$adb_cmd" shell "su -c '$1'" | tr -d '\r'
+  fi
 }
 
 size() {
@@ -55,6 +67,7 @@ segment() {
 
 case ${1:-} in
   mark)
+    probe
     size
     ;;
   check)
@@ -70,6 +83,7 @@ case ${1:-} in
       exit 2
       ;;
     esac
+    probe
     count=10
     case "$*" in *--count*) count=$(printf '%s\n' "$*" | sed -n 's/.*--count \([0-9][0-9]*\).*/\1/p') ;; esac
     waited=0
