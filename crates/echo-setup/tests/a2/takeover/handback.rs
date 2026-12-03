@@ -56,7 +56,7 @@ async fn t3_c1_install_native_transaction_hands_back_managed_api_home() -> Test 
             fs::remove_file(source.join(API_MARKER))?;
         }
         if with_auth {
-            install_api_mode(&root, &options).await?;
+            install_api_mode(&root, &mut options).await?;
         } else {
             write(&source.join(LOOKALIKE), b"retained")?;
             codex_tmp::assert_frame(
@@ -108,7 +108,7 @@ fn dual_fixture(executable: &Path, markers: &[u8]) -> Test<(Scratch, Options)> {
     Ok((root, options))
 }
 
-async fn install_api_mode(root: &Scratch, options: &Options) -> Test {
+async fn install_api_mode(root: &Scratch, options: &mut Options) -> Test {
     let _service = ready(root)?;
     let api_config = |config: &str| config.replace("mode = \"chatgpt\"", "mode = \"api_key\"");
     let config = api_config(CONFIG);
