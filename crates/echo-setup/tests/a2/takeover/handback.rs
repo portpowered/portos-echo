@@ -56,11 +56,13 @@ async fn t3_c1_install_native_transaction_hands_back_managed_api_home() -> Test 
             fs::remove_file(source.join(API_MARKER))?;
         }
         if with_auth {
+            codex_tmp::set_api_home_setgid(&source)?;
+            writeln!(std::io::stdout(), "Native mode-2700 API-key home fixture")?;
             install_api_mode(&root, &mut options).await?;
         } else {
             write(&source.join(LOOKALIKE), b"retained")?;
             codex_tmp::assert_frame(
-                codex_tmp::probe(&root.0, &["a2"])?,
+                &codex_tmp::probe(&root.0, &["a2"])?,
                 1_022_200,
                 if managed { 93 } else { 94 },
                 [true, managed],
@@ -77,6 +79,9 @@ async fn t3_c1_install_native_transaction_hands_back_managed_api_home() -> Test 
                 fs::write(source.join(tmp).join(SCRATCH_BIN), b"changed source scratch")?;
             }
             codex_tmp::seed_api_home(&active, true, with_auth)?;
+            if with_auth {
+                codex_tmp::set_api_home_setgid(&active)?;
+            }
         }
         codex_tmp::seed_tmp(&active, true)?;
         fs::write(active.join(API_MEMO), b"updated memo")?;
@@ -116,7 +121,7 @@ async fn install_api_mode(root: &Scratch, options: &mut Options) -> Test {
     let projection = root.0.join("setup-config");
     fs::write(&projection, api_config(&fs::read_to_string(&projection)?))?;
     codex_tmp::assert_frame(
-        codex_tmp::probe(&root.0, &["a2"])?,
+        &codex_tmp::probe(&root.0, &["a2"])?,
         1_022_200,
         93 + config.len() as u64,
         [true, true],

@@ -64,7 +64,7 @@ pub fn probe(root: &Path, route: &[&str]) -> io::Result<Output> {
     child.wait_with_output()
 }
 
-pub fn assert_frame(output: Output, free: u64, carry: u64, [primary, api]: [bool; 2]) -> io::Result<()> {
+pub fn assert_frame(output: &Output, free: u64, carry: u64, [primary, api]: [bool; 2]) -> io::Result<()> {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stderr, b"");
     let primary = if primary { "codex-home/tmp_pruned=1\n" } else { "" };
@@ -91,16 +91,23 @@ pub fn seed_api_home(private: &Path, with_aliases: bool, with_auth: bool) -> io:
     seed_scratch(&private.join(API_TMP), with_aliases)
 }
 
+pub fn set_api_home_setgid(private: &Path) -> io::Result<()> {
+    let home = private.join(API_HOME);
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o2700))?;
+    assert_eq!(fs::metadata(home)?.permissions().mode() & 0o7777, 0o2700);
+    Ok(())
+}
+
 pub fn assert_api_state(private: &Path, memo: &[u8], with_auth: bool) -> io::Result<()> {
     assert_eq!(fs::read(private.join(API_MARKER))?, b"api-owner\n");
     assert_eq!(fs::read(private.join(API_MEMO))?, memo);
     if with_auth {
         assert_eq!(fs::read(private.join(API_AUTH))?, b"api-auth");
     } else {
-        assert_eq!(
-            fs::symlink_metadata(private.join(API_AUTH)).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
+        assert!(matches!(
+            fs::symlink_metadata(private.join(API_AUTH)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        ));
     }
     Ok(())
 }

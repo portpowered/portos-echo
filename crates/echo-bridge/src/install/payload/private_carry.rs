@@ -40,7 +40,7 @@ pub(in crate::install) fn api_home(private: &File) -> Result<ApiHome> {
 // live mode or auth.json, which is removed when the fork switches to ChatGPT.
 pub(in crate::install) fn managed_api_home(home: &File) -> Result<bool> {
     let meta = home.metadata().map_err(|_| "inspect Codex API-key home")?;
-    Ok(files::mode(&meta) == 0o700
+    Ok(files::mode(&meta) & 0o777 == 0o700
         && entry(home, ".echo-codex-api-key-owner")?
             .is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile && meta.st_nlink == 1)
         && entry(home, "work")?.is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::Directory)

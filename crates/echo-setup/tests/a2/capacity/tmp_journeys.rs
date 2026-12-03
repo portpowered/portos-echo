@@ -40,7 +40,7 @@ fn assert_refused(output: &Output) {
 #[test]
 fn t3_install_disk_preflight_prunes_only_the_exact_carry_source() -> Result {
     let fixture = fixture(true)?;
-    let frame = |route: &[&str], carry, markers| assert_frame(probe(&fixture, route)?, 1_022_200, carry, markers);
+    let frame = |route: &[&str], carry, markers| assert_frame(&probe(&fixture, route)?, 1_022_200, carry, markers);
     frame(&["a2"], 71, [true, false])?;
     assert_refused(&probe(&fixture, &["a2", "strict-tmp"])?);
     frame(&["legacy"], 0, [false; 2])?;
@@ -122,8 +122,11 @@ fn t3_install_disk_preflight_rechecks_historical_candidates_with_strict_tmp() ->
 fn t3_install_disk_preflight_observes_both_managed_homes() -> Result {
     let fixture = fixture(true)?;
     let private = fixture.0.join(FORK);
-    let frame = |carry, markers| assert_frame(probe(&fixture, &["a2"])?, 1_022_200, carry, markers);
+    let frame = |carry, markers| assert_frame(&probe(&fixture, &["a2"])?, 1_022_200, carry, markers);
     codex_tmp::seed_api_home(&private, true, true)?;
+    frame(93, [true, true])?;
+    codex_tmp::set_api_home_setgid(&private)?;
+    writeln!(io::stdout(), "Capacity for the mode-2700 API-key home")?;
     frame(93, [true, true])?;
     for tmp in [TMP, API_TMP] {
         codex_tmp::assert_scratch(&private.join(tmp), true)?;
@@ -144,7 +147,7 @@ fn t3_install_disk_preflight_observes_both_managed_homes() -> Result {
     fs::remove_file(lookalike)?;
     fs::remove_dir_all(private.join(TMP))?;
     frame(93, [false, true])?;
-    assert_frame(probe(&fixture, &["legacy"])?, 1_022_200, 0, [false; 2])?;
+    assert_frame(&probe(&fixture, &["legacy"])?, 1_022_200, 0, [false; 2])?;
     fs::create_dir_all(fixture.0.join("data/local/echo/private"))?;
     frame(0, [false; 2])?;
     writeln!(
@@ -160,10 +163,10 @@ fn t3_install_disk_preflight_counts_an_unmanaged_api_lookalike() -> Result {
     let private = fixture.0.join(FORK);
     codex_tmp::seed_api_home(&private, false, true)?;
     fs::remove_file(private.join(API_MARKER))?;
-    assert_frame(probe(&fixture, &["a2"])?, 1_022_200, 94, [true, false])?;
+    assert_frame(&probe(&fixture, &["a2"])?, 1_022_200, 94, [true, false])?;
     fs::write(private.join(API_MARKER), b"api-owner\n")?;
     fs::set_permissions(private.join(API_HOME), fs::Permissions::from_mode(0o755))?;
-    assert_frame(probe(&fixture, &["a2"])?, 1_022_200, 104, [true, false])?;
+    assert_frame(&probe(&fixture, &["a2"])?, 1_022_200, 104, [true, false])?;
     codex_tmp::assert_scratch(&private.join(API_TMP), false)?;
     Ok(())
 }
@@ -177,12 +180,12 @@ fn t3_install_disk_preflight_rechecks_primary_only_candidate_with_strict_api_tmp
         let (bundle, release) = verified_bundle(&fixture, 2, 100)?;
         let free = 64 * 1024 + 8;
         fs::write(fixture.0.join("free-kib"), free.to_string())?;
-        assert_frame(probe(&fixture, &["a2"])?, free, 93, [true, true])?;
+        assert_frame(&probe(&fixture, &["a2"])?, free, 93, [true, true])?;
         let strict = probe(&fixture, &["a2", "strict-api-tmp"])?;
         if aliases {
             assert_refused(&strict);
         } else {
-            assert_frame(strict, free, 104, [true, false])?;
+            assert_frame(&strict, free, 104, [true, false])?;
         }
         assert_install_refused(&fixture, bundle, error, &[DEFAULT, STRICT_API])?;
         codex_tmp::assert_scratch(&private.join(TMP), true)?;
@@ -209,6 +212,11 @@ fn t3_install_disk_preflight_refuses_retained_and_root_links() -> Result {
         let (link, target, sentinel) = codex_tmp::inject_link(&private, fault)?;
         assert_refused(&probe(&fixture, &["a2"])?);
         assert_install_refused(&fixture, bundle, "device_space_unverified", &[DEFAULT])?;
+        if matches!(fault, API_HOME | API_TMP) {
+            fs::create_dir_all(fixture.0.join("data/local/echo/private"))?;
+            writeln!(io::stdout(), "Retained A2 private with unused fork link at {fault}")?;
+            assert_frame(&probe(&fixture, &["a2"])?, 1_022_200, 0, [false; 2])?;
+        }
         assert_eq!(fs::read_link(link)?, target);
         assert_eq!(fs::read(sentinel)?, AUTH);
         writeln!(
