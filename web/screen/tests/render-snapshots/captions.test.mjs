@@ -253,6 +253,12 @@ test("render: captions over the speaking face, a long sentence, a corner clock a
     await caption(cornered, line(0, FIRST));
     await caption(cornered, line(1, SECOND));
     await rubric(cornered, "corner");
+    // Two sentences need three lines between the corners: the older one goes
+    // whole, never its tail.
+    assert.deepEqual(
+        await cornered.locator(".caption-line").allTextContents(),
+        [SECOND],
+    );
     renders.push(await shoot(cornered, "captions-corner"));
 
     // No pack: the native home clock and date.
