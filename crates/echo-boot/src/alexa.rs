@@ -26,7 +26,13 @@ pub const PACKAGES: &[&str] = &[
     "com.amazon.device.software.ota.override",
     "com.amazon.amasetup.service",
     "com.amazon.kindle.otter.oobe",
+    // The fork's HOME app. Off under our boot so org.portos.echoscreen is the
+    // only HOME; handback re-enables it with the rest of this list.
+    LEGACY_HOME,
 ];
+
+/// The echo-dot-assist HOME app that our screen replaces.
+pub const LEGACY_HOME: &str = "org.hassmic.home";
 
 pub const SETTINGS: &[(&str, &str, &str)] = &[
     ("global", "device_provisioned", "1"),
@@ -141,6 +147,15 @@ mod tests {
         assert!(Journal::decode(unrelated).is_err());
         let missing = br#"{"version":1,"packages":{},"settings":[{"namespace":"system","key":"smartconn_status"}]}"#;
         assert!(Journal::decode(missing).is_err());
+    }
+
+    #[test]
+    fn journal_restores_the_legacy_home_app() {
+        assert!(PACKAGES.contains(&LEGACY_HOME));
+        let saved = br#"{"version":1,"packages":{"org.hassmic.home":"default"},"settings":[]}"#;
+        let journal = Journal::decode(saved).unwrap();
+        assert!(journal.packages.get(LEGACY_HOME) == Some(&PackageState::Default));
+        assert_eq!(journal.wifi_diagnostics_restore_pending, Some(true));
     }
 
     #[test]
