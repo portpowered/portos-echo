@@ -785,9 +785,12 @@ main.settings-open {
 .caption-strip ruby {
     ruby-position: over;
 }
+/* A tight box: the reading's bottom sits on its base, so its own leading
+   would only push its box past the strip's top. */
 .caption-strip rt {
     font-size: 0.5em;
     font-weight: 500;
+    line-height: 1;
 }
 .screen-presentation[hidden] ~ .caption-strip {
     display: none;
