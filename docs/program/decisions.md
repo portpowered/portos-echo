@@ -14,6 +14,11 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner chose a bridge-owned web search tool that calls OpenAI's search endpoint directly
+("Yes, direct endpoint"), so the delegated runner can move to `gpt-6.2-sol` with Ultrafast. The account
+catalog lists Ultrafast only for `gpt-6.2-sol`, and `gpt-6.2-*` refuses a direct `web.run`. The tool waits for B1
+and uses the in-process app server's credentials. [Design](../design/2026-12-03-search-web-tool.md).
+
 On 2026-12-03 the owner requested idle animation for the four voice packs and a reusable approach to motion
 across images. Ship short neutral-ended gestures with a sparse hold through the existing idle state.
 
