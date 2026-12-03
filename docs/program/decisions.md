@@ -14,6 +14,10 @@ one place.
 
 ## Decided
 
+On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
+current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
+voice session end, and investigate Grok WebRTC independently. Provider and device witnesses remain pending.
+
 On 2026-12-02 the coordinator's binding B0 mailbox answer 9 approved one Gitleaks exception.
 The `generic-api-key` match on the adjacent `crypto_secretbox` and `curve25519-dalek 4.1.3` dependency
 lines is a false positive on public lock metadata. The exception matches those exact lines in the
