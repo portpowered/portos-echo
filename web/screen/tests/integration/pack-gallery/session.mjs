@@ -29,11 +29,12 @@ export function gate() {
 
 export async function session(t, installed = "template@0.1.0") {
     const root = process.env.SCREEN_PACK_GALLERY_FIXTURE;
-    const indexBytes = await readFile(join(root, "screenpacks.json"));
+    const names = ["screenpacks.json", "default-0.3.0", "companion-0.2.2"];
+    const indexBytes = await readFile(join(root, names[0]));
     const archiveBytes = await readFile(process.env.SCREEN_COMPANION_ARCHIVE);
     const stills = new Map();
-    for (const { name, version } of JSON.parse(indexBytes).packs) {
-        const filename = `${name}-${version}.preview.png`;
+    for (const name of names.slice(1)) {
+        const filename = `${name}.preview.png`;
         stills.set(tagged + filename, await readFile(join(root, filename)));
     }
     const behavior = { mode: "normal", hold: null, archiveHold: null };

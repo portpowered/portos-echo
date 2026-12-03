@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "name": "dots",
+      "version": "1.0.0",
+      "sha256": "a3deda5f276cf35a17803415a8e9624e69d08fbfab56ad873070aeff699fff99",
+      "license": "Apache-2.0",
+      "source_tag": "v0.1.1"
+    },
+    {
+      "name": "portrait-redhair",
+      "version": "0.1.4",
+      "sha256": "44fc6cfcc90c3fa40a09c46a51a08e6ffd93d0dabe33dcdc25b0caea9613c39f",
+      "license": "Apache-2.0",
+      "source_tag": "v0.1.1"
+    },
+    {
+      "name": "voice-orb",
+      "version": "1.0.0",
+      "sha256": "ae4ad372e6d7b3a4cc414ea46b4ba6311f0310e4710d0e5106f05070d34aee97",
+      "license": "Apache-2.0",
+      "source_tag": "v0.1.1"
+    }
+  ]
+}

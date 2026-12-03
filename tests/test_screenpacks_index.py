@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import importlib.util
 from io import BytesIO
 import json
 from pathlib import Path
@@ -60,48 +61,51 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(stage, dist, tag, repository):
+def load_carried(path):
+    spec = importlib.util.spec_from_file_location("screenpacks_index", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.load_carried(path)
+
+
+def verify(stage, dist, tag, repository, carried=(), carried_dir=None):
     index = json.loads((stage / "screenpacks.json").read_bytes())
     check_schema(json.loads(SCHEMA.read_bytes()), index)
     base = f"https://github.com/{repository}/releases/download/{tag}/"
-    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.3.1", "voice-orb": "1.2.1",
-                "grok-bot": "1.1.1", "meta-muse": "1.1.1"}
+    expected = {"default": tag[1:], "companion": "0.2.2"}
+    licenses = dict.fromkeys(expected, "Apache-2.0")
+    sources = dict.fromkeys(expected, dist)
+    gallery = {"screenpacks.json"}
+    listed = {row["name"]: row for row in carried}
+    for row in carried:
+        require(row["name"] not in expected, "carried pack collides with a shipped pack")
+        expected[row["name"]] = row["version"]
+        licenses[row["name"]] = row["license"]
+        sources[row["name"]] = carried_dir
     require(len(index["packs"]) == len(expected), "wrong number of packs")
     require({row["name"]: row["version"] for row in index["packs"]} == expected,
             "wrong pack identities")
-    previews = {"screenpacks.json"}
     for row in index["packs"]:
         stem = f"{row['name']}-{row['version']}"
-        archive = dist / (stem + SUFFIX)
-        if row["name"] in ("voice-orb", "dots", "meta-muse", "grok-bot"):
-            archive = stage / archive.name
-            previews.add(archive.name)
-            with tarfile.open(archive) as pack:
-                manifest = json.load(pack.extractfile("pack.json"))
-                slots = manifest["layout"]["slots"]
-                clock_y, date_y = (77, 69) if row["name"] in ("dots", "grok-bot") else (68, 89)
-                require(slots["clock"] == {"x": 95, "y": clock_y} and slots["date"] == {"x": 95, "y": date_y},
-                        "clock and date must share the portrait layout")
-                character = manifest["character"]
-                shapes = character["mouth"]
-                require(set(shapes) == set(("closed", "half", "open", *"aiueo")), "missing speech shape")
-                require(len({pack.extractfile(file).read() for file in shapes.values()}) == 8,
-                        "repeated speech artwork")
-                require(set(character["states"]) >= {"speaking", "listening", "thinking", "connecting",
-                                                      "setup", "approval", "error", "muted"}, "missing state")
+        archive = sources[row["name"]] / (stem + SUFFIX)
         still = stem + ".preview.png"
         require(row["asset_url"] == base + archive.name, "wrong archive URL")
         require(row["preview_url"] == base + still, "wrong preview URL")
         require(row["sha256"] == digest(archive), "wrong index digest")
-        require(row["license"] == "Apache-2.0", "wrong first-party license")
+        require(row["license"] == licenses[row["name"]], "wrong pack license")
+        if sources[row["name"]] is not dist:
+            require(row["sha256"] == listed[row["name"]]["sha256"], "carried digest differs from its list")
+            require((stage / archive.name).read_bytes() == archive.read_bytes(),
+                    "carried archive is not re-hosted unchanged")
+            gallery.add(archive.name)
         with tarfile.open(archive, "r:gz") as source:
             manifest = json.load(source.extractfile("pack.json"))
             preview = source.extractfile(manifest["character"]["rest"]).read()
         require((stage / still).read_bytes() == preview, "preview differs from archived rest still")
         subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(stage / still),
                         "-frames:v", "1", "-f", "null", "-"], check=True)
-        previews.add(still)
-    require({item.name for item in stage.iterdir()} == previews, "wrong gallery asset membership")
+        gallery.add(still)
+    require({item.name for item in stage.iterdir()} == gallery, "wrong gallery asset membership")
     return index
 
 
@@ -195,11 +199,16 @@ def main():
     parser.add_argument("--repository", default=REPOSITORY)
     parser.add_argument("--fixture", nargs=2, metavar=("DEFAULT", "COMPANION"))
     parser.add_argument("--browse-assets", type=Path)
+    parser.add_argument("--carried", type=Path)
+    parser.add_argument("--carried-dir", type=Path)
     args = parser.parse_args()
     if args.verify is not None:
         if args.dist is None:
             parser.error("--verify requires --dist")
-        index = verify(args.verify, args.dist, args.tag, args.repository)
+        if (args.carried is None) != (args.carried_dir is None):
+            parser.error("--carried and --carried-dir go together")
+        carried = load_carried(args.carried) if args.carried else ()
+        index = verify(args.verify, args.dist, args.tag, args.repository, carried, args.carried_dir)
         print(f"screenpacks: schema=PASS packs={len(index['packs'])} previews=decoded")
         return 0
     with tempfile.TemporaryDirectory() as temporary:

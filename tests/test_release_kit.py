@@ -20,6 +20,7 @@ import tempfile
 from unittest.mock import patch
 
 from release_asset_cases import companion_cases, path_diagnostic_cases
+from release_carry_cases import carry_cases
 from test_echo_install import Sandbox, fake_adb, require, SENTINEL
 from test_screen_pack_assets import exclusion_cases, generate, independent_bundle, push_cases
 
@@ -124,13 +125,15 @@ def asset_names(version):
             f"default-{version}.screenpack.tar.gz", "companion-0.2.2.screenpack.tar.gz")
 
 
-def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, private_binary=None, *, version="0.1.0"):
+def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, private_binary=None, *, version="0.1.0",
+                     codex=None, carried=None):
     shutil.copyfile(default_pack, assets / default_pack.name)
     shutil.copyfile(companion, assets / companion.name)
-    codex = assets.parent / "codex"
-    codex.mkdir()
-    for name in ("codex-app-server", "cacert.pem", "LICENSE", "NOTICE"):
-        (codex / name).write_text("synthetic public " + name)
+    if codex is None:
+        codex = assets.parent / "codex"
+        codex.mkdir()
+        for name in ("codex-app-server", "cacert.pem", "LICENSE", "NOTICE"):
+            (codex / name).write_text("synthetic public " + name)
     if private_binary:
         (codex / "codex-app-server").write_bytes(private_binary)
     screen = apk.read_bytes()
@@ -139,7 +142,7 @@ def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, p
                            + struct.pack("<I", len(screen)) + screen)
     PACK.assemble(assets, version, "a" * 40, "b" * 40, codex, executable, apk,
                   {"licenses/ca/MPL-2.0.txt": b"synthetic license", "licenses/ca/NOTICE": b"CA attribution"},
-                  installers)
+                  installers, carried)
 
 
 def verify_delivered_assets(assets):
@@ -483,7 +486,7 @@ def main():
         default_pack_cases(work, companion)
         with ThreadPoolExecutor(max_workers=4) as pool:
             cases = (partial(package_cases, default_pack, companion, args.companion_witness_out),
-                     happy_cases, integrity_cases, usage_cases, interruption_case)
+                     partial(carry_cases, PACK, ReleaseBox, assemble_fixture, default_pack, companion), happy_cases, integrity_cases, usage_cases, interruption_case)
             list(pool.map(lambda function: function(), cases))
     print("release-kit tests: integrity=PASS bootstrap=PASS privacy=PASS")
 

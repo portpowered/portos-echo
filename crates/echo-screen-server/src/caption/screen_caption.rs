@@ -1,7 +1,9 @@
-//! Captions for streams that ask for them with `captions=1`. Like lip sync,
-//! sending never waits and never takes a slot a screen frame may need. A newer
-//! copy of a line that is still queued for a stream replaces the queued copy,
-//! so a slow page skips straight to the latest text.
+//! Captions for streams that ask for them with `captions=1`. Sending never
+//! takes a slot a screen frame may need and never waits for a stream. Unlike
+//! lip sync, it waits for the server's lock: the caption task sends, not the
+//! voice path, and a clear must not be lost to a frame published that instant.
+//! A newer copy of a line that is still queued for a stream replaces the
+//! queued copy, so a slow page skips straight to the latest text.
 use crate::screen_core::{Core, MOUTH_RESERVE};
 use axum::{extract::Query, http::Uri, response::sse::Event};
 use echo_screen_contract::caption::{CaptionBody, CaptionEvent};
@@ -63,47 +65,47 @@ pub struct CaptionSender {
     core: Arc<Mutex<Core>>,
 }
 
+/// What one caption send did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CaptionSent {
+    /// Streams that took the event, a replaced queued copy included.
+    pub taken: usize,
+    /// Some open stream asked for captions when the event was offered.
+    pub listening: bool,
+}
+
 impl CaptionSender {
     pub(crate) fn new(core: Arc<Mutex<Core>>) -> Self {
         Self { core }
     }
 
-    /// Some open stream asked for captions. None while the server is busy
-    /// this instant: the caller keeps what it last knew. Never waits.
-    #[must_use]
-    pub fn wanted(&self) -> Option<bool> {
-        self.core.try_lock().ok().map(|core| listening(&core))
-    }
-
-    /// Offer the event to every stream that asked for captions. Returns how
-    /// many took it, a replaced queued copy included: 0 when nobody listens,
-    /// when every listener is behind, when the server is busy this instant or
-    /// when a line is over the contract's caps. Never waits.
-    #[must_use]
-    pub fn send(&self, event: &CaptionEvent) -> usize {
-        let Ok(mut core) = self.core.try_lock() else {
-            return 0;
-        };
-        if !event.body.fits() || !core.accepting() {
-            return 0;
+    /// Offer the event to every stream that asked for captions, once the
+    /// server's lock is free. Nothing takes it when nobody listens, when every
+    /// listener is behind or when a line is over the contract's caps; a
+    /// listener that is behind is the only way a listening screen misses it.
+    pub async fn send(&self, event: &CaptionEvent) -> CaptionSent {
+        let mut core = self.core.lock().await;
+        let listening = listening(&core);
+        let mut sent = CaptionSent { taken: 0, listening };
+        if !listening || !event.body.fits() {
+            return sent;
         }
         let Ok(json) = serde_json::to_string(event) else {
-            return 0;
+            return sent;
         };
         let line = match event.body {
             CaptionBody::Line { line, .. } => Some(line),
             CaptionBody::Clear => None,
         };
-        let mut taken = 0;
         for client in &mut core.clients {
             if let Some(queue) = client.captions.as_mut()
                 && !client.frames.is_closed()
                 && offer(&client.frames, queue, line, &json)
             {
-                taken += 1;
+                sent.taken += 1;
             }
         }
-        taken
+        sent
     }
 }
 
