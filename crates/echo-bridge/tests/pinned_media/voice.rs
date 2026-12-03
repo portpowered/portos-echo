@@ -1,7 +1,7 @@
 //! T3 public executable: pin + real media + loopback Wyoming, controlled clock.
 use super::*;
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, ProcessError};
-use std::io::Write as _;
+use std::{io::Write as _, path::PathBuf};
 mod end_call;
 #[cfg(target_os = "linux")]
 mod fast_mode;
