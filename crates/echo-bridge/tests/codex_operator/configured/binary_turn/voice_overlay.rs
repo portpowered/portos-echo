@@ -1,7 +1,7 @@
 //! Observe saved settings through the embedded bridge and loopback Live.
 use super::*;
 use crate::codex_operator::fixture::embedded_voice::EmbeddedVoice;
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command as ProcessCommand};
 
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
@@ -118,7 +118,7 @@ struct Provider {
 
 impl Provider {
     async fn start() -> Self {
-        let mut child = Command::new("python3")
+        let mut child = ProcessCommand::new("python3")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned_media/provider.py"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
