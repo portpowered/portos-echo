@@ -15,8 +15,7 @@ one place.
 ## Decided
 
 On 2026-12-03 the owner requested Voice Orb and Dots in each release gallery, with movement for
-conversation states and reply levels. Dots 1.1.0 uses an original plush character inspired by the
-OpenAI Dots introduction. Both packs use three amplitude poses and five vowel poses through format 1.
+conversation states and reply levels. The owner selected the blue beret-wearing cloud in the Pinggy banner as the reference for Dots 1.2.0. Both packs use three amplitude poses and five vowel poses through format 1.
 Their versioned archives ship alongside the gallery previews.
 
 On 2026-12-02 the owner chose the screen's next content: "just implement image viewer, map, video viewer, and

@@ -23,7 +23,7 @@ MIB = 1024**2
 
 # These independent editions travel with the gallery, outside the runtime kit.
 VOICE = Path(__file__).resolve().parent / "packs" / "voice"
-VOICE_ARCHIVES = ("dots-1.1.0" + ARCHIVE, "voice-orb-1.1.0" + ARCHIVE)
+VOICE_ARCHIVES = ("dots-1.2.0" + ARCHIVE, "voice-orb-1.1.0" + ARCHIVE)
 
 
 def pack_checksums(dist, tag):

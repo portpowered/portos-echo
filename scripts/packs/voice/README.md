@@ -1,6 +1,6 @@
 # Voice Orb and Dots
 
-The release gallery ships the checked-in 1.1.0 archives. Each tag gets its own
+The release gallery ships the checked-in Dots 1.2.0 and Voice Orb 1.1.0 archives. Each tag gets its own
 download URLs and previews from those exact bytes. Keeping each edition frozen
 lets an Echo use the same pack identity across releases and encoder upgrades.
 The runtime installer uses its existing checksum list. The gallery installer
@@ -23,6 +23,6 @@ python3 scripts/packs/voice/build.py /tmp/voice-pack-edition
 Review and copy the new archives here, then update the shipped filenames in
 scripts/screenpacks-index.py and the expected versions in tests/test_screenpacks_index.py.
 
-The built-in image generator produced the original Dots master from this prompt.
+The built-in image generator used the central character in the [supplied banner](https://pinggy.io/images/use_openai_dots_as_chief_of_staff/use_openai_dots_as_chief_of_staff_banner.webp) as a visual reference.
 
-> A single original friendly desktop AI mascot, isolated straight-on full body with transparent background. A squat rounded slightly pear-shaped mound of vibrant seafoam teal fuzzy chenille plush, no limbs. Small asymmetrical double tuft near top left, tiny coral-orange felt leaf accessory to one side, soft studio side lighting with tactile tiny fibers. Two small vertically oval shiny black bead eyes on the same horizontal line centered on the front. Leave the space immediately beneath eyes blank teal for a mouth to be animated later. No mouth, nose, eyebrows, clothing, words, logos, backdrop, shadow on floor, or extra characters. Cute restrained 3D practical puppet, rounded simple silhouette, entire body fits with ample transparent margin.
+> Create a new high quality isolated character render for an Echo screen pack using the small mascot in the exact center of the provided banner as visual reference. Render just that blue beret-wearing dot, clean and crisp enlarged. Match its distinctive irregular rounded four-lobed cloud silhouette, squat asymmetric soft cushion body with no separate head, brilliant saturated azure blue fine short flocked velvety fur, two simple small black vertical oval eyes spaced closely on the upper third and a wide slightly tilted matte-black French beret perched to the left with a tiny stem. Soft directional studio light, dimensional softly shaded lower lobes. Mouthless clean face for later animated speech compositing. Entire isolated character front view with both eyes visible evenly, no feet arms leaves or other props. No banner text logos diagrams or floor. Transparent background, generous clear margin, subject fills most of square frame.

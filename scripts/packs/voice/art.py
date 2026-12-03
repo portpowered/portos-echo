@@ -28,8 +28,6 @@ def mascot(state, t, shape):
         pen.ellipse((mx-width//2, my-height//2, mx+width//2, my+height//2), fill="#153431")
         if height >= 10:
             pen.ellipse((mx-width//4, my+1, mx+width//4, my+height//2-1), fill="#dc937d")
-    else:
-        pen.arc((mx-8, my-6, mx+8, my+2), 10, 170, fill="#214640", width=2)
     wave = math.sin(t)
     angle = {"listening": -7+2*wave, "thinking": 6+5*wave, "connecting": 4*wave,
              "approval": -10, "error": 9, "setup": -4, "happy": 10*wave}.get(state, 0)

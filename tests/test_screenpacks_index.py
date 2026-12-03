@@ -64,7 +64,7 @@ def verify(stage, dist, tag, repository):
     index = json.loads((stage / "screenpacks.json").read_bytes())
     check_schema(json.loads(SCHEMA.read_bytes()), index)
     base = f"https://github.com/{repository}/releases/download/{tag}/"
-    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.1.0", "voice-orb": "1.1.0"}
+    expected = {"default": tag[1:], "companion": "0.2.2", "dots": "1.2.0", "voice-orb": "1.1.0"}
     require(len(index["packs"]) == len(expected), "wrong number of packs")
     require({row["name"]: row["version"] for row in index["packs"]} == expected,
             "wrong pack identities")

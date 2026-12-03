@@ -10,7 +10,7 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, mascot, orb
 
-VERSION = "1.1.0"
+VERSIONS = {"dots": "1.2.0", "voice-orb": "1.1.0"}
 STATES = ("listening", "connecting", "thinking", "speaking", "setup", "approval", "error", "muted", "happy")
 SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
 
@@ -50,9 +50,9 @@ def build(out, name, draw):
                             **{slot: {"x": 52, "y": 25} for slot in ("approval", "error", "link_code")}},
                   "css": "theme.css"}
         (folder/"theme.css").write_text(".pack-clock, .pack-date { text-align: center; }\n")
-        (folder/"pack.json").write_text(json.dumps(dict(format=1, name=name, version=VERSION,
+        (folder/"pack.json").write_text(json.dumps(dict(format=1, name=name, version=VERSIONS[name],
                                                         character=character, layout=layout), indent=2))
-        with (out/f"{name}-{VERSION}.screenpack.tar.gz").open("xb") as stream:
+        with (out/f"{name}-{VERSIONS[name]}.screenpack.tar.gz").open("xb") as stream:
             with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
                 with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as archive:
                     for path in sorted(folder.iterdir()):
