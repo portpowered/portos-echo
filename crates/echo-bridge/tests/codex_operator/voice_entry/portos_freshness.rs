@@ -1,9 +1,6 @@
 //! T3: prebuilt bridge, rotating Port OS loopback issuer and real state CLI.
 use super::super::settings_link::{operate, operator_url};
-use super::{
-    auth_mode_isolation::{connect_satellite, installation},
-    *,
-};
+use super::{auth_mode_isolation::connect_satellite, *};
 use echo_mcp_auth::{
     EndpointRegistration,
     mock::{AUTH_LINK, ECHO_ENDPOINT_ID, Mock, metadata},
@@ -74,18 +71,13 @@ impl Issuer {
         }
     }
 
-    fn spawn(&self, fixture: &Fixture) -> Process {
+    fn spawn(&self, fixture: &EmbeddedVoice) -> Process {
         self.mock.state.lock().unwrap().elapsed = Some(0);
-        let unused = "http://127.0.0.1:1";
-        Process::spawn(command(fixture).args([
-            "--live-loopback",
-            unused,
-            "--model-loopback",
-            unused,
-            "--sim-clock",
-            "--sim-epoch",
-            &EPOCH.to_string(),
-        ]))
+        Process::spawn(
+            fixture
+                .command()
+                .args(["--sim-clock", "--sim-epoch", &EPOCH.to_string()]),
+        )
     }
 
     async fn advance(&self, process: &mut Process, milliseconds: u64, elapsed: u64) {
@@ -182,6 +174,18 @@ async fn generate_certificate(root: &Path) {
     assert!(certificate.status.success());
 }
 
+async fn installation() -> EmbeddedVoice {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let path = fixture.root().join("bridge.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(
+        path,
+        text.replace("session_max_seconds = 600", "session_max_seconds = 60"),
+    )
+    .unwrap();
+    fixture
+}
+
 fn configure_portos(root: &Path, issuer: &Issuer) {
     let path = root.join("bridge.toml");
     let home = root.join("agent-home");
@@ -237,11 +241,11 @@ async fn ready(listener: &TcpListener, process: &mut Process) -> tokio::net::Tcp
     connected
 }
 
-async fn linked(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer) -> (Process, tokio::net::TcpStream) {
-    let root = fixture.directory.path();
+async fn linked(fixture: &EmbeddedVoice, issuer: &Issuer) -> (Process, tokio::net::TcpStream) {
+    let root = fixture.root();
     configure_portos(root, issuer);
     let mut process = issuer.spawn(fixture);
-    let connected = ready(satellite, &mut process).await;
+    let connected = ready(&fixture.satellite, &mut process).await;
     assert_pair(issuer, &mut process, &root.join("trace"), json!({"outcome":"linked"})).await;
     (process, connected)
 }
@@ -274,12 +278,12 @@ async fn operator_event(response: &mut reqwest::Response) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_freshness() {
-    let (fixture, satellite) = installation().await;
-    let root = fixture.directory.path();
+    let fixture = installation().await;
+    let root = fixture.root();
     let issuer = Issuer::start(root).await;
-    let (mut process, connected) = linked(&fixture, &satellite, &issuer).await;
+    let (mut process, connected) = linked(&fixture, &issuer).await;
     let path = root.join("trace");
     let initial = copied(root, 0);
     process.finish(0).await;
@@ -309,7 +313,7 @@ async fn t3_portos_grant_freshness() {
     )
     .unwrap();
     fs::remove_file(&path).unwrap();
-    let final_record = rotate_gateway(&fixture, &satellite, &issuer, &path).await;
+    let final_record = rotate_gateway(&fixture, &issuer, &path).await;
     fs::write(root.join(COPY), initial).unwrap();
     assert_stale_restore(&fixture, &final_record).await;
     writeln!(
@@ -319,10 +323,10 @@ async fn t3_portos_grant_freshness() {
     .unwrap();
 }
 
-async fn rotate_gateway(fixture: &Fixture, satellite: &TcpListener, issuer: &Issuer, trace: &Path) -> Vec<u8> {
-    let root = fixture.directory.path();
+async fn rotate_gateway(fixture: &EmbeddedVoice, issuer: &Issuer, trace: &Path) -> Vec<u8> {
+    let root = fixture.root();
     let mut process = issuer.spawn(fixture);
-    let _connected = ready(satellite, &mut process).await;
+    let _connected = ready(&fixture.satellite, &mut process).await;
     // The endpoint may have started waiting before the startup grant was admitted.
     issuer.advance(&mut process, 500, 0).await;
     let mut gateway = issuer.upgrade(3, trace).await;
@@ -344,8 +348,8 @@ async fn rotate_gateway(fixture: &Fixture, satellite: &TcpListener, issuer: &Iss
     final_record
 }
 
-async fn assert_stale_restore(fixture: &Fixture, final_record: &[u8]) {
-    let root = fixture.directory.path();
+async fn assert_stale_restore(fixture: &EmbeddedVoice, final_record: &[u8]) {
+    let root = fixture.root();
     for selector in [&["--last-good"][..], &["--tag", "before-rotation"][..]] {
         let mut args = vec!["state", "restore", "--config", "bridge.toml"];
         args.extend_from_slice(selector);
@@ -365,12 +369,12 @@ async fn assert_stale_restore(fixture: &Fixture, final_record: &[u8]) {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge, Python and OpenSSL"]
+#[ignore = "T3 requires prebuilt embedded echo-bridge, Python and OpenSSL"]
 async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
-    let (fixture, satellite) = installation().await;
-    let root = fixture.directory.path();
+    let fixture = installation().await;
+    let root = fixture.root();
     let issuer = Issuer::start(root).await;
-    let (mut process, connected) = linked(&fixture, &satellite, &issuer).await;
+    let (mut process, connected) = linked(&fixture, &issuer).await;
     let old = copied(root, 0);
     let file = root
         .join(COPY)
@@ -398,7 +402,7 @@ async fn t3_portos_grant_freshness_backup_failure_leaves_live_usable() {
     fs::remove_file(root.join(LIVE)).unwrap();
     fs::remove_file(&path).unwrap();
     let mut process = issuer.spawn(&fixture);
-    let _connected = ready(&satellite, &mut process).await;
+    let _connected = ready(&fixture.satellite, &mut process).await;
     process.finish(0).await;
     assert!(!root.join(LIVE).exists());
     assert_eq!(

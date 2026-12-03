@@ -73,6 +73,12 @@ impl EmbeddedVoice {
         self.directory.path()
     }
 
+    pub(crate) async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
+        let mut command = bridge_wire_auth::command(self.root(), args);
+        command.env_clear().env("HOME", self.root());
+        super::super::assert_cli(&mut command, code, stdout, stderr).await;
+    }
+
     pub fn command(&self) -> Command {
         self.command_from(Path::new(env!("CARGO_BIN_EXE_echo-bridge")))
     }

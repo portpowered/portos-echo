@@ -18,20 +18,22 @@ use std::net::SocketAddr;
 
 impl Fixture {
     pub async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
-        let output = tokio::time::timeout(
-            OBSERVATION_TIMEOUT,
-            bridge_wire_auth::command(self.directory.path(), args)
-                .env("OPENAI_API_KEY", "synthetic-inherited-key")
-                .env("OPENAI_ACCESS_TOKEN", "synthetic-inherited-token")
-                .output(),
-        )
+        let mut command = bridge_wire_auth::command(self.directory.path(), args);
+        command
+            .env("OPENAI_API_KEY", "synthetic-inherited-key")
+            .env("OPENAI_ACCESS_TOKEN", "synthetic-inherited-token");
+        assert_cli(&mut command, code, stdout, stderr).await;
+    }
+}
+
+async fn assert_cli(command: &mut Command, code: i32, stdout: &str, stderr: &str) {
+    let output = tokio::time::timeout(OBSERVATION_TIMEOUT, command.output())
         .await
         .unwrap()
         .unwrap();
-        assert_eq!(output.status.code(), Some(code));
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), stdout);
-        assert_eq!(String::from_utf8(output.stderr).unwrap(), stderr);
-    }
+    assert_eq!(output.status.code(), Some(code));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), stdout);
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), stderr);
 }
 
 fn presentation_owned(path: &Path) {

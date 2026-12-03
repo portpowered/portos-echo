@@ -5,8 +5,9 @@ use fixture::embedded_voice::{EmbeddedVoice, chatgpt_auth};
 use tokio::net::TcpListener;
 mod auth_mode_isolation;
 mod last_good;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod portos_freshness;
-#[cfg(unix)]
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod trace_rotation;
 
 pub(super) fn configure(fixture: &Fixture, port: u16) {
