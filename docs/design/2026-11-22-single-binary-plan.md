@@ -314,7 +314,9 @@ while the run state that caused it shows up only as `Notice`s in the trace.
 | `echo-bridge exec` | a dedicated unprivileged uid, no gid 3990, a confined domain | nothing | Codex's exec-server for shell and file tools, in `home/workspace` (section 4.2) |
 
 The WebView APK `org.portos.echoscreen` is embedded in the binary. It gains a HOME intent filter and
-`directBootAware`, so it replaces `org.hassmic.home`. The light band moves into the page.
+`directBootAware`, so it replaces `org.hassmic.home`. The light band was to move into the page; superseded
+2026-12-02 by the owner ([decisions](../program/decisions.md)): the device role draws the band, grip and words
+layers from the vendored screen UI embedded in the binary, and the page stays the main screen.
 
 **Why the device role is a separate process.** The firmware's recorder admits uid `system`, which OpenSL ES
 reports without a package (fork `audio_android.c`, header). The credentials must stay unreadable to that uid. A

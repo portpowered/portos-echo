@@ -23,20 +23,71 @@ pub fn link(vendor: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 pub fn wifi_dex(manifest: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
-    let build = manifest.join("build/wifi");
-    for name in ["EchoWifi.java", "dex.py"] {
-        writeln!(
-            std::io::stdout(),
-            "cargo:rerun-if-changed={}",
-            build.join(name).display()
-        )?;
+    dex(
+        manifest,
+        &manifest.join("build/wifi/EchoWifi.java"),
+        out,
+        "Android Wi-Fi helper",
+    )
+}
+
+/// The screen UI the device role starts through `app_process`: the vendored
+/// `src/ui` built as `libhmui.so` and its one-class loader as `screen/classes.dex`.
+pub fn screen_ui(vendor: &Path, manifest: &Path, out: &Path) -> Result<(), Box<dyn Error>> {
+    let dex_out = out.join("screen");
+    fs::create_dir_all(&dex_out)?;
+    dex(
+        manifest,
+        &manifest.join("build/screen/Screen.java"),
+        &dex_out,
+        "screen UI loader",
+    )?;
+    let ui = vendor.join("src/ui");
+    let mut sources = Vec::new();
+    for entry in fs::read_dir(&ui)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "c") {
+            sources.push(path);
+        }
+    }
+    sources.sort();
+    if sources.is_empty() {
+        return Err("missing vendored screen UI sources".into());
+    }
+    let status = Command::new(compiler()?)
+        .args(["-O2", "-Wall", "-fPIC", "-shared", "-std=gnu11"])
+        .arg("-I")
+        .arg(&ui)
+        .args(&sources)
+        .arg("-o")
+        .arg(out.join("libhmui.so"))
+        .args([
+            "-fuse-ld=lld",
+            "-Wl,--no-undefined",
+            "-Wl,--build-id=none",
+            "-Wl,-soname,libhmui.so",
+            "-landroid",
+            "-ljnigraphics",
+            "-lm",
+        ])
+        .status()?;
+    if !status.success() {
+        return Err(format!("cannot build libhmui.so: {status}").into());
+    }
+    Ok(())
+}
+
+fn dex(manifest: &Path, source: &Path, out: &Path, what: &str) -> Result<(), Box<dyn Error>> {
+    let script = manifest.join("build/wifi/dex.py");
+    for path in [source, script.as_path()] {
+        writeln!(std::io::stdout(), "cargo:rerun-if-changed={}", path.display())?;
     }
     for name in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         writeln!(std::io::stdout(), "cargo:rerun-if-env-changed={name}")?;
     }
-    let status = Command::new("python3").arg(build.join("dex.py")).arg(out).status()?;
+    let status = Command::new("python3").arg(script).arg(out).arg(source).status()?;
     if !status.success() {
-        return Err("could not build Android Wi-Fi helper".into());
+        return Err(format!("could not build {what}").into());
     }
     Ok(())
 }

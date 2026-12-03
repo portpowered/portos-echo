@@ -79,6 +79,11 @@ extern "C" fn echo_hassmic_unix_ready() {
     }
 }
 
+/// The real user of this process: the owner of the folders the device role makes.
+pub(crate) fn uid() -> u32 {
+    permissions::uid()
+}
+
 fn log(message: std::fmt::Arguments<'_>) {
     use io::Write;
     let _ = writeln!(io::stderr().lock(), "{message}");
