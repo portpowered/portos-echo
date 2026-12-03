@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 2
 status: active; documentation index
 ---
 
@@ -60,6 +60,7 @@ status: active; documentation index
 
 ## Original drafts
 
+- [Agent-authored screen packs and rendering optimization](design/2026-12-02-screen-packs.md)
 - [Execution plan](design/echo-live-execution-plan.md)
 - [RFC](design/echo-live-rfc.md)
 - [Single-binary plan](design/2026-11-22-single-binary-plan.md)

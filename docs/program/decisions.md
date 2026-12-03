@@ -14,6 +14,10 @@ one place.
 
 ## Decided
 
+On 2026-12-02 the owner requested a single plan for skill-driven local pack installation and
+selection using general agent file access, optional download digests, and device-sized assets.
+The [screen-pack plan](../design/2026-12-02-screen-packs.md) describes the proposed changes and verification.
+
 On 2026-12-02 the coordinator's binding B0 mailbox answer 9 approved one Gitleaks exception.
 The `generic-api-key` match on the adjacent `crypto_secretbox` and `curve25519-dalek 4.1.3` dependency
 lines is a false positive on public lock metadata. The exception matches those exact lines in the
