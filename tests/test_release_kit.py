@@ -124,13 +124,15 @@ def asset_names(version):
             f"default-{version}.screenpack.tar.gz", "companion-0.2.2.screenpack.tar.gz")
 
 
-def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, private_binary=None, *, version="0.1.0"):
+def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, private_binary=None, *, version="0.1.0",
+                     codex=None, carried=None):
     shutil.copyfile(default_pack, assets / default_pack.name)
     shutil.copyfile(companion, assets / companion.name)
-    codex = assets.parent / "codex"
-    codex.mkdir()
-    for name in ("codex-app-server", "cacert.pem", "LICENSE", "NOTICE"):
-        (codex / name).write_text("synthetic public " + name)
+    if codex is None:
+        codex = assets.parent / "codex"
+        codex.mkdir()
+        for name in ("codex-app-server", "cacert.pem", "LICENSE", "NOTICE"):
+            (codex / name).write_text("synthetic public " + name)
     if private_binary:
         (codex / "codex-app-server").write_bytes(private_binary)
     screen = apk.read_bytes()
@@ -139,7 +141,7 @@ def assemble_fixture(assets, bridge, apk, installers, default_pack, companion, p
                            + struct.pack("<I", len(screen)) + screen)
     PACK.assemble(assets, version, "a" * 40, "b" * 40, codex, executable, apk,
                   {"licenses/ca/MPL-2.0.txt": b"synthetic license", "licenses/ca/NOTICE": b"CA attribution"},
-                  installers)
+                  installers, carried)
 
 
 def verify_delivered_assets(assets):
@@ -322,6 +324,66 @@ def package_cases(default_pack, companion, witness):
     print("U-PACK I-BUNDLE: PASS")
 
 
+def refused(call, diagnostic):
+    try:
+        call()
+    except PACK.BundleError as error:
+        require(str(error) == diagnostic, f"diagnostic differs: {error}")
+    else:
+        raise AssertionError("refused input accepted: " + diagnostic)
+
+
+def carry_cases(default_pack, companion):
+    """A release carries Codex bytes only from a verified earlier release with the pinned source."""
+    with ReleaseBox(default_pack=default_pack, companion=companion) as box:
+        work = box.root / "carry"
+        work.mkdir()
+        files = PACK.archive_payload(box.archive)
+        pin = json.loads(files["MANIFEST"])["components"]["codex"]["source_commit"]
+        record, _ = PACK.carried_codex(box.assets, work / "from-dist", pin)
+        require(record["form"] == "dist" and record["archive_sha256"] == sha(box.archive.read_bytes()), "dist carry record differs")
+        require(record["files"] == {name: sha(files[name]) for name in PACK.CARRIED}, "carried digests differ")
+        require((work / "from-dist/codex-app-server").read_bytes() == files["bin/codex-app-server"], "carried bytes differ")
+        bundle = work / "bundle"
+        bundle.mkdir()
+        with tarfile.open(box.archive) as source:
+            source.extractall(bundle, filter="data")
+        recovered, _ = PACK.carried_codex(bundle, work / "from-bundle", pin)
+        require(recovered["form"] == "bundle" and recovered["files"] == record["files"], "bundle carry record differs")
+        following = work / "following"
+        following.mkdir()
+        payload = box.root / "installer"
+        assemble_fixture(following, box.files["bridge"], box.files["ca"], (payload, payload), default_pack, companion,
+                         codex=work / "from-bundle", carried=recovered)
+        archive = following / box.archive.name
+        manifest = PACK.verify(archive, following / "SHA256SUMS", require_companion=True)
+        require(manifest["components"]["codex"]["carried_from"] == recovered, "carry provenance missing")
+        require({name: manifest["files"][name] for name in PACK.CARRIED} == record["files"], "carried release changed the assets")
+        refused(lambda: PACK.carried_codex(bundle, work / "other-pin", "c" * 40),
+                "carried Codex source differs from the pinned release")
+        (bundle / "bin/codex-app-server").write_bytes(b"rebuilt codex")
+        refused(lambda: PACK.carried_codex(bundle, work / "changed", pin), "manifest membership or digest mismatch")
+        (bundle / "bin/codex-app-server").write_bytes(files["bin/codex-app-server"])
+        (bundle / "licenses/unlisted.txt").write_bytes(b"unlisted")
+        refused(lambda: PACK.carried_codex(bundle, work / "extra", pin), "manifest membership or digest mismatch")
+        (bundle / "licenses/unlisted.txt").unlink()
+        (bundle / "bin/extra").write_bytes(b"unsafe name")
+        refused(lambda: PACK.carried_codex(bundle, work / "unsafe", pin), "unsafe bundle member")
+        bare = work / "bare"
+        bare.mkdir()
+        (bare / "codex-app-server").write_bytes(files["bin/codex-app-server"])
+        refused(lambda: PACK.carried_codex(bare, work / "bare-out", pin), "carry source is neither a dist nor a release bundle")
+        sums = box.assets / "SHA256SUMS"
+        sums.write_text(sums.read_text().replace(sha(box.archive.read_bytes()), "0" * 64))
+        refused(lambda: PACK.carried_codex(box.assets, work / "bad-sums", pin), "asset checksum mismatch")
+        forged = PACK.archive_payload(archive)
+        encoded = json.loads(forged["MANIFEST"])
+        encoded["components"]["codex"]["carried_from"]["files"]["bin/codex-app-server"] = "0" * 64
+        forged["MANIFEST"] = json.dumps(encoded).encode()
+        refused(lambda: PACK.verify_payload(forged), "invalid carried Codex record")
+    print("release-kit: codex carry dist=ACCEPTED bundle=ACCEPTED pin=REFUSED digest=REFUSED bare=REFUSED")
+
+
 def checksum_set_cases(box):
     sums = box.assets / "SHA256SUMS"
     rows = sums.read_text().splitlines()
@@ -483,7 +545,7 @@ def main():
         default_pack_cases(work, companion)
         with ThreadPoolExecutor(max_workers=4) as pool:
             cases = (partial(package_cases, default_pack, companion, args.companion_witness_out),
-                     happy_cases, integrity_cases, usage_cases, interruption_case)
+                     partial(carry_cases, default_pack, companion), happy_cases, integrity_cases, usage_cases, interruption_case)
             list(pool.map(lambda function: function(), cases))
     print("release-kit tests: integrity=PASS bootstrap=PASS privacy=PASS")
 
