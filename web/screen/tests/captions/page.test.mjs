@@ -72,6 +72,33 @@ test("captions page: segments render as text and ruby nodes, never as markup", a
     );
 });
 
+test("captions page: a CJK line with no font for it shows a notice, never empty boxes", async (t) => {
+    const page = await pageFor(t);
+    // Force the glyph check to report every character missing: it draws
+    // nothing, exactly as a screen with no CJK font draws notdef.
+    await page.evaluate(() => {
+        CanvasRenderingContext2D.prototype.fillText = () => {};
+    });
+    await caption(
+        page,
+        line(0, [{ kind: "ruby", text: "今日", reading: "きょう" }], "ja"),
+    );
+    await caption(page, line(1, [text("안녕하세요")], "ko"));
+    const shown = await strip(page);
+    assert.equal(
+        shown.html,
+        '<p class="caption-line" data-line="0" data-font-missing="">Japanese caption: this screen has no font for it</p>' +
+            '<p class="caption-line" data-line="1" data-font-missing="">Korean caption: this screen has no font for it</p>',
+    );
+    assert.equal(
+        await page.locator(".caption-strip").getAttribute("data-ruby"),
+        null,
+    );
+    // A line with no CJK language is never checked.
+    await caption(page, line(2, [text("Plain 今日.")]));
+    assert.equal((await strip(page)).lines.at(-1), "Plain 今日.");
+});
+
 test("captions page: two lines at most, at least 28 px, and a clear empties the strip", async (t) => {
     const page = await pageFor(t, undefined, false, undefined, {
         viewport: { width: 960, height: 600 },

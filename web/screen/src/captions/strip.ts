@@ -2,6 +2,7 @@ import type { CaptionLang, CaptionSegment } from "../model";
 import { decodeCaption } from "../decoder";
 import type { StreamEvents } from "../transport";
 import { Captions, type ShownLine } from "./captions";
+import { Glyphs } from "./glyphs";
 
 // Han characters are unified: the language picks the glyph forms.
 const LANGS: Record<CaptionLang, string> = {
@@ -10,6 +11,16 @@ const LANGS: Record<CaptionLang, string> = {
     "zh-hans": "zh-Hans",
     "zh-hant": "zh-Hant",
     ko: "ko",
+};
+// A CJK line the screen has no font for shows this notice instead of empty
+// boxes. Readings would not help: Japanese readings are kana, which need the
+// same font, and with readings off a line has none.
+const NAMES: Record<CaptionLang, string> = {
+    und: "",
+    ja: "Japanese",
+    "zh-hans": "Chinese",
+    "zh-hant": "Chinese",
+    ko: "Korean",
 };
 // The strip's gap to the page's sides and bottom, and to the clock it keeps
 // clear of.
@@ -38,11 +49,22 @@ export function segmentNodes(segments: readonly CaptionSegment[]): Node[] {
     });
 }
 
-function lineNode(shown: ShownLine): HTMLElement {
+function spelled(segments: readonly CaptionSegment[]): string {
+    return segments
+        .map((s) => (s.kind === "ruby" ? s.text + s.reading : s.text))
+        .join("");
+}
+
+function lineNode(shown: ShownLine, unseen: (text: string) => boolean) {
     const node = document.createElement("p");
     node.className = "caption-line";
     node.dataset.line = String(shown.line);
     const lang = LANGS[shown.lang];
+    if (lang && unseen(spelled(shown.segments))) {
+        node.dataset.fontMissing = "";
+        node.textContent = `${NAMES[shown.lang]} caption: this screen has no font for it`;
+        return node;
+    }
     if (lang) node.lang = lang;
     node.append(...segmentNodes(shown.segments));
     return node;
@@ -81,6 +103,9 @@ export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
     strip.className = "caption-strip";
     strip.setAttribute("aria-hidden", "true");
     root.append(strip);
+    const glyphs = new Glyphs();
+    const unseen = (text: string) =>
+        glyphs.missing(text, getComputedStyle(strip).fontFamily);
     let fading: ReturnType<typeof setTimeout> | undefined;
     function show(lines: readonly ShownLine[]): void {
         clearTimeout(fading);
@@ -91,11 +116,8 @@ export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
             fading = setTimeout(() => strip.replaceChildren(), FADE_MS);
             return;
         }
-        strip.replaceChildren(...lines.map(lineNode));
-        strip.toggleAttribute(
-            "data-ruby",
-            lines.some((line) => line.segments.some((s) => s.kind === "ruby")),
-        );
+        strip.replaceChildren(...lines.map((line) => lineNode(line, unseen)));
+        strip.toggleAttribute("data-ruby", !!strip.querySelector("ruby"));
         place(strip);
         // Two sentences that need more than two lines: the older one goes
         // whole rather than showing its tail. One sentence that needs more
