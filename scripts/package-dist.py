@@ -15,6 +15,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+import package_carry
 from package_screen import BundleError, digest, embedded_screen, screen_bundle, screen_proof
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,7 +160,7 @@ def checksum_assets(archive, release, pack_asset, has_setup=True):
     return (archive.name, *setup, pack_asset)
 
 
-def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, installers):
+def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, installers, carried=None):
     """Only explicit runtime inputs and license texts can enter the archive."""
     version(release)
     default_pack = out / f"default-{release}.screenpack.tar.gz"
@@ -186,7 +187,7 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         "format": 2, "version": release, "source_commit": source,
         "components": {
             "echo_bridge": {"version": tomllib.loads((ROOT / "crates/echo-bridge/Cargo.toml").read_text())["package"]["version"], "source_commit": source},
-            "codex": {"source_commit": codex_commit},
+            "codex": {"source_commit": codex_commit, **({"carried_from": carried} if carried else {})},
             "echo_screen": {
                 "version": ET.parse(ROOT / "apps/echo-screen/AndroidManifest.xml").getroot().attrib["{http://schemas.android.com/apk/res/android}versionName"],
                 "sha256": digest(signed),
@@ -195,6 +196,8 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
         },
         "files": {name: digest(data) for name, data in sorted(payload.items())},
     }
+    if carried is not None:
+        package_carry.check_record(carried, manifest["files"], version)
     payload["MANIFEST"] = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
     if len(payload["MANIFEST"]) > MANIFEST_LIMIT:
         raise BundleError("release manifest exceeds the installer limit")
@@ -217,58 +220,18 @@ def assemble(out, release, source, codex_commit, codex, bridge, apk, licenses, i
     verify(archive, out / "SHA256SUMS", require_companion=True)
 
 
-def verify(archive, checksums, *, require_companion=False):
+def archive_payload(archive):
     with tarfile.open(archive, "r:gz") as source:
         members = source.getmembers()
         names = [member.name for member in members]
         if len(set(names)) != len(names) or any(not safe_name(m.name) or not m.isfile() or m.mode not in (0o644, 0o755) for m in members):
             raise BundleError("unsafe archive member")
-        payload = {m.name: source.extractfile(m).read() for m in members}
-    encoded = payload.pop("MANIFEST")
-    if len(encoded) > MANIFEST_LIMIT:
-        raise BundleError("release manifest exceeds the installer limit")
-    if PRIVATE.search(encoded):
-        raise BundleError("private manifest data")
-    manifest = json.loads(encoded)
-    if set(manifest) != {"format", "version", "source_commit", "components", "files"} or manifest["format"] not in (1, 2):
-        raise BundleError("invalid manifest format")
-    native = manifest["format"] == 2
-    release = version(manifest["version"])
-    if archive.name != f"echo-{release}-armv7.tar.gz" or not re.fullmatch(r"[0-9a-f]{40}", manifest["source_commit"]):
-        raise BundleError("invalid bundle identity")
-    if not REQUIRED <= payload.keys() or manifest["files"] != {name: digest(data) for name, data in payload.items()}:
-        raise BundleError("manifest membership or digest mismatch")
-    if native and any(name.startswith(("apk/", "scripts/")) for name in payload):
-        raise BundleError("mixed native and legacy archive members")
-    if not native and not LEGACY_MEMBERS <= payload.keys():
-        raise BundleError("incomplete legacy runtime")
-    if SETUP_SCRIPTS & payload.keys() and not SETUP_SCRIPTS <= payload.keys():
-        raise BundleError("incomplete setup runtime")
-    components = manifest["components"]
-    if set(components) != {"echo_bridge", "codex", "echo_screen", "ca_bundle"}:
-        raise BundleError("invalid component provenance")
-    if components["echo_bridge"]["source_commit"] != manifest["source_commit"] or not re.fullmatch(r"[0-9a-f]{40}", components["codex"]["source_commit"]):
-        raise BundleError("invalid source provenance")
-    screen_keys = {"version", "sha256"} if native else {"version"}
-    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) != {"source_commit"} or set(components["echo_screen"]) != screen_keys:
-        raise BundleError("invalid component fields")
-    if not all(isinstance(components[key]["version"], str) and components[key]["version"] for key in ("echo_bridge", "echo_screen")):
-        raise BundleError("missing component version")
-    if components["ca_bundle"] != {"sha256": digest(payload["bin/cacert.pem"])}:
-        raise BundleError("invalid CA provenance")
-    for name, data in payload.items():
-        binary = name in ("bin/echo-bridge", "bin/codex-app-server", "apk/echo-screen.apk")
-        # Crypto executables contain PEM parser delimiters, not embedded key material.
-        if (PERSONAL if binary else PRIVATE).search(data):
-            if binary:
-                print("release-kit: rejected path categories " + json.dumps(private_path_counts(data), sort_keys=True), file=sys.stderr)
-            raise BundleError("private path or key in " + name)
-        if not binary and re.search(rb'(?:Bearer\s+[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,})', data):
-            raise BundleError("credential-shaped payload")
-    apk = embedded_screen(payload["bin/echo-bridge"]) if native else payload["apk/echo-screen.apk"]
-    if native and components["echo_screen"]["sha256"] != digest(apk):
-        raise BundleError("embedded screen APK digest mismatch")
-    has_setup = native or SETUP_SCRIPTS <= payload.keys()
+        return {m.name: source.extractfile(m).read() for m in members}
+
+
+def verify(archive, checksums, *, require_companion=False):
+    manifest, payload, apk = verify_payload(archive_payload(archive), archive.name)
+    release, has_setup = manifest["version"], manifest["format"] == 2 or SETUP_SCRIPTS <= payload.keys()
     pack_name, pack_path, pack_sha, companion = verify_asset_digests(archive, checksums, release, has_setup, require_companion)
     config = tomllib.loads(payload["examples/bridge.echo.toml"].decode())
     if config["screen"]["packs"] != [screen_pack_pin(pack_path.name, release, pack_sha)]:
@@ -288,6 +251,58 @@ def verify(archive, checksums, *, require_companion=False):
             raise BundleError("private path in " + name)
     print("release-kit: verified binary paths checkout=0 current_home=0", flush=True)
     return manifest
+
+
+def verify_payload(payload, archive_name=None):
+    """The kit's manifest, membership, provenance and privacy checks on one release payload."""
+    payload = dict(payload)
+    encoded = payload.pop("MANIFEST")
+    if len(encoded) > MANIFEST_LIMIT:
+        raise BundleError("release manifest exceeds the installer limit")
+    if PRIVATE.search(encoded):
+        raise BundleError("private manifest data")
+    manifest = json.loads(encoded)
+    if set(manifest) != {"format", "version", "source_commit", "components", "files"} or manifest["format"] not in (1, 2):
+        raise BundleError("invalid manifest format")
+    native = manifest["format"] == 2
+    release = version(manifest["version"])
+    if archive_name not in (None, f"echo-{release}-armv7.tar.gz") or not re.fullmatch(r"[0-9a-f]{40}", manifest["source_commit"]):
+        raise BundleError("invalid bundle identity")
+    if not REQUIRED <= payload.keys() or manifest["files"] != {name: digest(data) for name, data in payload.items()}:
+        raise BundleError("manifest membership or digest mismatch")
+    if native and any(name.startswith(("apk/", "scripts/")) for name in payload):
+        raise BundleError("mixed native and legacy archive members")
+    if not native and not LEGACY_MEMBERS <= payload.keys():
+        raise BundleError("incomplete legacy runtime")
+    if SETUP_SCRIPTS & payload.keys() and not SETUP_SCRIPTS <= payload.keys():
+        raise BundleError("incomplete setup runtime")
+    components = manifest["components"]
+    if set(components) != {"echo_bridge", "codex", "echo_screen", "ca_bundle"}:
+        raise BundleError("invalid component provenance")
+    if components["echo_bridge"]["source_commit"] != manifest["source_commit"] or not re.fullmatch(r"[0-9a-f]{40}", components["codex"]["source_commit"]):
+        raise BundleError("invalid source provenance")
+    screen_keys = {"version", "sha256"} if native else {"version"}
+    if set(components["echo_bridge"]) != {"version", "source_commit"} or set(components["codex"]) - {"carried_from"} != {"source_commit"} or set(components["echo_screen"]) != screen_keys:
+        raise BundleError("invalid component fields")
+    if "carried_from" in components["codex"]:
+        package_carry.check_record(components["codex"]["carried_from"], manifest["files"], version)
+    if not all(isinstance(components[key]["version"], str) and components[key]["version"] for key in ("echo_bridge", "echo_screen")):
+        raise BundleError("missing component version")
+    if components["ca_bundle"] != {"sha256": digest(payload["bin/cacert.pem"])}:
+        raise BundleError("invalid CA provenance")
+    for name, data in payload.items():
+        binary = name in ("bin/echo-bridge", "bin/codex-app-server", "apk/echo-screen.apk")
+        # Crypto executables contain PEM parser delimiters, not embedded key material.
+        if (PERSONAL if binary else PRIVATE).search(data):
+            if binary:
+                print("release-kit: rejected path categories " + json.dumps(private_path_counts(data), sort_keys=True), file=sys.stderr)
+            raise BundleError("private path or key in " + name)
+        if not binary and re.search(rb'(?:Bearer\s+[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,})', data):
+            raise BundleError("credential-shaped payload")
+    apk = embedded_screen(payload["bin/echo-bridge"]) if native else payload["apk/echo-screen.apk"]
+    if native and components["echo_screen"]["sha256"] != digest(apk):
+        raise BundleError("embedded screen APK digest mismatch")
+    return manifest, payload, apk
 
 
 def verify_asset_digests(archive, checksums, release, has_setup, require_companion):
@@ -323,7 +338,8 @@ def license_inputs(codex_work, env):
     """Collect attribution from resolved packages, never copy their build trees."""
     result = {}
     expressions = set()
-    for label, root in (("echo", ROOT), ("codex", codex_work / "source/codex-rs")):
+    # A carried Codex (no work tree) brings its attribution from the earlier release.
+    for label, root in (("echo", ROOT), *((("codex", codex_work / "source/codex-rs"),) if codex_work else ())):
         command = ["cargo", "+1.100.0", "metadata", "--locked", "--format-version", "1", "--filter-platform", "armv7-linux-androideabi"]
         metadata = json.loads(subprocess.check_output(command, cwd=root, env=env))
         for package in metadata["packages"]:
@@ -407,6 +423,7 @@ def build(args):
         work = Path(work)
         stage = Path(stage)
         env = build_environment(work)
+        carry = package_carry.prepare(sys.modules[__name__], env, work / "codex-out")
         installers = build_installers(work, args.version, env)
         screen_bundle(env)
         javascript = (ROOT / "web/screen/dist/screen.js").read_bytes()
@@ -426,18 +443,20 @@ def build(args):
                                              cwd=ROOT, env=env, text=True).strip()
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
                        env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config}, check=True)
-        result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
-        identity = re.findall(r"(?m)^source_commit=([0-9a-f]{40})$", result.stdout)
-        if len(identity) != 1:
-            raise BundleError("missing Codex build identity")
+        if carry is None:
+            result = subprocess.run(["make", "--no-print-directory", "-s", "build-codex-armv7"], cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True)
+            identity = re.findall(r"(?m)^source_commit=([0-9a-f]{40})$", result.stdout)
+            if len(identity) != 1:
+                raise BundleError("missing Codex build identity")
+        codex_commit, carried, carried_licenses = carry or (identity[0], None, {})
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
         print("release-kit: collecting license texts", flush=True)
-        licenses = license_inputs(work / "codex-work", env)
+        licenses = {**carried_licenses, **license_inputs(None if carry else work / "codex-work", env)}
         print("release-kit: assembling and verifying bundle", flush=True)
-        assemble(stage, args.version, source, identity[0], work / "codex-out",
+        assemble(stage, args.version, source, codex_commit, work / "codex-out",
                  target / "armv7-linux-androideabi/release/echo-bridge", apk,
-                 licenses, installers)
+                 licenses, installers, carried)
         os.rename(stage, out)
         # TemporaryDirectory tolerates the moved stage on exit.
 

@@ -384,6 +384,34 @@ it is an open item in the captions design (section 7.4).
 | Per language (crate size examples, armv7 stripped) | Japanese +1,418,936; Chinese +479,608; Korean +76,360 |
 | Resident after the first sentence (x86_64 host) | Japanese +832 kB, Chinese +396 kB, Korean +0; clean file-backed pages, heap +12 kB |
 
+## A2 update and the Codex asset (2026-12-03)
+
+An A2 update refuses a release whose shared assets differ from the installed ones (`check_assets` in
+`install/transaction/lifecycle/rotation.rs`): both slots run against the same `bin/codex-app-server` and
+`bin/cacert.pem`. The Codex ARMv7 build is not byte-reproducible ([ADR 0028](../adr/0028-codex-armv7.md)). So no
+fresh dist could update an A2 Echo.
+
+| Fact | Value |
+| --- | --- |
+| Update from `d9de92f1` to `da44354a` on the Echo | Refused before parking ("release changes shared A2 assets"); the Echo was unchanged |
+| `codex-app-server`, both rust-v0.173.0 at `fcff6f63` | Installed `6a5caf76…`, rebuilt `f77c5a66…`; `cacert.pem` equal (`427c0642…`) |
+
+`make dist` with `ECHO_CODEX_ARMV7_FROM=<dir>` skips the Codex build and carries the earlier release's
+`codex-app-server`, `cacert.pem` and Codex attribution. Before any build work, `scripts/package-dist.py` checks:
+
+- The preferred source is the earlier release's dist directory. Its `SHA256SUMS` and the full kit verifier check the
+  archive, and the files come from that archive.
+- When that dist is gone, the recovery source is its extracted bundle. Its `MANIFEST` must pass the kit checks and
+  list exactly the files present, each with a matching digest.
+- Either way, the Codex `source_commit` must equal the pinned release.
+- A bare directory of executables is refused.
+
+The new `MANIFEST` records the carry as `components.codex.carried_from`: the source version, its commit, the form,
+the dist archive digest, and the two asset digests.
+
+The input expires with B1: once Codex runs in-process, `codex-app-server` leaves `release.assets()` and the asset
+check no longer applies.
+
 ## Milestones
 
 | Fact | Value | Measured |
