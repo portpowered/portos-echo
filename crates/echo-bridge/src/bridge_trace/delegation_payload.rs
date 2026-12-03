@@ -66,6 +66,10 @@ fn sensitive(key: &str) -> bool {
 }
 
 fn redact(value: &mut Value) {
+    if let Some(placeholder) = image_placeholder(value) {
+        *value = placeholder;
+        return;
+    }
     match value {
         Value::Object(fields) => {
             for (key, value) in fields {
@@ -82,7 +86,48 @@ fn redact(value: &mut Value) {
     }
 }
 
+/// No frame reaches a trace: an image item (an MCP `image` block or a model
+/// `inputImage`) keeps only its kind, media type and decoded byte length.
+fn image_placeholder(value: &Value) -> Option<Value> {
+    let fields = value.as_object()?;
+    let kind = fields.get("type")?.as_str()?;
+    let (media_type, encoded) = match kind {
+        "inputImage" | "input_image" => {
+            let url = fields.get("imageUrl").or_else(|| fields.get("image_url"))?.as_str()?;
+            data_url(url)?
+        }
+        "image" => (
+            fields.get("mimeType").and_then(Value::as_str).unwrap_or("unknown"),
+            fields.get("data")?.as_str()?,
+        ),
+        _ => return None,
+    };
+    Some(json!({"type":kind,"media_type":media_label(media_type),"bytes":decoded_len(encoded)}))
+}
+
+/// The media type and base64 text of a `data:<type>;base64,<data>` URL.
+fn data_url(text: &str) -> Option<(&str, &str)> {
+    let (media_type, encoded) = text.strip_prefix("data:")?.split_once(";base64,")?;
+    Some((media_type, encoded))
+}
+
+fn media_label(media_type: &str) -> &str {
+    let safe = media_type.len() <= 64
+        && media_type
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/.+-".contains(&byte));
+    if safe { media_type } else { "unknown" }
+}
+
+fn decoded_len(encoded: &str) -> usize {
+    let padding = encoded.bytes().rev().take_while(|byte| *byte == b'=').count();
+    (encoded.len() / 4 * 3 + (encoded.len() % 4).saturating_sub(1)).saturating_sub(padding.min(2))
+}
+
 fn redact_text(text: &str) -> String {
+    if let Some((media_type, encoded)) = data_url(text) {
+        return format!("[image {} {} bytes]", media_label(media_type), decoded_len(encoded));
+    }
     // Tool content often nests JSON inside a text content item. Preserve public
     // strings exactly unless redaction actually changes the embedded value.
     if let Ok(mut value) = serde_json::from_str::<Value>(text)
@@ -184,6 +229,56 @@ mod tests {
             }
             assert!(rows.next().is_none());
         }
+    }
+
+    /// T3: a snapshot's tool result and its model input keep no frame in the
+    /// trace: only media type and decoded size remain.
+    #[test]
+    fn delegation_trace_keeps_no_image_data_only_media_type_and_size() {
+        use crate::bridge_trace::Trace;
+        let frame = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/";
+        let mcp = json!([{"type":"text","text":"{\"status\":\"SUCCEEDED\"}"},
+            {"type":"image","mimeType":"image/jpeg","data":frame}]);
+        let model = json!({"contentItems":[{"type":"inputText","text":"{}"},
+            {"type":"inputImage","imageUrl":format!("data:image/jpeg;base64,{frame}")}],"success":true});
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("trace");
+        let mut trace = Trace::open(&path, "api_key").unwrap();
+        trace
+            .record(
+                "delegation.tool",
+                Some("run"),
+                json!({"request":{"result":mcp},"response":model}),
+            )
+            .unwrap();
+        trace
+            .record(
+                "delegation.tool",
+                Some("run"),
+                json!({"response":{"output":mcp.to_string(),"url":format!("data:image/png;base64,{frame}")}}),
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(frame) && !text.contains("/9j/"), "{text}");
+        let rows: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let placeholder = json!({"type":"image","media_type":"image/jpeg","bytes":90});
+        assert_eq!(rows[0]["request"]["result"][1], placeholder);
+        assert_eq!(rows[0]["request"]["result"][0]["text"], "{\"status\":\"SUCCEEDED\"}");
+        assert_eq!(
+            rows[0]["response"]["contentItems"][1],
+            json!({"type":"inputImage","media_type":"image/jpeg","bytes":90})
+        );
+        let output: Value = serde_json::from_str(rows[1]["response"]["output"].as_str().unwrap()).unwrap();
+        assert_eq!(output[1], placeholder);
+        assert_eq!(rows[1]["response"]["url"], "[image image/png 90 bytes]");
+    }
+
+    #[test]
+    fn delegation_trace_image_sizes_count_decoded_bytes() {
+        for (encoded, bytes) in [("", 0), ("QQ", 1), ("QQ==", 1), ("QUI", 2), ("QUI=", 2), ("QUJD", 3)] {
+            assert_eq!(decoded_len(encoded), bytes, "{encoded}");
+        }
+        assert_eq!(media_label("image/jpeg\"x"), "unknown");
     }
 
     #[test]
