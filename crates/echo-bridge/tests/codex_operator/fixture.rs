@@ -3,6 +3,10 @@ use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use echo_config::LiveMode;
 use std::net::{Ipv4Addr, SocketAddr};
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[path = "fixture/embedded_voice.rs"]
+pub(super) mod embedded_voice;
+
 pub(super) struct Fixture {
     pub directory: tempfile::TempDir,
     pub home: PathBuf,

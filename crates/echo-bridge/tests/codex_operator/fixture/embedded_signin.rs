@@ -170,7 +170,7 @@ impl Drop for Issuer {
     }
 }
 
-async fn refuse_proxy(listener: TcpListener) {
+pub(super) async fn refuse_proxy(listener: TcpListener) {
     loop {
         let (socket, _) = listener.accept().await.unwrap();
         let mut incoming = BufReader::new(socket);

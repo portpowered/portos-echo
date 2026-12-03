@@ -8,7 +8,11 @@ mod portos_freshness;
 mod trace_rotation;
 
 pub(super) fn configure(fixture: &Fixture, port: u16) {
-    let path = fixture.directory.path().join("bridge.toml");
+    configure_root(fixture.directory.path(), port);
+}
+
+pub(super) fn configure_root(root: &Path, port: u16) {
+    let path = root.join("bridge.toml");
     let text = std::fs::read_to_string(&path).unwrap();
     let start = text.find("[[mcp.server]]").unwrap();
     let end = text[start..].find("[screen]").unwrap() + start;
@@ -31,61 +35,51 @@ pub(super) fn command(fixture: &Fixture) -> Command {
     )
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_authenticates_before_ready_and_reaps_after_eof() {
-    for mode in ["chatgpt", "api_key"] {
-        let fixture = Fixture::new(mode);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        configure(&fixture, listener.local_addr().unwrap().port());
-        if mode == "api_key" {
-            let path = fixture.directory.path().join("bridge.toml");
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eof() {
+    use echo_config::LiveMode;
+    for (mode, name, failsafe) in [(LiveMode::Chatgpt, "chatgpt", 605), (LiveMode::ApiKey, "api_key", 65)] {
+        let fixture = fixture::embedded_voice::EmbeddedVoice::new(mode).await;
+        if mode == LiveMode::ApiKey {
+            let path = fixture.root().join("bridge.toml");
             let text = std::fs::read_to_string(&path)
                 .unwrap()
                 .replace("session_max_seconds = 600", "session_max_seconds = 60");
             std::fs::write(path, text).unwrap();
-            std::fs::write(fixture.directory.path().join("credential"), "synthetic-nominated-key\n").unwrap();
         } else {
-            std::fs::create_dir(fixture.directory.path().join("credential")).unwrap();
+            std::fs::create_dir(fixture.root().join("credential")).unwrap();
         }
-        let mut process = Process::spawn(
-            command(&fixture)
-                .env("HTTP_PROXY", "http://127.0.0.1:1")
-                .env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", "http://127.0.0.1:1/token"),
-        );
-        let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
-            .await
-            .unwrap()
-            .unwrap()
-            .0;
-        assert_eq!(
-            std::fs::read_to_string(fixture.home.join("last-method")).unwrap(),
-            "thread/realtime/listVoices"
-        );
+        let mut process = Process::spawn(&mut fixture.command());
+        let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, async {
+            tokio::select! {
+                accepted = fixture.satellite.accept() => accepted.unwrap().0,
+                status = process.child.wait() => {
+                    panic!("bridge exited before readiness: {status:?}; {}", process.stderr().await);
+                }
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(
             fixture::registration(&mut satellite).await,
-            json!({"hassmic_failsafe_seconds": if mode == "api_key" { 65 } else { 605 }})
+            json!({"hassmic_failsafe_seconds":failsafe})
         );
         assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
         bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
         assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
-        assert_eq!(routing(&fixture), json!({"config":{}, "proxy":{}}));
-        assert_eq!(
-            std::fs::read_to_string(fixture.home.join("launches"))
-                .unwrap()
-                .lines()
-                .collect::<Vec<_>>(),
-            ["started"]
-        );
+        fixture.assert_owned();
         drop(process.input.take());
         process.collect(0).await;
         assert_eq!(process.stderr().await, "");
         assert!(process.lines.next_line().await.unwrap().is_none());
-        let rows = trace(&fixture.directory.path().join("trace"));
+        let path = fixture.root().join("trace");
+        let rows = trace(&path);
         assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 1);
         assert_eq!(rows.iter().filter(|row| row["event"] == "live.connected").count(), 0);
-        super::host::released(&fixture).await;
-        super::presentation_released(&fixture.directory.path().join("trace"), mode, true);
+        fixture.assert_released();
+        super::presentation_released(&path, name, true);
     }
 }
 

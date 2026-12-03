@@ -284,9 +284,10 @@ async fn startup_network_stalled_account_deadline_retries_to_ready() {
 }
 
 // Exercise each rejected file through the delivered CLI, paired SSE and loopback peers.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn t3_settings_overlay_invalid_startup_reports_and_ignores_entire_file() {
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_settings_overlay_invalid_startup_reports_and_ignores_entire_file() {
     const BAD_VALUE: &str = "[voice]\nsession_listen_seconds=1\n[agent]\ndaily_request_cap=3\n";
     const VALUE_REASON: &str = "voice.session_listen_seconds: must be within 3..=300";
     for (overlay, reason, deprecated) in [
@@ -298,28 +299,31 @@ async fn t3_settings_overlay_invalid_startup_reports_and_ignores_entire_file() {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn rejected_overlay(overlay: &str, reason: &str, deprecated: bool) {
-    use super::restart::{binary_home, binary_ready};
+    use super::super::fixture::embedded_voice::EmbeddedVoice;
+    use super::restart::{add_binary_home, binary_ready};
 
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    binary_home(&fixture, listener.local_addr().unwrap().port());
-    let base = fixture.directory.path().join("bridge.toml");
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    add_binary_home(fixture.root());
+    let base = fixture.root().join("bridge.toml");
     let text = overlay_test_base(&base, deprecated);
-    let home = fixture.directory.path().join("agent-home");
+    let home = fixture.root().join("agent-home");
     std::fs::create_dir(&home).unwrap();
     let overlay_path = home.join("settings.toml");
     std::fs::write(&overlay_path, overlay).unwrap();
-    let mut process = Process::spawn(&mut super::super::voice_entry::command(&fixture));
-    let _satellite = binary_ready(&listener, &mut process).await;
-    let path = fixture.directory.path().join("trace");
+    let mut process = Process::spawn(&mut fixture.command());
+    let _satellite = binary_ready(&fixture.satellite, &mut process).await;
+    fixture.assert_owned();
+    let path = fixture.root().join("trace");
     check_rejected_startup(&mut process, &path, reason, deprecated).await;
-    super::super::host::released(&fixture).await;
+    fixture.assert_released();
     assert_eq!(std::fs::read(&base).unwrap(), text.as_bytes());
     assert_eq!(std::fs::read(&overlay_path).unwrap(), overlay.as_bytes());
     check_ignored_trace(&path, &home);
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn check_rejected_startup(process: &mut Process, path: &Path, reason: &str, deprecated: bool) {
     let address = screen_address(path, 0).await;
     let message = format!("settings.toml: ignored overlay: {reason}");
@@ -339,6 +343,7 @@ async fn check_rejected_startup(process: &mut Process, path: &Path, reason: &str
     assert_eq!(process.stderr().await, format!("{deprecation}echo-bridge: {message}\n"));
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 fn overlay_test_base(base: &Path, deprecated: bool) -> String {
     let text = std::fs::read_to_string(base).unwrap();
     if !deprecated {
@@ -349,6 +354,7 @@ fn overlay_test_base(base: &Path, deprecated: bool) -> String {
     text
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 fn check_ignored_trace(path: &Path, home: &Path) {
     let rows = trace(path);
     let warnings: Vec<_> = rows.iter().filter(|row| row["event"] == "settings.ignored").collect();

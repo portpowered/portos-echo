@@ -1,4 +1,6 @@
 //! T3: configured recovery and delivered CLI replacement through paired HTTP.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+use super::super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 use echo_bridge::bridge_voice::RuntimeCompletion;
 
@@ -113,25 +115,18 @@ async fn recovered_surface(address: SocketAddr) {
     );
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_settings_binary_idle_save_execs_same_image_argv_and_held_stdin_once() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    super::super::voice_entry::configure(&fixture, listener.local_addr().unwrap().port());
-    let base = fixture.directory.path().join("bridge.toml");
-    let home = fixture.directory.path().join("agent-home");
-    let text = format!(
-        "{}\n[home]\ndir='{}'\n",
-        std::fs::read_to_string(&base).unwrap(),
-        home.display()
-    );
-    std::fs::write(&base, &text).unwrap();
-    let mut process = Process::spawn(&mut super::super::voice_entry::command(&fixture));
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_stdin_once() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let text = add_binary_home(fixture.root());
+    let mut process = Process::spawn(&mut fixture.command());
     let pid = process.child.id().unwrap();
     let original = process_identity(pid);
-    let mut satellite = binary_ready(&listener, &mut process).await;
-    let trace_path = fixture.directory.path().join("trace");
+    let mut satellite = binary_ready(&fixture.satellite, &mut process).await;
+    fixture.assert_owned();
+    let trace_path = fixture.root().join("trace");
     let address = screen_address(&trace_path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
     assert_eq!(
@@ -147,7 +142,8 @@ async fn t3_settings_binary_idle_save_execs_same_image_argv_and_held_stdin_once(
         bridge_wire_screen::state(&mut screen).await["message"],
         "Restarting bridge..."
     );
-    let replacement = binary_ready(&listener, &mut process).await;
+    let replacement = binary_ready(&fixture.satellite, &mut process).await;
+    fixture.assert_owned();
     assert_eq!(process.child.id(), Some(pid));
     assert_eq!(process_identity(pid), original);
     let mut remainder = vec![];
@@ -159,14 +155,20 @@ async fn t3_settings_binary_idle_save_execs_same_image_argv_and_held_stdin_once(
     let value = binary_snapshot(screen_address(&trace_path, 1).await).await;
     assert_eq!(value["restart_pending"], false);
     assert_eq!(value["settings"]["voice"]["session_listen_seconds"], 4);
-    assert_eq!(std::fs::read_to_string(&base).unwrap(), text);
-    let saved = home.join("settings.toml");
+    assert_eq!(
+        std::fs::read_to_string(fixture.root().join("bridge.toml")).unwrap(),
+        text
+    );
+    let saved = fixture.root().join("agent-home/settings.toml");
     assert_eq!(
         std::fs::read_to_string(&saved).unwrap(),
         "[voice]\nsession_listen_seconds = 4\n"
     );
     owner_only(&saved);
-    binary_finished(&fixture, &mut process).await;
+    process.finish(0).await;
+    assert_eq!(process.stderr().await, "");
+    fixture.assert_released();
+    assert_idle_restart_trace(&trace_path);
     drop(replacement);
 }
 
@@ -175,17 +177,21 @@ pub(super) async fn binary_finished(fixture: &Fixture, process: &mut Process) {
     process.collect(0).await;
     assert_eq!(process.stderr().await, "");
     super::super::host::released(fixture).await;
-    let rows = trace(&fixture.directory.path().join("trace"));
+    assert_idle_restart_trace(&fixture.directory.path().join("trace"));
+    assert_eq!(
+        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
+        "started\nstarted\n"
+    );
+}
+
+fn assert_idle_restart_trace(path: &Path) {
+    let rows = trace(path);
     assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 2);
     assert_eq!(
         rows.iter()
             .filter(|row| row["event"] == "settings.restart_prepared")
             .count(),
         1
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\nstarted\n"
     );
 }
 
@@ -234,28 +240,29 @@ pub(super) async fn binary_snapshot(address: SocketAddr) -> Value {
 
 // Remove execute permission only from this case's private copy, after the OS
 // has admitted it. /proc/self/exe then reaches the real failing exec syscall.
-#[cfg(unix)]
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
-async fn t3_settings_binary_failed_exec_remounts_pending_surface_without_retry() {
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_without_retry() {
     use std::os::unix::fs::PermissionsExt;
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    binary_home(&fixture, listener.local_addr().unwrap().port());
-    let executable = fixture.directory.path().join("echo-bridge");
-    let mut command = private_image(&fixture, &executable);
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    add_binary_home(fixture.root());
+    let executable = fixture.root().join("echo-bridge");
+    std::fs::copy(env!("CARGO_BIN_EXE_echo-bridge"), &executable).unwrap();
+    let mut command = fixture.command_from(&executable);
     let mut process = Process::spawn(&mut command);
     let pid = process.child.id().unwrap();
     let original = process_identity(pid);
-    let satellite = binary_ready(&listener, &mut process).await;
-    let trace_path = fixture.directory.path().join("trace");
+    let satellite = binary_ready(&fixture.satellite, &mut process).await;
+    let trace_path = fixture.root().join("trace");
     let address = screen_address(&trace_path, 0).await;
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(
         settings_runtime_patch(address, json!({"voice":{"session_listen_seconds":4}})).await,
         json!({"version":1,"restart_pending":true})
     );
-    let recovery = binary_ready(&listener, &mut process).await;
+    let recovery = binary_ready(&fixture.satellite, &mut process).await;
+    fixture.assert_owned();
     assert_eq!(process_identity(pid), original);
     let address = screen_address(&trace_path, 1).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
@@ -264,37 +271,34 @@ async fn t3_settings_binary_failed_exec_remounts_pending_surface_without_retry()
         json!({"state":"error","relink":false,
             "message":"Could not restart bridge; saved settings remain pending"})
     );
-    binary_pending_surface(&fixture, address).await;
-    binary_failed_trace(&fixture);
+    binary_pending_surface(fixture.root(), address).await;
+    binary_failed_trace(&trace_path);
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let replacement = binary_retry(&fixture, address, &listener, &mut process).await;
+    let replacement = binary_retry(&fixture, address, &mut process).await;
     assert_eq!(process_identity(pid), original);
     drop(process.input.take());
     process.collect(0).await;
     assert_eq!(process.stderr().await, "");
-    super::super::host::released(&fixture).await;
-    binary_retry_trace(&fixture);
+    fixture.assert_released();
+    binary_retry_trace(&trace_path);
     drop((satellite, recovery, replacement));
 }
 
-async fn binary_retry(
-    fixture: &Fixture,
-    address: SocketAddr,
-    listener: &tokio::net::TcpListener,
-    process: &mut Process,
-) -> tokio::net::TcpStream {
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn binary_retry(fixture: &EmbeddedVoice, address: SocketAddr, process: &mut Process) -> tokio::net::TcpStream {
     assert_eq!(
         settings_runtime_patch(address, json!({"agent":{"daily_request_cap":"3"}})).await,
         json!({"version":1,"restart_pending":true})
     );
-    let replacement = binary_ready(listener, process).await;
-    let snapshot = binary_snapshot(screen_address(&fixture.directory.path().join("trace"), 2).await).await;
+    let replacement = binary_ready(&fixture.satellite, process).await;
+    fixture.assert_owned();
+    let snapshot = binary_snapshot(screen_address(&fixture.root().join("trace"), 2).await).await;
     assert_eq!(snapshot["restart_pending"], false);
     assert_eq!(snapshot["warnings"], json!([]));
     assert_eq!(snapshot["settings"]["voice"]["session_listen_seconds"], 4);
     assert_eq!(snapshot["settings"]["agent"]["daily_request_cap"], "3");
     assert_eq!(snapshot["prompts"]["voice"], "accepted after failed exec\n");
-    let path = fixture.directory.path().join("agent-home/settings.toml");
+    let path = fixture.root().join("agent-home/settings.toml");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "[agent]\ndaily_request_cap = 3\n\n[voice]\nsession_listen_seconds = 4\n"
@@ -303,8 +307,9 @@ async fn binary_retry(
     replacement
 }
 
-fn binary_retry_trace(fixture: &Fixture) {
-    let rows = trace(&fixture.directory.path().join("trace"));
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+fn binary_retry_trace(path: &Path) {
+    let rows = trace(path);
     for (event, count) in [
         ("bridge.ready", 3),
         ("settings.restart_prepared", 2),
@@ -315,42 +320,27 @@ fn binary_retry_trace(fixture: &Fixture) {
     ] {
         assert_eq!(rows.iter().filter(|row| row["event"] == event).count(), count);
     }
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\nstarted\nstarted\n"
-    );
-}
-
-#[cfg(unix)]
-fn private_image(fixture: &Fixture, path: &Path) -> tokio::process::Command {
-    let template = super::super::voice_entry::command(fixture);
-    let template = template.as_std();
-    std::fs::copy(template.get_program(), path).unwrap();
-    let mut command = tokio::process::Command::new(path);
-    command.args(template.get_args()).current_dir(fixture.directory.path());
-    for (key, value) in template.get_envs() {
-        if let Some(value) = value {
-            command.env(key, value);
-        } else {
-            command.env_remove(key);
-        }
-    }
-    command
 }
 
 pub(super) fn binary_home(fixture: &Fixture, port: u16) {
     super::super::voice_entry::configure(fixture, port);
-    let base = fixture.directory.path().join("bridge.toml");
-    let home = fixture.directory.path().join("agent-home");
+    add_binary_home(fixture.directory.path());
+}
+
+pub(super) fn add_binary_home(root: &Path) -> String {
+    let base = root.join("bridge.toml");
+    let home = root.join("agent-home");
     let text = format!(
         "{}\n[home]\ndir='{}'\n",
         std::fs::read_to_string(&base).unwrap(),
         home.display()
     );
-    std::fs::write(base, text).unwrap();
+    std::fs::write(base, &text).unwrap();
+    text
 }
 
-async fn binary_pending_surface(fixture: &Fixture, address: SocketAddr) {
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn binary_pending_surface(root: &Path, address: SocketAddr) {
     for _ in 0..2 {
         let snapshot = binary_snapshot(address).await;
         assert_eq!(snapshot["restart_pending"], true);
@@ -371,7 +361,7 @@ async fn binary_pending_surface(fixture: &Fixture, address: SocketAddr) {
         saved.json::<Value>().await.unwrap(),
         json!({"version":1,"restart_pending":false})
     );
-    let home = fixture.directory.path().join("agent-home");
+    let home = root.join("agent-home");
     assert_eq!(
         std::fs::read_to_string(home.join("prompts/voice.md")).unwrap(),
         "accepted after failed exec\n"
@@ -384,8 +374,9 @@ async fn binary_pending_surface(fixture: &Fixture, address: SocketAddr) {
     owner_only(&path);
 }
 
-fn binary_failed_trace(fixture: &Fixture) {
-    let rows = trace(&fixture.directory.path().join("trace"));
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+fn binary_failed_trace(path: &Path) {
+    let rows = trace(path);
     for (event, count) in [
         ("bridge.ready", 2),
         ("settings.restart_prepared", 1),
@@ -396,8 +387,4 @@ fn binary_failed_trace(fixture: &Fixture) {
     ] {
         assert_eq!(rows.iter().filter(|row| row["event"] == event).count(), count);
     }
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\nstarted\n"
-    );
 }
