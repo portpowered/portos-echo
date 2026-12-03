@@ -161,6 +161,11 @@ path = "crates/echo-sub-call"
 kind = "lib"
 
 [[crate]]
+name = "echo-sub-delegation"
+path = "crates/echo-sub-delegation"
+kind = "lib"
+
+[[crate]]
 name = "echo-sub-device"
 path = "crates/echo-sub-device"
 kind = "lib"
@@ -173,6 +178,11 @@ kind = "lib"
 [[crate]]
 name = "echo-sub-session"
 path = "crates/echo-sub-session"
+kind = "lib"
+
+[[crate]]
+name = "echo-sub-tools"
+path = "crates/echo-sub-tools"
 kind = "lib"
 
 [[crate]]

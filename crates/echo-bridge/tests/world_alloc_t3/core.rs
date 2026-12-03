@@ -62,6 +62,8 @@ impl Witness {
                 playback: echo_sub_pacer::State::default(),
                 session: echo_sub_session::State::new(epoch),
                 call: echo_sub_call::State::default(),
+                delegation: echo_sub_delegation::State::default(),
+                tools: echo_sub_tools::State::default(),
             },
             trace: echo_sub_trace::State::default(),
             clock: PausedClock::new(UNIX_EPOCH),

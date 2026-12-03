@@ -1,6 +1,6 @@
 //! The synchronous World interface shared by the controller and its services.
 mod call;
-
+mod delegation;
 mod device;
 mod pacer;
 mod rng;
@@ -8,9 +8,10 @@ mod session;
 mod trace;
 
 pub use call::*;
-// The clock seam is shared with every Port OS client.
+pub use delegation::*;
 pub use device::{CapturePrivacy, DeviceControl, DeviceEvent, DeviceState, DeviceView, LinkState};
 pub use pacer::*;
+// The clock seam is shared with every Port OS client.
 pub use portos_types::clock::{Clock, Now, PausedClock, SystemClock};
 pub use rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
 pub use session::*;
@@ -26,6 +27,8 @@ pub enum Event<'a> {
     Pacer(PacerEvent),
     Session(SessionEvent),
     Call(CallEvent<'a>),
+    Delegation(DelegationEvent<'a>),
+    Tools(ToolsEvent),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,8 @@ pub enum EventKind {
     Pacer,
     Session,
     Call,
+    Delegation,
+    Tools,
 }
 
 pub enum Command {
@@ -67,6 +72,13 @@ pub enum CommandKind {
     DeliverRemoteAudio,
     SendUplinkFrame,
     DropBacklog,
+    Interrupt,
+    DispatchTool,
+    CancelTool,
+    AnswerTool,
+    BudgetOutcome,
+    WriteReservation,
+    RunEffect,
 }
 
 #[derive(Default)]
@@ -76,6 +88,8 @@ pub struct Commands {
     pacer: PacerCommands,
     session: SessionCommands,
     call: CallCommands,
+    delegation: DelegationCommands,
+    tools: ToolsCommands,
 }
 
 impl Commands {
@@ -117,6 +131,22 @@ impl Commands {
 
     pub fn take_call(&mut self) -> CallCommands {
         std::mem::take(&mut self.call)
+    }
+
+    pub fn delegation(&mut self) -> &mut DelegationCommands {
+        &mut self.delegation
+    }
+
+    pub fn take_delegation(&mut self) -> Option<DelegationCommand> {
+        self.delegation.command.take()
+    }
+
+    pub fn tools(&mut self) -> &mut ToolsCommands {
+        &mut self.tools
+    }
+
+    pub fn take_tools(&mut self) -> Option<ToolsCommand> {
+        self.tools.command.take()
     }
 }
 

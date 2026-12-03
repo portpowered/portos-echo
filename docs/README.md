@@ -114,6 +114,7 @@ Add each new tracked documentation page to this index in the same change.
 - [A2UI 1.0 for agent-driven screen content](adr/0044-a2ui-screen-content.md)
 - [Built-in reading dictionaries for captions](adr/0045-echo-ruby-readings.md)
 - [Shared Port OS client crates](adr/0046-shared-portos-rs-crates.md)
+- [B1 delegated tool lifecycle in World](adr/0047-b1-world-delegation.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 
