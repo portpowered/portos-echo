@@ -4,10 +4,10 @@
 //! and writes one structure-only `caption.reply` row per reply. Readings are
 //! added there too, never on the voice path.
 //!
-//! Mute and hand-offs are ordered at the hand-off: the voice loop stamps each
-//! one with whether the screen showed the face, and the caption task reads
-//! the face before it applies any input. Words handed while muted stay off
-//! the screen however late the task sees the hand-off or the unmute.
+//! Mute is ordered on the voice path: the voice loop stamps each piece and
+//! each hand-off with what the screen showed, and the caption task reads the
+//! face before it applies any input. Words said or handed while muted stay off
+//! the screen however late the task sees them or the unmute.
 use super::caption_strip::{Audio, CaptionSink, Piece, Readings, Reason, Strip};
 use crate::bridge_mcp::bridge_presentation::Face;
 use crate::bridge_trace::Trace;
@@ -126,7 +126,8 @@ pub(crate) async fn scope<F: Future>(task: Option<CaptionTask>, work: F) -> F::O
     output
 }
 
-/// An assistant transcript piece, anchored to the reply audio received so far.
+/// An assistant transcript piece, anchored to the reply audio received so far
+/// and stamped with what the screen shows as it arrives.
 pub(crate) fn piece(position: Position, text: &str, done: bool) {
     let _ = CURRENT.try_with(|captions| {
         let piece = Piece {
@@ -135,6 +136,7 @@ pub(crate) fn piece(position: Position, text: &str, done: bool) {
             text: text.to_owned(),
             done,
             at: Instant::now(),
+            face: *captions.face.borrow(),
         };
         if captions.input.try_send(Input::Piece(piece)).is_err() {
             captions.dropped.fetch_add(1, Ordering::Relaxed);

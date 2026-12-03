@@ -120,6 +120,8 @@ pub(crate) struct Piece {
     pub(crate) text: String,
     pub(crate) done: bool,
     pub(crate) at: Instant,
+    /// What the screen showed when the voice loop received the text.
+    pub(crate) face: Face,
 }
 
 pub(crate) struct Strip<S> {
@@ -252,7 +254,8 @@ impl<S: CaptionSink> Strip<S> {
     }
 
     /// Pieces whose audio was handed, or all of them once the reply settled.
-    /// One handed while the face was not shown stays off the screen.
+    /// One said or handed while the face was not shown stays off the screen:
+    /// the pacer may hold words said while muted until after the unmute.
     async fn release(&mut self, now: Instant, all: bool) {
         let Position { generation, handed, .. } = self.audio.position;
         while let Some(front) = self.pending.front() {
@@ -268,7 +271,9 @@ impl<S: CaptionSink> Strip<S> {
                 let lead = now.saturating_duration_since(piece.at).as_millis();
                 reply.leads.push(u32::try_from(lead).unwrap_or(u32::MAX));
             }
-            let said = if piece.anchor < self.audio.quiet {
+            let said = if piece.face != Face::Shown {
+                piece.face
+            } else if piece.anchor < self.audio.quiet {
                 Face::Muted
             } else {
                 self.face

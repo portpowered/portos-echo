@@ -56,6 +56,7 @@ fn piece(anchor: u64, text: &str, done: bool, at: Instant) -> Piece {
         text: text.into(),
         done,
         at,
+        face: Face::Shown,
     }
 }
 
@@ -165,6 +166,7 @@ async fn a_cut_clears_at_once_and_text_from_before_it_never_shows() {
             text: "Sure.".into(),
             done: false,
             at: cut,
+            face: Face::Shown,
         })
         .await;
     strip.audio(handed(2, 61, 520, cut), cut).await;

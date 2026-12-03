@@ -247,6 +247,41 @@ async fn an_unmute_seen_before_the_muted_hand_off_never_shows_the_muted_words() 
     }
 }
 
+/// The pacer may hold what is said while muted until after the unmute: those
+/// words never show even though their audio is handed with the face shown.
+#[tokio::test]
+async fn words_said_while_muted_never_show_when_their_audio_is_handed_after_unmute() {
+    let (_directory, _path, trace) = quiet_trace();
+    let sink = Sink::default();
+    let (face, faces) = watch::channel(Face::Shown);
+    let work = async {
+        let mut position = shown_before(&sink).await;
+        face.send_replace(Face::Muted);
+        until(&sink, 2).await;
+        piece(position, HIDDEN, false);
+        position.received = 8;
+        face.send_replace(Face::Shown);
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        piece(position, AFTER, false);
+        (position.received, position.handed) = (12, 9);
+        mark(position, Mark::Handed);
+        until(&sink, 3).await;
+    };
+    scope(Some(task(&sink, faces, &trace)), work).await;
+    never_hidden(&sink);
+    assert_eq!(
+        sink.shown(),
+        [
+            (Some(0), BEFORE.to_owned(), true),
+            (None, String::new(), true),
+            (Some(2), AFTER.to_owned(), false),
+            (None, String::new(), true),
+        ]
+    );
+}
+
 /// Mute's clear reaches a screen that is busy when it is sent: the task
 /// waits for the screen, the voice path never does, and nothing counts as
 /// dropped.

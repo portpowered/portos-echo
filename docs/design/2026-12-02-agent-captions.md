@@ -79,11 +79,13 @@ device run shows whether the anchor is early or late, and by how much.
 - The strip clears `caption_linger_ms` after the reply's last audio plays (default 2500), on a
   barge-in cut immediately, on mute, on run end and on any state that hides the face (link code,
   sign-in, error, approval).
-- Words whose audio is handed while the face is muted or hidden never show, and never join the
-  words after them. Mute and hand-offs are ordered at the hand-off: the voice loop stamps each
-  hand-off with the face the screen showed, and the handed-position `watch` keeps the highest
-  position handed off-face in its generation. The caption task reads the face before it applies any
-  piece or hand-off, so its face is never older than a stamp it applies, however late it runs.
+- Words said, or whose audio is handed, while the face is muted or hidden never show, and never
+  join the words after them. Mute is ordered on the voice path: the voice loop stamps each piece
+  and each hand-off with the face the screen showed, and the handed-position `watch` keeps the
+  highest position handed off-face in its generation. The piece stamp matters because the pacer may
+  hold words said while muted until after the unmute. The caption task reads the face before it
+  applies any piece or hand-off, so its face is never older than a stamp it applies, however late
+  it runs.
 - A reply with no audio shows nothing. Delegated fillers ("let me check") are spoken, so they caption
   like any other speech.
 
