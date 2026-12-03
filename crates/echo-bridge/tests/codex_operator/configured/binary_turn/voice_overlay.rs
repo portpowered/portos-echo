@@ -12,7 +12,7 @@ async fn t3_voice_overlay_listed_is_sent_and_traced() {
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
 async fn t3_voice_overlay_unlisted_is_omitted_and_traced() {
-    exercise_voice("unlisted-voice", None).await;
+    exercise_voice("unlistedvoice", None).await;
 }
 
 #[tokio::test]
