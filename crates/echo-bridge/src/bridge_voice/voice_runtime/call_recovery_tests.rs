@@ -162,6 +162,10 @@ async fn journey(reply: Reply, inspect: impl AsyncFnOnce(&Fixture)) {
     let result = drive(prepared, &fixture, inspect).await;
     assert_eq!(result, Ok(()));
     fixture.stayed_up();
+    assert_eq!(
+        spoof.snapshot().unwrap().calls.len(),
+        fixture.peer.results.lock().unwrap().len()
+    );
     drop(LocalHome::reserve(&home).unwrap());
     spoof.shutdown().await.unwrap();
 }

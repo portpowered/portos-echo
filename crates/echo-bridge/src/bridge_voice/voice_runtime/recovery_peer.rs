@@ -109,12 +109,12 @@ impl Transport {
                     json!({"type":"webrtc","sdp":"fixture-offer"})
                 );
                 assert_eq!(request["params"]["version"], "v3");
-                self.0.calls.fetch_add(1, Ordering::SeqCst);
+                let call = self.0.calls.fetch_add(1, Ordering::SeqCst) + 1;
                 self.push(json!({"method":"thread/realtime/sdp","params":{
                     "threadId":"fixture-thread","sdp":"fixture-answer"
                 }}))?;
                 self.push(json!({"id":id,"result":{}}))?;
-                return self.call_events();
+                return self.call_events(call);
             }
             Some("thread/realtime/stop") => {
                 self.push(json!({"method":"thread/realtime/closed","params":{"threadId":"fixture-thread"}}))?;
@@ -130,7 +130,7 @@ impl Transport {
         self.push(json!({"id":id,"result":result}))
     }
 
-    fn call_events(&mut self) -> Result<(), RpcError> {
+    fn call_events(&mut self, call: usize) -> Result<(), RpcError> {
         match self.0.reply {
             Reply::Transcript => self.push(json!({"method":"thread/realtime/transcript/done","params":{
                 "threadId":"fixture-thread","role":"assistant","text":"fixture reply"
@@ -140,7 +140,7 @@ impl Transport {
                     "threadId":"fixture-thread","turn":{"id":"fixture-turn"}
                 }}))?;
                 self.push(json!({"id":"fixture-tool","method":"item/tool/call","params":{
-                    "threadId":"fixture-thread","turnId":"fixture-turn","callId":"fixture-call",
+                    "threadId":"fixture-thread","turnId":"fixture-turn","callId":format!("fixture-call-{call}"),
                     "tool":"test_echo","arguments":{"text":"delegated echo"},"namespace":null
                 }}))
             }
