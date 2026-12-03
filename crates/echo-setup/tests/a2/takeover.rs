@@ -268,11 +268,17 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         let bytes = image.windows(marker.len()).find(|part| *part == marker);
         markers.extend_from_slice(bytes.ok_or("driver capability was not linked")?);
     }
-    for lookalike in [false, true] {
+    for (fork_hook, lookalike) in [(false, false), (false, true), (true, false)] {
         let (root, mut options) = quickstart_fixture()?;
         native_fixture::make_native_with(&root, &markers)?;
         seed_device(&root, &executable)?;
         seed_fork(&root, 1_022_200)?;
+        // Exercise private copy with retained fork data both without a hook
+        // and with the hook that also requires a handback preimage.
+        if !fork_hook {
+            fs::remove_file(root.0.join("fork-fixture"))?;
+            fs::remove_file(root.0.join("system/etc/init/hassmic.rc"))?;
+        }
         let source = root.0.join(FORK).join("private");
         let destination = root.0.join(A2).join("private");
         codex_tmp::seed_tmp(&source, true)?;
@@ -300,7 +306,7 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         assert!(!ledger.contains("strict-tmp"));
         writeln!(
             std::io::stdout(),
-            "native lookalike={lookalike}: private files/links {before:?} -> {after:?}, {} retained file matches, 0 tmp entries, 1 capacity request, source unchanged",
+            "native fork_hook={fork_hook} lookalike={lookalike}: private files/links {before:?} -> {after:?}, {} retained file matches, 0 tmp entries, 1 capacity request, source unchanged",
             retained.len()
         )?;
     }

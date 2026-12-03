@@ -68,7 +68,7 @@ fn assert_frame(output: Output, carry: u64, marker: bool) -> Result {
     Ok(())
 }
 
-fn assert_refused(output: Output) {
+fn assert_refused(output: &Output) {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty() && output.stderr.is_empty(), "{output:?}");
 }
@@ -77,7 +77,7 @@ fn assert_refused(output: Output) {
 fn t3_install_disk_preflight_prunes_only_the_exact_carry_source() -> Result {
     let fixture = fixture(true)?;
     assert_frame(probe(&fixture, &["a2"])?, 71, true)?;
-    assert_refused(probe(&fixture, &["a2", "strict-tmp"])?);
+    assert_refused(&probe(&fixture, &["a2", "strict-tmp"])?);
     assert_frame(probe(&fixture, &["legacy"])?, 0, false)?;
     let lookalike = fixture.0.join(FORK).join("codex-home/credentials/tmp");
     fs::create_dir_all(&lookalike)?;
@@ -88,7 +88,7 @@ fn t3_install_disk_preflight_prunes_only_the_exact_carry_source() -> Result {
     let private = fixture.0.join(FORK);
     fs::rename(private.join(TMP), private.join("tmp-destination"))?;
     symlink(private.join("tmp-destination"), private.join(TMP))?;
-    assert_refused(probe(&fixture, &["a2"])?);
+    assert_refused(&probe(&fixture, &["a2"])?);
     writeln!(
         io::stdout(),
         "exact tmp link with retained target: exit=1 stdout=empty stderr=empty"
@@ -175,7 +175,7 @@ fn t3_install_disk_preflight_refuses_retained_and_root_links() -> Result {
             }
         };
         symlink(&target, &link)?;
-        assert_refused(probe(&fixture, &["a2"])?);
+        assert_refused(&probe(&fixture, &["a2"])?);
         assert_install_refused(&fixture, bundle, "device_space_unverified", &[DEFAULT])?;
         let sentinel = match fault {
             "tmp" => target.join("arg0/codex-arg0XXXX/codex-app-server"),
