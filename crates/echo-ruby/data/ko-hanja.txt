@@ -1,4 +1,4 @@
-#echo-ruby:ko-hanja:1:8525:1
+#echo-ruby ko-hanja 1 8525 1
 㒚	온
 㓗	결
 㔕	글

@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn every_kanji_run_of_a_word_gets_its_own_reading() {
-        let words = Table::parse("ja", "#echo-ruby:ja:1:2:4\n引き出し\tR @\n食べ\t?\n".as_bytes()).unwrap();
+        let words = Table::parse("ja", "#echo-ruby ja 1 2 4\n引き出し\tR @\n食べ\t?\n".as_bytes()).unwrap();
         let mut out = Segments::default();
         annotate(&words, "引き出しで食べる", &mut out).unwrap();
         assert_eq!(
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_reading_count_that_does_not_match_the_runs_is_corrupt() {
-        let words = Table::parse("ja", "#echo-ruby:ja:1:1:2\n食べ\t? ?\n".as_bytes()).unwrap();
+        let words = Table::parse("ja", "#echo-ruby ja 1 1 2\n食べ\t? ?\n".as_bytes()).unwrap();
         assert_eq!(annotate(&words, "食べ", &mut Segments::default()), Err(Corrupt));
     }
 }

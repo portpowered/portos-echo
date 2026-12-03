@@ -65,7 +65,7 @@ mod tests {
 
     #[test]
     fn hanja_read_as_hangul_and_words_split_at_spaces() {
-        let hanja = Table::parse("ko-hanja", "#echo-ruby:ko-hanja:1:3:1\n國\t국\n語\t어\n韓\t한\n".as_bytes()).unwrap();
+        let hanja = Table::parse("ko-hanja", "#echo-ruby ko-hanja 1 3 1\n國\t국\n語\t어\n韓\t한\n".as_bytes()).unwrap();
         let mut out = Segments::default();
         annotate(&hanja, "韓國語 공부, 漢", &mut out).unwrap();
         assert_eq!(

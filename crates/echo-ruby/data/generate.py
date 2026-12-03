@@ -9,7 +9,7 @@ against its checksum before it is read. OUT_DIR defaults to this directory.
 
 Every table is newline-separated UTF-8, sorted by the bytes of its key (the text
 before the first tab), after one header line:
-  #echo-ruby:<table>:1:<entries>:<longest key in characters>
+  #echo-ruby <table> 1 <entries> <longest key in characters>
 
 ja.txt     kanji word, tab, the reading of each kanji run separated by spaces.
            Hiragana U+3041..U+3096 is stored one byte each as 0x21..0x76 and
@@ -239,7 +239,7 @@ def chinese_phrases(blob, chars):
 def write_table(out_dir, name, rows):
     rows = sorted(rows, key=lambda row: row[0].encode("utf-8"))
     longest = max(len(row[0]) for row in rows)
-    lines = [f"#echo-ruby:{name}:1:{len(rows)}:{longest}"]
+    lines = [f"#echo-ruby {name} 1 {len(rows)} {longest}"]
     lines += ["\t".join(field for field in row if field is not None) for row in rows]
     data = ("\n".join(lines) + "\n").encode("utf-8")
     (Path(out_dir) / f"{name}.txt").write_bytes(data)

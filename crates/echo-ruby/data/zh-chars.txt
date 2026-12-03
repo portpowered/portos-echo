@@ -1,4 +1,4 @@
-#echo-ruby:zh-chars:1:26766:1
+#echo-ruby zh-chars 1 26766 1
 㐀	qiū
 㐁	tiàn
 㐄	kuà

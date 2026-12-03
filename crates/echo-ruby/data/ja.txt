@@ -1,4 +1,4 @@
-#echo-ruby:ja:1:99120:16
+#echo-ruby ja 1 99120 16
 〆切	7a-j
 〆張鶴	7aOjEk
 〇〇	^k^k

@@ -15,12 +15,12 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    /// Checks the header `#echo-ruby:<name>:1:<entries>:<longest key>` and
+    /// Checks the header `#echo-ruby <name> 1 <entries> <longest key>` and
     /// that the body ends a line. The body itself is read only by lookups.
     pub(crate) fn parse(name: &str, data: &'static [u8]) -> Result<Self, Corrupt> {
         let end = data.iter().position(|&byte| byte == b'\n').ok_or(Corrupt)?;
         let header = std::str::from_utf8(data.get(..end).ok_or(Corrupt)?).map_err(|_| Corrupt)?;
-        let fields: Vec<&str> = header.split(':').collect();
+        let fields: Vec<&str> = header.split(' ').collect();
         let [magic, table, version, entries, longest] = fields.as_slice() else {
             return Err(Corrupt);
         };
@@ -81,7 +81,7 @@ impl Table {
 mod tests {
     use super::{Corrupt, Table};
 
-    const SAMPLE: &[u8] = "#echo-ruby:t:1:4:2\na\t1\nab\t2\nb\t3\n寿司\t4\n".as_bytes();
+    const SAMPLE: &[u8] = "#echo-ruby t 1 4 2\na\t1\nab\t2\nb\t3\n寿司\t4\n".as_bytes();
 
     #[test]
     fn finds_every_key_and_nothing_else() {
@@ -98,20 +98,20 @@ mod tests {
     #[test]
     fn bad_headers_and_lines_are_corrupt() {
         for data in [
-            &b"#echo-ruby:t:2:1:1\na\t1\n"[..],
-            b"#echo-ruby:u:1:1:1\na\t1\n",
-            b"#echo-ruby:t:1:1\na\t1\n",
-            b"#echo-ruby:t:1:1:x\na\t1\n",
-            b"#echo-ruby:t:1:1:1\na\t1",
+            &b"#echo-ruby t 2 1 1\na\t1\n"[..],
+            b"#echo-ruby u 1 1 1\na\t1\n",
+            b"#echo-ruby t 1 1\na\t1\n",
+            b"#echo-ruby t 1 1 x\na\t1\n",
+            b"#echo-ruby t 1 1 1\na\t1",
             b"no header",
         ] {
             assert_eq!(Table::parse("t", data).map(|_| ()), Err(Corrupt));
         }
-        let table = Table::parse("t", b"#echo-ruby:t:1:1:1\na\n").unwrap();
+        let table = Table::parse("t", b"#echo-ruby t 1 1 1\na\n").unwrap();
         assert_eq!(table.get(b"a"), Err(Corrupt));
-        let table = Table::parse("t", b"#echo-ruby:t:1:1:1\na\t\xff\n").unwrap();
+        let table = Table::parse("t", b"#echo-ruby t 1 1 1\na\t\xff\n").unwrap();
         assert_eq!(table.get_str("a"), Err(Corrupt));
-        let empty = Table::parse("t", b"#echo-ruby:t:1:0:0\n").unwrap();
+        let empty = Table::parse("t", b"#echo-ruby t 1 0 0\n").unwrap();
         assert_eq!(empty.get(b"a"), Ok(None));
     }
 }

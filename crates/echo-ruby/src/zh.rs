@@ -33,11 +33,10 @@ fn entry(chars: &Table, c: char) -> Result<Entry, Corrupt> {
     let mut buffer = [0; 4];
     Ok(chars
         .get_str(c.encode_utf8(&mut buffer))?
-        .map(|value| {
+        .map_or_default(|value| {
             let (reading, flag) = value.split_once('\t').unwrap_or((value, ""));
             Entry { reading, flag }
-        })
-        .unwrap_or_default())
+        }))
 }
 
 /// One hanzi of the sentence: where it is, and its readings.
@@ -83,22 +82,19 @@ fn annotate_run(chars: &Table, phrases: &Table, run: &str, out: &mut Segments) -
     offsets.push(simplified.len());
     let mut i = 0;
     while i < hanzi.len() {
-        let count = match phrase(phrases, &simplified, &offsets, i)? {
-            Some((count, readings)) => {
-                let mut readings = readings.split(' ');
-                for one in hanzi.get(i..i + count).ok_or(Corrupt)? {
-                    one_ruby(run, one, readings.next().ok_or(Corrupt)?, out)?;
-                }
-                if readings.next().is_some() {
-                    return Err(Corrupt);
-                }
-                count
+        let count = if let Some((count, readings)) = phrase(phrases, &simplified, &offsets, i)? {
+            let mut readings = readings.split(' ');
+            for one in hanzi.get(i..i + count).ok_or(Corrupt)? {
+                one_ruby(run, one, readings.next().ok_or(Corrupt)?, out)?;
             }
-            None => {
-                let one = hanzi.get(i).ok_or(Corrupt)?;
-                one_ruby(run, one, one.reading, out)?;
-                1
+            if readings.next().is_some() {
+                return Err(Corrupt);
             }
+            count
+        } else {
+            let one = hanzi.get(i).ok_or(Corrupt)?;
+            one_ruby(run, one, one.reading, out)?;
+            1
         };
         i += count;
     }
@@ -136,8 +132,8 @@ mod tests {
     use echo_screen_contract::caption::{CaptionLang, CaptionSegment};
 
     const CHARS: &[u8] =
-        "#echo-ruby:zh-chars:1:5:1\n行\txíng\n走\tzǒu\n銀\tyín\tT银\n银\tyín\tS\n髮\tfà\tT发\n".as_bytes();
-    const PHRASES: &[u8] = "#echo-ruby:zh-phrases:1:1:2\n银行\tyín háng\n".as_bytes();
+        "#echo-ruby zh-chars 1 5 1\n行\txíng\n走\tzǒu\n銀\tyín\tT银\n银\tyín\tS\n髮\tfà\tT发\n".as_bytes();
+    const PHRASES: &[u8] = "#echo-ruby zh-phrases 1 1 2\n银行\tyín háng\n".as_bytes();
 
     fn readings(sentence: &str) -> Vec<String> {
         let chars = Table::parse("zh-chars", CHARS).unwrap();
@@ -173,7 +169,7 @@ mod tests {
     #[test]
     fn a_phrase_with_too_few_readings_is_corrupt() {
         let chars = Table::parse("zh-chars", CHARS).unwrap();
-        let phrases = Table::parse("zh-phrases", "#echo-ruby:zh-phrases:1:1:2\n行走\txíng\n".as_bytes()).unwrap();
+        let phrases = Table::parse("zh-phrases", "#echo-ruby zh-phrases 1 1 2\n行走\txíng\n".as_bytes()).unwrap();
         assert_eq!(annotate(&chars, &phrases, "行走", &mut Segments::default()), Err(Corrupt));
     }
 }

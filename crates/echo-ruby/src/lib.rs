@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn an_internal_error_returns_the_sentence_as_one_bare_segment() {
         // A line without its tab: the lookup fails mid-sentence.
-        let broken = Table::parse("ja", "#echo-ruby:ja:1:1:2\n今日\n".as_bytes()).unwrap();
+        let broken = Table::parse("ja", "#echo-ruby ja 1 1 2\n今日\n".as_bytes()).unwrap();
         let sentence = "今日は家で";
         assert_eq!(
             guarded(CaptionLang::Ja, sentence, |out| ja::annotate(&broken, sentence, out)),

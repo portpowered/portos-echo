@@ -82,13 +82,13 @@ mod tests {
     fn segments_past_the_cap_become_one_bare_segment() {
         let many: Vec<_> = (0..200)
             .map(|i| CaptionSegment::Ruby {
-                text: format!("{}", i % 10),
+                text: (i % 10).to_string(),
                 reading: "r".into(),
             })
             .collect();
         let capped = cap(many);
         assert_eq!(capped.len(), MAX_LINE_SEGMENTS);
-        let tail: String = (MAX_LINE_SEGMENTS - 1..200).map(|i| format!("{}", i % 10)).collect();
+        let tail = (MAX_LINE_SEGMENTS - 1..200).map(|i| (i % 10).to_string()).collect::<Vec<_>>().concat();
         assert_eq!(capped.last(), Some(&CaptionSegment::Text { text: tail }));
     }
 }

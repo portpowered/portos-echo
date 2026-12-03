@@ -1,4 +1,4 @@
-#echo-ruby:zh-phrases:1:7824:10
+#echo-ruby zh-phrases 1 7824 10
 一不小心	yí bù xiǎo xīn
 一丘之貉	yī qiū zhī hé
 一丝不差	yì sī bù chā
