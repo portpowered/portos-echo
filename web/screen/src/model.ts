@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: afc8e9487999bab981398b502742268198c5ee61168dce448848666e0b38b87d
+// Schema SHA-256: dbabb449dfd098f62589ac8e7d80f1efa0310b665ba9ca0230e79ab9ec7debda
 export type UiState =
     | { state: "ready"; message: string }
     | { state: "connecting" }
@@ -52,8 +52,26 @@ export type UiAction =
     | { action: "renew_open_ai_signin"; attempt_id: string };
 export type ScreenFrame = { seq: bigint; state: UiState };
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
+export type CaptionEvent = {
+    sent_ms: bigint;
+    at_ms: bigint;
+    body: CaptionBody;
+};
 export type MouthSample = { at_ms: bigint; open: number; vowel: MouthVowel };
 export type MouthVowel = "none" | "a" | "i" | "u" | "e" | "o";
+export type CaptionBody =
+    | {
+          kind: "line";
+          line: bigint;
+          lang: CaptionLang;
+          segments: Array<CaptionSegment>;
+          done: boolean;
+      }
+    | { kind: "clear" };
+export type CaptionLang = "und" | "ja" | "zh-hans" | "zh-hant" | "ko";
+export type CaptionSegment =
+    | { kind: "text"; text: string }
+    | { kind: "ruby"; text: string; reading: string };
 export const models = {
     UiState: {
         variants: [
@@ -161,6 +179,13 @@ export const models = {
             samples: { array: { ref: "MouthSample" } },
         },
     },
+    CaptionEvent: {
+        fields: {
+            sent_ms: { type: "u64" },
+            at_ms: { type: "u64" },
+            body: { ref: "CaptionBody" },
+        },
+    },
     MouthSample: {
         fields: {
             at_ms: { type: "u64" },
@@ -176,6 +201,41 @@ export const models = {
             { literal: "u" },
             { literal: "e" },
             { literal: "o" },
+        ],
+    },
+    CaptionBody: {
+        variants: [
+            {
+                fields: {
+                    kind: { literal: "line" },
+                    line: { type: "u64" },
+                    lang: { ref: "CaptionLang" },
+                    segments: { array: { ref: "CaptionSegment" } },
+                    done: { type: "boolean" },
+                },
+            },
+            { fields: { kind: { literal: "clear" } } },
+        ],
+    },
+    CaptionLang: {
+        variants: [
+            { literal: "und" },
+            { literal: "ja" },
+            { literal: "zh-hans" },
+            { literal: "zh-hant" },
+            { literal: "ko" },
+        ],
+    },
+    CaptionSegment: {
+        variants: [
+            { fields: { kind: { literal: "text" }, text: { type: "string" } } },
+            {
+                fields: {
+                    kind: { literal: "ruby" },
+                    text: { type: "string" },
+                    reading: { type: "string" },
+                },
+            },
         ],
     },
 } as const;

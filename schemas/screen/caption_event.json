@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CaptionEvent",
+  "description": "One caption update, on the sender's clock like a mouth batch: `sent_ms` is\nthe clock's reading when the event left, so a receiver learns the offset.",
+  "type": "object",
+  "properties": {
+    "at_ms": {
+      "description": "When the update should show: when its audio is heard.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "body": {
+      "$ref": "#/$defs/CaptionBody"
+    },
+    "sent_ms": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "sent_ms",
+    "at_ms",
+    "body"
+  ],
+  "$defs": {
+    "CaptionBody": {
+      "oneOf": [
+        {
+          "description": "The whole current sentence, replacing any earlier copy of sentence `line`.\n`done` marks the sentence complete. Lines count up within a run.",
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "line"
+            },
+            "lang": {
+              "$ref": "#/$defs/CaptionLang"
+            },
+            "line": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "segments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CaptionSegment"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "line",
+            "lang",
+            "segments",
+            "done"
+          ]
+        },
+        {
+          "description": "Remove every line.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clear"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "CaptionLang": {
+      "description": "The line's language, so a page picks the right glyph forms for unified Han\ncharacters. `und` is any other text, which gets no readings.",
+      "type": "string",
+      "enum": [
+        "und",
+        "ja",
+        "zh-hans",
+        "zh-hant",
+        "ko"
+      ]
+    },
+    "CaptionSegment": {
+      "description": "Plain text, or text with its reading drawn above it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ruby"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "reading"
+          ]
+        }
+      ]
+    }
+  }
+}
