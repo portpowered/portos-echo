@@ -29,11 +29,7 @@ pub(crate) async fn screen_account(
     let supervisor = tokio::select! {
         biased;
         () = &mut cancelled => return Err(Error::Control),
-        result = tokio::time::timeout_at(deadline, codex_host::routed_supervisor(
-            host.config, host.mode, host.credential_source, host.routes,
-        )) => {
-            result.map_err(|_| Error::Deadline)??
-        }
+        result = async { codex_host::routed_supervisor(host.config, host.mode, host.credential_source, host.routes) } => result?,
     };
     codex_host::run(supervisor, cancelled, deadline, async |supervisor| {
         signin_codex::execute(
@@ -68,7 +64,7 @@ pub(super) async fn execute(
     }
     let live = &command.config.live;
     let supervisor =
-        codex_host::routed_supervisor(&command.config.codex, live.mode, Some(&live.credential_file), None).await?;
+        codex_host::routed_supervisor(&command.config.codex, live.mode, Some(&live.credential_file), None)?;
     execute_with_supervisor(
         command,
         supervisor,

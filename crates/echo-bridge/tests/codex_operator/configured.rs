@@ -1,5 +1,5 @@
 //! T3: configured startup, recovery and authenticated settings on loopback.
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 use super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 #[path = "configured/binary_turn.rs"]
@@ -7,30 +7,29 @@ mod binary_turn;
 #[path = "configured/restart.rs"]
 mod restart;
 #[path = "configured/restart_v2.rs"]
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod restart_v2;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(super) use restart::{add_binary_home, embedded_ready};
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(super) use restart_v2::configure_portos;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[path = "configured/screen_signin.rs"]
 mod screen_signin;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod settings_editing_cases;
 mod settings_fixture;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod startup;
-use echo_bridge::{Error, bridge_voice::Configured};
-use echo_link::fake::{Command, FakeConnector, Observer};
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+use echo_link::fake::Command;
+#[cfg(target_os = "linux")]
 use settings_editing_cases::{seed_settings, settings_runtime_requests};
 use settings_fixture::settings_runtime_patch;
 pub(super) use settings_fixture::settings_runtime_url;
 
 // A device that cannot be reached at startup is not a reason to exit: the
 // error is shown and traced, and the bridge retries until it is ready.
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
@@ -66,14 +65,14 @@ async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     assert_device_retry_trace(&path);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn refuse_registration(satellite: &mut tokio::net::TcpStream) {
     assert_eq!(bridge_short::read(satellite).await.0["type"], "run-satellite");
     assert_eq!(bridge_short::read(satellite).await.0["type"], "describe");
     satellite.shutdown().await.unwrap();
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn assert_device_refused(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     loop {
         let state = bridge_wire_screen::state(screen).await;
@@ -88,7 +87,7 @@ async fn assert_device_refused(screen: &mut Lines<BufReader<tokio::net::TcpStrea
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 fn assert_device_retry_trace(path: &Path) {
     let rows = trace(path);
     let count = |event: &str| rows.iter().filter(|row| row["event"] == event).count();
@@ -102,14 +101,7 @@ fn assert_device_retry_trace(path: &Path) {
     assert_eq!(count("live.created"), 0);
 }
 
-pub(super) fn config(fixture: &Fixture) -> echo_config::BridgeConfig {
-    let mut config = echo_config::BridgeConfig::load(fixture.directory.path().join("bridge.toml")).unwrap();
-    config.audit.log_dir = fixture.directory.path().join("audit");
-    config.live.credential_file = fixture.directory.path().join("nominated-key");
-    config
-}
-
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_settings_runtime_mounts_authorized_host_and_releases_before_restart() {
@@ -149,7 +141,7 @@ async fn t3_embedded_settings_runtime_mounts_authorized_host_and_releases_before
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn replace_settings(
     fixture: &EmbeddedVoice,
     path: &Path,
@@ -172,7 +164,7 @@ async fn replace_settings(
     replacement
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn assert_mount_snapshot(address: SocketAddr, cap: &str) {
     let snapshot = restart::binary_snapshot(address).await;
     assert_eq!(snapshot["restart_pending"], false);
@@ -183,7 +175,7 @@ async fn assert_mount_snapshot(address: SocketAddr, cap: &str) {
     );
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 fn assert_mount_lifecycle(path: &Path, restart: bool) {
     let rows = trace(path);
     let lifecycle: Vec<_> = rows
@@ -211,39 +203,7 @@ fn assert_mount_lifecycle(path: &Path, restart: bool) {
     );
 }
 
-#[tokio::test]
-#[ignore = "T3 requires local Python"]
-async fn codex_configured_service_missing_binary_refuses_before_device_and_child() {
-    let fixture = Fixture::new("chatgpt");
-    let mut config = config(&fixture);
-    config.codex.binary = Some(fixture.directory.path().join("missing-binary"));
-    // Observe the address actually owned by this run rather than a released
-    // fixture reservation that another parallel test may have reused.
-    config.screen.listen = ([127, 0, 0, 1], 0).into();
-    let path = fixture.directory.path().join("configured-trace");
-    let observer = Observer::default();
-    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
-    let result = Box::pin(prepared.execute(
-        FakeConnector::new(observer.clone()),
-        async || -> Result<echo_media::Peer, Error> { unreachable!() },
-        vec![],
-        std::future::pending(),
-    ))
-    .await;
-    assert_eq!(result, Err(Error::CodexBinary));
-    assert_eq!(observer.commands(), []);
-    assert!(!fixture.home.join("launches").exists());
-    let rows = trace(&path);
-    let screens: Vec<_> = rows.iter().filter(|row| row["event"] == "screen.listening").collect();
-    assert_eq!(screens.len(), 1);
-    presentation_released(&path, "chatgpt", true);
-    assert_eq!(
-        trace(&path).iter().filter(|row| row["event"] == "bridge.ready").count(),
-        0
-    );
-}
-
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_missing_nominated_key_creates_no_runtime_resources() {
@@ -272,7 +232,7 @@ async fn t3_embedded_voice_missing_nominated_key_creates_no_runtime_resources() 
     assert_eq!(screen.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_health_bind_failure_releases_only_acquired_screen() {

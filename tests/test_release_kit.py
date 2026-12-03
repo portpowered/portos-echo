@@ -284,7 +284,6 @@ def package_cases(default_pack, companion, witness):
             projected = bundle.extractfile("examples/bridge.echo.toml").read()
         parsed = PACK.tomllib.loads(projected.decode())
         original = PACK.tomllib.loads((ROOT / "examples/bridge.echo.toml").read_text())
-        original["codex"]["binary"] = "/data/local/echo-bridge/bin/codex-app-server"
         original["codex"]["ca_file"] = "/data/local/echo-bridge/bin/cacert.pem"
         original["screen"]["packs"] = parsed["screen"]["packs"]
         require(parsed == original, "projection changed unrelated config")

@@ -15,6 +15,7 @@ pub fn configure_codex(
     mcp: &str,
 ) -> Result<(), String> {
     configure_at(command, private, root, address, live, mcp)?;
+    super::super::m2::codex::config::embedded_environment(command, live.trim_end_matches('/'));
     let path = private.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| "m1: cannot read private config")?;
     let text = text.replace("voice = \"alloy\"\n", "");

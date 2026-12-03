@@ -35,8 +35,6 @@ skills = []
 home = "/data/local/echo-bridge/private/codex-home"
 # `make build-codex-armv7` produces a standalone app server, not the `codex` multi-tool:
 # it takes no `app-server` subcommand. Omitted, launch is "subcommand".
-binary = "/data/local/echo-bridge/codex-app-server"
-launch = "standalone"
 # The child starts with a cleared environment and the Echo has no system bundle it can find.
 # This PEM file reaches the child as SSL_CERT_FILE and supplies explicit additional
 # trust roots to the bridge's Port OS OAuth and MCP HTTPS clients.

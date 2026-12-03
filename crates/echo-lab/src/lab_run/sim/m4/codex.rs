@@ -8,7 +8,7 @@ mod host_tests;
 #[cfg(test)]
 #[path = "world/lifecycle.rs"]
 mod lifecycle;
-#[cfg(all(test, feature = "codex-embed"))]
+#[cfg(test)]
 #[path = "world/parity.rs"]
 mod parity;
 pub(in crate::lab_run::sim) mod provider;
@@ -39,7 +39,7 @@ struct Case {
     negative: bool,
     emotion: bool,
     hold_model: bool,
-    #[cfg(all(test, feature = "codex-embed"))]
+    #[cfg(test)]
     parity: Option<parity::Fixture>,
     ui_states: Vec<Value>,
     mouth: Vec<Value>,
@@ -164,13 +164,14 @@ impl Case {
             origin,
             origin,
         );
+        crate::lab_run::sim::m2::codex::config::embedded_environment(&mut command, origin);
         command.arg("--sim-clock");
-        #[cfg(all(test, feature = "codex-embed"))]
+        #[cfg(test)]
         if let Some(fixture) = self.parity {
-            fixture.configure(root, origin, &mut command)?;
+            fixture.configure(root)?;
         }
         let observed = self.hold_model;
-        #[cfg(all(test, feature = "codex-embed"))]
+        #[cfg(test)]
         let observed = observed || self.parity.is_some();
         self.bridge = Some(Process::start_bridge(&mut command, observed)?);
         self.bridge
@@ -182,7 +183,7 @@ impl Case {
     }
 
     async fn provider(&self, options: &Options, negative: bool) -> Result<Provider, String> {
-        #[cfg(all(test, feature = "codex-embed"))]
+        #[cfg(test)]
         if let Some(fixture) = self.parity {
             let root = &self.root.as_ref().ok_or("B0: missing fixture root")?.0;
             return Provider::start_parity(&options.python, fixture.configured, &parity::declaration_path(root)).await;
@@ -285,7 +286,7 @@ impl Case {
             errors.extend(closed.err());
         }
         self.snapshot = snapshot;
-        #[cfg(all(test, feature = "codex-embed"))]
+        #[cfg(test)]
         if self.parity.is_some() {
             errors.extend(self.read_declarations().err());
         }
@@ -296,7 +297,7 @@ impl Case {
             Err(errors.join("; "))
         }
     }
-    #[cfg(all(test, feature = "codex-embed"))]
+    #[cfg(test)]
     fn read_declarations(&mut self) -> Result<(), String> {
         let root = &self.root.as_ref().ok_or("B0: missing fixture root")?.0;
         let declarations =
@@ -343,7 +344,7 @@ impl Case {
     }
 
     fn check_mcp(&mut self, snapshot: &Value, mcp: &echo_spoof_mcp::Snapshot) -> Result<(), String> {
-        #[cfg(all(test, feature = "codex-embed"))]
+        #[cfg(test)]
         if let Some(fixture) = self.parity {
             return fixture.check(&mut self.trace, snapshot, mcp);
         }

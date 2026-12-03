@@ -282,7 +282,7 @@ async fn exercise(reply: Reply, generations: usize, inspect: impl AsyncFnOnce(&F
     let _clock = Clock::hold();
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path().join("codex-home");
-    let mut owner = SupervisorConfig::new(PathBuf::new(), home.clone());
+    let mut owner = SupervisorConfig::new(home.clone());
     owner.home_mode = HomeMode::Chatgpt;
     let lease = LocalHome::reserve(&owner).unwrap();
     std::fs::write(lease.path().join("auth.json"), AUTH).unwrap();

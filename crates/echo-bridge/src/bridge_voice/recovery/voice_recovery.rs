@@ -76,7 +76,6 @@ pub(super) fn terminal(error: &Error, ever_ready: bool, stopped: bool) -> bool {
                 Error::Input
                     | Error::CodexHomeRequired
                     | Error::CodexHome
-                    | Error::CodexBinary
                     | Error::CodexCaFile
                     | Error::CodexImport
                     | Error::Authorization

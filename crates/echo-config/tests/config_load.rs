@@ -204,11 +204,12 @@ fn codex_defaults_and_override_precedence_are_offline() {
         binary.display()
     );
     let path = directory.write(&input).unwrap();
-    let config = BridgeConfig::load(&path).unwrap();
+    let (config, warnings) = BridgeConfig::load_with_warnings(&path).unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].to_string(), "codex.binary: deprecated and ignored");
     assert_eq!(config, BridgeConfig::from_toml_str(&input).unwrap());
     assert_eq!(config.home.as_ref().unwrap().dir, home);
     assert_eq!(config.codex.home, Some(home.clone()));
-    assert_eq!(config.codex.binary, Some(binary.clone()));
     assert_eq!(config.codex_voice(), Some("marin"));
     assert_eq!(config.codex_model(), Some("thread-model"));
     assert!(!home.exists());

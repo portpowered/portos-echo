@@ -2,10 +2,17 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
-use std::path::PathBuf;
 
 #[tokio::test]
 async fn t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise()))
         .await
         .unwrap();
@@ -16,6 +23,14 @@ async fn t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh() {
 // originate during pinned-server startup.
 #[tokio::test]
 async fn t3_pinned_startup_refreshes_before_bridge_account_authentication() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_startup_refreshes_before_bridge_account_authentication",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), rejection(true, LiveMode::ApiKey))
         .await
         .unwrap();
@@ -190,7 +205,7 @@ fn prepare_auth(root: &Path, home: &Path, expired: bool) -> Vec<u8> {
 }
 
 pub(super) fn chatgpt_home(home: &Path) -> LocalHome {
-    let mut owner = SupervisorConfig::new(PathBuf::new(), home.into());
+    let mut owner = SupervisorConfig::new(home.into());
     owner.home_mode = HomeMode::Chatgpt;
     LocalHome::reserve(&owner).unwrap()
 }

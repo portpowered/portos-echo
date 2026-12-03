@@ -144,7 +144,7 @@ impl Fixture {
     }
 
     fn config(&self, home: &str) -> SupervisorConfig {
-        let mut config = SupervisorConfig::new(PathBuf::new(), self.0.join(home));
+        let mut config = SupervisorConfig::new(self.0.join(home));
         config.request_timeout = REQUEST_TIMEOUT;
         config
             .config_overrides

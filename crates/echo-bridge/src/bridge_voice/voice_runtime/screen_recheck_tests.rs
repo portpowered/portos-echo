@@ -40,7 +40,7 @@ async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() 
     assert_eq!(fixture.backend.started.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.backend.joined.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.observer.commands(), []);
-    let mut owner = SupervisorConfig::new(PathBuf::new(), home);
+    let mut owner = SupervisorConfig::new(home);
     owner.home_mode = HomeMode::Chatgpt;
     let lease = LocalHome::reserve(&owner).unwrap();
     assert!(!lease.path().join("auth.json").exists());

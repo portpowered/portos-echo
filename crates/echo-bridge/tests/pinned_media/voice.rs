@@ -1,7 +1,7 @@
 //! T3 public executable: pin + real media + loopback Wyoming, controlled clock.
 use super::*;
 use echo_codex::codex_supervisor::{HomeMode, LocalHome, ProcessError, SupervisorConfig};
-use std::{io::Write as _, path::PathBuf};
+use std::io::Write as _;
 mod config;
 mod end_call;
 #[cfg(target_os = "linux")]
@@ -10,7 +10,7 @@ mod first_wake;
 pub(super) mod lifecycle;
 pub(super) mod runner_skills;
 mod unanswered;
-pub(super) use config::{configure, configure_stdio};
+pub(super) use config::configure;
 use echo_contracts::wyoming::{Event as WireEvent, Header, encode};
 use lifecycle::Ending;
 #[derive(Debug, PartialEq)]
@@ -189,18 +189,7 @@ fn configured_command(root: &Path, origin: &str) -> Command {
     // Keep the embedded refresh and proxy policy in the executable's
     // environment. Each journey routes every provider request to its own fake.
     command.env_clear().env("HOME", root);
-    command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
-    for proxy in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-    ] {
-        command.env(proxy, origin);
-    }
-    command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
+    configure_provider_environment(&mut command, origin);
     command
         .current_dir(root)
         .args([
@@ -246,7 +235,7 @@ pub(super) async fn ready_device(
 }
 
 pub(super) fn api_home(config: &CodexConfig) -> Result<LocalHome, ProcessError> {
-    let mut owner = SupervisorConfig::new(PathBuf::new(), config.home.clone().unwrap());
+    let mut owner = SupervisorConfig::new(config.home.clone().unwrap());
     owner.home_mode = HomeMode::ApiKey;
     LocalHome::reserve(&owner)
 }
@@ -481,4 +470,19 @@ async fn echo_reply(peer: &mut LivePeer, remaining: &mut usize, echoed: &mut usi
             }
         }
     }
+}
+
+pub(super) fn configure_provider_environment(command: &mut Command, origin: &str) {
+    command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
+    for proxy in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ] {
+        command.env(proxy, origin);
+    }
+    command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
 }

@@ -91,10 +91,16 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     let private = fixture.path(format!("{START}/private"));
     for set in sets {
         let config = private.join(set).join("bridge.toml");
-        let parsed = echo_config::BridgeConfig::load(&config).unwrap();
-        assert_eq!(
-            parsed.codex.binary.as_deref(),
-            Some(Path::new("/data/local/echo/bin/codex-app-server"))
+        let (_, warnings) = echo_config::BridgeConfig::load_with_warnings(&config).unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.to_string() == "codex.binary: deprecated and ignored")
+        );
+        assert!(
+            fs::read_to_string(&config)
+                .unwrap()
+                .contains("/data/local/echo/bin/codex-app-server")
         );
         assert_eq!(files::mode(&fs::metadata(&config).unwrap()), 0o600);
         assert_eq!(

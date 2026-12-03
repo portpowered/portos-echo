@@ -65,7 +65,7 @@ impl Fixture {
     }
 
     pub fn owner_with_login(&self, login: Option<Arc<Login>>) -> Supervisor {
-        let mut config = SupervisorConfig::new(PathBuf::new(), self.home.clone());
+        let mut config = SupervisorConfig::new(self.home.clone());
         config.home_mode = HomeMode::Chatgpt;
         Supervisor::new_local(config, Launcher(self.lifecycle.clone(), login)).unwrap()
     }

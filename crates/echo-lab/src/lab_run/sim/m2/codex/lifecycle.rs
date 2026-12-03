@@ -404,11 +404,8 @@ pub(super) async fn paired_screen(path: &Path) -> Screen {
 
 pub(super) async fn reopened_status(binary: &Path, root: &Path) {
     let mut command = tokio::process::Command::new(binary);
-    if config::Launch::for_fixture() == config::Launch::Embedded {
-        // Status runs after the voice owner releases its home. Refuse any
-        // optional provider traffic while reopening that same home.
-        config::embedded_environment(&mut command, "http://127.0.0.1:1");
-    }
+    // Refuse optional traffic when status reopens the released home.
+    config::embedded_environment(&mut command, "http://127.0.0.1:1");
     let status = command
         .current_dir(root.join("configured.private"))
         .args(["status", "--config", "bridge.toml"])

@@ -34,7 +34,7 @@ impl EmbeddedVoice {
         let provider = tokio::spawn(serve(provider, refreshes.clone(), refresh_reply.clone()));
 
         let home = root.join("codex-home");
-        let mut owner = SupervisorConfig::new(PathBuf::new(), home.clone());
+        let mut owner = SupervisorConfig::new(home.clone());
         let (mode_name, auth) = match mode {
             LiveMode::Chatgpt => {
                 owner.home_mode = HomeMode::Chatgpt;
@@ -81,7 +81,7 @@ impl EmbeddedVoice {
     }
 
     pub fn lease(&self, mode: HomeMode) -> Result<LocalHome, echo_codex::codex_supervisor::ProcessError> {
-        let mut owner = SupervisorConfig::new(PathBuf::new(), self.home().to_path_buf());
+        let mut owner = SupervisorConfig::new(self.home().to_path_buf());
         owner.home_mode = mode;
         owner.credential_source.clone_from(&self.owner.credential_source);
         LocalHome::reserve(&owner)
@@ -278,11 +278,7 @@ fn configure(root: &Path, home: &Path, port: u16) {
     super::super::voice_entry::configure_root(root, port);
     let path = root.join("bridge.toml");
     let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(
-        path,
-        format!("{text}\n[codex]\nlaunch = 'embedded'\nhome = '{}'\n", home.display()),
-    )
-    .unwrap();
+    std::fs::write(path, format!("{text}\n[codex]\nhome = '{}'\n", home.display())).unwrap();
 }
 
 pub(in crate::codex_operator) fn chatgpt_auth(expired: bool) -> Vec<u8> {

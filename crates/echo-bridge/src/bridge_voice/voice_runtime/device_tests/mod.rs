@@ -19,7 +19,7 @@ struct DeviceFixture {
 impl DeviceFixture {
     fn new(reply: Reply) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let mut owner = SupervisorConfig::new(PathBuf::new(), directory.path().join("codex-home"));
+        let mut owner = SupervisorConfig::new(directory.path().join("codex-home"));
         owner.home_mode = HomeMode::Chatgpt;
         Self {
             directory,

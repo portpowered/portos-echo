@@ -443,6 +443,10 @@ jobs:
         run: |
           channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup target add --toolchain "$channel" armv7-linux-androideabi
+      - name: Prepare the locked Android Codex overrides
+        run: |
+          config=$(sh scripts/prepare-codex-embed-armv7.sh)
+          printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
       - name: build-echo
         run: make build-echo
       - name: Publish Echo bridge

@@ -29,34 +29,25 @@ echo-bridge notices";
 
 /// Write the default Echo model-facing declarations as one JSON array.
 /// # Errors
-/// Reject invalid grammar and builds without the embedded feature before startup.
+/// Reject invalid grammar before startup.
 pub fn codex_tools(args: impl IntoIterator<Item = std::ffi::OsString>, out: &mut impl Write) -> Result<(), Error> {
     if !args.into_iter().eq(["tools", "--json"]) {
         return Err(Error::Input);
     }
-    #[cfg(feature = "codex-embed")]
-    {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| Error::Unavailable)?;
-        let declarations = runtime.block_on(default_declarations())?;
-        serde_json::to_writer(&mut *out, &declarations).map_err(|_| Error::Control)?;
-        writeln!(out).map_err(|_| Error::Control)
-    }
-    #[cfg(not(feature = "codex-embed"))]
-    {
-        let _ = out;
-        Err(Error::Prompt("codex tools requires the codex-embed feature"))
-    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    let declarations = runtime.block_on(default_declarations())?;
+    serde_json::to_writer(&mut *out, &declarations).map_err(|_| Error::Control)?;
+    writeln!(out).map_err(|_| Error::Control)
 }
 
-#[cfg(feature = "codex-embed")]
 async fn default_declarations() -> Result<Vec<serde_json::Value>, Error> {
     let private = tempfile::tempdir().map_err(|_| Error::Unavailable)?;
     let home = private.path().canonicalize().map_err(|_| Error::Unavailable)?;
     let web_search = echo_config::WebSearch::default();
-    let mut config = echo_codex::codex_supervisor::SupervisorConfig::new(PathBuf::new(), home.clone());
+    let mut config = echo_codex::codex_supervisor::SupervisorConfig::new(home.clone());
     codex_host::embedded_restrictions(&mut config, web_search);
     // The declaration reader does not submit a turn. Disable provider warmup and
     // auth here as well so initialization cannot use the operator's provider.
@@ -82,7 +73,6 @@ async fn default_declarations() -> Result<Vec<serde_json::Value>, Error> {
 /// Return a fixed diagnostic if the writer fails.
 pub fn notices(out: &mut impl Write) -> Result<(), Error> {
     echo_device::notices(out).map_err(|_| Error::Control)?;
-    #[cfg(feature = "codex-embed")]
     echo_codex_embed::notices(out).map_err(|_| Error::Control)?;
     Ok(())
 }
@@ -144,9 +134,15 @@ fn value(target: &mut Option<String>, input: Option<&String>) -> Result<(), Erro
 pub struct Prepared {
     config: BridgeConfig,
     operation: OperatorCommand,
+    warnings: Vec<echo_config::ConfigError>,
 }
 
 impl Prepared {
+    /// Fixed deprecation diagnostics for this admitted configuration.
+    pub fn warnings(&self) -> &[echo_config::ConfigError] {
+        &self.warnings
+    }
+
     /// Admit the configured CA before starting an account operation's runtime.
     ///
     /// # Errors
@@ -167,24 +163,22 @@ impl Command {
     /// # Errors
     /// Fixed categories only; unsupported import never reads its source.
     pub fn prepare(self) -> Result<Prepared, Error> {
-        let config = BridgeConfig::load(&self.config).map_err(|_| Error::Input)?;
+        let (config, warnings) = BridgeConfig::load_with_warnings(&self.config).map_err(|_| Error::Input)?;
         if matches!(self.operation, OperatorCommand::ImportCodex { .. }) {
             return Err(Error::CodexImport);
         }
-        if !matches!(self.operation, OperatorCommand::KillSwitch { .. }) {
-            codex_host::check_launch(config.codex.launch)?;
-            if config.codex.home.is_none() {
-                return Err(Error::CodexHomeRequired);
-            }
+        if !matches!(self.operation, OperatorCommand::KillSwitch { .. }) && config.codex.home.is_none() {
+            return Err(Error::CodexHomeRequired);
         }
         Ok(Prepared {
             config,
             operation: self.operation,
+            warnings,
         })
     }
 }
 
-/// Execute with an owned child and awaited process/screen cleanup.
+/// Execute with an owned generation and awaited generation and screen cleanup.
 /// # Errors
 /// Fixed configuration, account, output or cleanup diagnostics.
 pub async fn execute(command: Prepared, writer: &mut impl Write) -> Result<(), Error> {
@@ -227,18 +221,6 @@ mod tests {
             );
             assert_eq!(out, b"");
         }
-    }
-
-    #[cfg(not(feature = "codex-embed"))]
-    #[test]
-    fn codex_tools_feature_off_rejects_before_writing_output() {
-        let mut out = Vec::new();
-        let result = codex_tools(args("tools --json").into_iter().map(Into::into), &mut out);
-        assert_eq!(
-            result,
-            Err(Error::Prompt("codex tools requires the codex-embed feature"))
-        );
-        assert_eq!(out, b"");
     }
 
     #[test]

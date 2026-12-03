@@ -7,8 +7,8 @@ Read [why and how it works](https://portoperatingsystem.com/blog/chatgpt-on-alex
 Say **"Computer"** and talk: ChatGPT Live answers out loud, a delegated Codex agent handles requests that need tools
 or live data, Port OS controls your home, and an animated character shows what the assistant is doing.
 
-Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app, and the Codex app server
-handles the conversation. Your PC installs and maintains the release.
+Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app. Embedded Codex
+handles the conversation inside the bridge. Your PC installs and maintains the release.
 
 > [!CAUTION]
 > Rooting wipes the Echo, unlocks its bootloader and can brick it. See [Known limits](#known-limits).

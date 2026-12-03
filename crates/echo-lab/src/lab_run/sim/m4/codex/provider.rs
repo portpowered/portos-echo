@@ -40,7 +40,7 @@ impl Provider {
         Self::start(python, json!({"tools":[spec],"muse":reply}), (false, false)).await
     }
 
-    #[cfg(all(test, feature = "codex-embed"))]
+    #[cfg(test)]
     pub(super) async fn start_parity(
         python: &str,
         configured: bool,

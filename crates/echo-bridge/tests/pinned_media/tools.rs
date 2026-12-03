@@ -20,6 +20,14 @@ impl TokenProvider for NoToken {
 
 #[tokio::test]
 async fn t3_pinned_tools_validate_catalog_result_and_native_append() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_tools_validate_catalog_result_and_native_append",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise(false)))
         .await
         .unwrap();
@@ -27,6 +35,14 @@ async fn t3_pinned_tools_validate_catalog_result_and_native_append() {
 
 #[tokio::test]
 async fn t3_pinned_tools_report_mcp_failure_without_retry_or_false_success() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_tools_report_mcp_failure_without_retry_or_false_success",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise(true)))
         .await
         .unwrap();
@@ -34,6 +50,14 @@ async fn t3_pinned_tools_report_mcp_failure_without_retry_or_false_success() {
 
 #[tokio::test]
 async fn t3_pinned_tools_native_direct_call_executes_original_mcp() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_tools_native_direct_call_executes_original_mcp",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(
         Duration::from_secs(25),
         Box::pin(exercise_mode(false, false, ToolBudget::new(1, || Ok(7)), "gpt-6.1-sol")),
@@ -44,6 +68,9 @@ async fn t3_pinned_tools_native_direct_call_executes_original_mcp() {
 
 #[tokio::test]
 async fn t3_pinned_tools_native_direct_call_reports_mcp_failure() {
+    if run_isolated(module_path!(), "t3_pinned_tools_native_direct_call_reports_mcp_failure").await {
+        return;
+    }
     tokio::time::timeout(
         Duration::from_secs(25),
         Box::pin(exercise_mode(true, false, ToolBudget::new(1, || Ok(7)), "gpt-6.1-sol")),
@@ -52,25 +79,28 @@ async fn t3_pinned_tools_native_direct_call_reports_mcp_failure() {
     .unwrap();
 }
 
-/// The Echo's armv7 install is the app server alone. Every catalog model is
-/// code-mode-only, so a bridge tool that is only an `exec` callable cannot be
-/// called there at all. Observe a provider page-open and one direct bridge call.
+/// Exercise a provider page-open and a bridge-owned direct call without a code-mode host.
 #[tokio::test]
 async fn t3_pinned_tools_native_direct_call_needs_no_code_mode_host() {
-    let directory = tempfile::tempdir().unwrap();
-    let alone = directory.path().join("codex-app-server");
-    if std::fs::hard_link(binary(), &alone).is_err() {
-        std::fs::copy(binary(), &alone).unwrap();
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_tools_native_direct_call_needs_no_code_mode_host",
+    )
+    .await
+    {
+        return;
     }
-    assert!(!directory.path().join("codex-code-mode-host").exists());
     let (budget, search) = (ToolBudget::new(1, || Ok(7)), echo_config::WebSearch::Live);
     let probe = (false, false, true);
-    let run = Box::pin(exercise_engine(alone, probe, budget, "gpt-6.1-sol", search));
+    let run = Box::pin(exercise_engine(probe, budget, "gpt-6.1-sol", search));
     tokio::time::timeout(Duration::from_secs(25), run).await.unwrap();
 }
 
 #[tokio::test]
 async fn t3_pinned_tools_daily_cap_interrupts_without_mcp() {
+    if run_isolated(module_path!(), "t3_pinned_tools_daily_cap_interrupts_without_mcp").await {
+        return;
+    }
     use std::sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -99,6 +129,9 @@ macro_rules! search_case {
     ($name:ident, $model:literal, $mode:ident) => {
         #[tokio::test]
         async fn $name() {
+            if run_isolated(module_path!(), stringify!($name)).await {
+                return;
+            }
             tokio::time::timeout(
                 Duration::from_secs(25),
                 Box::pin(exercise_search(
@@ -119,35 +152,16 @@ search_case!(t3_pinned_tools_web_search_disabled_conventional, "gpt-5.4", Disabl
 search_case!(t3_pinned_tools_web_search_cached_native, "gpt-6.1-sol", Cached);
 search_case!(t3_pinned_tools_web_search_disabled_native, "gpt-6.1-sol", Disabled);
 
-#[test]
-fn t3_pinned_tools_web_search_concurrent_homes_keep_distinct_modes() {
-    // Each media witness owns a paused Tokio clock. Independent runtimes keep
-    // concurrent homes isolated without pausing the same clock twice.
-    let runs = [echo_config::WebSearch::Live, echo_config::WebSearch::Disabled].map(|mode| {
-        std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime.block_on(async {
-                tokio::time::timeout(
-                    Duration::from_secs(25),
-                    Box::pin(exercise_search(
-                        false,
-                        false,
-                        ToolBudget::new(1, || Ok(7)),
-                        "gpt-5.4",
-                        mode,
-                    )),
-                )
-                .await
-                .unwrap();
-            });
-        })
-    });
-    for run in runs {
-        run.join().unwrap();
-    }
+#[tokio::test]
+async fn t3_pinned_tools_web_search_concurrent_homes_keep_distinct_modes() {
+    let (live, disabled) = tokio::join!(
+        run_isolated(
+            module_path!(),
+            "t3_pinned_tools_native_direct_call_executes_original_mcp"
+        ),
+        run_isolated(module_path!(), "t3_pinned_tools_web_search_disabled_native")
+    );
+    assert!(live && disabled);
 }
 
 /// The fake backend's line once an exhausted turn's model request arrived.
@@ -176,11 +190,10 @@ async fn exercise_search(
     web_search: echo_config::WebSearch,
 ) {
     let flags = (negative, exhausted, false);
-    Box::pin(exercise_engine(binary(), flags, budget, model, web_search)).await;
+    Box::pin(exercise_engine(flags, budget, model, web_search)).await;
 }
 
 async fn exercise_engine(
-    engine: std::path::PathBuf,
     (negative, exhausted, page_open): (bool, bool, bool),
     budget: ToolBudget,
     model: &str,
@@ -190,7 +203,6 @@ async fn exercise_engine(
 
     let config = CodexConfig {
         web_search,
-        binary: Some(engine),
         home: Some(directory.path().join("home")),
         ..CodexConfig::default()
     };

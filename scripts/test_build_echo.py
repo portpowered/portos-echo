@@ -78,14 +78,17 @@ class BuildEchoTests(unittest.TestCase):
             self.tool(self.bin / name)
         self.ndk = self.make_ndk('ndk with spaces')
         self.optional('echo-bridge')
-
+        config = self.root / 'cargo overrides.toml'
+        config.touch()
+        self.env['ECHO_CODEX_EMBED_ARMV7_CONFIG'] = config.as_posix()
 
     def test_paths_and_literal_packages_are_data(self):
         packages = ['echo-bridge', 'space package', 'glob*', 'semi;colon', '$(touch sentinel)']
         result = self.run_helper(packages, ANDROID_NDK_HOME=self.ndk.as_posix())
         self.assertEqual(result.returncode, 0, result.stderr)
         cargo, = [c for c in self.commands() if c['name'] == 'cargo']
-        self.assertEqual(cargo['args'][7::2], packages)
+        self.assertEqual(cargo['args'][7:-2:2], packages)
+        self.assertEqual(cargo['args'][-2:], ['--config', self.env['ECHO_CODEX_EMBED_ARMV7_CONFIG']])
         self.assertEqual(cargo['env']['RUSTUP_AUTO_INSTALL'], '0')
         self.assertFalse((self.root / 'sentinel').exists())
 
@@ -191,7 +194,7 @@ class BuildEchoTests(unittest.TestCase):
         cargo, = [c for c in commands if c['name'] == 'cargo']
         self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', '--release',
                                            '--target', 'armv7-linux-androideabi'])
-        packages = cargo['args'][7::2]
+        packages = cargo['args'][7:-2:2]
         self.assertEqual(packages, ['echo-contracts', 'echo-config', 'echo-wyoming',
                                    'echo-audio', 'echo-live', 'echo-chatgpt-auth',
                                    'echo-agent-api', 'echo-agent-loop', 'echo-mcp-auth',

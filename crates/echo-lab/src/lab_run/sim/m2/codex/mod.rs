@@ -35,7 +35,9 @@ const LIVE_IDLE_ADVANCE_MS: u64 = 120_000;
 
 #[derive(Default)]
 struct Case {
-    launch: config::Launch,
+    #[cfg(test)]
+    check_deprecations: Option<bool>,
+
     earcon: bool,
     fixture: Option<Vec<u8>>,
     host: Option<Process>,
@@ -93,21 +95,47 @@ impl Case {
         };
         let port = relay.address.port();
         self.relay = Some(relay);
-        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch, ca)?;
+        config::configure(&mut command, &root.0, port, origin, &self.trace_path, ca)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
             config::disable_earcon(&root.0)?;
         }
+        let observed = false;
+        #[cfg(test)]
+        let observed = observed || self.observe_deprecations(&root.0)?;
         self.bridge
-            .insert(Process::start_bridge(&mut command, false)?)
+            .insert(Process::start_bridge(&mut command, observed)?)
             .expect("bridge.ready")
             .await?;
         if self.process_trace.is_none() {
-            self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
+            let pid = self
+                .bridge
+                .as_ref()
+                .and_then(Process::id)
+                .ok_or("m2: missing bridge PID")?;
+            self.codex_children = Some(config::child_count(pid)?);
             if self.codex_children.is_some_and(|count| count != 0) {
                 return Err("m2: embedded bridge owns a child process".into());
             }
         }
+        self.open_screen().await
+    }
+
+    #[cfg(test)]
+    fn observe_deprecations(&self, root: &Path) -> Result<bool, String> {
+        if self.check_deprecations == Some(true) {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(root.join("bridge.toml"))
+                .map_err(|_| "m2: cannot open legacy config fixture")?;
+            writeln!(file, "launch = 'standalone'\nbinary = 'absent-private-legacy-binary'")
+                .map_err(|_| "m2: cannot add retired fixture keys")?;
+        }
+        Ok(self.check_deprecations.is_some())
+    }
+
+    async fn open_screen(&mut self) -> Result<(), String> {
         self.trace = read_trace(&self.trace_path)?;
         let address = self
             .trace
@@ -222,13 +250,24 @@ impl Case {
         if let Some(provider) = &self.provider {
             errors.extend(provider.quiesce().await.err());
         }
-        let bridge = self.bridge.take();
+        let mut bridge = self.bridge.take();
         let trace = self.process_trace.take();
         errors.extend(
-            process_trace::close_bridge(bridge, trace, &mut self.codex_children)
+            process_trace::close_bridge(bridge.as_mut(), trace, &mut self.codex_children)
                 .await
                 .err(),
         );
+        #[cfg(test)]
+        if let Some(legacy) = self.check_deprecations {
+            let expected = if legacy {
+                "one warning each for codex.launch and codex.binary"
+            } else {
+                "empty"
+            };
+            if bridge.as_ref().map(Process::stderr_summary) != Some(expected) {
+                errors.push("m2: unexpected retired Codex key diagnostics".into());
+            }
+        }
         if let Some(collector) = self.collector.take() {
             errors.extend(
                 collector
@@ -260,14 +299,8 @@ impl Case {
     }
 }
 
-pub(super) async fn run(
-    options: &Options,
-    root: &Path,
-    utterance: &Path,
-    launch: config::Launch,
-) -> (Value, Result<(), String>) {
+pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Value, Result<(), String>) {
     let mut state = Case {
-        launch,
         earcon: true,
         fixture: finite_pcm(utterance).ok(),
         ..Case::default()

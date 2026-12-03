@@ -3,6 +3,7 @@ import base64
 import hashlib
 import http.server
 import json
+import os
 import queue
 import select
 import socket
@@ -101,6 +102,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             held = isinstance(case, tools_provider.EndCall) and len(case.models) == 2
             if case.release is not None:
+                if isinstance(case, tools_provider.SettingsTurn):
+                    emit({'held': case.identity})
                 assert case.release.wait(timeout=20), 'interrupted model release deadline'
             elif held:
                 # The bridge's interrupt closes this stream before release.
@@ -210,7 +213,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             frame(self.connection, {'type': 'turn.done', 'turn': {'role': role, 'transcript': text}})
 
 
-server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+server = http.server.ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('ECHO_PINNED_MEDIA_PORT', '0'))), Handler)
 server.daemon_threads = True
 threading.Thread(target=server.serve_forever, daemon=True).start()
 emit({'origin': f'http://127.0.0.1:{server.server_port}'})
@@ -244,6 +247,11 @@ try:
         elif 'end_call' in command:
             assert delegation is None
             delegation = tools_provider.EndCall(command['end_call'])
+            manual_cases[delegation.identity] = delegation
+            emit({'initialized': delegation.identity})
+        elif command == {'settings_turn': True}:
+            assert delegation is None
+            delegation = tools_provider.SettingsTurn()
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
         elif command == {'delegate_speed': True}:
