@@ -359,8 +359,7 @@ export async function provider(t, remoteBinary) {
         instructions: () =>
             [...calls.map((call) => call.instructions), ...runner]
                 .filter((text) => typeof text === "string")
-                .join("
-"),
+                .join("\n"),
         /** Every user text the bridge appended to a call, in order. */
         texts: () => [...texts],
         /** Resolves once the bridge has appended `count` user texts. */
