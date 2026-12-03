@@ -2,14 +2,14 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 2
-status: proposed implementation plan
+status: proposed implementation plan; owner questions answered 2026-12-02 (section 8)
 ---
 
 # Captions of the agent's speech on the Echo screen
 
 While the agent talks, the screen shows what it is saying in a strip at the bottom, in time with the
 audio. Chinese, Japanese and Korean captions carry their readings above the text in standard ruby
-layout: pinyin with tone marks over hanzi, hiragana over kanji, hangul over hanja.
+layout: pinyin with tone marks over hanzi, hiragana over kanji, romanization over hangul.
 
 No new speech recognition is needed. The Live session already sends the assistant's own transcript
 (`thread/realtime/transcript/delta` and `.../done`, role `assistant`) and the bridge already parses it
@@ -132,24 +132,21 @@ characters alone mean Chinese (Simplified or Traditional from the characters, Si
 ambiguous). Anything else is `und` and gets no readings. A future voice-language setting can force
 the choice.
 
-| Language | Text | Reading | Granularity | Candidate data (to be checked, section 8) |
+| Language | Text | Reading | Granularity | Candidate data (checked in phase 0, section 7) |
 | --- | --- | --- | --- | --- |
 | Japanese | kanji runs only; kana and okurigana stay bare (食<rt>た</rt>べる) | hiragana | per word, then trimmed to the kanji | morphological analyser with a reading dictionary, e.g. `lindera` + IPADIC or UniDic |
-| Chinese | each hanzi | pinyin with tone marks (nǐ hǎo); zhuyin as an option | per character, chosen per word so 银行 gives háng and 行走 gives xíng | word segmenter + phrase pinyin data, e.g. `jieba-rs` + `pinyin-data`/`phrase-pinyin-data`, or CC-CEDICT |
-| Korean | hanja only (rare in speech); hangul bare | hangul | per character | hanja-to-hangul table, e.g. libhangul's `hanja.txt`; optional Revised Romanization over hangul |
+| Chinese | each hanzi | pinyin with tone marks (nǐ hǎo) | per character, chosen per word so 银行 gives háng and 行走 gives xíng | word segmenter + phrase pinyin data, e.g. `jieba-rs` + `pinyin-data`/`phrase-pinyin-data`, or CC-CEDICT |
+| Korean | each hangul word (eojeol) | Revised Romanization (annyeonghaseyo over 안녕하세요) | per word, so sound changes across syllables come out right (같이 gives gachi) | rule-based romanizer; any hanja first become their hangul reading through a hanja-to-hangul table, e.g. libhangul's `hanja.txt` |
 
 Readings will sometimes be wrong for names and rare words; that is acceptable for captions. The
 annotator never fails a caption: on any internal error it returns the sentence as one bare segment.
 
-**Where the dictionaries live.** The bridge runs on the Echo, so size counts in flash and RAM. Two
-options, for the owner (section 8):
-
-- **Embedded:** compiled into `echo-bridge` behind a `captions-ruby` feature. Simplest; adds roughly
-  10 to 50 MB depending on the Japanese dictionary.
-- **Downloaded (recommended):** verified downloads into `<home>/dictionaries/`, with a pinned digest
-  per file, the way `screen.packs` downloads work. The binary stays small, a household that never
-  hears CJK never downloads them, and a missing dictionary only means captions without readings.
-  Loaded lazily on the first sentence in that language, memory-mapped where the format allows.
+**The dictionaries are built in** (owner, 2026-12-02). They are compiled into `echo-bridge`, so
+readings work offline from the first sentence with nothing to download or verify at run time. The
+bridge runs on the Echo, so size counts in flash and RAM: the phase 5 pull request reports the
+binary growth and resident memory per language, and prefers the smallest dictionary that passes the
+golden sentences. Each language's data loads lazily on the first sentence in that language, straight
+from the binary's read-only data without a copy where the format allows.
 
 Annotation runs on the caption task, one sentence at a time, well off the audio path.
 
@@ -174,10 +171,10 @@ Annotation runs on the caption task, one sentence at a time, well off the audio 
   | Key | Default | Meaning |
   | --- | --- | --- |
   | `captions` | `true` | Show the agent's speech at the bottom of the screen. |
-  | `caption_readings` | `"auto"` | `"auto"` adds ruby readings for CJK when the dictionary is present; `"off"` never does. |
-  | `caption_chinese` | `"pinyin"` | `"pinyin"` or `"zhuyin"`. |
-  | `caption_korean` | `"hanja"` | `"hanja"` (hangul over hanja) or `"romanize"` (romanization over hangul). |
+  | `caption_readings` | `"auto"` | `"auto"` adds ruby readings to Chinese, Japanese and Korean lines; `"off"` never does. |
   | `caption_linger_ms` | `2500` | How long the last line stays after the reply's audio ends. |
+
+  Pinyin with tone marks and Korean romanization are fixed choices, not settings.
 
   `captions` and `caption_readings` also appear in Settings (settings v2), so they can be switched
   on the device without editing the file.
@@ -213,9 +210,9 @@ a frame. A newer `Line` for the same `line` supersedes a queued one.
 - Hidden while Settings is open.
 
 **Fonts.** The Echo's WebView may not have CJK fonts. Probe `/system/fonts` on the device first
-(section 7, phase 0). If they are missing, ship subset Noto Sans CJK (SIL OFL 1.1) as served page
-assets, downloaded like the dictionaries, and list them in `@font-face` with `unicode-range` so
-Latin pages never load them.
+(section 7, phase 0). If they are missing, build subset Noto Sans CJK (SIL OFL 1.1) into the binary
+like the dictionaries, serve it from the screen origin as Manrope is, and list it in `@font-face`
+with `unicode-range` so Latin pages never load it.
 
 ## 6. Trace and privacy
 
@@ -234,26 +231,25 @@ contract phase is the coordinator's.
 
 | Phase | Change | Depends on | Acceptance |
 | --- | --- | --- | --- |
-| 0 | Decisions and probes: the open questions in section 8, CJK fonts on the Echo (read-only, coordinator), dictionary and font licences and sizes. Recorded in `docs/program/decisions.md`. | none | Owner answers recorded; font probe result in `baselines.md`. |
+| 0 | Probes: CJK fonts on the Echo (read-only, coordinator), dictionary and font licences and sizes. Owner answers are already recorded (section 8). | none | Font probe result in `baselines.md`; licences acceptable for a binary in a public repository. |
 | 1 | Contract: `caption` module in `echo-screen-contract`, schemas, regenerated `model.ts`. | 0 | Wire tests pass; `tools/screen-schema.mjs` check is clean. |
 | 2 | Screen server: `CaptionSender`, `?captions=1`, queue reserve and supersede. | 1 | Server tests: only asking clients receive captions; a full queue drops captions, never frames. |
 | 3 | Bridge captions without readings: pacer positions, caption task, anchors, sentence buffer, clearing, config keys, `caption.reply`. | 1 | Voice tests with scripted transcript and audio: text released at hand-off + delay; nothing shown past a cut; clear on mute/end/linger; trace has no text. |
 | 4 | Page caption strip, shared sender clock, ruby-capable renderer (works with bare segments), Settings toggles. | 1 | Chromium fixture tests; render snapshots at 960x600 for one and two lines, with and without a pack, clock unobstructed. |
 | **C1** | **Plain captions ship.** Device check through the Ring camera (coordinator): ask a question, snapshot shows the caption during the answer and clears after. | 2, 3, 4 | Snapshot plus `caption.reply` in the trace. |
-| 5 | `echo-ruby`: script detection, Japanese, Chinese and Korean annotators, dictionary loading (embedded or downloaded per section 8). | 0 | Golden sentences per language, including 今日 → きょう, 食べる okurigana, 银行/行走, hanja → hangul; malformed input returns one bare segment. |
-| 6 | Readings wired in: caption task calls `echo-ruby`, `caption_readings`/`caption_chinese`/`caption_korean`, dictionary and font downloads. | 3, 5 | Voice test with a Japanese and a Chinese reply shows ruby segments; with no dictionary, bare segments. |
+| 5 | `echo-ruby`: script detection, Japanese, Chinese and Korean annotators, built-in dictionaries. | 0 | Golden sentences per language, including 今日 → きょう, 食べる okurigana, 银行/行走 with tone marks, 안녕하세요 → annyeonghaseyo, 같이 → gachi; malformed input returns one bare segment; binary growth and resident memory reported. |
+| 6 | Readings wired in: caption task calls `echo-ruby`, `caption_readings`, built-in font if phase 0 found none. | 3, 5 | Voice test with a Japanese, a Chinese and a Korean reply shows ruby segments; with `caption_readings = "off"`, bare segments. |
 | 7 | Page ruby styling and CJK fonts. | 4, 6 | Render snapshots for ja, zh-Hans, zh-Hant and ko with readings, at 960x600. |
-| **C2** | **Ruby captions ship.** Device check: a Japanese and a Chinese answer, snapshot shows readings. | 6, 7 | Snapshots plus trace. |
+| **C2** | **Ruby captions ship.** Device check: a Japanese, a Chinese and a Korean answer, snapshot shows readings. | 6, 7 | Snapshots plus trace. |
 
 Phases 2, 3 and 4 can run in parallel after phase 1. Phase 5 can start right after phase 0 and run
 alongside 2 to 4.
 
-## 8. Open questions for the owner
+## 8. Owner decisions (2026-12-02)
 
-1. **Korean:** hangul over hanja (hanja are rare in speech, so usually nothing shows), or
-   romanization over hangul?
-2. **Chinese:** pinyin with tone marks (default), or zhuyin?
-3. **Dictionaries:** downloaded on first use (recommended), or embedded in the binary?
-4. **Default:** captions on for everyone (default), or opt-in?
-5. **The user's own words:** never shown (default), or shown too, in a different style?
-6. **Length:** the last two sentences (default), or only the current one?
+1. **Korean:** Revised Romanization over hangul.
+2. **Chinese:** pinyin with tone marks.
+3. **Dictionaries:** built into the binary.
+4. **Default:** captions are a config setting (`screen.captions`), on by default.
+5. **The user's own words:** never shown, for now.
+6. **Length:** the last two sentences.

@@ -14,6 +14,12 @@ one place.
 
 ## Decided
 
+On 2026-12-02 the owner answered the open questions of the
+[agent captions plan](../design/2026-12-02-agent-captions.md). The agent's speech is captioned at the
+bottom of the screen, as `screen.captions`, on by default. The strip shows the last two sentences.
+The user's own words are never shown, for now. Chinese gets pinyin with tone marks and Korean gets
+Revised Romanization over hangul. The reading dictionaries are built into the binary, not downloaded.
+
 On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
 current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
 voice session end, and investigate Grok WebRTC independently. Provider and device witnesses remain pending.
