@@ -1,9 +1,13 @@
 //! The caption strip's state, on the caption task and never on the voice path.
 //! Pieces of the agent's speech wait until their audio is handed to the Echo,
-//! then show as whole sentences. Text leaves this module only as caption
-//! events; the trace row holds counts.
+//! then show as whole sentences, each with its language and, unless readings
+//! are off, its ruby readings. Text leaves this module only as caption events;
+//! the trace row holds counts and language tags.
 use crate::bridge_mcp::bridge_presentation::Face;
-use echo_screen_contract::caption::{CaptionBody, CaptionEvent, CaptionLang, CaptionSegment, MAX_LINE_BYTES};
+use echo_ruby::Annotator;
+use echo_screen_contract::caption::{
+    CaptionBody, CaptionEvent, CaptionLang, CaptionSegment, MAX_LINE_BYTES, MAX_LINE_SEGMENTS,
+};
 use echo_sub_pacer::Position;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, time::Duration};
@@ -11,6 +15,18 @@ use tokio::time::Instant;
 
 const PENDING_MAX: usize = 256;
 const LEADS_MAX: usize = 1024;
+/// Every language a line can carry, in the order `caption.reply` lists them.
+const LANGS: [CaptionLang; 5] = [
+    CaptionLang::Und,
+    CaptionLang::Ja,
+    CaptionLang::ZhHans,
+    CaptionLang::ZhHant,
+    CaptionLang::Ko,
+];
+
+/// Adds each line's language and readings. Both annotators are pure and
+/// never fail; a line's text never changes.
+pub(crate) type Readings = &'static (dyn Annotator + Sync);
 
 /// Where caption events go. Neither call may wait.
 pub(crate) trait CaptionSink: Send {
@@ -81,12 +97,36 @@ struct Reply {
     dropped: u64,
     leads: Vec<u32>,
     taken: bool,
-    und: bool,
+    /// The languages of the lines counted so far.
+    langs: [bool; LANGS.len()],
+    /// Lines counted so far that carried a reading.
+    annotated: u32,
+    /// The line still being said: its number, language and whether it has a
+    /// reading. Only its last form counts, as a sentence's language can
+    /// change while it grows (今日 alone reads as Chinese).
+    open: Option<(u64, CaptionLang, bool)>,
     cleared: [bool; Reason::ALL.len()],
 }
 
 impl Reply {
+    fn note(&mut self, line: u64, lang: CaptionLang, ruby: bool) {
+        if self.open.is_some_and(|(open, ..)| open != line) {
+            self.fold();
+        }
+        self.open = Some((line, lang, ruby));
+    }
+
+    fn fold(&mut self) {
+        if let Some((_, lang, ruby)) = self.open.take() {
+            if let Some(index) = LANGS.iter().position(|each| *each == lang) {
+                self.langs[index] = true;
+            }
+            self.annotated += u32::from(ruby);
+        }
+    }
+
     fn row(mut self) -> Value {
+        self.fold();
         self.leads.sort_unstable();
         let p50 = self.leads.get(self.leads.len() / 2).copied().unwrap_or(0);
         let max = self.leads.last().copied().unwrap_or(0);
@@ -96,12 +136,17 @@ impl Reply {
             .filter(|(_, cleared)| *cleared)
             .map(|(reason, _)| reason.name())
             .collect();
-        let lang: &[&str] = if self.und { &["und"] } else { &[] };
+        let lang: Vec<CaptionLang> = LANGS
+            .iter()
+            .zip(self.langs)
+            .filter(|(_, seen)| *seen)
+            .map(|(lang, _)| *lang)
+            .collect();
         json!({
             "lines": self.lines,
             "pieces": self.pieces,
             "dropped": self.dropped,
-            "annotated": 0,
+            "annotated": self.annotated,
             "lang": lang,
             "lead_ms": {"p50": p50, "max": max},
             "taken": self.taken,
@@ -113,6 +158,9 @@ impl Reply {
 pub(crate) struct Strip {
     sink: Box<dyn CaptionSink>,
     linger: Duration,
+    readings: Readings,
+    /// The last text annotated and its result: a `done` repeats its line.
+    annotated: Option<(String, CaptionLang, Vec<CaptionSegment>)>,
     pending: VecDeque<Piece>,
     audio: Audio,
     advanced: Option<Instant>,
@@ -129,10 +177,12 @@ pub(crate) struct Strip {
 }
 
 impl Strip {
-    pub(crate) fn new(sink: Box<dyn CaptionSink>, linger: Duration) -> Self {
+    pub(crate) fn new(sink: Box<dyn CaptionSink>, linger: Duration, readings: Readings) -> Self {
         Self {
             sink,
             linger,
+            readings,
+            annotated: None,
             pending: VecDeque::new(),
             audio: Audio::default(),
             advanced: None,
@@ -276,23 +326,41 @@ impl Strip {
         }
         let line = self.line;
         self.line += u64::from(done);
+        let (lang, segments) = self.annotate(text);
+        let ruby = segments.iter().any(|segment| matches!(segment, CaptionSegment::Ruby { .. }));
         let reply = self.reply.get_or_insert_default();
         if self.counted != Some(line) {
             self.counted = Some(line);
             reply.lines += 1;
         }
-        reply.und = true;
+        reply.note(line, lang, ruby);
         if self.face != Face::Shown {
             return;
         }
         let body = CaptionBody::Line {
             line,
-            lang: CaptionLang::Und,
-            segments: vec![CaptionSegment::Text { text: text.into() }],
+            lang,
+            segments,
             done,
         };
         let at_ms = self.audio.position.heard_ms;
         self.send(body, at_ms, now);
+    }
+
+    /// The line's language and segments. Segments that do not spell the text
+    /// exactly, or exceed the cap, give the text as one bare segment.
+    fn annotate(&mut self, text: &str) -> (CaptionLang, Vec<CaptionSegment>) {
+        if let Some((last, lang, segments)) = &self.annotated
+            && last == text
+        {
+            return (*lang, segments.clone());
+        }
+        let (lang, mut segments) = self.readings.annotate(text);
+        if segments.len() > MAX_LINE_SEGMENTS || !spells(&segments, text) {
+            segments = vec![CaptionSegment::Text { text: text.into() }];
+        }
+        self.annotated = Some((text.to_owned(), lang, segments.clone()));
+        (lang, segments)
     }
 
     fn clear(&mut self, reason: Reason, now: Instant) {
@@ -348,6 +416,18 @@ impl Strip {
             self.rows.push(reply.row());
         }
     }
+}
+
+/// The segments' text, in order, is exactly `text`.
+fn spells(segments: &[CaptionSegment], text: &str) -> bool {
+    let mut rest = text;
+    for segment in segments {
+        match rest.strip_prefix(segment.text()) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    rest.is_empty()
 }
 
 fn duration_ms(duration: Duration) -> u64 {

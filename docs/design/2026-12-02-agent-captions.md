@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 3
-status: implementation plan; owner questions answered 2026-12-02 (section 8); end-to-end acceptance added 2026-12-03 (section 7)
+status: implementation plan; owner questions answered 2026-12-02 (section 8); end-to-end acceptance added 2026-12-03 (section 7); CJK font probe done 2026-12-03 (section 5)
 ---
 
 # Captions of the agent's speech on the Echo screen
@@ -168,7 +168,7 @@ So `echo-ruby` adds no crate dependency; it reads compact tables generated from 
 | Chinese | Unihan `kSimplifiedVariant`, `kTraditionalVariant` | Unicode-3.0 | which characters exist only in Traditional or only in Simplified | small |
 | Korean | Unihan `kHangul` | Unicode-3.0 | the hangul reading of each hanja | about 8,500 characters, under 0.1 MB |
 | Korean | none | none | Revised Romanization is rules in code | none |
-| Fonts, if phase 0 finds none | Noto Sans CJK, subset | SIL OFL 1.1 (bundling with software allowed; the subset keeps the licence and does not use the reserved name "Source") | the characters the tables cover, served only for CJK `unicode-range` | measured in phase 6 |
+| Fonts | none: the Echo's own `NotoSansCJK-Regular.ttc` (probed 2026-12-03, `baselines.md`) | not bundled | nothing | none |
 
 The generator and the upstream checksums live with the data in `crates/echo-ruby/data/`; the
 licence texts go to `NOTICE` and `third_party/`. Sizes are before the armv7 build; the phase 5 pull
@@ -234,10 +234,12 @@ a frame. A newer `Line` for the same `line` supersedes a queued one.
 - Fade in and out; respect `prefers-reduced-motion`.
 - Hidden while Settings is open.
 
-**Fonts.** The Echo's WebView may not have CJK fonts. Probe `/system/fonts` on the device first
-(section 7, phase 0). If they are missing, build subset Noto Sans CJK (SIL OFL 1.1) into the binary
-like the dictionaries, serve it from the screen origin as Manrope is, and list it in `@font-face`
-with `unicode-range` so Latin pages never load it.
+**Fonts.** The probe is done (2026-12-03, `baselines.md`, "CJK fonts on the Echo"): the Echo has
+`/system/fonts/NotoSansCJK-Regular.ttc`, and `/system/etc/fonts.xml` maps `ja`, `ko`, `zh-Hans` and
+`zh-Hant` to its four faces, with Noto Serif CJK as the serif fallback. So no font is built into the
+binary: the page sets `lang` on each line and the WebView's system fallback picks the Japanese,
+Korean, Simplified or Traditional glyph forms. If that font is ever missing, the page must fail
+visibly rather than draw tofu boxes; phase 7 implements that check.
 
 ## 6. Trace and privacy
 
@@ -268,7 +270,7 @@ phase 3 on, and the T5 recipe in section 7.2 is the device check.
 | 4 | Page caption strip, shared sender clock, ruby-capable renderer (works with bare segments), Settings toggles. Extends `make e2e-captions` with headless Chromium. | 1, 3 | Chromium fixture tests; render snapshots at 960x600 for one and two lines, with and without a pack, clock unobstructed. `make e2e-captions` passes items 1 to 7 on the page's DOM and writes the rubric screenshots (section 7.3). |
 | **C1** | **Plain captions ship.** Device check through the Ring camera (coordinator, section 7.2, English prompts). | 2, 3, 4 | The T5 checker prints PASS for every English item; the owner's snapshots meet the rubric (section 7.3). |
 | 5 | `echo-ruby`: script detection, Japanese, Chinese and Korean annotators, built-in dictionaries (section 3.1). | 0 | Golden sentences per language, including 今日 → きょう, 食べる okurigana, 银行/行走 with tone marks, 안녕하세요 → annyeonghaseyo, 같이 → gachi; malformed input returns one bare segment; armv7 binary growth and resident memory reported. |
-| 6 | Readings wired in: caption task calls `echo-ruby`, `caption_readings`, built-in font if phase 0 found none. | 3, 5 | Voice test with a Japanese, a Chinese and a Korean reply shows ruby segments; with `caption_readings = "off"`, bare segments. `make e2e-captions` passes item 8. |
+| 6 | Readings wired in: caption task calls `echo-ruby`, `caption_readings`. No built-in font: the Echo has one (section 5, Fonts). | 3, 5 | Voice test with a Japanese, a Chinese and a Korean reply shows ruby segments; with `caption_readings = "off"`, bare segments. `make e2e-captions` passes item 8. |
 | 7 | Page ruby styling and CJK fonts. | 4, 6 | Render snapshots for ja, zh-Hans, zh-Hant and ko with readings, at 960x600. `make e2e-captions` passes item 8 on the DOM and writes the CJK rubric screenshots. |
 | **C2** | **Ruby captions ship.** Device check: a Japanese, a Chinese and a Korean answer (section 7.2). | 6, 7 | The T5 checker prints PASS for every item; the owner's snapshots meet the CJK rubric (section 7.3). |
 
@@ -332,6 +334,9 @@ installed layout at the time of the run; the checker takes the trace path as an 
   only this run's rows.
 - The screen app was restarted after the install (the page is the new build's).
 - Not before 09:00 local time; the Ring camera faces the Echo screen and its shutter is open.
+- For C2: the CJK font probe is done (2026-12-03, below): `NotoSansCJK-Regular.ttc` is present, so
+  the page draws CJK through the system fallback. If a firmware update removes it, the page fails
+  visibly (phase 7) and C2 does not start.
 
 **Prompts.** Each is a VibeVoice clip played through the Ring: "Computer." then 4 s of silence, then
 the question. Wait for the answer to finish and 5 s more before the next prompt.
@@ -363,7 +368,9 @@ the question. Wait for the answer to finish and 5 s more before the next prompt.
 **Snapshots.** The coordinator takes Ring snapshots of the screen at the moments in section 7.3 and
 the owner judges them against the rubric. Snapshots are viewed, never saved or committed.
 
-**CJK font probe (phase 0, read-only).**
+**CJK font probe (phase 0, read-only).** Done on 2026-12-03; the result is in `baselines.md` ("CJK
+fonts on the Echo"). The Echo has Noto Sans CJK, so phase 6 relies on the system fallback through
+each line's `lang` attribute and builds no font. Rerun the probe only after a firmware update.
 
 ```sh
 adb shell 'ls -la /system/fonts /product/fonts 2>/dev/null | grep -i -E "cjk|noto|fallback|nanum|mtl|han|kr|jp|sc|tc"'
@@ -372,8 +379,8 @@ adb shell 'ls /system/etc/font_fallback.xml 2>/dev/null; getprop ro.build.versio
 adb shell 'du -k /system/fonts | tail -1'
 ```
 
-The result goes into `baselines.md`. If no CJK font is listed, phase 6 builds the subset Noto Sans
-CJK into the binary (section 5, Fonts).
+The result goes into `baselines.md`. Had no CJK font been listed, phase 6 would have built a subset
+Noto Sans CJK into the binary; one is listed (section 5, Fonts).
 
 **Memory on the device.** Before P1 and after P5, read the bridge's `VmRSS` from
 `/proc/<bridge pid>/status`; the difference after the first CJK answers is the readings' resident

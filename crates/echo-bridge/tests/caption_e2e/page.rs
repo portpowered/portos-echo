@@ -3,7 +3,7 @@
 use super::*;
 use echo_screen_contract::{
     ScreenFrame,
-    caption::{CaptionBody, CaptionEvent, CaptionSegment},
+    caption::{CaptionBody, CaptionEvent, CaptionLang, CaptionSegment},
 };
 use tokio::{io::AsyncBufRead, net::TcpStream};
 
@@ -14,6 +14,9 @@ pub(super) struct Caption {
     /// None for a clear.
     pub(super) line: Option<u64>,
     pub(super) text: String,
+    /// The line's language and segments; `und` and none for a clear.
+    pub(super) lang: CaptionLang,
+    pub(super) segments: Vec<CaptionSegment>,
     pub(super) done: bool,
     /// When the page shows it: arrival plus the sender's `at_ms - sent_ms`.
     pub(super) shows: Instant,
@@ -138,11 +141,16 @@ fn caption(data: &str) -> Caption {
     let shows = arrived + lead;
     match event.body {
         CaptionBody::Line {
-            line, segments, done, ..
+            line,
+            lang,
+            segments,
+            done,
         } => Caption {
             arrived,
             line: Some(line),
             text: segments.iter().map(CaptionSegment::text).collect(),
+            lang,
+            segments,
             done,
             shows,
         },
@@ -150,6 +158,8 @@ fn caption(data: &str) -> Caption {
             arrived,
             line: None,
             text: String::new(),
+            lang: CaptionLang::Und,
+            segments: Vec::new(),
             done: true,
             shows,
         },

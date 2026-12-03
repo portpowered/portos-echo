@@ -39,10 +39,7 @@ async fn caption_e2e_cut_clears_at_once_and_nothing_past_it_shows() {
 }
 
 async fn cut() {
-    let stage = Stage::open(Settings {
-        captions: true,
-        linger_ms: 700,
-    })
+    let stage = Stage::open(Settings::new(true, 700))
     .await;
     let page = stage.page(true).await;
     let wire = Box::pin(stage.call(barged)).await;

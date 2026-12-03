@@ -38,10 +38,7 @@ async fn flood(script: Script, screen: &VoiceScreen) {
 }
 
 async fn full() {
-    let stage = Stage::open(Settings {
-        captions: true,
-        linger_ms: 700,
-    })
+    let stage = Stage::open(Settings::new(true, 700))
     .await;
     // The stalled page: a small receive buffer, asked for captions, never read.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();

@@ -54,10 +54,7 @@ async fn caption_e2e_reply_shows_sentences_with_their_audio_and_lingers() {
 }
 
 async fn reply() {
-    let stage = Stage::open(Settings {
-        captions: true,
-        linger_ms: LINGER_MS,
-    })
+    let stage = Stage::open(Settings::new(true, LINGER_MS))
     .await;
     let page = stage.page(true).await;
     let plain = stage.page(false).await;
@@ -147,10 +144,7 @@ fn shown_with_audio(captions: &[page::Caption], wire: &Wire) {
 #[ignore = "T3 real Wyoming client, loopback device and screen server"]
 async fn caption_e2e_captions_off_sends_no_caption_events() {
     within(Box::pin(async {
-        let stage = Stage::open(Settings {
-            captions: false,
-            linger_ms: LINGER_MS,
-        })
+        let stage = Stage::open(Settings::new(false, LINGER_MS))
         .await;
         let page = stage.page(true).await;
         Box::pin(stage.call(answer)).await;
