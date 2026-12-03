@@ -112,3 +112,38 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
         fs::read(private.join("last-good/current/bridge.toml")).unwrap()
     );
 }
+
+#[test]
+fn t3_a2_device_install_accepts_fork_wake_models_of_root_or_the_device_role() {
+    use crate::install::wake::models_owner_allowed;
+    // The fork's satellite leaves `models` as uid system (1000), mode 0755.
+    assert!(models_owner_allowed(0, 0o755, 0));
+    assert!(models_owner_allowed(1000, 0o755, 0));
+    assert!(models_owner_allowed(1000, 0o700, 0));
+    assert!(!models_owner_allowed(1000, 0o757, 0));
+    assert!(!models_owner_allowed(0, 0o775, 0));
+    assert!(!models_owner_allowed(9999, 0o755, 0));
+}
+
+#[test]
+fn t3_a2_device_install_refuses_linked_or_world_writable_wake_models() {
+    let mut fixture = Fixture::new(true);
+    let models = fixture.path("data/local/hassmic/models");
+    fixture.write("data/local/elsewhere/computer-en-US/pryon.manifest", b"model manifest");
+    fs::create_dir_all(models.parent().unwrap()).unwrap();
+    symlink(fixture.path("data/local/elsewhere"), &models).unwrap();
+    assert_eq!(fixture.call(false), Err("untrusted A1 wake models"));
+    assert!(!fixture.path(format!("{START}/bin/current")).exists());
+
+    fs::remove_file(&models).unwrap();
+    fixture.write(
+        "data/local/hassmic/models/computer-en-US/pryon.manifest",
+        b"model manifest",
+    );
+    fs::set_permissions(&models, fs::Permissions::from_mode(0o757)).unwrap();
+    assert_eq!(fixture.call(false), Err("untrusted A1 wake models"));
+    assert!(!fixture.path(format!("{START}/bin/current")).exists());
+
+    fs::set_permissions(&models, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fixture.call(false), Ok("installed"));
+}

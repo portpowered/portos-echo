@@ -26,10 +26,11 @@ impl Wake {
         let state = compat.join("state");
         let computer = models.join(COMPUTER);
         let selection = state.join("wake_word");
-        for directory in [&compat, &models] {
-            if files::exists(directory)? {
-                files.protected(directory)?;
-            }
+        if files::exists(&compat)? {
+            files.protected(&compat)?;
+        }
+        if files::exists(&models)? {
+            check_models(files, &compat)?;
         }
         if files::exists(&state)? {
             let metadata = files::open_dir(&state)?
@@ -129,6 +130,29 @@ fn validate_selection(state: &Path, models: &Path) -> Result<()> {
         return Err("invalid A1 wake selection");
     }
     Ok(())
+}
+
+/// The fork's satellite creates `models` as the device role (uid `system`), so
+/// a device that ran the fork has it that way. Root never loads anything from
+/// it: the installer only checks that a model's manifest is not empty, and only
+/// the device role reads the models. The folder may be root's or the device
+/// role's own, never a link and never group- or world-writable.
+fn check_models(files: &Files<'_>, compat: &Path) -> Result<()> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let models = openat(files.protected(compat)?, "models", flags, Mode::empty())
+        .map(std::fs::File::from)
+        .map_err(|_| "untrusted A1 wake models")?;
+    let metadata = models.metadata().map_err(|_| "inspect A1 wake models")?;
+    if models_owner_allowed(metadata.uid(), files::mode(&metadata), files.root_uid) {
+        Ok(())
+    } else {
+        Err("untrusted A1 wake models")
+    }
+}
+
+pub(super) fn models_owner_allowed(uid: u32, mode: u32, root_uid: u32) -> bool {
+    (uid == root_uid || uid == DEVICE.0) && mode & 0o022 == 0
 }
 
 fn manifest(model: &std::fs::File) -> Result<()> {
