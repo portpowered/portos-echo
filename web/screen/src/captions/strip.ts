@@ -71,6 +71,11 @@ function place(strip: HTMLElement): void {
     strip.style.right = `${right}px`;
 }
 
+function overflows(strip: HTMLElement): boolean {
+    const first = strip.firstElementChild;
+    return first instanceof HTMLElement && first.offsetTop < -1;
+}
+
 export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
     const strip = document.createElement("div");
     strip.className = "caption-strip";
@@ -94,11 +99,9 @@ export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
         place(strip);
         // Two sentences that need more than two lines: the older one goes
         // whole rather than showing its tail. One sentence that needs more
-        // keeps its newest words.
-        while (
-            strip.childElementCount > 1 &&
-            strip.scrollHeight > strip.clientHeight + 1
-        )
+        // keeps its newest words. The strip packs its lines to the bottom, so
+        // what does not fit overflows above the top (never scrollable).
+        while (strip.childElementCount > 1 && overflows(strip))
             strip.firstElementChild?.remove();
         strip.setAttribute("data-shown", "");
     }
