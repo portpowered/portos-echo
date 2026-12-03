@@ -1,5 +1,7 @@
 //! T3: prebuilt executable selects Codex before loopback Wyoming readiness.
 use super::*;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+use fixture::embedded_voice::{EmbeddedVoice, chatgpt_auth};
 use tokio::net::TcpListener;
 mod auth_mode_isolation;
 mod last_good;
@@ -41,7 +43,7 @@ pub(super) fn command(fixture: &Fixture) -> Command {
 async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eof() {
     use echo_config::LiveMode;
     for (mode, name, failsafe) in [(LiveMode::Chatgpt, "chatgpt", 605), (LiveMode::ApiKey, "api_key", 65)] {
-        let fixture = fixture::embedded_voice::EmbeddedVoice::new(mode).await;
+        let fixture = EmbeddedVoice::new(mode).await;
         if mode == LiveMode::ApiKey {
             let path = fixture.root().join("bridge.toml");
             let text = std::fs::read_to_string(&path)
@@ -133,47 +135,51 @@ fn trace_if_present(path: &Path) -> Vec<Value> {
     if path.exists() { trace(path) } else { vec![] }
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_signed_out_shows_relink_without_device_admission() {
-    rejected_account("signed-out").await;
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_signed_out_shows_relink_without_device_admission() {
+    rejected_account(None, 0).await;
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_invalid_account_relinks_and_recovers_on_explicit_restart() {
-    rejected_account("rejected-account").await;
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_invalid_account_relinks_and_recovers_on_explicit_restart() {
+    rejected_account(Some(b"malformed synthetic store"), 0).await;
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_expired_account_relinks_and_recovers_on_explicit_restart() {
-    rejected_account("expired-account").await;
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_expired_account_relinks_and_recovers_on_explicit_restart() {
+    // The recorded release performs two refresh requests on an expired store.
+    rejected_account(Some(&chatgpt_auth(true)), 2).await;
 }
 
-async fn rejected_account(mode: &str) {
-    let fixture = Fixture::new("chatgpt");
-    std::fs::write(fixture.home.join("mode"), mode).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    configure(&fixture, listener.local_addr().unwrap().port());
-    let auth = preserved_auth(&fixture);
-    let mut process = Process::spawn(&mut command(&fixture));
-    // Auth rejection reaps the account child before presenting the relink
-    // frame. Its control listener may already be closed; observe the screen.
-    let address = wait_for_screen(&fixture.directory.path().join("trace"), &mut process).await;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn rejected_account(auth: Option<&[u8]>, refreshes: usize) {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    fixture.replace_auth(auth);
+    let path = fixture.root().join("trace");
+    let mut process = Process::spawn(&mut fixture.command());
+    let address = wait_for_screen(&path, &mut process).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
     relink(&mut screen).await;
-    denied(&fixture, &listener, &mut process).await;
+    assert!(process.child.try_wait().unwrap().is_none());
+    assert_no_dial(&fixture.satellite).await;
+    fixture.assert_auth(auth);
     completed(&mut process, 1, "echo-bridge: authorization\n").await;
-    assert_eq!(std::fs::read(fixture.home.join("auth.json")).unwrap(), auth);
-    super::host::released(&fixture).await;
-    super::presentation_released(&fixture.directory.path().join("trace"), "chatgpt", true);
+    fixture.assert_auth(auth);
+    super::presentation_released(&path, "chatgpt", true);
     screen_ended(&mut screen).await;
-    rejected_trace(&fixture);
-    recover(&fixture, &listener).await;
-    assert_eq!(std::fs::read(fixture.home.join("auth.json")).unwrap(), auth);
+    rejected_trace(&path);
+    assert_eq!(fixture.refreshes(), refreshes);
+    recover(&fixture, &path).await;
+    assert_eq!(fixture.refreshes(), refreshes);
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn wait_for_screen(path: &Path, process: &mut Process) -> SocketAddr {
     tokio::select! {
         address = screen_address(path, 0) => Ok(address),
@@ -184,23 +190,9 @@ async fn wait_for_screen(path: &Path, process: &mut Process) -> SocketAddr {
     .unwrap()
 }
 
-async fn denied(fixture: &Fixture, listener: &TcpListener, process: &mut Process) {
-    assert!(process.child.try_wait().unwrap().is_none());
-    assert_no_dial(listener).await;
-    // Only the initialized account boundary was reached. No implicit login,
-    // thread creation, retries or legacy credential route is allowed.
-    methods(fixture, &["initialize", "initialized", "account/read"]);
-    super::host::released(fixture).await;
-}
-
-fn preserved_auth(fixture: &Fixture) -> &'static [u8] {
-    let auth = b"synthetic unchanged auth bytes\n";
-    std::fs::write(fixture.home.join("auth.json"), auth).unwrap();
-    auth
-}
-
-fn rejected_trace(fixture: &Fixture) {
-    let rows = trace(&fixture.directory.path().join("trace"));
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+fn rejected_trace(path: &Path) {
+    let rows = trace(path);
     for event in [
         "bridge.ready",
         "live.connected",
@@ -236,6 +228,7 @@ pub(super) async fn screen_ended(screen: &mut Lines<BufReader<tokio::net::TcpStr
     .unwrap();
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn relink(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     loop {
         let state = bridge_wire_screen::state(screen).await;
@@ -251,10 +244,12 @@ async fn relink(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn assert_no_dial(listener: &TcpListener) {
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn completed(process: &mut Process, code: i32, stderr: &str) {
     drop(process.input.take());
     process.collect(code).await;
@@ -262,30 +257,26 @@ async fn completed(process: &mut Process, code: i32, stderr: &str) {
     assert!(process.lines.next_line().await.unwrap().is_none());
 }
 
-fn methods(fixture: &Fixture, expected: &[&str]) {
-    let text = std::fs::read_to_string(fixture.home.join("methods")).unwrap();
-    assert_eq!(text.lines().collect::<Vec<_>>(), expected);
-}
-
-async fn recover(fixture: &Fixture, listener: &TcpListener) {
-    std::fs::write(fixture.home.join("mode"), "chatgpt").unwrap();
-    std::fs::remove_file(fixture.directory.path().join("trace")).unwrap();
-    let mut process = Process::spawn(&mut command(fixture));
-    let _satellite = admitted(&mut process, listener).await;
-    let path = fixture.directory.path().join("trace");
-    let address = screen_address(&path, 0).await;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn recover(fixture: &EmbeddedVoice, path: &Path) {
+    fixture.restore_auth();
+    std::fs::remove_file(path).unwrap();
+    let mut process = Process::spawn(&mut fixture.command());
+    let _satellite = admitted(&mut process, &fixture.satellite).await;
+    fixture.assert_owned();
+    let address = screen_address(path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
     assert_eq!(
         bridge_wire_screen::state(&mut screen).await,
         json!({"state":"ready", "message":"Echo Live ready"})
     );
     completed(&mut process, 0, "").await;
-    recovered_process(fixture);
-    super::host::released(fixture).await;
-    super::presentation_released(&fixture.directory.path().join("trace"), "chatgpt", true);
+    fixture.assert_released();
+    super::presentation_released(path, "chatgpt", true);
     screen_ended(&mut screen).await;
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn admitted(process: &mut Process, listener: &TcpListener) -> tokio::net::TcpStream {
     let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
         .await
@@ -297,28 +288,6 @@ async fn admitted(process: &mut Process, listener: &TcpListener) -> tokio::net::
     bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
     assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
     satellite
-}
-
-fn recovered_process(fixture: &Fixture) {
-    methods(
-        fixture,
-        &[
-            "initialize",
-            "initialized",
-            "account/read",
-            "initialize",
-            "initialized",
-            "account/read",
-            "thread/realtime/listVoices",
-        ],
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches"))
-            .unwrap()
-            .lines()
-            .collect::<Vec<_>>(),
-        ["started", "started"]
-    );
 }
 
 #[tokio::test]

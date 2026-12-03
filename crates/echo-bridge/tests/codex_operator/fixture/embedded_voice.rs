@@ -1,5 +1,10 @@
 //! Configured voice CLI with a real embedded generation and an isolated home.
 use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tokio::net::TcpListener;
 
 const NOMINATED_KEY: &str = "synthetic-nominated-key";
@@ -11,6 +16,7 @@ pub(in crate::codex_operator) struct EmbeddedVoice {
     provider: tokio::task::JoinHandle<()>,
     owner: SupervisorConfig,
     auth: Option<Vec<u8>>,
+    refreshes: Arc<AtomicUsize>,
 }
 
 impl EmbeddedVoice {
@@ -20,14 +26,15 @@ impl EmbeddedVoice {
         let satellite = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let provider = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let origin = format!("http://{}", provider.local_addr().unwrap());
-        let provider = tokio::spawn(super::super::embedded_signin::refuse_proxy(provider));
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let provider = tokio::spawn(serve(provider, refreshes.clone()));
 
         let home = root.join("codex-home");
         let mut owner = SupervisorConfig::new(PathBuf::new(), home.clone());
         let (mode_name, auth) = match mode {
             LiveMode::Chatgpt => {
                 owner.home_mode = HomeMode::Chatgpt;
-                ("chatgpt", Some(chatgpt_auth()))
+                ("chatgpt", Some(chatgpt_auth(false)))
             }
             LiveMode::ApiKey => {
                 owner.home_mode = HomeMode::ApiKey;
@@ -52,6 +59,7 @@ impl EmbeddedVoice {
             provider,
             owner,
             auth,
+            refreshes,
         }
     }
 
@@ -120,6 +128,33 @@ impl EmbeddedVoice {
             Err(echo_codex::codex_supervisor::ProcessError::PrivateHome)
         ));
     }
+
+    pub fn replace_auth(&self, auth: Option<&[u8]>) {
+        let lease = LocalHome::reserve(&self.owner).unwrap();
+        let path = lease.path().join("auth.json");
+        match auth {
+            Some(auth) => std::fs::write(path, auth).unwrap(),
+            None => std::fs::remove_file(path).unwrap(),
+        }
+    }
+
+    pub fn assert_auth(&self, expected: Option<&[u8]>) {
+        let lease = LocalHome::reserve(&self.owner).unwrap();
+        let path = lease.path().join("auth.json");
+        if let Some(expected) = expected {
+            assert!(std::fs::read(path).unwrap() == expected, "rejected auth store changed");
+        } else {
+            assert!(!path.exists());
+        }
+    }
+
+    pub fn restore_auth(&self) {
+        self.replace_auth(self.auth.as_deref());
+    }
+
+    pub fn refreshes(&self) -> usize {
+        self.refreshes.load(Ordering::SeqCst)
+    }
 }
 
 impl Drop for EmbeddedVoice {
@@ -139,13 +174,42 @@ fn configure(root: &Path, home: &Path, port: u16) {
     .unwrap();
 }
 
-fn chatgpt_auth() -> Vec<u8> {
-    let token = bridge_wire_auth::token();
+pub(in crate::codex_operator) fn chatgpt_auth(expired: bool) -> Vec<u8> {
+    let (exp, last_refresh) = if expired {
+        (1, "2000-01-01T00:00:00Z")
+    } else {
+        (4_000_000_000_u64, "2099-01-01T00:00:00Z")
+    };
+    let claims = json!({"exp":exp,"email":"local@example.invalid",
+        "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-account-1234","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
+    let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
     serde_json::to_vec(&json!({
         "auth_mode":"chatgpt", "OPENAI_API_KEY":null,
         "tokens":{"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh",
             "account_id":"synthetic-account-1234"},
-        "last_refresh":"2099-01-01T00:00:00Z"
+        "last_refresh":last_refresh
     }))
     .unwrap()
+}
+
+async fn serve(listener: TcpListener, refreshes: Arc<AtomicUsize>) {
+    loop {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let request = bridge_wire_auth::request(&mut stream).await;
+        let (status, payload) = if request.lines().next() == Some("POST /token HTTP/1.1") {
+            refreshes.fetch_add(1, Ordering::SeqCst);
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_grant","error_description":"synthetic-provider-private-detail"}"#,
+            )
+        } else {
+            ("403 Forbidden", "")
+        };
+        let _ = stream
+            .write_all(format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            ).as_bytes())
+            .await;
+    }
 }
