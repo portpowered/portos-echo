@@ -298,7 +298,7 @@ setup_capacity_carry() (
     a2)
       setup_capacity_roots "$target" "$target/home" "$target/private" || return 1
       [ "$carry_private" = 0 ] || setup_capacity_private "$1" || return 1
-      if [ ! -e "$target/home" ]; then setup_capacity_tree "$source/home" || return 1; fi
+      if [ ! -e "$target/home" ] && [ ! -L "$target/home" ]; then setup_capacity_tree "$source/home" || return 1; fi
       ;;
     *) return 1 ;;
   esac

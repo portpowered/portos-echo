@@ -103,7 +103,7 @@ fn dual_fixture(executable: &Path, markers: &[u8]) -> Test<(Scratch, Options)> {
     let private = root.0.join(FORK).join("private");
     codex_tmp::seed_tmp(&private, true)?;
     for (leaf, bytes) in [
-        ("codex-home/auth.json", AUTH),
+        ("codex-home/auth.json", AUTH.as_slice()),
         ("screen-pairing.txt", PAIRING),
         (PRIMARY_MARKER, b""),
     ] {
@@ -384,9 +384,12 @@ fn lab_frame(root: &Scratch, stopped: bool, bytes: usize) -> Test {
 async fn t3_c1_install_native_transaction_carries_and_recovers_lab_residue() -> Test {
     let executable = driver()?;
     let markers = candidate_markers(&executable, &[CAPABILITIES[0], CAPABILITIES[1], LAB_MARKER])?;
-    for survivor in [None, Some(""), Some("lab-stdin"), Some("bridge.toml.lab-owner/2")] {
-        let hook = survivor.is_some();
-        let survivor = survivor.filter(|leaf| !leaf.is_empty());
+    for (hook, survivor) in [
+        (false, None),
+        (true, None),
+        (true, Some("lab-stdin")),
+        (true, Some("bridge.toml.lab-owner/2")),
+    ] {
         let (root, mut options) = dual_fixture(&executable, &markers)?;
         let private = seed_lab(&root)?;
         if !hook {
@@ -402,11 +405,8 @@ async fn t3_c1_install_native_transaction_carries_and_recovers_lab_residue() -> 
             None => true,
         };
         let bytes = AUTH.len() + PAIRING.len() + usize::from(stopped) * (CONFIG.len() + b"fork trace".len());
-        lab_frame(
-            &root,
-            stopped,
-            bytes + usize::from(hook && survivor.is_none()) * b"original launcher".len(),
-        )?;
+        let launcher_bytes = usize::from(hook && survivor.is_none()) * b"original launcher".len();
+        lab_frame(&root, stopped, bytes + launcher_bytes)?;
         install(&root, &mut options).await?;
         let active = root.0.join(A2).join("private");
         assert_primary(&active, AUTH)?;
