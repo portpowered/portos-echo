@@ -278,7 +278,7 @@ fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form(
     // 今日 alone reads as Chinese; the whole sentence is Japanese.
     strip.piece(piece(0, "今日", false, now));
     strip.piece(piece(1, "は家で。 Fine. ", false, now));
-    strip.piece(piece(2, "我爱Rust！", true, now));
+    strip.piece(piece(2, "我爱Rust！", false, now));
     strip.audio(handed(1, 3, 0, now), now);
     let lines = annotated(&sink);
     assert_eq!(
