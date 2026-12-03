@@ -45,7 +45,13 @@ async fn the_task_shows_handed_text_and_writes_one_text_free_row_per_reply() {
     let sink = Sink::default();
     let (_face, faces) = watch::channel(Face::Shown);
     let readings = readings(echo_config::CaptionReadings::Auto);
-    let task = spawn(Box::new(sink.clone()), faces, Duration::from_secs(60), readings, trace.clone());
+    let task = spawn(
+        Box::new(sink.clone()),
+        faces,
+        Duration::from_secs(60),
+        readings,
+        trace.clone(),
+    );
     scope(Some(task), async {
         let mut position = Position {
             generation: 1,

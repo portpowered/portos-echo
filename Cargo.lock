@@ -5496,6 +5496,7 @@ dependencies = [
  "echo-mcp-auth",
  "echo-mcp-client",
  "echo-media",
+ "echo-ruby",
  "echo-screen-contract",
  "echo-screen-server",
  "echo-signin",

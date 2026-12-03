@@ -32,8 +32,7 @@ async fn muted_reply(script: Script, page: &Page, screen: &VoiceScreen, muted: &
 }
 
 async fn clears() {
-    let stage = Stage::open(Settings::new(true, LINGER_MS))
-    .await;
+    let stage = Stage::open(Settings::new(true, LINGER_MS)).await;
     let page = stage.page(true).await;
     let muted = OnceLock::new();
     let (shared, screen, at) = (&page, &stage.screen, &muted);

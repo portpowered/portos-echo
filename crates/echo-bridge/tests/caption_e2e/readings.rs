@@ -58,7 +58,9 @@ async fn speak(script: Script, sentences: Vec<String>) {
         let split = sentence.char_indices().nth(2).map_or(sentence.len(), |(at, _)| at);
         script.said("assistant", &sentence[..split], false).await;
         script.burst(8, 6000).await;
-        script.said("assistant", &format!("{}\n", &sentence[split..]), false).await;
+        script
+            .said("assistant", &format!("{}\n", &sentence[split..]), false)
+            .await;
         script.burst(4, 6000).await;
     }
     script.done(&sentences.join("\n")).await;

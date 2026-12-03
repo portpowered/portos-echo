@@ -281,7 +281,10 @@ fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form(
     strip.piece(piece(2, "我爱Rust！", true, now));
     strip.audio(handed(1, 3, 0, now), now);
     let lines = annotated(&sink);
-    assert_eq!(lines[0], (0, CaptionLang::ZhHans, vec![ruby("今", "jīn"), ruby("日", "rì")]));
+    assert_eq!(
+        lines[0],
+        (0, CaptionLang::ZhHans, vec![ruby("今", "jīn"), ruby("日", "rì")])
+    );
     assert_eq!(
         lines[1],
         (
@@ -313,7 +316,10 @@ fn with_readings_off_lines_are_bare_but_keep_their_language() {
     );
     strip.end(now);
     let row = &strip.take_rows()[0];
-    assert_eq!((row["annotated"].clone(), row["lang"].clone()), (json!(0), json!(["ko"])));
+    assert_eq!(
+        (row["annotated"].clone(), row["lang"].clone()),
+        (json!(0), json!(["ko"]))
+    );
 }
 
 /// Pretends to read every line, with segments that do not spell it.

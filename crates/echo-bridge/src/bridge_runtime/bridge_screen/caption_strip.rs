@@ -327,7 +327,9 @@ impl Strip {
         let line = self.line;
         self.line += u64::from(done);
         let (lang, segments) = self.annotate(text);
-        let ruby = segments.iter().any(|segment| matches!(segment, CaptionSegment::Ruby { .. }));
+        let ruby = segments
+            .iter()
+            .any(|segment| matches!(segment, CaptionSegment::Ruby { .. }));
         let reply = self.reply.get_or_insert_default();
         if self.counted != Some(line) {
             self.counted = Some(line);
