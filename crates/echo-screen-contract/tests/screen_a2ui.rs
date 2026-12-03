@@ -1,0 +1,263 @@
+//! T1: A2UI 1.0 envelopes, both catalogs and the send-time checks, with no transport.
+use echo_screen_contract::a2ui::page::{GalleryMoved, Media, MediaReason, MediaState, PageReport};
+use echo_screen_contract::a2ui::validate::{self, Code, Offer};
+use echo_screen_contract::a2ui::{self, ClientMessage, Component, ServerMessage, component::NAMES};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, error::Error};
+
+const MAP: Offer = Offer { map: true };
+
+fn fixture(name: &str) -> Vec<Value> {
+    let path = format!("{}/tests/screen_a2ui/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Numbers compare as f64: the types hold `weight`, `min` and friends as f64.
+fn normal(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(items) => Value::Array(items.iter().map(normal).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(key, value)| (key.clone(), normal(value))).collect()),
+        other => other.clone(),
+    }
+}
+
+fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
+    wire: &Value,
+) -> Result<T, Box<dyn Error>> {
+    let typed: T = serde_json::from_value(wire.clone())?;
+    let again = serde_json::to_value(&typed)?;
+    assert_eq!(normal(&again), normal(wire));
+    assert_eq!(serde_json::from_value::<T>(again)?, typed);
+    Ok(typed)
+}
+
+fn refused<T: DeserializeOwned + std::fmt::Debug>(wire: Value, fragments: &[&str]) {
+    let error = serde_json::from_value::<T>(wire)
+        .err()
+        .map_or_else(String::new, |error| error.to_string());
+    for fragment in fragments {
+        assert!(error.contains(fragment), "{error:?} missing {fragment:?}");
+    }
+}
+
+#[test]
+fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> {
+    let components = fixture("components");
+    let mut seen = BTreeSet::new();
+    for wire in &components {
+        let component: Component = round_trip(wire)?;
+        assert_eq!(Some(component.kind.name()), wire["component"].as_str());
+        assert_eq!(Some(component.common.id.as_str()), wire["id"].as_str());
+        seen.insert(component.kind.name());
+    }
+    let names: BTreeSet<_> = NAMES.iter().map(|(name, _)| *name).collect();
+    assert_eq!(seen, names);
+    assert_eq!(names.len(), 21);
+    Ok(())
+}
+
+#[test]
+fn every_envelope_round_trips_with_its_version_first() -> Result<(), Box<dyn Error>> {
+    let kinds: Vec<_> = fixture("server")
+        .iter()
+        .map(|wire| round_trip::<ServerMessage>(wire).map(|message| message.kind()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        kinds,
+        [
+            "createSurface",
+            "updateComponents",
+            "updateDataModel",
+            "deleteSurface",
+            "callRendererFunction"
+        ]
+    );
+    let kinds: Vec<_> = fixture("client")
+        .iter()
+        .map(|wire| round_trip::<ClientMessage>(wire).map(|message| message.kind()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(kinds, ["action", "rendererFunctionResponse", "error"]);
+    let delete = ServerMessage::DeleteSurface(a2ui::DeleteSurface {
+        surface_id: "s-9".into(),
+    });
+    assert_eq!(
+        serde_json::to_string(&delete)?,
+        r#"{"version":"1.0","deleteSurface":{"surfaceId":"s-9"}}"#
+    );
+    Ok(())
+}
+
+#[test]
+fn a_component_outside_both_catalogs_is_refused_by_id() {
+    refused::<Component>(
+        json!({"id": "spin", "component": "Carousel"}),
+        &["`spin`", "Carousel", "neither catalog"],
+    );
+    refused::<Component>(
+        json!({"id": "t", "component": "Text", "text": "x", "color": "red"}),
+        &["`t` (Text)", "unknown field `color`"],
+    );
+    refused::<Component>(json!({"id": "t", "text": "x"}), &["`t`", "missing field `component`"]);
+    refused::<Component>(json!({"component": "Text", "text": "x"}), &["string `id`"]);
+    refused::<Component>(json!({"id": "t", "component": "Text"}), &["missing field `text`"]);
+    refused::<Component>(
+        json!({"id": "g", "component": "Gallery", "images": [{"url": "https://x.test/1", "alt": 1}]}), // lint-rules: allow-literal inert URL in a validation fixture, never fetched
+        &["`g` (Gallery)", "unknown field `alt`"],
+    );
+}
+
+#[test]
+fn envelopes_refuse_versions_kinds_and_extra_fields() {
+    let delete = json!({"surfaceId": "s"});
+    refused::<ServerMessage>(json!({"deleteSurface": delete}), &["missing field `version`"]);
+    refused::<ServerMessage>(
+        json!({"version": "0.9", "deleteSurface": delete}),
+        &["unsupported A2UI version"],
+    );
+    refused::<ServerMessage>(json!({"version": "1.0"}), &["found none"]);
+    refused::<ServerMessage>(
+        json!({"version": "1.0", "deleteSurface": delete, "createSurface": delete}),
+        &["one kind"],
+    );
+    refused::<ServerMessage>(
+        json!({"version": "1.0", "beginRendering": delete}),
+        &["unknown A2UI message `beginRendering`"],
+    );
+    refused::<ServerMessage>(json!({"version": "1.0", "agentFunctionResponse": {}}), &["not used"]);
+    refused::<ServerMessage>(
+        json!({"version": "1.0", "deleteSurface": {"surfaceId": "s", "x": 1}}),
+        &["deleteSurface", "unknown field `x`"],
+    );
+    refused::<ServerMessage>(
+        json!({"version": "1.0", "updateDataModel": {"surfaceId": "s"}}),
+        &["missing field `value`"],
+    );
+    refused::<ClientMessage>(json!({"version": "1.0", "callAgentFunction": {}}), &["refused"]);
+}
+
+fn create(components: &Value) -> ServerMessage {
+    serde_json::from_value(json!({"version": "1.0", "createSurface": {"surfaceId": "s", "components": components}}))
+        .unwrap_or_else(|error| unreachable!("fixture: {error}"))
+}
+
+fn code(message: &ServerMessage, offer: Offer) -> Option<(Code, String)> {
+    validate::check(message, None, offer)
+        .err()
+        .map(|invalid| (invalid.code, invalid.at))
+}
+
+#[test]
+fn the_fixture_components_pass_the_send_checks_with_a_map_offered() -> Result<(), Box<dyn Error>> {
+    let message = create(&Value::Array(fixture("components")));
+    validate::check(&message, None, MAP)?;
+    assert_eq!(
+        code(&message, Offer { map: false }),
+        Some((Code::NotOffered, "route".into()))
+    );
+    for wire in fixture("server") {
+        let message: ServerMessage = serde_json::from_value(wire)?;
+        validate::check(&message, Some(a2ui::BASIC_CATALOG_ID), MAP)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn send_checks_name_what_they_refuse() {
+    let open = json!([{"id": "go", "component": "Button", "child": "t",
+        "action": {"functionCall": {"@call": "openUrl", "args": {"url": "https://x.test"}}}}]); // lint-rules: allow-literal inert URL in a validation fixture, never fetched
+    assert_eq!(code(&create(&open), MAP), Some((Code::Function, "openUrl".into())));
+    let nested = json!([{"id": "t", "component": "Text", "text": {"@call": "formatString", "args": {"value": {"@call": "mystery"}}}}]);
+    assert_eq!(code(&create(&nested), MAP), Some((Code::Function, "mystery".into())));
+    let stray = json!([{"id": "pics", "component": "Gallery", "images": [{"url": "https://x.test/1"}]}]); // lint-rules: allow-literal inert URL in a validation fixture, never fetched
+    assert_eq!(code(&create(&stray), MAP), Some((Code::WrongCatalog, "pics".into())));
+    let echo = a2ui::ECHO_CATALOG_ID;
+    let text_in_ours = json!([{"id": "t", "component": "Text", "@catalogId": echo, "text": "x"}]);
+    assert_eq!(
+        code(&create(&text_in_ours), MAP),
+        Some((Code::WrongCatalog, "t".into()))
+    );
+    let plain = json!([{"id": "img", "component": "Image", "url": "http://x.test/1"}]); // lint-rules: allow-literal inert URL in a validation fixture, never fetched
+    assert_eq!(code(&create(&plain), MAP), Some((Code::Url, "img".into())));
+    let twice = json!([{"id": "a", "component": "Divider"}, {"id": "a", "component": "Divider"}]);
+    assert_eq!(code(&create(&twice), MAP), Some((Code::DuplicateId, "a".into())));
+    let reserved =
+        json!([{"id": "b", "component": "Button", "child": "t", "action": {"event": {"name": "echo.close"}}}]);
+    assert_eq!(code(&create(&reserved), MAP), Some((Code::ReservedAction, "b".into())));
+    let icon = json!([{"id": "i", "component": "Icon", "name": "rocket"}]);
+    assert_eq!(code(&create(&icon), MAP), Some((Code::Value, "i".into())));
+    let empty = json!([{"id": "g", "component": "Gallery", "@catalogId": echo, "images": []}]);
+    assert_eq!(code(&create(&empty), MAP), Some((Code::Value, "g".into())));
+    let video =
+        json!([{"id": "v", "component": "WebVideo", "@catalogId": echo, "provider": "youtube", "videoId": "a/b"}]);
+    assert_eq!(code(&create(&video), MAP), Some((Code::Value, "v".into())));
+}
+
+#[test]
+fn send_checks_cover_surfaces_and_function_calls() -> Result<(), Box<dyn Error>> {
+    let other: ServerMessage =
+        serde_json::from_value(json!({"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "urn:x"}}))?;
+    assert_eq!(code(&other, MAP), Some((Code::UnknownCatalog, "urn:x".into())));
+    let empty: ServerMessage =
+        serde_json::from_value(json!({"version": "1.0", "updateComponents": {"surfaceId": "s", "components": []}}))?;
+    assert_eq!(code(&empty, MAP), Some((Code::NoComponents, "s".into())));
+    let ours = json!({"version": "1.0", "updateComponents": {"surfaceId": "s",
+        "components": [{"id": "g", "component": "Gallery", "images": [{"url": "https://x.test/1"}]}]}}); // lint-rules: allow-literal inert URL in a validation fixture, never fetched
+    let ours: ServerMessage = serde_json::from_value(ours)?;
+    validate::check(&ours, Some(a2ui::ECHO_CATALOG_ID), MAP)?;
+    let unnamed = json!({"version": "1.0", "callRendererFunction": {"functionCallId": "c", "callFunction": {"@call": "gallery.next"}}});
+    let unnamed: ServerMessage = serde_json::from_value(unnamed)?;
+    assert_eq!(code(&unnamed, MAP), Some((Code::Function, "gallery.next".into())));
+    let pointer = json!({"version": "1.0", "updateDataModel": {"surfaceId": "s", "path": "step", "value": 1}});
+    assert_eq!(
+        code(&serde_json::from_value(pointer)?, MAP),
+        Some((Code::Value, "s".into()))
+    );
+    Ok(())
+}
+
+fn report(name: &str, context: &Value) -> ClientMessage {
+    serde_json::from_value(json!({"version": "1.0", "action": {"name": name, "surfaceId": "s",
+        "sourceComponentId": "pics", "timestamp": "2026-12-03T10:00:00Z", "context": context}}))
+    .unwrap_or_else(|error| unreachable!("fixture: {error}"))
+}
+
+#[test]
+fn page_reports_are_reserved_actions() {
+    let read = |message: ClientMessage| match message {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    };
+    assert_eq!(read(report("next_step", &json!({}))), None);
+    assert_eq!(
+        read(report("echo.rendered", &json!({}))),
+        Some(Ok(PageReport::Rendered))
+    );
+    assert_eq!(read(report("echo.close", &json!({}))), Some(Ok(PageReport::Close)));
+    let media = PageReport::Media(Media {
+        state: MediaState::Paused,
+        reason: Some(MediaReason::Listening),
+    });
+    assert_eq!(
+        read(report("echo.media", &json!({"state": "paused", "reason": "listening"}))),
+        Some(Ok(media.clone()))
+    );
+    assert_eq!(
+        media.context(),
+        json!({"state": "paused", "reason": "listening"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+    );
+    let moved = PageReport::Gallery(GalleryMoved { index: 3 });
+    assert_eq!(read(report("echo.gallery", &json!({"index": 3}))), Some(Ok(moved)));
+    for (name, context) in [
+        ("echo.gallery", json!({"index": -1})),
+        ("echo.close", json!({"x": 1})),
+        ("echo.later", json!({})),
+    ] {
+        assert!(matches!(read(report(name, &context)), Some(Err(_))), "{name}");
+    }
+}

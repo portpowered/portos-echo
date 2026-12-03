@@ -1,0 +1,60 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "s-1",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "sendDataModel": false,
+      "components": [
+        {
+          "id": "root",
+          "component": "Text",
+          "text": "Hello"
+        }
+      ],
+      "dataModel": {
+        "step": 0
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "s-1",
+      "components": [
+        {
+          "id": "root",
+          "component": "Text",
+          "text": {
+            "@path": "/greeting"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "s-1",
+      "path": "/step",
+      "value": 2
+    }
+  },
+  {
+    "version": "1.0",
+    "deleteSurface": {
+      "surfaceId": "s-1"
+    }
+  },
+  {
+    "version": "1.0",
+    "callRendererFunction": {
+      "surfaceId": "s-1",
+      "functionCallId": "call-1",
+      "callFunction": {
+        "@call": "gallery.next",
+        "catalogId": "urn:portos:echo:a2ui:catalog:v1"
+      }
+    }
+  }
+]

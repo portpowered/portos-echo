@@ -1,0 +1,265 @@
+[
+  {
+    "id": "title",
+    "component": "Text",
+    "@accessibility": {
+      "label": "Title"
+    },
+    "text": "Carbonara",
+    "variant": "body",
+    "weight": 1
+  },
+  {
+    "id": "photo",
+    "component": "Image",
+    "url": "https://img.example.test/a.jpg",
+    "description": {
+      "@path": "/alt"
+    },
+    "fit": "cover",
+    "variant": "header",
+    "weight": 2
+  },
+  {
+    "id": "icon",
+    "component": "Icon",
+    "name": "skipNext"
+  },
+  {
+    "id": "svg",
+    "component": "Icon",
+    "name": {
+      "svgPath": "M0 0L1 1"
+    }
+  },
+  {
+    "id": "clip",
+    "component": "Video",
+    "url": "https://media.example.test/clip.mp4",
+    "posterUrl": "https://media.example.test/poster.jpg"
+  },
+  {
+    "id": "sound",
+    "component": "AudioPlayer",
+    "url": "https://media.example.test/a.mp3",
+    "description": "Birdsong"
+  },
+  {
+    "id": "root",
+    "component": "Column",
+    "children": [
+      "title",
+      "row"
+    ],
+    "justify": "spaceBetween",
+    "align": "center"
+  },
+  {
+    "id": "row",
+    "component": "Row",
+    "children": {
+      "componentId": "step",
+      "path": "/steps"
+    },
+    "justify": "start",
+    "align": "stretch"
+  },
+  {
+    "id": "list",
+    "component": "List",
+    "children": [
+      "title"
+    ],
+    "direction": "horizontal",
+    "align": "start"
+  },
+  {
+    "id": "card",
+    "component": "Card",
+    "child": "title",
+    "@metadata": {
+      "extensions": {
+        "vendor_hint": 1
+      }
+    }
+  },
+  {
+    "id": "tabs",
+    "component": "Tabs",
+    "tabs": [
+      {
+        "title": "Steps",
+        "child": "list"
+      },
+      {
+        "title": {
+          "@path": "/t"
+        },
+        "child": "card"
+      }
+    ]
+  },
+  {
+    "id": "modal",
+    "component": "Modal",
+    "trigger": "icon",
+    "content": "card"
+  },
+  {
+    "id": "rule",
+    "component": "Divider",
+    "axis": "vertical"
+  },
+  {
+    "id": "next",
+    "component": "Button",
+    "child": "icon",
+    "variant": "primary",
+    "action": {
+      "event": {
+        "name": "next_step",
+        "context": {
+          "step": {
+            "@path": "/step"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "fmt",
+    "component": "Button",
+    "child": "icon",
+    "action": {
+      "functionCall": {
+        "@call": "formatString",
+        "args": {
+          "value": "Step ${/step}"
+        }
+      }
+    },
+    "@checks": [
+      {
+        "condition": {
+          "@call": "required",
+          "args": {
+            "value": {
+              "@path": "/step"
+            }
+          }
+        },
+        "message": "Pick a step"
+      }
+    ]
+  },
+  {
+    "id": "name",
+    "component": "TextField",
+    "label": "Name",
+    "value": {
+      "@path": "/name"
+    },
+    "placeholder": "Filled in by voice",
+    "variant": "shortText"
+  },
+  {
+    "id": "agree",
+    "component": "CheckBox",
+    "label": "Done",
+    "value": false
+  },
+  {
+    "id": "pick",
+    "component": "ChoicePicker",
+    "label": "Size",
+    "options": [
+      {
+        "label": "Small",
+        "value": "s"
+      }
+    ],
+    "value": [
+      "s"
+    ],
+    "variant": "mutuallyExclusive",
+    "displayStyle": "chips",
+    "filterable": false
+  },
+  {
+    "id": "servings",
+    "component": "Slider",
+    "label": "Servings",
+    "min": 1,
+    "max": 8,
+    "value": {
+      "@path": "/servings"
+    },
+    "steps": 7
+  },
+  {
+    "id": "when",
+    "component": "DateTimeInput",
+    "value": "2026-12-03T10:00:00Z",
+    "enableDate": true,
+    "enableTime": true,
+    "min": "2026-12-01",
+    "label": "When"
+  },
+  {
+    "id": "pictures",
+    "component": "Gallery",
+    "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
+    "images": [
+      {
+        "url": "https://img.example.test/1.jpg",
+        "caption": "A red panda",
+        "source": "img.example.test"
+      },
+      {
+        "url": "https://img.example.test/2.jpg"
+      }
+    ],
+    "index": {
+      "@path": "/index"
+    },
+    "fit": "contain"
+  },
+  {
+    "id": "route",
+    "component": "Map",
+    "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
+    "center": {
+      "lat": 10.5,
+      "lng": -20.25
+    },
+    "zoom": 11,
+    "markers": [
+      {
+        "position": {
+          "lat": 10.5,
+          "lng": -20.25
+        },
+        "label": "A"
+      }
+    ],
+    "route": {
+      "polyline": "_p~iF~ps|U_ulLnnqC",
+      "mode": "drive"
+    },
+    "summary": {
+      "duration": "25 min",
+      "distance": "18 km",
+      "arriveBy": "10:42",
+      "leaveBy": "10:17"
+    }
+  },
+  {
+    "id": "trailer",
+    "component": "WebVideo",
+    "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
+    "provider": "youtube",
+    "videoId": "aqz-KE-bpKQ",
+    "start": 5,
+    "autoplay": true
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "version": "1.0",
+    "action": {
+      "name": "next_step",
+      "surfaceId": "s-1",
+      "sourceComponentId": "next",
+      "timestamp": "2026-12-03T10:00:00Z",
+      "context": {
+        "step": 1
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "rendererFunctionResponse": {
+      "functionCallId": "call-1",
+      "value": {
+        "index": 1
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "error": {
+      "code": "EMBED_REFUSED",
+      "message": "The provider refused the embed.",
+      "surfaceId": "s-1"
+    }
+  }
+]
