@@ -18,11 +18,13 @@ use tokio::{
     sync::watch,
 };
 
+mod clock;
 mod fixture;
 #[path = "../../../../tests/codex_operator/tools/media_peer.rs"]
 mod media_peer;
 mod peer;
 mod portos_unlinked;
+mod settings;
 mod trace_exits;
 mod trace_failures;
 mod trace_isolation;
@@ -249,7 +251,14 @@ async fn codex_configured_tools_exhausted_call_admission_never_opens_media_or_mo
     assert_eq!(spoof.snapshot().unwrap(), echo_spoof_mcp::Snapshot::default());
     assert!(fixture.peer.results.lock().unwrap().is_empty());
     assert_eq!(
-        *fixture.peer.methods.lock().unwrap(),
+        fixture
+            .peer
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request["method"].as_str().unwrap())
+            .collect::<Vec<_>>(),
         ["account/read", "thread/realtime/listVoices"]
     );
     fixture.released(1);

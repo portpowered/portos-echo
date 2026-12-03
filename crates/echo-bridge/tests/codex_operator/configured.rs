@@ -4,7 +4,6 @@ use super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 #[path = "configured/binary_turn.rs"]
 mod binary_turn;
-mod clock;
 #[path = "configured/restart.rs"]
 mod restart;
 mod restart_muse;
@@ -17,12 +16,13 @@ pub(super) use restart::{add_binary_home, embedded_ready};
 pub(super) use restart_v2::configure_portos;
 #[path = "configured/screen_signin.rs"]
 mod screen_signin;
+mod settings_fixture;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod startup;
-#[path = "configured/turn.rs"]
-mod turn;
 use echo_bridge::{Error, bridge_voice::Configured};
 use echo_link::fake::{Command, FakeConnector, Observer};
+pub(super) use settings_fixture::settings_runtime_url;
+use settings_fixture::{seed_settings, settings_runtime_patch};
 
 // A device that cannot be reached at startup is not a reason to exit: the
 // error is shown and traced, and the bridge retries until it is ready.
@@ -225,14 +225,6 @@ fn settings_startup(fixture: &Fixture) -> echo_config::EffectiveConfig {
     }
 }
 
-fn seed_settings(home: &Path) -> echo_config::SettingsOverlay {
-    std::fs::create_dir_all(home.join("prompts")).unwrap();
-    std::fs::write(home.join("prompts/voice.md"), "admitted voice").unwrap();
-    std::fs::write(home.join("prompts/runner.md"), "admitted runner").unwrap();
-    let overlay = echo_config::SettingsOverlay::from_toml_str("[agent]\ndaily_request_cap = 8\n").unwrap();
-    std::fs::write(home.join("settings.toml"), overlay.to_toml_string().unwrap()).unwrap();
-    overlay
-}
 fn retained_settings(host: &mut echo_bridge::bridge_settings::SettingsHost, restart: bool) {
     use echo_screen_contract::settings_v1::LinkStatusV1;
     use echo_screen_server::{SettingsOperation, SettingsReply};
@@ -246,24 +238,6 @@ fn retained_settings(host: &mut echo_bridge::bridge_settings::SettingsHost, rest
     assert_eq!(snapshot.prompts.voice, "saved voice\n");
     assert_eq!(snapshot.prompts.runner, "admitted runner");
 }
-pub(super) fn settings_runtime_url(address: SocketAddr, path: &str) -> reqwest::Url {
-    let mut url = reqwest::Url::parse("http://127.0.0.1").unwrap();
-    url.set_port(Some(address.port())).unwrap();
-    url.set_path(path);
-    url.set_query(Some("token=synthetic-screen-pair"));
-    url
-}
-async fn settings_runtime_patch(address: SocketAddr, settings: serde_json::Value) -> serde_json::Value {
-    let response = reqwest::Client::new()
-        .post(settings_runtime_url(address, "/settings/v1"))
-        .json(&json!({"version":1,"settings":settings}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-    response.json().await.unwrap()
-}
-
 async fn settings_runtime_requests(address: SocketAddr, home: &Path) {
     settings_runtime_snapshot(address).await;
     let client = reqwest::Client::new();

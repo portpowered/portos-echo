@@ -18,6 +18,7 @@ use tokio::sync::Notify;
 pub(super) enum Scenario {
     Echo,
     Approval,
+    Reply,
     UnlinkedReply,
     Trace,
     EarlyTool,
@@ -39,7 +40,7 @@ pub(super) struct Peer {
     pub scenario: Scenario,
     pub started: AtomicUsize,
     pub joined: AtomicUsize,
-    pub methods: Mutex<Vec<String>>,
+    pub requests: Mutex<Vec<Value>>,
     pub results: Mutex<Vec<Value>>,
     pub release_exit: Notify,
 }
@@ -50,10 +51,18 @@ impl Peer {
             scenario,
             started: AtomicUsize::new(0),
             joined: AtomicUsize::new(0),
-            methods: Mutex::default(),
+            requests: Mutex::default(),
             results: Mutex::default(),
             release_exit: Notify::new(),
         }
+    }
+
+    pub fn parameters(&self, method: &str) -> Value {
+        let requests = self.requests.lock().unwrap();
+        let mut matches = requests.iter().filter(|request| request["method"] == method);
+        let params = matches.next().expect("observed Codex request")["params"].clone();
+        assert!(matches.next().is_none(), "unexpected duplicate {method}");
+        params
     }
 }
 
@@ -130,7 +139,7 @@ impl Transport {
         let Some(method) = request["method"].as_str() else {
             return self.tool_result(request);
         };
-        self.peer.methods.lock().unwrap().push(method.to_owned());
+        self.peer.requests.lock().unwrap().push(request.clone());
         let params = &request["params"];
         let result = match method {
             "account/read" => {
@@ -187,7 +196,7 @@ impl Transport {
         )?;
         self.response(request, json!({}))?;
         let scenario = self.peer.scenario;
-        if scenario == Scenario::UnlinkedReply {
+        if matches!(scenario, Scenario::Reply | Scenario::UnlinkedReply) {
             return self.event(
                 "thread/realtime/transcript/done",
                 json!({"threadId":"fixture-thread","role":"assistant","text":"fixture reply"}),

@@ -1,50 +1,34 @@
 //! T3: configured HTTP saves coalesce while actual playback awaits Played.
-//! Controlled child/media/device; generation cleanup is observed, not OS exec.
-use super::super::tools::{Media, ready};
+//! Typed Codex, fake media/device, and loopback application interfaces.
 use super::*;
-use echo_media::PeerState;
-use std::sync::{Arc, OnceLock, atomic::Ordering};
-use tokio::sync::watch;
+use echo_link::fake::Command;
+use settings_fixture::{seed_settings, settings_runtime_patch, settings_runtime_url};
+
+#[path = "../../../../tests/codex_operator/configured/settings_fixture.rs"]
+mod settings_fixture;
 
 #[tokio::test]
-#[ignore = "T3 requires local Python and loopback MCP/settings"]
 async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanup() {
-    let fixture = Fixture::new("chatgpt");
-    std::fs::write(fixture.home.join("mode"), "tool-reply").unwrap();
+    let fixture = Fixture::new(Scenario::Reply);
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut startup = settings_startup(&fixture);
-    // The existing controlled child pins the MCP/session catalog. Home tools
-    // have their own admission suite; this case exercises the settings surface.
-    startup.base.home.as_mut().unwrap().agent_tools = echo_config::AgentTools {
-        notes: false,
-        prompts: false,
-    };
-    startup.base.mcp = super::super::tools::config(&fixture, spoof.url()).mcp;
-    startup.config = startup.overlay.apply_to(&startup.base).unwrap();
+    let startup = settings_startup(&fixture, spoof.url());
     let path = fixture.directory.path().join("active-settings-trace");
     let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let work = owner.execute_with_settings(
+    let work = fixture.launch(owner.execute_with_settings(
         FakeConnector::new(observer.clone()),
-        async || {
-            Ok(Media {
-                state: watch::channel(PeerState::New).0,
-                closed: closed.clone(),
-                setup: OnceLock::new(),
-                lost: Arc::default(),
-            })
-        },
+        async || Ok(media(&closed)),
         vec![],
         std::future::pending(),
-    );
+    ));
     let completion = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
         tokio::pin!(work);
         tokio::select! {
             _ = &mut work => panic!("generation ended before Played"),
-            () = save_during_playback(&fixture, &observer, &path, &closed) => (),
+            () = save_during_playback(&observer, &path, &closed) => (),
         }
         observer.finish(Ok(()));
         work.await.unwrap()
@@ -54,19 +38,35 @@ async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanu
     assert!(completion.restart_requested);
     assert_eq!(closed.load(Ordering::SeqCst), 1);
     assert_eq!(observer.commands().last(), Some(&Command::Close));
-    assert_coalesced(&fixture, &path, &mut completion.settings.unwrap());
-    super::super::host::released(&fixture).await;
+    assert_coalesced(&path, &mut completion.settings.unwrap());
+    fixture.released(1);
     spoof.shutdown().await.unwrap();
 }
 
-async fn save_during_playback(
-    fixture: &Fixture,
-    observer: &Observer,
-    path: &Path,
-    closed: &std::sync::atomic::AtomicUsize,
-) {
+fn settings_startup(fixture: &Fixture, url: &str) -> echo_config::EffectiveConfig {
+    let mut base = fixture.config(url);
+    let home = fixture.directory.path().join("agent-home");
+    base.home = Some(echo_config::HomeConfig {
+        dir: home.clone(),
+        agent_tools: echo_config::AgentTools {
+            notes: false,
+            prompts: false,
+        },
+    });
+    base.agent.daily_request_cap = 6;
+    let overlay = seed_settings(&home);
+    echo_config::EffectiveConfig {
+        config: overlay.apply_to(&base).unwrap(),
+        base,
+        overlay,
+        warning: None,
+        deprecations: Vec::new(),
+    }
+}
+
+async fn save_during_playback(observer: &Observer, path: &Path, closed: &std::sync::atomic::AtomicUsize) {
     let address = screen_address(path, 0).await;
-    let (_control, _screen) = ready(fixture, address).await;
+    let _screen = ready(address).await;
     observer.wake("held reply", vec![]);
     while !observer.commands().contains(&Command::Stop) {
         assert!(trace(path).iter().all(|row| row["event"] != "bridge.recovering"));
@@ -105,7 +105,7 @@ async fn pending_snapshot(address: SocketAddr) {
     assert_eq!(snapshot["restart_pending"], true);
 }
 
-fn assert_coalesced(fixture: &Fixture, path: &Path, host: &mut echo_bridge::bridge_settings::SettingsHost) {
+fn assert_coalesced(path: &Path, host: &mut crate::bridge_settings::SettingsHost) {
     use echo_screen_server::{SettingsOperation, SettingsReply};
     let SettingsReply::Snapshot(snapshot) = host.transaction(
         SettingsOperation::Snapshot,
@@ -129,45 +129,26 @@ fn assert_coalesced(fixture: &Fixture, path: &Path, host: &mut echo_bridge::brid
         .position(|row| row["event"] == "settings.restart_prepared")
         .unwrap();
     assert!(completed < restarting);
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\n"
-    );
 }
 
 #[tokio::test]
-#[ignore = "T3 requires local Python and loopback MCP/settings"]
 async fn t3_settings_configured_saved_prompts_reach_next_call_without_restart() {
-    let fixture = Fixture::new("chatgpt");
-    std::fs::write(fixture.home.join("mode"), "tool-reply").unwrap();
+    let fixture = Fixture::new(Scenario::Reply);
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut startup = settings_startup(&fixture);
-    startup.base.home.as_mut().unwrap().agent_tools = echo_config::AgentTools {
-        notes: false,
-        prompts: false,
-    };
-    startup.base.mcp = super::super::tools::config(&fixture, spoof.url()).mcp;
-    startup.config = startup.overlay.apply_to(&startup.base).unwrap();
+    let startup = settings_startup(&fixture, spoof.url());
     let path = fixture.directory.path().join("prompt-settings-trace");
     let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();
-    let work = owner.execute_with_settings(
+    let work = fixture.launch(owner.execute_with_settings(
         FakeConnector::new(observer.clone()),
-        async || {
-            Ok(Media {
-                state: watch::channel(PeerState::New).0,
-                closed: closed.clone(),
-                setup: OnceLock::new(),
-                lost: Arc::default(),
-            })
-        },
+        async || Ok(media(&closed)),
         vec![],
         async { stopping.await.unwrap() },
-    );
+    ));
     let inspect = async {
         saved_prompt_call(&fixture, &observer, &path).await;
         stop.send(()).unwrap();
@@ -188,26 +169,21 @@ async fn t3_settings_configured_saved_prompts_reach_next_call_without_restart() 
             .count(),
         0
     );
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\n"
-    );
-    super::super::host::released(&fixture).await;
+    fixture.released(1);
     spoof.shutdown().await.unwrap();
 }
 
 async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) {
     let address = screen_address(path, 0).await;
-    let (_control, _screen) = ready(fixture, address).await;
+    let _screen = ready(address).await;
     save_prompts(fixture, address).await;
     observer.wake("saved prompt fixture", vec![]);
     while !observer.commands().contains(&Command::Stop) {
         assert!(trace(path).iter().all(|row| row["event"] != "bridge.recovering"));
         tokio::task::yield_now().await;
     }
-    let read = |name| -> Value { serde_json::from_slice(&std::fs::read(fixture.home.join(name)).unwrap()).unwrap() };
-    let runner = read("thread-config");
-    let voice = read("realtime-config");
+    let runner = fixture.peer.parameters("thread/start");
+    let voice = fixture.peer.parameters("thread/realtime/start");
     // The saved text and the bridge's own session guidance (after the
     // runner's text, ahead of the voice's), then exactly one call-start
     // snapshot shared by the runner and the voice.
@@ -224,7 +200,7 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
     );
     let voice = snapshot(
         &voice["prompt"],
-        format!("{}\n\nsaved voice\n語 \n", echo_config::LIVE_SESSION_GUIDANCE),
+        format!("{}\n\nsaved voice\nèªž \n", echo_config::LIVE_SESSION_GUIDANCE),
     );
     assert_eq!(voice, suffix);
     observer.finish(Ok(()));
@@ -234,7 +210,7 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
 }
 
 async fn save_prompts(fixture: &Fixture, address: SocketAddr) {
-    for (kind, text) in [("voice", "saved voice\n語 \n"), ("runner", "saved runner\n")] {
+    for (kind, text) in [("voice", "saved voice\nèªž \n"), ("runner", "saved runner\n")] {
         let response = reqwest::Client::new()
             .post(settings_runtime_url(address, &format!("/settings/v1/prompts/{kind}")))
             .json(&json!({"version":1,"text":text}))

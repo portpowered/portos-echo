@@ -147,7 +147,7 @@ for line in sys.stdin:
             emit({"method": "turn/started", "params": {"threadId": "fixture-thread", "turn": {"id": "fixture-turn"}}})
         if binary_reply:
             assert signaling.readline() == b"reply\n"
-        assert binary_reply or home.joinpath("mode").read_text() in ("tool-reply", "tool-muse-before", "tool-muse-after")
+        assert binary_reply or home.joinpath("mode").read_text() in ("tool-muse-before", "tool-muse-after")
         for _ in range(2 if delegated else 1):
             if delegated:
                 emit({"method": "thread/realtime/transcript/delta", "params": {

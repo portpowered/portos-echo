@@ -1,12 +1,8 @@
 //! T3: a system clock that is hours behind; fake SNTP servers on 127.0.0.1 hold
 //! the right time. The configured owner measures before it admits the device,
 //! traces the offset and tells both models the corrected call-start time.
-use super::super::tools::{Media, ready};
 use super::*;
-use echo_media::PeerState;
-use std::sync::{Arc, OnceLock, atomic::Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::watch;
 
 /// 17.5 h: what the Echo was behind by when this was found.
 const BEHIND_SECONDS: i64 = 63_000;
@@ -58,33 +54,24 @@ fn call_start_seconds_reads_the_bridge_calendar() {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires local Python and loopback MCP/SNTP"]
 async fn t3_clock_configured_call_tells_the_models_the_measured_time() {
-    let fixture = Fixture::new("chatgpt");
-    std::fs::write(fixture.home.join("mode"), "tool-reply").unwrap();
+    let fixture = Fixture::new(Scenario::Reply);
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = super::super::tools::config(&fixture, spoof.url());
+    let mut config = fixture.config(spoof.url());
     config.clock.servers = Some(vec![time_server().await, time_server().await, time_server().await]);
     let path = fixture.directory.path().join("clock-trace");
     let owner = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (stop, stopping) = tokio::sync::oneshot::channel();
-    let work = owner.execute(
+    let work = fixture.launch(owner.execute(
         FakeConnector::new(observer.clone()),
-        async || {
-            Ok(Media {
-                state: watch::channel(PeerState::New).0,
-                closed: closed.clone(),
-                setup: OnceLock::new(),
-                lost: Arc::default(),
-            })
-        },
+        async || Ok(media(&closed)),
         vec![],
         async { stopping.await.unwrap() },
-    );
+    ));
     let inspect = async {
         corrected_call(&fixture, &observer, &path).await;
         stop.send(()).unwrap();
@@ -96,12 +83,12 @@ async fn t3_clock_configured_call_tells_the_models_the_measured_time() {
     .unwrap();
     assert_eq!(result, Ok(()));
     assert_eq!(closed.load(Ordering::SeqCst), 1);
-    super::super::host::released(&fixture).await;
+    fixture.released(1);
     spoof.shutdown().await.unwrap();
 }
 
 async fn corrected_call(fixture: &Fixture, observer: &Observer, path: &Path) {
-    let (_control, _screen) = ready(fixture, screen_address(path, 0).await).await;
+    let _screen = ready(screen_address(path, 0).await).await;
     let before = system_seconds();
     observer.wake("clock fixture", vec![]);
     while !observer.commands().contains(&Command::Stop) {
@@ -109,8 +96,11 @@ async fn corrected_call(fixture: &Fixture, observer: &Observer, path: &Path) {
         tokio::task::yield_now().await;
     }
     let after = system_seconds();
-    for (file, field) in [("thread-config", "baseInstructions"), ("realtime-config", "prompt")] {
-        let config: Value = serde_json::from_slice(&std::fs::read(fixture.home.join(file)).unwrap()).unwrap();
+    for (method, field) in [
+        ("thread/start", "baseInstructions"),
+        ("thread/realtime/start", "prompt"),
+    ] {
+        let config = fixture.peer.parameters(method);
         let (_, context) = config[field]
             .as_str()
             .unwrap()
@@ -119,7 +109,7 @@ async fn corrected_call(fixture: &Fixture, observer: &Observer, path: &Path) {
         let told = call_start_seconds(context);
         assert!(
             (before + BEHIND_SECONDS - 2..=after + BEHIND_SECONDS + 2).contains(&told),
-            "{file}: told {told}, system {before}..{after}"
+            "{method}: told {told}, system {before}..{after}"
         );
     }
     let rows = trace(path);
