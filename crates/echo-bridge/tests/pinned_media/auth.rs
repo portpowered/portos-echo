@@ -18,9 +18,8 @@ async fn t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh() {
         .unwrap();
 }
 
-// Seed the selected home with an expired fixture. No nominated API key means
-// authenticate returns before issuing account RPCs, so the one refresh
-// originates during embedded startup.
+// A successful local renewal isolates startup from retries on a refused grant.
+// Without a nominated API key, the bridge denies admission before account RPCs.
 #[tokio::test]
 async fn t3_pinned_startup_refreshes_before_bridge_account_authentication() {
     if run_isolated(
@@ -53,6 +52,7 @@ async fn rejection(expired: bool, mode: LiveMode, refreshes: u64) {
     let auth = synthetic(expired);
     std::fs::write(home.join("auth.json"), &auth).unwrap();
     let (mut provider, mut input, mut output, origin) = provider().await;
+    let renewal = configure_startup_renewal(mode, &mut input, &mut output).await;
     let routes = LocalRoutes::new(&origin, &origin).unwrap();
     let mut admitted = false;
     let result = with_host_options(
@@ -74,15 +74,52 @@ async fn rejection(expired: bool, mode: LiveMode, refreshes: u64) {
     assert_eq!(result, Err(echo_bridge::Error::Authorization));
     assert!(!admitted);
     input.write_all(b"{\"snapshot\":true}\n").await.unwrap();
-    let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
+    let observed = read_receipt(&mut output).await;
     assert_eq!(observed["calls"], json!([]));
     assert_eq!(observed["external"], 0);
     assert_eq!(observed["sidebands"], 0);
     assert_eq!(observed["refreshes"].as_u64().unwrap_or(0), refreshes);
     drop(input);
     assert!(provider.wait().await.unwrap().success());
-    assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
+    check_startup_auth(&home, &auth, renewal.as_ref());
     drop(reserve_home(&config, mode));
+}
+
+async fn configure_startup_renewal(
+    mode: LiveMode,
+    input: &mut ChildStdin,
+    output: &mut Lines<BufReader<ChildStdout>>,
+) -> Option<Value> {
+    if mode != LiveMode::ApiKey {
+        return None;
+    }
+    let token = synthetic_token(4_000_000_000);
+    let tokens = json!({"id_token":token,"access_token":token,"refresh_token":"synthetic-renewed"});
+    input
+        .write_all(format!("{}\n", json!({"startup_refresh":tokens})).as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(read_receipt(output).await, json!({"startup_refresh":"ready"}));
+    Some(tokens)
+}
+
+async fn read_receipt(output: &mut Lines<BufReader<ChildStdout>>) -> Value {
+    serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
+}
+
+fn check_startup_auth(home: &Path, original: &[u8], renewal: Option<&Value>) {
+    let observed = std::fs::read(home.join("auth.json")).unwrap();
+    if let Some(renewal) = renewal {
+        let observed: Value = serde_json::from_slice(&observed).unwrap();
+        for field in ["id_token", "access_token", "refresh_token"] {
+            assert!(
+                observed["tokens"][field] == renewal[field],
+                "renewal did not persist {field}"
+            );
+        }
+    } else {
+        assert_eq!(observed, original);
+    }
 }
 
 fn reserve_home(config: &CodexConfig, mode: LiveMode) -> LocalHome {
@@ -96,13 +133,17 @@ fn synthetic(expired: bool) -> Vec<u8> {
     if !expired {
         return b"malformed synthetic store".to_vec();
     }
-    let claims = json!({"exp":1,"email":"local@example.invalid",
-        "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
-    let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
+    let token = synthetic_token(1);
     serde_json::to_vec(&json!({"auth_mode":"chatgpt","OPENAI_API_KEY":null,
         "tokens":{"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh",
             "account_id":"synthetic-local"},"last_refresh":"2000-01-01T00:00:00Z"}))
     .unwrap()
+}
+
+fn synthetic_token(expiry: u64) -> String {
+    let claims = json!({"exp":expiry,"email":"local@example.invalid",
+        "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
+    format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()))
 }
 
 async fn provider() -> (

@@ -16,6 +16,7 @@ answers = queue.Queue()
 transcript_input, transcript_output = socket.socketpair()
 transcript_count = 0
 observed = {'calls': [], 'sidebands': 0, 'external': 0}
+startup_refresh = None
 call_voices = []
 output_lock = threading.Lock()
 delegation = None
@@ -167,7 +168,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             assert body['refresh_token'] == 'synthetic-refresh'
             observed['refreshes'] = observed.get('refreshes', 0) + 1
             self.close_connection = True
-            self.respond(401, b'{"error":{"code":"refresh_token_expired"}}')
+            if startup_refresh is None:
+                self.respond(401, b'{"error":{"code":"refresh_token_expired"}}')
+            else:
+                self.respond(200, json.dumps(startup_refresh).encode())
             return
         if not self.path.startswith('/backend-api/codex/realtime/calls?'):
             observed['external'] += 1
@@ -248,6 +252,9 @@ try:
         command = json.loads(line)
         if 'answer' in command:
             answers.put(command['answer'])
+        elif 'startup_refresh' in command:
+            startup_refresh = command['startup_refresh']
+            emit({'startup_refresh': 'ready'})
         elif 'tools' in command:
             identity = command.get('identity')
             assert delegation is None or (identity and identity not in manual_cases)
