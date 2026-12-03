@@ -123,8 +123,8 @@ async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_st
     let text = add_binary_home(fixture.root());
     let mut process = Process::spawn(&mut fixture.command());
     let pid = process.child.id().unwrap();
-    let original = process_identity(pid);
     let mut satellite = embedded_ready(&fixture, &mut process).await;
+    let original = process_identity(pid);
     fixture.assert_owned();
     let trace_path = fixture.root().join("trace");
     let address = screen_address(&trace_path, 0).await;
@@ -257,8 +257,8 @@ async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_withou
     let mut command = fixture.command_from(&executable);
     let mut process = Process::spawn(&mut command);
     let pid = process.child.id().unwrap();
-    let original = process_identity(pid);
     let satellite = embedded_ready(&fixture, &mut process).await;
+    let original = process_identity(pid);
     let trace_path = fixture.root().join("trace");
     let address = screen_address(&trace_path, 0).await;
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o600)).unwrap();
