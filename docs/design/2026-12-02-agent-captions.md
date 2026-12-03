@@ -232,7 +232,10 @@ through an optional `settings.screen` object; a save writes only the changed lea
   and above the centred home clock (`.home-clock`, `bottom: 24px`).
 - At most two lines, newest at the bottom; the strip grows upward to fit the ruby line.
 - `ruby-position: over`; `rt` at 0.5em; line height leaves room for the `rt` line so readings never
-  overlap the line above.
+  overlap the line above. The ruby line height (2) is set on each line, since the page's own `p` rule
+  (28 px, 1.4) would otherwise win, and a ruby strip pads its top 4 px: the line box holds only a
+  reading's em box, and the rest of its font's ascent must not be clipped (phase 7, measured in the
+  CJK render rubric).
 - Legible over any pack art: a translucent backing or text shadow from the page's own palette (packs
   keep their own colours; the strip is page chrome).
 - Fade in and out; respect `prefers-reduced-motion`.
@@ -242,8 +245,13 @@ through an optional `settings.screen` object; a save writes only the changed lea
 `/system/fonts/NotoSansCJK-Regular.ttc`, and `/system/etc/fonts.xml` maps `ja`, `ko`, `zh-Hans` and
 `zh-Hant` to its four faces, with Noto Serif CJK as the serif fallback. So no font is built into the
 binary: the page sets `lang` on each line and the WebView's system fallback picks the Japanese,
-Korean, Simplified or Traditional glyph forms. If that font is ever missing, the page must fail
-visibly rather than draw tofu boxes; phase 7 implements that check.
+Korean, Simplified or Traditional glyph forms. If that font is ever missing, the page fails visibly
+rather than drawing tofu boxes (phase 7): before it shows a `ja`, `zh-Hans`, `zh-Hant` or `ko` line,
+the strip draws each CJK character, readings included, on a small canvas in the strip's font and
+compares it with U+10FFFD, a code point no font covers. A character that draws the same is missing,
+and the line becomes a short Latin notice, "Japanese caption: this screen has no font for it",
+marked `data-font-missing`. The notice, not the readings, because Japanese readings are kana and
+need the same font, and with `caption_readings = "off"` a line has no readings at all.
 
 ## 6. Trace and privacy
 
@@ -320,6 +328,8 @@ Assertions (values, not presence):
    (`lines`, `pieces`, `dropped`, `taken`, `lang`) and no scripted text, reading or length.
 8. From phase 6: a Japanese, a Chinese and a Korean reply render `<ruby>` segments whose readings
    equal the golden readings of section 7 phase 5; with `caption_readings = "off"` they render bare.
+   Checked on the stream (phase 6) and on the page's DOM (phase 7, screenshots `readings-ja`,
+   `readings-zh`, `readings-ko` mid-answer and `readings-off`).
 
 The script writes the rubric screenshots (section 7.3) to `web/screen/test-results/e2e-captions/`,
 which CI uploads. Only render snapshots of synthetic content are committed, never a device or Ring
@@ -431,6 +441,17 @@ From phase 3 on, each pull request reports the stripped armv7 `echo-bridge` size
 resident memory the dictionaries add: an `echo-ruby` example annotates the golden sentences and
 prints `VmRSS` before and after each language's first sentence, run on the armv7 build under
 `qemu-arm` and on the host.
+
+Measured: phases 1 to 3 add 70,128 bytes to the stripped armv7 `echo-bridge` (#414); the reading
+tables of phases 5 and 6 add 1,988,480 bytes (#419: 17,410,980 to 19,399,460), with about 0.8 MB
+(Japanese) and 0.4 MB (Chinese) of clean file-backed pages resident after the first sentence in each
+language. The owner's coordinator accepted the 2.0 MB on 2026-12-03 (`baselines.md`).
+
+**Open item (not built):** shrink what the tables cost the binary. Two easy routes, either one a
+change inside `echo-ruby` only: compress each table at build time and inflate it on the language's
+first sentence (a heap copy of about 1.4 MB for Japanese instead of mapped read-only pages), or ship
+the tables as a data file next to the binary and map it lazily (no heap copy, but the install carries
+and verifies one more file). Measure both against the golden sentences before choosing.
 
 ## 8. Owner decisions (2026-12-02)
 

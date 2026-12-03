@@ -1,7 +1,9 @@
 //! Item 8: a Japanese, a Chinese and a Korean reply arrive on the stream as
 //! ruby segments equal to echo-ruby's golden lines; with
 //! `caption_readings = "off"` the same sentences arrive bare, still tagged
-//! with their language. The trace holds counts and language tags only.
+//! with their language. The trace holds counts and language tags only. The
+//! paired page shows the same: each whole sentence's ruby is the golden ruby,
+//! none with readings off, and never the no-font notice.
 use super::*;
 use echo_config::CaptionReadings;
 use echo_screen_contract::caption::{CaptionLang, CaptionSegment};
@@ -86,6 +88,52 @@ fn rubies(segments: &[CaptionSegment]) -> usize {
         .count()
 }
 
+/// A line's `[text, reading]` ruby pairs, as the page reports them.
+fn pairs(segments: &[CaptionSegment]) -> Vec<(String, String)> {
+    segments
+        .iter()
+        .filter_map(|segment| match segment {
+            CaptionSegment::Ruby { text, reading } => Some((text.clone(), reading.clone())),
+            CaptionSegment::Text { .. } => None,
+        })
+        .collect()
+}
+
+/// Wait until the page shows `sentence` whole, then take the shot `name`
+/// while the answer still plays.
+async fn whole(browser: &Browser, sentence: &str, name: &str) {
+    browser
+        .until(|shown| shown.lines.iter().any(|line| line == sentence))
+        .await;
+    browser.shot(name).await;
+}
+
+/// Item 8 on the page: every change that showed `case`'s sentence whole
+/// carried `ruby` as its readings. A screen with no CJK font shows a notice
+/// instead, which fails here by name.
+fn on_the_page(shown: &[browser::Shown], case: &Golden, mode: &str, ruby: &[(String, String)]) {
+    browser::bounded(shown, &[reply::USER, "has no font for it"]);
+    let seen: Vec<_> = shown
+        .iter()
+        .filter_map(|change| {
+            let at = change.lines.iter().position(|line| *line == case.sentence)?;
+            Some(&change.ruby[at])
+        })
+        .collect();
+    writeln!(
+        std::io::stdout(),
+        "CAPTIONS page readings: case={} mode={mode} whole_changes={} ruby={:?}",
+        case.name,
+        seen.len(),
+        seen.last().map_or(0, |pairs| pairs.len()),
+    )
+    .unwrap();
+    assert!(!seen.is_empty(), "{}: the page showed the sentence whole", case.name);
+    for pairs in seen {
+        assert_eq!(pairs, ruby, "{}: the page's readings", case.name);
+    }
+}
+
 fn tag(lang: CaptionLang) -> Value {
     serde_json::to_value(lang).unwrap()
 }
@@ -115,17 +163,17 @@ async fn auto() {
     let cases = golden();
     let stage = Stage::open(Settings::new(true, LINGER_MS)).await;
     let page = stage.page(true).await;
+    let browser = Browser::open(stage.address).await;
     let mut lines = Vec::new();
     for (index, case) in cases.iter().enumerate() {
-        let start = page.captions().len();
-        let sentence = vec![case.sentence.clone()];
-        Box::pin(stage.call(|script| speak(script, sentence))).await;
-        page.cleared(index + 1).await;
-        let finals = finals(&page.captions()[start..]);
-        assert_eq!(finals.len(), 1, "{}: one line", case.name);
-        lines.push(finals[0].clone());
+        lines.push(Box::pin(one_reply(&stage, &page, &browser, case, index)).await);
     }
+    let shown = browser.shown();
+    browser.close().await;
     page.stop();
+    for case in &cases {
+        on_the_page(&shown, case, "auto", &pairs(&case.segments));
+    }
     let words = words(&cases);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let rows = replies(&stage.finish(&words).await);
@@ -145,6 +193,23 @@ async fn auto() {
     }
 }
 
+/// The `index`th reply, speaking `case`'s sentence, shot on the page while
+/// it plays; its line's last update on the stream.
+async fn one_reply(stage: &Stage, page: &Page, browser: &Browser, case: &Golden, index: usize) -> page::Caption {
+    let start = page.captions().len();
+    let sentence = vec![case.sentence.clone()];
+    let shot = format!("readings-{}", &case.name[..2]);
+    tokio::join!(
+        Box::pin(stage.call(|script| speak(script, sentence))),
+        whole(browser, &case.sentence, &shot)
+    );
+    page.cleared(index + 1).await;
+    browser.emptied(index + 1).await;
+    let finals = finals(&page.captions()[start..]);
+    assert_eq!(finals.len(), 1, "{}: one line", case.name);
+    finals[0].clone()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "T3 real Wyoming client, loopback device and screen server"]
 async fn caption_e2e_readings_off_send_bare_text_with_its_language() {
@@ -160,11 +225,21 @@ async fn off() {
     })
     .await;
     let page = stage.page(true).await;
+    let browser = Browser::open(stage.address).await;
     let sentences = cases.iter().map(|case| case.sentence.clone()).collect();
-    Box::pin(stage.call(|script| speak(script, sentences))).await;
+    tokio::join!(
+        Box::pin(stage.call(|script| speak(script, sentences))),
+        whole(&browser, &cases[2].sentence, "readings-off")
+    );
     page.cleared(1).await;
+    browser.emptied(1).await;
     let lines = finals(&page.captions());
+    let shown = browser.shown();
+    browser.close().await;
     page.stop();
+    for case in &cases {
+        on_the_page(&shown, case, "off", &[]);
+    }
     let words = words(&cases);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let rows = replies(&stage.finish(&words).await);
