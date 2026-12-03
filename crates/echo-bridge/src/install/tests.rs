@@ -43,6 +43,7 @@ const CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
 const STOCK: &str = "system/local/models/keyword/en-US/COMPUTER";
 const START: &str = "data/local/echo";
 
+mod egress;
 mod hook;
 mod lifecycle;
 mod migration;
