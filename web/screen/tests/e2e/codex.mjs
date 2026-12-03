@@ -12,6 +12,8 @@ const THREAD = "e2e-thread";
 
 export async function fakeCodex(t, remoteBinary) {
     const requests = [];
+    // Every request the fake Codex sent the bridge, by method.
+    const sent = [];
     const pending = new Map();
     const listeners = [];
     let socket;
@@ -123,6 +125,7 @@ export async function fakeCodex(t, remoteBinary) {
     // A request from Codex to the bridge; resolves with the bridge's answer.
     function request(method, params) {
         const id = "e2e-" + nextId++;
+        sent.push(method);
         const answered = new Promise((resolve) => pending.set(id, resolve));
         emit({ id, method, params: { threadId: THREAD, ...params } });
         return answered;
@@ -132,6 +135,7 @@ export async function fakeCodex(t, remoteBinary) {
         port: server.address().port,
         connection,
         requests,
+        sent,
         /** Every user text the bridge appended to the call, in order. */
         texts: () =>
             requests
@@ -147,6 +151,28 @@ export async function fakeCodex(t, remoteBinary) {
                 await new Promise((resolve) => listeners.push(resolve));
             return this.texts();
         },
+        /**
+         * Every instruction text the bridge sent at thread starts and Live
+         * starts, joined: what the models are told before any tool call.
+         */
+        instructions: () =>
+            requests
+                .filter((request) =>
+                    ["thread/start", "thread/realtime/start"].includes(
+                        request.method,
+                    ),
+                )
+                .map((request) =>
+                    [
+                        request.params.baseInstructions,
+                        request.params.developerInstructions,
+                        request.params.instructions,
+                        request.params.prompt,
+                    ]
+                        .filter((text) => typeof text === "string")
+                        .join("\n"),
+                )
+                .join("\n"),
         /** The dynamic tools the bridge offered at thread start. */
         tools: () => threadStart?.dynamicTools.map((tool) => tool.name),
         /** Resolves once the bridge has sent `method`. */
