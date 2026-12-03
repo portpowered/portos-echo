@@ -1,13 +1,11 @@
 //! T3: paired HTTP and app-server handoff through the prebuilt Linux bridge.
 use super::*;
 use reqwest::{Client, StatusCode, Url};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[path = "screen_signin/embedded.rs"]
 mod embedded;
-#[path = "screen_signin/operator.rs"]
-mod operator;
 
 const CODE: &str = "TEST-CODE";
 const VERIFY: &str = "https://example.invalid/verify"; // lint-rules: allow-literal fake sign-in URI is displayed only
@@ -23,34 +21,18 @@ struct Journey {
 }
 
 impl Journey {
-    async fn start(mode: &str, initially_linked: bool) -> Self {
-        Self::configured(mode, initially_linked, None).await
-    }
-
-    async fn configured(mode: &str, initially_linked: bool, issuer: Option<&str>) -> Self {
-        let fixture = Fixture::new(mode);
+    async fn start() -> Self {
+        let fixture = Fixture::new("chatgpt");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        if let Some(issuer) = issuer {
-            super::restart_v2::configure(&fixture, port, issuer);
-        } else {
-            restart::binary_home(&fixture, port);
-        }
-        if mode == "chatgpt" {
-            std::fs::write(fixture.home.join("mode"), "screen-account").unwrap();
-            std::fs::write(fixture.home.join("screen-recovery"), "").unwrap();
-            if initially_linked {
-                std::fs::write(fixture.home.join("auth.json"), "synthetic account").unwrap();
-            }
-        } else {
-            std::fs::write(fixture.directory.path().join("credential"), "synthetic-nominated-key").unwrap();
-        }
-        let loopback = issuer.unwrap_or("http://127.0.0.1:1");
+        restart::binary_home(&fixture, port);
+        std::fs::write(fixture.home.join("mode"), "screen-account").unwrap();
+        std::fs::write(fixture.home.join("screen-recovery"), "").unwrap();
         let process = Process::spawn(super::super::voice_entry::command(&fixture).args([
             "--live-loopback",
-            loopback,
+            "http://127.0.0.1:1",
             "--model-loopback",
-            loopback,
+            "http://127.0.0.1:1",
             "--sim-clock",
             "--sim-epoch",
             EPOCH,
@@ -70,10 +52,6 @@ impl Journey {
             screen,
             trace,
         }
-    }
-
-    async fn ready(&mut self) -> TcpStream {
-        restart::binary_ready(&self.listener, &mut self.process).await
     }
 
     async fn action(&self, action: &Value, token: Option<&str>, origin: Option<&str>) -> StatusCode {
@@ -117,6 +95,7 @@ impl Journey {
         }
         let trace = std::fs::read_to_string(&self.trace).unwrap();
         assert_private(&[&logs, &stdout, &trace]);
+        assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(self.listener.poll_accept(cx).is_pending())).await);
         super::super::host::released(&self.fixture).await;
     }
 }
@@ -152,13 +131,7 @@ async fn health_snapshot(path: &Path) -> Value {
 
 fn assert_private(captures: &[&str]) {
     for capture in captures {
-        for private in [
-            CODE,
-            VERIFY,
-            operator::NEXT_CODE,
-            operator::NEXT_VERIFY,
-            "synthetic private error",
-        ] {
+        for private in [CODE, VERIFY, "synthetic private error"] {
             assert_eq!(capture.matches(private).count(), 0);
         }
     }
@@ -211,7 +184,7 @@ async fn challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEve
 #[tokio::test]
 #[ignore = "T3 uses a prebuilt Linux bridge, local Python, and paired IPv4 HTTP"]
 async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() {
-    let mut journey = Journey::start("chatgpt", false).await;
+    let mut journey = Journey::start().await;
     let mut events = bridge_wire_screen::ScreenEvents::connect(journey.screen.port()).await;
     assert_eq!(
         state(&mut events, "open_ai_relink").await,

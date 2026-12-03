@@ -216,8 +216,12 @@ async fn save(client: &reqwest::Client, url: &reqwest::Url) {
 
 pub(super) fn configure(fixture: &Fixture, port: u16, issuer: &str) -> Vec<u8> {
     restart::binary_home(fixture, port);
-    let path = fixture.directory.path().join("bridge.toml");
-    let grant = fixture.directory.path().join("grant");
+    configure_portos(fixture.directory.path(), issuer)
+}
+
+pub(super) fn configure_portos(root: &Path, issuer: &str) -> Vec<u8> {
+    let path = root.join("bridge.toml");
+    let grant = root.join("grant");
     let mcp = format!(
         r#"client_id = "echo-lab"
 state_dir = {grant:?}

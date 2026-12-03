@@ -7,6 +7,7 @@ mod device;
 mod embedded_signin;
 mod fixture;
 mod host;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[path = "voice_entry/idle_probe.rs"]
 mod idle_probe;
 mod recovery;

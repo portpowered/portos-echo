@@ -5,6 +5,10 @@ use crate::codex_operator::{
     fixture::embedded_voice::EmbeddedVoice,
 };
 use echo_config::LiveMode;
+use tokio::net::TcpStream;
+
+#[path = "operator.rs"]
+mod operator;
 
 struct EmbeddedJourney {
     voice: EmbeddedVoice,
@@ -17,16 +21,20 @@ struct EmbeddedJourney {
 
 impl EmbeddedJourney {
     async fn start(mode: LiveMode, initially_linked: bool) -> Self {
+        Self::configured(mode, initially_linked, None).await
+    }
+
+    async fn configured(mode: LiveMode, initially_linked: bool, portos: Option<&str>) -> Self {
         let voice = EmbeddedVoice::new(mode).await;
         if !initially_linked {
             voice.replace_auth(None);
         }
         restart::add_binary_home(voice.root());
+        if let Some(issuer) = portos {
+            super::super::restart_v2::configure_portos(voice.root(), issuer);
+        }
         let issuer = Issuer::bind().await;
-        let mut command = voice.command();
-        issuer.configure_login(&mut command);
-        command.args(["--sim-clock", "--sim-epoch", EPOCH]);
-        let process = Process::spawn(&mut command);
+        let process = Self::spawn(&voice, &issuer);
         let trace = voice.root().join("trace");
         let screen = screen_address(&trace, 0).await;
         let client = Client::builder()
@@ -42,6 +50,12 @@ impl EmbeddedJourney {
             screen,
             trace,
         }
+    }
+
+    fn spawn(voice: &EmbeddedVoice, issuer: &Issuer) -> Process {
+        let mut command = voice.command();
+        issuer.configure_login(&mut command);
+        Process::spawn(command.args(["--sim-clock", "--sim-epoch", EPOCH]))
     }
 
     async fn ready(&mut self) -> TcpStream {
@@ -99,6 +113,7 @@ impl EmbeddedJourney {
         for capture in [&logs, &stdout, &trace] {
             assert_private(&[capture]);
             assert_eq!(capture.matches(&uri).count(), 0);
+            assert_eq!(capture.matches(operator::NEXT_CODE).count(), 0);
             assert_eq!(capture.matches("synthetic-private-provider-error").count(), 0);
         }
         self.issuer.assert_no_extra_requests().await;

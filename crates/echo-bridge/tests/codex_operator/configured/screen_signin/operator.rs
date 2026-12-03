@@ -3,14 +3,13 @@ use super::*;
 use echo_mcp_auth::mock::Mock;
 
 pub(super) const NEXT_CODE: &str = "NEXT-CODE";
-pub(super) const NEXT_VERIFY: &str = "https://example.invalid/renew"; // lint-rules: allow-literal fake display only
 
 const START: &str = "openai_signin_start";
 const STATUS: &str = "openai_signin_status";
 const EXPIRED: &str = "ChatGPT sign-in code expired. Relink for a new code.";
 const CANCELLED: &str = "ChatGPT sign-in cancelled. Relink for a new code.";
 
-impl Journey {
+impl EmbeddedJourney {
     async fn operator_url(&self) -> Url {
         let port = tokio::time::timeout(OBSERVATION_TIMEOUT, async {
             loop {
@@ -82,40 +81,41 @@ impl Journey {
         );
     }
 
-    fn login_count(&self) -> usize {
-        self.methods()
-            .iter()
-            .filter(|method| *method == "account/login/start")
-            .count()
-    }
-
     async fn events(&self) -> bridge_wire_screen::ScreenEvents {
         bridge_wire_screen::ScreenEvents::connect(self.screen.port()).await
     }
 }
 
-/// The fake app server issues the first code once per home, then the renewal code.
-fn displayed(journey: &Journey, number: u64, expiry: u64) -> Value {
-    let (code, uri) = if journey.login_count() == 1 {
-        (CODE, VERIFY)
-    } else {
-        (NEXT_CODE, NEXT_VERIFY)
-    };
+fn displayed(journey: &EmbeddedJourney, number: u64, expiry: u64, code: &str) -> Value {
     json!({
         "state":"open_ai_signin","attempt_id":format!("attempt-{number}"),"user_code":code,
-        "verification_uri":uri,"expires_at_unix":expiry,"muted":false
+        "verification_uri":journey.issuer.verification_uri(),"expires_at_unix":expiry,"muted":false
     })
 }
 
-async fn expect_challenge(
-    journey: &Journey,
+async fn issue_challenge(
+    journey: &mut EmbeddedJourney,
     events: &mut bridge_wire_screen::ScreenEvents,
     number: u64,
     expiry: u64,
+    code: &str,
+) -> (String, TcpStream) {
+    journey.issuer.issue_named_code(&mut journey.process, code).await;
+    let id = expect_challenge(journey, events, number, expiry, code).await;
+    let poll = journey.issuer.poll_named_login(&mut journey.process, code).await;
+    (id, poll)
+}
+
+async fn expect_challenge(
+    journey: &EmbeddedJourney,
+    events: &mut bridge_wire_screen::ScreenEvents,
+    number: u64,
+    expiry: u64,
+    code: &str,
 ) -> String {
     let mut signin = state(events, "open_ai_signin").await;
     let id = attempt_id(&mut signin, number);
-    assert_eq!(signin, displayed(journey, number, expiry));
+    assert_eq!(signin, displayed(journey, number, expiry, code));
     let (code, uri) = (&signin["user_code"], &signin["verification_uri"]);
     assert_eq!(
         journey.operator(STATUS, 200).await,
@@ -123,7 +123,10 @@ async fn expect_challenge(
             "state":"pending","user_code":code,"verification_uri":uri,"expires_at_unix":expiry
         })
     );
-    assert_private(&[&journey.health().await.to_string()]);
+    let health = journey.health().await.to_string();
+    assert_private(&[&health]);
+    assert!(!health.contains(NEXT_CODE));
+    assert!(!health.contains(&journey.issuer.verification_uri()));
     id
 }
 
@@ -132,7 +135,7 @@ async fn terminal(events: &mut bridge_wire_screen::ScreenEvents, message: &str) 
     while state(events, "open_ai_relink").await != expected {}
 }
 
-async fn deny_operator(journey: &Journey) {
+async fn deny_operator(journey: &EmbeddedJourney) {
     for operation in [START, STATUS] {
         let bad = journey
             .operator_request(operation)
@@ -157,32 +160,33 @@ async fn deny_operator(journey: &Journey) {
 }
 
 #[tokio::test]
-#[ignore = "T3 uses a prebuilt Linux bridge, local Python and IPv4 operator HTTP"]
-async fn t3_bridge_screen_signin_operator_starts_and_readmits() {
+#[ignore = "T3 uses a prebuilt embedded bridge and IPv4 operator HTTP"]
+async fn t3_embedded_voice_screen_signin_operator_starts_and_readmits() {
     let mock = Mock::bind().await.unwrap();
-    let mut journey = Journey::configured("chatgpt", false, Some(&mock.base)).await;
+    let mut journey = EmbeddedJourney::configured(LiveMode::Chatgpt, false, Some(&mock.base)).await;
     let mut events = journey.events().await;
     terminal(&mut events, "Relink to sign in to ChatGPT.").await;
     deny_operator(&journey).await;
-    assert_eq!(journey.login_count(), 0);
+    assert_eq!(journey.count("auth.signin_started"), 0);
     assert_eq!(journey.operator(STATUS, 200).await, json!({"state":"relink_required"}));
     let pid = journey.process.child.id().unwrap();
     let identity = restart::process_identity(pid);
     assert_eq!(journey.operator(START, 202).await, json!({"outcome":"accepted"}));
-    expect_challenge(&journey, &mut events, 1, 1_800_000_300).await;
+    let (_, poll) = issue_challenge(&mut journey, &mut events, 1, 1_800_000_300, CODE).await;
     deny_operator(&journey).await;
     assert_eq!(journey.operator(START, 409).await, Value::Null);
-    assert_eq!(journey.login_count(), 1);
-    journey.fixture.control().await.write_all(b"success").await.unwrap();
+    assert_eq!(journey.count("auth.signin_started"), 1);
+    let issued = journey.issuer.exchange(poll, &mut journey.process).await;
     let _satellite = journey.ready().await;
     assert_eq!(journey.process.child.id(), Some(pid));
     assert_eq!(restart::process_identity(pid), identity);
     assert_eq!(journey.health().await["relink_required"], false);
     assert_eq!(journey.operator(STATUS, 200).await, json!({"state":"ready"}));
     assert_eq!(journey.operator(START, 409).await, Value::Null);
-    assert_eq!(journey.login_count(), 1);
+    assert_eq!(journey.count("auth.signin_started"), 1);
     drop(events);
     journey.finish(0).await;
+    journey.voice.assert_issued_auth(&issued);
     assert_trace(
         &journey,
         &[("auth.signin_started", None), ("auth.signin_completed", None)],
@@ -193,33 +197,36 @@ async fn t3_bridge_screen_signin_operator_starts_and_readmits() {
 }
 
 #[tokio::test]
-#[ignore = "T3 uses a prebuilt Linux bridge, local Python and IPv4 operator HTTP"]
-async fn t3_bridge_screen_signin_operator_expiry_renew_cancel_and_shutdown() {
+#[ignore = "T3 uses a prebuilt embedded bridge and IPv4 operator HTTP"]
+async fn t3_embedded_voice_screen_signin_operator_expiry_renew_cancel_and_shutdown() {
     let mock = Mock::bind().await.unwrap();
-    let mut journey = Journey::configured("chatgpt", false, Some(&mock.base)).await;
+    let mut journey = EmbeddedJourney::configured(LiveMode::Chatgpt, false, Some(&mock.base)).await;
     let mut events = journey.events().await;
     terminal(&mut events, "Relink to sign in to ChatGPT.").await;
     compete(&journey).await;
-    let first = expect_challenge(&journey, &mut events, 1, 1_800_000_300).await;
-    assert_eq!(journey.login_count(), 1);
+    let (first, first_poll) = issue_challenge(&mut journey, &mut events, 1, 1_800_000_300, CODE).await;
+    assert_eq!(journey.count("auth.signin_started"), 1);
     journey.advance(60_000).await;
     journey.screen_action("renew_open_ai_signin", &first).await;
-    let second = expect_challenge(&journey, &mut events, 2, 1_800_000_360).await;
-    assert_eq!(journey.launches(), 3);
+    let (second, second_poll) = issue_challenge(&mut journey, &mut events, 2, 1_800_000_360, NEXT_CODE).await;
+    assert_poll_closed(first_poll).await;
+    journey.voice.assert_owned();
     journey.screen_action("cancel_open_ai_signin", &first).await;
-    let replayed = expect_challenge(&journey, &mut journey.events().await, 2, 1_800_000_360).await;
+    let replayed = expect_challenge(&journey, &mut journey.events().await, 2, 1_800_000_360, NEXT_CODE).await;
     assert_eq!(replayed, second);
     journey.advance(300_000).await;
     terminal(&mut events, EXPIRED).await;
+    assert_poll_closed(second_poll).await;
+    journey.voice.assert_auth(None);
     assert_eq!(journey.operator(STATUS, 200).await, json!({"state":"relink_required"}));
     journey.screen_action("renew_open_ai_signin", &second).await;
-    assert_eq!(journey.login_count(), 2);
+    assert_eq!(journey.count("auth.signin_started"), 2);
     assert_eq!(journey.operator(START, 202).await, json!({"outcome":"accepted"}));
-    let third = expect_challenge(&journey, &mut events, 3, 1_800_000_660).await;
-    let child = std::fs::read_to_string(journey.fixture.home.join("peer-pid")).unwrap();
+    let (third, third_poll) = issue_challenge(&mut journey, &mut events, 3, 1_800_000_660, CODE).await;
     journey.screen_action("cancel_open_ai_signin", &third).await;
     terminal(&mut events, CANCELLED).await;
-    assert!(!Path::new(&format!("/proc/{child}")).exists());
+    assert_poll_closed(third_poll).await;
+    journey.voice.assert_auth(None);
     assert_eq!(
         state(&mut journey.events().await, "open_ai_relink").await,
         relink_state(CANCELLED, false)
@@ -228,11 +235,21 @@ async fn t3_bridge_screen_signin_operator_expiry_renew_cancel_and_shutdown() {
     assert_eq!(journey.health().await["relink_required"], true);
     shutdown_and_restart(journey, events, [first, second, third]).await;
     report(
-        "One competing start; renewed code and expiry match; stale cancel ignored; 300000 ms expiry; retry 202; cancel reaped and reconnect clean; shutdown and fresh launch clean; prior-process cancel and renew ignored; exact code and URL matches in trace/stdout/stderr=0",
+        "One competing start; renewed code and expiry match; stale cancel ignored; 300000 ms expiry; retry 202; cancelled poll closed; prior-process attempt IDs ignored; no code or URL in trace/stdout/stderr",
     );
 }
 
-async fn compete(journey: &Journey) {
+async fn assert_poll_closed(mut poll: TcpStream) {
+    let result = tokio::time::timeout(OBSERVATION_TIMEOUT, poll.read(&mut [0]))
+        .await
+        .expect("issuer poll still open after generation retirement");
+    match result {
+        Ok(bytes) => assert_eq!(bytes, 0),
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset),
+    }
+}
+
+async fn compete(journey: &EmbeddedJourney) {
     let call = journey
         .operator_request(START)
         .await
@@ -247,12 +264,18 @@ async fn compete(journey: &Journey) {
     assert_ne!(states, [StatusCode::ACCEPTED; 2]);
 }
 
-async fn shutdown_and_restart(mut journey: Journey, mut events: bridge_wire_screen::ScreenEvents, prior: [String; 3]) {
+async fn shutdown_and_restart(
+    mut journey: EmbeddedJourney,
+    mut events: bridge_wire_screen::ScreenEvents,
+    prior: [String; 3],
+) {
     journey.relink().await;
-    let fourth = expect_challenge(&journey, &mut events, 4, 1_800_000_660).await;
+    let (fourth, poll) = issue_challenge(&mut journey, &mut events, 4, 1_800_000_660, CODE).await;
     let operator = journey.operator_url().await;
     drop(events);
     journey.finish(1).await;
+    assert_poll_closed(poll).await;
+    journey.voice.assert_auth(None);
     assert_trace(
         &journey,
         &[
@@ -272,41 +295,37 @@ async fn shutdown_and_restart(mut journey: Journey, mut events: bridge_wire_scre
             .await
             .is_err()
     );
-    let login_count = journey.login_count();
-    journey.process = Process::spawn(super::super::super::voice_entry::command(&journey.fixture).args([
-        "--live-loopback",
-        "http://127.0.0.1:1",
-        "--model-loopback",
-        "http://127.0.0.1:1",
-        "--sim-clock",
-        "--sim-epoch",
-        EPOCH,
-    ]));
+    let login_count = journey.count("auth.signin_started");
+    journey.process = EmbeddedJourney::spawn(&journey.voice, &journey.issuer);
     journey.screen = screen_address(&journey.trace, 1).await;
     prior_attempts_are_ignored(journey, prior.iter().chain([&fourth]), login_count).await;
 }
 
 /// A fresh process must not honour Cancel or Renew for any attempt the previous process issued.
 async fn prior_attempts_are_ignored<'a>(
-    mut journey: Journey,
+    mut journey: EmbeddedJourney,
     prior: impl Iterator<Item = &'a String>,
     login_count: usize,
 ) {
     let mut reconnected = journey.events().await;
     terminal(&mut reconnected, "Relink to sign in to ChatGPT.").await;
-    assert_eq!(journey.login_count(), login_count);
+    assert_eq!(journey.count("auth.signin_started"), login_count);
     journey.relink().await;
+    journey.issuer.issue_code(&mut journey.process).await;
     let fresh = restarted_challenge(&journey, &mut reconnected).await;
+    let poll = journey.issuer.poll_login(&mut journey.process).await;
     send_stale(&journey, prior, &fresh).await;
     assert_eq!(restarted_challenge(&journey, &mut journey.events().await).await, fresh);
-    assert_eq!(journey.login_count(), login_count + 1);
+    assert_eq!(journey.count("auth.signin_started"), login_count + 1);
     journey.screen_action("cancel_open_ai_signin", &fresh).await;
     terminal(&mut reconnected, CANCELLED).await;
     drop(reconnected);
     journey.finish(1).await;
+    assert_poll_closed(poll).await;
+    journey.voice.assert_auth(None);
 }
 
-async fn send_stale<'a>(journey: &Journey, prior: impl Iterator<Item = &'a String>, fresh: &str) {
+async fn send_stale<'a>(journey: &EmbeddedJourney, prior: impl Iterator<Item = &'a String>, fresh: &str) {
     for stale in prior {
         assert_ne!(stale, fresh);
         journey.screen_action("cancel_open_ai_signin", stale).await;
@@ -315,19 +334,19 @@ async fn send_stale<'a>(journey: &Journey, prior: impl Iterator<Item = &'a Strin
 }
 
 /// The trace keeps the first process's health and operator rows, so check the screen only.
-async fn restarted_challenge(journey: &Journey, events: &mut bridge_wire_screen::ScreenEvents) -> String {
+async fn restarted_challenge(journey: &EmbeddedJourney, events: &mut bridge_wire_screen::ScreenEvents) -> String {
     let mut signin = state(events, "open_ai_signin").await;
     let id = attempt_id(&mut signin, 1);
-    assert_eq!(signin, displayed(journey, 1, 1_800_000_300));
+    assert_eq!(signin, displayed(journey, 1, 1_800_000_300, CODE));
     id
 }
 
 #[tokio::test]
-#[ignore = "T3 uses a prebuilt Linux bridge, local Python and IPv4 operator HTTP"]
-async fn t3_bridge_screen_signin_operator_refuses_healthy_and_api_key_modes() {
+#[ignore = "T3 uses a prebuilt embedded bridge and IPv4 operator HTTP"]
+async fn t3_embedded_voice_screen_signin_operator_refuses_healthy_and_api_key_modes() {
     let mock = Mock::bind().await.unwrap();
-    for (mode, expected, login_count) in [("chatgpt", "ready", 0), ("api_key", "unavailable", 1)] {
-        let mut journey = Journey::configured(mode, true, Some(&mock.base)).await;
+    for (mode, expected) in [(LiveMode::Chatgpt, "ready"), (LiveMode::ApiKey, "unavailable")] {
+        let mut journey = EmbeddedJourney::configured(mode, true, Some(&mock.base)).await;
         let _satellite = journey.ready().await;
         assert_eq!(journey.health().await["mcp"], "unlinked");
         let mut events = journey.events().await;
@@ -338,9 +357,10 @@ async fn t3_bridge_screen_signin_operator_refuses_healthy_and_api_key_modes() {
         );
         assert_eq!(journey.operator(STATUS, 200).await, json!({"state":expected}));
         assert_eq!(journey.operator(START, 409).await, Value::Null);
-        assert_eq!(journey.login_count(), login_count);
+        assert_eq!(journey.count("auth.signin_started"), 0);
         drop(events);
         journey.finish(0).await;
+        journey.voice.assert_released();
         assert_trace(&journey, &[]);
     }
     report(
@@ -348,7 +368,7 @@ async fn t3_bridge_screen_signin_operator_refuses_healthy_and_api_key_modes() {
     );
 }
 
-fn assert_trace(journey: &Journey, expected: &[(&str, Option<&str>)]) {
+fn assert_trace(journey: &EmbeddedJourney, expected: &[(&str, Option<&str>)]) {
     let rows = trace(&journey.trace);
     let auth: Vec<_> = rows
         .iter()

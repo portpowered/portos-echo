@@ -94,13 +94,17 @@ impl Issuer {
     }
 
     pub(super) async fn issue_code(&self, process: &mut Process) {
+        self.issue_named_code(process, CODE).await;
+    }
+
+    pub(super) async fn issue_named_code(&self, process: &mut Process, code: &str) {
         let (stream, request) = self.request("/api/accounts/deviceauth/usercode", process).await;
         let request: Value = serde_json::from_str(&request).unwrap();
         assert!(request["client_id"].as_str().is_some_and(|id| !id.is_empty()));
         respond(
             stream,
             200,
-            json!({"device_auth_id":DEVICE,"user_code":CODE,"interval":"1"}),
+            json!({"device_auth_id":DEVICE,"user_code":code,"interval":"1"}),
         )
         .await;
     }
@@ -114,10 +118,14 @@ impl Issuer {
     }
 
     pub(super) async fn poll_login(&self, process: &mut Process) -> TcpStream {
+        self.poll_named_login(process, CODE).await
+    }
+
+    pub(super) async fn poll_named_login(&self, process: &mut Process, code: &str) -> TcpStream {
         let (stream, body) = self.request("/api/accounts/deviceauth/token", process).await;
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap(),
-            json!({"device_auth_id":DEVICE,"user_code":CODE})
+            json!({"device_auth_id":DEVICE,"user_code":code})
         );
         stream
     }

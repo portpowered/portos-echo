@@ -1,21 +1,15 @@
 //! T3 through the prebuilt configured bridge with a paused clock and loopback peer.
+use super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 use std::{future::Future, task::Poll};
 use tokio::net::{TcpListener, TcpStream};
 
-async fn start() -> (Fixture, TcpListener, Process, TcpStream) {
-    let fixture = Fixture::new("chatgpt");
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    voice_entry::configure(&fixture, listener.local_addr().unwrap().port());
-    let mut process = Process::spawn(voice_entry::command(&fixture).args([
-        "--live-loopback",
-        "http://127.0.0.1:1",
-        "--model-loopback",
-        "http://127.0.0.1:1",
-        "--sim-clock",
-    ]));
-    let peer = ready(&listener, &mut process).await;
-    (fixture, listener, process, peer)
+async fn start() -> (EmbeddedVoice, Process, TcpStream) {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let mut process = Process::spawn(fixture.command().arg("--sim-clock"));
+    let peer = ready(&fixture.satellite, &mut process).await;
+    fixture.assert_owned();
+    (fixture, process, peer)
 }
 
 async fn ready(listener: &TcpListener, process: &mut Process) -> TcpStream {
@@ -78,7 +72,7 @@ async fn clock_until<F: Future>(process: &mut Process, phase: &str, event: F) ->
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_trace_idle_volume() {
     tokio::time::timeout(Duration::from_secs(25), idle_volume())
         .await
@@ -88,11 +82,11 @@ async fn t3_trace_idle_volume() {
 async fn idle_volume() {
     const IDLE_MS: u64 = 600_000;
     const STEP_MS: u64 = 50;
-    let (fixture, _, mut process, peer) = start().await;
+    let (fixture, mut process, peer) = start().await;
     let serviced = service_idle_probes(&mut process, peer, IDLE_MS / STEP_MS, STEP_MS).await;
     process.finish(0).await;
-    fixture.children_released().await;
-    let events = trace(&fixture.directory.path().join("trace"));
+    fixture.assert_released();
+    let events = trace(&fixture.root().join("trace"));
     let mut counts = std::collections::BTreeMap::new();
     for row in &events {
         *counts.entry(row["event"].as_str().unwrap()).or_insert(0) += 1;
@@ -136,7 +130,7 @@ async fn service_idle_probes(process: &mut Process, peer: TcpStream, steps: u64,
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn idle_probe_configured_timeout_reports_once_per_outage() {
     tokio::time::timeout(Duration::from_secs(25), configured_outages())
         .await
@@ -144,8 +138,8 @@ async fn idle_probe_configured_timeout_reports_once_per_outage() {
 }
 
 async fn configured_outages() {
-    let (fixture, listener, mut process, mut peer) = start().await;
-    let path = fixture.directory.path().join("trace");
+    let (fixture, mut process, mut peer) = start().await;
+    let path = fixture.root().join("trace");
     let startup = &rows(&path, "bridge.started")[0];
     let address = startup["health_addr"].as_str().unwrap();
     for (attempt, delay, failures, recoveries) in [(1, 1000, 1, 0), (2, 2000, 1, 0), (3, 4000, 2, 1)] {
@@ -154,7 +148,7 @@ async fn configured_outages() {
             assert_probe_failure(&path, attempt, delay, failures).await;
         }
         assert_counts(&path, failures, recoveries);
-        peer = restart_peer(&mut process, &listener, &path, attempt, delay).await;
+        peer = restart_peer(&mut process, &fixture.satellite, &path, attempt, delay).await;
         if attempt >= 2 {
             assert_probe_recovery(&mut process, &mut peer, &path, recoveries + 1).await;
         }
@@ -166,7 +160,7 @@ async fn configured_outages() {
     )
     .await;
     process.finish(0).await;
-    fixture.children_released().await;
+    fixture.assert_released();
     assert_counts(&path, 2, 2);
     assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
     writeln!(
@@ -204,8 +198,8 @@ async fn restart_peer(
     delay: u64,
 ) -> TcpStream {
     advance(process, delay + 1).await;
-    // The retry delay is simulated, but the replacement child starts on
-    // host time. Leave its startup timeout untouched while it authenticates.
+    // The retry delay is simulated. Leave the replacement generation's
+    // startup timeout untouched while it authenticates.
     let replacement = tokio::time::timeout(Duration::from_secs(4), ready(listener, process)).await;
     assert!(
         replacement.is_ok(),
