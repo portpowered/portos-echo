@@ -6,6 +6,10 @@ pub(crate) const WATCH: Duration = Duration::from_secs(5);
 const HOOK: &str = "-A OUTPUT -j echo_out";
 const ADB_GUARD: &str = "-A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP";
 const INPUT_POLICY: &str = "-P INPUT DROP";
+/// The open-egress table a later release writes (ADR 0039, firewall release
+/// overlap): every inbound guard, no `echo_out`, and this root-only adb drop as
+/// the first OUTPUT rule. Only the check accepts it; this writer still locks.
+const OPEN_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
 const LOCAL4: &[&str] = &[
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -94,7 +98,7 @@ fn inspect_family(host: &mut impl HostOps, family: Family, resolvers: &[IpAddr],
     };
     let wanted = Rules::new(family, resolvers);
     let installed = Table::new(&listing);
-    if wanted.matches(&installed) {
+    if wanted.matches(&installed) || (!enforce && wanted.matches_open(&installed)) {
         return Ok(());
     }
     if enforce {
@@ -153,6 +157,16 @@ impl Rules {
             && self.transport.iter().all(|rule| table.contains(rule))
     }
 
+    /// The table of the release that opens egress, which init can pair with this
+    /// release's supervisor across an update or a rollback.
+    fn matches_open(&self, table: &Table) -> bool {
+        table.contains(INPUT_POLICY)
+            && !table.mentions("echo_out")
+            && table.hook_at_head("OUTPUT", OPEN_ADB)
+            && table.hook_at_head("INPUT", ADB_GUARD)
+            && self.transport.iter().all(|rule| table.contains(rule))
+    }
+
     fn transaction(&self, table: &Table) -> String {
         // The fork's MIT-licensed lockdown.sh uses one --noflush filter
         // transaction. Declaring a user chain flushes only that chain.
@@ -186,6 +200,10 @@ impl Table {
 
     fn contains(&self, rule: &str) -> bool {
         self.0.iter().any(|line| line == rule)
+    }
+
+    fn mentions(&self, chain: &str) -> bool {
+        self.0.iter().any(|line| line.split(' ').any(|token| token == chain))
     }
 
     fn count(&self, rule: &str) -> usize {
@@ -254,5 +272,31 @@ mod tests {
             "-A echo_out -d 192.0.2.53/32 -j RETURN"
         );
         assert_eq!(normalize("-A OUTPUT -o lo -j ACCEPT"), "-A OUTPUT -o lo -j ACCEPT");
+    }
+
+    #[test]
+    fn firewall_check_accepts_the_open_egress_table_only_with_every_guard() {
+        let rules = Rules::new(Family::V4, &[]);
+        let listing = |head: &[&str]| -> String {
+            [INPUT_POLICY]
+                .iter()
+                .chain(head)
+                .chain(&rules.transport)
+                .flat_map(|rule| [*rule, "\n"])
+                .collect()
+        };
+        let open = listing(&[OPEN_ADB, ADB_GUARD]);
+        assert!(rules.matches_open(&Table::new(&open)));
+        assert!(!rules.matches(&Table::new(&open)));
+        let locked = listing(&["-N echo_out", HOOK, ADB_GUARD]);
+        assert!(!rules.matches_open(&Table::new(&locked)));
+        let half = format!("{open}-N echo_out\n-A echo_out -j DROP\n");
+        assert!(!rules.matches_open(&Table::new(&half)));
+        let late = listing(&["-A OUTPUT -o wlan0 -j ACCEPT", OPEN_ADB, ADB_GUARD]);
+        assert!(!rules.matches_open(&Table::new(&late)));
+        let unguarded = listing(&[OPEN_ADB]);
+        assert!(!rules.matches_open(&Table::new(&unguarded)));
+        let open_input = open.replace(INPUT_POLICY, "-P INPUT ACCEPT");
+        assert!(!rules.matches_open(&Table::new(&open_input)));
     }
 }

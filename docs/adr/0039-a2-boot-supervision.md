@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 23
+last modified: 2026, december, 3
 status: accepted for the A2 boot role
 ---
 
@@ -98,6 +98,28 @@ while connected. Link loss or a 6 s deadline cancels a pending sync. Only a
 successful adjustment writes the UTC RTC. Android keeps its existing time
 zone. A stop acknowledgement follows cleanup of the startup and clock jobs
 as well as both product roles.
+
+## Firewall release overlap (2026-12-03)
+
+Init restarts the firewall writer and the supervisor from whichever `bin/boot` is installed. Across an
+update or a rollback, either release's writer can therefore meet the other release's check. A check that
+rejects the other writer's table holds both product roles down until that writer is replaced, at the latest
+on reboot. A release keeps one previous slot, so only adjacent releases meet.
+
+The [A2UI screen](../design/2026-12-02-a2ui-screen.md#45-network-and-the-firewall) opens egress. Its
+writer removes `echo_out` and puts the root-only adb drop
+`-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP` at the head of OUTPUT. Earlier
+checks accept only the full `echo_out` lock, hooked as the first OUTPUT rule and ending in `-j DROP`, so no
+table they accept leaves egress open. The open writer cannot satisfy them.
+
+This release's check accepts two tables: the locked table its writer installs, and the open-egress table
+with every inbound guard, no `echo_out` and the adb drop above first in OUTPUT. The writer is unchanged and
+still installs and repairs the locked table.
+
+Two-step rule: a writer that installs the open table ships only in a release whose previous slot can hold
+nothing older than a release whose check accepts the open table, such as this one. This release must reach
+the device before the open writer does. T3 tests pair this release's writer and check with the da44354a
+release's in both directions, and run this release's check on the open table.
 
 ## Deferred
 
