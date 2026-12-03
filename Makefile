@@ -44,6 +44,7 @@ lint-self-tests:
 	sh scripts/test-lint-scripts-web.sh
 	python scripts/test_lint_docs.py
 	python scripts/e2e/test_captions_t5_check.py
+	python scripts/e2e/test_a2ui_t5_check.py
 	python scripts/test_coverage_profiles.py
 	python scripts/test_build_echo.py
 	sh scripts/sync-portos-tokens.sh --check
