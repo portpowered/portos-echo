@@ -1,5 +1,6 @@
 """T3 public make/helper process witnesses with controlled tools; no real ARM build."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,8 @@ elif name == 'rustc':
     print('controlled rustc version')
 elif name == 'file':
     print('controlled file: ELF 32-bit ARM EABI5')
+elif name == 'git' and args == ['rev-parse', 'HEAD']:
+    print('a' * 40)
 else:
     sys.exit('unexpected tool: ' + name)
 '''
@@ -58,7 +61,7 @@ class BuildEchoTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
-        for path in ('Makefile', 'scripts/build-echo.sh'):
+        for path in ('Makefile', 'scripts/build-echo.sh', 'scripts/verify-echo-armv7-build.sh'):
             shutil.copyfile(ROOT / path, self.root / path)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
@@ -68,13 +71,14 @@ class BuildEchoTests(unittest.TestCase):
         self.env = dict(os.environ)
         for name in ('ANDROID_NDK_HOME', 'ANDROID_NDK_LATEST_HOME', 'MAKEFLAGS',
                      'MFLAGS', 'MAKELEVEL', 'CARGO_FAILURE', 'NO_BINARY',
-                     'HEADERS', 'INSPECT_FAILURE', 'COMPILER_FAILURE', 'PARTIAL_BINARY'):
+                     'HEADERS', 'INSPECT_FAILURE', 'COMPILER_FAILURE', 'PARTIAL_BINARY',
+                     'ECHO_ARMV7_PREBUILT_DIR'):
             self.env.pop(name, None)
         self.env.update(COMMAND_LOG=str(self.log), WITNESS=self.witness.as_posix(),
                         CARGO_TARGET_DIR=(self.root / 'output with spaces').as_posix())
         self.env['PATH'] = str(self.bin) + os.pathsep + self.env['PATH']
         self.shell = shutil.which('sh', path=self.env['PATH'])
-        for name in ('cargo', 'rustc', 'file', 'curl', 'wget', 'rustup'):
+        for name in ('cargo', 'rustc', 'file', 'curl', 'wget', 'rustup', 'git'):
             self.tool(self.bin / name)
         self.ndk = self.make_ndk('ndk with spaces')
         self.optional('echo-bridge')
@@ -96,6 +100,34 @@ class BuildEchoTests(unittest.TestCase):
         self.assertNotIn('binary size', result.stdout)
         self.assertEqual([c['name'] for c in self.commands()],
                          ['armv7a-linux-androideabi24-clang', 'rustc', 'cargo'])
+
+    def test_prepared_armv7_build_requires_current_source_and_intact_bytes(self):
+        stage = self.root / 'prepared arm'
+        stage.mkdir()
+        binary = self.stale_binary()
+        source = 'a' * 40
+        payload = b'checked ARMv7 artifact'
+        (stage / 'source').write_text(source + '\n')
+        (stage / 'sha256').write_text(hashlib.sha256(payload).hexdigest() + '\n')
+        (stage / 'echo-bridge').write_bytes(payload)
+        result, commands = self.run_make(ECHO_ARMV7_PREBUILT_DIR=str(stage))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'verified ARMv7 echo-bridge from {source}', result.stdout)
+        self.assertEqual(binary.read_bytes(), payload)
+        self.assertEqual([command['name'] for command in commands], ['git'])
+
+        for entry, contents, diagnostic in [
+                ('source', 'b' * 40, 'belongs to another commit'),
+                ('sha256', '0' * 64, 'digest differs')]:
+            path = stage / entry
+            original = path.read_text()
+            path.write_text(contents + '\n')
+            self.stale_binary()
+            result, _ = self.run_make(ECHO_ARMV7_PREBUILT_DIR=str(stage))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(diagnostic, result.stderr)
+            self.assertFalse(binary.exists())
+            path.write_text(original)
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []

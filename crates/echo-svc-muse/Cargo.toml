@@ -14,7 +14,9 @@ echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
 echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-manual-roots"] }
+# The client takes its own rustls config (use_preconfigured_tls), so no root feature applies here.
+# Use the workspace's reqwest features: one feature set lets every build reuse the embedded Codex crates.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 ring = "0.17"
 rustix = { version = "=1.1.6", features = ["fs", "process"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

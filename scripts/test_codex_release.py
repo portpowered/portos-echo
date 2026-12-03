@@ -124,20 +124,41 @@ class EmbeddedReleaseTests(unittest.TestCase):
             'Path(sys.argv[2], "codex-rs/ready").write_text("prepared")\n'
         )
         version = '0.173.0'
+        os_info = b'[package]\nname = "os_info"\nversion = "3.14.0"\n'
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode='w:gz') as bundle:
+            entry = tarfile.TarInfo('os_info-3.14.0/Cargo.toml')
+            entry.size = len(os_info)
+            bundle.addfile(entry, io.BytesIO(os_info))
+        contents = archive.getvalue()
+        checksum = hashlib.sha256(contents).hexdigest()
 
         def fetch(checkout, commit):
             self.assertEqual(commit, COMMIT)
             workspace = checkout / 'codex-rs'
             workspace.mkdir()
             (workspace / 'Cargo.toml').write_text(f'[workspace.package]\nversion = "{version}"\n')
+            (workspace / 'Cargo.lock').write_text(
+                '[[package]]\nname = "os_info"\nversion = "3.14.0"\n'
+                'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                f'checksum = "{checksum}"\n'
+            )
 
         review = codex_release.embedded_release(self.root, False)
-        with mock.patch.object(codex_release, 'fetch_embedded_source', side_effect=fetch) as fetch_source:
+        with mock.patch.object(codex_release, 'fetch_embedded_source', side_effect=fetch) as fetch_source, \
+                mock.patch.object(codex_release, 'fetch', side_effect=lambda _, path: path.write_bytes(contents)) as download:
             source = codex_release.stage_embedded_release(self.root, review)
             self.assertEqual((source / 'codex-rs/ready').read_text(), 'prepared')
+            self.assertEqual((source / 'os-info/Cargo.toml').read_bytes(), os_info)
             self.assertEqual(codex_release.stage_embedded_release(self.root, review), source)
             fetch_source.assert_called_once()
+            download.assert_called_once()
             codex.write_text('import sys\nsys.exit(1)\n')
+            download.side_effect = lambda _, path: path.write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError, 'differs from the locked checksum'):
+                codex_release.stage_embedded_release(self.root, review)
+            self.assertEqual((source / 'os-info/Cargo.toml').read_bytes(), os_info)
+            download.side_effect = lambda _, path: path.write_bytes(contents)
             with self.assertRaises(subprocess.CalledProcessError):
                 codex_release.stage_embedded_release(self.root, review)
             self.assertEqual((source / 'codex-rs/ready').read_text(), 'prepared')
