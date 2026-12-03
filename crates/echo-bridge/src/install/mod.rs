@@ -16,6 +16,8 @@ mod tests;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod transaction;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod volume;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod wake;
 
 const USAGE: &str = "\

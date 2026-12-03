@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
@@ -24,6 +24,7 @@ use super::{
     files::{self, Files, Owner},
     policy::{self, Tool},
     transaction::{self, RebootFailure, Service, Step, System, Volume},
+    volume::{self, Kernel, Marks, Mount},
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -31,6 +32,48 @@ const POLICY_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(super) struct Android {
     runtime: Runtime,
+    marks: Marks,
+}
+
+/// Puts back any block read-only mark the installer cleared, on every exit.
+impl Drop for Android {
+    fn drop(&mut self) {
+        self.marks.restore_all(&mut Host(&self.runtime));
+    }
+}
+
+/// The kernel and toybox, as volume remounts use them.
+struct Host<'a>(&'a Runtime);
+
+impl Kernel for Host<'_> {
+    fn mount(&mut self, volume: Volume) -> Result<Mount> {
+        volume::mount_state(volume)
+    }
+
+    fn remount(&mut self, target: &str, flags: MountFlags) -> Result<()> {
+        mount_remount(target, flags, "").map_err(|_| "remount Athena volume")
+    }
+
+    fn marked(&mut self, device: (u32, u32)) -> Result<bool> {
+        volume::marked(device)
+    }
+
+    fn block_device(&mut self, device: (u32, u32)) -> Result<PathBuf> {
+        volume::block_device(device)
+    }
+
+    fn set_mark(&mut self, device: &Path, readonly: bool) -> Result<()> {
+        let option = Path::new(if readonly { "--setro" } else { "--setrw" });
+        command(
+            self.0,
+            Path::new("/system/bin/blockdev"),
+            &[option, device],
+            1024,
+            DEADLINE,
+            "set Athena block device read-only mark",
+        )
+        .map(drop)
+    }
 }
 
 pub(super) fn run(request: Request<'_>) -> Result<String> {
@@ -61,6 +104,7 @@ impl Android {
                 .enable_all()
                 .build()
                 .map_err(|_| "open installer command loop")?,
+            marks: Marks::default(),
         };
         let model = android.property("ro.product.device")?;
         let build = android.property("ro.build.display.id")?;
@@ -105,37 +149,48 @@ impl Android {
         deadline: Duration,
         failure: &'static str,
     ) -> Result<String> {
-        self.runtime.block_on(async {
-            let mut child = Command::new(tool)
-                .args(args)
-                .env_clear()
-                .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
-                .env("ANDROID_ROOT", "/system")
-                .env("ANDROID_DATA", "/data")
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|_| failure)?;
-            let output = child.stdout.take().ok_or(failure)?;
-            let mut buffer = String::new();
-            let mut reader = output.take(limit + 1);
-            let exchange = async {
-                reader.read_to_string(&mut buffer).await.map_err(|_| failure)?;
-                if buffer.len() as u64 > limit || !child.wait().await.map_err(|_| failure)?.success() {
-                    return Err(failure);
-                }
-                Ok(buffer)
-            };
-            if let Ok(Ok(buffer)) = tokio::time::timeout(deadline, exchange).await {
-                Ok(buffer)
-            } else {
-                let _ = child.kill().await;
-                Err(failure)
-            }
-        })
+        command(&self.runtime, tool, args, limit, deadline, failure)
     }
+}
+
+fn command(
+    runtime: &Runtime,
+    tool: &Path,
+    args: &[&Path],
+    limit: u64,
+    deadline: Duration,
+    failure: &'static str,
+) -> Result<String> {
+    runtime.block_on(async {
+        let mut child = Command::new(tool)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
+            .env("ANDROID_ROOT", "/system")
+            .env("ANDROID_DATA", "/data")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| failure)?;
+        let output = child.stdout.take().ok_or(failure)?;
+        let mut buffer = String::new();
+        let mut reader = output.take(limit + 1);
+        let exchange = async {
+            reader.read_to_string(&mut buffer).await.map_err(|_| failure)?;
+            if buffer.len() as u64 > limit || !child.wait().await.map_err(|_| failure)?.success() {
+                return Err(failure);
+            }
+            Ok(buffer)
+        };
+        if let Ok(Ok(buffer)) = tokio::time::timeout(deadline, exchange).await {
+            Ok(buffer)
+        } else {
+            let _ = child.kill().await;
+            Err(failure)
+        }
+    })
 }
 
 impl Tool for Android {
@@ -151,17 +206,11 @@ impl Tool for Android {
 
 impl System for Android {
     fn readonly(&mut self, volume: Volume) -> Result<bool> {
-        Ok(mount_state(volume)?.1.contains(MountFlags::RDONLY))
+        Ok(volume::mount_state(volume)?.flags.contains(MountFlags::RDONLY))
     }
 
     fn remount(&mut self, volume: Volume, readonly: bool) -> Result<()> {
-        let (target, mut flags) = mount_state(volume)?;
-        flags.set(MountFlags::RDONLY, readonly);
-        mount_remount(&target, flags, "").map_err(|_| "remount Athena volume")?;
-        if self.readonly(volume)? != readonly {
-            return Err("verify Athena remount");
-        }
-        Ok(())
+        self.marks.remount(&mut Host(&self.runtime), volume, readonly)
     }
 
     fn service(&mut self, name: &'static str) -> Result<Service> {
@@ -235,41 +284,4 @@ impl System for Android {
         let _ = writeln!(std::io::stderr(), "echo-bridge install: {status} {step:?}");
         Ok(())
     }
-}
-
-fn mount_state(volume: Volume) -> Result<(String, MountFlags)> {
-    let prefix = match volume {
-        Volume::System => "/system",
-        Volume::Vendor => "/vendor",
-    };
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").map_err(|_| "read Athena mounts")?;
-    let (mount, options) = mountinfo
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_ascii_whitespace();
-            let mount = fields.nth(4)?;
-            let flags = fields.next()?;
-            ((mount == prefix) || (mount == "/" && volume == Volume::System)).then_some((mount, flags))
-        })
-        .max_by_key(|(mount, _)| mount.len())
-        .ok_or("unsupported Athena mounts")?;
-    let mut flags = MountFlags::empty();
-    for option in options.split(',') {
-        flags |= match option {
-            "ro" => MountFlags::RDONLY,
-            "nosuid" => MountFlags::NOSUID,
-            "nodev" => MountFlags::NODEV,
-            "noexec" => MountFlags::NOEXEC,
-            "noatime" => MountFlags::NOATIME,
-            "nodiratime" => MountFlags::NODIRATIME,
-            "relatime" => MountFlags::RELATIME,
-            "strictatime" => MountFlags::STRICTATIME,
-            "lazytime" => MountFlags::LAZYTIME,
-            "sync" => MountFlags::SYNCHRONOUS,
-            "dirsync" => MountFlags::DIRSYNC,
-            "rw" | "seclabel" => MountFlags::empty(),
-            _ => return Err("unsupported Athena mount option"),
-        };
-    }
-    Ok((mount.to_owned(), flags))
 }
