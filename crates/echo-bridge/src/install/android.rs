@@ -27,12 +27,17 @@ use super::{
     volume::{self, Kernel, Marks, Mount},
 };
 
+mod fork_tree;
+
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLICY_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(super) struct Android {
     runtime: Runtime,
     marks: Marks,
+    /// The boot lock, held from parking a supervisor that was not running
+    /// until resuming, so init cannot start one in between.
+    pub(super) supervisor: Option<File>,
 }
 
 /// Puts back any block read-only mark the installer cleared, on every exit.
@@ -89,7 +94,19 @@ pub(super) fn run(request: Request<'_>) -> Result<String> {
     let mut android = Android::open()?;
     match request {
         Request::Activate(input) => transaction::run(&files, &mut android, input).map(str::to_owned),
+        Request::Repair(stage) => transaction::repair::run(&files, &mut android, &files.path(stage)).map(str::to_owned),
         Request::Lifecycle(action, reboot) => transaction::lifecycle::run_public(&files, &mut android, action, reboot),
+    }
+}
+
+/// Maps `init.svc.*`. A service init is about to start again counts as
+/// running: stopping it stops the restart, and restoring it starts it.
+fn service_state(property: &str) -> Result<Service> {
+    match property {
+        "running" | "restarting" => Ok(Service::Running),
+        "stopped" => Ok(Service::Stopped),
+        "" => Ok(Service::Absent),
+        _ => Err("unknown legacy init service state"),
     }
 }
 
@@ -105,6 +122,7 @@ impl Android {
                 .build()
                 .map_err(|_| "open installer command loop")?,
             marks: Marks::default(),
+            supervisor: None,
         };
         let model = android.property("ro.product.device")?;
         let build = android.property("ro.build.display.id")?;
@@ -214,12 +232,7 @@ impl System for Android {
     }
 
     fn service(&mut self, name: &'static str) -> Result<Service> {
-        match self.property(&format!("init.svc.{name}"))?.as_str() {
-            "running" => Ok(Service::Running),
-            "stopped" => Ok(Service::Stopped),
-            "" => Ok(Service::Absent),
-            _ => Err("unknown legacy init service state"),
-        }
+        service_state(&self.property(&format!("init.svc.{name}"))?)
     }
 
     fn set_service(&mut self, name: &'static str, state: Service) -> Result<()> {
@@ -243,6 +256,10 @@ impl System for Android {
             std::thread::sleep(Duration::from_millis(50));
         }
         Err("legacy init service did not settle")
+    }
+
+    fn stop_fork_tree(&mut self) -> Result<()> {
+        fork_tree::stop(Path::new("/proc"), &fork_tree::ROOTS, DEADLINE).map(drop)
     }
 
     fn label(&mut self, path: &Path, original: Option<&Path>) -> Result<()> {
@@ -283,5 +300,19 @@ impl System for Android {
         let status = if restoring { "restored" } else { "completed" };
         let _ = writeln!(std::io::stderr(), "echo-bridge install: {status} {step:?}");
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{Service, service_state};
+
+    #[test]
+    fn t3_a2_device_install_counts_restarting_service_as_running() {
+        assert_eq!(service_state("running"), Ok(Service::Running));
+        assert_eq!(service_state("restarting"), Ok(Service::Running));
+        assert_eq!(service_state("stopped"), Ok(Service::Stopped));
+        assert_eq!(service_state(""), Ok(Service::Absent));
+        assert!(service_state("paused").is_err());
     }
 }

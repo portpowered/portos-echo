@@ -13,6 +13,9 @@ pub use muse::{
 #[path = "screen_settings_openai.rs"]
 mod openai;
 pub use openai::{OpenAiAccountV2, OpenAiApiKeyInput, OpenAiApiKeyRequestV2, OpenAiApiKeyStatusV2, OpenAiLinkStatusV2};
+#[path = "screen_settings_screen.rs"]
+mod screen;
+pub use screen::{CaptionReadingsV2, ScreenPatchV2, ScreenValuesV2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -240,6 +243,9 @@ pub struct SettingsFieldsV2 {
     #[schemars(with = "MusePatchV2")]
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub muse: Option<MusePatchV2>,
+    #[schemars(with = "ScreenPatchV2")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub screen: Option<ScreenPatchV2>,
 }
 
 impl SettingsFieldsV2 {
@@ -262,6 +268,10 @@ impl SettingsFieldsV2 {
             && self.home.as_ref().is_none_or(|home| distinct(&home.agent_tools))
             && self.portos.as_ref().is_none_or(PortosPermissionsPatchV2::valid_shape)
             && self.muse.as_ref().is_none_or(MusePatchV2::valid_shape)
+            && self
+                .screen
+                .as_ref()
+                .is_none_or(|screen| screen != &ScreenPatchV2::default())
     }
 }
 
@@ -302,6 +312,9 @@ pub struct SettingsValuesV2 {
     #[schemars(with = "HomeSettingsV2")]
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub home: Option<HomeSettingsV2>,
+    #[schemars(with = "ScreenValuesV2")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub screen: Option<ScreenValuesV2>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

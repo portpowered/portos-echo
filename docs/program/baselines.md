@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 3
 status: active; measured facts, each with its date and source
 ---
 
@@ -347,6 +347,42 @@ recordings were deleted after analysis.
 | Barge-in | the mouth is shut within 30 ms of hassmic's flush and no mouth still shows after it |
 | Speaking clip showing after a reply, before the fix | about 0.4 s of its own mouth animation, starting 0.5 s after every reply and barge-in; after the fix at most one frame as the next clip eases in |
 | Ring camera | its sound leads its picture by about 180 to 200 ms; its microphone is ducked while its speaker plays; the wake earcon, written to a cold output, is heard up to 85 ms later than the kernel's timestamps say |
+
+## CJK fonts on the Echo (2026-12-03)
+
+Probed read-only by the coordinator with the commands in the captions design (section 7.2) for captions phase 6.
+The Echo already has CJK fonts, so captions build no font into the binary; the page sets `lang` on each line and the
+system fallback picks the glyph forms.
+
+| Fact | Value |
+| --- | --- |
+| `/system/fonts/NotoSansCJK-Regular.ttc` | present, owner root, mode 644, 19,474,972 bytes |
+| Other CJK fonts in `/system/fonts` | `NotoSerifCJK-Regular.ttc`, `NotoSansJP-Regular.otf`, `NotoSansHans-Regular.otf`; no `DroidSansFallback` |
+| Files in `/system/fonts` | 347 |
+| `/system/etc/fonts.xml` fallback | lang `zh-Hans` to `NotoSansCJK-Regular.ttc` index 2, `zh-Hant zh-Bopo` index 3, `ja` index 0, `ko` index 1; `NotoSerifCJK-Regular.ttc` is the serif fallback |
+
+## CJK fonts on the test hosts (2026-12-03)
+
+Checked for captions phase 7, so the CJK render rubric and the readings e2e draw real glyphs off the Echo too. No
+font package is added: Playwright's own `--with-deps` already brings CJK fonts.
+
+| Fact | Value |
+| --- | --- |
+| Hosted CI (`ubuntu-latest`, Ubuntu 24.04) | Every job that runs the page provisions Chromium with `npx --offline playwright install --with-deps chromium` (`.github/workflows/ci.yml`, `xtask/src/ci_parity/shards.rs`). Playwright 1.62.1's `ubuntu24.04-x64` (and `ubuntu22.04-x64`) dependency list installs `fonts-ipafont-gothic` and `fonts-wqy-zenhei`, with `fonts-noto-color-emoji`, `fonts-unifont`, `fonts-liberation`, `fonts-freefont-ttf` and others |
+| pe-ci (Ubuntu 24.04.5) | `fonts-ipafont-gothic`, `fonts-wqy-zenhei` and `fonts-unifont` installed. `fc-list :lang=ja`: IPAGothic, IPAPGothic, WenQuanYi Zen Hei Mono, Unifont-JP; `:lang=ko` and `:lang=zh`: WenQuanYi Zen Hei, Unifont |
+| Without them | The strip's glyph check reports the line's characters missing and shows the Latin notice; the CJK render test and the readings e2e then fail by name ("no tofu", "has no font for it") rather than pass on blank boxes |
+
+## Caption readings in the binary (2026-12-03)
+
+Measured for captions phases 5 and 6 (`echo-ruby`, PRs #415 and #419). Accepted by the coordinator for now; shrinking
+it is an open item in the captions design (section 7.4).
+
+| Fact | Value |
+| --- | --- |
+| Stripped armv7 `echo-bridge`, main before readings (`86e19f8b`) | 17,410,980 bytes |
+| With the reading tables linked (#419) | 19,399,460 bytes (+1,988,480) |
+| Per language (crate size examples, armv7 stripped) | Japanese +1,418,936; Chinese +479,608; Korean +76,360 |
+| Resident after the first sentence (x86_64 host) | Japanese +832 kB, Chinese +396 kB, Korean +0; clean file-backed pages, heap +12 kB |
 
 ## Milestones
 

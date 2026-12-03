@@ -38,18 +38,28 @@ async fn flood(script: Script, screen: &VoiceScreen) {
 }
 
 async fn full() {
-    let stage = Stage::open(Settings {
-        captions: true,
-        linger_ms: 700,
-    })
-    .await;
+    let stage = Stage::open(Settings::new(true, 700)).await;
     // The stalled page: a small receive buffer, asked for captions, never read.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(4096).unwrap();
     let mut stalled = socket.connect(stage.address).await.unwrap();
     page::ask(&mut stalled, true).await;
+    // A page that keeps reading, beside it.
+    let browser = Browser::open(stage.address).await;
     let screen = &stage.screen;
     Box::pin(stage.call(|script| flood(script, screen))).await;
+    browser.emptied(1).await;
+    let shown = browser.shown();
+    browser.close().await;
+    browser::bounded(&shown, &["Ultraviolet"]);
+    let flooded = shown.iter().filter(|change| !change.lines.is_empty()).count();
+    writeln!(
+        std::io::stdout(),
+        "CAPTIONS page full queue: changes={} shown={flooded}",
+        shown.len()
+    )
+    .unwrap();
+    assert!(flooded > 0 && shown.last().unwrap().lines.is_empty());
     let last = UiState::Ready {
         message: "synthetic end".into(),
     };
@@ -76,7 +86,10 @@ async fn full() {
     counted(&rows[0], captions.len(), frames.len());
 }
 
-/// Captions were dropped and counted, and the row has the reply's counts.
+/// The stalled page lost captions, and the row has the reply's counts. The
+/// row's `dropped` counts captions no screen took; the page reading beside
+/// the stalled one takes most of them, so how many is a matter of scheduling
+/// and only its bound is checked.
 fn counted(row: &Value, read: usize, frames: usize) {
     let total = u64::try_from(BATCHES * PER_BATCH).unwrap();
     let dropped = row["dropped"].as_u64().unwrap();
@@ -86,7 +99,7 @@ fn counted(row: &Value, read: usize, frames: usize) {
         row["lines"],
     )
     .unwrap();
-    assert!(dropped > 0 && read < BATCHES * PER_BATCH);
+    assert!(read < BATCHES * PER_BATCH && dropped <= total);
     let counts = (row["lines"].as_u64(), row["pieces"].as_u64());
     assert_eq!(counts, (Some(total), Some(total + 1)));
     let flags = (row["taken"].clone(), row["lang"].clone(), row["annotated"].clone());

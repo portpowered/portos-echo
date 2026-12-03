@@ -731,3 +731,76 @@ main.settings-open {
 .pack-date {
     margin: 0;
 }
+/* The agent's speech, timed to its sound: page chrome over the face, clear of
+   the clock (the script places it), at most two lines with the newest at the
+   bottom. Ruby readings get room above their line. The backing's top and
+   bottom are borders, not padding: overflow clips at the padding box, so an
+   older line never shows through the backing above the two that fit. */
+.caption-strip {
+    position: fixed;
+    left: 24px;
+    right: 24px;
+    bottom: 16px;
+    z-index: 2;
+    box-sizing: border-box;
+    width: fit-content;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    max-height: calc(2lh + 16px);
+    overflow: hidden;
+    margin-inline: auto;
+    padding: 0 20px;
+    border-block: 8px solid
+        color-mix(in srgb, var(--color-background) 80%, transparent);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--color-background) 80%, transparent)
+        padding-box;
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-size: 30px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms ease-out;
+}
+.caption-strip:empty {
+    visibility: hidden;
+}
+.caption-strip[data-shown] {
+    opacity: 1;
+}
+/* The page's own p rule sets each line's line height, so ruby room goes on
+   the lines too. The line box holds a reading's em box only; the padding
+   keeps the rest of its font's ascent inside the strip, never clipped. */
+.caption-strip[data-ruby],
+.caption-strip[data-ruby] .caption-line {
+    line-height: 2;
+}
+.caption-strip[data-ruby] {
+    max-height: calc(2lh + 20px);
+    padding-top: 4px;
+}
+.caption-line {
+    margin: 0;
+    /* The strip's size and line height, not the page's own p rule. */
+    font: inherit;
+    overflow-wrap: anywhere;
+}
+.caption-strip ruby {
+    ruby-position: over;
+}
+.caption-strip rt {
+    font-size: 0.5em;
+    font-weight: 500;
+}
+.screen-presentation[hidden] ~ .caption-strip {
+    display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .caption-strip {
+        transition: none;
+    }
+}

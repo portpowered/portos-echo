@@ -60,6 +60,29 @@ pub(super) fn park(files: &Files<'_>) -> Result<()> {
     wait_for_park(files, None)
 }
 
+/// Parks for a supervisor that is not running; the caller holds its lock.
+/// Writes the acknowledgement it would have written, after the same check.
+pub(super) fn park_down(files: &Files<'_>) -> Result<()> {
+    if super::observations::children_running(files)? {
+        return Err("A2 children are still active");
+    }
+    request_park(files)?;
+    let run = run_dir(files)?;
+    match unix::unlinkat(&run, layout::FINISHED, AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => (),
+        Err(_) => return Err("replace park acknowledgement"),
+    }
+    let fd = unix::openat(
+        &run,
+        layout::FINISHED,
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| "acknowledge park")?;
+    (files.set_owner)(&File::from(fd), CORE)?;
+    parked(files)
+}
+
 pub(super) fn park_fresh(files: &Files<'_>) -> Result<()> {
     let run = run_dir(files)?;
     let previous = match unix::statat(&run, layout::FINISHED, AtFlags::SYMLINK_NOFOLLOW) {

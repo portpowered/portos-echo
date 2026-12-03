@@ -251,7 +251,15 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
         web.setVisibility(View.INVISIBLE);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setMediaPlaybackRequiresUserGesture(NavigationGuard.MEDIA_NEEDS_GESTURE);
+        web.getSettings().setSupportMultipleWindows(NavigationGuard.MULTIPLE_WINDOWS);
+        web.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         web.setWebViewClient(new WebViewClient() {
+            // minSdk 28: WebView calls this overload; its default would fall back to the String one.
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String target = request.getUrl() == null ? null : request.getUrl().toString();
+                return !NavigationGuard.allows(url.expose(), target, request.isForMainFrame());
+            }
             @Override public void onPageStarted(WebView view, String location, Bitmap icon) {
                 if (view != web) return;
                 trustedDocument = null;

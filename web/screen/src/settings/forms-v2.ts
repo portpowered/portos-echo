@@ -1,4 +1,4 @@
-import { groups, searchModes, speeds } from "./api-v2";
+import { groups, readingModes, searchModes, speeds } from "./api-v2";
 import { actions, element, field } from "./forms";
 import type { Save, Track } from "./forms";
 import type { PatchV2, SnapshotV2 } from "./api";
@@ -144,4 +144,61 @@ export function portosForm(
     });
     section.append(form);
     return section;
+}
+
+const readingLabels = { auto: "Auto", off: "Off" } as const;
+const CAPTIONS_HINT =
+    "Readings show pronunciation above Chinese, Japanese and Korean captions. Caption changes apply when the bridge restarts.";
+
+// The agent's speech captions, when the bridge reports them. Only the leaves
+// the operator changed are sent; an accepted save becomes the new baseline.
+export function captionsSection(
+    settings: SnapshotV2["settings"],
+    save: Save<PatchV2>,
+    track: Track,
+    wrap: (title: string, body: HTMLElement) => HTMLElement,
+) {
+    if (!settings.screen) return [];
+    const saved = { ...settings.screen };
+    const form = element("form");
+    const shown = element("input");
+    shown.type = "checkbox";
+    shown.checked = saved.captions;
+    const readings = element("select");
+    for (const mode of readingModes) {
+        const option = element("option", readingLabels[mode]);
+        option.value = mode;
+        readings.append(option);
+    }
+    readings.value = saved.caption_readings;
+    const hint = element("p", CAPTIONS_HINT);
+    hint.className = "settings-hint";
+    form.append(
+        field("Show captions", shown),
+        field("Caption readings", readings),
+        hint,
+        actions(element("button", "Save captions")),
+    );
+    function edits(): NonNullable<PatchV2["screen"]> {
+        const patch: NonNullable<PatchV2["screen"]> = {};
+        if (shown.checked !== saved.captions) patch.captions = shown.checked;
+        const mode = readingModes.find((mode) => mode === readings.value);
+        if (mode && mode !== saved.caption_readings)
+            patch.caption_readings = mode;
+        return patch;
+    }
+    async function submit() {
+        const patch = edits();
+        const accepted = await save(
+            Object.keys(patch).length ? { screen: patch } : {},
+        );
+        if (accepted) Object.assign(saved, patch);
+        return accepted;
+    }
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void submit();
+    });
+    track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
+    return [wrap("Captions", form)];
 }

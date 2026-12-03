@@ -10,8 +10,10 @@ mkdir -p "$out"
 src="$root/apps/echo-screen/src/org/portos/echoscreen"
 javac --release 8 -d "$out" "$src/Secret.java" "$src/RetryPolicy.java" \
   "$src/ScreenConfig.java" "$src/ScreenLoad.java" "$src/CameraPairing.java" "$src/CameraWire.java" \
-  "$src/StillCapture.java" "$src/NativeCameraClient.java" "$root/tests/echo-screen/ScreenTest.java" \
+  "$src/StillCapture.java" "$src/NativeCameraClient.java" "$src/NavigationGuard.java" \
+  "$root/tests/echo-screen/ScreenTest.java" "$root/tests/echo-screen/NavigationGuardTest.java" \
   "$root/tests/echo-screen/CameraTest.java" "$root/tests/echo-screen/StillCaptureTest.java"
 java -cp "$out" org.portos.echoscreen.ScreenTest
+java -cp "$out" org.portos.echoscreen.NavigationGuardTest
 java -cp "$out" org.portos.echoscreen.CameraTest "$root/tests/echo-screen/camera-vectors.tsv"
 java -cp "$out" org.portos.echoscreen.StillCaptureTest

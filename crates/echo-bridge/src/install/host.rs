@@ -116,6 +116,12 @@ impl Lifecycle for android::Android {
     }
 
     fn park(&mut self, files: &Files<'_>) -> Result<()> {
+        // With no supervisor to acknowledge, park on its behalf under its lock.
+        if let Some(lock) = transaction::repair::supervisor_down(files)? {
+            private::park_down(files)?;
+            self.supervisor = Some(lock);
+            return Ok(());
+        }
         private::park_fresh(files)
     }
 
@@ -124,7 +130,9 @@ impl Lifecycle for android::Android {
     }
 
     fn resume(&mut self, files: &Files<'_>) -> Result<()> {
-        private::resume(files)
+        let resumed = private::resume(files);
+        self.supervisor = None;
+        resumed
     }
 
     fn restore_boot_effects(&mut self, _files: &Files<'_>) -> Result<()> {

@@ -46,7 +46,7 @@ const LINGER: Duration = Duration::from_millis(2500);
 
 fn strip() -> (Strip, Sink) {
     let sink = Sink::default();
-    (Strip::new(Box::new(sink.clone()), LINGER), sink)
+    (Strip::new(Box::new(sink.clone()), LINGER, &echo_ruby::Builtin), sink)
 }
 
 fn piece(anchor: u64, text: &str, done: bool, at: Instant) -> Piece {
@@ -245,4 +245,100 @@ fn an_untaken_event_is_counted_as_dropped_and_a_late_transcript_shows_at_settle(
     let row = &strip.take_rows()[0];
     assert_eq!((row["dropped"].clone(), row["taken"].clone()), (json!(3), json!(true)));
     assert_eq!(row["cleared"], json!(["end"]));
+}
+
+/// Each line event's language and segments.
+fn annotated(sink: &Sink) -> Vec<(u64, CaptionLang, Vec<CaptionSegment>)> {
+    std::mem::take(&mut *sink.events.lock().unwrap())
+        .into_iter()
+        .filter_map(|event| match event.body {
+            CaptionBody::Line {
+                line, lang, segments, ..
+            } => Some((line, lang, segments)),
+            CaptionBody::Clear => None,
+        })
+        .collect()
+}
+
+fn ruby(text: &str, reading: &str) -> CaptionSegment {
+    CaptionSegment::Ruby {
+        text: text.into(),
+        reading: reading.into(),
+    }
+}
+
+fn bare(text: &str) -> CaptionSegment {
+    CaptionSegment::Text { text: text.into() }
+}
+
+#[test]
+fn each_line_carries_its_language_and_readings_and_the_row_counts_its_last_form() {
+    let (mut strip, sink) = strip();
+    let now = Instant::now();
+    // 今日 alone reads as Chinese; the whole sentence is Japanese.
+    strip.piece(piece(0, "今日", false, now));
+    strip.piece(piece(1, "は家で。 Fine. ", false, now));
+    strip.piece(piece(2, "我爱Rust！", false, now));
+    strip.audio(handed(1, 3, 0, now), now);
+    let lines = annotated(&sink);
+    assert_eq!(
+        lines[0],
+        (0, CaptionLang::ZhHans, vec![ruby("今", "jīn"), ruby("日", "rì")])
+    );
+    assert_eq!(
+        lines[1],
+        (
+            0,
+            CaptionLang::Ja,
+            vec![ruby("今日", "きょう"), bare("は"), ruby("家", "いえ"), bare("で。")]
+        )
+    );
+    assert_eq!(lines[2], (1, CaptionLang::Und, vec![bare("Fine.")]));
+    assert_eq!(lines.last().unwrap().1, CaptionLang::ZhHans);
+    strip.end(now);
+    let row = &strip.take_rows()[0];
+    assert_eq!(
+        (row["lines"].clone(), row["annotated"].clone(), row["lang"].clone()),
+        (json!(3), json!(2), json!(["und", "ja", "zh-hans"]))
+    );
+}
+
+#[test]
+fn with_readings_off_lines_are_bare_but_keep_their_language() {
+    let sink = Sink::default();
+    let mut strip = Strip::new(Box::new(sink.clone()), LINGER, &echo_ruby::Bare);
+    let now = Instant::now();
+    strip.piece(piece(0, "안녕하세요, 같이 갈까요?", true, now));
+    strip.audio(handed(1, 1, 0, now), now);
+    assert_eq!(
+        annotated(&sink),
+        [(0, CaptionLang::Ko, vec![bare("안녕하세요, 같이 갈까요?")])]
+    );
+    strip.end(now);
+    let row = &strip.take_rows()[0];
+    assert_eq!(
+        (row["annotated"].clone(), row["lang"].clone()),
+        (json!(0), json!(["ko"]))
+    );
+}
+
+/// Pretends to read every line, with segments that do not spell it.
+struct Wrong;
+
+impl echo_ruby::Annotator for Wrong {
+    fn annotate(&self, _: &str) -> (CaptionLang, Vec<CaptionSegment>) {
+        (CaptionLang::Ja, vec![ruby("違う", "ちがう")])
+    }
+}
+
+#[test]
+fn segments_that_do_not_spell_the_line_fall_back_to_its_bare_text() {
+    let sink = Sink::default();
+    let mut strip = Strip::new(Box::new(sink.clone()), LINGER, &Wrong);
+    let now = Instant::now();
+    strip.piece(piece(0, "Kept as said.", true, now));
+    strip.audio(handed(1, 1, 0, now), now);
+    assert_eq!(annotated(&sink), [(0, CaptionLang::Ja, vec![bare("Kept as said.")])]);
+    assert!(spells(&[bare("ab"), ruby("c", "x")], "abc"));
+    assert!(!spells(&[bare("ab")], "abc") && !spells(&[bare("abcd")], "abc"));
 }

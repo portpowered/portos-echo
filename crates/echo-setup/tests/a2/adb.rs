@@ -54,6 +54,9 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
         writeln!(io::stdout(), "1")?;
         return Ok(true);
     }
+    if repair(root, command)? {
+        return Ok(true);
+    }
     if command.contains(" install --magiskpolicy ") {
         if root.join("a2-install-failed").exists() {
             std::process::exit(1);
@@ -67,6 +70,28 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
         return Ok(false);
     };
     installed(root, operation)?;
+    Ok(true)
+}
+
+/// The never-ran probe and the staged binary's repair.
+fn repair(root: &Path, command: &str) -> io::Result<bool> {
+    if command.starts_with("h=/system/etc/init/portos-echo.rc; ") {
+        let state = if root.join("repairable").exists() {
+            "repairable"
+        } else {
+            "installed"
+        };
+        writeln!(io::stdout(), "{state}")?;
+        return Ok(true);
+    }
+    if !command.contains(" install --repair ") {
+        return Ok(false);
+    }
+    if root.join("a2-install-failed").exists() {
+        std::process::exit(1);
+    }
+    fs::write(root.join("a2-installed"), "0.2.0\n")?;
+    writeln!(io::stdout(), "echo-bridge install: repaired")?;
     Ok(true)
 }
 

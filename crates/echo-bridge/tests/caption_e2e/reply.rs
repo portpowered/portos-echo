@@ -54,27 +54,17 @@ async fn caption_e2e_reply_shows_sentences_with_their_audio_and_lingers() {
 }
 
 async fn reply() {
-    let stage = Stage::open(Settings {
-        captions: true,
-        linger_ms: LINGER_MS,
-    })
-    .await;
+    let stage = Stage::open(Settings::new(true, LINGER_MS)).await;
     let page = stage.page(true).await;
     let plain = stage.page(false).await;
-    let wire = Box::pin(stage.call(answer)).await;
+    let browser = Browser::open(stage.address).await;
+    let (wire, ()) = tokio::join!(Box::pin(stage.call(answer)), mid_answer(&browser));
     page.cleared(1).await;
-    let captions = page.captions();
-    // 1. The text is the sentences, in order, each line ending done.
-    assert_eq!(page::lines(&captions, 0), whole());
-    // 2. No sentence shows before its audio is handed over and heard.
-    shown_with_audio(&captions, &wire);
-    // 4. The linger clears it.
-    lingered(&captions, &wire);
-    assert!(captions.last().unwrap().line.is_none(), "nothing after the clear");
-    // 5. The user's words reach no screen; 6. a stream that did not ask has no captions.
-    assert!(!page.holds("Ultraviolet") && !plain.holds("Ultraviolet"));
-    assert_eq!(plain.captions().len(), 0);
-    assert_ne!(plain.frames().len(), 0);
+    browser.emptied(1).await;
+    browser.shot("reply-after").await;
+    on_the_page(&browser.shown(), &wire);
+    browser.close().await;
+    on_the_stream(&page, &plain, &wire);
     page.stop();
     plain.stop();
     let rows = replies(&stage.finish(&words()).await);
@@ -82,6 +72,62 @@ async fn reply() {
     let row = &rows[0];
     row_is(row, 4, 9, 0, &["linger"]);
     writeln!(std::io::stdout(), "CAPTIONS reply row: {row}").unwrap();
+}
+
+/// Items 1, 2, 4, 5 and 6 on the paired stream.
+fn on_the_stream(page: &Page, plain: &Page, wire: &Wire) {
+    let captions = page.captions();
+    // 1. The text is the sentences, in order, each line ending done.
+    assert_eq!(page::lines(&captions, 0), whole());
+    // 2. No sentence shows before its audio is handed over and heard.
+    shown_with_audio(&captions, wire);
+    // 4. The linger clears it.
+    lingered(&captions, wire);
+    assert!(captions.last().unwrap().line.is_none(), "nothing after the clear");
+    // 5. The user's words reach no screen; 6. a stream that did not ask has no captions.
+    assert!(!page.holds("Ultraviolet") && !plain.holds("Ultraviolet"));
+    assert_eq!(plain.captions().len(), 0);
+    assert_ne!(plain.frames().len(), 0);
+}
+
+/// The rubric's mid-answer screenshot: two sentences on the strip.
+async fn mid_answer(browser: &Browser) {
+    browser.until(|shown| shown.lines.len() == 2).await;
+    browser.shot("reply-mid").await;
+}
+
+/// Items 1, 2, 4 and 5 on the page's DOM: the sentences in order, at most
+/// two at once, each shown with its audio, gone a linger after the audio.
+fn on_the_page(shown: &[browser::Shown], wire: &Wire) {
+    browser::bounded(shown, &["Ultraviolet"]);
+    assert_eq!(browser::completed(shown, &whole()), whole());
+    let leads = page_leads(shown, wire);
+    let end = echo::arrived(wire, "audio-stop").unwrap() + Duration::from_millis(REPLY_LEAD_MS.into());
+    let cleared = ms(end, browser::emptied(shown, shown[0].at));
+    writeln!(
+        std::io::stdout(),
+        "CAPTIONS page reply: shown_after_heard_ms={leads:?} cleared_after_audio_end_ms={cleared} changes={}",
+        shown.len()
+    )
+    .unwrap();
+    within_audio(&leads);
+    assert!(
+        (cleared - i64::from(LINGER_MS)).abs() <= CLEAR_ALLOWANCE_MS,
+        "the page cleared {cleared} ms after the audio"
+    );
+}
+
+/// No line before its audio is heard, nor later than its play-out allows.
+fn within_audio(leads: &[i64]) {
+    for lead in leads {
+        assert!(
+            *lead >= -CLOCK_ALLOWANCE_MS,
+            "a line showed {lead} ms before its audio was heard"
+        );
+        // The Echo holds up to the reply lead before it plays what it was handed.
+        let late = i64::from(REPLY_LEAD_MS) + CLEAR_ALLOWANCE_MS;
+        assert!(*lead <= late, "a line showed {lead} ms after its audio was heard");
+    }
 }
 
 /// One clear, the last event, `caption_linger_ms` after the reply's audio
@@ -132,35 +178,47 @@ fn shown_with_audio(captions: &[page::Caption], wire: &Wire) {
         "CAPTIONS shown_after_heard_ms={leads:?} delay_ms={DELAY_MS}"
     )
     .unwrap();
-    for lead in leads {
-        assert!(
-            lead >= -CLOCK_ALLOWANCE_MS,
-            "a line showed {lead} ms before its audio was heard"
-        );
-        // The Echo holds up to the reply lead before it plays what it was handed.
-        let late = i64::from(REPLY_LEAD_MS) + CLEAR_ALLOWANCE_MS;
-        assert!(lead <= late, "a line showed {lead} ms after its audio was heard");
-    }
+    within_audio(&leads);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "T3 real Wyoming client, loopback device and screen server"]
 async fn caption_e2e_captions_off_sends_no_caption_events() {
     within(Box::pin(async {
-        let stage = Stage::open(Settings {
-            captions: false,
-            linger_ms: LINGER_MS,
-        })
-        .await;
+        let stage = Stage::open(Settings::new(false, LINGER_MS)).await;
         let page = stage.page(true).await;
+        let browser = Browser::open(stage.address).await;
         Box::pin(stage.call(answer)).await;
-        // 6. With captions off, nothing is sent, even to a stream that asks.
+        // 6. With captions off, nothing is sent, even to a stream that asks,
+        // and the page's strip never changes.
         assert_eq!(page.captions().len(), 0);
         assert_ne!(page.frames().len(), 0);
+        assert_eq!(browser.shown().len(), 0);
+        browser.close().await;
         page.stop();
         let rows = stage.finish(&words()).await;
         assert_eq!(replies(&rows).len(), 0);
-        writeln!(std::io::stdout(), "CAPTIONS off: caption_events=0 caption_rows=0").unwrap();
+        writeln!(
+            std::io::stdout(),
+            "CAPTIONS off: caption_events=0 caption_rows=0 page_changes=0"
+        )
+        .unwrap();
     }))
     .await;
+}
+
+/// How long after its audio was heard each sentence first showed on the page.
+fn page_leads(shown: &[browser::Shown], wire: &Wire) -> Vec<i64> {
+    SENTENCES
+        .iter()
+        .enumerate()
+        .map(|(index, (head, ..))| {
+            let first = shown
+                .iter()
+                .find(|change| change.lines.last().is_some_and(|line| line == head))
+                .expect("each sentence first shows its first piece");
+            let heard = echo::first_at(wire, threshold(index)) + Duration::from_millis(DELAY_MS);
+            ms(heard, first.at)
+        })
+        .collect()
 }

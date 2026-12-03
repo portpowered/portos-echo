@@ -90,6 +90,12 @@ if using `--no-reboot`, then repeat the same command from a retained release exe
 restoration was verified and cleanup finished. Native `echo-setup` performs the reboot and confirmation as part
 of its command.
 
+`echo-bridge install --repair --stage ABSOLUTE_PATH --host-stage --no-reboot` replaces, in place, an A2
+release that never ran: its init hook is one listed in `echo_contracts::a2::REPAIRABLE_HOOK_SHA256`, it kept
+no previous release, and no supervisor holds the boot lock. The result matches a fresh install of the staged
+release. Native `echo-setup install` uses it only in that state, then reboots; every other state goes
+through the installed `bin/boot`.
+
 ## Deferred
 
 - Slot-specific auxiliary assets require changes to the boot role and its fallback contract. A2 updates

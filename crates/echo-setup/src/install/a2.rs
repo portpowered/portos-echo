@@ -31,7 +31,7 @@ pub(super) async fn install(
     let deadline = deadline(options)?;
     instruct("2. Stage and install A2, then wait for reboot.")?;
     let (version, native) = if owner == InstallPath::A2 {
-        resume_for_install(&adb, input, options, &mut instruct, cancelled).await?
+        resume_for_install(&adb, (scratch, input), (options, deadline), &mut instruct, cancelled).await?
     } else {
         let bundle = input.ok_or(Failure("invalid_bundle"))?;
         fresh(&mut adb, scratch, bundle, options.config.as_deref(), policy, deadline).await?;
@@ -59,11 +59,15 @@ pub(super) async fn install(
 
 async fn resume_for_install(
     adb: &Adb,
-    input: Option<&OfflineBundle>,
-    options: &Options,
+    (scratch, input): (&Scratch, Option<&OfflineBundle>),
+    (options, deadline): (&Options, Instant),
     instruct: impl FnMut(&str) -> Result<()>,
     cancelled: &Cancellation,
 ) -> Result<(String, bool)> {
+    if let Some(bundle) = repairable(adb, input).await? {
+        repair_release(adb, scratch, bundle, deadline).await?;
+        return Ok((bundle.version.clone(), bundle.native));
+    }
     let installed = resume(adb, input).await?;
     if options.reclaim_caches == ReclaimCaches::Requested {
         super::disk_preflight::free(adb, options, cancelled).await?;
@@ -89,6 +93,72 @@ async fn fresh(
         return Err(Failure("stop_failed"));
     }
     // Reboot may close adb before returning. Confirm a new completed boot on the retained device.
+    let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
+    rebooted(adb, &boot, deadline).await
+}
+
+/// Prints `repairable` only for an A2 release that never ran: its init hook is
+/// one `bin/boot` could not start from, and it kept no previous release.
+pub(crate) fn repair_probe() -> String {
+    let digests: Vec<_> = echo_contracts::a2::REPAIRABLE_HOOK_SHA256
+        .iter()
+        .map(|digest| format!("{digest}*"))
+        .collect();
+    let digests = digests.join("|");
+    format!(
+        "h=/system/etc/init/portos-echo.rc; i=/data/local/echo/bin/.install; \
+        test ! -L \"$h\" && test -f \"$h\" || {{ echo installed; exit 0; }}; \
+        case \"$(sha256sum < \"$h\")\" in {digests}) ;; *) echo installed; exit 0;; esac; \
+        if test -e /data/local/echo/bin/previous || test -L /data/local/echo/bin/previous \
+        || test -e \"$i/previous.sha256\" || ! grep -q '\"previous_release\":null' \"$i/receipt.json\"; \
+        then echo installed; else echo repairable; fi"
+    )
+}
+
+/// The bundle replaces the installed release in place when that release never
+/// ran. Every other installed state resumes through its own `bin/boot`.
+async fn repairable<'a>(adb: &Adb, input: Option<&'a OfflineBundle>) -> Result<Option<&'a OfflineBundle>> {
+    let Some(bundle) = input else {
+        return Ok(None);
+    };
+    match adb.shell(&repair_probe()).await?.as_str() {
+        "installed\n" => return Ok(None),
+        "repairable\n" => (),
+        _ => return Err(Failure("a2_owner_unverified")),
+    }
+    Ok((owner_version(adb).await? != bundle.version).then_some(bundle))
+}
+
+/// Mirrors a fresh install: the staged release replaces the one that never
+/// ran, then the park request and reboot start it from init.
+async fn repair_release(adb: &Adb, scratch: &Scratch, bundle: &OfflineBundle, deadline: Instant) -> Result<()> {
+    let boot = boot_id(adb).await?;
+    let stage = create_stage(adb, scratch).await?;
+    let staged = format!("{stage}/bundle");
+    let result = async {
+        if bundle.native {
+            super::stage::native(adb, &bundle.root, &scratch.0, &stage, None, None).await?;
+        } else {
+            adb.push(&bundle.root, &staged).await?;
+        }
+        let output = adb
+            .shell(&format!(
+                "set -e; chmod 755 '{staged}/bin/echo-bridge'; \
+                '{staged}/bin/echo-bridge' install --repair --stage '{staged}' --host-stage --no-reboot"
+            ))
+            .await
+            .map_err(|_| Failure("a2_install_failed"))?;
+        if output == "echo-bridge install: repaired\n" {
+            Ok(())
+        } else {
+            Err(Failure("a2_install_failed"))
+        }
+    }
+    .await;
+    clean_stage(adb, &stage).await.and(result)?;
+    if !adb.script("request-park").await?.0 {
+        return Err(Failure("stop_failed"));
+    }
     let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
     rebooted(adb, &boot, deadline).await
 }
@@ -370,4 +440,55 @@ async fn configure_private(
         connection.install_api_key("", key).await?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, path::Path, process::Command};
+
+    /// The hook the first A2 releases wrote, which init could not start.
+    const PRIOR_HOOK: &str = concat!(
+        "service portos_echo_fw /data/local/echo/bin/boot boot firewall\n",
+        "    disabled\n    seclabel u:r:su:s0\non boot\n    start portos_echo_fw\n",
+        "service portos_echo /data/local/echo/bin/boot boot run\n",
+        "    disabled\n    seclabel u:r:su:s0\non property:sys.boot_completed=1\n    start portos_echo\n",
+    );
+    const RECEIPT: &str = r#"{"version":1,"current_release":"0.2.0","previous_release":null}"#;
+
+    type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn probe(root: &Path, hook: &str, receipt: &str, previous: bool) -> Outcome<String> {
+        let _ = fs::remove_dir_all(root);
+        fs::create_dir_all(root.join("system/etc/init"))?;
+        fs::create_dir_all(root.join("data/local/echo/bin/.install"))?;
+        fs::write(root.join("system/etc/init/portos-echo.rc"), hook)?;
+        fs::write(root.join("data/local/echo/bin/.install/receipt.json"), receipt)?;
+        if previous {
+            fs::write(root.join("data/local/echo/bin/previous"), b"retained")?;
+        }
+        let root = root.to_str().ok_or("fixture path")?;
+        let script = super::repair_probe()
+            .replace("/system/", &format!("{root}/system/"))
+            .replace("/data/", &format!("{root}/data/"));
+        let output = Command::new("/bin/sh").arg("-c").arg(script).output()?;
+        assert!(output.status.success());
+        Ok(String::from_utf8(output.stdout)?)
+    }
+
+    #[test]
+    fn a2_repair_probe_accepts_only_a_release_that_never_ran() -> Outcome<()> {
+        let root = std::env::temp_dir().join(format!("echo-setup-repair-probe-{}", std::process::id()));
+        let edited = format!("{PRIOR_HOOK}    oneshot\n");
+        let ran = RECEIPT.replace("null", "\"0.1.0\"");
+        for (hook, receipt, previous, expected) in [
+            (PRIOR_HOOK, RECEIPT, false, "repairable\n"),
+            (edited.as_str(), RECEIPT, false, "installed\n"),
+            (PRIOR_HOOK, ran.as_str(), false, "installed\n"),
+            (PRIOR_HOOK, RECEIPT, true, "installed\n"),
+        ] {
+            assert_eq!(probe(&root, hook, receipt, previous)?, expected);
+        }
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
 }

@@ -36,6 +36,7 @@ echo-camera = { version = "0.1.0", path = "../echo-camera" }
 echo-config = { version = "0.1.0", path = "../echo-config" }
 echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
 echo-live = { version = "0.1.0", path = "../echo-live" }
+echo-ruby = { version = "0.1.0", path = "../echo-ruby" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
 echo-signin = { version = "0.1.0", path = "../echo-signin" }

@@ -13,14 +13,17 @@ use echo_link::{EchoLink, LinkConnector, LinkEvent, LinkEvents};
 use std::sync::{Arc, Mutex};
 use tokio::{sync::mpsc, time::Instant};
 
+mod browser;
 mod clears;
 mod cut;
 mod echo;
 mod full;
 mod page;
+mod readings;
 mod reply;
 mod script;
 
+use browser::Browser;
 use echo::Wire;
 use page::Page;
 use script::Script;
@@ -39,6 +42,18 @@ const CLEAR_ALLOWANCE_MS: i64 = 250;
 struct Settings {
     captions: bool,
     linger_ms: u32,
+    readings: echo_config::CaptionReadings,
+}
+
+impl Settings {
+    /// Captions on or off with readings `auto`, the default.
+    fn new(captions: bool, linger_ms: u32) -> Self {
+        Self {
+            captions,
+            linger_ms,
+            readings: echo_config::CaptionReadings::Auto,
+        }
+    }
 }
 
 /// The runtime's screen with its trace, for one or more calls.
@@ -59,7 +74,7 @@ impl Stage {
             packs: Vec::new(),
             mouth_delay_ms: u16::try_from(DELAY_MS).unwrap(),
             captions: settings.captions,
-            caption_readings: echo_config::CaptionReadings::Auto,
+            caption_readings: settings.readings,
             caption_linger_ms: settings.linger_ms,
         };
         let trace = Trace::open(&directory.path().join("trace.jsonl"), "api_key").unwrap();

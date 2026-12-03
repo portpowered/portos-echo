@@ -329,12 +329,13 @@ const mouthed = {
 test("pack page: a pack without a mouth set speaks with its clip exactly as before", async (t) => {
     const page = await packPage(t);
     await page.locator(".screen-pack").waitFor();
-    // The page asks the screen server for lip sync on its one stream.
+    // The page asks the screen server for lip sync and captions on its one
+    // stream.
     assert.deepEqual(
         await page.evaluate(() =>
             window.streams.map((stream) => new URL(stream.url).search),
         ),
-        ["?token=synthetic-screen-pair&mouth=1"],
+        ["?token=synthetic-screen-pair&mouth=1&captions=1"],
     );
     await send(page, 1, { state: "ready", message: "Ready" });
     await send(page, 2, { state: "speaking" });

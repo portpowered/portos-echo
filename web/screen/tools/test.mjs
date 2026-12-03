@@ -112,6 +112,7 @@ try {
             "--test-timeout=30000",
             "--test-concurrency=2",
             "tests/*.test.mjs",
+            "tests/captions/*.test.mjs",
             "tests/integration/**/*.test.mjs",
             "tests/render-snapshots/*.test.mjs",
         ],
@@ -123,6 +124,10 @@ try {
                 SCREEN_PACK_EYES_FIXTURE: join(packRoot, "0.2.0"),
                 SCREEN_PACK_DEFAULT_FIXTURE: join(packRoot, "0.3.0"),
                 SCREEN_COMPANION_ARCHIVE: companionArchive,
+                // The generated Companion, when this run built it.
+                ...(stagedCompanion === undefined && {
+                    SCREEN_COMPANION_FIXTURE: companionDir,
+                }),
                 SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
             },
         },
