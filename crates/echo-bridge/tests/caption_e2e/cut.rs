@@ -48,18 +48,13 @@ async fn cut() {
     let wire = Box::pin(stage.call(barged)).await;
     page.cleared(2).await;
     let captions = page.captions();
-    let shown: Vec<_> = captions
-        .iter()
-        .map(|caption| (caption.line, caption.text.as_str(), caption.done))
-        .collect();
     // The first piece, whose audio played; the cut's clear; the answer,
     // which lingers out. Nothing whose audio was cut ever shows.
     assert_eq!(
-        shown,
+        settled(&captions),
         [
             (Some(0), FIRST, false),
             (None, "", true),
-            (Some(1), ANSWER, false),
             (Some(1), ANSWER, true),
             (None, "", true),
         ]
@@ -67,7 +62,8 @@ async fn cut() {
     assert!(!page.holds("Never-shown") && !page.holds("Ultraviolet"));
     // 3. The cut clears the strip within the allowance of the flush.
     let flush = echo::arrived(&wire, "hassmic-flush").unwrap();
-    let after = ms(flush, captions[1].arrived);
+    let clear = captions.iter().find(|caption| caption.line.is_none()).unwrap();
+    let after = ms(flush, clear.arrived);
     writeln!(std::io::stdout(), "CAPTIONS cut: cleared_after_flush_ms={after}").unwrap();
     assert!(after.abs() <= CLEAR_ALLOWANCE_MS, "{after} ms");
     page.stop();
@@ -76,4 +72,24 @@ async fn cut() {
     assert_eq!(rows.len(), 2, "one row per reply");
     row_is(&rows[0], 1, 2, 0, &["cut"]);
     row_is(&rows[1], 1, 2, 0, &["linger"]);
+}
+
+/// The events as the page ends up showing them: a newer copy of a line
+/// replaces the one before it. Whether the answer's line also arrives once
+/// before it is done depends on whether the reply's end reaches the caption
+/// task before the line's audio is heard, and a newer copy supersedes one
+/// still queued on the stream; either way the page shows the same text.
+fn settled(captions: &[page::Caption]) -> Vec<(Option<u64>, &str, bool)> {
+    let mut shown: Vec<(Option<u64>, &str, bool)> = Vec::new();
+    for caption in captions {
+        let next = (caption.line, caption.text.as_str(), caption.done);
+        match shown.last_mut() {
+            Some(last) if last.0.is_some() && last.0 == next.0 => {
+                assert!(next.1.starts_with(last.1), "a line's copies only grow");
+                *last = next;
+            }
+            _ => shown.push(next),
+        }
+    }
+    shown
 }
