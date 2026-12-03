@@ -53,10 +53,7 @@ impl Settings {
         let options = &self.options;
         AuthOptions {
             resource_url: options.resource_url.clone(),
-            client_id: match &options.client_id {
-                LinkClient::Explicit(id) => LinkClient::Explicit(id.clone()),
-                LinkClient::Automatic { name } => LinkClient::Automatic { name: name.clone() },
-            },
+            client_id: options.client_id.clone(),
             scopes: options.scopes.clone(),
             storage_dir: options.storage_dir.clone(),
             request_timeout: options.request_timeout,

@@ -31,6 +31,7 @@ echo-agent-loop = { version = "0.1.0", path = "../echo-agent-loop" }
 echo-delegation = { version = "0.1.0", path = "../echo-delegation" }
 echo-mcp-client = { version = "0.1.0", path = "../echo-mcp-client" }
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
+portos-device.workspace = true
 echo-audio = { version = "0.1.0", path = "../echo-audio" }
 echo-camera = { version = "0.1.0", path = "../echo-camera" }
 echo-config = { version = "0.1.0", path = "../echo-config" }

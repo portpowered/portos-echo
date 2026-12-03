@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 3
 status: active; documentation index
 ---
 
@@ -109,6 +109,7 @@ Add each new tracked documentation page to this index in the same change.
 - [A2 rooted Athena installation](adr/0041-a2-rooted-install.md)
 - [A2UI 1.0 for agent-driven screen content](adr/0044-a2ui-screen-content.md)
 - [Built-in reading dictionaries for captions](adr/0045-echo-ruby-readings.md)
+- [Shared Port OS client crates](adr/0046-shared-portos-rs-crates.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 
