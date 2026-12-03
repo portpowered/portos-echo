@@ -192,7 +192,7 @@ fn prepare_auth(root: &Path, home: &Path, expired: bool) -> Vec<u8> {
     auth
 }
 
-fn chatgpt_home(home: &Path) -> LocalHome {
+pub(super) fn chatgpt_home(home: &Path) -> LocalHome {
     let mut owner = SupervisorConfig::new(PathBuf::new(), home.into());
     owner.home_mode = HomeMode::Chatgpt;
     LocalHome::reserve(&owner).unwrap()

@@ -225,6 +225,15 @@ async fn admit(
     output: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     config: &CodexConfig,
 ) {
+    ready_device(satellite, output).await;
+    // A second owner cannot acquire the active executable's home.
+    assert!(matches!(api_home(config), Err(ProcessError::PrivateHome)));
+}
+
+pub(super) async fn ready_device(
+    satellite: &mut TcpStream,
+    output: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+) {
     assert_eq!(read_wire(satellite).await.0["type"], "run-satellite");
     assert_eq!(read_wire(satellite).await.0["type"], "describe");
     send(satellite, "info", json!({"satellite":{"name":"synthetic"}}), vec![]).await;
@@ -232,8 +241,6 @@ async fn admit(
         output.next_line().await.unwrap().unwrap(),
         r#"{"event":"bridge.ready"}"#
     );
-    // A second owner cannot acquire the active executable's home.
-    assert!(matches!(api_home(config), Err(ProcessError::PrivateHome)));
 }
 
 pub(super) fn api_home(config: &CodexConfig) -> Result<LocalHome, ProcessError> {
