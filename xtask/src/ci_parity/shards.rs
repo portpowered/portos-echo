@@ -12,8 +12,17 @@ pub(super) const CHROMIUM: &str = "      - name: Provision pinned screen Chromiu
 pub(super) const HOST: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/apt-archives\n          key: sim-apt-${{ runner.os }}-v1\n      - name: Host build dependencies\n        run: |\n          mkdir -p .cache/apt-archives/partial\n          if ! { sudo dpkg -i .cache/apt-archives/*.deb && dpkg -s libopus-dev zlib1g-dev >/dev/null; }; then\n            sudo apt-get update\n            sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n          fi\n          sudo chown -R \"$(id -u):$(id -g)\" .cache/apt-archives\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/hassmic-host\n          key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n      - name: Build vendored hassmic-host\n        run: make hassmic-host\n";
 pub(super) const CODEX: &str = "      - name: Select the newest stable Codex release\n        id: codex\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: sh scripts/codex-app-server.sh --resolve >> \"$GITHUB_OUTPUT\"\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: ~/.cache/portos-echo/codex\n          key: codex-${{ runner.os }}-${{ steps.codex.outputs.tag }}\n      - name: Provision verified Codex\n        env:\n          GH_TOKEN: ${{ github.token }}\n          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n        run: sh scripts/codex-app-server.sh\n";
 pub(super) const NAMESPACE: &str = "      - name: Enable isolated Codex network namespace\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
-const SANDBOX: &str = "      - name: Chromium sandbox user namespaces\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
+pub(super) const SANDBOX: &str = "      - name: Chromium sandbox user namespaces\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
 const EVIDENCE: &str = "      - name: Publish screen screenshot evidence\n        if: always()\n        id: screen-evidence\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: screen-evidence-${{ github.sha }}\n          path: |\n            web/screen/test-results/screenshots/**\n            web/screen/test-results/summary.txt\n          if-no-files-found: error\n";
+// The full-stack A2UI test keeps its own synthetic screenshots, never device images.
+pub(super) const E2E_EVIDENCE: &str = "      - name: Publish e2e screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-a2ui-evidence-${{ github.sha }}
+          path: web/screen/test-results/screenshots/e2e/**
+          if-no-files-found: error
+";
 const PYTHON: &str = "      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065\n        with:\n          python-version: '3.12'\n";
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
@@ -43,8 +52,8 @@ pub(super) const SPLIT: [(&str, &[&str]); 4] = [
 ];
 
 // The free plan runs at most 20 jobs at once. The 15 part jobs and the five longest single gates
-// start first; these short gates start when `build-host-workspace` ends, whatever its result.
-pub(super) const DEFERRED: [&str; 7] = [
+// start first; these gates start when `build-host-workspace` ends, whatever its result.
+pub(super) const DEFERRED: [&str; 8] = [
     "format",
     "lint-shape",
     "lint-rules",
@@ -52,6 +61,7 @@ pub(super) const DEFERRED: [&str; 7] = [
     "lint-ci-parity",
     "test-contract",
     "test-concurrency",
+    "e2e-a2ui",
 ];
 
 pub(super) fn deferral(name: &str) -> &'static str {

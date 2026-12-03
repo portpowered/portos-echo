@@ -349,6 +349,41 @@ jobs:
           target: test-contract
       - name: test-contract
         run: make test-contract
+  e2e-a2ui:
+    name: e2e-a2ui
+    needs: [build-host-workspace]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: e2e-a2ui
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
+      - name: Provision locked screen npm cache
+        run: npm --prefix web/screen ci --offline=false
+      - name: Provision pinned screen Chromium
+        run: cd web/screen && npx --offline playwright install --with-deps chromium
+      - name: Chromium sandbox user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: e2e-a2ui
+        run: make e2e-a2ui
+      - name: Publish e2e screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-a2ui-evidence-${{ github.sha }}
+          path: web/screen/test-results/screenshots/e2e/**
+          if-no-files-found: error
   test-sim-suites:
     name: test-sim-suites
     needs: [test-sim-scenarios-shards, test-sim-suites-parts]

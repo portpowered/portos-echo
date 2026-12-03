@@ -71,7 +71,7 @@ runs:
         tool: cargo-nextest@0.9.152
         fallback: none
     - name: Generated screen media tools
-      if: contains(fromJSON('["test-unit-rust","test-unit-screen"]'), inputs.target)
+      if: contains(fromJSON('["test-unit-rust","test-unit-screen","e2e-a2ui"]'), inputs.target)
       uses: ./.github/actions/screen-media
     - name: Documentation link checker
       if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)
