@@ -11,6 +11,8 @@ use tokio::{
 };
 
 const RECENT_ENDS: usize = 32;
+/// How long a screen action's start may take to open a call and append its text.
+const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
 
 tokio::task_local! {
     pub(super) static CURRENT: Voice;
@@ -135,10 +137,30 @@ impl Voice {
         received: Instant,
         lease: watch::Receiver<()>,
     ) -> Reply {
+        Box::pin(self.submit(payload, received, lease, None)).await
+    }
+
+    /// A screen action with no call open: its text is a new session's first
+    /// text. The voice run opens the call first, so it gets longer to answer.
+    pub(crate) async fn start_for_screen(
+        &self,
+        payload: echo_contracts::endpoint::StartSession,
+        lease: watch::Receiver<()>,
+    ) -> Reply {
+        Box::pin(self.submit(payload, Instant::now(), lease, Some(SCREEN_START_WINDOW))).await
+    }
+
+    async fn submit(
+        &self,
+        payload: echo_contracts::endpoint::StartSession,
+        received: Instant,
+        lease: watch::Receiver<()>,
+        window: Option<Duration>,
+    ) -> Reply {
         if let Some(refusal) = self.start_refusal() {
             return refusal;
         }
-        let (start, reply) = super::remote_start::Start::new(payload, received, lease);
+        let (start, reply) = super::remote_start::Start::new(payload, received, lease, window);
         let deadline = start.reply_deadline();
         if Instant::now() >= deadline || self.starts.try_send(start).is_err() {
             return unavailable();
@@ -378,6 +400,12 @@ pub(crate) async fn ending() {
 
 pub(crate) fn close_requested() -> bool {
     Voice::current().is_some_and(|voice| voice.close_requested())
+}
+
+/// Run `work` with a voice owner of its own when no endpoint provides one, so
+/// a screen action can still start a session (design 4.4, amended 2026-12-03).
+pub(crate) fn local_scope<F: Future>(work: F) -> impl Future<Output = F::Output> {
+    CURRENT.scope(Voice::default(), work)
 }
 
 pub(crate) async fn start_waiting() {

@@ -38,6 +38,17 @@ def read_frame(connection):
     return first & 15, data
 
 
+def lower(tool):
+    """The app server lowers JSON schema to its tool-schema type: it drops a
+    numeric minimum and maxItems, and gives an object item empty properties."""
+    properties = tool['parameters']['properties']
+    if tool['name'] == 'extend_session':
+        properties['seconds'].pop('minimum')
+    if tool['name'] == 'screen_render':
+        properties['messages'].pop('maxItems')
+        properties['messages']['items']['properties'] = {}
+
+
 class Reserved(AssertionError):
     """The backend's refusal of a client declaration that shadows a model-reserved tool."""
 
@@ -108,8 +119,7 @@ class Delegation:
         # tool-schema type. Assert that measured representation exactly.
         expected[1]['parameters']['properties']['ms'].pop('minimum')
         for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+            lower(tool)
         return self.check_tools(body, expected)
 
     def respond(self, body):
@@ -290,8 +300,7 @@ class RunnerSkills(Delegation):
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
         for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+            lower(tool)
         tools = self.check_tools(body, expected)
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
@@ -339,8 +348,7 @@ class EndCall(Delegation):
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
         for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+            lower(tool)
         tools = self.check_tools(body, expected)
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)

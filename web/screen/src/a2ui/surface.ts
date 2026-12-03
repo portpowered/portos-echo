@@ -288,6 +288,8 @@ export function mountA2ui(
         } catch {
             return;
         }
+        const call = message.callRendererFunction as Body | undefined;
+        if (call && voiceMedia(call)) return;
         const removal = message.deleteSurface as Body | undefined;
         // A surface the page already let go (closed, or failed to draw) is
         // gone here; the bridge's delete for it is not an error.
@@ -303,13 +305,7 @@ export function mountA2ui(
     function media(next: string): void {
         if (!open) return;
         if (next === "listening") {
-            for (const element of open.node.querySelectorAll<HTMLMediaElement>(
-                "video, audio",
-            ))
-                if (!element.paused) {
-                    element.pause();
-                    held.add(element);
-                }
+            for (const element of pauseAll()) held.add(element);
             if (held.size)
                 report("echo.media", open.id, {
                     state: "paused",
@@ -322,6 +318,58 @@ export function mountA2ui(
             held.clear();
             report("echo.media", open.id, { state: "resumed" });
         }
+    }
+    /** Every playing video or audio on the open surface, paused. */
+    function pauseAll(): HTMLMediaElement[] {
+        const paused: HTMLMediaElement[] = [];
+        if (!open) return paused;
+        for (const element of open.node.querySelectorAll<HTMLMediaElement>(
+            "video, audio",
+        ))
+            if (!element.paused) {
+                element.pause();
+                paused.push(element);
+            }
+        return paused;
+    }
+    // The bridge's own renderer functions: a voice "pause" or "play" for the
+    // surface's video and audio (design 4.4). Answered here, never by web_core.
+    function voiceMedia(call: Body): boolean {
+        const name = (call.callFunction as Body | undefined)?.["@call"];
+        if (name !== "media.pause" && name !== "media.play") return false;
+        const surfaceId = String(call.surfaceId);
+        if (open?.id === surfaceId && name === "media.pause") {
+            held.clear();
+            if (pauseAll().length)
+                report("echo.media", surfaceId, {
+                    state: "paused",
+                    reason: "voice",
+                });
+        } else if (open?.id === surfaceId) {
+            const resumed = held.size > 0;
+            held.clear();
+            let played = false;
+            for (const element of open.node.querySelectorAll<HTMLMediaElement>(
+                "video, audio",
+            ))
+                if (element.paused) {
+                    void element.play().catch(() => {});
+                    played = true;
+                }
+            if (played)
+                report("echo.media", surfaceId, {
+                    state: resumed ? "resumed" : "playing",
+                    reason: "voice",
+                });
+        }
+        post({
+            version: VERSION,
+            rendererFunctionResponse: {
+                functionCallId: String(call.functionCallId),
+                value: open?.id === surfaceId,
+            },
+        });
+        return true;
     }
     stream.addEventListener(EVENT, received as EventListener);
     stream.addEventListener("open", reopened);

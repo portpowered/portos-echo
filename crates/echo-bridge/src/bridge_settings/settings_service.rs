@@ -184,17 +184,21 @@ impl SettingsService {
         link_status: impl Fn() -> LinkStatusV1,
         current_grant: impl Fn() -> Option<Arc<Grant>>,
     ) -> (T, SettingsCompletion) {
-        if let Some((runtime, control)) = self.endpoint.take() {
-            let trace = self.trace.clone();
-            let settings = self.serve_inbox(work, link_status, &current_grant, Some(&control));
-            return Box::pin(runtime.scope(settings, &current_grant, trace)).await;
-        }
-        if let Some((reason, trace)) = self.unconfigured.zip(self.trace.as_mut())
+        let (runtime, control) = self.endpoint.take().unzip();
+        if runtime.is_none()
+            && let Some((reason, trace)) = self.unconfigured.zip(self.trace.as_mut())
             && self.host.effective().portos_endpoint.enabled
         {
             let _ = trace.record("endpoint.unconfigured", None, serde_json::json!({ "reason": reason }));
         }
-        self.serve_inbox(work, link_status, &current_grant, None).await
+        let trace = runtime.as_ref().and(self.trace.clone());
+        // One boxed settings future for both owners keeps it off the stack.
+        let settings = Box::pin(self.serve_inbox(work, link_status, &current_grant, control.as_ref()));
+        match runtime {
+            Some(runtime) => Box::pin(runtime.scope(settings, &current_grant, trace)).await,
+            // With no endpoint a local voice owner still lets a screen action start a session.
+            None => crate::bridge_endpoint::voice::local_scope(settings).await,
+        }
     }
 
     async fn serve_inbox<T>(

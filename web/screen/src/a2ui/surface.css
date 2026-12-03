@@ -18,6 +18,9 @@
     --a2ui-color-border: #3a4766;
     --a2ui-font-size: 24px;
     --a2ui-font-scale: 1.2;
+    /* A header picture is one of a row across the 600 px screen: tall enough
+       to see, with room left for a caption. */
+    --a2ui-image-header-size: 240px;
     color-scheme: dark;
     position: fixed;
     z-index: 3;

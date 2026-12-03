@@ -1,96 +1,43 @@
-// `make e2e-a2ui`, step 4: the page draws A2UI surfaces from the screen
-// server's `a2ui` event and posts back to /a2ui/actions (design 6.2 and 6.3:
-// steps from basic components, no navigation, renderer fault, pause on
-// listening, and the screenshot rubric). The test plays the bridge through the
-// production screen server; step 5 moves these cases onto the real bridge.
+// `make e2e-a2ui`: the page draws what the real bridge's runner tools send
+// and posts back to /a2ui/actions (design 6.2 and 6.3: steps from basic
+// components, no navigation, renderer fault, pause on listening and by voice,
+// and the screenshot rubric). Step 5 moved these cases from a test-played
+// screen server onto the real bridge and its fake runner.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { assertRubric, holdFace, layout, matchReference } from "./rubric.mjs";
-import { openScreen, screen } from "./screen.mjs";
-import { height, launchBrowser, width } from "./world.mjs";
-
-const STEPS = [
-    "1. Whisk the flour, eggs and milk",
-    "2. Rest the batter for ten minutes",
-    "3. Cook each side until golden",
-];
-const text = (id, value, variant) => ({
-    id,
-    component: "Text",
-    text: value,
-    ...(variant ? { variant } : {}),
-});
-const button = (id, label, name) => [
-    {
-        id,
-        component: "Button",
-        child: id + "_label",
-        action: { event: { name } },
-    },
-    text(id + "_label", label),
-];
-
-function recipe(current = 0) {
-    return {
-        version: "1.0",
-        createSurface: {
-            surfaceId: "recipe",
-            catalogId:
-                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-            dataModel: { current: "Now: " + STEPS[current] },
-            components: [
-                {
-                    id: "root",
-                    component: "Column",
-                    children: ["title", "body", "current", "nav"],
-                },
-                text("title", "Pancakes"),
-                { id: "body", component: "Row", children: ["steps", "items"] },
-                {
-                    id: "steps",
-                    component: "Column",
-                    children: ["s0", "s1", "s2"],
-                    weight: 2,
-                },
-                ...STEPS.map((step, index) => text("s" + index, step)),
-                {
-                    id: "items",
-                    component: "List",
-                    children: ["i0", "i1"],
-                    weight: 1,
-                },
-                text("i0", "Flour, 200 g"),
-                text("i1", "Milk, 300 ml"),
-                text("current", { "@path": "/current" }),
-                { id: "nav", component: "Row", children: ["back", "next"] },
-                ...button("back", "Back", "previous_step"),
-                ...button("next", "Next", "next_step"),
-            ],
-        },
-    };
-}
-
-const visible = (page) =>
-    page.evaluate(
-        () => !!document.querySelector(".pack-surface:not([hidden])"),
-    );
-
-// The page is ready and the pack has mounted its stage (it loads after the
-// first state).
-async function ready(page) {
-    await page.locator('[data-ui-state="ready"]').waitFor();
-    await page.locator(".pack-stage").waitFor();
-}
+import {
+    BASIC,
+    MEDIA,
+    STEPS,
+    call,
+    finish,
+    media,
+    ready,
+    recipe,
+    render,
+    rest,
+    rewake,
+    running,
+    rows,
+    text,
+    traced,
+    visible,
+    wake,
+} from "./stubs.mjs";
+import { height, launchBrowser, openPage, width, world } from "./world.mjs";
 
 let browser;
 before(async () => (browser = await launchBrowser()));
 after(() => browser?.close());
 
 test("steps from basic components draw, move by action and close to the face", async (t) => {
-    const server = await screen(t);
-    const { page, aborted, streams } = await openScreen(t, browser, server);
+    const bridge = await world(t);
+    const { page, aborted, streams, messages, posted } = await openPage(
+        t,
+        browser,
+        bridge,
+    );
     await ready(page);
     assert.ok(
         streams.every(
@@ -98,8 +45,12 @@ test("steps from basic components draw, move by action and close to the face", a
         ),
         "the page opts in with a2ui=1",
     );
-    assert.equal(await server.send(recipe()), 1, "1 stream took the surface");
-    const rendered = await server.posted(
+    await wake(bridge);
+    assert.deepEqual(await render(bridge, recipe()), {
+        success: true,
+        value: { surface_id: "recipe" },
+    });
+    const rendered = await posted(
         (message) => message.action?.name === "echo.rendered",
     );
     assert.equal(rendered.action.surfaceId, "recipe");
@@ -120,68 +71,85 @@ test("steps from basic components draw, move by action and close to the face", a
         [144, 90],
         "badge size",
     );
+    // The face rests once the run ends; the surface stays.
+    await rest(bridge, page);
+    assert.equal(await visible(page), true, "the surface outlives the run");
     await holdFace(page);
     const numbers = await assertRubric(page, "steps");
     console.log("steps rubric", JSON.stringify(numbers.surface), numbers.fill);
     await matchReference(page, "steps");
-    // Next: the bridge answers the action with the data model's next step.
+    // Next reaches the running call as user text; the runner moves the step.
+    await rewake(bridge);
     await page.getByRole("button", { name: "Next" }).click();
-    const next = await server.posted(
-        (message) => message.action?.name === "next_step",
+    const [next] = await bridge.codex.appended(1);
+    assert.equal(
+        next,
+        "Screen action next_step on surface recipe. Context: {}. Screen data: " +
+            JSON.stringify({ current: "Now: " + STEPS[0] }),
     );
-    assert.equal(next.action.surfaceId, "recipe");
-    await server.send(
-        {
+    assert.deepEqual(
+        await render(bridge, {
             version: "1.0",
             updateDataModel: {
                 surfaceId: "recipe",
                 path: "/current",
                 value: "Now: " + STEPS[1],
             },
-        },
-        [recipe(1)],
+        }),
+        { success: true, value: { surface_id: "recipe" } },
     );
-    const current = page.locator(".pack-surface a2ui-basic-text", {
-        hasText: /^2\. Rest/,
-    });
-    await current.waitFor();
+    await page
+        .locator(".pack-surface a2ui-basic-text", { hasText: /^Now: 2\. Rest/ })
+        .waitFor();
     await page.getByRole("button", { name: "Back" }).click();
-    await server.posted((message) => message.action?.name === "previous_step");
+    const texts = await bridge.codex.appended(2);
+    assert.match(texts[1], /^Screen action previous_step on surface recipe\./);
+    assert.match(texts[1], /"current":"Now: 2\. Rest/);
     // Close: the page lets go at once and tells the bridge.
     await page.getByRole("button", { name: "Close" }).click();
-    const closed = await server.posted(
+    const closed = await posted(
         (message) => message.action?.name === "echo.close",
     );
     assert.equal(closed.action.surfaceId, "recipe");
     assert.equal(await visible(page), false, "no surface after close");
-    assert.equal(
-        await server.send(
-            { version: "1.0", deleteSurface: { surfaceId: "recipe" } },
-            [],
-        ),
-        1,
+    const trace = await traced(
+        bridge,
+        (row) => row.event === "a2ui.surface" && row.op === "deleted",
     );
+    assert.deepEqual(
+        rows(trace, "a2ui.action").map((row) => [row.name, row.routed]),
+        [
+            ["next_step", "delegation"],
+            ["previous_step", "delegation"],
+            ["echo.close", "bridge"],
+        ],
+    );
+    assert.deepEqual(
+        rows(trace, "a2ui.surface").find((row) => row.op === "deleted"),
+        { op: "deleted", surface_id: "recipe", reason: "touch" },
+    );
+    await rest(bridge, page);
     const face = await layout(page);
     assert.deepEqual(face.stage, { x: 0, y: 0, width, height });
     await holdFace(page);
     await matchReference(page, "face");
-    const errors = server.page.filter((message) => message.error);
+    const errors = messages.filter((message) => message.error);
     assert.deepEqual(errors, [], "the page reported no error");
     assert.deepEqual(aborted, []);
-    await server.stop();
+    await bridge.stop();
 });
 
 test("no navigation: openUrl is refused and a link in text goes nowhere", async (t) => {
-    const server = await screen(t);
-    const { page, aborted } = await openScreen(t, browser, server);
+    const bridge = await world(t);
+    const { page, aborted, posted } = await openPage(t, browser, bridge);
     await ready(page);
     const start = page.url();
-    await server.send({
+    await wake(bridge);
+    const refused = await render(bridge, {
         version: "1.0",
         createSurface: {
             surfaceId: "away",
-            catalogId:
-                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            catalogId: BASIC,
             components: [
                 {
                     id: "root",
@@ -198,29 +166,24 @@ test("no navigation: openUrl is refused and a link in text goes nowhere", async 
             ],
         },
     });
-    const refused = await server.posted((message) => message.error);
-    assert.match(JSON.stringify(refused.error), /openUrl/);
-    assert.equal(await visible(page), false, "the refused surface never shows");
-    await server.send(
-        {
-            version: "1.0",
-            createSurface: {
-                surfaceId: "link",
-                catalogId:
-                    "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-                components: [
-                    {
-                        id: "root",
-                        component: "Column",
-                        children: ["words"],
-                    },
-                    text("words", "Read more at https://example.com/pandas"),
-                ],
-            },
-        },
-        [],
+    assert.equal(refused.success, false);
+    assert.deepEqual(
+        [refused.value.error, refused.value.at],
+        ["function", "openUrl"],
     );
-    await server.posted(
+    assert.equal(await visible(page), false, "the refused surface never shows");
+    await render(bridge, {
+        version: "1.0",
+        createSurface: {
+            surfaceId: "link",
+            catalogId: BASIC,
+            components: [
+                { id: "root", component: "Column", children: ["words"] },
+                text("words", "Read more at https://example.com/pandas"),
+            ],
+        },
+    });
+    await posted(
         (message) =>
             message.action?.name === "echo.rendered" &&
             message.action.surfaceId === "link",
@@ -230,12 +193,13 @@ test("no navigation: openUrl is refused and a link in text goes nowhere", async 
     assert.equal(page.url(), start, "the page did not navigate");
     assert.equal(page.context().pages().length, 1, "no new page opened");
     assert.deepEqual(aborted, []);
-    await server.stop();
+    await finish(bridge);
+    await bridge.stop();
 });
 
-test("a renderer fault drops the surface and reports RENDER_FAILED", async (t) => {
-    const server = await screen(t);
-    const { page } = await openScreen(t, browser, server, {
+test("a renderer fault drops the surface, reports RENDER_FAILED and is not replayed", async (t) => {
+    const bridge = await world(t);
+    const { page, aborted, posted } = await openPage(t, browser, bridge, {
         // Make every basic Text throw while it draws.
         init: () => {
             const define = customElements.define.bind(customElements);
@@ -249,8 +213,9 @@ test("a renderer fault drops the surface and reports RENDER_FAILED", async (t) =
         },
     });
     await ready(page);
-    await server.send(recipe());
-    const failed = await server.posted((message) => message.error);
+    await wake(bridge);
+    await render(bridge, recipe());
+    const failed = await posted((message) => message.error);
     assert.deepEqual(
         [failed.error.code, failed.error.surfaceId],
         ["RENDER_FAILED", "recipe"],
@@ -258,60 +223,123 @@ test("a renderer fault drops the surface and reports RENDER_FAILED", async (t) =
     assert.equal(await visible(page), false);
     const face = await layout(page);
     assert.deepEqual(face.stage, { x: 0, y: 0, width, height });
-    await server.stop();
+    const trace = await traced(
+        bridge,
+        (row) => row.event === "a2ui.surface" && row.op === "deleted",
+    );
+    assert.deepEqual(
+        rows(trace, "a2ui.surface").find((row) => row.op === "deleted"),
+        { op: "deleted", surface_id: "recipe", reason: "render_failed" },
+    );
+    await page.reload();
+    await page.locator(".pack-stage").waitFor();
+    assert.equal(
+        await visible(page),
+        false,
+        "a dropped surface is not replayed",
+    );
+    assert.deepEqual(aborted, []);
+    await finish(bridge);
+    await bridge.stop();
 });
 
-test("media pauses while the user speaks and resumes after the turn", async (t) => {
-    const server = await screen(t);
-    const clip = await readFile(join(process.env.E2E_SCREEN_PACK, "idle.webm"));
-    const { page } = await openScreen(t, browser, server);
-    await page.route("https://media.e2e.test/**", (route) =>
-        route.fulfill({ status: 200, contentType: "video/webm", body: clip }),
-    );
+test("media pauses while the user speaks, resumes after, and pauses and plays by voice", async (t) => {
+    const bridge = await world(t);
+    const { page, aborted, posted } = await openPage(t, browser, bridge, {
+        stubs: { [MEDIA]: await media() },
+    });
     await ready(page);
-    await server.send({
+    await wake(bridge);
+    await render(bridge, {
         version: "1.0",
         createSurface: {
             surfaceId: "clip",
-            catalogId:
-                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            catalogId: BASIC,
             components: [
                 { id: "root", component: "Column", children: ["video"] },
                 {
                     id: "video",
                     component: "Video",
-                    url: "https://media.e2e.test/clip.webm",
+                    url: MEDIA + "/clip.webm",
                 },
             ],
         },
     });
-    await server.posted((message) => message.action?.name === "echo.rendered");
+    await posted((message) => message.action?.name === "echo.rendered");
     const video = page.locator(".pack-surface video");
     await video.evaluate(async (node) => {
         node.loop = true;
         node.muted = true;
         await node.play();
     });
-    await server.state({ state: "listening" });
-    const paused = await server.posted(
-        (message) => message.action?.name === "echo.media",
+    const reported = (state) =>
+        posted(
+            (message) =>
+                message.action?.name === "echo.media" &&
+                message.action.context.state === state,
+        );
+    // By voice: the runner's screen_control pauses and plays the clip.
+    assert.deepEqual(
+        await call(bridge, "screen_control", { action: "pause" }),
+        {
+            success: true,
+            value: { surface_id: "clip", sent: "media.pause" },
+        },
+    );
+    assert.deepEqual((await reported("paused")).action.context, {
+        state: "paused",
+        reason: "voice",
+    });
+    assert.equal(await video.evaluate((node) => node.paused), true);
+    await call(bridge, "screen_control", { action: "play" });
+    assert.deepEqual((await reported("playing")).action.context, {
+        state: "playing",
+        reason: "voice",
+    });
+    await page.waitForFunction(
+        () => !document.querySelector(".pack-surface video").paused,
+    );
+    // The run ends with the clip playing; the face rests.
+    await rest(bridge, page);
+    assert.equal(await video.evaluate((node) => node.paused), false);
+    // A wake: the clip pauses while the user speaks.
+    t.diagnostic("listening");
+    bridge.satellite.wake();
+    const paused = await posted(
+        (message) =>
+            message.action?.name === "echo.media" &&
+            message.action.context.reason === "listening",
     );
     assert.deepEqual(paused.action.context, {
         state: "paused",
         reason: "listening",
     });
     assert.equal(await video.evaluate((node) => node.paused), true);
-    await server.state({ state: "thinking" });
-    assert.equal(await video.evaluate((node) => node.paused), true);
-    await server.state({ state: "ready", message: "" });
-    const resumed = await server.posted(
-        (message) =>
-            message.action?.name === "echo.media" &&
-            message.action.context.state === "resumed",
-    );
+    // The turn is over: the clip goes on.
+    t.diagnostic("end");
+    await running(bridge);
+    await finish(bridge);
+    t.diagnostic("resumed");
+    const resumed = await reported("resumed");
     assert.deepEqual(resumed.action.context, { state: "resumed" });
     await page.waitForFunction(
         () => !document.querySelector(".pack-surface video").paused,
     );
-    await server.stop();
+    const trace = await traced(
+        bridge,
+        (row) => row.event === "a2ui.page" && row.report === "media_resumed",
+    );
+    assert.deepEqual(
+        rows(trace, "a2ui.page")
+            .filter((row) => row.report.startsWith("media_"))
+            .map((row) => [row.report, row.reason ?? null]),
+        [
+            ["media_paused", "voice"],
+            ["media_playing", "voice"],
+            ["media_paused", "listening"],
+            ["media_resumed", null],
+        ],
+    );
+    assert.deepEqual(aborted, []);
+    await bridge.stop();
 });

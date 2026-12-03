@@ -1,4 +1,5 @@
 //! Bridge-owned orchestration. Real provider compatibility remains the M2 gate.
+mod bridge_a2ui;
 pub mod bridge_audio;
 #[path = "bridge_codex/bridge_codex.rs"]
 pub mod bridge_codex;

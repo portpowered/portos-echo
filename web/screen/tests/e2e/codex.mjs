@@ -17,6 +17,8 @@ export async function fakeCodex(t, remoteBinary) {
     let socket;
     let threadStart;
     let remote;
+    // Every live_remote this call spawned: a restarted call spawns another.
+    const remotes = [];
     let remoteReady;
     let nextId = 0;
     let nextTurn = 0;
@@ -40,7 +42,7 @@ export async function fakeCodex(t, remoteBinary) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => {
-        remote?.stdin.end();
+        for (const each of remotes) each.stdin.end();
         socket?.destroy();
         server.close();
     });
@@ -59,6 +61,7 @@ export async function fakeCodex(t, remoteBinary) {
         remote = spawn(remoteBinary, [], {
             stdio: ["pipe", "pipe", "inherit"],
         });
+        remotes.push(remote);
         const lines = createInterface({ input: remote.stdout });
         const events = lines[Symbol.asyncIterator]();
         remote.stdin.write(JSON.stringify({ offer }) + "\n");
@@ -101,6 +104,9 @@ export async function fakeCodex(t, remoteBinary) {
                 notify("thread/realtime/sdp", { sdp });
                 return reply(message, {});
             }
+            // A screen action's text, or a started session's first text.
+            case "thread/realtime/appendText":
+                return reply(message, {});
             case "turn/interrupt":
                 reply(message, {});
                 return notify("turn/completed", {
@@ -126,6 +132,21 @@ export async function fakeCodex(t, remoteBinary) {
         port: server.address().port,
         connection,
         requests,
+        /** Every user text the bridge appended to the call, in order. */
+        texts: () =>
+            requests
+                .filter(
+                    (request) =>
+                        request.method === "thread/realtime/appendText" &&
+                        request.params.role === "user",
+                )
+                .map((request) => request.params.text),
+        /** Resolves once the bridge has appended `count` user texts. */
+        async appended(count) {
+            while (this.texts().length < count)
+                await new Promise((resolve) => listeners.push(resolve));
+            return this.texts();
+        },
         /** The dynamic tools the bridge offered at thread start. */
         tools: () => threadStart?.dynamicTools.map((tool) => tool.name),
         /** Resolves once the bridge has sent `method`. */

@@ -24,8 +24,11 @@ pub(super) const KEYS: &[&str] = &[
     "captions",
     "caption_readings",
     "caption_linger_ms",
+    "surface_idle_seconds",
 ];
 const CAPTION_LINGER_MAX_MS: u32 = 60_000;
+/// An agent surface with no touch closes after five minutes (design 4.4).
+const SURFACE_IDLE_SECONDS: u32 = 300;
 
 pub(super) fn decode(value: Value<'_>) -> Result<ScreenConfig, ConfigError> {
     let mut f = Fields::new(value, "screen")?;
@@ -40,6 +43,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<ScreenConfig, ConfigError> {
         captions: f.optional("captions")?.unwrap_or(true),
         caption_readings: f.optional("caption_readings")?.unwrap_or(CaptionReadings::Auto),
         caption_linger_ms: f.optional("caption_linger_ms")?.unwrap_or(CAPTION_LINGER_MS),
+        surface_idle_seconds: f.optional("surface_idle_seconds")?.unwrap_or(SURFACE_IDLE_SECONDS),
     };
     f.finish()?;
     Ok(result)
@@ -51,6 +55,9 @@ pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     }
     if config.screen.caption_linger_ms > CAPTION_LINGER_MAX_MS {
         return Err(ConfigError::new("screen.caption_linger_ms", "must be at most 60000"));
+    }
+    if config.screen.surface_idle_seconds == 0 {
+        return Err(ConfigError::new("screen.surface_idle_seconds", "must be at least 1"));
     }
     if !config.screen.packs.is_empty() && config.home.is_none() {
         return Err(ConfigError::new("screen.packs", "requires home.dir"));

@@ -54,8 +54,10 @@ impl Provider {
     async fn cycle_result(&mut self, identity: &str, exhausted: bool, negative: bool) {
         let mut tools: Vec<_> = echo_spoof_mcp::catalog().as_array().unwrap().iter().enumerate()
             .map(|(i, t)| json!({"name":(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"][i]),"description":t["description"],"inputSchema":t["inputSchema"]})).collect();
-        // The configured bridge appends its two session builtins after discovery.
+        // The configured bridge appends its two session builtins and, with a
+        // screen served, the screen tools after discovery.
         tools.extend(session_tools());
+        tools.extend(screen_tools());
         self.send(json!({"tools":tools,"negative":negative,"exhausted":exhausted,"identity":identity}))
             .await;
         assert_eq!(self.read().await, json!({"initialized":identity}));
@@ -277,8 +279,8 @@ async fn success(root: &Path, provider: &mut Provider, identity: &str) -> Value 
     assert_eq!(
         snapshot["models"],
         json!([
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":0},
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":1}
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","screen_render","screen_close","screen_control"],"outputs":0},
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","screen_render","screen_close","screen_control"],"outputs":1}
         ])
     );
     assert_eq!(snapshot["appends"], json!([identity]));
@@ -311,7 +313,7 @@ async fn release_refused_model(provider: &mut Provider) -> Vec<Value> {
     let ingress = released["ingress"].as_array().unwrap();
     assert!(ingress.is_empty() || ingress == &[json!("refused")]);
     vec![
-        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":0});
+        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","screen_render","screen_close","screen_control"],"outputs":0});
         ingress.len()
     ]
 }

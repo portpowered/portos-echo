@@ -1,0 +1,225 @@
+//! The one live surface: its header, components and data model, kept so a
+//! reopened page can be rebuilt with one `createSurface` (design 4.1, 4.4).
+use echo_screen_contract::a2ui::{
+    Component, CreateSurface, Kind, ServerMessage, UpdateComponents, UpdateDataModel, values::Dynamic,
+};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, VecDeque};
+use tokio::time::{Duration, Instant};
+
+/// Three draws of one surface within this window are a crash loop.
+const CRASH_WINDOW: Duration = Duration::from_secs(30);
+const CRASH_DRAWS: usize = 3;
+
+pub(super) struct Surface {
+    header: CreateSurface,
+    components: Vec<Component>,
+    model: Map<String, Value>,
+    pub(super) touched: Instant,
+    rendered: VecDeque<Instant>,
+}
+
+impl Surface {
+    fn new(create: &CreateSurface) -> Self {
+        let mut header = create.clone();
+        let components = header.components.take().unwrap_or_default();
+        let model = header.data_model.take().unwrap_or_default();
+        Self {
+            header,
+            components,
+            model,
+            touched: Instant::now(),
+            rendered: VecDeque::new(),
+        }
+    }
+
+    pub(super) fn id(&self) -> &str {
+        &self.header.surface_id
+    }
+
+    pub(super) fn catalog(&self) -> Option<&str> {
+        self.header.catalog_id.as_deref()
+    }
+
+    fn update(&mut self, update: &UpdateComponents) {
+        for component in &update.components {
+            match self
+                .components
+                .iter_mut()
+                .find(|kept| kept.common.id == component.common.id)
+            {
+                Some(kept) => kept.clone_from(component),
+                None => self.components.push(component.clone()),
+            }
+        }
+    }
+
+    /// Component names and how many of each the surface holds.
+    pub(super) fn counts(&self) -> BTreeMap<&'static str, u32> {
+        let mut counts = BTreeMap::new();
+        for component in &self.components {
+            *counts.entry(component.kind.name()).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    /// Pictures across the surface's galleries, when it has one.
+    pub(super) fn images(&self) -> Option<usize> {
+        let galleries = self.components.iter().filter_map(|component| match &component.kind {
+            Kind::Gallery(gallery) => Some(gallery.images.len()),
+            _ => None,
+        });
+        galleries.reduce(|sum, count| sum + count)
+    }
+
+    /// The component name behind a page report's source id.
+    pub(super) fn component(&self, id: &str) -> Option<&'static str> {
+        self.components
+            .iter()
+            .find(|component| component.common.id == id)
+            .map(|component| component.kind.name())
+    }
+
+    /// The first gallery's index moved by touch: kept where the gallery reads it.
+    pub(super) fn move_gallery(&mut self, index: u32) -> bool {
+        let Some(gallery) = self
+            .components
+            .iter_mut()
+            .find_map(|component| match &mut component.kind {
+                Kind::Gallery(gallery) => Some(gallery),
+                _ => None,
+            })
+        else {
+            return false;
+        };
+        match &gallery.index {
+            Some(Dynamic::Binding(binding)) => {
+                let path = binding.path.clone();
+                set(&mut self.model, Some(&path), Value::from(index));
+            }
+            _ => gallery.index = Some(Dynamic::Literal(f64::from(index))),
+        }
+        true
+    }
+
+    /// Record one draw; true when the surface drew `CRASH_DRAWS` times in the window.
+    pub(super) fn rendered(&mut self, now: Instant) -> bool {
+        while self
+            .rendered
+            .front()
+            .is_some_and(|first| now.duration_since(*first) > CRASH_WINDOW)
+        {
+            self.rendered.pop_front();
+        }
+        self.rendered.push_back(now);
+        self.rendered.len() >= CRASH_DRAWS
+    }
+
+    pub(super) fn model(&self) -> &Map<String, Value> {
+        &self.model
+    }
+
+    /// The one `createSurface` that rebuilds this surface as it is now.
+    fn replay(&self) -> ServerMessage {
+        let mut create = self.header.clone();
+        create.components = (!self.components.is_empty()).then(|| self.components.clone());
+        create.data_model = (!self.model.is_empty()).then(|| self.model.clone());
+        ServerMessage::CreateSurface(create)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Store {
+    open: Option<Surface>,
+}
+
+impl Store {
+    pub(super) fn open(&self) -> Option<&Surface> {
+        self.open.as_ref()
+    }
+
+    pub(super) fn open_mut(&mut self) -> Option<&mut Surface> {
+        self.open.as_mut()
+    }
+
+    /// The open surface when it is `id`.
+    pub(super) fn surface(&self, id: &str) -> Option<&Surface> {
+        self.open.as_ref().filter(|surface| surface.id() == id)
+    }
+
+    /// Apply one message that passed validation. Returns false for a message
+    /// about a surface that is not open, which then changes nothing.
+    pub(super) fn apply(&mut self, message: &ServerMessage) -> bool {
+        if let ServerMessage::CreateSurface(create) = message {
+            self.open = Some(Surface::new(create));
+            return true;
+        }
+        let Some(surface) = self
+            .open
+            .as_mut()
+            .filter(|surface| Some(surface.id()) == message.surface_id())
+        else {
+            return false;
+        };
+        match message {
+            ServerMessage::UpdateComponents(update) => surface.update(update),
+            ServerMessage::UpdateDataModel(UpdateDataModel { path, value, .. }) => {
+                set(&mut surface.model, path.as_deref(), value.clone());
+            }
+            ServerMessage::DeleteSurface(_) => self.open = None,
+            ServerMessage::CreateSurface(_) | ServerMessage::CallRendererFunction(_) => return true,
+        }
+        if let Some(surface) = &mut self.open {
+            surface.touched = Instant::now();
+        }
+        true
+    }
+
+    /// What a stream that opens now must receive: the open surface, or nothing.
+    pub(super) fn replay(&self) -> Vec<ServerMessage> {
+        self.open.iter().map(Surface::replay).collect()
+    }
+}
+
+/// Set `value` at the JSON Pointer `path`; `null` deletes it. No path, `""` or
+/// `"/"` replaces the whole model with an object value.
+pub(super) fn set(model: &mut Map<String, Value>, path: Option<&str>, value: Value) {
+    let tokens: Vec<String> = match path.unwrap_or_default() {
+        "" | "/" => {
+            match value {
+                Value::Object(root) => *model = root,
+                Value::Null => model.clear(),
+                _ => {}
+            }
+            return;
+        }
+        pointer => pointer
+            .trim_start_matches('/')
+            .split('/')
+            .map(|token| token.replace("~1", "/").replace("~0", "~"))
+            .collect(),
+    };
+    let Some((last, parents)) = tokens.split_last() else {
+        return;
+    };
+    let mut node = model;
+    for token in parents {
+        let child = node.entry(token.clone()).or_insert_with(|| Value::Object(Map::new()));
+        if !child.is_object() {
+            *child = Value::Object(Map::new());
+        }
+        let Value::Object(next) = child else {
+            return;
+        };
+        node = next;
+    }
+    if value.is_null() {
+        node.remove(last);
+    } else {
+        node.insert(last.clone(), value);
+    }
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

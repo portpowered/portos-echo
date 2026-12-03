@@ -1,0 +1,180 @@
+//! Agent-driven screen content (ADR 0044; design 2026-12-02-a2ui-screen.md,
+//! section 4.4). The bridge keeps the one live surface, checks and sends what
+//! the runner's screen tools write, answers what the page reports, routes the
+//! page's agent actions to a model, and closes an untouched surface. Traces
+//! carry ids, component names, counts, catalog ids, action names and error
+//! codes; never data model values, URLs, text or coordinates.
+mod page;
+mod route;
+mod store;
+mod tools;
+
+pub(crate) use route::{Action, CallInbox};
+pub(crate) use tools::NAMES;
+
+use crate::bridge_trace::Trace;
+use echo_screen_contract::a2ui::{ClientMessage, DeleteSurface, ServerMessage};
+use echo_screen_server::A2uiSender;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, PoisonError};
+use tokio::{
+    sync::{Mutex as AsyncMutex, Notify, mpsc},
+    time::{Duration, Instant},
+};
+
+/// A clonable handle on the screen's surface. One consumer task reads the
+/// page's messages; tools and routes share the store through this handle.
+#[derive(Clone)]
+pub(crate) struct A2ui {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    sender: A2uiSender,
+    idle: Duration,
+    store: AsyncMutex<store::Store>,
+    trace: Mutex<Option<Trace>>,
+    changed: Notify,
+    routes: Mutex<route::Routes>,
+}
+
+/// Why a surface closed (`a2ui.surface {reason}`).
+#[derive(Clone, Copy)]
+pub(crate) enum Reason {
+    Replaced,
+    Touch,
+    Voice,
+    Tool,
+    Idle,
+    RenderFailed,
+    CrashLoop,
+}
+
+impl Reason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Replaced => "replaced",
+            Self::Touch => "touch",
+            Self::Voice => "voice",
+            Self::Tool => "tool",
+            Self::Idle => "idle",
+            Self::RenderFailed => "render_failed",
+            Self::CrashLoop => "crash_loop",
+        }
+    }
+}
+
+impl A2ui {
+    pub(crate) fn new(sender: A2uiSender, idle_seconds: u32) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                sender,
+                idle: Duration::from_secs(idle_seconds.into()),
+                store: AsyncMutex::default(),
+                trace: Mutex::new(None),
+                changed: Notify::new(),
+                routes: Mutex::new(route::Routes::default()),
+            }),
+        }
+    }
+
+    /// Trace from now on, starting with what the runner is offered.
+    pub(crate) fn attach_trace(&self, trace: Trace) {
+        *self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner) = Some(trace);
+        self.trace("a2ui.catalog", json!({ "map": false }));
+    }
+
+    /// Trace rows are best effort: a full disk never stops the screen.
+    fn trace(&self, event: &str, fields: Value) {
+        let trace = self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(mut trace) = trace {
+            let _ = trace.record(event, None, fields);
+        }
+    }
+
+    /// Send one message with the replay it leaves behind.
+    async fn send(&self, store: &store::Store, message: &ServerMessage) {
+        let replay = store.replay();
+        let _ = self.inner.sender.send(message, &replay).await;
+        self.trace(
+            "a2ui.sent",
+            json!({ "kind": message.kind(), "surface_id": message.surface_id() }),
+        );
+    }
+
+    /// `a2ui.surface` for the open surface `id` as it is now.
+    fn surface_row(&self, store: &store::Store, op: &str, id: &str) {
+        let Some(surface) = store.surface(id) else {
+            return;
+        };
+        let mut row = json!({ "op": op, "surface_id": id, "components": surface.counts() });
+        if let Some(images) = surface.images() {
+            row["images"] = json!(images);
+        }
+        if let Some(catalog) = surface.catalog() {
+            row["catalog_id"] = json!(catalog);
+        }
+        self.trace("a2ui.surface", row);
+    }
+
+    /// Delete the open surface (when it is `id`, if given) and tell the page.
+    async fn delete(&self, store: &mut store::Store, id: Option<&str>, reason: Reason) -> Option<String> {
+        let open = store.open()?.id().to_owned();
+        if id.is_some_and(|id| id != open) {
+            return None;
+        }
+        let message = ServerMessage::DeleteSurface(DeleteSurface {
+            surface_id: open.clone(),
+        });
+        store.apply(&message);
+        self.trace(
+            "a2ui.surface",
+            json!({ "op": "deleted", "surface_id": open, "reason": reason.as_str() }),
+        );
+        self.send(store, &message).await;
+        self.inner.changed.notify_one();
+        Some(open)
+    }
+
+    /// Read the page's messages and close an untouched surface, until the
+    /// screen server drops its sender.
+    pub(crate) async fn run(self, mut messages: mpsc::Receiver<ClientMessage>) {
+        loop {
+            let deadline = self
+                .inner
+                .store
+                .lock()
+                .await
+                .open()
+                .map(|open| open.touched + self.inner.idle);
+            tokio::select! {
+                message = messages.recv() => match message {
+                    Some(message) => self.received(message).await,
+                    None => return,
+                },
+                () = self.inner.changed.notified() => {}
+                () = expiry(deadline) => self.expire().await,
+            }
+        }
+    }
+
+    async fn expire(&self) {
+        let mut store = self.inner.store.lock().await;
+        let expired = store
+            .open()
+            .is_some_and(|open| Instant::now() >= open.touched + self.inner.idle);
+        if expired {
+            self.delete(&mut store, None, Reason::Idle).await;
+        }
+    }
+}
+
+async fn expiry(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests;
