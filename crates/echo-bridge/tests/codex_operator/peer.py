@@ -178,11 +178,10 @@ for line in sys.stdin:
     elif method == "account/read":
         assert request["params"] == {"refreshToken": False}
         mode = mode_file.read_text()
-        if mode in ("rejected-account", "expired-account"):
+        if mode == "rejected-account":
             emit({"id": request["id"], "error": {
                 "code": -32000, "message": "synthetic private error",
-                "data": {"reason": "invalid_grant" if mode == "expired-account" else "invalid_token",
-                         "detail": "synthetic-provider-private-detail"}}})
+                "data": {"reason": "invalid_token", "detail": "synthetic-provider-private-detail"}}})
             continue
         account = {"type": "apiKey"} if mode == "api_key" else {
             "type": "chatgpt", "email": "synthetic@example.invalid", "planType": "synthetic"}

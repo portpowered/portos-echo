@@ -212,11 +212,13 @@ impl Fixture {
         let started = self.until("bridge.started", 1).await;
         let address: SocketAddr = started[0]["health_addr"].as_str().unwrap().parse().unwrap();
         assert!(address.ip().is_loopback());
+        let mut url = reqwest::Url::parse("http://127.0.0.1/healthz").unwrap();
+        url.set_port(Some(address.port())).unwrap();
         reqwest::Client::builder()
             .no_proxy()
             .build()
             .unwrap()
-            .get(format!("http://{address}/healthz"))
+            .get(url)
             .send()
             .await
             .unwrap()

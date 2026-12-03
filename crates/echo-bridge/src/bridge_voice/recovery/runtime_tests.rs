@@ -3,6 +3,10 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
+#[cfg(target_os = "linux")]
+#[path = "../voice_runtime/startup_tests.rs"]
+mod startup_tests;
+
 // T1: real terminal arbitration and trace projection, memory-only cleanup
 // barriers and a private durable marker. No timer or socket is needed.
 #[tokio::test(start_paused = true)]

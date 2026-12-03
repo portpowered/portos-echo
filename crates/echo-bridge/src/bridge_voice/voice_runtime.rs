@@ -1,8 +1,5 @@
 //! Presentation lifetime encloses authenticated device and conversation cleanup.
 mod lifecycle;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "voice_runtime/startup_tests.rs"]
-mod startup_tests;
 use super::{
     HostOptions, ServeOptions,
     retained_link::Retained,
