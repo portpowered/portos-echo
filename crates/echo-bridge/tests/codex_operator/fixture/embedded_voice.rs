@@ -103,26 +103,27 @@ impl EmbeddedVoice {
     }
 
     pub fn command_from(&self, executable: &Path) -> Command {
-        self.configured_command(executable, &self.origin)
+        self.configured_command(executable, &self.origin, "127.0.0.1:0")
     }
 
     pub fn command_with_model(&self, model: &str) -> Command {
-        self.configured_command(Path::new(env!("CARGO_BIN_EXE_echo-bridge")), model)
+        self.configured_command(Path::new(env!("CARGO_BIN_EXE_echo-bridge")), model, "127.0.0.1:0")
     }
 
-    fn configured_command(&self, executable: &Path, model: &str) -> Command {
+    pub fn command_with_health(&self, health: std::net::SocketAddr) -> Command {
+        self.configured_command(
+            Path::new(env!("CARGO_BIN_EXE_echo-bridge")),
+            &self.origin,
+            &health.to_string(),
+        )
+    }
+
+    fn configured_command(&self, executable: &Path, model: &str, health: &str) -> Command {
         let mut command = Command::new(executable);
         command
             .kill_on_drop(true)
             .current_dir(self.root())
-            .args([
-                "--config",
-                "bridge.toml",
-                "--trace",
-                "trace",
-                "--health-listen",
-                "127.0.0.1:0",
-            ])
+            .args(["--config", "bridge.toml", "--trace", "trace", "--health-listen", health])
             .args(["--live-loopback", &self.origin, "--model-loopback", model]);
         self.isolate(&mut command);
         command

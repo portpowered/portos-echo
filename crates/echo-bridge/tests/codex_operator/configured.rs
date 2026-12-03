@@ -1,4 +1,6 @@
-//! T3: config through authenticated service; controlled process and device ports.
+//! T3: configured startup, recovery and authenticated settings on loopback.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+use super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 #[path = "configured/binary_turn.rs"]
 mod binary_turn;
@@ -16,79 +18,69 @@ mod startup;
 mod turn;
 use echo_bridge::{Error, bridge_voice::Configured};
 use echo_link::fake::{Command, FakeConnector, Observer};
-/// Refuses the first connection, then behaves like the fake device.
-#[derive(Clone, Default)]
-struct RefusedDevice {
-    entered: std::sync::Arc<tokio::sync::Notify>,
-    release: std::sync::Arc<tokio::sync::Notify>,
-    refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    observer: Observer,
-}
-impl echo_link::LinkConnector for RefusedDevice {
-    type Link = echo_link::fake::FakeLink;
-
-    async fn connect(&self) -> Result<Self::Link, echo_link::Error> {
-        if self.refused.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return FakeConnector::new(self.observer.clone()).connect().await;
-        }
-        self.entered.notify_one();
-        self.release.notified().await;
-        Err(echo_link::Error::Transport)
-    }
-}
 
 // A device that cannot be reached at startup is not a reason to exit: the
 // error is shown and traced, and the bridge retries until it is ready.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 controlled process and paired loopback screen"]
-async fn codex_configured_refused_device_shows_error_then_retries_to_ready() {
-    let fixture = Fixture::new("chatgpt");
-    let config = config(&fixture);
-    let path = fixture.directory.path().join("trace");
-    let connector = RefusedDevice::default();
-    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
-    let (stop, stopping) = tokio::sync::oneshot::channel();
-    let work = prepared.execute(
-        connector.clone(),
-        async || -> Result<echo_media::Peer, Error> { unreachable!() },
-        vec![],
-        async {
-            stopping.await.unwrap();
-        },
-    );
-    let inspect = async {
-        let _control = fixture.control().await;
-        connector.entered.notified().await;
-        let mut screen = bridge_wire_screen::stream(&screen_address(&path, 0).await.to_string()).await;
-        connector.release.notify_one();
-        let mut shown = false;
-        loop {
-            let state = bridge_wire_screen::state(&mut screen).await;
-            if state["state"] == "error" {
-                assert_eq!(
-                    state,
-                    json!({"state":"error", "message":"Conversation unavailable. Try another wake.", "relink":false})
-                );
-                shown = true;
-            } else if shown && state["message"] == "Echo Live ready" {
-                break;
-            }
-        }
-        stop.send(()).unwrap();
-    };
-    let (result, ()) = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
-        tokio::join!(work, inspect)
-    }))
-    .await
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    // Reserve the port without listening so the first connection is refused.
+    let device = tokio::net::TcpSocket::new_v4().unwrap();
+    device.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let config = fixture.root().join("bridge.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let original = fixture.satellite.local_addr().unwrap().port();
+    let refused = device.local_addr().unwrap().port();
+    std::fs::write(
+        config,
+        text.replace(
+            &format!("wyoming_port = {original}"),
+            &format!("wyoming_port = {refused}"),
+        ),
+    )
     .unwrap();
-    assert_eq!(result, Ok(()));
+    let path = fixture.root().join("trace");
+    let mut process = Process::spawn(&mut fixture.command());
+    let address = screen_address(&path, 0).await;
+    let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
+    assert_device_refused(&mut screen).await;
+    assert!(process.child.try_wait().unwrap().is_none());
+    let listener = device.listen(1).unwrap();
+    let _satellite = restart::binary_ready(&listener, &mut process).await;
     assert_eq!(
-        connector.observer.commands(),
-        [Command::Connect, Command::Capture, Command::Probe, Command::Close]
+        bridge_wire_screen::state(&mut screen).await,
+        json!({"state":"ready","message":"Echo Live ready"})
     );
-    super::host::released(&fixture).await;
+    fixture.assert_owned();
+    process.finish(0).await;
+    assert_eq!(process.stderr().await, "");
+    super::voice_entry::screen_ended(&mut screen).await;
+    fixture.assert_released();
+    assert_eq!(fixture.refreshes(), 0);
     presentation_released(&path, "chatgpt", true);
-    let rows = trace(&path);
+    assert_device_retry_trace(&path);
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn assert_device_refused(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
+    loop {
+        let state = bridge_wire_screen::state(screen).await;
+        if state["state"] == "error" {
+            assert_eq!(
+                state,
+                json!({"state":"error","message":"Conversation unavailable. Try another wake.","relink":false})
+            );
+            return;
+        }
+        assert_ne!(state["message"], "Echo Live ready");
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+fn assert_device_retry_trace(path: &Path) {
+    let rows = trace(path);
     let count = |event: &str| rows.iter().filter(|row| row["event"] == event).count();
     assert_eq!((count("bridge.error"), count("bridge.ready")), (0, 1));
     let retries: Vec<_> = rows.iter().filter(|row| row["event"] == "bridge.recovering").collect();
@@ -97,8 +89,7 @@ async fn codex_configured_refused_device_shows_error_then_retries_to_ready() {
         (&retries[0]["reason"], &retries[0]["attempt"], &retries[0]["delay_ms"]),
         (&json!("wyoming"), &json!(1), &json!(1000))
     );
-    let launches = std::fs::read_to_string(fixture.home.join("launches")).unwrap();
-    assert_eq!(launches.lines().count(), 2);
+    assert_eq!(count("live.created"), 0);
 }
 
 pub(super) fn config(fixture: &Fixture) -> echo_config::BridgeConfig {
@@ -379,58 +370,65 @@ async fn codex_configured_service_missing_binary_refuses_before_device_and_child
     );
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires local Python"]
-async fn codex_configured_service_missing_nominated_key_creates_no_runtime_resources() {
-    let fixture = Fixture::new("api_key");
-    let mut config = config(&fixture);
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_missing_nominated_key_creates_no_runtime_resources() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
+    std::fs::remove_file(fixture.root().join("credential")).unwrap();
     let screen = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     screen.set_nonblocking(true).unwrap();
-    config.screen.listen = screen.local_addr().unwrap();
-    let path = fixture.directory.path().join("configured-trace");
-    let observer = Observer::default();
-    let prepared = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
-    let result = Box::pin(prepared.execute(
-        FakeConnector::new(observer.clone()),
-        async || -> Result<echo_media::Peer, Error> { unreachable!() },
-        vec![],
-        std::future::pending(),
-    ))
-    .await;
-    assert_eq!(result, Err(Error::Authorization));
-    assert_eq!(observer.commands(), []);
-    assert!(!path.exists());
-    assert!(!fixture.home.join("launches").exists());
+    let path = fixture.root().join("bridge.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        path,
+        text.replace(
+            "listen = \"127.0.0.1:0\"",
+            &format!("listen = \"{}\"", screen.local_addr().unwrap()),
+        ),
+    )
+    .unwrap();
+    let mut process = Process::spawn(&mut fixture.command());
+    process.collect(1).await;
+    assert_eq!(process.stderr().await, "echo-bridge: authorization\n");
+    assert!(process.lines.next_line().await.unwrap().is_none());
+    assert!(!fixture.root().join("trace").exists());
+    super::voice_entry::assert_no_dial(&fixture.satellite).await;
+    assert_eq!(fixture.refreshes(), 0);
+    fixture.assert_unadmitted();
     assert_eq!(screen.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires local Python"]
-async fn codex_configured_service_health_bind_failure_releases_only_acquired_screen() {
-    let fixture = Fixture::new("chatgpt");
-    let mut config = config(&fixture);
-    config.screen.listen = ([127, 0, 0, 1], 0).into();
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_health_bind_failure_releases_only_acquired_screen() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
     let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let path = fixture.directory.path().join("configured-trace");
-    let observer = Observer::default();
-    let prepared = Configured::new(config, path.clone(), occupied.local_addr().unwrap()).unwrap();
-    let result = Box::pin(prepared.execute(
-        FakeConnector::new(observer.clone()),
-        async || -> Result<echo_media::Peer, Error> { unreachable!() },
-        vec![],
-        std::future::pending(),
-    ))
-    .await;
-    assert_eq!(result, Err(Error::Health));
-    assert_eq!(observer.commands(), []);
-    assert!(!fixture.home.join("launches").exists());
-    let rows = trace(&path);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["event"], "screen.released");
-    assert_eq!(rows[0]["provider_auth_mode"], "chatgpt");
-    assert_eq!(rows[0].as_object().unwrap().len(), 4);
-    assert_eq!(rows[0]["dropped_clients"], 0);
-    assert!(rows[0]["elapsed_ms"].is_u64());
+    let mut process = Process::spawn(&mut fixture.command_with_health(occupied.local_addr().unwrap()));
+    process.collect(1).await;
+    assert_eq!(process.stderr().await, "echo-bridge: health\n");
+    assert!(process.lines.next_line().await.unwrap().is_none());
+    super::voice_entry::assert_no_dial(&fixture.satellite).await;
+    assert_eq!(fixture.refreshes(), 0);
+    fixture.assert_unadmitted();
+    let rows = trace(&fixture.root().join("trace"));
+    let listeners: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row["event"].as_str(),
+                Some("screen.released" | "health.released" | "bridge.started")
+            )
+        })
+        .collect();
+    assert_eq!(listeners.len(), 1);
+    let released = listeners[0];
+    assert_eq!(released["event"], "screen.released");
+    assert_eq!(released["provider_auth_mode"], "chatgpt");
+    assert_eq!(released.as_object().unwrap().len(), 4);
+    assert_eq!(released["dropped_clients"], 0);
+    assert!(released["elapsed_ms"].is_u64());
     // The refused health listener belongs to this test and remains live.
     let client = tokio::net::TcpStream::connect(occupied.local_addr().unwrap())
         .await
