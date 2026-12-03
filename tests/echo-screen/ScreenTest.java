@@ -141,10 +141,19 @@ public final class ScreenTest {
         equal(port.shown, 1);
         equal(port.loads, Arrays.asList(1L, 2L));
         load.rendererGone(2);
+        equal(port.activeAttempt, 0L);
         equal(port.message, "Waiting for bridge");
         port.advanceTo(10000);
         equal(port.loads, Arrays.asList(1L, 2L, 3L));
+        equal(port.activeAttempt, 3L);
+        load.rendererGone(2);
+        equal(port.activeAttempt, 3L);
+        load.rendererGone(3);
+        equal(port.activeAttempt, 0L);
+        port.advanceTo(12000);
+        equal(port.loads, Arrays.asList(1L, 2L, 3L, 4L));
         System.out.println("screen-stall: waiting-at=0,5000ms; retired-at=4000ms; retry-at=5000ms; cleared=1");
+        System.out.println("screen-renderer-gone: view-discarded=1; fresh-load=3,4; stale-crash=ignored");
     }
 
     private static void directBoot() {

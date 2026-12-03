@@ -4,7 +4,13 @@ The single API-28 Activity opens the bridge's page URL and keeps the display
 awake. It is a Direct Boot-aware HOME candidate and remains an explicit launch
 target for the existing hassmic path. While the user is locked it shows
 `Waiting for bridge` and opens the saved configuration only after unlock.
-JavaScript and DOM storage are enabled. The URL stays in private preferences;
+JavaScript and DOM storage are enabled. Media may start without a touch, so a
+video asked for by voice can play and resume. The top frame stays on the paired
+page URL: `shouldOverrideUrlLoading` refuses every other main-frame navigation
+(another path or query, `javascript:`, `intent:`, `file:`, `data:`, any other
+host) and the page cannot open a second window. Subframes, such as a video
+embed, follow the page's own policy. `NavigationGuard` holds this policy and
+the JVM test proves it. The URL stays in private preferences;
 backup is disabled. The Activity never logs URLs or WebView error descriptions.
 
 Use `make build-echo-screen` with an existing `ANDROID_HOME` containing
