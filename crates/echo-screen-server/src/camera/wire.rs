@@ -336,7 +336,12 @@ mod tests {
         let sample = signed.result(Bytes::copy_from_slice(&jpeg)).unwrap().unwrap();
         let image = sample.capture.unwrap().image.unwrap();
         assert_eq!(
-            (image.decoded_width, image.decoded_height, image.luma_mean, image.luma_sd),
+            (
+                image.decoded_width,
+                image.decoded_height,
+                image.luma_mean,
+                image.luma_sd
+            ),
             (1440, 1080, 118, 52)
         );
         let changed = fields[9].replace("luma_mean=118", "luma_mean=119");

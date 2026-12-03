@@ -168,14 +168,24 @@ mod tests {
         let report = CaptureReport::parse(&text).unwrap();
         assert_eq!(
             report.image,
-            Some(ImageHealth { decoded_width: 1440, decoded_height: 1080, luma_mean: 118, luma_sd: 52 })
+            Some(ImageHealth {
+                decoded_width: 1440,
+                decoded_height: 1080,
+                luma_mean: 118,
+                luma_sd: 52
+            })
         );
         let row = serde_json::to_value(&report).unwrap();
         assert_eq!(
             row["image"],
             serde_json::json!({"decoded_width":1440,"decoded_height":1080,"luma_mean":118,"luma_sd":52})
         );
-        assert_eq!(serde_json::to_value(CaptureReport::parse(REPORT).unwrap()).unwrap().get("image"), None);
+        assert_eq!(
+            serde_json::to_value(CaptureReport::parse(REPORT).unwrap())
+                .unwrap()
+                .get("image"),
+            None
+        );
         let edges = format!("{REPORT};decoded=1x1;luma_mean=255;luma_sd=128");
         assert!(CaptureReport::parse(&edges).is_some());
     }
