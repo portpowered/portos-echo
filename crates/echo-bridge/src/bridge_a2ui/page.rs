@@ -61,6 +61,7 @@ impl A2ui {
                 if let Some(open) = store.open_mut().filter(|open| open.id() == id) {
                     open.touched = Instant::now();
                     if open.move_gallery(moved.index) {
+                        self.keep(&store).await;
                         self.surface_row(&store, "updated", id);
                     }
                 }
@@ -80,7 +81,16 @@ impl A2ui {
                 self.page_row("render_failed", id, component, None);
                 self.delete(&mut store, Some(id), Reason::RenderFailed).await;
             }
-            EMBED_REFUSED => self.page_row("embed_refused", id, component, None),
+            EMBED_REFUSED => {
+                self.page_row("embed_refused", id, component, None);
+                if store.open().is_some_and(|open| open.id() == id) {
+                    let text = format!(
+                        "Screen note EMBED_REFUSED on surface {id}: the video's owner does not allow it to play on \
+                         the Echo. Tell the user and offer another video."
+                    );
+                    self.notify(EMBED_REFUSED, id, text);
+                }
+            }
             _ => {}
         }
     }

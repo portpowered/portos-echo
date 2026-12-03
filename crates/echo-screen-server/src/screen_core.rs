@@ -44,6 +44,9 @@ pub(crate) struct Core {
     current: Option<String>,
     /// The A2UI messages that rebuild the open surface on a new stream.
     pub(crate) a2ui_replay: Vec<Arc<str>>,
+    /// The Google Maps key the page loads the Maps JavaScript API with, when
+    /// the bridge offers `Map`. Only `/a2ui/settings` hands it out.
+    pub(crate) maps_key: Option<Secret<String>>,
     pub(crate) clients: Vec<Writer>,
 }
 
@@ -59,6 +62,7 @@ impl Core {
             pack_publication: None,
             current: None,
             a2ui_replay: Vec::new(),
+            maps_key: None,
             clients: Vec::new(),
         }
     }

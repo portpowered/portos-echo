@@ -47,27 +47,31 @@ pub(super) fn reject_secrets(value: &toml::de::DeValue<'_>, path: &str) -> Resul
     Ok(())
 }
 
+/// The root tables.
+const ROOT: &[&str] = &[
+    "home",
+    "echo",
+    "live",
+    "voice",
+    "audio",
+    "clock",
+    "agent",
+    "muse",
+    "mcp",
+    "portos_endpoint",
+    "camera",
+    "screen",
+    "maps",
+    "audit",
+    "chatgpt_auth",
+    "codex",
+];
+
 // Only schema-defined ancestors may enter a diagnostic. Unknown subtrees are
 // still scanned, but their keys and array positions are rejected input values.
 fn schema_field(path: &str, key: &str) -> bool {
     let fields: &[&str] = match path {
-        "" => &[
-            "home",
-            "echo",
-            "live",
-            "voice",
-            "audio",
-            "clock",
-            "agent",
-            "muse",
-            "mcp",
-            "portos_endpoint",
-            "camera",
-            "screen",
-            "audit",
-            "chatgpt_auth",
-            "codex",
-        ],
+        "" => ROOT,
         "home" => &["dir"],
         "audio" => &["reply_lead_ms"],
         "clock" => &["servers", "interval_seconds"],
@@ -104,6 +108,7 @@ fn schema_field(path: &str, key: &str) -> bool {
             "operator_listen",
         ],
         "screen" => crate::config_screen::KEYS,
+        "maps" => crate::config_maps::KEYS,
         "audit" => &["log_dir"],
         p if p.starts_with("mcp.server[") && p.ends_with(']') => &["name", "url", "auth", "bearer_file", "allow_tools"],
         _ => &[],

@@ -35,9 +35,12 @@ await mkdir("dist/fonts", { recursive: true });
 for (const file of ["index.html", "fonts/manrope-latin-wght-normal.woff2"])
     await copyFile(`src/${file}`, `dist/${file}`);
 const styles = await Promise.all(
-    ["screen.css", "chrome/screen.css", "a2ui/surface.css"].map((file) =>
-        readFile(`src/${file}`, "utf8"),
-    ),
+    [
+        "screen.css",
+        "chrome/screen.css",
+        "a2ui/surface.css",
+        "a2ui/catalog.css",
+    ].map((file) => readFile(`src/${file}`, "utf8")),
 );
 await writeFile("dist/screen.css", styles.join("\n"));
 await writeFile("dist/tokens.css", await tokensCss());

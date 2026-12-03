@@ -5,14 +5,23 @@ Reads the bridge's JSONL trace on stdin and checks the rows after a mark
 item, `PASS <item>` or `FAIL <item> (<counts>)`, and exits 1 when any item
 fails. It reads only event names, ops, reasons, component counts and
 sequence numbers; it never prints a trace value.
+
+`pss` and `egress` read the recipe's device measurements: a WebView's total
+PSS, and the logged new outbound connections per uid, printed as counts.
 """
 
 import argparse
 import json
+import re
+import socket
 import sys
 
 PROMPTS = ("gallery", "next", "close", "map", "video", "wake-video", "idle")
 VIDEO_PLAYING_MS = 15_000
+OTA_PACKAGES = ("com.amazon.device.software.ota", "com.amazon.device.software.ota.override")
+# Fire OS update hosts; A2UI_T5_UPDATE_HOSTS in a2ui-t5.sh replaces the list.
+UPDATE_HOSTS = ("softwareupdates.amazon.com", "amzdigitaldownloads.edgesuite.net", "amzdigital-a.akamaihd.net")
+CLOCK_SKEW_S = 2.0
 
 
 def rows_after(lines, since):
@@ -70,9 +79,14 @@ def gallery(rows, results):
 
 def next_picture(rows, results):
     item(results, "screen_control next", named(rows, "screen_control", action="next"))
+    sent = named(rows, "a2ui.sent", kind="callRendererFunction")
+    item(results, "1 callRendererFunction sent", len(sent) == 1, f"sent={len(sent)}")
+    item(results, "echo.gallery routed in the bridge", named(rows, "a2ui.action", name="echo.gallery", routed="bridge"))
     item(results, "surface updated", named(rows, "a2ui.surface", op="updated"))
-    item(results, "0 delegation.created", not named(rows, "delegation.created"),
-         f"delegations={len(named(rows, 'delegation.created'))}")
+    delegations = named(rows, "delegation.created")
+    item(results, "1 delegation.created", len(delegations) == 1, f"delegations={len(delegations)}")
+    renders = named(rows, "a2ui.tool", name="screen_render")
+    item(results, "0 screen_render calls", not renders, f"calls={len(renders)}")
 
 
 def close(rows, results):
@@ -147,15 +161,113 @@ def check(prompt, lines, since):
     return results
 
 
+def pss_kb(text):
+    """The total PSS in KB from `dumpsys meminfo <pid>`, or None."""
+    for pattern in (r"TOTAL PSS:\s*(\d+)", r"^\s*TOTAL\s+(\d+)"):
+        found = re.search(pattern, text, re.MULTILINE)
+        if found:
+            return int(found.group(1))
+    return None
+
+
+def packages_by_uid(lines):
+    """`pm list packages -U` as {uid: [package, ...]}."""
+    owners = {}
+    for line in lines:
+        found = re.match(r"package:(\S+) uid:(\d+)", line.strip())
+        if found:
+            owners.setdefault(int(found.group(2)), []).append(found.group(1))
+    return owners
+
+
+def connections(lines):
+    """(uid, destination) of each logged new outbound connection."""
+    seen = []
+    for line in lines:
+        if "a2ui-t5-egress" not in line:
+            continue
+        uid = re.search(r"\bUID=(\d+)", line)
+        destination = re.search(r"\bDST=([0-9A-Fa-f:.]+)", line)
+        if uid and destination:
+            seen.append((int(uid.group(1)), destination.group(1).lower()))
+    return seen
+
+
+def resolve(hosts):
+    """Every address the update hosts resolve to from this PC."""
+    addresses = set()
+    for host in hosts:
+        try:
+            for info in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP):
+                addresses.add(info[4][0].lower())
+        except OSError:
+            continue
+    return addresses
+
+
+def egress(log, packages, update_addresses, skew):
+    """Counts per uid and the PASS/FAIL items of the egress check."""
+    owners = packages_by_uid(packages)
+    seen = connections(log)
+    report = []
+    for uid in sorted({uid for uid, _ in seen}):
+        names = owners.get(uid, ["?"])
+        label = names[0] + (f" +{len(names) - 1}" if len(names) > 1 else "")
+        count = sum(1 for each, _ in seen if each == uid)
+        hosts = len({destination for each, destination in seen if each == uid})
+        report.append(f"uid {uid} ({label}): {hosts} destinations, {count} connections")
+    results = []
+    ota = {uid for uid, names in owners.items() if any(name in OTA_PACKAGES for name in names)}
+    made = sum(1 for uid, _ in seen if uid in ota)
+    item(results, "OTA packages made 0 connections", ota and made == 0, f"uids={len(ota)} connections={made}")
+    updates = len({destination for _, destination in seen if destination in update_addresses})
+    item(results, "no destination is a Fire OS update host", update_addresses and updates == 0,
+         f"addresses={len(update_addresses)} matches={updates}")
+    item(results, "device clock within 2 s of the PC", abs(skew) <= CLOCK_SKEW_S, f"skew={skew:+.1f}s")
+    return report, results
+
+
+def device_main(argv):
+    parser = argparse.ArgumentParser(description="device measurements of the A2UI recipe")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("pss", help="total PSS in KB of `dumpsys meminfo` on stdin")
+    check = commands.add_parser("egress", help="the egress check over the collected log")
+    check.add_argument("log")
+    check.add_argument("packages")
+    check.add_argument("--device-time", type=float, required=True)
+    check.add_argument("--pc-time", type=float, required=True)
+    check.add_argument("--update-host", action="append", default=[])
+    check.add_argument("--update-address", action="append", default=[])
+    args = parser.parse_args(argv)
+    if args.command == "pss":
+        total = pss_kb(sys.stdin.read())
+        print("none" if total is None else total)
+        return 0 if total is not None else 1
+    with open(args.log, encoding="utf-8", errors="replace") as log,             open(args.packages, encoding="utf-8", errors="replace") as packages:
+        addresses = {address.lower() for address in args.update_address}
+        addresses |= resolve(args.update_host or UPDATE_HOSTS)
+        report, results = egress(log.readlines(), packages.readlines(), addresses,
+                                 args.device_time - args.pc_time)
+    for line in report:
+        print(line)
+    return emit(results)
+
+
+def emit(results):
+    for label, ok, counts in results:
+        print(("PASS " if ok else "FAIL ") + label + ("" if ok or not counts else f" ({counts})"))
+    return 0 if all(ok for _, ok, _ in results) else 1
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("pss", "egress"):
+        return device_main(argv)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("prompt", choices=PROMPTS)
     parser.add_argument("--since", type=int, default=-1, help="the trace seq recorded by `a2ui-t5.sh mark`")
     args = parser.parse_args(argv)
-    results = check(args.prompt, sys.stdin, args.since)
-    for label, ok, counts in results:
-        print(("PASS " if ok else "FAIL ") + label + ("" if ok or not counts else f" ({counts})"))
-    return 0 if all(ok for _, ok, _ in results) else 1
+    return emit(check(args.prompt, sys.stdin, args.since))
 
 
 if __name__ == "__main__":

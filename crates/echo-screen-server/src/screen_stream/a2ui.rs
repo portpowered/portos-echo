@@ -3,8 +3,15 @@
 //! back on `/a2ui/actions`. The server checks only the envelope; the bridge
 //! owns the surface and decides what each message means.
 use crate::screen_core::Core;
-use axum::{extract::Query, http::Uri};
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::{StatusCode, Uri},
+    response::{IntoResponse, Response},
+};
+use echo_contracts::secret::Secret;
 use echo_screen_contract::a2ui::{ClientMessage, OPT_IN, ServerMessage};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -47,9 +54,27 @@ impl A2uiSender {
         Ok(self.core.lock().await.send_a2ui(wire, replay))
     }
 
+    /// Keep `replay` for streams that open later and send nothing: the page
+    /// already shows the change, such as a gallery moved by touch.
+    ///
+    /// # Errors
+    /// Returns [`A2uiEncodeError`] when a message cannot be encoded; the
+    /// replay is unchanged.
+    pub async fn keep(&self, replay: &[ServerMessage]) -> Result<(), A2uiEncodeError> {
+        let replay = replay.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
+        self.core.lock().await.a2ui_replay = replay;
+        Ok(())
+    }
+
     /// Some open stream asked for A2UI messages.
     pub async fn wanted(&self) -> bool {
         self.core.lock().await.a2ui_wanted()
+    }
+
+    /// Offer `Map` to the page with this Google Maps key, or withdraw it with
+    /// `None`. The key leaves the server only through `/a2ui/settings`.
+    pub async fn offer_maps_key(&self, key: Option<Secret<String>>) {
+        self.core.lock().await.maps_key = key;
     }
 }
 
@@ -63,6 +88,28 @@ fn encode(message: &ServerMessage) -> Result<Arc<str>, A2uiEncodeError> {
 /// unknown fields and any version but 1.0 are refused.
 pub(crate) fn read(bytes: &[u8]) -> Option<ClientMessage> {
     serde_json::from_slice(bytes).ok()
+}
+
+/// What the page needs to draw our catalog: the Maps key while `Map` is offered.
+/// The path lives here, not in the contract: only this server and the page use it.
+pub(crate) const SETTINGS_PATH: &str = "/a2ui/settings";
+
+/// `GET /a2ui/settings?token=`: `{"maps_key": ...}` while maps are offered, else `{}`.
+pub(crate) async fn settings(State(state): State<crate::screen_http::HttpState>, uri: Uri) -> Response {
+    match settings_body(&*state.core.lock().await, &uri) {
+        Ok(body) => Json(body).into_response(),
+        Err(status) => status.into_response(),
+    }
+}
+
+fn settings_body(core: &Core, uri: &Uri) -> Result<Value, StatusCode> {
+    if !crate::screen_http::authorized(core, uri) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(core
+        .maps_key
+        .as_ref()
+        .map_or_else(|| json!({}), |key| json!({ "maps_key": key.expose() })))
 }
 
 impl Core {
@@ -176,6 +223,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_kept_replay_reaches_late_streams_and_sends_nothing() {
+        let core = Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into()))));
+        let sender = A2uiSender::new(core.clone());
+        let mut open = core
+            .lock()
+            .await
+            .attach_streams(watch::channel(false).0, false, false, true)
+            .unwrap();
+        let first = create("s1");
+        assert_eq!(sender.send(&first, std::slice::from_ref(&first)).await, Ok(1));
+        assert!(open.frames.recv().await.is_some());
+        let moved = create("s2");
+        assert_eq!(sender.keep(std::slice::from_ref(&moved)).await, Ok(()));
+        assert!(open.frames.try_recv().is_err(), "keeping sends nothing");
+        let mut late = core
+            .lock()
+            .await
+            .attach_streams(watch::channel(false).0, false, false, true)
+            .unwrap();
+        let replayed = late.frames.recv().await.unwrap();
+        assert_eq!(serde_json::from_str::<ServerMessage>(&replayed.data()).unwrap(), moved);
+    }
+
+    #[tokio::test]
     async fn a_stream_too_far_behind_is_closed_not_skipped() {
         let core = Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into()))));
         let sender = A2uiSender::new(core.clone());
@@ -188,6 +259,33 @@ mod tests {
         assert_eq!(sender.send(&surface, &[]).await, Ok(0));
         assert!(*stalled.cancelled.borrow());
         assert!(!sender.wanted().await);
+    }
+
+    #[tokio::test]
+    async fn the_maps_key_reaches_only_a_paired_settings_request() {
+        let core = Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into()))));
+        let sender = A2uiSender::new(core.clone());
+        let paired: Uri = "/a2ui/settings?token=synthetic-screen-pair".parse().unwrap();
+        assert_eq!(settings_body(&*core.lock().await, &paired), Ok(json!({})));
+        sender.offer_maps_key(Some(Secret::new("fake-maps-key".into()))).await;
+        assert_eq!(
+            settings_body(&*core.lock().await, &paired),
+            Ok(json!({ "maps_key": "fake-maps-key" }))
+        );
+        for refused in [
+            "/a2ui/settings",
+            "/a2ui/settings?token=wrong",
+            "/a2ui/settings?token=synthetic-screen-pair&token=synthetic-screen-pair",
+        ] {
+            let uri: Uri = refused.parse().unwrap();
+            assert_eq!(
+                settings_body(&*core.lock().await, &uri),
+                Err(StatusCode::UNAUTHORIZED),
+                "{refused}"
+            );
+        }
+        sender.offer_maps_key(None).await;
+        assert_eq!(settings_body(&*core.lock().await, &paired), Ok(json!({})));
     }
 
     #[test]

@@ -11,6 +11,8 @@ const CSS: &str = concat!(
     "
 ",
     include_str!("../../../web/screen/src/a2ui/surface.css"),
+    "\n",
+    include_str!("../../../web/screen/src/a2ui/catalog.css"),
 );
 
 // The identity of the page this server serves: a digest of the document, both stylesheets and the script

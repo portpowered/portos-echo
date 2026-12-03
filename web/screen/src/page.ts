@@ -172,10 +172,14 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 (document.activeElement === document.body &&
                     pendingFocus === errorDismiss));
         errorDismiss = undefined;
-        const retained = content.querySelectorAll(
-            ":scope > [data-pack-persistent]",
-        );
-        content.replaceChildren(...retained);
+        // The persistent children stay where they are: moving one would
+        // reload an embed on an open surface and restart a pack's video.
+        for (const child of [...content.childNodes])
+            if (
+                !(child instanceof HTMLElement) ||
+                !("packPersistent" in child.dataset)
+            )
+                child.remove();
         content.dataset.uiState = state.state;
         // A pack's face shows the state itself; only prompts keep a heading.
         const face =

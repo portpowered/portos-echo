@@ -57,6 +57,26 @@ impl World {
             .collect()
     }
 
+    /// What a page opening now is replayed: the first `a2ui` event on a new stream.
+    async fn served_replay(&self) -> Value {
+        let address = self.server.bound_addr;
+        let path = "/events?token=synthetic-a2ui-pair&a2ui=1";
+        let url = format!("http://{address}{path}"); // lint-rules: allow-literal the loopback screen server
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut response = client.get(url).send().await.unwrap();
+        let mut text = String::new();
+        loop {
+            let chunk = response.chunk().await.unwrap().unwrap();
+            text.push_str(&String::from_utf8_lossy(&chunk));
+            let mut lines = text.lines().skip_while(|line| line.trim_end() != "event: a2ui");
+            if let Some(data) = lines.nth(1).and_then(|line| line.strip_prefix("data:"))
+                && let Ok(message) = serde_json::from_str(data.trim())
+            {
+                return message;
+            }
+        }
+    }
+
     async fn render(&self, messages: Value) -> (Value, bool) {
         let result = self
             .a2ui
@@ -240,6 +260,8 @@ async fn a_touch_moves_a_bound_gallery_index_in_the_replay() {
         .await;
     let replay = world.replay().await;
     assert_eq!(replay[0]["createSurface"]["dataModel"], json!({"at":2}));
+    // The screen server keeps it for a page that opens now; the touch sent nothing.
+    assert_eq!(world.served_replay().await, replay[0]);
     let updated = world.rows("a2ui.surface");
     assert_eq!(updated.last().unwrap()["images"], 3);
 }
@@ -257,7 +279,7 @@ async fn an_untouched_surface_closes_after_the_idle_time() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(world.replay().await.len(), 1, "a touch restarts the idle time");
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(world.replay().await, Vec::<Value>::new());
     let last = world.rows("a2ui.surface").last().cloned().unwrap();
     assert_eq!(
@@ -354,4 +376,40 @@ async fn only_a_page_that_draws_a2ui_attaches_the_screen_tools() {
     let catalog = world.rows("a2ui.catalog");
     assert_eq!((catalog.len(), catalog[0]["map"].clone()), (1, json!(false)));
     drop((plain, page));
+}
+
+#[tokio::test]
+async fn a_refused_embed_reaches_only_the_running_call() {
+    let world = world(300).await;
+    let refused = |surface: &str| {
+        ClientMessage::Error(echo_screen_contract::a2ui::RendererError {
+            code: "EMBED_REFUSED".into(),
+            message: "synthetic".into(),
+            surface_id: Some(surface.into()),
+            path: None,
+            function_call_id: None,
+        })
+    };
+    world.render(gallery("video")).await;
+    world.a2ui.received(refused("video")).await;
+    let mut inbox = world.a2ui.inbox();
+    inbox.bind(true);
+    world.a2ui.received(refused("other")).await;
+    world.a2ui.received(refused("video")).await;
+    let note = inbox.recv().await;
+    assert!(note.text.starts_with("Screen note EMBED_REFUSED on surface video:"));
+    inbox.delivered(&note);
+    inbox.bind(false);
+    assert_eq!(
+        world.rows("a2ui.action"),
+        Vec::<Value>::new(),
+        "a notice is not an action"
+    );
+    assert_eq!(world.rows("a2ui.page").len(), 3);
+    assert!(
+        world
+            .rows("a2ui.page")
+            .iter()
+            .all(|row| row["report"] == "embed_refused")
+    );
 }

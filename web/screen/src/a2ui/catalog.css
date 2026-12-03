@@ -1,0 +1,152 @@
+/* Our catalog (design 2026-12-02-a2ui-screen.md, section 4.2): Gallery,
+   WebVideo and Map fill the surface edge to edge. The captions strip covers
+   the surface's bottom edge while the agent speaks, so captions, counts and
+   the route summary sit at the top, clear of the close control. */
+.pack-surface:has(echo-gallery, echo-web-video, echo-map) {
+    padding: 0;
+}
+.pack-surface:has(echo-gallery, echo-web-video, echo-map) > a2ui-surface {
+    position: relative;
+    overflow: hidden;
+}
+/* The root fills the surface whether or not its height is definite. */
+echo-gallery,
+echo-web-video,
+echo-map {
+    display: block;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    background: #05070b;
+}
+
+/* Gallery */
+.echo-gallery {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    touch-action: pan-y;
+    user-select: none;
+}
+.echo-gallery-image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+.echo-gallery-image[hidden] {
+    display: none;
+}
+.echo-gallery-top {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    min-height: 68px;
+    padding: 12px 76px 12px 20px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #ffffff;
+    font-size: 24px;
+    line-height: 1.3;
+}
+.echo-gallery-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+.echo-gallery-caption {
+    font-size: 28px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.echo-gallery-source {
+    color: #d8dee9;
+    font-size: 20px;
+}
+.echo-gallery-count {
+    flex: 0 0 auto;
+    font-size: 24px;
+    white-space: nowrap;
+}
+.echo-gallery-move {
+    position: absolute;
+    top: 50%;
+    width: 64px;
+    height: 96px;
+    margin: -48px 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #ffffff;
+    font-size: 48px;
+    line-height: 1;
+    touch-action: manipulation;
+}
+.echo-gallery-move:disabled {
+    display: none;
+}
+.echo-gallery-back {
+    left: 12px;
+}
+.echo-gallery-next {
+    right: 12px;
+}
+
+/* WebVideo */
+.echo-video-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+.echo-video-refused {
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px 76px 24px 32px;
+    background: var(--a2ui-color-background);
+    color: var(--a2ui-color-on-background);
+}
+.echo-video-refused p {
+    margin: 0;
+}
+.echo-video-refused-title {
+    font-size: 32px;
+    font-weight: 700;
+}
+.echo-video-refused-detail {
+    font-size: 24px;
+}
+
+/* Map */
+.echo-map,
+.echo-map-canvas {
+    position: absolute;
+    inset: 0;
+}
+.echo-map-summary {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    box-sizing: border-box;
+    margin: 0;
+    min-height: 68px;
+    padding: 14px 76px 14px 20px;
+    background: rgba(0, 0, 0, 0.78);
+    color: #ffffff;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.4;
+}
