@@ -104,10 +104,7 @@ pub fn listening_here(addr: SocketAddr) -> Result<bool> {
     // Columns: slot, local address, remote address, state (0A is LISTEN), ..., inode.
     Ok(table.lines().any(|row| {
         let columns: Vec<_> = row.split_whitespace().collect();
-        columns.len() > 9
-            && columns[1].ends_with(&port)
-            && columns[3] == "0A"
-            && owned.contains(columns[9])
+        columns.len() > 9 && columns[1].ends_with(&port) && columns[3] == "0A" && owned.contains(columns[9])
     }))
 }
 
