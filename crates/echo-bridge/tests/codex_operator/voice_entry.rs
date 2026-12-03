@@ -222,6 +222,7 @@ fn rejected_trace(path: &Path) {
     );
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) async fn screen_ended(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     tokio::time::timeout(OBSERVATION_TIMEOUT, async {
         // HTTP chunk/SSE separators may remain after the last parsed frame.

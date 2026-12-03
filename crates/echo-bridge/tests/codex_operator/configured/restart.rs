@@ -81,6 +81,7 @@ pub(super) fn process_identity(pid: u32) -> (PathBuf, Vec<u8>, PathBuf) {
     )
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) fn owner_only(path: &Path) {
     #[cfg(unix)]
     {

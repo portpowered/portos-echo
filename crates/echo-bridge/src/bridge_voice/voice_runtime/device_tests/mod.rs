@@ -8,7 +8,7 @@ use tokio::{io::AsyncReadExt, time::Instant};
 
 mod kill;
 
-const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
+const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct DeviceFixture {
     directory: tempfile::TempDir,

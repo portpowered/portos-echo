@@ -2,6 +2,7 @@
 //! the right time. The configured owner measures before it admits the device,
 //! traces the offset and tells both models the corrected call-start time.
 use super::*;
+use echo_link::fake::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 17.5 h: what the Echo was behind by when this was found.

@@ -208,6 +208,7 @@ pub(super) async fn signin_screen(process: &mut Process) -> SocketAddr {
     .unwrap()
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 fn child_listeners(proc: &Path) -> std::io::Result<Vec<SocketAddr>> {
     let mut sockets = std::collections::HashSet::new();
     for fd in std::fs::read_dir(proc.join("fd"))? {
@@ -267,6 +268,7 @@ fn watch_children(
 
 /// The bridge's `run-satellite` registration data. The pinned hassmic reads
 /// it only from the frame's data segment, never inline in the header.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) async fn registration(satellite: &mut tokio::net::TcpStream) -> Value {
     let mut decoder = echo_contracts::wyoming::Decoder::new();
     loop {

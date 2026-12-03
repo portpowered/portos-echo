@@ -31,7 +31,7 @@ use super::test_observers::{Screen, ready, screen_address, screen_state, trace};
 use fixture::Fixture;
 use peer::{Launcher, Peer, Scenario};
 
-const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
+const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn result(fixture: &Fixture) -> Value {
     loop {

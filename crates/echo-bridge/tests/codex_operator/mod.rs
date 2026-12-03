@@ -38,6 +38,7 @@ async fn assert_cli(command: &mut Command, code: i32, stdout: &str, stderr: &str
     assert_eq!(String::from_utf8(output.stderr).unwrap(), stderr);
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 fn presentation_owned(path: &Path) {
     assert!(
         trace(path)

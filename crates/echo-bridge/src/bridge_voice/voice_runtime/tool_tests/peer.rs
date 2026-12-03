@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::sync::Notify;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Scenario {
     Echo,
     Approval,
