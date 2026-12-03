@@ -20,7 +20,11 @@ pub(crate) fn variant(chars: &Table, sentence: &str) -> Result<CaptionLang, Corr
             _ => {}
         }
     }
-    Ok(if score > 0 { CaptionLang::ZhHant } else { CaptionLang::ZhHans })
+    Ok(if score > 0 {
+        CaptionLang::ZhHant
+    } else {
+        CaptionLang::ZhHans
+    })
 }
 
 #[derive(Debug, Default)]
@@ -31,12 +35,10 @@ struct Entry {
 
 fn entry(chars: &Table, c: char) -> Result<Entry, Corrupt> {
     let mut buffer = [0; 4];
-    Ok(chars
-        .get_str(c.encode_utf8(&mut buffer))?
-        .map_or_default(|value| {
-            let (reading, flag) = value.split_once('\t').unwrap_or((value, ""));
-            Entry { reading, flag }
-        }))
+    Ok(chars.get_str(c.encode_utf8(&mut buffer))?.map_or_default(|value| {
+        let (reading, flag) = value.split_once('\t').unwrap_or((value, ""));
+        Entry { reading, flag }
+    }))
 }
 
 /// One hanzi of the sentence: where it is, and its readings.
@@ -170,6 +172,9 @@ mod tests {
     fn a_phrase_with_too_few_readings_is_corrupt() {
         let chars = Table::parse("zh-chars", CHARS).unwrap();
         let phrases = Table::parse("zh-phrases", "#echo-ruby zh-phrases 1 1 2\n行走\txíng\n".as_bytes()).unwrap();
-        assert_eq!(annotate(&chars, &phrases, "行走", &mut Segments::default()), Err(Corrupt));
+        assert_eq!(
+            annotate(&chars, &phrases, "行走", &mut Segments::default()),
+            Err(Corrupt)
+        );
     }
 }

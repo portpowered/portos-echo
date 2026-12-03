@@ -50,7 +50,10 @@ A new library crate, `echo-ruby`, turns a sentence into a caption line's languag
 ## Consequences
 
 - Readings are sometimes wrong for names, rare words and greedy splits; that is acceptable for captions.
-- The tables add about 1.9 MB to a binary that links every language; phase 6 links them into `echo-bridge`.
+- Measured on 2026-12-03 with the crate's size examples (armv7, release, stripped with the NDK `llvm-strip`):
+  every language adds 1,968,088 bytes; Japanese alone 1,418,936, Chinese 479,608, Korean 76,360. The first
+  Japanese sentence maps about 0.8 MB of the table and the first Chinese one about 0.4 MB, all clean file-backed
+  pages (`RssFile`), with no heap growth; phase 6 links the tables into `echo-bridge`.
 - A better reading for a word is a generator change and a regenerated table, never a hand edit.
 
 ## Packages covered

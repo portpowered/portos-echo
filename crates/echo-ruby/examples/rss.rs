@@ -29,7 +29,10 @@ fn resident() -> std::io::Result<[u64; 3]> {
 
 fn growth(before: [u64; 3], after: [u64; 3]) -> String {
     let [rss, anon, file] = [0, 1, 2].map(|i| after[i].saturating_sub(before[i]));
-    format!("VmRSS {} -> {} kB (+{rss} kB: RssAnon +{anon}, RssFile +{file})", before[0], after[0])
+    format!(
+        "VmRSS {} -> {} kB (+{rss} kB: RssAnon +{anon}, RssFile +{file})",
+        before[0], after[0]
+    )
 }
 
 fn main() -> std::io::Result<()> {
@@ -45,7 +48,12 @@ fn main() -> std::io::Result<()> {
         let before = resident()?;
         let (_, segments) = Builtin.annotate(sentence);
         let after = resident()?;
-        writeln!(out, "{name} first sentence: segments={} {}", segments.len(), growth(before, after))?;
+        writeln!(
+            out,
+            "{name} first sentence: segments={} {}",
+            segments.len(),
+            growth(before, after)
+        )?;
     }
     let segments: usize = golden.iter().map(|sentence| Builtin.annotate(sentence).1.len()).sum();
     let end = resident()?;

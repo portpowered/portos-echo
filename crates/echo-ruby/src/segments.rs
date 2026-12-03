@@ -88,7 +88,10 @@ mod tests {
             .collect();
         let capped = cap(many);
         assert_eq!(capped.len(), MAX_LINE_SEGMENTS);
-        let tail = (MAX_LINE_SEGMENTS - 1..200).map(|i| (i % 10).to_string()).collect::<Vec<_>>().concat();
+        let tail = (MAX_LINE_SEGMENTS - 1..200)
+            .map(|i| (i % 10).to_string())
+            .collect::<Vec<_>>()
+            .concat();
         assert_eq!(capped.last(), Some(&CaptionSegment::Text { text: tail }));
     }
 }

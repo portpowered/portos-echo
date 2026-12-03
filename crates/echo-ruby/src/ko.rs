@@ -10,12 +10,11 @@ pub(crate) fn annotate(hanja: &Table, sentence: &str, out: &mut Segments) -> Res
     let mut word = Word::default();
     for (at, c) in sentence.char_indices() {
         let text = sentence.get(at..at + c.len_utf8()).ok_or(Corrupt)?;
-        match sound(hanja, c)? {
-            Some(syllable) => word.push(text, syllable),
-            None => {
-                word.flush(out);
-                out.text(text);
-            }
+        if let Some(syllable) = sound(hanja, c)? {
+            word.push(text, syllable);
+        } else {
+            word.flush(out);
+            out.text(text);
         }
     }
     word.flush(out);
@@ -32,7 +31,9 @@ fn sound(hanja: &Table, c: char) -> Result<Option<Syllable>, Corrupt> {
     }
     let mut buffer = [0; 4];
     let reading = hanja.get_str(c.encode_utf8(&mut buffer))?;
-    Ok(reading.and_then(|reading| reading.chars().next()).and_then(Syllable::of))
+    Ok(reading
+        .and_then(|reading| reading.chars().next())
+        .and_then(Syllable::of))
 }
 
 #[derive(Debug, Default)]
@@ -65,7 +66,11 @@ mod tests {
 
     #[test]
     fn hanja_read_as_hangul_and_words_split_at_spaces() {
-        let hanja = Table::parse("ko-hanja", "#echo-ruby ko-hanja 1 3 1\n國\t국\n語\t어\n韓\t한\n".as_bytes()).unwrap();
+        let hanja = Table::parse(
+            "ko-hanja",
+            "#echo-ruby ko-hanja 1 3 1\n國\t국\n語\t어\n韓\t한\n".as_bytes(),
+        )
+        .unwrap();
         let mut out = Segments::default();
         annotate(&hanja, "韓國語 공부, 漢", &mut out).unwrap();
         assert_eq!(

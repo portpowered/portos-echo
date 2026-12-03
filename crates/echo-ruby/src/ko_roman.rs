@@ -285,8 +285,14 @@ mod tests {
 
     #[test]
     fn only_precomposed_syllables_decompose() {
-        assert_eq!(Syllable::of('가').map(|s| (s.initial, s.medial, s.last)), Some((0, 0, 0)));
-        assert_eq!(Syllable::of('힣').map(|s| (s.initial, s.medial, s.last)), Some((18, 20, 27)));
+        assert_eq!(
+            Syllable::of('가').map(|s| (s.initial, s.medial, s.last)),
+            Some((0, 0, 0))
+        );
+        assert_eq!(
+            Syllable::of('힣').map(|s| (s.initial, s.medial, s.last)),
+            Some((18, 20, 27))
+        );
         assert_eq!(Syllable::of('ㄱ'), None);
         assert_eq!(Syllable::of('a'), None);
     }

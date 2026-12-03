@@ -71,7 +71,9 @@ impl Annotator for Bare {
 
 impl Annotator for Japanese {
     fn annotate(&self, sentence: &str) -> (CaptionLang, Vec<CaptionSegment>) {
-        guarded(CaptionLang::Ja, sentence, |out| ja::annotate(ja_words()?, sentence, out))
+        guarded(CaptionLang::Ja, sentence, |out| {
+            ja::annotate(ja_words()?, sentence, out)
+        })
     }
 }
 
@@ -85,7 +87,9 @@ impl Annotator for Chinese {
 
 impl Annotator for Korean {
     fn annotate(&self, sentence: &str) -> (CaptionLang, Vec<CaptionSegment>) {
-        guarded(CaptionLang::Ko, sentence, |out| ko::annotate(ko_hanja()?, sentence, out))
+        guarded(CaptionLang::Ko, sentence, |out| {
+            ko::annotate(ko_hanja()?, sentence, out)
+        })
     }
 }
 
@@ -135,7 +139,9 @@ fn bare(sentence: &str) -> Vec<CaptionSegment> {
 type Loaded = OnceLock<Result<Table, Corrupt>>;
 
 fn loaded(cell: &'static Loaded, name: &str, data: &'static [u8]) -> Result<&'static Table, Corrupt> {
-    cell.get_or_init(|| Table::parse(name, data)).as_ref().map_err(|error| *error)
+    cell.get_or_init(|| Table::parse(name, data))
+        .as_ref()
+        .map_err(|error| *error)
 }
 
 fn ja_words() -> Result<&'static Table, Corrupt> {
@@ -179,12 +185,7 @@ mod tests {
         let sentence = "今日は家で";
         assert_eq!(
             guarded(CaptionLang::Ja, sentence, |out| ja::annotate(&broken, sentence, out)),
-            (
-                CaptionLang::Ja,
-                vec![CaptionSegment::Text {
-                    text: sentence.into()
-                }]
-            )
+            (CaptionLang::Ja, vec![CaptionSegment::Text { text: sentence.into() }])
         );
     }
 

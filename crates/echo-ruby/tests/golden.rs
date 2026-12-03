@@ -44,7 +44,12 @@ fn every_t5_reading_is_present() {
         reading: reading.into(),
     };
     let (_, ja) = Builtin.annotate("今日は家で寿司を食べます");
-    for expected in [ruby("今日", "きょう"), ruby("家", "いえ"), ruby("寿司", "すし"), ruby("食", "た")] {
+    for expected in [
+        ruby("今日", "きょう"),
+        ruby("家", "いえ"),
+        ruby("寿司", "すし"),
+        ruby("食", "た"),
+    ] {
         assert!(ja.contains(&expected), "{expected:?} in {ja:?}");
     }
     let (_, zh) = Builtin.annotate("我要去银行，然后走路回家");
@@ -52,7 +57,11 @@ fn every_t5_reading_is_present() {
         assert!(zh.contains(&expected), "{expected:?} in {zh:?}");
     }
     let (_, ko) = Builtin.annotate("안녕하세요, 같이 갈까요?");
-    for expected in [ruby("안녕하세요", "annyeonghaseyo"), ruby("같이", "gachi"), ruby("갈까요", "galkkayo")] {
+    for expected in [
+        ruby("안녕하세요", "annyeonghaseyo"),
+        ruby("같이", "gachi"),
+        ruby("갈까요", "galkkayo"),
+    ] {
         assert!(ko.contains(&expected), "{expected:?} in {ko:?}");
     }
 }
@@ -84,7 +93,10 @@ fn bare_and_forced_annotators() {
     let text = |text: &str| vec![CaptionSegment::Text { text: text.into() }];
     assert_eq!(Bare.annotate("銀行"), (CaptionLang::ZhHant, text("銀行")));
     assert_eq!(Bare.annotate("같이"), (CaptionLang::Ko, text("같이")));
-    assert_eq!(Builtin.annotate("\u{0}\u{301}x\u{200d}"), (CaptionLang::Und, text("\u{0}\u{301}x\u{200d}")));
+    assert_eq!(
+        Builtin.annotate("\u{0}\u{301}x\u{200d}"),
+        (CaptionLang::Und, text("\u{0}\u{301}x\u{200d}"))
+    );
     let (lang, segments) = Japanese.annotate("銀行");
     assert_eq!(lang, CaptionLang::Ja);
     assert_eq!(
