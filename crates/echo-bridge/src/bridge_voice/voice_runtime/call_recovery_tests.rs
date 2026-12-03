@@ -26,6 +26,8 @@ mod recovery_peer;
 use media_peer::Media;
 use recovery_peer::{Launcher, Peer, Reply};
 
+const FOLLOWUP_SECONDS: u32 = 3;
+
 struct Fixture {
     trace: PathBuf,
     observer: Observer,
@@ -44,7 +46,15 @@ impl Fixture {
     }
 
     async fn traced(&self, event: &str, count: usize) {
-        until(event, || self.count(event) >= count).await;
+        let ceiling = SystemClock.now().monotonic + Duration::from_secs(7);
+        while self.count(event) < count {
+            assert!(
+                SystemClock.now().monotonic < ceiling,
+                "waiting for {event} #{count}: {:?}",
+                self.rows()
+            );
+            tokio::task::yield_now().await;
+        }
     }
 
     fn count(&self, event: &str) -> usize {
@@ -117,7 +127,7 @@ fn config(root: &Path, home: &Path, url: &str) -> BridgeConfig {
     config.screen.pairing_token_file = root.join("screen-token");
     std::fs::write(&config.screen.pairing_token_file, "synthetic-screen-pair\n").unwrap();
     config.wake_earcon = false;
-    config.voice.session_listen_seconds = 1;
+    config.voice.session_listen_seconds = FOLLOWUP_SECONDS;
     let server = &mut config.mcp.server[0];
     server.url = url.into();
     server.auth = McpAuth::None;
@@ -230,7 +240,7 @@ async fn t3_configured_recovery_idle_media_failure_keeps_the_device() {
             until("reply stop", || fixture.sent(&Command::Stop) >= run).await;
             fixture.observer.finish(Ok(()));
             fixture.traced("reply.played", run).await;
-            tokio::time::advance(Duration::from_millis(1001)).await;
+            tokio::time::advance(Duration::from_secs(u64::from(FOLLOWUP_SECONDS)) + Duration::from_millis(1)).await;
             fixture.traced("bridge.run_completed", run).await;
             if run == 1 {
                 fixture.lost.notify_one();
