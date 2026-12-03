@@ -36,6 +36,8 @@ pub(super) struct Sample {
     pub width: u32,
     pub height: u32,
     pub sampled_at: SystemTime,
+    /// The app's exposure and timing report: numbers and fixed words only.
+    pub capture: Option<echo_screen_server::CameraCapture>,
 }
 
 pub(super) type CaptureFuture<'a> = Pin<Box<dyn Future<Output = Result<Sample, CaptureError>> + Send + 'a>>;
@@ -92,6 +94,10 @@ impl Camera {
         }
         let _capture = self.capture.try_lock().map_err(|_| camera_busy())?;
         let (sample, shutter) = capture(source.as_ref(), deadline, trace).await?;
+        // The T5 exposure check reads this row; it never holds pixels.
+        let fields = serde_json::json!({"width": sample.width, "height": sample.height,
+            "jpeg_bytes": sample.jpeg.len(), "capture": sample.capture});
+        super::note(trace, "endpoint.snapshot_capture", fields);
         let (snapshot, sampled_at_ms) = sample.encode()?;
         let reply = prepare(snapshot, sampled_at_ms);
         check_commit(source.as_ref(), &shutter, deadline, trace)?;

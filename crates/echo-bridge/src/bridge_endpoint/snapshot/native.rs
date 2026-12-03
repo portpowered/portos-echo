@@ -71,6 +71,7 @@ impl CameraSource for NativeCamera {
                 width: sample.width,
                 height: sample.height,
                 sampled_at: sample.sampled_at,
+                capture: sample.capture,
             })
         })
     }

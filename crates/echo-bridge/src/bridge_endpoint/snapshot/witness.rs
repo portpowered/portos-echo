@@ -47,6 +47,7 @@ struct CameraPeer {
     captures: AtomicUsize,
     entered: Notify,
     exchange: Option<echo_screen_server::Camera>,
+    report: Mutex<Option<echo_screen_server::CameraCapture>>,
 }
 
 impl CameraPeer {
@@ -57,6 +58,7 @@ impl CameraPeer {
             captures: AtomicUsize::new(0),
             entered: Notify::new(),
             exchange: None,
+            report: Mutex::default(),
         })
     }
 
@@ -100,6 +102,7 @@ impl CameraSource for CameraPeer {
                     width: sample.width,
                     height: sample.height,
                     sampled_at: sample.sampled_at,
+                    capture: sample.capture,
                 });
             }
             let mode = *self.mode.lock().unwrap();
@@ -121,6 +124,7 @@ impl CameraSource for CameraPeer {
                 } else {
                     sampled_at()
                 },
+                capture: self.report.lock().unwrap().clone(),
             })
         })
     }
@@ -156,6 +160,53 @@ async fn snapshot_rechecks_shutter_after_preparing_the_report() {
         .await
         .unwrap();
     assert_eq!(recovered.data, JPEG);
+}
+
+/// The app's capture report reaches the trace beside the JPEG size; the frame never does.
+#[tokio::test(start_paused = true)]
+async fn snapshot_traces_the_capture_report_and_size_never_the_frame() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("trace.jsonl");
+    let trace = crate::bridge_trace::Trace::open(&path, "test").unwrap();
+    let source = CameraPeer::open();
+    *source.report.lock().unwrap() = Some(echo_screen_server::CameraCapture {
+        ae: "converged",
+        warmup: "converged",
+        frames: 7,
+        exposure_ns: 33_333_333,
+        iso: 400,
+        open_ms: 120,
+        configured_ms: 310,
+        settled_ms: 820,
+        captured_ms: 1150,
+        encoded_ms: 1400,
+        source_width: 2560,
+        source_height: 1920,
+    });
+    let mut camera = Camera::default();
+    camera.source = Some(source.clone());
+    for _ in 0..2 {
+        let reply = camera.reply(json!({}), Instant::now(), Some(&trace), |snapshot, _| snapshot);
+        assert_eq!(reply.await.unwrap().data, JPEG);
+        *source.report.lock().unwrap() = None;
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains(JPEG));
+    let rows: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let size = STANDARD.decode(JPEG).unwrap().len();
+    let capture = json!({"ae":"converged","warmup":"converged","frames":7,"exposure_ns":33_333_333,"iso":400,
+        "open_ms":120,"configured_ms":310,"settled_ms":820,"captured_ms":1150,"encoded_ms":1400,
+        "source_width":2560,"source_height":1920});
+    for (row, capture) in rows.iter().zip([capture, Value::Null]) {
+        let mut row = row.clone();
+        row["elapsed_ms"] = json!(0);
+        assert_eq!(
+            row,
+            json!({"event":"endpoint.snapshot_capture","width":2,"height":1,"jpeg_bytes":size,
+                "capture":capture,"elapsed_ms":0,"provider_auth_mode":"test"})
+        );
+    }
+    assert_eq!(rows.len(), 2);
 }
 
 /// A bridge that cannot read the shutter (no `input` group on the Echo) refuses

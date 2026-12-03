@@ -9,7 +9,10 @@ use tokio::{
 };
 
 pub(crate) mod http;
+mod report;
 mod wire;
+
+pub use report::CaptureReport;
 
 const STALE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -18,6 +21,8 @@ pub struct Sample {
     pub width: u32,
     pub height: u32,
     pub sampled_at: SystemTime,
+    /// The app's exposure and timing report, when it sends one.
+    pub capture: Option<CaptureReport>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

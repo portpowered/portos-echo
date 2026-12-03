@@ -114,17 +114,19 @@ final class NativeCameraClient implements AutoCloseable {
             String width = jpeg ? Integer.toString(result.width) : "";
             String height = jpeg ? Integer.toString(result.height) : "";
             String sampled = jpeg ? Long.toString(result.sampledAt) : "";
+            String capture = jpeg && result.capture != null ? result.capture.header() : null;
             connection = open("/camera/v1/results/" + request.id);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setFixedLengthStreamingMode(bytes.length);
             connection.setRequestProperty("Content-Type", content);
             connection.setRequestProperty(CameraWire.NONCE, wire.nonce);
-            connection.setRequestProperty(CameraWire.PROOF, wire.result(request.id, content, width, height, sampled, bytes));
+            connection.setRequestProperty(CameraWire.PROOF, wire.result(request.id, content, width, height, sampled, bytes, capture));
             if (jpeg) {
                 connection.setRequestProperty("X-Echo-Camera-Width", width);
                 connection.setRequestProperty("X-Echo-Camera-Height", height);
                 connection.setRequestProperty("X-Echo-Camera-Sampled-At-Ms", sampled);
+                if (capture != null) connection.setRequestProperty(CameraWire.CAPTURE, capture);
             }
             synchronized (this) {
                 if (closed || stream != request.owner || request.cancelled) return;

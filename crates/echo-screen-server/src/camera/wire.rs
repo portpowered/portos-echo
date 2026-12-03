@@ -1,4 +1,7 @@
-use super::{CaptureError, Event, Sample};
+use super::{
+    CaptureError, Event, Sample,
+    report::{CAPTURE, CaptureReport},
+};
 use axum::{
     body::Bytes,
     http::{HeaderMap, StatusCode},
@@ -94,6 +97,8 @@ pub(super) struct Metadata<'a> {
     width: &'a str,
     height: &'a str,
     sampled_at: &'a str,
+    /// The still's capture report, signed after the body digest when present.
+    capture: Option<&'a str>,
 }
 
 impl<'a> Metadata<'a> {
@@ -104,16 +109,20 @@ impl<'a> Metadata<'a> {
             width: "",
             height: "",
             sampled_at: "",
+            capture: None,
         };
         match content_type {
             "image/jpeg" => {
                 metadata.width = header(headers, WIDTH).ok_or(StatusCode::BAD_REQUEST)?;
                 metadata.height = header(headers, HEIGHT).ok_or(StatusCode::BAD_REQUEST)?;
                 metadata.sampled_at = header(headers, SAMPLED_AT).ok_or(StatusCode::BAD_REQUEST)?;
+                if headers.contains_key(CAPTURE) {
+                    metadata.capture = Some(header(headers, CAPTURE).ok_or(StatusCode::BAD_REQUEST)?);
+                }
                 Ok(metadata)
             }
             "application/json"
-                if ![WIDTH, HEIGHT, SAMPLED_AT]
+                if ![WIDTH, HEIGHT, SAMPLED_AT, CAPTURE]
                     .iter()
                     .any(|name| headers.contains_key(*name)) =>
             {
@@ -126,20 +135,17 @@ impl<'a> Metadata<'a> {
 
     pub(super) fn verify(&self, key: &[u8; 32], nonce: &str, proof: &[u8; 32], id: &str, bytes: &[u8]) -> bool {
         let digest = hex::encode(Sha256::digest(bytes));
-        verify(
-            key,
-            nonce,
-            proof,
-            &[
-                "result",
-                id,
-                self.content_type,
-                self.width,
-                self.height,
-                self.sampled_at,
-                &digest,
-            ],
-        )
+        let mut fields = vec![
+            "result",
+            id,
+            self.content_type,
+            self.width,
+            self.height,
+            self.sampled_at,
+            &digest,
+        ];
+        fields.extend(self.capture);
+        verify(key, nonce, proof, &fields)
     }
 
     pub(super) fn result(&self, bytes: Bytes) -> Option<Result<Sample, CaptureError>> {
@@ -150,16 +156,21 @@ impl<'a> Metadata<'a> {
         let height = decimal::<u32>(self.height).filter(|value| (1..=1080).contains(value))?;
         let millis = decimal::<i64>(self.sampled_at).and_then(|ms| u64::try_from(ms).ok())?;
         let sampled_at = SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(millis))?;
+        let capture = match self.capture {
+            Some(text) => Some(CaptureReport::parse(text)?),
+            None => None,
+        };
         Some(Ok(Sample {
             jpeg: bytes.into(),
             width,
             height,
             sampled_at,
+            capture,
         }))
     }
 }
 
-fn decimal<T: std::str::FromStr + ToString>(text: &str) -> Option<T> {
+pub(super) fn decimal<T: std::str::FromStr + ToString>(text: &str) -> Option<T> {
     let value: T = text.parse().ok()?;
     (value.to_string() == text).then_some(value)
 }
@@ -245,5 +256,59 @@ mod tests {
         ] {
             assert!(parser.result(Bytes::from_static(rejected)).is_none());
         }
+    }
+
+    #[test]
+    fn camera_wire_signs_the_capture_report_and_refuses_it_stripped_or_changed() {
+        let key: [u8; 32] = Sha256::digest(b"synthetic-screen-pair").into();
+        let vectors = include_str!("../../../../tests/echo-screen/camera-vectors.tsv");
+        let line = vectors.lines().find(|line| line.split('\t').count() == 10).unwrap();
+        let fields: Vec<_> = line.split('\t').collect();
+        let (nonce, report) = (fields[3], fields[9]);
+        let mut proof = [0_u8; 32];
+        hex::decode_to_slice(fields[0], &mut proof).unwrap();
+        let jpeg = [0xFF_u8, 0xD8, 0xFF, 0xD9];
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("content-type", fields[4]),
+            (WIDTH, fields[5]),
+            (HEIGHT, fields[6]),
+            (SAMPLED_AT, fields[7]),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+        }
+        let stripped = Metadata::read(&headers).unwrap();
+        assert!(!stripped.verify(&key, nonce, &proof, nonce, &jpeg));
+        headers.insert(CAPTURE, report.parse().unwrap());
+        let signed = Metadata::read(&headers).unwrap();
+        assert!(signed.verify(&key, nonce, &proof, nonce, &jpeg));
+        let sample = signed
+            .result(Bytes::from_static(&[0xFF, 0xD8, 0xFF, 0xD9]))
+            .unwrap()
+            .unwrap();
+        let capture = sample.capture.unwrap();
+        assert_eq!(
+            (capture.ae, capture.frames, capture.source_width),
+            ("converged", 7, 2560)
+        );
+        headers.insert(CAPTURE, report.replace("frames=7", "frames=8").parse().unwrap());
+        assert!(
+            !Metadata::read(&headers)
+                .unwrap()
+                .verify(&key, nonce, &proof, nonce, &jpeg)
+        );
+        headers.insert(CAPTURE, "ae=bright".parse().unwrap());
+        assert!(
+            Metadata::read(&headers)
+                .unwrap()
+                .result(Bytes::from_static(b"x"))
+                .is_none()
+        );
+        headers.append(CAPTURE, report.parse().unwrap());
+        assert_eq!(Metadata::read(&headers).err(), Some(StatusCode::BAD_REQUEST));
+        headers.clear();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        headers.insert(CAPTURE, report.parse().unwrap());
+        assert_eq!(Metadata::read(&headers).err(), Some(StatusCode::BAD_REQUEST));
     }
 }

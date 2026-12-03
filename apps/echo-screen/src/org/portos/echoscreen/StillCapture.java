@@ -233,13 +233,20 @@ interface StillCapture {
         final int height;
         final long sampledAt;
         final Failure failure;
+        /** The still's exposure and timing report, or null when none was taken. */
+        final Capture capture;
 
-        private Result(byte[] jpeg, int width, int height, long sampledAt, Failure failure) {
+        private Result(byte[] jpeg, int width, int height, long sampledAt, Failure failure, Capture capture) {
             this.jpeg = jpeg;
             this.width = width;
             this.height = height;
             this.sampledAt = sampledAt;
             this.failure = failure;
+            this.capture = capture;
+        }
+
+        Result reported(Capture report) {
+            return failure != null ? this : new Result(jpeg, width, height, sampledAt, null, report);
         }
 
         static Result jpeg(byte[] data, int width, int height, long sampledAt) {
@@ -247,11 +254,42 @@ interface StillCapture {
                     || data.length < 1 || data.length > CameraWire.MAX_JPEG || sampledAt < 0) {
                 return failure(Failure.CAMERA);
             }
-            return new Result(data, width, height, sampledAt, null);
+            return new Result(data, width, height, sampledAt, null, null);
         }
 
         static Result failure(Failure failure) {
-            return new Result(null, 0, 0, 0, failure);
+            return new Result(null, 0, 0, 0, failure, null);
+        }
+    }
+
+    /**
+     * Fixed words and numbers about the still, never pixels. Times are milliseconds since the
+     * capture started. The header text is signed into the result proof (camera-vectors.tsv).
+     */
+    final class Capture {
+        static final String[] AE = {"inactive", "searching", "converged", "locked", "flash_required", "precapture"};
+        String ae = "unknown";
+        String warmup = "frames";
+        int frames;
+        long exposureNs;
+        int iso;
+        long open;
+        long configured;
+        long settled;
+        long captured;
+        long encoded;
+        int sourceWidth;
+        int sourceHeight;
+
+        static String ae(Integer state) {
+            return state == null || state < 0 || state >= AE.length ? "unknown" : AE[state];
+        }
+
+        String header() {
+            return "ae=" + ae + ";warmup=" + warmup + ";frames=" + frames + ";exposure_ns=" + exposureNs
+                    + ";iso=" + iso + ";open_ms=" + open + ";configured_ms=" + configured + ";settled_ms=" + settled
+                    + ";captured_ms=" + captured + ";encoded_ms=" + encoded + ";source=" + sourceWidth + "x"
+                    + sourceHeight;
         }
     }
 

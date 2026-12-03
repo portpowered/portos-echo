@@ -46,6 +46,7 @@ impl CameraSource for FakeCamera {
                 width: 2,
                 height: 1,
                 sampled_at: crate::bridge_time::now(),
+                capture: None,
             })
         })
     }
@@ -173,13 +174,19 @@ async fn t3_own_snapshot_answers_as_portos_relays_it_and_traces_only_its_size() 
     );
     let raw = std::fs::read_to_string(&path).unwrap();
     assert!(!raw.contains(FRAME));
-    let mut row: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
-    row["duration_ms"] = json!(0);
-    row["elapsed_ms"] = json!(0);
+    let mut rows: Vec<Value> = raw.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    for row in &mut rows {
+        row["elapsed_ms"] = json!(0);
+    }
+    rows[1]["duration_ms"] = json!(0);
     assert_eq!(
-        row,
-        json!({"event":"endpoint.snapshot_local","code":"OK","width":2,"height":1,"jpeg_bytes":4,
-            "duration_ms":0,"elapsed_ms":0,"provider_auth_mode":"api_key"})
+        rows,
+        [
+            json!({"event":"endpoint.snapshot_capture","width":2,"height":1,"jpeg_bytes":4,"capture":null,
+                "elapsed_ms":0,"provider_auth_mode":"api_key"}),
+            json!({"event":"endpoint.snapshot_local","code":"OK","width":2,"height":1,"jpeg_bytes":4,
+                "duration_ms":0,"elapsed_ms":0,"provider_auth_mode":"api_key"})
+        ]
     );
 }
 
