@@ -261,7 +261,7 @@ fn image_blocks_reach_the_model_as_images_and_text_stays_text() {
         {"type":"text","text":"{\"status\":\"SUCCEEDED\"}"},
         {"type":"image","mimeType":"image/jpeg","data":"/9j/2wBD"},
         {"type":"image","mimeType":"text/html","data":"PGh0bWw+"},
-        {"type":"resource","uri":"synthetic://resource"}
+        {"type":"resource","uri":"synthetic-resource"}
     ]);
     assert_eq!(
         serde_json::to_value(content_items(&blocks)).unwrap(),
@@ -269,7 +269,7 @@ fn image_blocks_reach_the_model_as_images_and_text_stays_text() {
             {"type":"inputText","text":"{\"status\":\"SUCCEEDED\"}"},
             {"type":"inputImage","imageUrl":"data:image/jpeg;base64,/9j/2wBD"},
             {"type":"inputText","text":"{\"type\":\"image\",\"omitted\":\"invalid image block\"}"},
-            {"type":"inputText","text":"{\"type\":\"resource\",\"uri\":\"synthetic://resource\"}"}
+            {"type":"inputText","text":"{\"type\":\"resource\",\"uri\":\"synthetic-resource\"}"}
         ])
     );
     let text_only = json!([{"type":"text","text":"plain"}]);
@@ -284,14 +284,14 @@ async fn a_dispatched_image_result_is_one_input_image() {
     #[derive(Clone)]
     struct Camera;
     impl ToolHost for Camera {
-        async fn list_tools(&self) -> Result<Vec<ToolSpec>, ToolError> {
-            Ok(vec![])
+        fn list_tools(&self) -> impl Future<Output = Result<Vec<ToolSpec>, ToolError>> + Send {
+            std::future::ready(Ok(vec![]))
         }
-        async fn call_tool(&self, _: &str, _: Value, _: &str) -> Result<HostResult, ToolError> {
-            Ok(HostResult {
+        fn call_tool(&self, _: &str, _: Value, _: &str) -> impl Future<Output = Result<HostResult, ToolError>> + Send {
+            std::future::ready(Ok(HostResult {
                 content: json!([{"type":"text","text":"{}"},{"type":"image","mimeType":"image/jpeg","data":"AAAA"}]),
                 is_error: false,
-            })
+            }))
         }
     }
     let mut owner = Dispatcher::new(Camera, catalog(), "thread-1".into()).unwrap();
