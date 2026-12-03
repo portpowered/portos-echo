@@ -76,8 +76,8 @@ runs:
         rustup target add armv7-linux-androideabi
         config=$(sh scripts/prepare-codex-embed-armv7.sh)
         printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
-    - name: Compile cold embedded dependencies
-      if: inputs.warm == 'true' && steps.embedded-cache.outputs.cache-hit != 'true'
+    - name: Compile the embedded build
+      if: inputs.warm == 'true' && (inputs.target == 'build-echo' || steps.embedded-cache.outputs.cache-hit != 'true')
       env:
         BUILD_TARGET: ${{ inputs.target }}
       shell: sh

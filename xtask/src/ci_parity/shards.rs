@@ -34,6 +34,25 @@ const CAPTIONS_EVIDENCE: &str = "      - name: Publish captions e2e screenshot e
           if-no-files-found: error
 ";
 const PYTHON: &str = "      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065\n        with:\n          python-version: '3.12'\n";
+const ARMV7_STAGE: &str = "      - name: Record ARMv7 build identity
+        run: |
+          stage=\"$RUNNER_TEMP/echo-armv7-prebuilt\"
+          install -D -m 755 target/armv7-linux-androideabi/release/echo-bridge \"$stage/echo-bridge\"
+          git rev-parse HEAD > \"$stage/source\"
+          sha256sum \"$stage/echo-bridge\" | cut -d ' ' -f 1 > \"$stage/sha256\"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prepared-echo-bridge-armv7-${{ github.sha }}
+          path: ${{ runner.temp }}/echo-armv7-prebuilt/
+          if-no-files-found: error
+          retention-days: 1
+";
+pub(super) const ARMV7_DOWNLOAD: &str =
+    "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prepared-echo-bridge-armv7-${{ github.sha }}
+          path: ${{ runner.temp }}/echo-armv7-prebuilt
+";
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
 // parts run in CI. The *_SHARD and part variables are empty unless a part names its partition.
@@ -88,11 +107,14 @@ pub(super) fn warm_builds() -> [(String, String); 2] {
     [("host", 30, "build-host", "host"), ("armv7", 45, "build-echo", "ARMv7")]
     .map(|(id, timeout, target, label)| {
         let name = format!("warm-embedded-{id}");
-        let block = header(&name, &format!("Warm embedded {label} build"), timeout, None)
+        let mut block = header(&name, &format!("Warm embedded {label} build"), timeout, None)
             + CHECKOUT
             + &format!(
                 "      - uses: ./.github/actions/setup\n        with:\n          target: {target}\n          warm: 'true'\n"
             );
+        if id == "armv7" {
+            block.push_str(ARMV7_STAGE);
+        }
         (name, block)
     })
 }

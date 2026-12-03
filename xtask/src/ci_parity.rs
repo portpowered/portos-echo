@@ -33,10 +33,19 @@ fn job(name: &str, target: &str) -> String {
     } else {
         10
     };
-    let mut block = format!(
-        "  {name}:\n    name: {name}\n{}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n    steps:\n{}      - name: {name}\n        run: make {target}\n",
-        shards::deferral(name),
+    let setup = if name == "build-echo" {
+        [shards::CHECKOUT, shards::ARMV7_DOWNLOAD].concat()
+    } else {
         shards::setup(target, false)
+    };
+    let environment = if name == "build-echo" {
+        "        env:\n          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt\n"
+    } else {
+        ""
+    };
+    let mut block = format!(
+        "  {name}:\n    name: {name}\n{}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n    steps:\n{setup}      - name: {name}\n{environment}        run: make {target}\n",
+        shards::deferral(name)
     );
     let step = format!("      - name: {name}\n");
     if matches!(name, "format" | "lint-scripts-web") {

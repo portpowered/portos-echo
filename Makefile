@@ -222,7 +222,11 @@ ECHO_PACKAGES := echo-contracts echo-config echo-wyoming echo-audio echo-live ec
 
 .PHONY: build-echo
 build-echo:
-	sh scripts/build-echo.sh $(ECHO_PACKAGES)
+	if [ -n "$${ECHO_ARMV7_PREBUILT_DIR:-}" ]; then \
+		sh scripts/verify-echo-armv7-build.sh "$$ECHO_ARMV7_PREBUILT_DIR"; \
+	else \
+		sh scripts/build-echo.sh $(ECHO_PACKAGES); \
+	fi
 
 ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract e2e-a2ui test-sim-suites test-sim-host test-concurrency build-host build-echo
 

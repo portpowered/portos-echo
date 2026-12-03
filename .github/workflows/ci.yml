@@ -35,6 +35,18 @@ jobs:
         with:
           target: build-echo
           warm: 'true'
+      - name: Record ARMv7 build identity
+        run: |
+          stage="$RUNNER_TEMP/echo-armv7-prebuilt"
+          install -D -m 755 target/armv7-linux-androideabi/release/echo-bridge "$stage/echo-bridge"
+          git rev-parse HEAD > "$stage/source"
+          sha256sum "$stage/echo-bridge" | cut -d ' ' -f 1 > "$stage/sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prepared-echo-bridge-armv7-${{ github.sha }}
+          path: ${{ runner.temp }}/echo-armv7-prebuilt/
+          if-no-files-found: error
+          retention-days: 1
   test-unit-rust:
     name: test-unit-rust ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
@@ -488,10 +500,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          target: build-echo
+          name: prepared-echo-bridge-armv7-${{ github.sha }}
+          path: ${{ runner.temp }}/echo-armv7-prebuilt
       - name: build-echo
+        env:
+          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt
         run: make build-echo
       - name: Publish Echo bridge
         if: hashFiles('crates/echo-bridge/Cargo.toml') != ''

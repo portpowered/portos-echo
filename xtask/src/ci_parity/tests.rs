@@ -248,6 +248,7 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         echo.replace("run: make build-echo", "run: make build-echo || true"),
         echo.replace("armv7-linux-androideabi", "aarch64-linux-android"),
         echo.replace("    needs: [warm-embedded-armv7]\n", ""),
+        echo.replace("prepared-echo-bridge-armv7-${{ github.sha }}", "stale-echo-bridge"),
         echo.replace("          if-no-files-found: error\n", ""),
         echo.replace("crates/echo-bridge/Cargo.toml", "crates/other/Cargo.toml"),
         echo.replace("target/armv7-linux-androideabi/release/echo-bridge", "target/stale"),
