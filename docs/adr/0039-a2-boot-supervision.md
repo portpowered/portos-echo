@@ -121,6 +121,44 @@ nothing older than a release whose check accepts the open table, such as this on
 the device before the open writer does. T3 tests pair this release's writer and check with the da44354a
 release's in both directions, and run this release's check on the open table.
 
+## Firewall egress amendment (2026-12-03)
+
+Egress opens for the [A2UI screen](../design/2026-12-02-a2ui-screen.md#45-network-and-the-firewall). The
+owner asked for internet access, with firewalls only where they are necessary
+([decisions](../program/decisions.md), 2026-12-02). The writer no longer installs `echo_out`, the chain
+that dropped all output except loopback, the LAN, DNS and gid 3990. The screen's WebView, the exec role and
+Android's own clock reach the internet. Gid 3990 stays in the role identities for the device socket and
+files; it no longer opens the firewall.
+
+Every inbound guard stays: the INPUT drop policy with its loopback, established and DHCP accepts, the
+TCP/5555 drop from off-device, USB-only adbd, and IPv6 disabled when ip6tables is missing. The legacy
+fork's `hassmic_in` has no A2 twin: the device role serves Wyoming on its Unix socket, and the INPUT
+policy admits nothing new from Wi-Fi. The root-local adb rule, formerly the first `echo_out` rule, moves to
+the head of OUTPUT and is limited to loopback (`-o lo`, TCP/5555, any uid but 0, drop). It keeps local
+unprivileged processes, now including internet content in the WebView, off root adbd. It is the only
+OUTPUT drop the writer installs.
+
+The writer treats a leftover `echo_out` as drift. The restore is `--noflush` and replaces only what it
+names, so the repair transaction for each family flushes `echo_out`, deletes each OUTPUT jump to it and
+deletes the chain before it puts the adb guards at the heads. With no resolver exceptions left, the watcher
+no longer reads the resolvers, and a failed read no longer marks the firewall unhealthy. The check before
+startup and resume still reads them once, because Android keeps that read as the first Wi-Fi sample. This
+replaces the text above on `echo_out` placement and the resolver baseline.
+
+Overlap: by the two-step rule in the firewall release overlap section, this release replaces only a release
+whose check accepts its open table, the first being #436. This release's check accepts both tables in turn:
+its own, and the locked table with every inbound guard, `echo_out` hooked first in OUTPUT and the root-only
+adb drop as its first rule. Only the writer insists on the open table. The da44354a check rejects the open
+table, because it requires the full `echo_out` lock ending in `-j DROP` as the first OUTPUT rule. The
+two-step rule excludes that pairing; it is documented, not supported. A T3 test runs all four writer and
+check pairings with #436 and records the da44354a rejection.
+
+The risk is a Fire OS update that undoes the root. Alexa takeover disables the OTA packages
+`com.amazon.device.software.ota` and `com.amazon.device.software.ota.override`; that is the guard against
+it. The T5 egress check ([design section 6.4](../design/2026-12-02-a2ui-screen.md#64-the-device-recipe-t5))
+confirms no Amazon update host is contacted. If one is, the answer is a drop for that one uid, not the old
+lock.
+
 ## Deferred
 
 - The bounded first-start wait replaces the fork's indefinite wait for a
