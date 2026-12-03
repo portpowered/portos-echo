@@ -16,18 +16,31 @@ pub(super) fn retain_capability() {
     std::hint::black_box(API_TMP_CAPABILITY);
 }
 
-pub(in crate::install) fn has_managed_api_home(private: &File) -> Result<bool> {
-    if !entry(private, API_HOME)?.is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::Directory) {
-        return Ok(false);
+#[derive(PartialEq, Eq)]
+pub(in crate::install) enum ApiHome {
+    Absent,
+    Managed,
+    Retained,
+}
+
+pub(in crate::install) fn api_home(private: &File) -> Result<ApiHome> {
+    let Some(meta) = entry(private, API_HOME)? else {
+        return Ok(ApiHome::Absent);
+    };
+    if FileType::from_raw_mode(meta.st_mode) == FileType::Directory
+        && managed_api_home(&files::source_dir(private, Path::new(API_HOME))?)?
+    {
+        Ok(ApiHome::Managed)
+    } else {
+        Ok(ApiHome::Retained)
     }
-    managed_api_home(&files::source_dir(private, Path::new(API_HOME))?)
 }
 
 // Match the Codex API-key reservation layout without relying on the current
 // live mode or auth.json, which is removed when the fork switches to ChatGPT.
 pub(in crate::install) fn managed_api_home(home: &File) -> Result<bool> {
     let meta = home.metadata().map_err(|_| "inspect Codex API-key home")?;
-    Ok(files::mode(&meta) & 0o777 == 0o700
+    Ok(files::mode(&meta) == 0o700
         && entry(home, ".echo-codex-api-key-owner")?
             .is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile && meta.st_nlink == 1)
         && entry(home, "work")?.is_some_and(|meta| FileType::from_raw_mode(meta.st_mode) == FileType::Directory)

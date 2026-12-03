@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::super::super::files::CORE;
 use super::{Files, ROOT, Result, files, layout, payload};
-use payload::private_carry::{self, API_HOME, API_TMP_CAPABILITY, PRIMARY_HOME};
+use payload::private_carry::{self, API_HOME, API_TMP_CAPABILITY, ApiHome, PRIMARY_HOME};
 
 const LEGACY_ROOT: &str = "/data/local/echo-bridge";
 const DATA: [&str; 2] = [layout::PRIVATE, layout::HOME];
@@ -41,7 +41,7 @@ pub(in crate::install::transaction) fn record_fork_data(files: &Files<'_>, work:
 
 fn fork_has_managed_api_home(files: &Files<'_>) -> Result<bool> {
     match payload::legacy_dir(files, layout::PRIVATE)? {
-        Some(private) => private_carry::has_managed_api_home(&private),
+        Some(private) => Ok(private_carry::api_home(&private)? == ApiHome::Managed),
         None => Ok(false),
     }
 }
@@ -181,16 +181,27 @@ fn recorded_scope(files: &Files<'_>, expected: &str) -> Result<PrivateScope> {
 
 fn copy_private(files: &Files<'_>, source: &File, destination: &Path, work: &Path) -> Result<()> {
     files.directory(destination, CORE, 0o700)?;
-    if let Some(legacy) = payload::legacy_dir(files, layout::PRIVATE)? {
-        copy_entries(files, &legacy, destination, keep_legacy)?;
-    }
-    copy_entries(files, source, destination, |name| {
+    let allow_api_tmp = if let Some(legacy) = payload::legacy_dir(files, layout::PRIVATE)? {
+        copy_entries(files, &legacy, destination, false, keep_legacy)?;
+        // Forward copy normalizes modes. Preserve scratch that did not qualify
+        // for pruning before that normalization.
+        private_carry::api_home(&legacy)? != ApiHome::Retained
+    } else {
+        true
+    };
+    copy_entries(files, source, destination, allow_api_tmp, |name| {
         !keep_legacy(name) && !transient(name)
     })?;
     payload::migrate_saved_configs(files, destination, work, false)
 }
 
-fn copy_entries(files: &Files<'_>, source: &File, target: &Path, include: impl Fn(&[u8]) -> bool) -> Result<()> {
+fn copy_entries(
+    files: &Files<'_>,
+    source: &File,
+    target: &Path,
+    allow_api_tmp: bool,
+    include: impl Fn(&[u8]) -> bool,
+) -> Result<()> {
     for (name, directory) in entries(source)? {
         if !include(&name) {
             continue;
@@ -199,7 +210,7 @@ fn copy_entries(files: &Files<'_>, source: &File, target: &Path, include: impl F
         if directory {
             let directory = files::source_dir(source, path)?;
             let prune_tmp = path == Path::new(PRIMARY_HOME)
-                || (path == Path::new(API_HOME) && private_carry::managed_api_home(&directory)?);
+                || (allow_api_tmp && path == Path::new(API_HOME) && private_carry::managed_api_home(&directory)?);
             files::copy_tree_filtered(files, &directory, &target.join(path), CORE, 0o700, 32, |child, kind| {
                 prune_tmp && private_carry::startup_tmp(child, kind)
             })?;

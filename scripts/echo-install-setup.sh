@@ -308,7 +308,7 @@ setup_capacity_carry() (
 
 setup_managed_api_home() (
   home=$1 marker=$1/.echo-codex-api-key-owner
-  test -d "$home" && test "$(stat -c %a "$home")" = 700 &&
+  test ! -L "$home" && test -d "$home" && test "$(stat -c %a "$home")" = 700 &&
     test ! -L "$marker" && test -f "$marker" && test "$(stat -c %h "$marker")" = 1 &&
     test ! -L "$home/work" && test -d "$home/work" &&
     test ! -e "$home/.echo-codex-owner" && test ! -L "$home/.echo-codex-owner" &&

@@ -59,6 +59,12 @@ async fn t3_c1_install_native_transaction_hands_back_managed_api_home() -> Test 
             install_api_mode(&root, &options).await?;
         } else {
             write(&source.join(LOOKALIKE), b"retained")?;
+            codex_tmp::assert_frame(
+                codex_tmp::probe(&root.0, &["a2"])?,
+                1_022_200,
+                if managed { 93 } else { 94 },
+                [true, managed],
+            )?;
             install(&root, &mut options).await?;
         }
         assert_active_copy(&root, &source, &active, with_auth, managed)?;
@@ -104,13 +110,17 @@ fn dual_fixture(executable: &Path, markers: &[u8]) -> Test<(Scratch, Options)> {
 
 async fn install_api_mode(root: &Scratch, options: &Options) -> Test {
     let _service = ready(root)?;
-    for path in [
-        root.0.join(FORK).join("private/bridge.toml"),
-        root.0.join("setup-config"),
-    ] {
-        let config = fs::read_to_string(&path).unwrap_or_else(|_| CONFIG.to_owned());
-        fs::write(path, config.replace("mode = \"chatgpt\"", "mode = \"api_key\""))?;
-    }
+    let api_config = |config: &str| config.replace("mode = \"chatgpt\"", "mode = \"api_key\"");
+    let config = api_config(CONFIG);
+    write(&root.0.join(FORK).join("private/bridge.toml"), config.as_bytes())?;
+    let projection = root.0.join("setup-config");
+    fs::write(&projection, api_config(&fs::read_to_string(&projection)?))?;
+    codex_tmp::assert_frame(
+        codex_tmp::probe(&root.0, &["a2"])?,
+        1_022_200,
+        93 + config.len() as u64,
+        [true, true],
+    )?;
     write(
         &root.0.join("api-key-status-reply"),
         b"echo-install: api-key-status completed\n",
@@ -135,6 +145,30 @@ async fn install_api_mode(root: &Scratch, options: &Options) -> Test {
     let ledger = fs::read_to_string(root.0.join("ledger"))?;
     assert_eq!(ledger.matches("--host api-key-status").count(), 1);
     assert!(!ledger.contains("--host ensure-signin"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_retains_unmanaged_api_tmp_after_mode_normalization() -> Test {
+    let executable = driver()?;
+    let markers = candidate_markers(&executable, &CAPABILITIES)?;
+    let (root, mut options) = dual_fixture(&executable, &markers)?;
+    let source = root.0.join(FORK).join("private");
+    let active = root.0.join(A2).join("private");
+    codex_tmp::seed_api_home(&source, false, false)?;
+    fs::set_permissions(source.join(API_HOME), fs::Permissions::from_mode(0o755))?;
+    install(&root, &mut options).await?;
+    assert_eq!(fs::metadata(active.join(API_HOME))?.permissions().mode() & 0o777, 0o700);
+    codex_tmp::assert_scratch(&active.join(API_TMP), false)?;
+    options.command = "rollback".into();
+    rollback(&root, &options).await?;
+    codex_tmp::assert_api_state(&source, b"memo", false)?;
+    codex_tmp::assert_scratch(&source.join(API_TMP), false)?;
+    writeln!(
+        std::io::stdout(),
+        "unmanaged sibling regular tmp bytes survived takeover and handback after mode normalization"
+    )?;
     Ok(())
 }
 

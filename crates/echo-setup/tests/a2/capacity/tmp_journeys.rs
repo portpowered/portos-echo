@@ -1,18 +1,14 @@
 use super::*;
 use crate::codex_tmp::{
-    self, API_MARKER, API_TMP, AUTH, CAPABILITIES, LINK_PATHS, LOOKALIKE, PAIRING, PRIMARY_MARKER, TMP,
+    self, API_HOME, API_MARKER, API_TMP, AUTH, CAPABILITIES, LINK_PATHS, LOOKALIKE, PAIRING, PRIMARY_MARKER, TMP,
+    assert_frame,
 };
-use std::{
-    os::unix::fs::{PermissionsExt as _, symlink},
-    process::Stdio,
-};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 const FORK: &str = "data/local/echo-bridge/private";
 const DEFAULT: &str = "sh -s -- --device install-capacity a2";
 const STRICT: &str = "sh -s -- --device install-capacity a2 strict-tmp";
 const STRICT_API: &str = "sh -s -- --device install-capacity a2 strict-api-tmp";
-const BASE: &str = include_str!("../../../../../scripts/echo-install-setup.sh");
-const BYTES: &str = "codex-home/.tmp_bytes=0\ncodex-home/cache_bytes=0\ncodex-home/logs_*.sqlite_bytes=0\nbridge.log_rotations_bytes=0\nbridge.trace_rotations_bytes=0\n";
 
 fn fixture(aliases: bool) -> Result<Fixture> {
     let fixture = Fixture::without_setup()?;
@@ -31,47 +27,8 @@ fn fixture(aliases: bool) -> Result<Fixture> {
     Ok(fixture)
 }
 
-fn probe(fixture: &Fixture, route: &[&str]) -> Result<Output> {
-    let mut path = fixture.0.as_os_str().to_owned();
-    path.push(":/usr/bin:/bin");
-    let source = BASE.replace(
-        "setup_install_capacity /data/local ",
-        "setup_install_capacity \"$FIXTURE_DATA\" ",
-    );
-    let mut child = Command::new("sh")
-        .args(["-se", "--", "install-capacity"])
-        .args(route)
-        .env("PATH", path)
-        .env("FIXTURE_DATA", fixture.0.join("data/local"))
-        .env(
-            "ECHO_SETUP_TEST_FREE_KIB",
-            fs::read_to_string(fixture.0.join("free-kib"))?,
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    writeln!(
-        child.stdin.take().ok_or("missing probe stdin")?,
-        "{source}\nsetup_observation \"$@\""
-    )?;
-    Ok(child.wait_with_output()?)
-}
-
-fn assert_frame(output: Output, free: u64, carry: u64, [primary, api]: [bool; 2]) -> Result {
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(output.stderr, b"");
-    let primary = if primary { "codex-home/tmp_pruned=1\n" } else { "" };
-    let api = if api { "codex-home-api-key/tmp_pruned=1\n" } else { "" };
-    let stdout = String::from_utf8(output.stdout)?;
-    assert_eq!(
-        stdout,
-        format!(
-            "disk_free_kib={free}\ncarry_present_bytes={carry}\ncarry_filtered_bytes={carry}\n{BYTES}{primary}{api}"
-        )
-    );
-    writeln!(io::stdout(), "probe exit=0 stderr=empty\n{stdout}")?;
-    Ok(())
+fn probe(fixture: &Fixture, route: &[&str]) -> io::Result<Output> {
+    codex_tmp::probe(&fixture.0, route)
 }
 
 fn assert_refused(output: &Output) {
@@ -204,6 +161,9 @@ fn t3_install_disk_preflight_counts_an_unmanaged_api_lookalike() -> Result {
     codex_tmp::seed_api_home(&private, false, true)?;
     fs::remove_file(private.join(API_MARKER))?;
     assert_frame(probe(&fixture, &["a2"])?, 1_022_200, 94, [true, false])?;
+    fs::write(private.join(API_MARKER), b"api-owner\n")?;
+    fs::set_permissions(private.join(API_HOME), fs::Permissions::from_mode(0o755))?;
+    assert_frame(probe(&fixture, &["a2"])?, 1_022_200, 104, [true, false])?;
     codex_tmp::assert_scratch(&private.join(API_TMP), false)?;
     Ok(())
 }

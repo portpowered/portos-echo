@@ -1,8 +1,10 @@
 //! Synthetic Codex startup entries shared by the capacity and transaction witnesses.
 use std::{
     fs, io,
+    io::Write as _,
     os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
 };
 
 pub const TMP: &str = "codex-home/tmp";
@@ -32,6 +34,47 @@ pub const LINK_PATHS: [&str; 8] = [
 ];
 pub const SCRATCH_BIN: &str = "arg0/codex-arg0XXXX/codex-app-server";
 const LINKS: [&str; 3] = ["apply_patch", "applypatch", "codex-execve-wrapper"];
+const ADAPTER: &str = include_str!("../../../../../scripts/echo-install-setup.sh");
+const CLASSES: &str = "codex-home/.tmp_bytes=0\ncodex-home/cache_bytes=0\ncodex-home/logs_*.sqlite_bytes=0\nbridge.log_rotations_bytes=0\nbridge.trace_rotations_bytes=0\n";
+
+pub fn probe(root: &Path, route: &[&str]) -> io::Result<Output> {
+    let mut path = root.as_os_str().to_owned();
+    path.push(":/usr/bin:/bin");
+    let source = ADAPTER.replace(
+        "setup_install_capacity /data/local ",
+        "setup_install_capacity \"$FIXTURE_DATA\" ",
+    );
+    let mut child = Command::new("sh")
+        .args(["-se", "--", "install-capacity"])
+        .args(route)
+        .env("PATH", path)
+        .env("FIXTURE_DATA", root.join("data/local"))
+        .env("ECHO_SETUP_TEST_FREE_KIB", fs::read_to_string(root.join("free-kib"))?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    writeln!(
+        child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("missing probe stdin"))?,
+        "{source}\nsetup_observation \"$@\""
+    )?;
+    child.wait_with_output()
+}
+
+pub fn assert_frame(output: Output, free: u64, carry: u64, [primary, api]: [bool; 2]) -> io::Result<()> {
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, b"");
+    let primary = if primary { "codex-home/tmp_pruned=1\n" } else { "" };
+    let api = if api { "codex-home-api-key/tmp_pruned=1\n" } else { "" };
+    let expected = format!(
+        "disk_free_kib={free}\ncarry_present_bytes={carry}\ncarry_filtered_bytes={carry}\n{CLASSES}{primary}{api}"
+    );
+    assert_eq!(output.stdout, expected.as_bytes());
+    writeln!(io::stdout(), "probe exit=0 stderr=empty\n{expected}")
+}
 
 pub fn seed_tmp(private: &Path, with_aliases: bool) -> io::Result<()> {
     seed_scratch(&private.join(TMP), with_aliases)
