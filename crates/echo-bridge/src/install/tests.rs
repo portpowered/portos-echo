@@ -48,14 +48,8 @@ mod lifecycle;
 mod migration;
 mod snapshot;
 
+use migration::legacy_config;
 pub(super) use snapshot::{Snapshot, snapshot};
-
-fn legacy_config() -> String {
-    CONFIG.replace(
-        "[codex]\n",
-        "[codex]\nbinary = \"/data/local/echo-bridge/codex-app-server\"\nlaunch = \"standalone\"\n",
-    )
-}
 
 thread_local! {
     static OWNERS: Mutex<BTreeMap<u64, (u32, u32)>> = const { Mutex::new(BTreeMap::new()) };

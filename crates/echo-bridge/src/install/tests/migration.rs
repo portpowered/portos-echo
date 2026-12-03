@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn legacy_config() -> String {
+    CONFIG.replace(
+        "[codex]\n",
+        "[codex]\nbinary = \"/data/local/echo-bridge/codex-app-server\"\nlaunch = \"standalone\"\n",
+    )
+}
+
 #[test]
 fn t3_a2_device_install_restores_absent_host_layout_on_failure() {
     for step in [Step::Layout, Step::Slots, Step::InitHook, Step::Mounts] {
