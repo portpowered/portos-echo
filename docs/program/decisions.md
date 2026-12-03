@@ -36,6 +36,15 @@ visual rubric for Ring snapshots, and armv7 size and memory figures. Section 7 o
 the captions work to one direct subagent rather than factory lanes. Phase 0's licence check chose
 IPADIC, Unihan and the MIT phrase-pinyin table with no new crate (section 3.1).
 
+On 2026-12-03 the owner asked that the plans prove features end to end, and to "from ring validate that the
+rendering makes perfect sense". The [A2UI screen design](../design/2026-12-02-a2ui-screen.md#6-acceptance) gains
+a one-command full-stack test (`make e2e-a2ui`: the real bridge, the real page in headless Chromium, a scripted
+fake Live session and runner) that runs in CI and grows with each step, a check per risky edge, and a device
+recipe (`scripts/e2e/a2ui-t5.sh`) with a visual rubric the owner applies to Ring snapshots, viewed and never
+saved. The coordinator took the recommended answers to the design's open questions 2 and 3: pictures come from
+the runner's web search, and an action after its delegation ended starts a new delegation. The firewall egress
+change lands last, after the A2 install.
+
 On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
 current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
 voice session end, and investigate Grok WebRTC independently. Provider and device witnesses remain pending.
