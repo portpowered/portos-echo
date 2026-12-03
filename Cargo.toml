@@ -7,6 +7,14 @@ exclude = [".cache/codex-embed/codex-rs"]
 edition = "2024"
 license = "Apache-2.0"
 
+# Shared Port OS client crates from portos-rs. Until the portpowered/portos-rs remote
+# exists they are path dependencies on a local portos-rs checkout beside portos-echo
+# (the paths below resolve from a worktree under .claude/worktrees/). Then they become
+# pinned git dependencies:
+#   portos-types = { git = "https://github.com/portpowered/portos-rs", rev = "<sha>" }
+[workspace.dependencies]
+portos-types = { version = "0.1.0", path = "../../../../portos-rs/crates/portos-types" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

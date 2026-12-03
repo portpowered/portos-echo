@@ -1,6 +1,6 @@
 //! The synchronous World interface shared by the controller and its services.
 mod call;
-mod clock;
+
 mod device;
 mod pacer;
 mod rng;
@@ -8,9 +8,10 @@ mod session;
 mod trace;
 
 pub use call::*;
-pub use clock::{Clock, Now, PausedClock, SystemClock};
+// The clock seam is shared with every Port OS client.
 pub use device::{CapturePrivacy, DeviceControl, DeviceEvent, DeviceState, DeviceView, LinkState};
 pub use pacer::*;
+pub use portos_types::clock::{Clock, Now, PausedClock, SystemClock};
 pub use rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
 pub use session::*;
 pub use trace::{PendingTrace, TraceDrain, TraceFailure, TraceRow};

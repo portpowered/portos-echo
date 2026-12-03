@@ -5597,6 +5597,7 @@ dependencies = [
 name = "echo-contracts"
 version = "0.1.0"
 dependencies = [
+ "portos-types",
  "proptest",
  "schemars 1.2.1",
  "serde",
@@ -5609,6 +5610,7 @@ dependencies = [
 name = "echo-core-api"
 version = "0.1.0"
 dependencies = [
+ "portos-types",
  "rand_core 0.6.4",
  "serde_json",
 ]
@@ -10214,6 +10216,15 @@ dependencies = [
 [[package]]
 name = "portos-tokens"
 version = "0.1.0"
+
+[[package]]
+name = "portos-types"
+version = "0.1.0"
+dependencies = [
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "postcard"
