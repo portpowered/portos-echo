@@ -19,8 +19,8 @@ standard A2UI. we should support timers later though." The owner also asked to "
 firewalls unless absolutely necessary". The [A2UI screen design](../design/2026-12-02-a2ui-screen.md) proposes A2UI
 1.0 with a three-component catalog of ours, opens egress by removing the boot firewall's `echo_out` lock, and keeps
 the inbound guards (INPUT drop policy, the adb 5555 guard, `hassmic_in`) as necessary on a rooted device. The
-egress change supersedes the "egress lock" wording in single-binary plan sections 4.2 and phase A2. The map
-provider stays open for the owner.
+egress change supersedes the "egress lock" wording in single-binary plan sections 4.2 and phase A2. Asked for the
+map provider, the owner chose Google Maps (Maps JavaScript and Routes, with a billed key kept in private config).
 
 On 2026-12-02 the owner answered the open questions of the
 [agent captions plan](../design/2026-12-02-agent-captions.md). The agent's speech is captioned at the
