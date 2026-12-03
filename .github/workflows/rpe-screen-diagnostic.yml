@@ -12,8 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         revision:
-          - acd4578987dbaf9b7a5b65f593e8ba9e011dcb6f
-          - 1acd139f
+          - 1acd139f397e68479ea5d20e725f92a384499b10
     env:
       CARGO_BUILD_JOBS: '4'
     steps:
