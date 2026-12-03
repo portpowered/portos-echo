@@ -24,11 +24,15 @@ pub(super) fn check_setup(sim: &str, setup: &str) -> Result<(), String> {
         return Err("ci-parity: unsupported shared simulation provisioning".into());
     }
     let setup = setup.replace("\r\n", "\n");
-    let input = "  sim:\n    description: Provision pinned simulation dependencies\n    default: 'false'\nruns:\n";
+    let input = "  sim:\n    description: Provision pinned simulation dependencies\n    default: 'false'\n";
     let call =
         "    - name: Simulation dependencies\n      if: inputs.sim == 'true'\n      uses: ./.github/actions/sim\n";
     if !setup.contains(input) || !setup.ends_with(call) || setup.matches("inputs.sim").count() != 1 {
         return Err("ci-parity: unsupported shared simulation caller".into());
+    }
+    let android = "    - name: Prepare the locked Android target and Codex overrides\n      if: inputs.target == 'build-echo'\n      env:\n        ECHO_CODEX_ARMV7_WORK_DIR: ${{ steps.codex.outputs.arm-dir }}\n      shell: sh\n      run: |\n        rustup target add armv7-linux-androideabi\n        config=$(sh scripts/prepare-codex-embed-armv7.sh)\n        printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\\n' \"$config\" >> \"$GITHUB_ENV\"\n";
+    if setup.matches(android).count() != 1 {
+        return Err("ci-parity: unsupported shared Android provisioning".into());
     }
     Ok(())
 }

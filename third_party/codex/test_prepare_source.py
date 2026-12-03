@@ -57,11 +57,35 @@ TOOL_PLAN = (
     "    let mut code_mode_tool_names = BTreeMap::new();\n"
 )
 DECLARATION_SOURCES = {
-    "codex-rs/core/src/codex_thread.rs": "    /// Resolves the model selected for future turns\n",
+    "codex-rs/core/src/codex_thread.rs": (
+        "    /// Resolves the model selected for future turns\n"
+        "    pub async fn shutdown_and_wait(&self) -> CodexResult<()> {\n"
+        "        self.io.shutdown_and_wait().await\n    }\n"
+    ),
     "codex-rs/app-server/src/in_process.rs": "impl ThreadPermissionsReader {\n",
     "codex-rs/app-server-client/src/lib.rs":
         "    /// Reads effective permissions for a thread loaded in this embedded server.\n",
 }
+REALTIME_PATH = "codex-rs/core/src/realtime_conversation.rs"
+REALTIME = (
+    "    recovery_required: AtomicBool,\n"
+    "            recovery_required: AtomicBool::new(false),\n"
+    "    let prepared_start = match prepare_realtime_start(sess, params).await {\n"
+    "    if let Err(err) = handle_start_inner(sess, &sub_id, prepared_start).await {\n"
+)
+LINUX_PROBE_PATH = "os-info/src/linux/mod.rs"
+LINUX_PROBE = """mod file_release;
+mod lsb_release;
+use crate::{architecture, bitness, Info, Type};
+pub fn current_platform() -> Info {
+    let mut info = lsb_release::get()
+        .or_else(file_release::get)
+        .unwrap_or_else(|| Info::with_type(Type::Linux));
+    info.bitness = bitness::get();
+    info.architecture = architecture::get();
+    info
+}
+"""
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -75,6 +99,8 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/core/Cargo.toml": MANIFEST,
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
             TOOL_PLAN_PATH: TOOL_PLAN,
+            LINUX_PROBE_PATH: LINUX_PROBE,
+            REALTIME_PATH: REALTIME,
             **DECLARATION_SOURCES,
         }
 
@@ -107,6 +133,28 @@ class PrepareSourceTests(unittest.TestCase):
         # A refusal leaves every later file as the release shipped it.
         self.assertEqual(self.read("codex-rs/exec-server/src/no_follow/unix.rs"),
                          self.files["codex-rs/exec-server/src/no_follow/unix.rs"])
+
+    def test_embedded_platform_probe_rejects_a_changed_anchor_before_preparing(self):
+        changed = LINUX_PROBE.replace("bitness::get()", "read_bitness()")
+        result = self.prepare("--embed", **{LINUX_PROBE_PATH: changed})
+        self.assert_refused(result, "os_info Linux platform probe anchor changed")
+        self.assertEqual(self.read(LINUX_PROBE_PATH), changed)
+
+    def test_realtime_shutdown_preparation_is_scoped_to_embedded_source(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertEqual(self.read(REALTIME_PATH), REALTIME)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertIn("self.session.conversation.echo_thread_shutdown.cancel();",
+                      self.read("codex-rs/core/src/codex_thread.rs"))
+        self.assertIn("prepared_start.attachment_control.token = shutdown.child_token();",
+                      self.read(REALTIME_PATH))
+
+    def test_realtime_shutdown_anchor_changes_stop_preparation(self):
+        changed = REALTIME.replace("recovery_required: AtomicBool", "recovery_required: bool")
+        self.assert_refused(self.prepare("--embed", **{REALTIME_PATH: changed}),
+                            "embedded realtime shutdown anchor must occur exactly once in core/src/realtime_conversation.rs")
+        self.assertEqual(self.read(REALTIME_PATH), changed)
 
     def test_any_release_is_prepared_by_content(self):
         result = self.prepare()

@@ -9,8 +9,47 @@ defaults:
   run:
     shell: sh
 jobs:
+  warm-embedded-host:
+    name: Warm embedded host build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: build-host
+          warm: 'true'
+  warm-embedded-armv7:
+    name: Warm embedded ARMv7 build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: build-echo
+          warm: 'true'
+      - name: Record ARMv7 build identity
+        run: |
+          stage="$RUNNER_TEMP/echo-armv7-prebuilt"
+          install -D -m 755 target/armv7-linux-androideabi/release/echo-bridge "$stage/echo-bridge"
+          git rev-parse HEAD > "$stage/source"
+          sha256sum "$stage/echo-bridge" | cut -d ' ' -f 1 > "$stage/sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prepared-echo-bridge-armv7-${{ github.sha }}
+          path: ${{ runner.temp }}/echo-armv7-prebuilt/
+          if-no-files-found: error
+          retention-days: 1
   test-unit-rust:
     name: test-unit-rust ${{ matrix.shard }}/4
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -49,6 +88,7 @@ jobs:
         run: make test-unit-rust NEXTEST_PARTITION=count:${{ matrix.shard }}/4
   test-unit-screen:
     name: test-unit-screen
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -85,6 +125,7 @@ jobs:
           if-no-files-found: error
   test-sim-scenarios-shards:
     name: test-sim-scenarios ${{ matrix.shard }}/2
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -104,6 +145,7 @@ jobs:
         run: make test-sim-scenarios SCENARIO_PARTITION=${{ matrix.shard }}/2
   test-sim-suites-parts:
     name: ${{ matrix.part }}
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -142,6 +184,7 @@ jobs:
           if-no-files-found: error
   test-sim-host-shards:
     name: test-sim-host ${{ matrix.shard }}/3
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -161,6 +204,7 @@ jobs:
         run: make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/3
   build-host-workspace:
     name: build-host-workspace
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -448,6 +492,8 @@ jobs:
         run: test '${{ needs.build-host-workspace.result }}' = success && test '${{ needs.test-echo-install-parts.result }}' = success
   build-echo:
     name: build-echo
+    needs: [warm-embedded-armv7]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -455,14 +501,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          target: build-echo
-      - name: Provision pinned Android Rust target
-        run: |
-          channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup target add --toolchain "$channel" armv7-linux-androideabi
+          name: prepared-echo-bridge-armv7-${{ github.sha }}
+          path: ${{ runner.temp }}/echo-armv7-prebuilt
       - name: build-echo
+        env:
+          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt
         run: make build-echo
       - name: Publish Echo bridge
         if: hashFiles('crates/echo-bridge/Cargo.toml') != ''

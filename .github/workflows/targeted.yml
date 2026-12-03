@@ -89,8 +89,7 @@ jobs:
               if not path.is_file() or path.resolve().parent != Path("tests/scenarios").resolve():
                   raise SystemExit("targeted: missing or unsafe scenario")
               paths.append(path)
-          subprocess.run(["cargo", "build", "--locked", "-p", "echo-lab", "-p", "echo-bridge",
-                          "-p", "echo-muse-bridge", "--bins"], check=True)
+          subprocess.run(["make", "sim-prereqs"], check=True)
           report_root = Path(tempfile.mkdtemp(prefix="targeted-reports-", dir=os.environ["RUNNER_TEMP"])).resolve()
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"report_root={report_root}", file=output)
@@ -157,7 +156,7 @@ jobs:
         env:
           ECHO_LAB_M2_CODEX_LAUNCH: embedded
         run: |
-          cargo build --locked -p echo-lab -p echo-bridge -p echo-muse-bridge --bins --features echo-bridge/codex-embed
+          make sim-prereqs ECHO_CARGO_FEATURES=echo-bridge/codex-embed
           status=0
           target/debug/echo-lab run tests/scenarios/m2-live-connect.yaml --driver sim \
             --bridge "$PWD/target/debug/echo-bridge" --out "$RUNNER_TEMP/codex-embed-m2" || status=$?
