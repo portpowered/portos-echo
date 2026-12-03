@@ -36,7 +36,10 @@ impl Proc {
         )
         .unwrap();
         let identity = role.identity();
-        let groups: Vec<_> = identity.groups.iter().map(u32::to_string).collect();
+        // The kernel lists supplementary groups in ascending order.
+        let mut groups = identity.groups.to_vec();
+        groups.sort_unstable();
+        let groups: Vec<_> = groups.iter().map(u32::to_string).collect();
         let (real, effective) = (identity.real_gid, identity.effective_gid);
         let uid = identity.uid;
         fs::write(
@@ -58,7 +61,13 @@ impl Proc {
     fn core(&self, pid: u32) {
         let config = "/data/local/echo/private/bridge.toml";
         let trace = "/data/local/echo/private/bridge.trace";
-        self.add(pid, SUPERVISOR, pid, Role::Core, &["current", "--config", config, "--trace", trace]);
+        self.add(
+            pid,
+            SUPERVISOR,
+            pid,
+            Role::Core,
+            &["current", "--config", config, "--trace", trace],
+        );
     }
 
     fn roles(&self, fixture: &Fixture) -> Running {
