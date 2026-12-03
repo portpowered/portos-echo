@@ -106,7 +106,7 @@ impl LocalGeneration for Generation {
     fn ready(&mut self) -> LocalFuture<'_, Box<dyn LocalTransport>> {
         Box::pin(async {
             Ok(Box::new(Transport {
-                incoming: Default::default(),
+                incoming: std::collections::VecDeque::new(),
                 login: self.login.clone(),
             }) as Box<dyn LocalTransport>)
         })

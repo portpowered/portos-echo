@@ -164,12 +164,7 @@ struct Fixture {
 
 impl Fixture {
     fn rows(&self) -> Vec<Value> {
-        let trace = match std::fs::read_to_string(&self.trace) {
-            Ok(trace) => trace,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
-            Err(error) => panic!("read startup trace: {error}"),
-        };
-        trace.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+        super::test_observers::trace(&self.trace)
     }
 
     async fn until(&self, event: &str, count: usize) -> Vec<Value> {
@@ -218,7 +213,7 @@ impl Fixture {
         assert_eq!(state["wyoming"], "connecting");
         assert_eq!(count(&self.rows(), "bridge.ready"), 0);
         assert_eq!(count(&self.rows(), "auth.relink_required"), 0);
-        assert!(self.observer.commands().is_empty());
+        assert_eq!(self.observer.commands(), [] as [Command; 0]);
         assert_eq!(self.backend.joined.load(Ordering::SeqCst), attempt);
     }
 
@@ -234,7 +229,7 @@ impl Fixture {
         let state = self.health().await;
         assert_eq!(state["relink_required"], true);
         assert!(state.get("startup_waiting_reason").is_none());
-        assert!(self.observer.commands().is_empty());
+        assert_eq!(self.observer.commands(), [] as [Command; 0]);
         let rows = self.until("screen.listening", 1).await;
         let address: SocketAddr = rows[0]["address"].as_str().unwrap().parse().unwrap();
         assert!(address.ip().is_loopback());
@@ -325,7 +320,7 @@ async fn exercise(reply: Reply, generations: usize, inspect: impl AsyncFnOnce(&F
     if count(&rows, "bridge.ready") == 1 {
         assert_eq!(commands, CONNECTED);
     } else {
-        assert!(commands.is_empty());
+        assert_eq!(commands, [] as [Command; 0]);
     }
     let lease = LocalHome::reserve(&owner).unwrap();
     assert_eq!(std::fs::read(lease.path().join("auth.json")).unwrap(), AUTH);
@@ -448,7 +443,7 @@ async fn t3_configured_startup_cancel_during_account_or_retry_releases_all_owner
 async fn t3_configured_startup_stalled_account_deadline_retries_to_ready() {
     let rows = exercise(Reply::Held, 2, async |fixture| {
         fixture.backend.account_read.notified().await;
-        assert!(fixture.observer.commands().is_empty());
+        assert_eq!(fixture.observer.commands(), [] as [Command; 0]);
         tokio::time::advance(Duration::from_millis(30001)).await;
         fixture.waiting(1).await;
         *fixture.backend.reply.lock().unwrap() = Reply::Chatgpt;

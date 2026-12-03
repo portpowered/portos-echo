@@ -7,6 +7,10 @@ use echo_delegation::codex_dispatch::Catalog;
 use echo_mcp_client::{McpClient, TokenError, TokenProvider};
 use echo_spoof_mcp::{Fault, Spoof};
 use std::io::Write as _;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 mod native_extras;
 mod reserved_search;
 struct NoToken;
@@ -99,10 +103,6 @@ async fn t3_pinned_tools_daily_cap_interrupts_without_mcp() {
     if run_isolated(module_path!(), "t3_pinned_tools_daily_cap_interrupts_without_mcp").await {
         return;
     }
-    use std::sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    };
     tokio::time::timeout(
         Duration::from_secs(25),
         Box::pin(async {

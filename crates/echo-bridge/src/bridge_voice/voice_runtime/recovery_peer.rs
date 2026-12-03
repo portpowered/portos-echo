@@ -125,7 +125,7 @@ impl Transport {
                 self.0.results.lock().unwrap().push(request["result"].clone());
                 return Ok(());
             }
-            method => panic!("unexpected recovery method {method:?}"),
+            _ => return Err(RpcError::Malformed),
         };
         self.push(json!({"id":id,"result":result}))
     }

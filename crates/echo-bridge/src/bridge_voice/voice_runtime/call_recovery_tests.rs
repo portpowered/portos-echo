@@ -11,7 +11,6 @@ use echo_link::{
 use echo_media::PeerState;
 use serde_json::{Value, json};
 use std::{
-    io::ErrorKind,
     net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, atomic::Ordering},
@@ -35,12 +34,7 @@ struct Fixture {
 
 impl Fixture {
     fn rows(&self) -> Vec<Value> {
-        let trace = match std::fs::read_to_string(&self.trace) {
-            Ok(trace) => trace,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
-            Err(error) => panic!("read call recovery trace: {error}"),
-        };
-        trace.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+        super::test_observers::trace(&self.trace)
     }
 
     async fn traced(&self, event: &str, count: usize) {

@@ -71,7 +71,8 @@ fn t3_a2_device_install_preserves_existing_wake_selection_and_model() {
 #[test]
 fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     let mut fixture = Fixture::new(true);
-    let legacy = legacy_config();
+    // Host boot restores this backup without a device-local CA or an executable re-entry.
+    let legacy = legacy_config().replace("ca_file = \"/data/local/echo-bridge/cacert.pem\"\n", "");
     let sets = [
         "last-good/current",
         "last-good/20231114T221320Z",

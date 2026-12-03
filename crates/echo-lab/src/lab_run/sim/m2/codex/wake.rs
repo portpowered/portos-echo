@@ -309,11 +309,7 @@ async fn interrupted(fault: &'static str) {
     interrupted_cleanup(bridge, collected, &path, fault).await;
     let frames = satellite.await.unwrap();
     interrupted_frames(fault, frames);
-    let observed = provider.close().await.unwrap();
-    interrupted_provider(&observed);
-    if fault == "shutdown" {
-        assert_eq!(observed["calls"].as_array().unwrap().len(), 1);
-    }
+    verify_interrupted_provider(provider, fault).await;
     interrupted_receipts(&path, fault);
     assert!(lifetime.upgrade().is_none());
     release_home(binary, root).await;
@@ -322,6 +318,14 @@ async fn interrupted(fault: &'static str) {
         "T3-WAKE {fault}: frames={frames}; no success; child/socket/home released"
     )
     .unwrap();
+}
+
+async fn verify_interrupted_provider(provider: provider::Provider, fault: &str) {
+    let observed = provider.close().await.unwrap();
+    interrupted_provider(&observed);
+    if fault == "shutdown" {
+        assert_eq!(observed["calls"].as_array().unwrap().len(), 1);
+    }
 }
 
 async fn release_home(binary: &Path, root: config::Root) {

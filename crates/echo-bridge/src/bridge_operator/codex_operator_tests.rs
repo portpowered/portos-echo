@@ -77,14 +77,14 @@ async fn next_state(lines: &mut tokio::io::Lines<BufReader<tokio::net::TcpStream
 
 #[tokio::test]
 async fn codex_operator_matching_completion_handles_both_prompts() {
-    exercise_completion(false, Completion::Success).await;
-    exercise_completion(true, Completion::Success).await;
+    Box::pin(exercise_completion(false, Completion::Success)).await;
+    Box::pin(exercise_completion(true, Completion::Success)).await;
 }
 
 #[tokio::test]
 async fn codex_operator_failed_completion_and_disconnect_publish_relink_before_release() {
-    exercise_completion(false, Completion::Refused).await;
-    exercise_completion(false, Completion::Disconnected).await;
+    Box::pin(exercise_completion(false, Completion::Refused)).await;
+    Box::pin(exercise_completion(false, Completion::Disconnected)).await;
 }
 
 async fn exercise_completion(browser: bool, outcome: Completion) {
@@ -100,8 +100,8 @@ async fn exercise_completion(browser: bool, outcome: Completion) {
     let login = Arc::new(Login {
         browser,
         outcome,
-        waiting: Default::default(),
-        complete: Default::default(),
+        waiting: tokio::sync::Notify::new(),
+        complete: tokio::sync::Notify::new(),
     });
     let prompt = if browser {
         "url: http://127.0.0.1:12345/authorize\n"
@@ -126,10 +126,12 @@ async fn exercise_completion(browser: bool, outcome: Completion) {
         observe_completion(address, &login, prompt, success).await;
         actions
     };
-    let ((result, output), mut actions) =
-        tokio::time::timeout(OBSERVATION_TIMEOUT, async { tokio::join!(operation, monitor) })
-            .await
-            .expect("operator sign-in did not settle after the controlled outcome");
+    let ((result, output), mut actions) = tokio::time::timeout(
+        OBSERVATION_TIMEOUT,
+        Box::pin(async { tokio::join!(operation, monitor) }),
+    )
+    .await
+    .expect("operator sign-in did not settle after the controlled outcome");
     let (expected, suffix) = if success {
         (Ok(()), "signed in\n")
     } else {

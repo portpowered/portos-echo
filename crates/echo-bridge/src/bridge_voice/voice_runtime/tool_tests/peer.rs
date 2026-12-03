@@ -161,21 +161,21 @@ impl Transport {
             "thread/start" => self.thread(params),
             "thread/realtime/start" => return self.realtime(request),
             "thread/realtime/stop" => {
-                self.event("thread/realtime/closed", json!({"threadId":"fixture-thread"}))?;
+                self.event("thread/realtime/closed", &json!({"threadId":"fixture-thread"}))?;
                 json!({})
             }
             "turn/interrupt" => {
                 assert_eq!(self.peer.scenario, Scenario::Exit("timeout"));
                 assert_eq!(params, &json!({"threadId":"fixture-thread","turnId":"fixture-turn"}));
-                self.response(request, json!({}))?;
+                self.response(request, &json!({}))?;
                 for status in ["interrupted", "completed", "interrupted"] {
                     self.complete_turn(self.turn, status)?;
                 }
                 return Ok(());
             }
-            _ => panic!("unexpected tool fixture request {method}"),
+            _ => return Err(RpcError::Malformed),
         };
-        self.response(request, result)
+        self.response(request, &result)
     }
 
     fn thread(&self, params: &Value) -> Value {
@@ -207,9 +207,9 @@ impl Transport {
         assert_eq!(params["transport"], json!({"type":"webrtc","sdp":"fixture-offer"}));
         self.event(
             "thread/realtime/sdp",
-            json!({"threadId":"fixture-thread","sdp":"fixture-answer"}),
+            &json!({"threadId":"fixture-thread","sdp":"fixture-answer"}),
         )?;
-        self.response(request, json!({}))?;
+        self.response(request, &json!({}))?;
         let scenario = self.peer.scenario;
         if matches!(
             scenario,
@@ -217,7 +217,7 @@ impl Transport {
         ) {
             return self.event(
                 "thread/realtime/transcript/done",
-                json!({"threadId":"fixture-thread","role":"assistant","text":"fixture reply"}),
+                &json!({"threadId":"fixture-thread","role":"assistant","text":"fixture reply"}),
             );
         }
         if scenario.traced_tools() || matches!(scenario, Scenario::Exit(_)) {
@@ -252,7 +252,7 @@ impl Transport {
                     } else {
                         "thread/realtime/closed"
                     },
-                    json!({"threadId":"fixture-thread","message":"synthetic-private-error"}),
+                    &json!({"threadId":"fixture-thread","message":"synthetic-private-error"}),
                 );
             }
             _ => {}
@@ -272,7 +272,7 @@ impl Transport {
             let (tool, arguments) = tool(scenario == Scenario::TraceApproval);
             self.item(
                 "item/completed",
-                json!({"type":"dynamicToolCall","id":"fixture-call","tool":tool,
+                &json!({"type":"dynamicToolCall","id":"fixture-call","tool":tool,
                     "arguments":arguments,"status":"completed","contentItems":result["contentItems"],
                     "success":result["success"]}),
             )?;
@@ -298,7 +298,7 @@ impl Transport {
         ] {
             self.event(
                 "item/completed",
-                json!({"threadId":thread,"turnId":turn,"item":{
+                &json!({"threadId":thread,"turnId":turn,"item":{
                     "type":"mcpToolCall","id":"foreign-item","tool":"foreign_tool","server":"foreign-server",
                     "status":"completed","result":{"content":[]}
                 }}),
@@ -319,16 +319,16 @@ impl Transport {
     fn search(&mut self) -> Result<(), RpcError> {
         let mut item = json!({"type":"webSearch","id":"search-7","query":"synthetic-query-7",
             "action":{"type":"search","query":"synthetic-query-7","queries":null}});
-        self.item("item/started", item.clone())?;
+        self.item("item/started", &item)?;
         item["results"] = json!([{"url":"http://127.0.0.1/synthetic-source","text":"synthetic-result-7",
             "account_id":"synthetic-account","authorization":"synthetic-auth"}]);
-        self.item("item/completed", item)
+        self.item("item/completed", &item)
     }
 
     fn handoff(&mut self, id: &str, item: &str, transcript: &str) -> Result<(), RpcError> {
         self.event(
             "thread/realtime/itemAdded",
-            json!({"threadId":"fixture-thread","item":{
+            &json!({"threadId":"fixture-thread","item":{
                 "type":"handoff_request","handoff_id":id,"item_id":item,"input_transcript":transcript,"active_transcript":[]
             }}),
         )
@@ -337,36 +337,36 @@ impl Transport {
     fn start_turn(&mut self) -> Result<(), RpcError> {
         self.event(
             "turn/started",
-            json!({"threadId":"fixture-thread","turn":{"id":self.turn}}),
+            &json!({"threadId":"fixture-thread","turn":{"id":self.turn}}),
         )
     }
 
     fn complete_turn(&mut self, turn: &str, status: &str) -> Result<(), RpcError> {
         self.event(
             "turn/completed",
-            json!({"threadId":"fixture-thread","turn":{"id":turn,"status":status}}),
+            &json!({"threadId":"fixture-thread","turn":{"id":turn,"status":status}}),
         )
     }
 
     fn answer(&mut self, id: &str, text: &str) -> Result<(), RpcError> {
         self.item(
             "item/completed",
-            json!({"type":"agentMessage","id":id,"phase":"final_answer","text":text}),
+            &json!({"type":"agentMessage","id":id,"phase":"final_answer","text":text}),
         )
     }
 
-    fn item(&mut self, method: &str, item: Value) -> Result<(), RpcError> {
+    fn item(&mut self, method: &str, item: &Value) -> Result<(), RpcError> {
         self.event(
             method,
-            json!({"threadId":"fixture-thread","turnId":self.turn,"item":item}),
+            &json!({"threadId":"fixture-thread","turnId":self.turn,"item":item}),
         )
     }
 
-    fn event(&mut self, method: &str, params: Value) -> Result<(), RpcError> {
+    fn event(&mut self, method: &str, params: &Value) -> Result<(), RpcError> {
         self.push(json!({"method":method,"params":params}))
     }
 
-    fn response(&mut self, request: &Value, result: Value) -> Result<(), RpcError> {
+    fn response(&mut self, request: &Value, result: &Value) -> Result<(), RpcError> {
         self.push(json!({"id":request["id"],"result":result}))
     }
 

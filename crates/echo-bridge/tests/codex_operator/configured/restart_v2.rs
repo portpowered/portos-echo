@@ -340,7 +340,7 @@ async fn t3_settings_account_changes_reuse_the_credential_owners() {
     )
     .await
     .unwrap();
-    let issued = link_openai(&issuer, &client, &url, &mut process, epoch + 305).await;
+    let grant = link_openai(&issuer, &client, &url, &mut process, epoch + 305).await;
     let second = restart::embedded_ready(&fixture, &mut process).await;
     assert_eq!(
         snapshot(&client, &url).await,
@@ -349,10 +349,10 @@ async fn t3_settings_account_changes_reuse_the_credential_owners() {
     process.finish(0).await;
     assert_eq!(process.stderr().await, "");
     drop(second);
-    fixture.assert_issued_auth(&issued);
+    fixture.assert_issued_auth(&grant);
     issuer.assert_no_extra_requests().await;
     mock.shutdown().await.unwrap();
-    assert_account_owner_receipts(fixture.root(), &issued, &issuer.verification_uri());
+    assert_account_owner_receipts(fixture.root(), &grant, &issuer.verification_uri());
 }
 
 async fn assert_fixed_clock_save_refused(address: SocketAddr, client: &reqwest::Client, overlay: &Path) {

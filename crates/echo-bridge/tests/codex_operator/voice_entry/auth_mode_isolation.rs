@@ -183,6 +183,19 @@ async fn start_and_stop(fixture: &EmbeddedVoice, home_mode: HomeMode, mode: &str
         .await
         .unwrap()
         .unwrap();
+    assert_home_reopened(fixture, home_mode);
+    let events = fixture.trace_events();
+    assert_eq!(events.iter().filter(|event| **event == "bridge.ready").count(), 1);
+    assert_eq!(
+        events.iter().filter(|event| **event == "auth.relink_required").count(),
+        0
+    );
+    assert_eq!(fixture.refreshes(), 0);
+    assert!(!strings_contain_key(&fs::read(&trace_path).unwrap()));
+    presentation_released(&trace_path, mode, true);
+}
+
+fn assert_home_reopened(fixture: &EmbeddedVoice, home_mode: HomeMode) {
     // Probing the base lease after ChatGPT shuts down must leave sibling auth
     // untouched so the caller can observe what the bridge itself removed.
     let probe_mode = if home_mode == HomeMode::Chatgpt {
@@ -197,15 +210,6 @@ async fn start_and_stop(fixture: &EmbeddedVoice, home_mode: HomeMode, mode: &str
         fixture.home().to_path_buf()
     };
     assert_eq!(home.path(), expected);
-    let events = fixture.trace_events();
-    assert_eq!(events.iter().filter(|event| **event == "bridge.ready").count(), 1);
-    assert_eq!(
-        events.iter().filter(|event| **event == "auth.relink_required").count(),
-        0
-    );
-    assert_eq!(fixture.refreshes(), 0);
-    assert!(!strings_contain_key(&fs::read(&trace_path).unwrap()));
-    presentation_released(&trace_path, mode, true);
 }
 
 pub(super) async fn connect_satellite(listener: &TcpListener) -> tokio::net::TcpStream {

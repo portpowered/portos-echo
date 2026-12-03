@@ -52,7 +52,7 @@ impl Transport {
                     "userCode":CODE,"verificationUrl":VERIFY}}),
                 )
             }
-            method => panic!("unexpected startup method {method}"),
+            _ => return Err(RpcError::Malformed),
         };
         self.response = response.map(decode_value).transpose()?;
         Ok(())

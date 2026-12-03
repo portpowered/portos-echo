@@ -22,15 +22,16 @@ async fn journey(negative: bool) {
     let root = directory.path();
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise(root, negative)))
         .await
-        .unwrap_or_else(|_| {
+        .map_err(|_| {
             let events: Vec<_> = std::fs::read_to_string(root.join("trace"))
                 .unwrap_or_default()
                 .lines()
                 .filter_map(|line| serde_json::from_str::<Value>(line).ok())
                 .filter_map(|row| row["event"].as_str().map(str::to_owned))
                 .collect();
-            panic!("delegation trace fixture deadline: {events:?}");
-        });
+            format!("delegation trace fixture deadline: {events:?}")
+        })
+        .unwrap();
 }
 
 async fn exercise(root: &Path, negative: bool) {
@@ -53,24 +54,37 @@ async fn exercise(root: &Path, negative: bool) {
         &mut provider.output,
     ))
     .await;
-    // The embedded app server shares the simulated clock. Keep its timers
-    // moving until the delegated turn and interrupt are both observed.
-    let refused = tokio::select! {
-        snapshot = drive_peer(&mut peer, inspect(root, &mut provider, negative)) => snapshot,
-        () = tick_clock(&mut stdin, &mut stdout) => unreachable!("clock driver ended"),
-    };
+    let refused = drive_delegation(root, &mut provider, negative, &mut peer, (&mut stdin, &mut stdout)).await;
     drop(stdin);
-    acknowledge_cut(&mut satellite).await;
-    let result = bridge.wait_with_output().await.unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    drop(stdout);
-    satellite.read_to_end(&mut Vec::new()).await.unwrap();
+    finish_bridge(bridge, stdout, &mut satellite).await;
     peer.close();
     check(root, &spoof, negative);
     drop(api_home(&config).unwrap());
     provider.finish_call(&refused).await;
     provider.close().await;
     spoof.shutdown().await.unwrap();
+}
+
+async fn drive_delegation(
+    root: &Path,
+    provider: &mut Provider,
+    negative: bool,
+    peer: &mut LivePeer,
+    (stdin, stdout): (&mut tokio::process::ChildStdin, &mut Lines),
+) -> Value {
+    // Keep the embedded app server's simulated timers moving until the turn settles.
+    tokio::select! {
+        snapshot = drive_peer(peer, inspect(root, provider, negative)) => snapshot,
+        () = tick_clock(stdin, stdout) => unreachable!("clock driver ended"),
+    }
+}
+
+async fn finish_bridge(bridge: tokio::process::Child, stdout: Lines, satellite: &mut TcpStream) {
+    acknowledge_cut(satellite).await;
+    let result = bridge.wait_with_output().await.unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    drop(stdout);
+    satellite.read_to_end(&mut Vec::new()).await.unwrap();
 }
 
 fn configure_executable(root: &Path, listener: &TcpListener, spoof: &echo_spoof_mcp::Spoof) -> CodexConfig {

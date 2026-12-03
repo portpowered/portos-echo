@@ -10,7 +10,8 @@ async fn t3_settings_binary_active_saves_exec_once_after_played_and_cleanup() {
     super::super::add_binary_home(fixture.root());
     tokio::time::timeout(Duration::from_secs(23), replace_after_playback(&fixture, false))
         .await
-        .unwrap_or_else(|_| panic!("active settings replacement stalled: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("active settings replacement stalled: {:?}", fixture.trace_events()))
+        .unwrap();
 }
 
 async fn replace_after_playback(fixture: &EmbeddedVoice, delegated: bool) {
@@ -31,34 +32,54 @@ async fn replace_after_playback(fixture: &EmbeddedVoice, delegated: bool) {
     save_during_playback(root, address).await;
     bridge_short::send(&mut satellite, "played", json!({})).await;
     if delegated {
-        assert_eq!(binary_snapshot(address).await["restart_pending"], true);
-        for event in [PREPARED, ATTEMPT, "bridge.run_completed"] {
-            assert!(!fixture.trace_events().iter().any(|observed| observed == event));
-        }
+        pending_delegation(fixture, address).await;
         provider.release_delegation().await;
     }
+    played_receipt(&mut process).await;
+    finish_generation(root, &fixture.satellite, &mut process, Finish::Replace, (pid, identity)).await;
+    stop_media(media).await;
+    fixture.assert_released();
+    assert_replaced(root, &mut process).await;
+    if delegated {
+        assert_delegation_before_exec(root, &mut provider).await;
+    }
+    provider.close().await;
+}
+
+async fn assert_replaced(root: &Path, process: &mut Process) {
+    assert_eq!(process.stderr().await, "");
+    let output = remaining_output(process).await;
+    completed(root, Finish::Replace, &output);
+}
+
+async fn pending_delegation(fixture: &EmbeddedVoice, address: SocketAddr) {
+    assert_eq!(binary_snapshot(address).await["restart_pending"], true);
+    for event in [PREPARED, ATTEMPT, "bridge.run_completed"] {
+        assert!(!fixture.trace_events().iter().any(|observed| observed == event));
+    }
+}
+
+async fn assert_delegation_before_exec(root: &Path, provider: &mut Provider) {
+    assert_eq!(message(&mut provider.output).await, json!({"sideband_closed":true}));
+    let rows = trace(&root.join("trace"));
+    let resolved = rows
+        .iter()
+        .position(|row| row["event"] == "delegation.resolved")
+        .unwrap();
+    assert_eq!(rows[resolved]["outcome"], "completed");
+    assert!(resolved < rows.iter().position(|row| row["event"] == ATTEMPT).unwrap());
+}
+
+async fn played_receipt(process: &mut Process) {
     assert_eq!(
         process.line().await,
         r#"{"event":"bridge.run_completed","run_id":"run-1"}"#
     );
-    finish_generation(root, &fixture.satellite, &mut process, Finish::Replace, (pid, identity)).await;
+}
+
+async fn stop_media(media: tokio::task::JoinHandle<()>) {
     media.abort();
     assert!(media.await.unwrap_err().is_cancelled());
-    fixture.assert_released();
-    assert_eq!(process.stderr().await, "");
-    let output = remaining_output(&mut process).await;
-    completed(root, Finish::Replace, &output);
-    if delegated {
-        assert_eq!(message(&mut provider.output).await, json!({"sideband_closed":true}));
-        let rows = trace(&root.join("trace"));
-        let resolved = rows
-            .iter()
-            .position(|row| row["event"] == "delegation.resolved")
-            .unwrap();
-        assert_eq!(rows[resolved]["outcome"], "completed");
-        assert!(resolved < rows.iter().position(|row| row["event"] == ATTEMPT).unwrap());
-    }
-    provider.close().await;
 }
 
 #[tokio::test]
@@ -73,7 +94,8 @@ async fn t3_settings_binary_followup_off_settles_delegation_before_one_exec() {
     .unwrap();
     tokio::time::timeout(Duration::from_secs(23), replace_after_playback(&fixture, true))
         .await
-        .unwrap_or_else(|_| panic!("delegated settings replacement stalled: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("delegated settings replacement stalled: {:?}", fixture.trace_events()))
+        .unwrap();
 }
 
 #[tokio::test]
@@ -93,7 +115,8 @@ async fn cancel_pending_restart(finish: Finish) {
     super::super::add_binary_home(fixture.root());
     tokio::time::timeout(Duration::from_secs(23), cancelled(&fixture, finish))
         .await
-        .unwrap_or_else(|_| panic!("pending settings cancellation stalled: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("pending settings cancellation stalled: {:?}", fixture.trace_events()))
+        .unwrap();
 }
 
 async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
@@ -107,22 +130,9 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
     fixture.assert_owned();
     save_during_playback(root, address).await;
-    let (exit, stderr) = if finish == Finish::Kill {
-        let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
-        std::fs::write(root.join("logs/audit/bridge-kill"), b"").unwrap();
-        acknowledge_flush(&mut satellite).await;
-        while bridge_wire_screen::state(&mut screen).await["message"]
-            != "Kill switch enabled. Run echo-bridge kill --clear with your config."
-        {}
-        (1, "echo-bridge: control\n")
-    } else {
-        drop(process.input.take());
-        acknowledge_flush(&mut satellite).await;
-        (0, "")
-    };
+    let (exit, stderr) = cancel_during_playback(finish, root, address, &mut process, &mut satellite).await;
     process.collect(exit).await;
-    media.abort();
-    assert!(media.await.unwrap_err().is_cancelled());
+    stop_media(media).await;
     assert_eq!(process.stderr().await, stderr);
     fixture.assert_released();
     let events = fixture.trace_events();
@@ -131,10 +141,32 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     provider.close().await;
 }
 
+async fn cancel_during_playback(
+    finish: Finish,
+    root: &Path,
+    address: SocketAddr,
+    process: &mut Process,
+    satellite: &mut TcpStream,
+) -> (i32, &'static str) {
+    if finish == Finish::Kill {
+        let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
+        std::fs::write(root.join("logs/audit/bridge-kill"), b"").unwrap();
+        acknowledge_flush(satellite).await;
+        while bridge_wire_screen::state(&mut screen).await["message"]
+            != "Kill switch enabled. Run echo-bridge kill --clear with your config."
+        {}
+        (1, "echo-bridge: control\n")
+    } else {
+        drop(process.input.take());
+        acknowledge_flush(satellite).await;
+        (0, "")
+    }
+}
+
 async fn acknowledge_flush(satellite: &mut TcpStream) {
     let (header, payload) = playback_frame(satellite).await;
     assert_eq!(header["type"], "hassmic-flush");
-    assert!(payload.is_empty());
+    assert_eq!(payload, b"");
     bridge_short::send(satellite, "played", json!({})).await;
 }
 
@@ -168,7 +200,8 @@ async fn exercise_voice(overlay: &str, sent: Option<&str>) {
     .unwrap();
     tokio::time::timeout(Duration::from_secs(23), observe_voice(&fixture, overlay, sent))
         .await
-        .unwrap_or_else(|_| panic!("voice overlay stalled: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("voice overlay stalled: {:?}", fixture.trace_events()))
+        .unwrap();
 }
 
 async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str>) {
@@ -180,21 +213,11 @@ async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str
     let media = provider.answer().await;
     receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
     bridge_short::send(&mut satellite, "played", json!({})).await;
-    assert_eq!(
-        process.line().await,
-        r#"{"event":"bridge.run_completed","run_id":"run-1"}"#
-    );
+    played_receipt(&mut process).await;
     process.finish(0).await;
-    media.abort();
-    assert!(media.await.unwrap_err().is_cancelled());
+    stop_media(media).await;
     fixture.assert_released();
-
-    provider.send(json!({"call_voices":true})).await;
-    assert_eq!(
-        message(&mut provider.output).await,
-        json!({"call_voices":[sent.unwrap_or("cove")]})
-    );
-    provider.close().await;
+    assert_provider_voice(provider, sent).await;
 
     let dropped = overlay != "default" && sent.is_none();
     let warning = if dropped {
@@ -204,6 +227,15 @@ async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str
     };
     assert_eq!(process.stderr().await, warning);
     check_voice_trace(fixture.root(), overlay, sent, dropped);
+}
+
+async fn assert_provider_voice(mut provider: Provider, sent: Option<&str>) {
+    provider.send(json!({"call_voices":true})).await;
+    assert_eq!(
+        message(&mut provider.output).await,
+        json!({"call_voices":[sent.unwrap_or("cove")]})
+    );
+    provider.close().await;
 }
 
 struct Provider {

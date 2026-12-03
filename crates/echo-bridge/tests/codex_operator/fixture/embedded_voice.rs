@@ -241,21 +241,16 @@ impl EmbeddedVoice {
     }
 
     pub async fn ready_socket(&self, process: &mut Process) -> tokio::net::TcpStream {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        let accepted = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::select! {
-                accepted = self.satellite.accept() => accepted.unwrap().0,
-                status = process.child.wait() => {
-                    panic!("bridge exited before device admission: {status:?}; {}", process.stderr().await);
-                }
+                accepted = self.satellite.accept() => accepted.map(|(stream, _)| stream).map_err(|error| error.to_string()),
+                status = process.child.wait() => Err(format!("bridge exited before device admission: {status:?}; {}", process.stderr().await)),
             }
         })
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "missing Wyoming connection on embedded startup: {:?}",
-                self.trace_events()
-            )
-        })
+        .map_err(|_| format!("missing Wyoming connection on embedded startup: {:?}", self.trace_events()))
+        .unwrap();
+        accepted.unwrap()
     }
 
     pub fn trace_events(&self) -> Vec<Value> {

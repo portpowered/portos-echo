@@ -110,7 +110,8 @@ pub(in crate::codex_operator) async fn embedded_ready(
     let mut satellite = fixture.ready_socket(process).await;
     tokio::time::timeout(Duration::from_secs(5), finish_registration(&mut satellite, process))
         .await
-        .unwrap_or_else(|_| panic!("embedded settings registration stalled: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("embedded settings registration stalled: {:?}", fixture.trace_events()))
+        .unwrap();
     satellite
 }
 

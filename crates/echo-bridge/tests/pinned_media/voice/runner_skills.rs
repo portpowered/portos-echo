@@ -165,13 +165,17 @@ async fn observe_journey(
     assert_eq!(appended, json!({"append":"runner-skills"}));
     send_json(control, json!({"snapshot":"runner-skills"})).await;
     let provider = read_json(observed).await;
-    check_runner_prompt(&provider, &context, enabled);
+    assert_runner_snapshot(&provider, &context, enabled, mcp);
+}
+
+fn assert_runner_snapshot(provider: &Value, context: &str, enabled: bool, mcp: Option<&str>) {
+    check_runner_prompt(provider, context, enabled);
     assert_eq!(provider["external"], 0);
     assert_eq!(provider["appends"], json!(["runner-skills"]));
     if let Some(name) = mcp {
-        check_mcp_results(&provider, name);
+        check_mcp_results(provider, name);
     } else if enabled {
-        check_skill_results(&provider);
+        check_skill_results(provider);
     } else {
         assert_eq!(
             provider["models"],

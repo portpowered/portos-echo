@@ -315,14 +315,18 @@ async fn prior_attempts_are_ignored<'a>(
     let fresh = restarted_challenge(&journey, &mut reconnected).await;
     let poll = journey.issuer.poll_login(&mut journey.process).await;
     send_stale(&journey, prior, &fresh).await;
-    assert_eq!(restarted_challenge(&journey, &mut journey.events().await).await, fresh);
-    assert_eq!(journey.count("auth.signin_started"), login_count + 1);
+    assert_fresh_challenge(&journey, &fresh, login_count + 1).await;
     journey.screen_action("cancel_open_ai_signin", &fresh).await;
     terminal(&mut reconnected, CANCELLED).await;
     drop(reconnected);
     journey.finish(1).await;
     assert_poll_closed(poll).await;
     journey.voice.assert_auth(None);
+}
+
+async fn assert_fresh_challenge(journey: &EmbeddedJourney, fresh: &str, login_count: usize) {
+    assert_eq!(restarted_challenge(journey, &mut journey.events().await).await, fresh);
+    assert_eq!(journey.count("auth.signin_started"), login_count);
 }
 
 async fn send_stale<'a>(journey: &EmbeddedJourney, prior: impl Iterator<Item = &'a String>, fresh: &str) {

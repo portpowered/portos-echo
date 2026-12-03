@@ -44,7 +44,8 @@ async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
     tokio::time::timeout(Duration::from_secs(5), assert_device_refused(&mut screen))
         .await
-        .unwrap_or_else(|_| panic!("device refusal did not reach the screen: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("device refusal did not reach the screen: {:?}", fixture.trace_events()))
+        .unwrap();
     assert!(process.child.try_wait().unwrap().is_none());
     super::voice_entry::assert_no_dial(&fixture.satellite).await;
     super::idle_probe::advance(&mut process, 1001).await;

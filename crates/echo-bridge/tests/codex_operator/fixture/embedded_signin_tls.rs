@@ -1,5 +1,6 @@
 //! Terminate TLS in front of the same loopback issuer used by the sign-in tests.
 use super::*;
+use std::fmt::Write as _;
 use std::process::Stdio;
 
 const RELAY: &str = r"
@@ -117,7 +118,7 @@ pub(super) async fn certificate(root: &Path) -> PathBuf {
 pub(super) fn configure_ca(root: &Path, certificate: &Path) -> String {
     let path = root.join("bridge.toml");
     let mut config = std::fs::read_to_string(&path).unwrap();
-    config.push_str(&format!("ca_file = '{}'\n", certificate.display()));
+    writeln!(config, "ca_file = '{}'", certificate.display()).unwrap();
     std::fs::write(path, &config).unwrap();
     config
 }

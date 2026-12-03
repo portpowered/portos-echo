@@ -99,35 +99,7 @@ async fn last_good_copies_boot_state_after_ready_and_follows_a_token_rewrite() {
     let root = fixture.root();
     let mut recorded = Recorded::default();
     let rows = cycle(&fixture, "", &mut recorded).await;
-    let saved = events(&rows, "state.saved");
-    assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0]["trigger"], "ready");
-    assert_eq!(
-        saved[0]["items"],
-        json!([
-            "config",
-            "launch",
-            "screen_pairing",
-            "chatgpt_auth",
-            "codex_installation",
-            "settings"
-        ])
-    );
-    assert!(
-        current(&fixture, "codex-home/auth.json") == chatgpt_auth(false),
-        "auth copy differs"
-    );
-    for (copy, live) in [
-        ("bridge.toml", "bridge.toml"),
-        ("launch.sh", "launch.sh"),
-        ("credentials/screen-pairing.txt", "credentials/screen-pairing.txt"),
-        ("codex-home/installation_id", "codex-home/installation_id"),
-    ] {
-        assert_eq!(current(&fixture, copy), fs::read(root.join(live)).unwrap());
-    }
-    assert_eq!(current(&fixture, "home/settings.toml"), b"");
-    assert_eq!(mode(&root.join("last-good")), 0o700);
-    assert_eq!(mode(&root.join("last-good/current/codex-home/auth.json")), 0o600);
+    assert_ready_snapshot(&fixture, &rows);
 
     // The app server rotates the token during the next admitted account read.
     fixture.replace_auth(Some(&chatgpt_auth(true)));
@@ -166,6 +138,39 @@ async fn last_good_copies_boot_state_after_ready_and_follows_a_token_rewrite() {
         "last-good: ready saved 6 items; one refresh saved chatgpt_auth"
     )
     .unwrap();
+}
+
+fn assert_ready_snapshot(fixture: &EmbeddedVoice, rows: &[Value]) {
+    let root = fixture.root();
+    let saved = events(rows, "state.saved");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["trigger"], "ready");
+    assert_eq!(
+        saved[0]["items"],
+        json!([
+            "config",
+            "launch",
+            "screen_pairing",
+            "chatgpt_auth",
+            "codex_installation",
+            "settings"
+        ])
+    );
+    assert!(
+        current(fixture, "codex-home/auth.json") == chatgpt_auth(false),
+        "auth copy differs"
+    );
+    for (copy, live) in [
+        ("bridge.toml", "bridge.toml"),
+        ("launch.sh", "launch.sh"),
+        ("credentials/screen-pairing.txt", "credentials/screen-pairing.txt"),
+        ("codex-home/installation_id", "codex-home/installation_id"),
+    ] {
+        assert_eq!(current(fixture, copy), fs::read(root.join(live)).unwrap());
+    }
+    assert_eq!(current(fixture, "home/settings.toml"), b"");
+    assert_eq!(mode(&root.join("last-good")), 0o700);
+    assert_eq!(mode(&root.join("last-good/current/codex-home/auth.json")), 0o600);
 }
 
 #[tokio::test]
@@ -324,7 +329,7 @@ async fn state_cli_snapshot_list_restore_round_trip_and_lock_refusal() {
     let mut recorded = Recorded::default();
     cycle(&fixture, "", &mut recorded).await;
     let items = "config,launch,screen_pairing,chatgpt_auth,codex_installation,settings";
-    assert!(!fs::read(fixture.home().join("installation_id")).unwrap().is_empty());
+    assert_ne!(fs::read(fixture.home().join("installation_id")).unwrap(), b"");
     let (code, stdout, _) = state(&fixture, &["snapshot", "--tag", "t3-before"], &mut recorded).await;
     assert_eq!((code, stdout), (Some(0), format!("snapshot t3-before: {items}\n")));
     let (code, stdout, _) = state(&fixture, &["list"], &mut recorded).await;

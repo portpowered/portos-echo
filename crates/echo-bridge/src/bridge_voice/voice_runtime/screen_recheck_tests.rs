@@ -91,8 +91,17 @@ async fn observe_recheck(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    expect_signin(&mut screen).await;
+    assert_eq!(fixture.backend.login_requests.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.health().await["relink_required"], true);
+    fixture.backend.complete_login.notify_one();
+    expect_relink(&mut screen, "ChatGPT still needs sign-in. Relink to try again.").await;
+    assert_eq!(fixture.health().await["relink_required"], true);
+}
+
+async fn expect_signin(screen: &mut Screen) {
     let mut state = loop {
-        let state = screen_state(&mut screen).await;
+        let state = screen_state(screen).await;
         if state["state"] == "open_ai_signin" {
             break state;
         }
@@ -110,11 +119,6 @@ async fn observe_recheck(fixture: &Fixture) {
         json!({"state":"open_ai_signin","attempt_id":"attempt-1","user_code":CODE,
         "verification_uri":VERIFY,"expires_at_unix":EPOCH + 300,"muted":false})
     );
-    assert_eq!(fixture.backend.login_requests.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.health().await["relink_required"], true);
-    fixture.backend.complete_login.notify_one();
-    expect_relink(&mut screen, "ChatGPT still needs sign-in. Relink to try again.").await;
-    assert_eq!(fixture.health().await["relink_required"], true);
 }
 
 async fn expect_relink(screen: &mut Screen, message: &str) {

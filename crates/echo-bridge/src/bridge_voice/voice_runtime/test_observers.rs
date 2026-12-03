@@ -6,11 +6,12 @@ use tokio::{
 };
 
 pub(super) fn trace(path: &Path) -> Vec<Value> {
-    let contents = match std::fs::read_to_string(path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(error) => panic!("read tool fixture trace: {error}"),
-    };
+    let contents = std::fs::read_to_string(path)
+        .or_else(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => Ok(String::new()),
+            _ => Err(error),
+        })
+        .expect("read fixture trace");
     contents
         .split_inclusive('\n')
         .filter(|line| line.ends_with('\n'))

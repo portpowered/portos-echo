@@ -85,12 +85,11 @@ impl Issuer {
             assert_eq!(headers.lines().next().unwrap(), format!("POST {path} HTTP/1.1"));
             (stream, body)
         });
-        tokio::select! {
-            received = receive => received.unwrap_or_else(|_| panic!("missing issuer request {path}")),
-            status = process.child.wait() => {
-                panic!("bridge exited before {path}: {status:?}; {}", process.stderr().await);
-            }
-        }
+        let request = tokio::select! {
+            received = receive => received.map_err(|_| format!("missing issuer request {path}")),
+            status = process.child.wait() => Err(format!("bridge exited before {path}: {status:?}; {}", process.stderr().await)),
+        };
+        request.unwrap()
     }
 
     pub(super) async fn issue_code(&self, process: &mut Process) {
@@ -236,15 +235,15 @@ pub(super) async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> 
             let request = bridge_wire_auth::request(&mut stream).await;
             let route = request.lines().next().unwrap();
             let reply = match route {
-                "GET /backend-api/wham/config/bundle HTTP/1.1" => json!({}),
-                "GET /backend-api/wham/settings/user HTTP/1.1" => json!({"commit_attribution_enabled":false}),
-                "GET /backend-api/wham/accounts/check HTTP/1.1" | "GET /api/codex/accounts/check HTTP/1.1" => {
+                "GET /backend-api/wham/config/bundle HTTP/1.1" => Ok(json!({})),
+                "GET /backend-api/wham/settings/user HTTP/1.1" => Ok(json!({"commit_attribution_enabled":false})),
+                "GET /backend-api/wham/accounts/check HTTP/1.1" | "GET /api/codex/accounts/check HTTP/1.1" => Ok(
                     json!({"accounts":[{"id":ACCOUNT,"workspace_backend_origin":workspace_origin,
-                        "account_routing_override":"NO_CONSTRAINT"}]})
-                }
-                _ => panic!("unexpected managed account route: {route}"),
+                        "account_routing_override":"NO_CONSTRAINT"}]}),
+                ),
+                _ => Err(format!("unexpected managed account route: {route}")),
             };
-            respond(stream, 200, reply).await;
+            respond(stream, 200, reply.unwrap()).await;
         }
     })
 }
@@ -299,7 +298,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
         "echo-bridge: codex.home: private ownership unavailable\n"
     );
     assert_eq!(busy.lines.next_line().await.unwrap(), None);
-    let issued = issuer.exchange(poll, &mut process).await;
+    let grant = issuer.exchange(poll, &mut process).await;
     assert_eq!(process.line().await, "signed in");
     process.collect(0).await;
     assert_eq!(process.stderr().await, "");
@@ -308,7 +307,7 @@ async fn t3_embedded_device_code_signin_reopens_the_exclusive_home() {
     let before = std::fs::read(&auth).unwrap();
     let saved: Value = serde_json::from_slice(&before).unwrap();
     for key in ["id_token", "access_token", "refresh_token"] {
-        assert_eq!(saved["tokens"][key], issued[key]);
+        assert_eq!(saved["tokens"][key], grant[key]);
     }
     let mut status = Process::spawn(&mut issuer.bridge(root.path(), "status"));
     assert_eq!(status.line().await, "mode: chatgpt");

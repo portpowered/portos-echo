@@ -51,7 +51,8 @@ async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eo
             assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
         })
         .await
-        .unwrap_or_else(|_| panic!("embedded {name} registration stalled: {:?}", fixture.trace_events()));
+        .map_err(|_| format!("embedded {name} registration stalled: {:?}", fixture.trace_events()))
+        .unwrap();
         fixture.assert_owned();
         let path = fixture.root().join("trace");
         presentation_owned(&path);
@@ -274,7 +275,8 @@ async fn admitted(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net:
         assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
     })
     .await
-    .unwrap_or_else(|_| panic!("embedded recovery registration stalled: {:?}", fixture.trace_events()));
+    .map_err(|_| format!("embedded recovery registration stalled: {:?}", fixture.trace_events()))
+    .unwrap();
     satellite
 }
 

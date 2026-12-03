@@ -252,19 +252,7 @@ impl Case {
                 .err(),
         );
         #[cfg(test)]
-        if let Some(legacy) = self.check_deprecations {
-            let expected = if legacy {
-                "one warning each for codex.launch and codex.binary"
-            } else {
-                "empty"
-            };
-            if !bridge
-                .as_ref()
-                .is_some_and(|bridge| bridge.exit_summary().ends_with(&format!("; diagnostic={expected}")))
-            {
-                errors.push("m2: unexpected retired Codex key diagnostics".into());
-            }
-        }
+        errors.extend(self.deprecation_error(bridge.as_ref()));
         if let Some(collector) = self.collector.take() {
             errors.extend(
                 collector
@@ -293,6 +281,17 @@ impl Case {
         } else {
             Err(errors.join("; "))
         }
+    }
+
+    #[cfg(test)]
+    fn deprecation_error(&self, bridge: Option<&Process>) -> Option<String> {
+        let expected = if self.check_deprecations? {
+            "one warning each for codex.launch and codex.binary"
+        } else {
+            "empty"
+        };
+        let matched = bridge.is_some_and(|bridge| bridge.exit_summary().ends_with(&format!("; diagnostic={expected}")));
+        (!matched).then(|| "m2: unexpected retired Codex key diagnostics".into())
     }
 }
 
