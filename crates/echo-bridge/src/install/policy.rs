@@ -43,6 +43,15 @@ deny hassmic * security { setenforce load_policy setbool setsecparam setcheckreq
 allow su hassmic process { dyntransition transition siginh rlimitinh noatsecure }
 ";
 
+/// SHA-256 of the rules this release adds to the stock policy.
+pub(super) fn rules_digest() -> Result<String> {
+    use sha2::{Digest as _, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(MODEL_RULES);
+    hash.update(DOMAIN_RULES);
+    super::files::hex_digest(&hash.finalize())
+}
+
 pub(super) trait Tool {
     fn policy(&mut self, tool: &Path, args: &[&Path], print: bool) -> Result<String>;
     fn verify_policy_tool(&self, files: &Files<'_>, tool: &Path) -> Result<()>;

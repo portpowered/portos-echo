@@ -23,6 +23,7 @@ mod wake;
 const USAGE: &str = "\
 Usage: echo-bridge install --magiskpolicy ABSOLUTE_PATH [--stage ABSOLUTE_PATH] [--no-reboot]
        echo-bridge install --update --stage ABSOLUTE_PATH [--no-reboot]
+       echo-bridge install --repair --stage ABSOLUTE_PATH --host-stage --no-reboot
        echo-bridge install --rollback [--no-reboot]
        echo-bridge install --uninstall [--purge] [--no-reboot]";
 
@@ -35,6 +36,7 @@ struct Install {
 
 enum Request<'a> {
     Activate(Install),
+    Repair(&'a str),
     Lifecycle(Action<'a>, bool),
 }
 
@@ -107,7 +109,7 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
         let slot = match argument.to_str()? {
             "--magiskpolicy" if magiskpolicy.is_none() => &mut magiskpolicy,
             "--stage" if stage.is_none() => &mut stage,
-            flag @ ("--update" | "--rollback" | "--uninstall") if action.is_none() => {
+            flag @ ("--update" | "--rollback" | "--uninstall" | "--repair") if action.is_none() => {
                 action = Some(flag);
                 continue;
             }
@@ -131,10 +133,11 @@ fn parse(args: &[OsString]) -> Option<Request<'_>> {
         }
         *slot = Some(path);
     }
-    if host_stage && (action.is_some() || stage.is_none() || reboot) {
+    if host_stage && (!matches!(action, None | Some("--repair")) || stage.is_none() || reboot) {
         return None;
     }
     match (action, magiskpolicy, stage, purge) {
+        (Some("--repair"), None, Some(stage), false) if host_stage => Some(Request::Repair(stage)),
         (None, Some(tool), stage, false) => Some(Request::Activate(Install {
             magiskpolicy: PathBuf::from(tool),
             stage: stage.map(PathBuf::from),
@@ -169,6 +172,9 @@ fn execute(request: Request<'_>) -> echo_boot::Result<String> {
 fn execute(request: Request<'_>) -> echo_boot::Result<String> {
     match request {
         Request::Activate(install) => drop((install.magiskpolicy, install.stage, install.reboot, install.host_stage)),
+        Request::Repair(stage) => {
+            let _ = stage;
+        }
         Request::Lifecycle(Action::Update(stage), reboot) => {
             let _ = (stage, reboot);
         }

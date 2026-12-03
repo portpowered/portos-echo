@@ -5,6 +5,7 @@ use super::*;
 use echo_boot::layout;
 
 mod native;
+mod repair;
 
 impl Lifecycle for Fake {
     fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>> {

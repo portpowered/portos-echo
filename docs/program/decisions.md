@@ -299,6 +299,15 @@ The operator base switch `portos_endpoint.remote_mic` defaults to false. When fa
 a no-text start returns `NOT_READY` within the immediate reply bound. Native peer support
 belongs to EXT-HASSMIC.
 
+The coordinator's A2 boot answer (2026-12-02) picks fix (a): init execs `/system/bin/sh -c
+"exec /data/local/echo/bin/boot ..."` under `seclabel u:r:su:s0`, because /data is nosuid and
+the kernel has no `process2` class to allow the transition. The device role's trampoline runs
+`sh -p` so the role keeps its effective group. A release whose hook is in
+`echo_contracts::a2::REPAIRABLE_HOOK_SHA256` and that kept no previous release never ran.
+Only then does `echo-setup install` replace it with the staged binary (`install --repair`),
+leaving the device as a fresh install of that release would. Every other state goes through
+the installed `bin/boot`, and the divergence guard and rollback refusal are unchanged.
+
 ## Open
 
 | Question | Recommendation | Decides |

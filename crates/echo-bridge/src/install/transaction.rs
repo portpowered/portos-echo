@@ -14,18 +14,19 @@ use super::{
 mod effects;
 pub(super) mod lifecycle;
 mod receipt;
+pub(in crate::install) mod repair;
 
 use effects::{install_hook, install_policy, restore_hook, restore_mounts, restore_policy, set_fork};
 pub(super) use receipt::selected_slot;
 use receipt::{read_active, save};
 
 const HOOK: &str = "\
-service portos_echo_fw /data/local/echo/bin/boot boot firewall
+service portos_echo_fw /system/bin/sh -c \"exec /data/local/echo/bin/boot boot firewall\"
     disabled
     seclabel u:r:su:s0
 on boot
     start portos_echo_fw
-service portos_echo /data/local/echo/bin/boot boot run
+service portos_echo /system/bin/sh -c \"exec /data/local/echo/bin/boot boot run\"
     disabled
     seclabel u:r:su:s0
 on property:sys.boot_completed=1
