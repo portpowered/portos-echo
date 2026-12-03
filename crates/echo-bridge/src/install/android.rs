@@ -54,6 +54,10 @@ impl Kernel for Host<'_> {
         mount_remount(target, flags, "").map_err(|_| "remount Athena volume")
     }
 
+    fn marked(&mut self, device: (u32, u32)) -> Result<bool> {
+        volume::marked(device)
+    }
+
     fn block_device(&mut self, device: (u32, u32)) -> Result<PathBuf> {
         volume::block_device(device)
     }

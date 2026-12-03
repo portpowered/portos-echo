@@ -29,6 +29,8 @@ pub(super) struct Mount {
 pub(super) trait Kernel {
     fn mount(&mut self, volume: Volume) -> Result<Mount>;
     fn remount(&mut self, target: &str, flags: MountFlags) -> Result<()>;
+    /// Whether the kernel marks the device `(major, minor)` read-only.
+    fn marked(&mut self, device: (u32, u32)) -> Result<bool>;
     /// The `/dev/block` node of the mounted device `(major, minor)`.
     fn block_device(&mut self, device: (u32, u32)) -> Result<PathBuf>;
     fn set_mark(&mut self, device: &Path, readonly: bool) -> Result<()>;
@@ -66,6 +68,10 @@ impl Marks {
         mount: &Mount,
         flags: MountFlags,
     ) -> Result<()> {
+        // A refusal with no mark has another cause; leave the device alone.
+        if !kernel.marked(mount.device)? {
+            return Err("remount Athena volume");
+        }
         let device = kernel.block_device(mount.device)?;
         // Record first, so every later exit puts the mark back.
         self.0.push((volume, device.clone()));
@@ -158,6 +164,17 @@ fn parse_mount(mountinfo: &str, volume: Volume) -> Result<Mount> {
         flags,
         device: device_number(device).ok_or("unsupported Athena mounts")?,
     })
+}
+
+pub(super) fn marked((major, minor): (u32, u32)) -> Result<bool> {
+    match fs::read_to_string(format!("/sys/dev/block/{major}:{minor}/ro"))
+        .map_err(|_| "inspect Athena block device")?
+        .trim()
+    {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err("inspect Athena block device"),
+    }
 }
 
 /// The `/dev/block` node of the mounted device `(major, minor)`: named by

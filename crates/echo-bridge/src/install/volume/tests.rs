@@ -44,6 +44,12 @@ impl Kernel for Fake {
         Ok(())
     }
 
+    fn marked(&mut self, device: (u32, u32)) -> Result<bool> {
+        assert_eq!(device, (179, 12));
+        self.calls.push(format!("marked {}", self.marked));
+        Ok(self.marked)
+    }
+
     fn block_device(&mut self, device: (u32, u32)) -> Result<PathBuf> {
         assert_eq!(device, (179, 12));
         Ok(PathBuf::from("/dev/block/mmcblk1p12"))
@@ -101,6 +107,7 @@ fn a_marked_volume_is_cleared_remounted_and_marked_again_once_read_only() {
         kernel.calls,
         [
             "remount /vendor rw",
+            "marked true",
             "blockdev --setrw /dev/block/mmcblk1p12",
             "remount /vendor rw",
             "remount /vendor ro",
@@ -125,6 +132,7 @@ fn a_remount_that_fails_after_clearing_the_mark_puts_it_back() {
         kernel.calls,
         [
             "remount /vendor rw",
+            "marked true",
             "blockdev --setrw /dev/block/mmcblk1p12",
             "remount /vendor rw",
             "blockdev --setro /dev/block/mmcblk1p12",
@@ -140,7 +148,7 @@ fn an_exit_with_the_volume_still_writable_returns_it_and_its_mark() {
     // The installer stops here: an error, or an unwind through `Drop`.
     marks.restore_all(&mut kernel);
     assert!(kernel.readonly && kernel.marked && marks.0.is_empty());
-    assert_eq!(kernel.calls[3..], ["remount /vendor ro", "blockdev --setro /dev/block/mmcblk1p12"]);
+    assert_eq!(kernel.calls[4..], ["remount /vendor ro", "blockdev --setro /dev/block/mmcblk1p12"]);
 }
 
 #[test]
@@ -154,4 +162,20 @@ fn an_unmarked_volume_is_remounted_without_touching_any_block_device() {
     marks.remount(&mut kernel, Volume::Vendor, true).unwrap();
     marks.restore_all(&mut kernel);
     assert_eq!(kernel.calls, ["remount /vendor rw", "remount /vendor ro"]);
+}
+
+#[test]
+fn a_refusal_on_an_unmarked_device_leaves_every_block_device_alone() {
+    let mut kernel = Fake {
+        marked: false,
+        refuse: true,
+        ..Fake::athena()
+    };
+    let mut marks = Marks::default();
+    assert_eq!(
+        marks.remount(&mut kernel, Volume::Vendor, false),
+        Err("remount Athena volume")
+    );
+    marks.restore_all(&mut kernel);
+    assert_eq!(kernel.calls, ["remount /vendor rw", "marked false"]);
 }
