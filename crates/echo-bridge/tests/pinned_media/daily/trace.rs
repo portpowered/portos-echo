@@ -85,9 +85,10 @@ fn configure_executable(root: &Path, listener: &TcpListener, spoof: &echo_spoof_
     let text = text
         .replace("daily_request_cap = 500", "daily_request_cap = 1")
         .replace("[mcp]\nserver = []", &mcp)
-        .replace("[codex]\n", "[codex]\nmodel = 'gpt-5.4'\n");
+        .replace("\n[codex]\n", "\n[codex]\nmodel = 'gpt-5.4'\n");
     let loaded = echo_config::BridgeConfig::from_toml_str(&text).unwrap();
     assert_eq!(loaded.agent.daily_request_cap, 1);
+    assert_eq!(loaded.codex.model.as_deref(), Some("gpt-5.4"));
     assert_eq!(loaded.mcp.server[0].url, url);
     std::fs::write(path, text).unwrap();
     config
