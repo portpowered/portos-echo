@@ -106,9 +106,9 @@ fn position(text: &str, freshness: Freshness) -> Option<u128> {
     }
 }
 
-/// `YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z` as one number that orders like the time.
+/// `YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z` (UTC, as Codex writes it) as one number that orders like the time.
 fn instant(text: &str) -> Option<u128> {
-    let text = text.strip_suffix('Z').or_else(|| text.strip_suffix("+00:00"))?;
+    let text = text.strip_suffix('Z')?;
     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
     let shape = whole.len() == 19
         && whole.bytes().enumerate().all(|(index, byte)| match index {
@@ -121,7 +121,11 @@ fn instant(text: &str) -> Option<u128> {
         return None;
     }
     let digits: String = whole.chars().filter(char::is_ascii_digit).collect();
-    format!("{digits}{fraction:0<9}").parse().ok()
+    let mut nanos = fraction.to_owned();
+    while nanos.len() < 9 {
+        nanos.push('0');
+    }
+    format!("{digits}{nanos}").parse().ok()
 }
 
 /// A regular file one directory below `dir`; `None` when either is absent.
@@ -200,17 +204,14 @@ mod tests {
         let parsed = |text| instant(text).expect(text);
         assert!(parsed("2026-12-03T12:04:31Z") > parsed("2026-11-23T12:06:59.999999999Z"));
         assert!(parsed("2026-12-03T12:04:31.5Z") > parsed("2026-12-03T12:04:31.123456Z"));
-        assert_eq!(
-            parsed("2026-12-03T12:04:31.1Z"),
-            parsed("2026-12-03T12:04:31.100000000+00:00")
-        );
+        assert_eq!(parsed("2026-12-03T12:04:31.1Z"), parsed("2026-12-03T12:04:31.100000000Z"));
         for invalid in [
             "",
-            "2026-12-03T12:04:31",
+            "2026-12-03T12:04:31", // lint-rules: allow-literal timestamp, not a network address
             "2026-12-03 12:04:31Z",
             "2026-12-03T12:04:31.Z",
             "2026-12-03T12:04:31.1234567890Z",
-            "2026-12-03T12:04:31+01:00",
+            "2026-12-03T12:04:31+01:00", // lint-rules: allow-literal timestamp, not a network address
             "26-12-03T12:04:31Z",
         ] {
             assert_eq!(instant(invalid), None, "{invalid}");
