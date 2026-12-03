@@ -2,9 +2,9 @@ use super::*;
 
 // As read on an Athena running the fork: `/` and `/vendor` are read-only.
 const ATHENA: &str = concat!(
-    "14 0 179:21 / / ro,relatime shared:1 - ext4 /dev/root ro,seclabel,block_validity\n",
-    "21 14 179:12 / /vendor ro,relatime shared:15 - ext4 /dev/block/by-name/vendor ro,seclabel\n",
-    "31 14 179:23 / /data rw,nosuid,nodev,noatime shared:18 - ext4 /dev/block/by-name/userdata rw,seclabel\n",
+    "14 0 179:21 / / ro,relatime shared:1 - ext4 /dev/root ro,seclabel,block_validity\n", // lint-rules: allow-literal mountinfo device numbers, not network addresses
+    "21 14 179:12 / /vendor ro,relatime shared:15 - ext4 /dev/block/by-name/vendor ro,seclabel\n", // lint-rules: allow-literal mountinfo device numbers, not network addresses
+    "31 14 179:23 / /data rw,nosuid,nodev,noatime shared:18 - ext4 /dev/block/by-name/userdata rw,seclabel\n", // lint-rules: allow-literal mountinfo device numbers, not network addresses
 );
 
 /// Vendor as on Athena: mounted read-only on a block device marked read-only.
@@ -36,7 +36,8 @@ impl Kernel for Fake {
 
     fn remount(&mut self, target: &str, flags: MountFlags) -> Result<()> {
         let readonly = flags.contains(MountFlags::RDONLY);
-        self.calls.push(format!("remount {target} {}", if readonly { "ro" } else { "rw" }));
+        self.calls
+            .push(format!("remount {target} {}", if readonly { "ro" } else { "rw" }));
         if !readonly && (self.marked || self.refuse) {
             return Err("refused");
         }
@@ -57,8 +58,11 @@ impl Kernel for Fake {
 
     fn set_mark(&mut self, device: &Path, readonly: bool) -> Result<()> {
         assert!(!readonly || self.readonly, "a mark set under a writable mount");
-        self.calls
-            .push(format!("blockdev --set{} {}", if readonly { "ro" } else { "rw" }, device.display()));
+        self.calls.push(format!(
+            "blockdev --set{} {}",
+            if readonly { "ro" } else { "rw" },
+            device.display()
+        ));
         self.marked = readonly;
         Ok(())
     }
@@ -72,15 +76,15 @@ fn athena_mounts_name_their_block_devices() {
     let vendor = parse_mount(ATHENA, Volume::Vendor).unwrap();
     assert_eq!((vendor.target.as_str(), vendor.device), ("/vendor", (179, 12)));
     assert!(vendor.flags.contains(MountFlags::RDONLY | MountFlags::RELATIME));
-    assert!(parse_mount("31 14 179:23 / /data rw - ext4 x rw\n", Volume::Vendor).is_err());
+    assert!(parse_mount("31 14 179:23 / /data rw - ext4 x rw\n", Volume::Vendor).is_err()); // lint-rules: allow-literal mountinfo device numbers, not network addresses
     assert!(parse_mount("21 14 179 / /vendor ro - ext4 x ro\n", Volume::Vendor).is_err());
 }
 
 #[test]
 fn block_device_names_come_only_from_a_plain_devname() {
-    assert_eq!(device_number("179:12"), Some((179, 12)));
+    assert_eq!(device_number("179:12"), Some((179, 12))); // lint-rules: allow-literal mountinfo device numbers, not network addresses
     assert_eq!(device_number("179"), None);
-    assert_eq!(device_number("a:12"), None);
+    assert_eq!(device_number("a:12"), None); // lint-rules: allow-literal mountinfo device numbers, not network addresses
     let uevent = "MAJOR=179\nMINOR=12\nDEVNAME=mmcblk1p12\nDEVTYPE=partition\nPARTNAME=vendor\n";
     assert_eq!(device_name(uevent), Some("mmcblk1p12"));
     assert_eq!(device_name("DEVNAME=../sda\n"), None);
@@ -148,7 +152,10 @@ fn an_exit_with_the_volume_still_writable_returns_it_and_its_mark() {
     // The installer stops here: an error, or an unwind through `Drop`.
     marks.restore_all(&mut kernel);
     assert!(kernel.readonly && kernel.marked && marks.0.is_empty());
-    assert_eq!(kernel.calls[4..], ["remount /vendor ro", "blockdev --setro /dev/block/mmcblk1p12"]);
+    assert_eq!(
+        kernel.calls[4..],
+        ["remount /vendor ro", "blockdev --setro /dev/block/mmcblk1p12"]
+    );
 }
 
 #[test]
