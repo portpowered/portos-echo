@@ -28,6 +28,8 @@ interface StillCapture {
         boolean permitted();
         Iterable<Mode> modes(String id) throws Fault;
         Reader reader(Mode mode, Runnable ready);
+        /** A small preview output whose frames are discarded; it only runs auto-exposure. */
+        Resource warmup();
         void open(String id, Consumer<Device> opened, BiConsumer<Device, Failure> failed) throws Fault;
     }
 
@@ -40,11 +42,26 @@ interface StillCapture {
     }
 
     interface Device extends Resource {
-        void configure(Reader reader, Consumer<Session> ready, Consumer<Session> failed) throws Fault;
+        void configure(Reader reader, Resource warmup, Consumer<Session> ready, Consumer<Session> failed)
+                throws Fault;
+    }
+
+    /** The AE state of a warm-up frame; null when the HAL omits it. */
+    interface Frame {
+        void completed(Integer ae);
+    }
+
+    /** The still's capture result fields; null when the HAL omits one. */
+    interface Exposed {
+        void completed(Integer ae, Long exposureNs, Integer iso);
     }
 
     interface Session extends Resource {
-        void expose(Runnable failed) throws Fault;
+        /** Repeat preview requests on the warm-up output until the still is exposed. */
+        void warm(Frame frame) throws Fault;
+
+        /** Stop the warm-up and take the one still. */
+        void expose(Exposed exposed, Runnable failed) throws Fault;
     }
 
     final class Fault extends Exception {
@@ -58,6 +75,12 @@ interface StillCapture {
 
     /** Runs the single capture and owns its resources on the callback thread. */
     final class SingleShot implements StillCapture {
+        /** Warm-up frames before the still is taken anyway: about 1 to 1.5 s at the Echo's 10 to 15 fps. */
+        static final int FRAME_CAP = 15;
+        /** Time kept for the still, its scaling and the upload when exposure has not settled. */
+        static final long STILL_RESERVE = 1000;
+        private static final int CONVERGED = 2;
+        private static final int FLASH_REQUIRED = 4;
         private final Backend backend;
         private final Scheduler scheduler;
 
@@ -67,23 +90,31 @@ interface StillCapture {
         }
 
         @Override public Cancel start(String id, int timeout, Complete complete) {
-            Operation operation = new Operation(scheduler.now() + timeout, complete);
+            Operation operation = new Operation(scheduler.now(), timeout, complete);
             scheduler.post(() -> operation.open(id));
             return operation::cancel;
         }
 
         private final class Operation {
+            private final long started;
             private final long expires;
             private final Complete complete;
             private final Lifetime lifetime = new Lifetime();
             private final AtomicBoolean cancelled = new AtomicBoolean();
             private final Runnable deadline = () -> fail(Failure.TIMEOUT);
+            private final Runnable reserve = () -> step(() -> still("reserve"));
+            private final Capture capture = new Capture();
             private Reader reader;
             private Device device;
             private Session session;
+            private Resource warmup;
+            private boolean exposing;
+            private boolean exposed;
+            private Result taken;
 
-            Operation(long expires, Complete complete) {
-                this.expires = expires;
+            Operation(long started, int timeout, Complete complete) {
+                this.started = started;
+                this.expires = started + timeout;
                 this.complete = complete;
             }
 
@@ -93,20 +124,29 @@ interface StillCapture {
                 return false;
             }
 
+            private long elapsed() {
+                return Math.max(0, scheduler.now() - started);
+            }
+
             void open(String id) {
                 step(() -> {
                     if (!backend.permitted()) {
                         fail(Failure.PERMISSION);
                         return;
                     }
-                    Mode mode = Mode.largest(backend.modes(id));
+                    Mode mode = Mode.choose(backend.modes(id));
                     if (mode == null) {
                         fail(Failure.CAMERA);
                         return;
                     }
+                    capture.sourceWidth = mode.width;
+                    capture.sourceHeight = mode.height;
                     if (!live()) return;
+                    // Released last-in first-out: session, device, warm-up output, then the JPEG reader.
                     reader = backend.reader(mode, this::image);
                     lifetime.keep(reader);
+                    warmup = backend.warmup();
+                    lifetime.keep(warmup);
                     if (!live()) return;
                     scheduler.postDelayed(deadline, Math.max(0, expires - scheduler.now()));
                     backend.open(id, this::opened, this::deviceFailed);
@@ -121,7 +161,8 @@ interface StillCapture {
                 }
                 device = acquired;
                 lifetime.keep(acquired);
-                step(() -> acquired.configure(reader, this::configured, this::sessionFailed));
+                capture.open = elapsed();
+                step(() -> acquired.configure(reader, warmup, this::configured, this::sessionFailed));
             }
 
             private void configured(Session acquired) {
@@ -132,7 +173,38 @@ interface StillCapture {
                 }
                 session = acquired;
                 lifetime.keep(acquired);
-                step(() -> acquired.expose(() -> fail(Failure.CAMERA)));
+                capture.configured = elapsed();
+                scheduler.postDelayed(reserve, Math.max(0, expires - STILL_RESERVE - scheduler.now()));
+                step(() -> acquired.warm(this::warmed));
+            }
+
+            private void warmed(Integer ae) {
+                step(() -> {
+                    if (exposing) return;
+                    capture.frames++;
+                    if (ae != null && (ae == CONVERGED || ae == FLASH_REQUIRED)) still("converged");
+                    else if (capture.frames >= FRAME_CAP) still("frames");
+                });
+            }
+
+            private void still(String reason) throws Fault {
+                if (exposing || session == null) return;
+                exposing = true;
+                scheduler.remove(reserve);
+                capture.warmup = reason;
+                capture.settled = elapsed();
+                session.expose(this::exposed, () -> fail(Failure.CAMERA));
+            }
+
+            private void exposed(Integer ae, Long exposureNs, Integer iso) {
+                step(() -> {
+                    if (!exposing || exposed) return;
+                    exposed = true;
+                    capture.ae = Capture.ae(ae);
+                    capture.exposureNs = exposureNs == null || exposureNs < 0 ? 0 : exposureNs;
+                    capture.iso = iso == null || iso < 0 ? 0 : iso;
+                    report();
+                });
             }
 
             private void deviceFailed(Device failed, Failure failure) {
@@ -147,10 +219,21 @@ interface StillCapture {
 
             private void image() {
                 step(() -> {
-                    if (session == null) return;
+                    if (!exposing || taken != null) return;
+                    long arrived = elapsed();
                     Result result = reader.read();
-                    if (result != null) finish(result);
+                    if (result == null) return;
+                    capture.captured = arrived;
+                    capture.encoded = Math.max(arrived, elapsed());
+                    taken = result;
+                    report();
                 });
+            }
+
+            /** The image and its capture result arrive in either order; finish on the second. */
+            private void report() {
+                if (taken != null && taken.failure != null) finish(taken);
+                else if (taken != null && exposed) finish(taken.reported(capture));
             }
 
             private void step(Action action) {
@@ -178,6 +261,7 @@ interface StillCapture {
             private void finish(Result result) {
                 if (!lifetime.close()) return;
                 scheduler.remove(deadline);
+                scheduler.remove(reserve);
                 if (!cancelled.get() && result != null) {
                     complete.result(scheduler.now() < expires ? result : Result.failure(Failure.TIMEOUT));
                 }
@@ -293,13 +377,36 @@ interface StillCapture {
         }
     }
 
+    /** A JPEG source size and the size sent, which is smaller only when the app scales. */
     final class Mode {
+        /** The sensor is 4:3; this source scales to the largest 4:3 frame the wire allows. */
+        static final Mode FULL_VIEW = new Mode(2560, 1920, 1440, 1080);
         final int width;
         final int height;
+        final int outputWidth;
+        final int outputHeight;
 
         Mode(int width, int height) {
+            this(width, height, width, height);
+        }
+
+        Mode(int width, int height, int outputWidth, int outputHeight) {
             this.width = width;
             this.height = height;
+            this.outputWidth = outputWidth;
+            this.outputHeight = outputHeight;
+        }
+
+        boolean scaled() {
+            return width != outputWidth || height != outputHeight;
+        }
+
+        /** The full field of view when the camera offers it, otherwise the largest size sent unscaled. */
+        static Mode choose(Iterable<Mode> modes) {
+            for (Mode mode : modes) {
+                if (mode.width == FULL_VIEW.width && mode.height == FULL_VIEW.height) return FULL_VIEW;
+            }
+            return largest(modes);
         }
 
         static Mode largest(Iterable<Mode> modes) {
