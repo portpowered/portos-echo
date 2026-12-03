@@ -260,10 +260,10 @@ Open points from the same evidence:
 - **Runner effort.** `codex.delegate_effort` is unset on the Echo, so the model's default applies.
   `bridge.example.toml` already recommends `"low"`. Setting it in the device config would shorten each model round
   trip. That is an operator setting, so the default does not change here.
-- **Frame size.** A 1440x1080 JPEG of about 135 KB costs well under a second to upload and, by estimate, about 1k to 1.5k image tokens, depending on how the
-  model scales it.
-  Codex's `inputImage` has no detail setting. A smaller frame, such as 1024x768, saves tokens but not round trips.
-  It is a camera app and T5 threshold change (section 6.1 expects `output=1440x1080`), so it is left as an option.
+- **Frame size.** A 1440x1080 JPEG of about 135 KB costs well under a second to upload. By estimate it is about 1k
+  to 1.5k image tokens, depending on how the model scales it. Codex's `inputImage` has no detail setting. A smaller
+  frame, such as 1024x768, saves tokens but not round trips. It is a camera app and T5 threshold change (section 6.1
+  expects `output=1440x1080`), so it is left as a follow-up option.
 
 ## 7. Left to the builder
 
