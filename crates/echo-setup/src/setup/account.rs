@@ -114,9 +114,7 @@ pub(super) async fn guide(
         match result {
             // Once a code was shown, an account command that ends without
             // completing means the code was not used in time.
-            Err(Failure("setup_account_failed")) if shown.load(Ordering::Acquire) => {
-                Err(Failure("setup_code_expired"))
-            }
+            Err(Failure("setup_account_failed")) if shown.load(Ordering::Acquire) => Err(Failure("setup_code_expired")),
             result => result,
         }
     };
