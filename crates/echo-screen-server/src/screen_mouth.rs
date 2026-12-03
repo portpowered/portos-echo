@@ -154,7 +154,7 @@ mod tests {
         let mut core = sender.core.lock().await;
         let mut plain = core.attach(watch::channel(false).0).unwrap();
         assert!(!core.mouth_wanted());
-        let mut lips = core.attach_with(watch::channel(false).0, true).unwrap();
+        let mut lips = core.attach_with(watch::channel(false).0, true, false).unwrap();
         assert!(core.publish(UiState::Speaking));
         drop(core);
         assert_eq!(sender.send(&batch(1000)), 1);
@@ -176,7 +176,7 @@ mod tests {
         // The batch took no sequence number and is not the reconnect snapshot.
         let frame: ScreenFrame = serde_json::from_str(&lips.frames.recv().await.unwrap().data()).unwrap();
         assert_eq!(frame.seq, 2);
-        let mut late = core.attach_with(watch::channel(false).0, true).unwrap();
+        let mut late = core.attach_with(watch::channel(false).0, true, false).unwrap();
         assert_eq!(late.frames.recv().await.unwrap().name(), None);
         assert!(late.frames.try_recv().is_err());
     }
@@ -188,7 +188,7 @@ mod tests {
             .core
             .lock()
             .await
-            .attach_with(watch::channel(false).0, true)
+            .attach_with(watch::channel(false).0, true, false)
             .unwrap();
         // Nobody reads: eight batches fit before the reserve for frames.
         let taken: Vec<usize> = (0..40).map(|index| sender.send(&batch(index))).collect();
@@ -223,7 +223,7 @@ mod tests {
             .core
             .lock()
             .await
-            .attach_with(watch::channel(false).0, true)
+            .attach_with(watch::channel(false).0, true, false)
             .unwrap();
         assert_eq!(sender.wanted(), Some(true));
         let held = sender.core.lock().await;
