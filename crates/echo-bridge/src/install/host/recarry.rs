@@ -204,7 +204,10 @@ mod tests {
         let parsed = |text| instant(text).expect(text);
         assert!(parsed("2026-12-03T12:04:31Z") > parsed("2026-11-23T12:06:59.999999999Z"));
         assert!(parsed("2026-12-03T12:04:31.5Z") > parsed("2026-12-03T12:04:31.123456Z"));
-        assert_eq!(parsed("2026-12-03T12:04:31.1Z"), parsed("2026-12-03T12:04:31.100000000Z"));
+        assert_eq!(
+            parsed("2026-12-03T12:04:31.1Z"),
+            parsed("2026-12-03T12:04:31.100000000Z")
+        );
         for invalid in [
             "",
             "2026-12-03T12:04:31", // lint-rules: allow-literal timestamp, not a network address
