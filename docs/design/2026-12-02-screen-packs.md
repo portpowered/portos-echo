@@ -159,6 +159,25 @@ speech, reverse subject placement, resize, and exercise reduced motion, long loc
 12/24-hour time, and approval controls at both Show sizes. Verify the minute tick does not
 decode character media again.
 
+### Captions in a face template
+
+Today the renderer times and wraps captions in a two-line strip. It measures the clock and date,
+narrows or raises the strip to clear them, and allows extra height for pronunciation guides.
+Keep that strip as the default for format-1 packs and as the fallback when a template's preferred
+region is too small. [Current caption placement](../../web/screen/src/captions/strip.ts)
+
+Give face authors three optional presentation choices in the new contract: a preferred caption
+region, text alignment and a background treatment. For example, Muse can suggest a region below
+the character and Dashboard can reserve a footer. The user's caption visibility, reading size
+and high-contrast background preferences apply across faces and take precedence. The renderer
+owns final placement and contrast, speech timing, wrapping, glyph fallback, pronunciation guides
+and reduced motion. Apply the user's settings before measuring the region. Reuse the same caption
+stream and timing when switching faces or presenting live content.
+
+Verify Classic, Portrait and a format-1 pack at both Show sizes. Exercise captions off, large text,
+a two-line utterance with Japanese readings, and a face change during speech. Check that readings
+fit, text clears the clock, and switching faces preserves the current utterance.
+
 ## 8. Present live components while the agent speaks
 
 Reuse the existing A2UI surface for transient agent content. The current screen handles one
@@ -169,6 +188,10 @@ Image component today. [A2UI screen contract](../adr/0044-a2ui-screen-content.md
 Add an optional content region to each template. The agent requests a semantic component and
 supplies its data. The renderer measures the region, reserves captions and native controls,
 and falls back to the existing badge-and-surface arrangement if the component needs more space.
+When captions are enabled, reserve the measured height of two caption lines, including room
+for readings, before placing the content. Keep the QR square, its quiet zone and native button
+bounds stable as words arrive, wrap or fade. Recompute on a viewport, preference or surface
+change. If the text no longer fits beside a card, use the renderer's fallback composition.
 A persistent dashboard slot can subscribe to a bridge-provided value such as a timer when that
 provider exists. Keep its update schedule independent of speech, character animation and time.
 
@@ -180,6 +203,7 @@ scan-friendly idle policy and support touch or spoken dismissal. Closing restore
 face. No pack-specific agent tool is needed.
 
 Verify the compact and fallback compositions with captions on and a native approval arriving
-mid-reply. Decode the displayed QR at both viewport sizes, check its value, exercise dismissal
+mid-reply. Compare QR bounds across one-line and two-line captions and after they fade. Check
+that successive caption events leave the approval button's touch target in place. Decode the displayed QR at both viewport sizes, check its value, exercise dismissal
 and reconnect, and confirm speech continues. A physical phone scan on an Echo is separate
 device evidence. Share templates and expose native QR only after these behaviors pass.

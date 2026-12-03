@@ -14,6 +14,8 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner requested that the [face-template plan](../design/2026-12-02-screen-packs.md#captions-in-a-face-template) cover caption placement and styling, user reading preferences, and stable space for live content and controls during speech.
+
 On 2026-12-03 the owner requested avatar-specific format-1 clocks now and an updated [screen-pack plan](../design/2026-12-02-screen-packs.md) for shared face templates, structured clocks and live A2UI content including QR. Renderer extensions remain proposed.
 
 On 2026-12-03 the owner requested the Redhead character and time composition across the four voice packs. Match the clock, date and prompt slots of portrait-redhair 0.1.4 and enlarge the character left of center.
