@@ -121,12 +121,17 @@ function stream(identity, items) {
         },
     ];
     return events
-        .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+        .map(
+            (event) =>
+                `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+        )
         .join("");
 }
 
 function liveRemote(t, remoteBinary, offer) {
-    const child = spawn(remoteBinary, [], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(remoteBinary, [], {
+        stdio: ["pipe", "pipe", "inherit"],
+    });
     t.after(() => child.stdin.end());
     const events = createInterface({ input: child.stdout })[
         Symbol.asyncIterator
@@ -135,7 +140,7 @@ function liveRemote(t, remoteBinary, offer) {
     const answer = events.next().then(({ value }) => JSON.parse(value).answer);
     const ready = (async () => {
         await answer;
-        for (let next; !(next = await events.next()).done; )
+        for (let next; !(next = await events.next()).done;)
             if (JSON.parse(next.value).event === "remote.ready") return;
         throw new Error("live_remote exited before media readiness");
     })();
@@ -157,7 +162,8 @@ export async function provider(t, remoteBinary) {
         for (const listener of listeners.splice(0)) listener();
     };
     const waitFor = async (ready) => {
-        while (!ready()) await new Promise((resolve) => listeners.push(resolve));
+        while (!ready())
+            await new Promise((resolve) => listeners.push(resolve));
     };
 
     function respond(response, code, data, headers = {}) {
@@ -218,7 +224,11 @@ export async function provider(t, remoteBinary) {
                       role: "assistant",
                       status: "completed",
                       content: [
-                          { type: "output_text", text: "Done.", annotations: [] },
+                          {
+                              type: "output_text",
+                              text: "Done.",
+                              annotations: [],
+                          },
                       ],
                   };
         respond(response, 200, stream(`${delegation.id}-${step}`, [item]), {
@@ -257,11 +267,15 @@ export async function provider(t, remoteBinary) {
         send({ type: "session.started", session: { id: "local-media" } });
         let pending = Buffer.from(head);
         socket.on("data", (chunk) => {
-            pending = frames(Buffer.concat([pending, chunk]), (opcode, data) => {
-                if (opcode === 1) sidebandMessage(JSON.parse(data.toString()));
-                else if (opcode === 9) socket.write(frame(10, data));
-                else if (opcode === 8) socket.end(frame(8, data));
-            });
+            pending = frames(
+                Buffer.concat([pending, chunk]),
+                (opcode, data) => {
+                    if (opcode === 1)
+                        sidebandMessage(JSON.parse(data.toString()));
+                    else if (opcode === 9) socket.write(frame(10, data));
+                    else if (opcode === 8) socket.end(frame(8, data));
+                },
+            );
         });
         socket.on("error", () => {});
         call.send = send;
@@ -269,7 +283,10 @@ export async function provider(t, remoteBinary) {
     }
 
     const server = createServer(async (request, response) => {
-        if (request.method === "POST" && request.url.includes("/realtime/calls"))
+        if (
+            request.method === "POST" &&
+            request.url.includes("/realtime/calls")
+        )
             return startCall(request, response);
         const text = await body(request);
         if (request.method === "POST" && request.url === "/v1/responses")
@@ -333,7 +350,13 @@ export async function provider(t, remoteBinary) {
             assert.equal(current, undefined, "one delegation at a time");
             const send = await live();
             const id = "delegation-" + nextDelegation++;
-            current = { id, calls, results: [], steps: 0, appended: deferred() };
+            current = {
+                id,
+                calls,
+                results: [],
+                steps: 0,
+                appended: deferred(),
+            };
             const { appended, results } = current;
             send({
                 type: "delegation.created",
@@ -354,7 +377,10 @@ export async function provider(t, remoteBinary) {
             assert.ok(call?.send, "speak on a connected call");
             const { send } = call;
             send({ type: "output_transcript.added", item: { text } });
-            send({ type: "turn.done", turn: { role: "assistant", transcript: text } });
+            send({
+                type: "turn.done",
+                turn: { role: "assistant", transcript: text },
+            });
             call.child.stdin.write(JSON.stringify({ speak: frames }) + "\n");
         },
     };
