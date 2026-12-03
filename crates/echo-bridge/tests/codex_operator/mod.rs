@@ -10,7 +10,6 @@ mod host;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[path = "voice_entry/idle_probe.rs"]
 mod idle_probe;
-mod recovery;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod settings_link;
 mod tools;

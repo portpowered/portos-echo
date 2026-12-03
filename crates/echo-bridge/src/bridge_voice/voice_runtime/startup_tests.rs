@@ -1,4 +1,5 @@
 //! T3 configured startup with typed Codex generations, a paused clock and loopback presentation.
+use super::Clock;
 use crate::{Error, bridge_operator::codex_host::TEST_LAUNCHER, bridge_voice::Configured};
 use echo_codex::{
     codex_io::{LocalFuture, LocalProgress, LocalTransport},
@@ -154,25 +155,6 @@ impl LocalTransport for Transport {
                 std::future::pending().await
             }
         })
-    }
-}
-
-// Keep the paused clock from auto-advancing while waiting for loopback I/O.
-struct Clock(tokio::task::JoinHandle<()>);
-
-impl Clock {
-    fn hold() -> Self {
-        Self(tokio::spawn(async {
-            loop {
-                tokio::task::yield_now().await;
-            }
-        }))
-    }
-}
-
-impl Drop for Clock {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

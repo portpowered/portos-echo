@@ -7,6 +7,32 @@ use tokio::net::TcpStream;
 #[path = "../voice_runtime/startup_tests.rs"]
 mod startup_tests;
 
+#[cfg(target_os = "linux")]
+#[path = "../voice_runtime/call_recovery_tests.rs"]
+mod call_recovery_tests;
+
+// Keep the paused clock from auto-advancing while waiting for loopback I/O.
+#[cfg(target_os = "linux")]
+struct Clock(tokio::task::JoinHandle<()>);
+
+#[cfg(target_os = "linux")]
+impl Clock {
+    fn hold() -> Self {
+        Self(tokio::spawn(async {
+            loop {
+                tokio::task::yield_now().await;
+            }
+        }))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Clock {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 // T1: real terminal arbitration and trace projection, memory-only cleanup
 // barriers and a private durable marker. No timer or socket is needed.
 #[tokio::test(start_paused = true)]
