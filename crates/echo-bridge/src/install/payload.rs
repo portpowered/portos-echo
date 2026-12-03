@@ -288,18 +288,15 @@ fn migrate_private(files: &Files<'_>, source: &File, target: &Path) -> Result<()
             continue;
         }
         let target = target.join(name);
-        if name == Path::new("codex-home") && kind == rustix::fs::FileType::Directory {
-            files::copy_tree_filtered(
-                files,
-                &source_dir(source, name)?,
-                &target,
-                CORE,
-                0o700,
-                32,
-                |child, kind| private_carry::disposable(&name.join(child), kind),
-            )?;
-        } else if kind == rustix::fs::FileType::Directory {
-            files::copy_tree(files, &source_dir(source, name)?, &target, CORE, 0o700, 32)?;
+        if kind == rustix::fs::FileType::Directory {
+            let directory = source_dir(source, name)?;
+            let primary = name == Path::new(private_carry::PRIMARY_HOME);
+            let managed_api =
+                name == Path::new(private_carry::API_HOME) && private_carry::managed_api_home(&directory)?;
+            files::copy_tree_filtered(files, &directory, &target, CORE, 0o700, 32, |child, kind| {
+                (primary && private_carry::disposable(&name.join(child), kind))
+                    || (managed_api && private_carry::startup_tmp(child, kind))
+            })?;
         } else {
             files.copy(read_at(source, name)?, &target, CORE, 0o600)?;
         }

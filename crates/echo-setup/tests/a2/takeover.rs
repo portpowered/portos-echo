@@ -8,15 +8,14 @@ use std::{
 
 #[path = "capacity/codex_tmp.rs"]
 mod codex_tmp;
-use codex_tmp::{ALIASES, AUTH, PAIRING, TMP};
+use codex_tmp::{API_MARKER, API_TMP, AUTH, CAPABILITIES, LINK_PATHS, PAIRING, TMP};
 
 #[path = "takeover/handback.rs"]
 mod handback;
 
 const FORK: &str = "data/local/echo-bridge";
 const A2: &str = "data/local/echo";
-const CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
-const TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2";
+const CAPABILITY: &[u8] = CAPABILITIES[0];
 const CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
 
 const DISPOSABLE: [&str; 9] = [
@@ -265,12 +264,7 @@ fn private_entries(path: &Path) -> Test<(usize, usize)> {
 #[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
 async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
     let executable = driver()?;
-    let image = fs::read(&executable)?;
-    let mut markers = Vec::new();
-    for marker in [CAPABILITY, TMP_CAPABILITY] {
-        let bytes = image.windows(marker.len()).find(|part| *part == marker);
-        markers.extend_from_slice(bytes.ok_or("driver capability was not linked")?);
-    }
+    let markers = candidate_markers(&executable, &CAPABILITIES[..2])?;
     for (fork_hook, lookalike, historical) in [
         (false, false, false),
         (false, true, false),
@@ -307,8 +301,8 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         let after = private_entries(&destination)?;
         assert_eq!(after, (retained.len() + 1, 0)); // Includes generated bridge.toml.
         assert_eq!(private_entries(&source)?, before);
-        assert_eq!(fs::read(source.join(ALIASES).join("codex-app-server"))?, b"elevenbytes");
-        assert!(fs::symlink_metadata(destination.join(TMP)).is_err());
+        codex_tmp::assert_scratch(&source.join(TMP), !historical)?;
+        assert_absent(&destination.join(TMP));
         let ledger = fs::read_to_string(root.0.join("ledger"))?;
         assert_eq!(ledger.matches("--device install-capacity a2").count(), 1);
         assert!(!ledger.contains("strict-tmp"));
@@ -322,6 +316,23 @@ async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
         }
     }
     Ok(())
+}
+
+fn candidate_markers(executable: &Path, scopes: &[&[u8]]) -> Test<Vec<u8>> {
+    let image = fs::read(executable)?;
+    let mut markers = Vec::new();
+    for marker in scopes {
+        let bytes = image.windows(marker.len()).find(|part| *part == *marker);
+        markers.extend_from_slice(bytes.ok_or("driver capability was not linked")?);
+    }
+    Ok(markers)
+}
+
+fn assert_absent(path: &Path) {
+    assert_eq!(
+        fs::symlink_metadata(path).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
 }
 
 async fn refusal(options: &Options, expected: &'static str) {
@@ -341,11 +352,13 @@ async fn refusal(options: &Options, expected: &'static str) {
 #[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
 async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -> Test {
     let executable = driver()?;
-    for (fault, error) in [
-        ("credentials", "open install file"),
-        ("tmp", "open install file"),
-        ("private", "open install directory"),
-    ] {
+    let unmanaged = "codex-home-api-key/tmp/alias";
+    for fault in LINK_PATHS.into_iter().chain([unmanaged]) {
+        let error = if fault.is_empty() {
+            "open install directory"
+        } else {
+            "open install file"
+        };
         let (root, options) = fixture(&[])?;
         make_native(&root)?;
         seed_device(&root, &executable)?;
@@ -354,26 +367,21 @@ async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -
         // transaction has to make its own decision about the unsafe tree.
         fs::remove_file(root.0.join("free-kib"))?;
         let private = root.0.join(FORK).join("private");
-        let sentinel = root.0.join("retained");
-        write(&sentinel.join("data"), AUTH)?;
-        let link = if fault == "private" {
-            fs::remove_dir(&private)?;
-            private
-        } else {
-            let home = private.join("codex-home");
-            fs::create_dir(&home)?;
-            home.join(fault)
-        };
-        symlink(&sentinel, &link)?;
+        codex_tmp::seed_tmp(&private, true)?;
+        codex_tmp::seed_api_home(&private, fault != unmanaged, true)?;
+        if fault == unmanaged {
+            fs::remove_file(private.join(API_MARKER))?;
+        }
+        let (link, target, sentinel) = codex_tmp::inject_link(&private, fault)?;
         refusal(&options, "a2_install_failed").await;
         assert_eq!(fs::read_to_string(root.0.join("transaction-error"))?, error);
-        assert_eq!(fs::read(sentinel.join("data"))?, AUTH);
-        assert_eq!(fs::read_link(link)?, sentinel);
-        assert!(fs::symlink_metadata(root.0.join(A2).join("private")).is_err());
+        assert_eq!(fs::read(sentinel)?, AUTH);
+        assert_eq!(fs::read_link(link)?, target);
+        assert_absent(&root.0.join(A2).join("private"));
         assert_eq!(fs::read(root.0.join("boot-count"))?, b"0");
         writeln!(
             std::io::stdout(),
-            "native {fault}: {error}, 0 published private trees, retained target matches"
+            "native {fault:?} under private: a2_install_failed ({error}), 0 published private trees, 0 boots, link and target unchanged"
         )?;
     }
     Ok(())

@@ -16,7 +16,7 @@ setup_observation() {
       ;;
     install-capacity)
       case "$#:${2:-}:${3:-}" in
-        2:a2: | 2:legacy: | 3:a2:strict-tmp) ;;
+        2:a2: | 2:legacy: | 3:a2:strict-tmp | 3:a2:strict-api-tmp) ;;
         *) exit 1 ;;
       esac
       setup_install_capacity /data/local "$2" "${3:-}" 2>/dev/null || exit 1
@@ -245,9 +245,12 @@ setup_capacity_classes() (
 )
 
 setup_capacity_private() (
-  private=$1 mode=$2 prune_tmp=$3
+  private=$1 mode=$2 prune_tmp=$3 prune_api_tmp=$4
   set -- -o -path "$private/run" -o -path "$private/bridge.pid" -o -path "$private/bridge.trace" \
     -o -path "$private/stop" -o -path "$private/finished"
+  if [ "$prune_api_tmp" = 1 ]; then
+    set -- "$@" -o -type d -path "$private/codex-home-api-key/tmp"
+  fi
   policy=$(setup_private_carry_policy) || return 1
   while read -r kind class pattern; do
     if [ "$pattern" = codex-home/tmp ]; then
@@ -271,7 +274,7 @@ EOF
 setup_capacity_carry() (
   local_data=$1
   route=$2
-  mode=$3 carry_private=$4 prune_tmp=$5
+  mode=$3 carry_private=$4 prune_tmp=$5 prune_api_tmp=$6
   source=$local_data/echo-bridge
   private=$source/private
   case $route in
@@ -292,7 +295,7 @@ setup_capacity_carry() (
         set -- "$source/home"
       fi
       if [ "$carry_private" = 1 ]; then
-        setup_capacity_private "$private" "$mode" "$prune_tmp" || return 1
+        setup_capacity_private "$private" "$mode" "$prune_tmp" "$prune_api_tmp" || return 1
       fi
       ;;
     *) return 1 ;;
@@ -301,6 +304,20 @@ setup_capacity_carry() (
     setup_capacity_tree "$entry" || return 1
   done
   printf 'complete\n'
+)
+
+setup_managed_api_home() (
+  home=$1 marker=$1/.echo-codex-api-key-owner
+  test ! -L "$home" && test -d "$home" || return 1
+  # Match the Codex supervisor's check of the low permission bits.
+  case $(stat -c %a "$home") in
+    700 | [0-7]700) ;;
+    *) return 1 ;;
+  esac
+  test ! -L "$marker" && test -f "$marker" && test "$(stat -c %h "$marker")" = 1 &&
+    test ! -L "$home/work" && test -d "$home/work" &&
+    test ! -e "$home/.echo-codex-owner" && test ! -L "$home/.echo-codex-owner" &&
+    test ! -e "$home/.git" && test ! -L "$home/.git"
 )
 
 setup_install_capacity() (
@@ -314,23 +331,23 @@ setup_install_capacity() (
       test ! -L "$root" && test -d "$root" && test -r "$root" && test -x "$root" || return 1
     fi
   done
-  carry_private=0 prune_tmp=0
+  carry_private=0 prune_tmp=0 prune_api_tmp=0
   if [ "$route" = a2 ]; then
     test ! -L "$home/tmp" || return 1
     if [ ! -e "$local_data/echo/private" ] && [ ! -L "$local_data/echo/private" ]; then
-      carry_private=1
+      carry_private=1 api=$private/codex-home-api-key
+      test ! -L "$api" && test ! -L "$api/tmp" || return 1
       # Use the same opt-in to pruning for both walks, even if tmp appears mid-probe.
-      if [ -z "$strict" ] && [ -d "$home/tmp" ]; then
-        prune_tmp=1
-      fi
+      if [ "$strict" != strict-tmp ] && [ -d "$home/tmp" ]; then prune_tmp=1; fi
+      if [ -z "$strict" ] && [ -d "$api/tmp" ] && setup_managed_api_home "$api"; then prune_api_tmp=1; fi
     fi
   fi
   free=$(sh -c "$(setup_disk_command)") || return 1
-  carry=$(setup_capacity_carry "$local_data" "$route" full "$carry_private" "$prune_tmp" | setup_capacity_sum) || return 1
+  carry=$(setup_capacity_carry "$local_data" "$route" full "$carry_private" "$prune_tmp" "$prune_api_tmp" | setup_capacity_sum) || return 1
   filtered=$carry
   if [ "$carry_private" = 1 ]; then
     # Cache diagnostics can change independently while the bridge is running.
-    filtered=$(setup_capacity_carry "$local_data" "$route" filtered "$carry_private" "$prune_tmp" | setup_capacity_sum) || return 1
+    filtered=$(setup_capacity_carry "$local_data" "$route" filtered "$carry_private" "$prune_tmp" "$prune_api_tmp" | setup_capacity_sum) || return 1
   fi
   classes=$(setup_capacity_classes "$private") || return 1
   read -r tmp cache sqlite logs trace <<EOF
@@ -341,6 +358,9 @@ EOF
   printf 'bridge.log_rotations_bytes=%s\nbridge.trace_rotations_bytes=%s\n' "$logs" "$trace"
   if [ "$prune_tmp" = 1 ]; then
     printf 'codex-home/tmp_pruned=1\n'
+  fi
+  if [ "$prune_api_tmp" = 1 ]; then
+    printf 'codex-home-api-key/tmp_pruned=1\n'
   fi
 )
 

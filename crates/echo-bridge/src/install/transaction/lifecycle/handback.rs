@@ -10,29 +10,47 @@ use sha2::{Digest, Sha256};
 
 use super::super::super::files::CORE;
 use super::{Files, ROOT, Result, files, layout, payload};
+use payload::private_carry::{self, API_HOME, API_TMP_CAPABILITY, ApiHome, PRIMARY_HOME};
 
 const LEGACY_ROOT: &str = "/data/local/echo-bridge";
 const DATA: [&str; 2] = [layout::PRIVATE, layout::HOME];
-const CODEX_HOME: &str = "codex-home";
-const TMP: &str = "tmp";
+
+#[derive(Clone, Copy)]
+enum PrivateScope {
+    Full,
+    PrimaryTmp,
+    ManagedTmp,
+}
 
 #[derive(Clone, Copy)]
 enum DigestScope {
-    Private { prune_tmp: bool },
+    Private(PrivateScope),
     CodexHome,
     Full,
 }
 
 pub(in crate::install::transaction) fn record_fork_data(files: &Files<'_>, work: &Path) -> Result<()> {
-    let preimage = signatures(files, true)?;
+    let scope = if fork_has_managed_api_home(files)? {
+        PrivateScope::ManagedTmp
+    } else {
+        PrivateScope::PrimaryTmp
+    };
+    let preimage = signatures(files, scope)?;
     files.write(&work.join("fork-data"), preimage.as_bytes(), ROOT, 0o600)
 }
 
-fn signatures(files: &Files<'_>, prune_tmp: bool) -> Result<String> {
+fn fork_has_managed_api_home(files: &Files<'_>) -> Result<bool> {
+    match payload::legacy_dir(files, layout::PRIVATE)? {
+        Some(private) => Ok(private_carry::api_home(&private)? == ApiHome::Managed),
+        None => Ok(false),
+    }
+}
+
+fn signatures(files: &Files<'_>, private_scope: PrivateScope) -> Result<String> {
     let mut combined = String::new();
     for name in DATA {
         let scope = if name == layout::PRIVATE {
-            DigestScope::Private { prune_tmp }
+            DigestScope::Private(private_scope)
         } else {
             DigestScope::Full
         };
@@ -50,12 +68,17 @@ fn digest_tree(dir: &File, depth: u8, scope: DigestScope) -> Result<sha2::digest
         return Err("legacy state too deep");
     }
     let mut hash = Sha256::new();
+    if matches!(scope, DigestScope::Private(PrivateScope::ManagedTmp)) {
+        hash.update(API_TMP_CAPABILITY);
+        hash.update([0]);
+    }
     for (name, directory) in entries(dir)? {
-        if matches!(scope, DigestScope::Private { .. }) && transient(&name) {
+        if matches!(scope, DigestScope::Private(_)) && transient(&name) {
             continue;
         }
         let path = Path::new(OsStr::from_bytes(&name));
-        if matches!(scope, DigestScope::CodexHome) && directory && path == Path::new(TMP) {
+        if matches!(scope, DigestScope::CodexHome) && directory && private_carry::startup_tmp(path, FileType::Directory)
+        {
             files::source_dir(dir, path)?;
             continue;
         }
@@ -63,13 +86,21 @@ fn digest_tree(dir: &File, depth: u8, scope: DigestScope) -> Result<sha2::digest
         hash.update(&name);
         hash.update([u8::from(directory)]);
         if directory {
-            let child_scope =
-                if matches!(scope, DigestScope::Private { prune_tmp: true }) && path == Path::new(CODEX_HOME) {
+            let child = files::source_dir(dir, path)?;
+            let child_scope = match scope {
+                DigestScope::Private(PrivateScope::PrimaryTmp | PrivateScope::ManagedTmp)
+                    if path == Path::new(PRIMARY_HOME) =>
+                {
                     DigestScope::CodexHome
-                } else {
-                    DigestScope::Full
-                };
-            hash.update(digest_tree(&files::source_dir(dir, path)?, depth - 1, child_scope)?);
+                }
+                DigestScope::Private(PrivateScope::ManagedTmp)
+                    if path == Path::new(API_HOME) && private_carry::managed_api_home(&child)? =>
+                {
+                    DigestScope::CodexHome
+                }
+                _ => DigestScope::Full,
+            };
+            hash.update(digest_tree(&child, depth - 1, child_scope)?);
         } else {
             let file = files::read_at(dir, path)?;
             let metadata = file.metadata().map_err(|_| "inspect legacy state")?;
@@ -107,12 +138,7 @@ fn keep_legacy(name: &[u8]) -> bool {
 
 pub(super) fn prepare(files: &Files<'_>, work: &Path, target: &Path) -> Result<()> {
     let expected = files::read_text(files.trusted_file(&work.join("fork-data"))?, 130)?;
-    // Older installers included tmp in this same two-line preimage. Verify
-    // against their full digest and use the matching mode for both checks.
-    let prune_tmp = expected == signatures(files, true)?;
-    if !prune_tmp && expected != signatures(files, false)? {
-        return Err("legacy private or home data diverged; fork rollback refused");
-    }
+    let scope = recorded_scope(files, &expected)?;
     let legacy_root = files.path(LEGACY_ROOT);
     if !files::exists(&legacy_root)? {
         return files.write(&target.join("no-legacy-data"), b"", ROOT, 0o600);
@@ -127,39 +153,67 @@ pub(super) fn prepare(files: &Files<'_>, work: &Path, target: &Path) -> Result<(
             files::copy_tree(files, &source, &destination, CORE, 0o700, 32)?;
         }
     }
-    if expected != signatures(files, prune_tmp)? {
+    if expected != signatures(files, scope)? {
         return Err("legacy private or home data changed during handback");
     }
     Ok(())
 }
 
+fn recorded_scope(files: &Files<'_>, expected: &str) -> Result<PrivateScope> {
+    use PrivateScope::{Full, ManagedTmp, PrimaryTmp};
+    let (current, historical): (_, &[_]) = if fork_has_managed_api_home(files)? {
+        (ManagedTmp, &[PrimaryTmp, Full])
+    } else {
+        (PrimaryTmp, &[Full])
+    };
+    if expected == signatures(files, current)? {
+        return Ok(current);
+    }
+    // Wider historical scopes may include scratch links. Only a computed,
+    // exactly matching preimage can authorize handback.
+    for &scope in historical {
+        if signatures(files, scope).is_ok_and(|preimage| preimage == expected) {
+            return Ok(scope);
+        }
+    }
+    Err("legacy private or home data diverged; fork rollback refused")
+}
+
 fn copy_private(files: &Files<'_>, source: &File, destination: &Path, work: &Path) -> Result<()> {
     files.directory(destination, CORE, 0o700)?;
-    if let Some(legacy) = payload::legacy_dir(files, layout::PRIVATE)? {
-        copy_entries(files, &legacy, destination, keep_legacy)?;
-    }
-    copy_entries(files, source, destination, |name| {
+    let allow_api_tmp = if let Some(legacy) = payload::legacy_dir(files, layout::PRIVATE)? {
+        copy_entries(files, &legacy, destination, false, keep_legacy)?;
+        // Forward copy normalizes modes. Preserve scratch that did not qualify
+        // for pruning before that normalization.
+        private_carry::api_home(&legacy)? != ApiHome::Retained
+    } else {
+        true
+    };
+    copy_entries(files, source, destination, allow_api_tmp, |name| {
         !keep_legacy(name) && !transient(name)
     })?;
     payload::migrate_saved_configs(files, destination, work, false)
 }
 
-fn copy_entries(files: &Files<'_>, source: &File, target: &Path, include: impl Fn(&[u8]) -> bool) -> Result<()> {
+fn copy_entries(
+    files: &Files<'_>,
+    source: &File,
+    target: &Path,
+    allow_api_tmp: bool,
+    include: impl Fn(&[u8]) -> bool,
+) -> Result<()> {
     for (name, directory) in entries(source)? {
         if !include(&name) {
             continue;
         }
         let path = Path::new(OsStr::from_bytes(&name));
         if directory {
-            files::copy_tree_filtered(
-                files,
-                &files::source_dir(source, path)?,
-                &target.join(path),
-                CORE,
-                0o700,
-                32,
-                |child, kind| path == Path::new(CODEX_HOME) && child == Path::new(TMP) && kind == FileType::Directory,
-            )?;
+            let directory = files::source_dir(source, path)?;
+            let prune_tmp = path == Path::new(PRIMARY_HOME)
+                || (allow_api_tmp && path == Path::new(API_HOME) && private_carry::managed_api_home(&directory)?);
+            files::copy_tree_filtered(files, &directory, &target.join(path), CORE, 0o700, 32, |child, kind| {
+                prune_tmp && private_carry::startup_tmp(child, kind)
+            })?;
         } else {
             let input = files::read_at(source, path)?;
             let mode = files::mode(&input.metadata().map_err(|_| "inspect handback data")?);
