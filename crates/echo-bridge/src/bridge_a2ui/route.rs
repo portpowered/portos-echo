@@ -22,6 +22,8 @@ pub(crate) struct Action {
     name: String,
     surface: String,
     pub(crate) text: String,
+    /// A note for the running call only: it never starts a session.
+    notice: bool,
 }
 
 pub(super) struct Routes {
@@ -84,6 +86,7 @@ impl A2ui {
             name: name.into(),
             surface: surface.into(),
             text,
+            notice: false,
         };
         let action = match &self.routes().call {
             Some((_, call)) => match call.try_send(action) {
@@ -95,8 +98,24 @@ impl A2ui {
         self.start(action);
     }
 
+    /// Tell the running call, if there is one, what the screen could not do.
+    pub(super) fn notify(&self, name: &str, surface: &str, text: String) {
+        if let Some((_, call)) = &self.routes().call {
+            let _ = call.try_send(Action {
+                name: name.into(),
+                surface: surface.into(),
+                text,
+                notice: true,
+            });
+        }
+    }
+
     /// Start a session whose first text is the action. One start at a time.
+    /// A notice only ever goes to a running call.
     fn start(&self, action: Action) {
+        if action.notice {
+            return;
+        }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -173,6 +192,9 @@ impl CallInbox {
 
     /// The call appended the action's text.
     pub(crate) fn delivered(&self, action: &Action) {
+        if action.notice {
+            return;
+        }
         self.a2ui.action_row(&action.name, &action.surface, "delegation");
     }
 

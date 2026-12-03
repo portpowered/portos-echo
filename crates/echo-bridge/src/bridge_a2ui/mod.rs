@@ -4,12 +4,15 @@
 //! page's agent actions to a model, and closes an untouched surface. Traces
 //! carry ids, component names, counts, catalog ids, action names and error
 //! codes; never data model values, URLs, text or coordinates.
+mod maps;
 mod page;
 mod route;
+mod skill;
 mod store;
 mod tools;
 
 pub(crate) use route::{Action, CallInbox};
+pub(crate) use skill::ScreenSkill;
 pub(crate) use tools::NAMES;
 
 use crate::bridge_trace::Trace;
@@ -36,6 +39,8 @@ struct Inner {
     trace: Mutex<Option<Trace>>,
     changed: Notify,
     routes: Mutex<route::Routes>,
+    /// Google Maps, while a key is configured: `Map` and `maps_route` are offered.
+    maps: Mutex<Option<Arc<maps::Maps>>>,
 }
 
 /// Why a surface closed (`a2ui.surface {reason}`).
@@ -74,6 +79,7 @@ impl A2ui {
                 trace: Mutex::new(None),
                 changed: Notify::new(),
                 routes: Mutex::new(route::Routes::default()),
+                maps: Mutex::new(None),
             }),
         }
     }
@@ -86,7 +92,7 @@ impl A2ui {
     /// `a2ui.catalog`: this call is offered the screen tools. A headless
     /// bridge is never offered them, so its trace has no such row.
     pub(crate) fn offered(&self) {
-        self.trace("a2ui.catalog", json!({ "map": false }));
+        self.trace("a2ui.catalog", json!({ "map": self.maps_offered() }));
     }
 
     /// A page that draws A2UI (a stream opened with `a2ui=1`) is attached now.
@@ -111,6 +117,11 @@ impl A2ui {
             "a2ui.sent",
             json!({ "kind": message.kind(), "surface_id": message.surface_id() }),
         );
+    }
+
+    /// Keep the replay of a change the page already shows; nothing is sent.
+    async fn keep(&self, store: &store::Store) {
+        let _ = self.inner.sender.keep(&store.replay()).await;
     }
 
     /// `a2ui.surface` for the open surface `id` as it is now.

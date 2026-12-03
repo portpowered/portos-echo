@@ -241,6 +241,7 @@ impl Tools {
         });
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
+        self.skills.with_screen(self.a2ui.as_ref().map(A2ui::skill));
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
@@ -274,7 +275,7 @@ impl Tools {
             && a2ui.attached().await
         {
             a2ui.offered();
-            local.extend(A2ui::specs());
+            local.extend(a2ui.specs());
         }
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());

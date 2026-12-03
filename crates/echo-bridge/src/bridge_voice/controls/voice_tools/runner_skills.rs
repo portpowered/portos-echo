@@ -1,4 +1,5 @@
 //! Owner skills are admitted once and read from the same snapshot for every call.
+//! The built-in `echo-screen` skill joins them while the screen is bound.
 use crate::{Error, bridge_notes::notes_files as files};
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_codex::{codex_protocol::ToolCall, codex_rpc::Limits};
@@ -8,6 +9,9 @@ use std::{borrow::Cow, ffi::OsStr, sync::Arc};
 
 pub(super) const READ_SKILL: &str = "read_skill";
 const CATALOG_HEADER: &str = "\n\nEnabled owner skills (use read_skill by name to load the body):";
+const SCREEN_HEADER: &str = "
+
+Built-in skills (use read_skill by name to load the body):";
 
 pub(crate) fn normalize_skill_arguments(call: &mut ToolCall, skills_enabled: bool) {
     // The configured skill host owns its typed argument refusal. An empty
@@ -21,6 +25,8 @@ pub(crate) fn normalize_skill_arguments(call: &mut ToolCall, skills_enabled: boo
 pub struct RunnerSkills {
     skills: Arc<[Skill]>,
     catalog: Arc<str>,
+    /// The built-in `echo-screen` skill and its catalog line, while the screen is bound.
+    screen: Option<Arc<(Skill, String)>>,
 }
 
 struct Skill {
@@ -63,15 +69,37 @@ impl RunnerSkills {
         Ok(Self {
             skills: skills.into(),
             catalog: catalog.into(),
+            screen: None,
         })
     }
 
+    /// Offer the built-in screen skill, or withdraw it with `None`.
+    pub(super) fn with_screen(&mut self, skill: Option<crate::bridge_a2ui::ScreenSkill>) {
+        self.screen = skill.map(|skill| {
+            let line = format!(
+                "{SCREEN_HEADER}
+- {} — {}",
+                skill.name, skill.description
+            );
+            Arc::new((
+                Skill {
+                    name: skill.name.into(),
+                    body: skill.body,
+                },
+                line,
+            ))
+        });
+    }
+
     pub(super) fn is_enabled(&self) -> bool {
-        !self.skills.is_empty()
+        !self.skills.is_empty() || self.screen.is_some()
     }
 
     pub(in crate::bridge_voice) fn append_instructions(&self, prompt: &mut String) {
         prompt.push_str(&self.catalog);
+        if let Some(screen) = &self.screen {
+            prompt.push_str(&screen.1);
+        }
     }
 
     pub(super) fn spec(&self) -> Option<ToolSpec> {
@@ -93,6 +121,7 @@ impl RunnerSkills {
             .and_then(|name| {
                 self.skills
                     .iter()
+                    .chain(self.screen.as_deref().map(|(skill, _)| skill))
                     .find(|skill| skill.name == name)
                     .ok_or("skill_not_enabled")
             });
@@ -320,6 +349,36 @@ mod tests {
             Some(Error::PromptConfig(
                 "codex.skills: enabled catalog exceeds the Codex request budget".into()
             ))
+        );
+    }
+
+    #[test]
+    fn the_screen_skill_is_read_like_an_owner_skill_and_can_be_withdrawn() {
+        let mut skills = RunnerSkills::default();
+        assert!(!skills.is_enabled());
+        let screen = || crate::bridge_a2ui::ScreenSkill {
+            name: "echo-screen",
+            description: "How to use the screen.".into(),
+            body: "# Screen".into(),
+        };
+        skills.with_screen(Some(screen()));
+        skills.with_screen(Some(screen()));
+        assert!(skills.is_enabled() && skills.spec().is_some());
+        let mut prompt = String::new();
+        skills.append_instructions(&mut prompt);
+        assert_eq!(
+            prompt,
+            format!("{SCREEN_HEADER}\n- echo-screen — How to use the screen.")
+        );
+        assert_eq!(
+            skills.read(&json!({"name":"echo-screen"})).content,
+            json!({"body":"# Screen"})
+        );
+        skills.with_screen(None);
+        assert!(!skills.is_enabled());
+        assert_eq!(
+            skills.read(&json!({"name":"echo-screen"})).content,
+            json!({"error":"skill_not_enabled"})
         );
     }
 }
