@@ -426,13 +426,8 @@ async fn t3_own_snapshot_reaches_the_model_as_the_cameras_exact_bytes() {
             (&json!("OK"), &json!(JPEG.len()))
         );
         tools.close().await;
-        // Port OS saw the link and nothing else: no control call left the bridge.
-        let seen = peer.finish().await;
-        assert_eq!(
-            (&seen["link"], &seen["query"], &seen["control"]),
-            (&json!(1), &json!(0), &json!(0)),
-            "{seen}"
-        );
+        // Port OS saw the link and its token, and no control call left the bridge.
+        assert_eq!(peer.finish().await, json!({"link":1,"token":1,"catalog":0,"query":0}));
     })
     .await;
 }
