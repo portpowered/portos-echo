@@ -127,8 +127,9 @@ export async function pageFor(
             cancel(id);
         };
         window.aborted = 0;
-        window.EventSource = class {
+        window.EventSource = class extends EventTarget {
             constructor(url) {
+                super();
                 this.url = url;
                 this.closed = false;
                 window.streams.push(this);

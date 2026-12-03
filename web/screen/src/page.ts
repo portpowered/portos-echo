@@ -6,6 +6,8 @@ import { formatExpiry } from "./expiry";
 import { mountSettings } from "./settings/view";
 import { mountPacks } from "./packs/view";
 import { mouthEvents } from "./packs/mouth";
+import { captionEvents } from "./captions/captions";
+import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
 
 function text(tag: string, value: string): HTMLElement {
@@ -39,6 +41,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     let settings: ReturnType<typeof mountSettings> | undefined;
     let packs: ReturnType<typeof mountPacks> | undefined;
+    let captions: ReturnType<typeof mountCaptions> | undefined;
     let failureTimer: ReturnType<typeof setTimeout> | undefined;
     const FAILURE = "Action could not be sent";
     // Only a failed action reports, and the report clears itself: the ready
@@ -322,8 +325,11 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const packed = !!document.querySelector(
             'meta[name="echo-packs"][content="v1"]',
         );
-        // Only a page that can draw a pack's mouth asks for lip sync.
-        stream = new Events(packed ? mouthEvents(urls.events) : urls.events);
+        // Only a page that can draw a pack's mouth asks for lip sync; every
+        // page asks for captions.
+        stream = new Events(
+            captionEvents(packed ? mouthEvents(urls.events) : urls.events),
+        );
         if (packed)
             packs = mountPacks(content, urls.actions, stream, () => {
                 if (presentation.current) render(presentation.current);
@@ -337,6 +343,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 (signal) =>
                     postAction(urls.actions, { action: "relink" }, signal),
             );
+        captions = mountCaptions(root, stream);
     } catch {
         diagnostic.textContent = "Screen configuration is invalid";
         return () => {};
@@ -405,6 +412,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         clearTimeout(failureTimer);
         settings?.dispose();
         packs?.dispose();
+        captions?.dispose();
         chrome.dispose();
         build.dispose();
         window.removeEventListener("offline", offline);

@@ -1,5 +1,6 @@
 import {
     models,
+    type CaptionEvent,
     type MouthBatch,
     type ScreenFrame,
     type UiAction,
@@ -115,6 +116,9 @@ export function decodeState(wire: string): UiState {
 }
 export function decodeMouth(wire: string): MouthBatch {
     return validate(parseLossless(wire), models.MouthBatch) as MouthBatch;
+}
+export function decodeCaption(wire: string): CaptionEvent {
+    return validate(parseLossless(wire), models.CaptionEvent) as CaptionEvent;
 }
 export function decodeAction(wire: string): UiAction {
     return validate(parseLossless(wire), models.UiAction) as UiAction;

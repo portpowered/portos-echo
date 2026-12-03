@@ -41,8 +41,16 @@ async fn caption_e2e_cut_clears_at_once_and_nothing_past_it_shows() {
 async fn cut() {
     let stage = Stage::open(Settings::new(true, 700)).await;
     let page = stage.page(true).await;
-    let wire = Box::pin(stage.call(barged)).await;
+    let browser = Browser::open(stage.address).await;
+    let after_stop = async {
+        browser.until(|shown| shown.lines.is_empty()).await;
+        browser.shot("cut-after-stop").await;
+    };
+    let (wire, ()) = tokio::join!(Box::pin(stage.call(barged)), after_stop);
     page.cleared(2).await;
+    browser.emptied(2).await;
+    on_the_page(&browser.shown(), &wire);
+    browser.close().await;
     let captions = page.captions();
     // The first piece, whose audio played; the cut's clear; the answer,
     // which lingers out. Nothing whose audio was cut ever shows.
@@ -88,4 +96,16 @@ fn settled(captions: &[page::Caption]) -> Vec<(Option<u64>, &str, bool)> {
         }
     }
     shown
+}
+
+/// Item 3 on the page's DOM: the first piece, gone within the allowance of
+/// the flush, then only the answer.
+fn on_the_page(shown: &[browser::Shown], wire: &Wire) {
+    browser::bounded(shown, &["Never-shown", "Ultraviolet"]);
+    let texts: Vec<_> = shown.iter().map(|change| change.lines.join(" / ")).collect();
+    assert_eq!(texts, [FIRST, "", ANSWER, ""], "what the page showed");
+    let flush = echo::arrived(wire, "hassmic-flush").unwrap();
+    let after = ms(flush, browser::emptied(shown, shown[0].at));
+    writeln!(std::io::stdout(), "CAPTIONS page cut: cleared_after_flush_ms={after}").unwrap();
+    assert!(after.abs() <= CLEAR_ALLOWANCE_MS, "the page cleared {after} ms from the flush");
 }

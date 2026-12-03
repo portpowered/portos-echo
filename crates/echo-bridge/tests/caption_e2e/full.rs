@@ -44,8 +44,17 @@ async fn full() {
     socket.set_recv_buffer_size(4096).unwrap();
     let mut stalled = socket.connect(stage.address).await.unwrap();
     page::ask(&mut stalled, true).await;
+    // A page that keeps reading, beside it.
+    let browser = Browser::open(stage.address).await;
     let screen = &stage.screen;
     Box::pin(stage.call(|script| flood(script, screen))).await;
+    browser.emptied(1).await;
+    let shown = browser.shown();
+    browser.close().await;
+    browser::bounded(&shown, &["Ultraviolet"]);
+    let flooded = shown.iter().filter(|change| !change.lines.is_empty()).count();
+    writeln!(std::io::stdout(), "CAPTIONS page full queue: changes={} shown={flooded}", shown.len()).unwrap();
+    assert!(flooded > 0 && shown.last().unwrap().lines.is_empty());
     let last = UiState::Ready {
         message: "synthetic end".into(),
     };

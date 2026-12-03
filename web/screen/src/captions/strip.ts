@@ -1,0 +1,119 @@
+import type { CaptionLang, CaptionSegment } from "../model";
+import { decodeCaption } from "../decoder";
+import type { StreamEvents } from "../transport";
+import { Captions, type ShownLine } from "./captions";
+
+// Han characters are unified: the language picks the glyph forms.
+const LANGS: Record<CaptionLang, string> = {
+    und: "",
+    ja: "ja",
+    "zh-hans": "zh-Hans",
+    "zh-hant": "zh-Hant",
+    ko: "ko",
+};
+// The strip's gap to the page edges and to the clock it keeps clear of.
+const EDGE_PX = 24;
+const GAP_PX = 12;
+// A clock right of this share of the width sits in a corner: the strip
+// narrows instead of rising.
+const CORNER_SHARE = 0.6;
+// How long the strip fades before its text goes.
+export const FADE_MS = 150;
+const CLOCKS = ".pack-clock, .pack-date, .home-clock";
+
+// Segments become text nodes and ruby elements, never markup: caption text
+// is always inert.
+export function segmentNodes(segments: readonly CaptionSegment[]): Node[] {
+    return segments.map((segment) => {
+        if (segment.kind === "text")
+            return document.createTextNode(segment.text);
+        const ruby = document.createElement("ruby");
+        const open = document.createElement("rp");
+        const reading = document.createElement("rt");
+        const close = document.createElement("rp");
+        open.textContent = "(";
+        reading.textContent = segment.reading;
+        close.textContent = ")";
+        ruby.append(segment.text, open, reading, close);
+        return ruby;
+    });
+}
+
+function lineNode(shown: ShownLine): HTMLElement {
+    const node = document.createElement("p");
+    node.className = "caption-line";
+    node.dataset.line = String(shown.line);
+    const lang = LANGS[shown.lang];
+    if (lang) node.lang = lang;
+    node.append(...segmentNodes(shown.segments));
+    return node;
+}
+
+// Keep clear of a clock along the bottom: rise above a centred one, narrow
+// away from one in a corner.
+function place(strip: HTMLElement): void {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    let bottom = EDGE_PX;
+    let side = EDGE_PX;
+    for (const clock of document.querySelectorAll<HTMLElement>(CLOCKS)) {
+        const box = clock.getBoundingClientRect();
+        if (!box.width || !box.height || box.top < height / 2) continue;
+        if (box.left >= width * CORNER_SHARE)
+            side = Math.max(side, width - box.left + GAP_PX);
+        else bottom = Math.max(bottom, height - box.top + GAP_PX);
+    }
+    strip.style.bottom = `${bottom}px`;
+    strip.style.left = strip.style.right = `${side}px`;
+}
+
+export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
+    const strip = document.createElement("div");
+    strip.className = "caption-strip";
+    strip.setAttribute("aria-hidden", "true");
+    root.append(strip);
+    let fading: ReturnType<typeof setTimeout> | undefined;
+    function show(lines: readonly ShownLine[]): void {
+        clearTimeout(fading);
+        fading = undefined;
+        if (!lines.length) {
+            // The words leave with the fade; the strip is empty at once.
+            strip.removeAttribute("data-shown");
+            fading = setTimeout(() => strip.replaceChildren(), FADE_MS);
+            return;
+        }
+        strip.replaceChildren(...lines.map(lineNode));
+        strip.toggleAttribute(
+            "data-ruby",
+            lines.some((line) => line.segments.some((s) => s.kind === "ruby")),
+        );
+        place(strip);
+        strip.setAttribute("data-shown", "");
+    }
+    const captions = new Captions(show);
+    const received = (event: MessageEvent) => {
+        try {
+            captions.receive(decodeCaption(event.data));
+        } catch {
+            /* A malformed caption shows nothing. */
+        }
+    };
+    // A new stream replays no captions: what showed is stale.
+    const opened = () => captions.reset();
+    const resized = () => {
+        if (strip.hasAttribute("data-shown")) place(strip);
+    };
+    stream.addEventListener("caption", received as EventListener);
+    stream.addEventListener("open", opened);
+    window.addEventListener("resize", resized);
+    return {
+        dispose(): void {
+            stream.removeEventListener("caption", received as EventListener);
+            stream.removeEventListener("open", opened);
+            window.removeEventListener("resize", resized);
+            captions.reset();
+            clearTimeout(fading);
+            strip.remove();
+        },
+    };
+}
