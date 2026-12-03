@@ -1,7 +1,45 @@
-//! Observe saved voice settings through the embedded bridge and loopback Live.
+//! Observe saved settings through the embedded bridge and loopback Live.
 use super::*;
 use crate::codex_operator::fixture::embedded_voice::EmbeddedVoice;
-use tokio::process::{ChildStdin, ChildStdout};
+use tokio::process::{Child, ChildStdin, ChildStdout};
+
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
+async fn t3_settings_binary_active_saves_exec_once_after_played_and_cleanup() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
+    super::super::add_binary_home(fixture.root());
+    tokio::time::timeout(Duration::from_secs(23), replace_after_playback(&fixture))
+        .await
+        .unwrap_or_else(|_| panic!("active settings replacement stalled: {:?}", fixture.trace_events()));
+}
+
+async fn replace_after_playback(fixture: &EmbeddedVoice) {
+    let mut provider = Provider::start().await;
+    let mut process = Process::spawn(&mut fixture.command_with_provider(&provider.origin));
+    let pid = process.child.id().unwrap();
+    let mut satellite = super::super::embedded_ready(fixture, &mut process).await;
+    let identity = process_identity(pid);
+    let root = fixture.root();
+    let address = screen_address(&root.join("trace"), 0).await;
+    wake(&mut satellite).await;
+    let media = provider.answer().await;
+    receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
+    fixture.assert_owned();
+    save_during_playback(root, address).await;
+    bridge_short::send(&mut satellite, "played", json!({})).await;
+    assert_eq!(
+        process.line().await,
+        r#"{"event":"bridge.run_completed","run_id":"run-1"}"#
+    );
+    finish_generation(root, &fixture.satellite, &mut process, Finish::Replace, (pid, identity)).await;
+    media.abort();
+    assert!(media.await.unwrap_err().is_cancelled());
+    fixture.assert_released();
+    assert_eq!(process.stderr().await, "");
+    let output = remaining_output(&mut process).await;
+    completed(root, Finish::Replace, &output);
+    provider.close().await;
+}
 
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
@@ -37,22 +75,13 @@ async fn exercise_voice(overlay: &str, sent: Option<&str>) {
 }
 
 async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str>) {
-    let mut provider = Command::new("python3")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned_media/provider.py"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut input = provider.stdin.take().unwrap();
-    let mut output = BufReader::new(provider.stdout.take().unwrap()).lines();
-    let ready = message(&mut output).await;
-    let mut process = Process::spawn(&mut fixture.command_with_provider(ready["origin"].as_str().unwrap()));
+    let mut provider = Provider::start().await;
+    let mut process = Process::spawn(&mut fixture.command_with_provider(&provider.origin));
     let mut satellite = super::super::embedded_ready(fixture, &mut process).await;
     fixture.assert_owned();
     wake(&mut satellite).await;
-    let media = answering(&mut input, &mut output).await;
-    receive_playback(&mut satellite, send_provider(&mut input, json!({"transcripts":true}))).await;
+    let media = provider.answer().await;
+    receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
     bridge_short::send(&mut satellite, "played", json!({})).await;
     assert_eq!(
         process.line().await,
@@ -63,18 +92,12 @@ async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str
     assert!(media.await.unwrap_err().is_cancelled());
     fixture.assert_released();
 
-    send_provider(&mut input, json!({"call_voices":true})).await;
+    provider.send(json!({"call_voices":true})).await;
     assert_eq!(
-        message(&mut output).await,
+        message(&mut provider.output).await,
         json!({"call_voices":[sent.unwrap_or("cove")]})
     );
-    send_provider(&mut input, json!({"snapshot":true})).await;
-    let snapshot = message(&mut output).await;
-    assert_eq!(snapshot["calls"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["external"], 0);
-    assert_eq!(snapshot["sidebands"], 1);
-    drop(input);
-    assert!(provider.wait().await.unwrap().success());
+    provider.close().await;
 
     let dropped = overlay != "default" && sent.is_none();
     let warning = if dropped {
@@ -86,30 +109,69 @@ async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str
     check_voice_trace(fixture.root(), overlay, sent, dropped);
 }
 
-async fn answering(input: &mut ChildStdin, output: &mut Lines<BufReader<ChildStdout>>) -> tokio::task::JoinHandle<()> {
-    let request = message(output).await;
-    let mut peer = LivePeer::bind(([127, 0, 0, 1], 0).into(), Instant::now().into_std())
-        .await
-        .unwrap();
-    let answer = peer.answer(request["offer"].as_str().unwrap()).await.unwrap();
-    send_provider(input, json!({"answer":answer})).await;
-    tokio::spawn(async move {
-        while !peer.ready() {
-            step(&mut peer).await;
+struct Provider {
+    child: Child,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+    origin: String,
+}
+
+impl Provider {
+    async fn start() -> Self {
+        let mut child = Command::new("python3")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pinned_media/provider.py"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready = message(&mut output).await;
+        let origin = ready["origin"].as_str().unwrap().to_owned();
+        Self {
+            child,
+            input,
+            output,
+            origin,
         }
-        send_audio(&mut peer).await;
-        loop {
-            step(&mut peer).await;
-        }
-    })
+    }
+
+    async fn send(&mut self, command: Value) {
+        self.input.write_all(format!("{command}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn answer(&mut self) -> tokio::task::JoinHandle<()> {
+        let request = message(&mut self.output).await;
+        let mut peer = LivePeer::bind(([127, 0, 0, 1], 0).into(), Instant::now().into_std())
+            .await
+            .unwrap();
+        let answer = peer.answer(request["offer"].as_str().unwrap()).await.unwrap();
+        self.send(json!({"answer":answer})).await;
+        tokio::spawn(async move {
+            while !peer.ready() {
+                step(&mut peer).await;
+            }
+            send_audio(&mut peer).await;
+            loop {
+                step(&mut peer).await;
+            }
+        })
+    }
+
+    async fn close(mut self) {
+        self.send(json!({"snapshot":true})).await;
+        let snapshot = message(&mut self.output).await;
+        assert_eq!(snapshot["calls"].as_array().unwrap().len(), 1);
+        assert_eq!(snapshot["external"], 0);
+        assert_eq!(snapshot["sidebands"], 1);
+        drop(self.input);
+        assert!(self.child.wait().await.unwrap().success());
+    }
 }
 
 async fn message(output: &mut Lines<BufReader<ChildStdout>>) -> Value {
     serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
-}
-
-async fn send_provider(input: &mut ChildStdin, command: Value) {
-    input.write_all(format!("{command}\n").as_bytes()).await.unwrap();
 }
 
 fn check_voice_trace(root: &Path, overlay: &str, sent: Option<&str>, dropped: bool) {

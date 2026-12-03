@@ -39,6 +39,7 @@ const LIFECYCLE: [&str; 9] = [
     "settings.reexec_failed",
 ];
 
+#[cfg(not(all(target_os = "linux", feature = "codex-embed")))]
 #[tokio::test]
 #[ignore = "T3 requires prebuilt Linux echo-bridge and local Python"]
 async fn t3_settings_binary_active_saves_exec_once_after_played_and_cleanup() {
@@ -80,7 +81,14 @@ async fn exercise(finish: Finish, delegated: bool) {
     complete_delegation(&fixture, address, &mut signal, delegated).await;
     finish_run(&fixture, &mut process, finish, signal).await;
     media.abort();
-    finish_generation(&fixture, &listener, &mut process, finish, (pid, identity)).await;
+    finish_generation(
+        fixture.directory.path(),
+        &listener,
+        &mut process,
+        finish,
+        (pid, identity),
+    )
+    .await;
     settled(&fixture, &mut process, finish).await;
 }
 
@@ -132,7 +140,16 @@ async fn settled(fixture: &Fixture, process: &mut Process, finish: Finish) {
     let output = remaining_output(process).await;
     assert_eq!(process.stderr().await, "");
     super::super::host::released(fixture).await;
-    completed(fixture, finish, &output);
+    completed(fixture.directory.path(), finish, &output);
+    let launches = std::fs::read_to_string(fixture.home.join("launches")).unwrap();
+    assert_eq!(
+        launches,
+        if finish == Finish::Eof {
+            "started\n"
+        } else {
+            "started\nstarted\n"
+        }
+    );
 }
 
 /// Every stdout line the exited process published and no step consumed.
@@ -165,7 +182,7 @@ fn cleanup_control(fixture: &Fixture, process: &mut Process, finish: Finish) {
 }
 
 async fn finish_generation(
-    fixture: &Fixture,
+    root: &Path,
     listener: &TcpListener,
     process: &mut Process,
     finish: Finish,
@@ -181,7 +198,7 @@ async fn finish_generation(
         assert_eq!(process.line().await, READY_LINE);
         let replacement = binary_ready(listener, process).await;
         assert_eq!(process_identity(pid), identity);
-        let address = screen_address(&fixture.directory.path().join("trace"), 1).await;
+        let address = screen_address(&root.join("trace"), 1).await;
         after_cleanup(address, finish).await;
         drop(process.input.take());
         process.collect(0).await;
@@ -274,6 +291,14 @@ async fn held_playback(
         signal.get_mut().write_all(b"reply\n").await.unwrap();
     })
     .await;
+    save_during_playback(fixture.directory.path(), address).await;
+    assert_eq!(
+        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
+        "started\n"
+    );
+}
+
+async fn save_during_playback(root: &Path, address: SocketAddr) {
     for patch in [
         json!({"agent":{"daily_request_cap":"3"}}),
         json!({"codex":{"voice":"maple"}}),
@@ -287,16 +312,12 @@ async fn held_playback(
     assert_eq!(snapshot["restart_pending"], true);
     assert_eq!(snapshot["settings"]["agent"]["daily_request_cap"], "3");
     assert_eq!(snapshot["settings"]["codex"]["voice"], "maple");
-    let rows = trace(&fixture.directory.path().join("trace"));
+    let rows = trace(&root.join("trace"));
     assert_eq!(
         rows.iter()
             .filter(|row| row["event"] == "settings.restart_prepared")
             .count(),
         0
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\n"
     );
 }
 
@@ -356,8 +377,8 @@ async fn after_cleanup(address: SocketAddr, finish: Finish) {
     }
 }
 
-fn completed(fixture: &Fixture, finish: Finish, output: &[String]) {
-    let rows = trace(&fixture.directory.path().join("trace"));
+fn completed(root: &Path, finish: Finish, output: &[String]) {
+    let rows = trace(&root.join("trace"));
     let count = |event| rows.iter().filter(|row| row["event"] == event).count();
     if finish == Finish::Eof {
         // EOF may be observed by the async owner or the final synchronous gate.
@@ -382,15 +403,6 @@ fn completed(fixture: &Fixture, finish: Finish, output: &[String]) {
     let prepared = rows.iter().position(|row| row["event"] == "settings.restart_prepared");
     let played = rows.iter().position(|row| row["event"] == "reply.played").unwrap();
     assert!(prepared.is_none_or(|prepared| played < prepared));
-    let launches = std::fs::read_to_string(fixture.home.join("launches")).unwrap();
-    assert_eq!(
-        launches,
-        if finish == Finish::Eof {
-            "started\n"
-        } else {
-            "started\nstarted\n"
-        }
-    );
 }
 
 /// The exact lifecycle order across process images and runtime generations.
