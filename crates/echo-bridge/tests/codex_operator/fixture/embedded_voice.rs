@@ -3,7 +3,7 @@ use super::super::embedded_signin::{ACCOUNT, managed_backend};
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 use tokio::net::TcpListener;
@@ -19,6 +19,7 @@ pub(in crate::codex_operator) struct EmbeddedVoice {
     owner: SupervisorConfig,
     auth: Option<Vec<u8>>,
     refreshes: Arc<AtomicUsize>,
+    refresh_reply: Arc<Mutex<Option<Value>>>,
 }
 
 impl EmbeddedVoice {
@@ -29,7 +30,8 @@ impl EmbeddedVoice {
         let provider = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let origin = format!("http://{}", provider.local_addr().unwrap());
         let refreshes = Arc::new(AtomicUsize::new(0));
-        let provider = tokio::spawn(serve(provider, refreshes.clone()));
+        let refresh_reply = Arc::new(Mutex::new(None));
+        let provider = tokio::spawn(serve(provider, refreshes.clone(), refresh_reply.clone()));
 
         let home = root.join("codex-home");
         let mut owner = SupervisorConfig::new(PathBuf::new(), home.clone());
@@ -66,11 +68,23 @@ impl EmbeddedVoice {
             owner,
             auth,
             refreshes,
+            refresh_reply,
         }
     }
 
     pub fn root(&self) -> &Path {
         self.directory.path()
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.owner.codex_home
+    }
+
+    pub fn lease(&self, mode: HomeMode) -> Result<LocalHome, echo_codex::codex_supervisor::ProcessError> {
+        let mut owner = SupervisorConfig::new(PathBuf::new(), self.home().to_path_buf());
+        owner.home_mode = mode;
+        owner.credential_source.clone_from(&self.owner.credential_source);
+        LocalHome::reserve(&owner)
     }
 
     pub(in crate::codex_operator) async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
@@ -188,6 +202,10 @@ impl EmbeddedVoice {
         self.refreshes.load(Ordering::SeqCst)
     }
 
+    pub fn accept_refresh(&self, reply: Value) {
+        *self.refresh_reply.lock().unwrap() = Some(reply);
+    }
+
     pub async fn ready_socket(&self, process: &mut Process) -> tokio::net::TcpStream {
         tokio::time::timeout(Duration::from_secs(10), async {
             tokio::select! {
@@ -253,18 +271,21 @@ pub(in crate::codex_operator) fn chatgpt_auth(expired: bool) -> Vec<u8> {
     .unwrap()
 }
 
-async fn serve(listener: TcpListener, refreshes: Arc<AtomicUsize>) {
+async fn serve(listener: TcpListener, refreshes: Arc<AtomicUsize>, refresh_reply: Arc<Mutex<Option<Value>>>) {
     loop {
         let (mut stream, _) = listener.accept().await.unwrap();
         let request = bridge_wire_auth::request(&mut stream).await;
         let (status, payload) = if request.lines().next() == Some("POST /token HTTP/1.1") {
             refreshes.fetch_add(1, Ordering::SeqCst);
-            (
-                "400 Bad Request",
-                r#"{"error":"invalid_grant","error_description":"synthetic-provider-private-detail"}"#,
-            )
+            match refresh_reply.lock().unwrap().take() {
+                Some(reply) => ("200 OK", reply.to_string()),
+                None => (
+                    "400 Bad Request",
+                    r#"{"error":"invalid_grant","error_description":"synthetic-provider-private-detail"}"#.into(),
+                ),
+            }
         } else {
-            ("403 Forbidden", "")
+            ("403 Forbidden", String::new())
         };
         let _ = stream
             .write_all(format!(

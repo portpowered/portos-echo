@@ -3,7 +3,9 @@ use super::*;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 use fixture::embedded_voice::{EmbeddedVoice, chatgpt_auth};
 use tokio::net::TcpListener;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod auth_mode_isolation;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod last_good;
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod portos_freshness;
@@ -81,54 +83,43 @@ async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eo
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_missing_configuration_never_dials_wyoming() {
-    for missing in ["binary", "home"] {
-        let fixture = Fixture::new("chatgpt");
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        configure(&fixture, listener.local_addr().unwrap().port());
-        let path = fixture.directory.path().join("bridge.toml");
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_requires_home_and_readable_ca_before_dialing_wyoming() {
+    for (missing, expected) in [
+        ("home", "echo-bridge: codex.home: required for Codex runtime\n"),
+        ("ca_file", "echo-bridge: codex.ca_file: unavailable\n"),
+    ] {
+        let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+        let path = fixture.root().join("bridge.toml");
         let text = std::fs::read_to_string(&path).unwrap();
-        let text = if missing == "binary" {
-            text.replace(
-                &fixture.binary.display().to_string(),
-                &fixture.directory.path().join("missing-binary").display().to_string(),
-            )
-        } else {
+        let text = if missing == "home" {
             text.lines()
                 .filter(|line| !line.starts_with("home ="))
                 .collect::<Vec<_>>()
                 .join("\n")
+        } else {
+            format!("{text}\nca_file = '{}'\n", fixture.root().join("absent.pem").display())
         };
         std::fs::write(path, text).unwrap();
-        let mut process = Process::spawn(&mut command(&fixture));
+        let mut process = Process::spawn(&mut fixture.command());
         process.collect(2).await;
-        assert_eq!(
-            process.stderr().await,
-            if missing == "binary" {
-                "echo-bridge: codex.binary: unavailable\n"
-            } else {
-                "echo-bridge: codex.home: required for Codex runtime\n"
-            }
-        );
+        assert_eq!(process.stderr().await, expected);
         assert!(process.lines.next_line().await.unwrap().is_none());
-        assert!(!fixture.home.join("launches").exists());
-        assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
-        // The collected executable exclusively owns any listeners it acquired.
-        assert_eq!(process.child.id(), None);
+        process.assert_collected();
+        assert_no_dial(&fixture.satellite).await;
+        assert_eq!(fixture.refreshes(), 0);
+        fixture.assert_released();
         assert_eq!(
-            trace_if_present(&fixture.directory.path().join("trace"))
+            fixture
+                .trace_events()
                 .iter()
-                .filter(|row| row["event"] == "bridge.ready")
+                .filter(|event| **event == "bridge.ready")
                 .count(),
             0
         );
     }
-}
-
-fn trace_if_present(path: &Path) -> Vec<Value> {
-    if path.exists() { trace(path) } else { vec![] }
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
