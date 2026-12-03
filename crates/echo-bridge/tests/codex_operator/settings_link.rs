@@ -5,7 +5,9 @@ use echo_link::fake::{FakeConnector, Observer};
 use echo_mcp_auth::mock::Mock;
 use std::{future::Future, task::Poll};
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod replacement;
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) use replacement::{controlled_grant, replacement_grant};
 
 #[tokio::test(start_paused = true)]
@@ -102,7 +104,7 @@ fn portos_startup(fixture: &Fixture, base_url: &str, client_id: &str) -> echo_co
     }
 }
 struct PairedGrant<'a> {
-    fixture: &'a Fixture,
+    root: &'a Path,
     address: SocketAddr,
     mock: &'a echo_lab::lab_mcp::Fixture,
     client: reqwest::Client,
@@ -196,7 +198,7 @@ async fn paired_grant_journey(fixture: &Fixture, expected: &str) {
         let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
         while bridge_wire_screen::state(&mut screen).await["message"] != "Echo Live ready" {}
         let mut journey = PairedGrant {
-            fixture,
+            root: fixture.directory.path(),
             address,
             mock: &mock,
             client: reqwest::Client::new(),
@@ -251,7 +253,7 @@ async fn failed_link(journey: &mut PairedGrant<'_>, epoch: u64, state: &str) {
 async fn complete_link_unlink(journey: &mut PairedGrant<'_>, path: &std::path::Path, epoch: u64) {
     refuse_unpaired_link(journey).await;
     approve_paired_link(journey, path, epoch).await;
-    let grant_path = journey.fixture.directory.path().join("grant/grant.json");
+    let grant_path = journey.root.join("grant/grant.json");
     let grant: Value = serde_json::from_slice(&std::fs::read(&grant_path).unwrap()).unwrap();
     unlink_paired_grant(journey).await;
     let stored: Value = serde_json::from_slice(&std::fs::read(&grant_path).unwrap()).unwrap();
@@ -303,7 +305,7 @@ async fn approve_paired_link(journey: &mut PairedGrant<'_>, path: &std::path::Pa
 }
 
 async fn refuse_permission_save(journey: &mut PairedGrant<'_>) {
-    let overlay = journey.fixture.directory.path().join("agent-home/settings.toml");
+    let overlay = journey.root.join("agent-home/settings.toml");
     let bytes = std::fs::read(&overlay).unwrap();
     let url = configured::settings_runtime_url(journey.address, "/settings/v2");
     let before = journey.capture(journey.client.get(url.clone()), 200).await;
@@ -337,6 +339,7 @@ async fn unlink_paired_grant(journey: &mut PairedGrant<'_>) {
     assert_eq!((counts.links, counts.revokes), (1, 1));
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn wait_for_link(journey: &mut PairedGrant<'_>) {
     let mut reads = tokio::time::interval(Duration::from_millis(50));
     let mut status = journey.portos().await;

@@ -2,7 +2,7 @@
 use super::*;
 
 pub(in crate::codex_operator) async fn replacement_grant(
-    fixture: &Fixture,
+    root: &Path,
     address: SocketAddr,
     mock: &echo_lab::lab_mcp::Fixture,
     epoch: u64,
@@ -10,7 +10,7 @@ pub(in crate::codex_operator) async fn replacement_grant(
     tokio::select! {
         biased;
         () = follow_subprocess_clock(mock, epoch) => unreachable!("the fixture clock runs until the grant journey ends"),
-        () = replacement_journey(fixture, address, mock, async |expires| {
+        () = replacement_journey(root, address, mock, async |expires| {
             // The normal process takes its clock origin after the mock was started.
             let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
             assert!((epoch + 1800..=now + 1800).contains(&expires));
@@ -19,13 +19,13 @@ pub(in crate::codex_operator) async fn replacement_grant(
 }
 
 pub(in crate::codex_operator) async fn controlled_grant(
-    fixture: &Fixture,
+    root: &Path,
     address: SocketAddr,
     mock: &echo_lab::lab_mcp::Fixture,
     epoch: u64,
     process: &mut Process,
 ) {
-    replacement_journey(fixture, address, mock, async |expires| {
+    replacement_journey(root, address, mock, async |expires| {
         assert_eq!(expires, epoch + 1800);
         mock.advance(5).unwrap();
         process
@@ -57,13 +57,13 @@ async fn follow_subprocess_clock(mock: &echo_lab::lab_mcp::Fixture, mut epoch: u
 }
 
 async fn replacement_journey(
-    fixture: &Fixture,
+    root: &Path,
     address: SocketAddr,
     mock: &echo_lab::lab_mcp::Fixture,
     observe_expiry: impl AsyncFnOnce(u64),
 ) {
     let mut journey = PairedGrant {
-        fixture,
+        root,
         address,
         mock,
         client: reqwest::Client::new(),
@@ -78,7 +78,6 @@ async fn replacement_journey(
     observe_expiry(expires).await;
     wait_for_link(&mut journey).await;
     unlink_paired_grant(&mut journey).await;
-    let grant: Value =
-        serde_json::from_slice(&std::fs::read(fixture.directory.path().join("grant/grant.json")).unwrap()).unwrap();
+    let grant: Value = serde_json::from_slice(&std::fs::read(root.join("grant/grant.json")).unwrap()).unwrap();
     assert_eq!(grant["grant"], Value::Null);
 }

@@ -7,6 +7,7 @@ mod clock;
 mod restart;
 mod restart_muse;
 #[path = "configured/restart_v2.rs"]
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 mod restart_v2;
 #[path = "configured/screen_signin.rs"]
 mod screen_signin;

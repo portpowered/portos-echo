@@ -172,19 +172,8 @@ async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_st
     drop(replacement);
 }
 
-pub(super) async fn binary_finished(fixture: &Fixture, process: &mut Process) {
-    drop(process.input.take());
-    process.collect(0).await;
-    assert_eq!(process.stderr().await, "");
-    super::super::host::released(fixture).await;
-    assert_idle_restart_trace(&fixture.directory.path().join("trace"));
-    assert_eq!(
-        std::fs::read_to_string(fixture.home.join("launches")).unwrap(),
-        "started\nstarted\n"
-    );
-}
-
-fn assert_idle_restart_trace(path: &Path) {
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+pub(super) fn assert_idle_restart_trace(path: &Path) {
     let rows = trace(path);
     assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 2);
     assert_eq!(
