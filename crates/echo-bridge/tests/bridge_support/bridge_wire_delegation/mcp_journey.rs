@@ -200,7 +200,7 @@ pub(super) async fn answer_with_checkpoint(
     loop {
         // next_line is cancellation safe when a wake arrives mid-header.
         let line = tokio::select! {
-            line = lines.next_line() => match line.unwrap() { Some(line) => line, None => return errors },
+            line = lines.next_line() => match closed(line) { Some(line) => line, None => return errors },
             Some(()) = next_wake.recv() => { wake(&mut writer).await; continue; }
         };
         let header: Value = serde_json::from_str(&line).unwrap();
@@ -210,6 +210,20 @@ pub(super) async fn answer_with_checkpoint(
         if describe && checkpoint.as_mut().is_some_and(|pending| pending.try_recv().is_ok()) {
             faults::send_probe_checkpoint(&mut writer).await;
             checkpoint = None;
+        }
+    }
+}
+
+/// The next whole line, or None once the bridge has closed the connection.
+/// An exiting bridge closes it with a FIN, or with a reset when this peer's
+/// last answers (`played`, `audio-stop`, `info`) are still unread in its
+/// socket: which one depends only on scheduling, and both end the call.
+fn closed(line: std::io::Result<Option<String>>) -> Option<String> {
+    match line {
+        Ok(line) => line,
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset, "{error}");
+            None
         }
     }
 }
