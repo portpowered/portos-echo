@@ -10206,6 +10206,7 @@ dependencies = [
 [[package]]
 name = "portos-auth"
 version = "0.1.0"
+source = "git+https://github.com/portpowered/portos-rs?rev=2facf5404c19290b52a2244f656b3fb064fa9010#2facf5404c19290b52a2244f656b3fb064fa9010"
 dependencies = [
  "base64 0.22.1",
  "p256 0.14.0",
@@ -10223,6 +10224,7 @@ dependencies = [
 [[package]]
 name = "portos-device"
 version = "0.1.0"
+source = "git+https://github.com/portpowered/portos-rs?rev=2facf5404c19290b52a2244f656b3fb064fa9010#2facf5404c19290b52a2244f656b3fb064fa9010"
 dependencies = [
  "futures-util",
  "portos-auth",
@@ -10246,6 +10248,7 @@ version = "0.1.0"
 [[package]]
 name = "portos-types"
 version = "0.1.0"
+source = "git+https://github.com/portpowered/portos-rs?rev=2facf5404c19290b52a2244f656b3fb064fa9010#2facf5404c19290b52a2244f656b3fb064fa9010"
 dependencies = [
  "schemars 1.2.1",
  "serde",

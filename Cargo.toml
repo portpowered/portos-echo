@@ -7,15 +7,13 @@ exclude = [".cache/codex-embed/codex-rs"]
 edition = "2024"
 license = "Apache-2.0"
 
-# Shared Port OS client crates from portos-rs. Until the portpowered/portos-rs remote
-# exists they are path dependencies on a local portos-rs checkout beside portos-echo
-# (the paths below resolve from a worktree under .claude/worktrees/). Then they become
-# pinned git dependencies:
-#   portos-types = { git = "https://github.com/portpowered/portos-rs", rev = "<sha>" }
+# Shared Port OS client crates from portos-rs (ADR 0044), pinned by rev to a portos-rs
+# commit. To move them, change the three revs together and run
+# `cargo update -p portos-types -p portos-auth -p portos-device`.
 [workspace.dependencies]
-portos-types = { version = "0.1.0", path = "../../../../portos-rs/crates/portos-types" }
-portos-auth = { version = "0.1.0", path = "../../../../portos-rs/crates/portos-auth" }
-portos-device = { version = "0.1.0", path = "../../../../portos-rs/crates/portos-device" }
+portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2facf5404c19290b52a2244f656b3fb064fa9010" }
+portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2facf5404c19290b52a2244f656b3fb064fa9010" }
+portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "2facf5404c19290b52a2244f656b3fb064fa9010" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

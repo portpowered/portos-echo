@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 3
 status: proposed
 ---
 
@@ -30,9 +30,10 @@ Echo depends on three `portos-rs` crates:
 `echo-contracts`, `echo-core-api` and `echo-mcp-auth` re-export the moved items under their existing paths.
 Echo's command handlers, its state reports, the Codex client and its configuration stay in Echo.
 
-For now Echo uses path dependencies on a sibling `portos-rs` checkout. They become git dependencies pinned to
-a `portos-rs` commit once that repository is published. The crates add no third-party packages: every
-dependency they use is already in Echo's lock.
+Echo takes the crates as git dependencies on `https://github.com/portpowered/portos-rs`, pinned by `rev` to
+one `portos-rs` commit in the root `Cargo.toml`; `deny.toml` allows that git source. Moving to a newer
+`portos-rs` commit is a reviewed change to the three revs and `Cargo.lock`. The crates add no third-party
+packages: every dependency they use is already in Echo's lock.
 
 ## Packages covered
 
