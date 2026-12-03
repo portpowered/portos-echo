@@ -1,5 +1,5 @@
 //! Offline screen-pack configuration and settings identifier validation.
-use crate::{BridgeConfig, ConfigError, ScreenConfig, config_decode::Fields};
+use crate::{BridgeConfig, CaptionReadings, ConfigError, ScreenConfig, config_decode::Fields};
 use toml::de::DeValue as Value;
 
 /// One pinned archive. URLs and digests are data, never diagnostic text.
@@ -14,6 +14,18 @@ pub struct ScreenPackDownload {
 /// in the queue, and the page draws a still about 35 ms after it is due.
 const MOUTH_DELAY_MS: u16 = 40;
 const MOUTH_DELAY_MAX_MS: u16 = 1000;
+const CAPTION_LINGER_MS: u32 = 2500;
+/// Every key the `[screen]` table accepts.
+pub(super) const KEYS: &[&str] = &[
+    "listen",
+    "pairing_token_file",
+    "packs",
+    "mouth_delay_ms",
+    "captions",
+    "caption_readings",
+    "caption_linger_ms",
+];
+const CAPTION_LINGER_MAX_MS: u32 = 60_000;
 
 pub(super) fn decode(value: Value<'_>) -> Result<ScreenConfig, ConfigError> {
     let mut f = Fields::new(value, "screen")?;
@@ -25,6 +37,9 @@ pub(super) fn decode(value: Value<'_>) -> Result<ScreenConfig, ConfigError> {
         pairing_token_file: f.required("pairing_token_file")?,
         packs: f.optional("packs")?.unwrap_or_default(),
         mouth_delay_ms: f.optional("mouth_delay_ms")?.unwrap_or(MOUTH_DELAY_MS),
+        captions: f.optional("captions")?.unwrap_or(true),
+        caption_readings: f.optional("caption_readings")?.unwrap_or(CaptionReadings::Auto),
+        caption_linger_ms: f.optional("caption_linger_ms")?.unwrap_or(CAPTION_LINGER_MS),
     };
     f.finish()?;
     Ok(result)
@@ -33,6 +48,9 @@ pub(super) fn decode(value: Value<'_>) -> Result<ScreenConfig, ConfigError> {
 pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     if config.screen.mouth_delay_ms > MOUTH_DELAY_MAX_MS {
         return Err(ConfigError::new("screen.mouth_delay_ms", "must be at most 1000"));
+    }
+    if config.screen.caption_linger_ms > CAPTION_LINGER_MAX_MS {
+        return Err(ConfigError::new("screen.caption_linger_ms", "must be at most 60000"));
     }
     if !config.screen.packs.is_empty() && config.home.is_none() {
         return Err(ConfigError::new("screen.packs", "requires home.dir"));

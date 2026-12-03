@@ -2,7 +2,10 @@
 use crate::Error;
 use echo_screen_contract::UiState;
 use std::sync::{Arc, Mutex};
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 pub(crate) const RELINK: &str = "Run echo-bridge link with your config to relink Port OS MCP.";
 
@@ -12,6 +15,30 @@ pub(crate) struct Presentation {
     states: Option<mpsc::Sender<UiState>>,
     current: Arc<Mutex<Projection>>,
     emotion_changed: Arc<tokio::sync::Notify>,
+    face: Arc<watch::Sender<Face>>,
+}
+
+/// Whether the screen shows the face, for captions drawn over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Face {
+    Shown,
+    Muted,
+    /// A link code, sign-in, error or approval covers it.
+    Hidden,
+}
+
+impl Face {
+    fn of(state: &UiState) -> Self {
+        match state {
+            UiState::Muted => Self::Muted,
+            UiState::LinkCode { .. }
+            | UiState::Approval { .. }
+            | UiState::Error { .. }
+            | UiState::OpenAiRelink { .. }
+            | UiState::OpenAiSignin { .. } => Self::Hidden,
+            _ => Self::Shown,
+        }
+    }
 }
 
 struct Projection {
@@ -73,6 +100,7 @@ impl Presentation {
             clock: super::bridge_clock::receipt::Context::current(),
             states,
             emotion_changed: Arc::default(),
+            face: Arc::new(watch::channel(Face::Shown).0),
             current: Arc::new(Mutex::new(Projection {
                 activity: Activity::State(UiState::Ready {
                     message: "Ready".into(),
@@ -240,7 +268,15 @@ impl Presentation {
         }
     }
 
+    /// What the screen last showed, as far as the face goes.
+    pub(crate) fn faces(&self) -> watch::Receiver<Face> {
+        self.face.subscribe()
+    }
+
     fn send(&self, state: UiState) -> Result<(), Error> {
+        let face = Face::of(&state);
+        self.face
+            .send_if_modified(|current| std::mem::replace(current, face) != face);
         if let Some(states) = &self.states {
             let projected = self
                 .clock

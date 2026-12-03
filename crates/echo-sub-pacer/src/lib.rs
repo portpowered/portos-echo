@@ -27,6 +27,20 @@ pub const QUIET: u16 = 64;
 
 pub struct Pacer;
 
+/// Where the run's reply audio stands, for captions anchored to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Position {
+    /// Changes whenever queued audio is thrown away: a cut, a remote end or a closed run.
+    pub generation: u64,
+    /// Reply frames received in this run.
+    pub received: u64,
+    /// Received frames that had left the queue at the last hand-off.
+    pub handed: u64,
+    /// When the last hand-off is heard, and when it happened, on the lip-sync clock.
+    pub heard_ms: u64,
+    pub sent_ms: u64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Input {
     Closed,
@@ -50,6 +64,7 @@ pub struct State {
     input: Input,
     spoken: bool,
     last_frame_at: Option<Duration>,
+    position: Position,
 }
 
 impl Default for State {
@@ -77,7 +92,13 @@ impl State {
             input: Input::Closed,
             spoken: false,
             last_frame_at: None,
+            position: Position::default(),
         }
+    }
+
+    #[must_use]
+    pub fn position(&self) -> Position {
+        self.position
     }
 
     #[must_use]
@@ -146,6 +167,7 @@ impl State {
 
     /// Retire unsent PCM on remote end. The voice owner still settles the lip window.
     fn discard_output(&mut self) {
+        self.position.generation += 1;
         self.queue.discard();
         self.wait = None;
         self.staged = None;
@@ -174,6 +196,7 @@ impl State {
     }
 
     fn close_run(&mut self) {
+        self.position.generation += 1;
         self.reset_reply();
         self.input = Input::Closed;
         self.ear = Ear::default();
@@ -216,6 +239,11 @@ impl State {
             self.last_frame_at = Some(now);
             self.ear.played(&frame, now);
             let start = self.mouth.wrote(&frame, now);
+            let received = self.position.received;
+            self.position.handed = received.saturating_sub(u64::try_from(self.queue.len()).unwrap_or(u64::MAX));
+            if let Some(lips) = &self.lips {
+                (self.position.heard_ms, self.position.sent_ms) = lips.stamp(start, now);
+            }
             out.publish_lips(
                 self.lips
                     .as_mut()
@@ -257,7 +285,10 @@ impl Subsystem for Pacer {
                 state.clock.retarget(state.jitter.target(now));
             }
             PacerEvent::PeerFrameDiscarded => state.jitter.rest(),
-            PacerEvent::PcmPushed(frame) => state.queue.push(frame),
+            PacerEvent::PcmPushed(frame) => {
+                state.position.received += 1;
+                state.queue.push(frame);
+            }
             PacerEvent::MicrophoneFrame(frame) => {
                 state.ear.heard(frame.as_slice(), now);
             }
@@ -280,6 +311,7 @@ impl Subsystem for Pacer {
                 }
             }
             PacerEvent::Cut => {
+                state.position.generation += 1;
                 state.reset_reply();
                 state.input = Input::Cut;
                 out.publish_lips(state.lips.as_mut().and_then(|lips| lips.cut(now)));

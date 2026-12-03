@@ -398,14 +398,22 @@ async fn media(
 ) -> Result<(), Error> {
     match event.into_parts() {
         (None, Some(frame)) => source.audio(&frame),
-        (Some(Event::ReplyDone { text }), _) => voice_listen::finish_reply(text, port, source, observe).await,
+        (Some(Event::ReplyDone { text }), _) => {
+            if !source.stale() {
+                source.reply.caption(&text, true);
+            }
+            voice_listen::finish_reply(text, port, source, observe).await
+        }
         (Some(Event::Transcript { role, text, done }), _) => {
             let text = if role == "user" {
                 source.meter.endpoint(Instant::now(), Endpoint::UserTranscript);
                 source.user_transcript(text, done)
             } else {
                 if role == "assistant" && !done {
+                    // An assistant utterance after a cut opens the next reply,
+                    // whose audio plays: its text is captioned like any other.
                     source.spoke();
+                    source.reply.caption(&text, false);
                 }
                 text
             };

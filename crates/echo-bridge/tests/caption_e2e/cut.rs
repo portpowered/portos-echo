@@ -1,0 +1,79 @@
+//! A barge-in cut: the strip clears with the flush, and no word whose audio
+//! the cut threw away ever shows.
+//!
+//! The voice loop takes any assistant transcript after a cut as the next
+//! reply and plays its audio, so captions show it too: they follow what is
+//! heard. The script, like the device's, sends only audio of the cut reply
+//! after the cut.
+use super::*;
+
+const OLD: i16 = 3000;
+const NEW: i16 = 12000;
+const FIRST: &str = "Zebra-cut story begins";
+const ANSWER: &str = "Fresh answer.";
+
+/// A long reply the user talks over, late pieces of it, then the answer.
+async fn barged(script: Script) {
+    script.said("user", reply::USER, true).await;
+    script.said("assistant", FIRST, false).await;
+    script.burst(60, OLD).await;
+    script.paced(30, OLD).await;
+    // Text whose audio is still queued when the user talks over it.
+    script.said("assistant", " Never-shown queued words. ", false).await;
+    script.said("user", "wait", false).await;
+    script.until("hassmic-flush").await;
+    // The model talks on for a while: late audio of the cut reply.
+    // Within the listen window, which late audio of a cut reply does not renew.
+    script.paced(20, OLD).await;
+    script.said("user", "wait, stop", true).await;
+    script.paced(5, OLD).await;
+    script.said("assistant", ANSWER, false).await;
+    script.paced(5, NEW).await;
+    script.done(ANSWER).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "T3 real Wyoming client, loopback device and screen server"]
+async fn caption_e2e_cut_clears_at_once_and_nothing_past_it_shows() {
+    within(Box::pin(cut())).await;
+}
+
+async fn cut() {
+    let stage = Stage::open(Settings {
+        captions: true,
+        linger_ms: 700,
+    })
+    .await;
+    let page = stage.page(true).await;
+    let wire = Box::pin(stage.call(barged)).await;
+    page.cleared(2).await;
+    let captions = page.captions();
+    let shown: Vec<_> = captions
+        .iter()
+        .map(|caption| (caption.line, caption.text.as_str(), caption.done))
+        .collect();
+    // The first piece, whose audio played; the cut's clear; the answer,
+    // which lingers out. Nothing whose audio was cut ever shows.
+    assert_eq!(
+        shown,
+        [
+            (Some(0), FIRST, false),
+            (None, "", true),
+            (Some(1), ANSWER, false),
+            (Some(1), ANSWER, true),
+            (None, "", true),
+        ]
+    );
+    assert!(!page.holds("Never-shown") && !page.holds("Ultraviolet"));
+    // 3. The cut clears the strip within the allowance of the flush.
+    let flush = echo::arrived(&wire, "hassmic-flush").unwrap();
+    let after = ms(flush, captions[1].arrived);
+    writeln!(std::io::stdout(), "CAPTIONS cut: cleared_after_flush_ms={after}").unwrap();
+    assert!(after.abs() <= CLEAR_ALLOWANCE_MS, "{after} ms");
+    page.stop();
+    let rows = replies(&stage.finish(&reply::words()).await);
+    writeln!(std::io::stdout(), "CAPTIONS cut rows: {}", json!(rows)).unwrap();
+    assert_eq!(rows.len(), 2, "one row per reply");
+    row_is(&rows[0], 1, 2, 0, &["cut"]);
+    row_is(&rows[1], 1, 2, 0, &["linger"]);
+}

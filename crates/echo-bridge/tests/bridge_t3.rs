@@ -41,6 +41,8 @@ mod bridge_wire_auth_failure;
 mod bridge_wire_delegation;
 #[path = "bridge_support/bridge_wire_screen.rs"]
 mod bridge_wire_screen;
+#[path = "caption_e2e/mod.rs"]
+mod caption_e2e;
 #[path = "device_support/hassmic_name.rs"]
 mod hassmic_name;
 // Observation ceiling for slow instrumented loopback runs; product deadlines stay unchanged.

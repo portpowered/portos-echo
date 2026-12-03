@@ -55,6 +55,11 @@ impl Lips {
         u64::try_from(at.saturating_sub(self.epoch).as_millis()).unwrap_or(u64::MAX)
     }
 
+    /// When a frame handed at `now` and starting at `start` is heard, and `now`, on this clock.
+    pub(crate) fn stamp(&self, start: Duration, now: Duration) -> (u64, u64) {
+        (self.clock(start + self.delay), self.clock(now))
+    }
+
     pub(crate) fn wrote(
         &mut self,
         frame: &[u8],

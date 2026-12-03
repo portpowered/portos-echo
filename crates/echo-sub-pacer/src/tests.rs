@@ -297,3 +297,28 @@ fn pacer_playout_skips_one_silent_frame_to_reduce_excess_cushion() {
     step(&mut world, PacerEvent::ReplySettled);
     assert_eq!(world.pacer.playout(), Playout::default());
 }
+
+#[test]
+fn pacer_position_counts_received_and_handed_frames_and_bumps_on_discard() {
+    let mut world = world();
+    step(&mut world, PacerEvent::ConfigureLips { delay: Some(ms(200)) });
+    open(&mut world, 0, false);
+    let opened = world.pacer.position().generation;
+    for marker in 1..=3 {
+        push(&mut world, Box::new(frame(marker)));
+    }
+    assert_eq!(release(&mut world), frame(1));
+    let first = world.pacer.position();
+    assert_eq!((first.generation, first.received, first.handed), (opened, 3, 1));
+    assert!(first.heard_ms >= first.sent_ms + 200, "{first:?}");
+    world.clock.advance(ms(20));
+    assert_eq!(release(&mut world), frame(2));
+    assert_eq!(world.pacer.position().handed, 2);
+    assert!(world.pacer.position().sent_ms >= first.sent_ms + 20);
+    step(&mut world, PacerEvent::Cut);
+    let cut = world.pacer.position();
+    assert_eq!((cut.generation, cut.received, cut.handed), (opened + 1, 3, 2));
+    step(&mut world, PacerEvent::RemoteEnd);
+    step(&mut world, PacerEvent::RunClosed);
+    assert_eq!(world.pacer.position().generation, opened + 3);
+}

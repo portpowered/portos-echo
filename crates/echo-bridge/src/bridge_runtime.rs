@@ -8,6 +8,7 @@ pub(crate) mod bridge_pacing;
 mod bridge_refusal;
 mod bridge_relink;
 pub(crate) mod bridge_screen;
+pub use bridge_screen::VoiceScreen;
 mod bridge_timing;
 mod journey;
 

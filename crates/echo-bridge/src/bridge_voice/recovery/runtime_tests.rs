@@ -151,6 +151,9 @@ async fn screen(directory: &Path) -> Screen {
         pairing_token_file: token,
         packs: Vec::new(),
         mouth_delay_ms: 200,
+        captions: true,
+        caption_readings: echo_config::CaptionReadings::Auto,
+        caption_linger_ms: 2500,
     }))
     .await
     .unwrap()

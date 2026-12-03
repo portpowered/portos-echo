@@ -239,6 +239,11 @@ impl ReplyAudio {
         self.port.handed();
     }
 
+    /// Hand an assistant transcript piece to captions; never waits.
+    pub(crate) fn caption(&self, text: &str, done: bool) {
+        self.port.caption(text, done);
+    }
+
     pub(crate) fn played(&self) -> bool {
         matches!(
             self.port.send(PacerEvent::Played).notification(),

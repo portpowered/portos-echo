@@ -282,11 +282,12 @@ fakes only. It is a T3 test by the tier definitions in `rules.md`: the Live sess
 nothing reaches Port OS, OpenAI or the Echo. CI runs it in the `test-sim-bridge` job, a required
 check.
 
-- **Bridge.** A `#[ignore]` T3 test in `echo-bridge` runs the production runtime
-  (`Configured::execute`) as the `codex_operator` tests do: the controlled app-server child scripts
-  the Live session (user and assistant `transcript/delta` and `done`, reply audio at 20 ms a frame,
-  barge-in, end), the fake Echo link (`echo_link::fake`) receives the paced audio and records each
-  frame's hand-off time, and the real `echo-screen-server` serves the page built from `web/screen`.
+- **Bridge.** `#[ignore]` T3 tests in `echo-bridge` (`tests/caption_e2e/`, part of the `bridge_t3`
+  target) run the production voice loop, `bridge_voice::run`, inside `VoiceScreen`: the runtime's
+  screen server with the lip sync and captions it binds for a voice run. A scripted Live model
+  sends user and assistant transcript deltas and `done`, reply audio and barge-in. The real
+  Wyoming client paces the audio to a loopback Echo (hassmic under `-D`), which records when each
+  chunk arrives. The runtime's own wiring of the same screen scope is covered by its unit tests.
 - **Page.** The test starts `web/screen/tests/e2e/caption-page.mjs`, which loads the paired page in
   headless Chromium at 960x600. The page asks for captions itself (`?captions=1` on its events URL).
   The script reports every change of the caption strip's DOM text, with `Date.now()` at the
@@ -299,11 +300,13 @@ Assertions (values, not presence):
 1. The strip's text equals the scripted assistant sentences, in order, and never holds more than
    the last two.
 2. No sentence appears before the hand-off of the first audio frame received with it, plus
-   `mouth_delay_ms` (a 30 ms allowance for the two processes' clocks).
-3. A barge-in cut clears the strip within 250 ms of the cut, and no word scripted after the cut
-   ever appears.
+   `mouth_delay_ms` (a 30 ms allowance for the two processes' clocks), nor later than that frame's
+   play-out (up to the reply lead) plus the delay, plus 250 ms.
+3. A barge-in cut clears the strip within 250 ms of the cut, and no word whose audio the cut threw
+   away ever appears. The voice loop takes an assistant transcript after a cut as the next reply
+   and plays its audio, so captions show it: they follow what is heard.
 4. Mute, run end and the linger each clear it: the linger case clears `caption_linger_ms` after the
-   last frame's hand-off, ±250 ms.
+   reply's audio ends (the Echo plays what it holds, up to the reply lead, after the stop), ±250 ms.
 5. The user's scripted words never appear in the DOM, the stream or the trace.
 6. With `screen.captions = false` the stream carries no `caption` event and the strip stays empty.
 7. With the client's queue held full, captions are dropped and counted, every frame still arrives

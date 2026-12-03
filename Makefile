@@ -43,6 +43,7 @@ lint-ci-parity:
 lint-self-tests:
 	sh scripts/test-lint-scripts-web.sh
 	python scripts/test_lint_docs.py
+	python scripts/e2e/test_captions_t5_check.py
 	python scripts/test_coverage_profiles.py
 	python scripts/test_build_echo.py
 	sh scripts/sync-portos-tokens.sh --check
@@ -120,6 +121,11 @@ test-sim-scenarios: sim-prereqs
 test-sim-bridge: hassmic-host
 	cargo build --locked -p echo-lab -p echo-muse-bridge --bins
 	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
+
+# The captions full-stack test (design 2026-12-02-agent-captions, section 7.1). test-sim-bridge runs it too.
+.PHONY: e2e-captions
+e2e-captions:
+	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate -E 'test(/^caption_e2e::/)'
 
 test-sim-components: sim-prereqs
 	sh tests/hassmic_host_smoke.sh
