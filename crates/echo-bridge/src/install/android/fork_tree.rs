@@ -146,20 +146,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("fork/");
         fs::create_dir_all(&root).unwrap();
-        let sleep = root.join("bridge");
-        fs::copy("/bin/sleep", &sleep).unwrap();
-        fs::set_permissions(&sleep, fs::Permissions::from_mode(0o755)).unwrap();
-        let sleep = sleep.to_str().unwrap();
+        // A copied shell stands in for the fork's executable: multicall
+        // coreutils pick the utility from argv[0], so a copied `sleep` may not run.
+        let bridge = root.join("bridge");
+        fs::copy("/bin/sh", &bridge).unwrap();
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o755)).unwrap();
+        let bridge = bridge.to_str().unwrap();
         let roots = [root.to_str().unwrap()];
+        let run = format!("'{bridge}' -c 'while :; do sleep 1; done'");
 
         // The supervisor loop's own session: it restarts the bridge, and
         // launches a second bridge that escapes with setsid.
         let mut tree = Command::new("setsid")
-            .args([
-                "sh",
-                "-c",
-                &format!("setsid '{sleep}' 300 & while :; do '{sleep}' 300; done"),
-            ])
+            .args(["sh", "-c", &format!("setsid {run} & while :; do {run}; done")])
             .spawn()
             .unwrap();
         let mut bystander = Command::new("sleep").arg("300").spawn().unwrap();
