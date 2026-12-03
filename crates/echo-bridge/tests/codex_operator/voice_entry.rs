@@ -298,140 +298,73 @@ async fn t3_embedded_voice_epoch_without_sim_clock_refuses_before_device_admissi
     assert_no_dial(&fixture.satellite).await;
 }
 
-fn routing(fixture: &Fixture) -> Value {
-    serde_json::from_slice(&std::fs::read(fixture.home.join("routing.json")).unwrap()).unwrap()
-}
-
-fn assert_local_routes(observed: &Value, live: &str, model: &str, search: &str) {
-    let mut expected = json!({
-        "model_provider":"local",
-        "model_providers.local":{"name":"local", "base_url":format!("{model}/v1"),
-            "wire_api":"responses", "requires_openai_auth":true,
-            "supports_standalone_web_search":true,
-            "experimental_bearer_token":"dummy-local-only"},
-        "experimental_realtime_webrtc_call_base_url":format!("{live}/backend-api/codex"),
-        "experimental_realtime_ws_base_url":format!("{live}/v1"),
-        "features.skip_host_skill_discovery":true, "web_search":search,
-        "features.code_mode.direct_only_tool_namespaces":
-            if search == "disabled" { json!(["functions"]) } else { json!(["web","functions"]) },
-        "mcp_servers":{}, "cli_auth_credentials_store":"file"
-    });
-    for key in [
-        "features.plugins",
-        "features.recommended_plugins",
-        "features.remote_models",
-        "features.apps",
-        "features.remote_control",
-        "features.skill_search",
-        "cloud.skills.enabled",
-        "analytics.enabled",
-        "feedback.enabled",
-        "features.multi_agent",
-        "features.multi_agent_v2",
-        "features.goals",
-        "tools.experimental_request_user_input.enabled",
-        "features.shell_tool",
-        "features.unified_exec",
-        "tools.update_plan.enabled",
-        "check_for_update_on_startup",
-    ] {
-        expected[key] = json!(false);
-    }
-    assert_eq!(observed["config"], expected);
-    let mut proxy = json!({"NO_PROXY":"127.0.0.1", "no_proxy":"127.0.0.1",
-        "CODEX_REFRESH_TOKEN_URL_OVERRIDE":format!("{live}/token")});
-    for key in [
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-    ] {
-        proxy[key] = json!(live);
-    }
-    assert_eq!(observed["proxy"], proxy);
-}
-
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_voice_entry_binary_local_routes_reach_only_owned_child_before_ready() {
-    let inherited = std::env::var_os("HTTP_PROXY");
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_local_routes_require_isolation_before_admission() {
+    use echo_config::LiveMode;
     for (mode, search) in [
-        ("chatgpt", None),
-        ("api_key", Some("live")),
-        ("api_key", Some("cached")),
-        ("chatgpt", Some("disabled")),
+        (LiveMode::Chatgpt, None),
+        (LiveMode::ApiKey, Some("live")),
+        (LiveMode::ApiKey, Some("cached")),
+        (LiveMode::Chatgpt, Some("disabled")),
     ] {
-        let fixture = Fixture::new(mode);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let live_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let model_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let live_port = live_listener.local_addr().unwrap().port();
-        let model_port = model_listener.local_addr().unwrap().port();
-        let live = format!("http://127.0.0.1:{live_port}"); // lint-rules: allow-literal allocated loopback fake origin
-        let model = format!("http://127.0.0.1:{model_port}"); // lint-rules: allow-literal allocated loopback fake origin
-        configure_routes(
-            &fixture,
-            listener.local_addr().unwrap().port(),
-            &live,
-            mode == "api_key",
-            search,
-        );
-        let mut command = command(&fixture);
-        command.args(["--live-loopback", &live, "--model-loopback", &model]);
-        if mode == "api_key" {
-            command.arg("--sim-clock");
+        let fixture = EmbeddedVoice::new(mode).await;
+        let model = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model_origin = format!("http://{}", model.local_addr().unwrap());
+        if let Some(search) = search {
+            let path = fixture.root().join("bridge.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(
+                path,
+                text.replace("\n[codex]\n", &format!("\n[codex]\nweb_search='{search}'\n")),
+            )
+            .unwrap();
         }
+        refuses_mismatched_proxy(&fixture, &model_origin).await;
+        let mut command = fixture.command_with_model(&model_origin);
         command
-            .env("HTTP_PROXY", "http://127.0.0.1:1")
-            .env("OPENAI_API_KEY", "synthetic-inherited-key");
+            .env("OPENAI_API_KEY", "synthetic-inherited-key")
+            .arg("--sim-clock");
         let mut process = Process::spawn(&mut command);
-        let mut satellite = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
-            .await
-            .unwrap()
-            .unwrap()
-            .0;
-        assert_local_routes(&routing(&fixture), &live, &model, search.unwrap_or("live"));
-        assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "run-satellite");
-        assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
-        bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-        assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
-        if mode == "api_key" {
-            advance_clock(&mut process).await;
-        }
-        drop(process.input.take());
-        process.collect(0).await;
-        assert_eq!(process.stderr().await, "");
-        assert!(process.lines.next_line().await.unwrap().is_none());
-        assert_eq!(
-            std::fs::read_to_string(fixture.home.join("launches"))
-                .unwrap()
-                .lines()
-                .collect::<Vec<_>>(),
-            ["started"]
+        let _satellite = admitted(&fixture, &mut process).await;
+        fixture.assert_owned();
+        advance_clock(&mut process).await;
+        completed(&mut process, 0, "").await;
+        assert_no_dial(&model).await;
+        assert_eq!(fixture.refreshes(), 0);
+        fixture.assert_released();
+        super::presentation_released(
+            &fixture.root().join("trace"),
+            if mode == LiveMode::Chatgpt {
+                "chatgpt"
+            } else {
+                "api_key"
+            },
+            true,
         );
-        super::host::released(&fixture).await;
-        super::presentation_released(&fixture.directory.path().join("trace"), mode, true);
-    }
-    assert_eq!(std::env::var_os("HTTP_PROXY"), inherited);
-}
-
-fn configure_routes(fixture: &Fixture, port: u16, live: &str, api_key: bool, search: Option<&str>) {
-    configure(fixture, port);
-    let path = fixture.directory.path().join("bridge.toml");
-    let mut text = std::fs::read_to_string(&path).unwrap();
-    if let Some(search) = search {
-        text = text.replace("\n[codex]\n", &format!("\n[codex]\nweb_search='{search}'\n"));
-    }
-    std::fs::write(path, format!("{text}\n[chatgpt_auth]\ntoken_endpoint='{live}/token'\n")).unwrap();
-    if api_key {
-        std::fs::write(fixture.directory.path().join("credential"), "synthetic-nominated-key\n").unwrap();
-    } else {
-        std::fs::create_dir(fixture.directory.path().join("credential")).unwrap();
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn refuses_mismatched_proxy(fixture: &EmbeddedVoice, model: &str) {
+    let mut command = fixture.command_with_model(model);
+    command.env("HTTP_PROXY", "http://127.0.0.1:1");
+    let mut process = Process::spawn(&mut command);
+    process.collect(2).await;
+    assert_eq!(process.stderr().await, "echo-bridge: invalid input\n");
+    assert!(process.lines.next_line().await.unwrap().is_none());
+    assert_no_dial(&fixture.satellite).await;
+    assert_eq!(fixture.refreshes(), 0);
+    fixture.assert_released();
+    let path = fixture.root().join("trace");
+    if path.exists() {
+        assert!(trace(&path).iter().all(|row| row["event"] != "bridge.ready"));
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 async fn advance_clock(process: &mut Process) {
     process
         .input

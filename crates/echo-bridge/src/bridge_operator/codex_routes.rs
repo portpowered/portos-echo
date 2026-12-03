@@ -163,13 +163,14 @@ mod tests {
 
     #[test]
     fn web_search_overrides_preserve_complete_local_restrictions() {
+        let routes = LocalRoutes::new("http://127.0.0.1:7", "http://127.0.0.1:8").unwrap();
         for mode in [
             echo_config::WebSearch::Live,
             echo_config::WebSearch::Cached,
             echo_config::WebSearch::Disabled,
         ] {
             let mut config = SupervisorConfig::new("/unused/binary".into(), "/unused/home".into());
-            restrictions(&mut config, mode);
+            routes.configure(&mut config, mode);
             let mut expected = std::collections::BTreeMap::from([
                 ("features.skip_host_skill_discovery".to_owned(), "true".to_owned()),
                 (
@@ -205,12 +206,36 @@ mod tests {
             ] {
                 expected.insert(key.into(), "false".into());
             }
-            let observed = config
+            let mut observed = config
                 .config_overrides
                 .into_iter()
                 .collect::<std::collections::BTreeMap<_, _>>();
+            assert_fake_routes(&mut observed);
             assert_eq!(observed, expected);
         }
+    }
+
+    fn assert_fake_routes(observed: &mut std::collections::BTreeMap<String, String>) {
+        for (key, value) in [
+            ("model_provider", "local"),
+            (
+                "experimental_realtime_webrtc_call_base_url",
+                "http://127.0.0.1:7/backend-api/codex",
+            ),
+            ("experimental_realtime_ws_base_url", "http://127.0.0.1:7/v1"),
+        ] {
+            assert_eq!(observed.remove(key), Some(json!(value).to_string()));
+        }
+        let model = observed.remove("model_providers.local").unwrap();
+        let parsed: toml::Table = toml::from_str(&format!("local = {model}")).unwrap();
+        assert_eq!(
+            serde_json::to_value(&parsed["local"]).unwrap(),
+            json!({
+                "name":"local", "base_url":"http://127.0.0.1:8/v1", "wire_api":"responses",
+                "requires_openai_auth":true, "supports_standalone_web_search":true,
+                "experimental_bearer_token":"dummy-local-only"
+            })
+        );
     }
 
     #[test]

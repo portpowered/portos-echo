@@ -103,6 +103,14 @@ impl EmbeddedVoice {
     }
 
     pub fn command_from(&self, executable: &Path) -> Command {
+        self.configured_command(executable, &self.origin)
+    }
+
+    pub fn command_with_model(&self, model: &str) -> Command {
+        self.configured_command(Path::new(env!("CARGO_BIN_EXE_echo-bridge")), model)
+    }
+
+    fn configured_command(&self, executable: &Path, model: &str) -> Command {
         let mut command = Command::new(executable);
         command
             .kill_on_drop(true)
@@ -115,7 +123,7 @@ impl EmbeddedVoice {
                 "--health-listen",
                 "127.0.0.1:0",
             ])
-            .args(["--live-loopback", &self.origin, "--model-loopback", &self.origin]);
+            .args(["--live-loopback", &self.origin, "--model-loopback", model]);
         self.isolate(&mut command);
         command
     }
