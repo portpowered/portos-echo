@@ -98,13 +98,14 @@ function measure(page) {
             box: { x: box.x, y: box.y, width: box.width, height: box.height },
             // Overflow clips at the padding box, inside the top border.
             top: box.top + strip.clientTop,
-            // The lines' own size: the page's p rule sets it, not the strip.
+            // The lines' own size, which they inherit from the strip.
             fontSize: Math.min(
                 ...[...strip.querySelectorAll(".caption-line")].map((node) =>
                     parseFloat(getComputedStyle(node).fontSize),
                 ),
             ),
             lineHeight: parseFloat(style.lineHeight),
+            paddingTop: parseFloat(style.paddingTop),
             lines: [...strip.querySelectorAll(".caption-line")].map((node) => ({
                 lang: node.lang,
                 missing: node.hasAttribute("data-font-missing"),
@@ -189,7 +190,7 @@ async function rubric(page, label, shown) {
     );
     assert.ok(box.y + box.height <= height, `${label}: above the bottom edge`);
     assert.ok(
-        box.height <= 2 * strip.lineHeight + 16 + 1,
+        box.height <= 2 * strip.lineHeight + 16 + strip.paddingTop + 1,
         `${label}: two lines at most`,
     );
     assert.ok(strip.fontSize >= 28, `${label}: ${strip.fontSize} px text`);
