@@ -43,12 +43,7 @@ for line in sys.stdin:
         emit({"id": request["id"], "result": {"account": account, "requiresOpenaiAuth": True}})
     elif method == "thread/realtime/listVoices":
         assert request["params"] == {}
-        catalog = home.joinpath("voice-catalog.json")
-        voices = json.loads(catalog.read_text()) if catalog.exists() else ["cove", "maple", "miko"]
-        if voices is None:
-            emit({"id": request["id"], "error": {"code": -32603, "message": "synthetic voice catalog failure"}})
-        else:
-            emit({"id": request["id"], "result": {"voices": {"v3": voices}}})
+        emit({"id": request["id"], "result": {"voices": {"v3": ["cove", "maple", "miko"]}}})
     elif method == "thread/start":
         mode = home.joinpath("mode").read_text()
         assert mode.startswith("tool-")
@@ -68,7 +63,6 @@ for line in sys.stdin:
             assert request["params"]["transport"] == {"type": "webrtc", "sdp": "fixture-offer"}
             answer = "fixture-answer"
         assert request["params"]["version"] == "v3"
-        home.joinpath("realtime-config").write_text(json.dumps(request["params"]))
         emit({"method": "thread/realtime/sdp", "params": {"threadId": "fixture-thread", "sdp": answer}})
         emit({"id": request["id"], "result": {}})
         delegated = binary_reply and home.joinpath("delegated").exists()

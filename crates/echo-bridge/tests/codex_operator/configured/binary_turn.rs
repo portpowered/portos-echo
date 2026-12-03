@@ -6,6 +6,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::Instant,
 };
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 #[path = "binary_turn/voice_overlay.rs"]
 mod voice_overlay;
 
@@ -269,7 +270,10 @@ async fn held_playback(
     satellite: &mut TcpStream,
     signal: &mut BufReader<TcpStream>,
 ) {
-    receive_playback(satellite, signal).await;
+    receive_playback(satellite, async {
+        signal.get_mut().write_all(b"reply\n").await.unwrap();
+    })
+    .await;
     for patch in [
         json!({"agent":{"daily_request_cap":"3"}}),
         json!({"codex":{"voice":"maple"}}),
@@ -296,9 +300,10 @@ async fn held_playback(
     );
 }
 
-async fn receive_playback(satellite: &mut TcpStream, signal: &mut BufReader<TcpStream>) {
+async fn receive_playback(satellite: &mut TcpStream, complete: impl Future<Output = ()>) {
     assert_eq!(playback_frame(satellite).await.0["type"], "audio-start");
     let mut bytes = 0;
+    let mut complete = Some(complete);
     loop {
         let (header, payload) = playback_frame(satellite).await;
         let kind = header["type"].as_str().unwrap();
@@ -309,10 +314,12 @@ async fn receive_playback(satellite: &mut TcpStream, signal: &mut BufReader<TcpS
         if kind == "audio-stop" {
             break;
         }
-        // UDP media and the RPC pipe have independent ordering. Complete the
+        // Media and call control have independent ordering. Complete the
         // synthetic reply only after real decoded audio crosses Wyoming.
-        if bytes == 0 && !payload.is_empty() {
-            signal.get_mut().write_all(b"reply\n").await.unwrap();
+        if !payload.is_empty()
+            && let Some(complete) = complete.take()
+        {
+            complete.await;
         }
         bytes += payload.len();
     }

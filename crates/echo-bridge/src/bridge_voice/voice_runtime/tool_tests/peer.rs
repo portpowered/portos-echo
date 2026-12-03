@@ -20,6 +20,7 @@ pub(super) enum Scenario {
     Approval,
     Idle,
     Reply,
+    VoiceWithoutCatalog,
     MuseReplacement,
     UnlinkedReply,
     Trace,
@@ -150,6 +151,11 @@ impl Transport {
             }
             "thread/realtime/listVoices" => {
                 assert_eq!(params, &json!({}));
+                if self.peer.scenario == Scenario::VoiceWithoutCatalog {
+                    return self.push(json!({"id":request["id"],"error":{
+                        "code":-32603,"message":"fixture catalog unavailable"
+                    }}));
+                }
                 json!({"voices":{"v3":["cove","maple","miko"]}})
             }
             "thread/start" => self.thread(params),
@@ -175,7 +181,10 @@ impl Transport {
     fn thread(&self, params: &Value) -> Value {
         let mut expected = Vec::new();
         let scenario = self.peer.scenario;
-        if !matches!(scenario, Scenario::UnlinkedReply | Scenario::MuseReplacement) {
+        if !matches!(
+            scenario,
+            Scenario::UnlinkedReply | Scenario::MuseReplacement | Scenario::VoiceWithoutCatalog
+        ) {
             expected.extend(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"]);
         }
         expected.extend(["extend_session", "end_session"]);
@@ -204,7 +213,7 @@ impl Transport {
         let scenario = self.peer.scenario;
         if matches!(
             scenario,
-            Scenario::Reply | Scenario::UnlinkedReply | Scenario::MuseReplacement
+            Scenario::Reply | Scenario::UnlinkedReply | Scenario::MuseReplacement | Scenario::VoiceWithoutCatalog
         ) {
             return self.event(
                 "thread/realtime/transcript/done",

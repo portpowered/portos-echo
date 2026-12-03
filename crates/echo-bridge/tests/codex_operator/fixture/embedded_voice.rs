@@ -103,37 +103,56 @@ impl EmbeddedVoice {
     }
 
     pub fn command_from(&self, executable: &Path) -> Command {
-        self.configured_command(executable, &self.origin, "127.0.0.1:0")
+        self.configured_command(executable, &self.origin, &self.origin, "127.0.0.1:0")
     }
 
     pub fn command_with_model(&self, model: &str) -> Command {
-        self.configured_command(Path::new(env!("CARGO_BIN_EXE_echo-bridge")), model, "127.0.0.1:0")
+        self.configured_command(
+            Path::new(env!("CARGO_BIN_EXE_echo-bridge")),
+            &self.origin,
+            model,
+            "127.0.0.1:0",
+        )
+    }
+
+    pub fn command_with_provider(&self, origin: &str) -> Command {
+        self.configured_command(
+            Path::new(env!("CARGO_BIN_EXE_echo-bridge")),
+            origin,
+            origin,
+            "127.0.0.1:0",
+        )
     }
 
     pub fn command_with_health(&self, health: std::net::SocketAddr) -> Command {
         self.configured_command(
             Path::new(env!("CARGO_BIN_EXE_echo-bridge")),
             &self.origin,
+            &self.origin,
             &health.to_string(),
         )
     }
 
-    fn configured_command(&self, executable: &Path, model: &str, health: &str) -> Command {
+    fn configured_command(&self, executable: &Path, origin: &str, model: &str, health: &str) -> Command {
         let mut command = Command::new(executable);
         command
             .kill_on_drop(true)
             .current_dir(self.root())
             .args(["--config", "bridge.toml", "--trace", "trace", "--health-listen", health])
-            .args(["--live-loopback", &self.origin, "--model-loopback", model]);
-        self.isolate(&mut command);
+            .args(["--live-loopback", origin, "--model-loopback", model]);
+        self.isolate_at(&mut command, origin);
         command
     }
 
     fn isolate(&self, command: &mut Command) {
+        self.isolate_at(command, &self.origin);
+    }
+
+    fn isolate_at(&self, command: &mut Command, origin: &str) {
         command
             .env_clear()
             .env("HOME", self.root())
-            .env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{}/token", self.origin))
+            .env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"))
             .env("NO_PROXY", "127.0.0.1")
             .env("no_proxy", "127.0.0.1");
         for key in [
@@ -144,7 +163,7 @@ impl EmbeddedVoice {
             "https_proxy",
             "all_proxy",
         ] {
-            command.env(key, &self.origin);
+            command.env(key, origin);
         }
     }
 

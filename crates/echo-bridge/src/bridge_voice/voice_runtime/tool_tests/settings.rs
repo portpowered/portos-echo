@@ -14,6 +14,59 @@ mod settings_fixture;
 mod muse;
 mod recovery;
 
+#[tokio::test(start_paused = true)]
+async fn t3_voice_overlay_without_catalog_is_sent_and_traced() {
+    let fixture = Fixture::new(Scenario::VoiceWithoutCatalog);
+    let mut startup = settings_startup(&fixture, None);
+    let raw = "[codex]\nvoice = 'himari'\n[voice]\nsession_listen_enabled = false\n";
+    let home = &startup.base.home.as_ref().unwrap().dir;
+    std::fs::write(home.join("settings.toml"), raw).unwrap();
+    startup.overlay = echo_config::SettingsOverlay::from_toml_str(raw).unwrap();
+    startup.config = startup.overlay.apply_to(&startup.base).unwrap();
+    let path = fixture.directory.path().join("voice-trace");
+    let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
+    let observer = Observer::default();
+    let closed = Arc::new(AtomicUsize::new(0));
+    let (stop, stopping) = tokio::sync::oneshot::channel();
+    let work = fixture.launch(owner.execute_with_settings(
+        FakeConnector::new(observer.clone()),
+        async || Ok(media(&closed)),
+        vec![],
+        async { stopping.await.unwrap() },
+    ));
+    let inspect = async {
+        let address = screen_address(&path, 0).await;
+        let _screen = ready(address).await;
+        observer.wake("saved voice fixture", vec![]);
+        while !observer.commands().contains(&Command::Stop) {
+            assert!(trace(&path).iter().all(|row| row["event"] != "bridge.recovering"));
+            tokio::task::yield_now().await;
+        }
+        observer.finish(Ok(()));
+        while trace(&path).iter().all(|row| row["event"] != "bridge.run_completed") {
+            tokio::task::yield_now().await;
+        }
+        stop.send(()).unwrap();
+    };
+    let (result, ()) = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
+        tokio::join!(work, inspect)
+    }))
+    .await
+    .unwrap();
+    assert!(!result.unwrap().restart_requested);
+    assert_eq!(fixture.peer.parameters("thread/realtime/start")["voice"], "himari");
+    let rows = trace(&path);
+    let starts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "call.realtime_start_sent")
+        .collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["voice"], "himari");
+    assert_eq!(starts[0].get("voice_listed"), Some(&Value::Null));
+    assert!(rows.iter().all(|row| row["event"] != "call.voice_dropped"));
+    fixture.released(1);
+}
+
 #[tokio::test]
 async fn t3_settings_configured_active_saves_wait_for_played_and_coalesce_cleanup() {
     let fixture = Fixture::new(Scenario::Reply);
