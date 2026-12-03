@@ -14,6 +14,10 @@ one place.
 
 ## Decided
 
+On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
+current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
+voice session end, and investigate Grok WebRTC independently. Provider and device witnesses remain pending.
+
 On 2026-12-02 the owner requested a single plan for skill-driven local pack installation and
 selection using general agent file access, optional download digests, and device-sized assets.
 The [screen-pack plan](../design/2026-12-02-screen-packs.md) describes the proposed changes and verification.

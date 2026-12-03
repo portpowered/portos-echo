@@ -2,13 +2,21 @@
 use super::*;
 use std::{
     io::Write as _,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
 };
+
+#[path = "capacity/codex_tmp.rs"]
+mod codex_tmp;
+use codex_tmp::{ALIASES, AUTH, PAIRING, TMP};
+
+#[path = "takeover/handback.rs"]
+mod handback;
 
 const FORK: &str = "data/local/echo-bridge";
 const A2: &str = "data/local/echo";
 const CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
+const TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2";
 const CONFIG: &str = include_str!("../../../../examples/bridge.echo.toml");
 
 const DISPOSABLE: [&str; 9] = [
@@ -233,5 +241,221 @@ async fn t3_c1_install_native_transaction_reclaims_active_caches() -> Test {
         std::io::stdout(),
         "F12 active: 9 exact removals, 45 bytes; 9 retained byte matches; two probes; resumed with 0 new stages or reboots"
     )?;
+    Ok(())
+}
+
+fn private_entries(path: &Path) -> Test<(usize, usize)> {
+    let mut counts = (0, 0);
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let (files, links) = private_entries(&entry.path())?;
+            counts.0 += files;
+            counts.1 += links;
+        } else {
+            counts.0 += usize::from(kind.is_file());
+            counts.1 += usize::from(kind.is_symlink());
+        }
+    }
+    Ok(counts)
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_prunes_codex_tmp_aliases() -> Test {
+    let executable = driver()?;
+    let image = fs::read(&executable)?;
+    let mut markers = Vec::new();
+    for marker in [CAPABILITY, TMP_CAPABILITY] {
+        let bytes = image.windows(marker.len()).find(|part| *part == marker);
+        markers.extend_from_slice(bytes.ok_or("driver capability was not linked")?);
+    }
+    for (fork_hook, lookalike, historical) in [
+        (false, false, false),
+        (false, true, false),
+        (true, false, false),
+        (true, false, true),
+    ] {
+        let (root, mut options) = quickstart_fixture()?;
+        native_fixture::make_native_with(&root, &markers)?;
+        seed_device(&root, &executable)?;
+        seed_fork(&root, 1_022_200)?;
+        // Exercise private copy with retained fork data both without a hook
+        // and with the hook that also requires a handback preimage.
+        if !fork_hook {
+            fs::remove_file(root.0.join("fork-fixture"))?;
+            fs::remove_file(root.0.join("system/etc/init/hassmic.rc"))?;
+        }
+        let source = root.0.join(FORK).join("private");
+        let destination = root.0.join(A2).join("private");
+        codex_tmp::seed_tmp(&source, !historical)?;
+        let mut retained: Vec<(&str, &[u8])> = vec![("codex-home/auth.json", AUTH), ("screen-pairing.txt", PAIRING)];
+        if lookalike {
+            retained.push(("codex-home/credentials/tmp/retained", b"retained"));
+        }
+        for (name, bytes) in &retained {
+            write(&source.join(name), bytes)?;
+        }
+        let before = private_entries(&source)?;
+        assert_eq!(before, (retained.len() + 1, if historical { 0 } else { 3 }));
+        install(&root, &mut options).await?;
+        for (name, bytes) in &retained {
+            assert_eq!(fs::read(source.join(name))?, *bytes);
+            assert_eq!(fs::read(destination.join(name))?, *bytes);
+        }
+        let after = private_entries(&destination)?;
+        assert_eq!(after, (retained.len() + 1, 0)); // Includes generated bridge.toml.
+        assert_eq!(private_entries(&source)?, before);
+        assert_eq!(fs::read(source.join(ALIASES).join("codex-app-server"))?, b"elevenbytes");
+        assert!(fs::symlink_metadata(destination.join(TMP)).is_err());
+        let ledger = fs::read_to_string(root.0.join("ledger"))?;
+        assert_eq!(ledger.matches("--device install-capacity a2").count(), 1);
+        assert!(!ledger.contains("strict-tmp"));
+        writeln!(
+            std::io::stdout(),
+            "native fork_hook={fork_hook} lookalike={lookalike}: private files/links {before:?} -> {after:?}, {} retained file matches, 0 tmp entries, 1 capacity request, source unchanged",
+            retained.len()
+        )?;
+        if fork_hook {
+            handback::run(&root, &mut options, historical).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn refusal(options: &Options, expected: &'static str) {
+    let result = install_with_policy(
+        options,
+        |_| unreachable!("refusal before prompts"),
+        || unreachable!("refusal before wake"),
+        |_| Ok(()),
+        &crate::Cancellation::default(),
+        async { policy::tests::fixture(true, true) },
+    )
+    .await;
+    assert_eq!(result, Err(Failure(expected)));
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_independently_refuses_unsafe_carry() -> Test {
+    let executable = driver()?;
+    for (fault, error) in [
+        ("credentials", "open install file"),
+        ("tmp", "open install file"),
+        ("private", "open install directory"),
+    ] {
+        let (root, options) = fixture(&[])?;
+        make_native(&root)?;
+        seed_device(&root, &executable)?;
+        seed_fork(&root, 1_022_200)?;
+        // The synthetic capacity reply admits this attempt so the real native
+        // transaction has to make its own decision about the unsafe tree.
+        fs::remove_file(root.0.join("free-kib"))?;
+        let private = root.0.join(FORK).join("private");
+        let sentinel = root.0.join("retained");
+        write(&sentinel.join("data"), AUTH)?;
+        let link = if fault == "private" {
+            fs::remove_dir(&private)?;
+            private
+        } else {
+            let home = private.join("codex-home");
+            fs::create_dir(&home)?;
+            home.join(fault)
+        };
+        symlink(&sentinel, &link)?;
+        refusal(&options, "a2_install_failed").await;
+        assert_eq!(fs::read_to_string(root.0.join("transaction-error"))?, error);
+        assert_eq!(fs::read(sentinel.join("data"))?, AUTH);
+        assert_eq!(fs::read_link(link)?, sentinel);
+        assert!(fs::symlink_metadata(root.0.join(A2).join("private")).is_err());
+        assert_eq!(fs::read(root.0.join("boot-count"))?, b"0");
+        writeln!(
+            std::io::stdout(),
+            "native {fault}: {error}, 0 published private trees, retained target matches"
+        )?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_reclaims_tmp_links_after_park() -> Test {
+    let executable = driver()?;
+    let (root, mut options) = quickstart_fixture()?;
+    make_native(&root)?;
+    seed_device(&root, &executable)?;
+    seed_fork(&root, 1_363_148)?;
+    install(&root, &mut options).await?;
+    let private = root.0.join(A2).join("private");
+    codex_tmp::seed_tmp(&private, true)?;
+    write(&private.join("codex-home/auth.json"), AUTH)?;
+    write(&private.join("retained"), b"sentinel")?;
+    symlink(private.join("retained"), private.join(TMP).join("link-to-retained"))?;
+    assert_eq!(private_entries(&private.join(TMP))?, (1, 4));
+    options.from_dir = Some(root.0.join("bundle"));
+    options.reclaim_caches = crate::cli::ReclaimCaches::Requested;
+    fs::remove_file(root.0.join("ledger"))?;
+    let _service = ready(&root)?;
+    let messages = run_setup(&root, &options).await?;
+    let totals = "Reclaimed caches: codex-home/.tmp 11 bytes.";
+    assert_eq!(messages.iter().filter(|message| message.as_str() == totals).count(), 1);
+    assert!(fs::symlink_metadata(private.join(TMP)).is_err());
+    assert_eq!(fs::read(private.join("codex-home/auth.json"))?, AUTH);
+    assert_eq!(fs::read(private.join("retained"))?, b"sentinel");
+    let ledger = fs::read_to_string(root.0.join("ledger"))?;
+    let (first, rest) = ledger
+        .split_once("--device install-free")
+        .ok_or("missing first probe")?;
+    let (between, last) = rest.split_once("--device install-free").ok_or("missing second probe")?;
+    assert!(!first.contains("--host reclaim-caches") && between.contains("--host reclaim-caches"));
+    assert!(last.contains("--host startup"));
+    assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
+    assert!(!private.join("run/stop").exists());
+    writeln!(
+        std::io::stdout(),
+        "native tmp: 4 links and 1 file removed, 11 bytes, sentinel and auth match, free/parked reclaim/free/startup"
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
+async fn t3_c1_install_native_transaction_refuses_unsafe_reclaim_before_any_unlink() -> Test {
+    let executable = driver()?;
+    for fault in ["codex-home/tmp", "codex-home/cache/linked"] {
+        let (root, mut options) = quickstart_fixture()?;
+        make_native(&root)?;
+        seed_device(&root, &executable)?;
+        seed_fork(&root, 1_363_148)?;
+        install(&root, &mut options).await?;
+        let private = root.0.join(A2).join("private");
+        let sentinel = private.join("retained");
+        let link = private.join(fault);
+        write(&sentinel, b"sentinel")?;
+        let earlier = private.join("codex-home/.tmp/stale");
+        write(&earlier, b"earlier cache")?;
+        fs::create_dir_all(link.parent().ok_or("link parent")?)?;
+        symlink(&sentinel, &link)?;
+        fs::remove_file(root.0.join("ledger"))?;
+        options.from_dir = Some(root.0.join("bundle"));
+        options.reclaim_caches = crate::cli::ReclaimCaches::Requested;
+        refusal(&options, "reclaim_failed").await;
+        assert_eq!(
+            fs::read_to_string(root.0.join("transaction-error"))?,
+            "unsafe cache entry"
+        );
+        assert_eq!(fs::read(&earlier)?, b"earlier cache");
+        assert_eq!(fs::read(&sentinel)?, b"sentinel");
+        assert_eq!(fs::read_link(link)?, sentinel);
+        assert_eq!(fs::read(root.0.join("boot-count"))?, b"1");
+        let ledger = fs::read_to_string(root.0.join("ledger"))?;
+        assert!(!ledger.contains("--receive-stage") && !ledger.contains("install --magiskpolicy"));
+        writeln!(
+            std::io::stdout(),
+            "native {fault}: reclaim_failed, 0 unlinks/stages, earlier cache and sentinel match"
+        )?;
+    }
     Ok(())
 }

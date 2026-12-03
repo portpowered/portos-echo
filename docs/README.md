@@ -64,6 +64,7 @@ status: active; documentation index
 - [Execution plan](design/echo-live-execution-plan.md)
 - [RFC](design/echo-live-rfc.md)
 - [Single-binary plan](design/2026-11-22-single-binary-plan.md)
+- [Voice-launched Codex and Grok cloud workers](design/2026-12-02-cloud-workers.md)
 - [Single-binary quick start](design/2026-11-22-single-binary-quickstart.md)
 - [The Echo as a Muse gadget](design/2026-11-22-muse-direct-gadget.md)
 

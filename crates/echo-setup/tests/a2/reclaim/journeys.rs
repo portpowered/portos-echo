@@ -1,5 +1,6 @@
 //! T3 public CLI with the streamed legacy adapter, a real fixture tree and fake adb.
 use super::*;
+use crate::codex_tmp::{self, TMP};
 use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
@@ -153,6 +154,60 @@ fn commands(fixture: &Fixture) -> Result<Vec<String>> {
 
 fn contains_stage(commands: &[String]) -> bool {
     commands.iter().any(|command| command.contains("/echo-setup-"))
+}
+
+#[test]
+fn t3_install_reclaim_caches_unlinks_codex_tmp_aliases_only_after_stop() -> Result {
+    let fixture = fixture(false)?;
+    let private = fixture.0.join(BASE);
+    let before = files(&private)?;
+    codex_tmp::seed_tmp(&private, true)?;
+    symlink(private.join("codex-home/auth.json"), private.join(TMP).join("outside"))?;
+    fs::create_dir_all(private.join("run/control"))?;
+    fs::write(fixture.0.join("bridge-live"), b"")?;
+    let output = install(&fixture)?;
+    assert_eq!(output.status.code(), Some(0), "{}", private_output(&output)?);
+    message(&output, "Reclaimed caches: codex-home/.tmp 11 bytes.")?;
+    assert!(fs::symlink_metadata(private.join(TMP)).is_err());
+    assert_eq!(files(&private)?, before);
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("reclaimed-files"))?,
+        "unlink\n".repeat(5)
+    );
+    assert_eq!(fs::read(fixture.0.join("verified-stop"))?, b"park acknowledged\n");
+    let commands = commands(&fixture)?;
+    assert_eq!(&commands[3..6], [FREE, RECLAIM, CAPACITY]);
+    assert!(!contains_stage(&commands[..6]));
+    assert!(contains_stage(&commands[6..]));
+    writeln!(
+        io::stdout(),
+        "fork tmp: verified stop, 4 links and 1 file removed, 11 bytes; retained files match, rechecked before staging"
+    )?;
+    Ok(())
+}
+
+#[test]
+fn t3_install_reclaim_caches_refuses_tmp_root_link_before_unlink() -> Result {
+    let fixture = fixture(true)?;
+    let private = fixture.0.join(BASE);
+    let sentinel = fixture.0.join("retained-dir");
+    write(&sentinel.join("sentinel"), b"outside sentinel")?;
+    let link = private.join(TMP);
+    symlink(&sentinel, &link)?;
+    let earlier = private.join("codex-home/.tmp/stale");
+    let output = install(&fixture)?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(private_output(&output)?["error"], "reclaim_failed");
+    assert_eq!(fs::read(&earlier)?, b"temp");
+    assert_eq!(fs::read(sentinel.join("sentinel"))?, b"outside sentinel");
+    assert_eq!(fs::read_link(link)?, sentinel);
+    assert!(!fixture.0.join("reclaimed-files").exists());
+    assert_eq!(&commands(&fixture)?[3..], [FREE, RECLAIM]);
+    writeln!(
+        io::stdout(),
+        "fork tmp root link: reclaim_failed, 0 unlinks/stages, earlier cache and sentinel match"
+    )?;
+    Ok(())
 }
 
 #[test]
