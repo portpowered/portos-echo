@@ -62,14 +62,14 @@ struct SettingsLink<'a> {
     muse_access: Option<crate::bridge_muse::Access>,
     account: Option<Account>,
     retained: OnceCell<Option<crate::bridge_mcp::Runtime>>,
+    own_camera: Option<crate::bridge_endpoint::OwnCamera>,
 }
 
 impl<'a> SettingsLink<'a> {
     fn new(
         config: Option<&echo_config::BridgeConfig>,
         health: &'a Health,
-        permissions: Option<PortosPermissions>,
-        muse_access: Option<crate::bridge_muse::Access>,
+        service: Option<&SettingsService>,
         account: Option<Account>,
     ) -> Self {
         let portos = config.is_some_and(|config| {
@@ -85,10 +85,11 @@ impl<'a> SettingsLink<'a> {
         Self {
             health,
             portos,
-            permissions,
-            muse_access,
+            permissions: service.map(SettingsService::permissions),
+            muse_access: service.map(SettingsService::muse_access),
             account,
             retained: OnceCell::new(),
+            own_camera: service.and_then(SettingsService::own_camera),
         }
     }
 
@@ -98,6 +99,7 @@ impl<'a> SettingsLink<'a> {
                 .with_muse(config, options.host.routes.is_some())
                 .with_muse_access(self.muse_access.clone())
                 .with_portos_permissions(self.permissions.clone())
+                .with_own_camera(self.own_camera.clone())
                 .with_runner_skills(options.runner_skills)
         })
     }
@@ -241,6 +243,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     screen.supervise_actions(health.state.subscribe(), recovery.clone());
     let local = options.host.routes.is_some();
     let service = service.map(|host| host.with_local_muse(local).with_trace(trace.clone()));
+    let service = service.map(|host| host.with_screen_camera(&screen));
     let world = trace.world();
     if let Some(config) = options.delegation {
         world.configure_session(echo_core_api::SessionKnobs {
@@ -250,13 +253,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     }
     let mut view = View::new(&screen, &health, &mut trace).with_screen_account(recovery);
     let requested = Cell::new(false);
-    let mut link = SettingsLink::new(
-        options.delegation,
-        &health,
-        service.as_ref().map(SettingsService::permissions),
-        service.as_ref().map(SettingsService::muse_access),
-        account.clone(),
-    );
+    let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone());
     let lips = screen.lips(options.screen);
     let work = Box::pin(crate::bridge_world::scope(
         world,
@@ -264,12 +261,11 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         work(options, connector, &mut peer, cancelled, &mut view, &requested, &link),
     ));
     let (result, settings) = if let Some((service, account)) = service.zip(account) {
-        let (result, completion) = Box::pin(
-            service
-                .with_account(account)
-                .with_screen_camera(&screen)
-                .scope_with_grant(work, || link.status(), || link.health.mcp_grant()),
-        )
+        let (result, completion) = Box::pin(service.with_account(account).scope_with_grant(
+            work,
+            || link.status(),
+            || link.health.mcp_grant(),
+        ))
         .await;
         (result, Some(completion))
     } else {

@@ -5,6 +5,9 @@ pub(crate) mod remote_start;
 #[path = "pairing/sign_in.rs"]
 mod sign_in;
 mod snapshot;
+pub(crate) use snapshot::OwnCamera;
+#[cfg(test)]
+pub(crate) use snapshot::own_tests;
 #[path = "speaker/control.rs"]
 mod speaker;
 #[cfg(test)]
@@ -92,9 +95,16 @@ pub(crate) struct Runtime {
     desired: watch::Receiver<Desired>,
     status: watch::Sender<Status>,
     bound: sign_in::Bound,
+    /// The paired endpoint id, while this Echo is paired.
+    own: watch::Sender<Option<String>>,
 }
 
 impl Runtime {
+    /// The agent's view of this endpoint's camera. Take it after `bind_camera`.
+    pub(crate) fn own_camera(&self) -> OwnCamera {
+        OwnCamera::new(self.transport.camera.clone(), self.own.subscribe())
+    }
+
     #[cfg(target_os = "android")]
     pub(crate) fn bind_camera(&mut self, exchange: echo_screen_server::Camera, id: String) {
         self.transport.camera.source = Some(Arc::new(snapshot::NativeCamera::new(exchange, id)));
@@ -140,6 +150,7 @@ impl Runtime {
                 desired,
                 status,
                 bound: sign_in::Bound::default(),
+                own: watch::channel(None).0,
             },
             control,
         )
@@ -208,6 +219,7 @@ impl Runtime {
     }
 
     async fn clear(&self, store: &mut Option<Arc<EndpointRegistration>>) {
+        self.own.send_replace(None);
         let status = match self.store(store) {
             Ok(store) if store.unlink().await.is_ok() => Status::Off,
             _ => Status::ClearFailed,
@@ -243,6 +255,7 @@ impl Runtime {
             });
             self.status.send_replace(status);
         } else {
+            self.own.send_replace(None);
             self.status.send_if_modified(|status| {
                 if matches!(status, Status::Off | Status::ClearFailed) {
                     return false;
@@ -269,6 +282,7 @@ impl Runtime {
             return Ok(status);
         }
         let install = store.installation().await.ok_or(AuthError::Storage)?;
+        self.own.send_replace(install.endpoint_id.clone());
         // Only a refresh after pairing mints tokens with the auth-link claim.
         tokens.refresh_installation().await?;
         let device_id = store.device_id().await;
@@ -360,6 +374,7 @@ impl Runtime {
             match read {
                 Ok(Some(endpoint_id)) => {
                     self.transport.route_found();
+                    self.own.send_replace(Some(endpoint_id.clone()));
                     let stored = store.remember_endpoint(link, endpoint_id).await.is_ok();
                     result = if stored { "found" } else { "unsaved" };
                     break;

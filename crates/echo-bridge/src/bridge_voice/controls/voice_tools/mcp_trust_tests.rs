@@ -331,3 +331,41 @@ async fn t3_mcp_configured_oauth_refuses_missing_invalid_untrusted_and_wrong_hos
 
 #[path = "settings_admission.rs"]
 mod settings_admission;
+
+#[tokio::test(start_paused = true)]
+async fn t3_portos_own_snapshot_is_served_locally_and_other_targets_reach_portos() {
+    use crate::bridge_endpoint::own_tests::{COMPACT, FRAME, FULL, OTHER, own_camera};
+    drive(async {
+        let peer = TlsPeer::with_scopes(false, echo_config::McpConfig::default().scopes).await;
+        let screen = Screen::bind(None).await.unwrap();
+        let path = peer.directory.path().join("trace");
+        let mut trace = Trace::open(&path, "api_key").unwrap();
+        let (own, camera) = own_camera(Some(FULL));
+        let mut tools = Tools::new(&peer.config, Arc::new(|| 0)).with_own_camera(Some(own));
+        tools.open(&peer.config, &screen, &mut trace, None).await.unwrap();
+        relink(tools.runtime.as_ref().unwrap()).await;
+        let host = tools.host.as_ref().unwrap();
+        let snapshot =
+            |id: &str| json!({"id":id,"message":"snapshot/get-snapshot@1.0","payload":{},"waitForResult":true});
+        let local = host.call_tool("control", snapshot(COMPACT), "1:t1:u1:a").await.unwrap();
+        assert!(!local.is_error);
+        assert_eq!(
+            local.content[1],
+            json!({"type":"image","data":FRAME,"mimeType":"image/jpeg"})
+        );
+        assert_eq!(camera.captures(), 1);
+        // The peer answers the first control after one link with a scope refusal.
+        let forwarded = host.call_tool("control", snapshot(OTHER), "1:t1:u1:b").await.unwrap();
+        assert!(forwarded.is_error);
+        assert_eq!(camera.captures(), 1);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains(FRAME));
+        assert_eq!(raw.matches("\"endpoint.snapshot_local\"").count(), 1);
+        tools.close().await;
+        assert_eq!(
+            peer.finish().await,
+            json!({"link":1,"token":1,"catalog":0,"query":0,"control":1})
+        );
+    })
+    .await;
+}

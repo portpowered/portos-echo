@@ -36,6 +36,7 @@ pub(super) struct Mcp {
     receipts: Option<PortosReceipts>,
     grant: Option<Arc<bridge_mcp::Grant>>,
     portos_permissions: Option<PortosPermissions>,
+    own_camera: Option<crate::bridge_endpoint::OwnCamera>,
 }
 
 impl Mcp {
@@ -55,6 +56,7 @@ impl Mcp {
             receipts,
             grant,
             portos_permissions,
+            own_camera: None,
         }
     }
 
@@ -69,6 +71,13 @@ impl Mcp {
             if !permissions.permits(name, scopes.as_deref()) {
                 return Err(ToolError::Denied);
             }
+        }
+        // A linked, permitted snapshot of this Echo is served by its own camera.
+        if let Some(own) = &self.own_camera
+            && grant.link_status() == LinkStatusV1::Linked
+            && let Some((target, payload)) = own.admits(name, &args)
+        {
+            return Ok(own.serve(target, payload, Some(&self.trace)).await);
         }
         let generation = grant.scope_generation().map_err(|_| ToolError::Transport)?;
         match client.call(name, args).await {
@@ -208,6 +217,7 @@ pub(super) struct Tools {
     runtime: Option<bridge_mcp::Runtime>,
     shared_grant: Option<Arc<bridge_mcp::Grant>>,
     portos_permissions: Option<PortosPermissions>,
+    own_camera: Option<crate::bridge_endpoint::OwnCamera>,
     trace: Option<Trace>,
 }
 
@@ -229,8 +239,14 @@ impl Tools {
             runtime: None,
             shared_grant: None,
             portos_permissions: None,
+            own_camera: None,
             trace: None,
         }
+    }
+
+    pub(super) fn with_own_camera(mut self, camera: Option<crate::bridge_endpoint::OwnCamera>) -> Self {
+        self.own_camera = camera;
+        self
     }
 
     pub(super) fn with_portos_permissions(mut self, permissions: Option<PortosPermissions>) -> Self {
@@ -272,14 +288,16 @@ impl Tools {
                 .map_err(|_| Error::Input)
             })
             .transpose()?;
+        let mut mcp = Mcp::new(
+            client,
+            trace.clone(),
+            config.mcp.server.first(),
+            self.grant(),
+            self.portos_permissions.clone(),
+        );
+        mcp.own_camera.clone_from(&self.own_camera);
         let host = Policy::new(
-            Mcp::new(
-                client,
-                trace.clone(),
-                config.mcp.server.first(),
-                self.grant(),
-                self.portos_permissions.clone(),
-            ),
+            mcp,
             &self.allowed,
             &config.audit.log_dir,
             screen.approvals.clone(),
