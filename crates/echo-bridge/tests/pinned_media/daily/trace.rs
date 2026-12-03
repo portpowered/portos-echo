@@ -1,7 +1,10 @@
 //! T3: configured bridge executable, real WebRTC peer and local provider/MCP.
 use super::*;
 use std::io::Write as _;
-use tokio::{io::AsyncReadExt as _, net::TcpListener};
+use tokio::{
+    io::AsyncReadExt as _,
+    net::{TcpListener, TcpStream},
+};
 use voice::{
     api_home,
     runner_skills::{acknowledge_cut, admit_journey, drive_peer, tick_clock},

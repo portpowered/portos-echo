@@ -301,11 +301,7 @@ async fn interrupted(fault: &'static str) {
     let mut screen = super::lifecycle::paired_screen(&path).await;
     wake.send(()).unwrap();
     first_frame.await.unwrap();
-    assert_eq!(screen.next().await.unwrap()["state"]["state"], "listening");
-    if fault == "shutdown" {
-        provider.tick().await.unwrap();
-    }
-    interrupt_control(binary, &root.0, &mut screen, fault).await;
+    interrupt_while_listening(&mut provider, binary, &root.0, &mut screen, fault).await;
     interrupted_cleanup(bridge, collected, &path, fault).await;
     let frames = satellite.await.unwrap();
     interrupted_frames(fault, frames);
@@ -318,6 +314,20 @@ async fn interrupted(fault: &'static str) {
         "T3-WAKE {fault}: frames={frames}; no success; child/socket/home released"
     )
     .unwrap();
+}
+
+async fn interrupt_while_listening(
+    provider: &mut provider::Provider,
+    binary: &Path,
+    root: &Path,
+    screen: &mut Screen,
+    fault: &str,
+) {
+    assert_eq!(screen.next().await.unwrap()["state"]["state"], "listening");
+    if fault == "shutdown" {
+        provider.tick().await.unwrap();
+    }
+    interrupt_control(binary, root, screen, fault).await;
 }
 
 async fn verify_interrupted_provider(provider: provider::Provider, fault: &str) {

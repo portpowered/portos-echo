@@ -24,17 +24,7 @@ async fn replace_after_playback(fixture: &EmbeddedVoice, delegated: bool) {
     let address = screen_address(&root.join("trace"), 0).await;
     wake(&mut satellite).await;
     let media = provider.answer().await;
-    receive_playback(&mut satellite, provider.send(json!({"transcripts":true}))).await;
-    if delegated {
-        provider.hold_delegation().await;
-    }
-    fixture.assert_owned();
-    save_during_playback(root, address).await;
-    bridge_short::send(&mut satellite, "played", json!({})).await;
-    if delegated {
-        pending_delegation(fixture, address).await;
-        provider.release_delegation().await;
-    }
+    release_playback(fixture, address, &mut provider, &mut satellite, delegated).await;
     played_receipt(&mut process).await;
     finish_generation(root, &fixture.satellite, &mut process, Finish::Replace, (pid, identity)).await;
     stop_media(media).await;
@@ -44,6 +34,26 @@ async fn replace_after_playback(fixture: &EmbeddedVoice, delegated: bool) {
         assert_delegation_before_exec(root, &mut provider).await;
     }
     provider.close().await;
+}
+
+async fn release_playback(
+    fixture: &EmbeddedVoice,
+    address: SocketAddr,
+    provider: &mut Provider,
+    satellite: &mut TcpStream,
+    delegated: bool,
+) {
+    receive_playback(satellite, provider.send(json!({"transcripts":true}))).await;
+    if delegated {
+        provider.hold_delegation().await;
+    }
+    fixture.assert_owned();
+    save_during_playback(fixture.root(), address).await;
+    bridge_short::send(satellite, "played", json!({})).await;
+    if delegated {
+        pending_delegation(fixture, address).await;
+        provider.release_delegation().await;
+    }
 }
 
 async fn assert_replaced(root: &Path, process: &mut Process) {
@@ -134,11 +144,15 @@ async fn cancelled(fixture: &EmbeddedVoice, finish: Finish) {
     process.collect(exit).await;
     stop_media(media).await;
     assert_eq!(process.stderr().await, stderr);
+    assert_cancelled(fixture);
+    provider.close().await;
+}
+
+fn assert_cancelled(fixture: &EmbeddedVoice) {
     fixture.assert_released();
     let events = fixture.trace_events();
     assert_eq!(events.iter().filter(|event| *event == "settings.saved").count(), 2);
     assert!(!events.iter().any(|event| event == ATTEMPT));
-    provider.close().await;
 }
 
 async fn cancel_during_playback(
