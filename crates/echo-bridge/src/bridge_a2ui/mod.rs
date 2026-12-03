@@ -78,10 +78,21 @@ impl A2ui {
         }
     }
 
-    /// Trace from now on, starting with what the runner is offered.
+    /// Trace from now on.
     pub(crate) fn attach_trace(&self, trace: Trace) {
         *self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner) = Some(trace);
+    }
+
+    /// `a2ui.catalog`: this call is offered the screen tools. A headless
+    /// bridge is never offered them, so its trace has no such row.
+    pub(crate) fn offered(&self) {
         self.trace("a2ui.catalog", json!({ "map": false }));
+    }
+
+    /// A page that draws A2UI (a stream opened with `a2ui=1`) is attached now.
+    /// The runner is offered the screen tools only then (design 4.4).
+    pub(crate) async fn attached(&self) -> bool {
+        self.inner.sender.wanted().await
     }
 
     /// Trace rows are best effort: a full disk never stops the screen.

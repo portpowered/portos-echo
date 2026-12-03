@@ -221,6 +221,9 @@ export async function openPage(t, browser, bridge, { stubs = {}, init } = {}) {
         actions: "/actions?token=" + PAIRING,
     });
     await page.goto(bridge.origin + "/?" + query);
+    // The first state frame arrives on the a2ui=1 stream: the page is attached,
+    // so a wake after this is offered the screen tools (design 4.4).
+    await page.locator("[data-ui-state]").waitFor();
     await page.evaluate(() => document.fonts.ready);
     async function posted(match) {
         for (;;) {

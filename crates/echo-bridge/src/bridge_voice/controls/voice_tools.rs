@@ -268,7 +268,14 @@ impl Tools {
         // Link can complete through the operator endpoint before the first wake.
         // Discovery occurs once, before thread/start, and never grants authority.
         let mut local = session_specs().to_vec();
-        local.extend(self.a2ui.iter().flat_map(|_| A2ui::specs()));
+        // Screen tools only while a page that draws A2UI is attached at
+        // thread/start; a headless screen cannot honour them (4.4).
+        if let Some(a2ui) = &self.a2ui
+            && a2ui.attached().await
+        {
+            a2ui.offered();
+            local.extend(A2ui::specs());
+        }
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));

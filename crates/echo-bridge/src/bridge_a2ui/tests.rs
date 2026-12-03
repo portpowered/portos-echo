@@ -9,16 +9,19 @@ const PICTURE: &str = "https://images.e2e.test/panda-1.png"; // lint-rules: allo
 
 struct World {
     a2ui: A2ui,
-    _server: echo_screen_server::ScreenServer,
+    server: echo_screen_server::ScreenServer,
+    _states: mpsc::Sender<echo_screen_contract::UiState>,
     trace: std::path::PathBuf,
     _root: tempfile::TempDir,
 }
 
 async fn world(idle: u32) -> World {
+    // The state sender stays open: a server whose states end drains its streams.
+    let (states, receiver) = mpsc::channel(1);
     let server = echo_screen_server::serve(
         ([127, 0, 0, 1], 0).into(),
         Secret::new("synthetic-a2ui-pair".into()),
-        mpsc::channel(1).1,
+        receiver,
     )
     .await
     .unwrap();
@@ -28,7 +31,8 @@ async fn world(idle: u32) -> World {
     a2ui.attach_trace(Trace::open(&trace, "api_key").unwrap());
     World {
         a2ui,
-        _server: server,
+        server,
+        _states: states,
         trace,
         _root: root,
     }
@@ -91,8 +95,7 @@ fn action(name: &str, surface: &str, context: &Value) -> ClientMessage {
 #[tokio::test]
 async fn render_keeps_one_replayable_surface_and_traces_only_structure() {
     let world = world(300).await;
-    let catalog = world.rows("a2ui.catalog");
-    assert_eq!((catalog.len(), catalog[0]["map"].clone()), (1, json!(false)));
+    assert_eq!(world.rows("a2ui.catalog"), Vec::<Value>::new(), "nothing offered yet");
     let (content, failed) = world.render(gallery("pandas")).await;
     assert_eq!((content, failed), (json!({"surface_id":"pandas"}), false));
     let replay = world.replay().await;
@@ -325,4 +328,30 @@ fn an_action_text_fits_a_session_s_first_text() {
         route::text(&report(json!({"notes":"x".repeat(3000)})), &big),
         "Screen action next_step on surface recipe. Context and screen data: too large to include."
     );
+}
+
+#[tokio::test]
+async fn only_a_page_that_draws_a2ui_attaches_the_screen_tools() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let world = world(300).await;
+    let addr = world.server.bound_addr;
+    let open = |query: &'static str| async move {
+        let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let head = format!("GET /events?token=synthetic-a2ui-pair{query} HTTP/1.1\r\nHost: local\r\n\r\n");
+        socket.write_all(head.as_bytes()).await.unwrap();
+        let mut stream = BufReader::new(socket);
+        let mut status = String::new();
+        stream.read_line(&mut status).await.unwrap();
+        assert_eq!(status.trim_end(), "HTTP/1.1 200 OK");
+        stream
+    };
+    assert!(!world.a2ui.attached().await, "no page");
+    let plain = open("").await;
+    assert!(!world.a2ui.attached().await, "a page that does not draw A2UI");
+    let page = open("&a2ui=1").await;
+    assert!(world.a2ui.attached().await);
+    world.a2ui.offered();
+    let catalog = world.rows("a2ui.catalog");
+    assert_eq!((catalog.len(), catalog[0]["map"].clone()), (1, json!(false)));
+    drop((plain, page));
 }

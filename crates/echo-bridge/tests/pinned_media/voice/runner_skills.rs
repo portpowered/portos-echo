@@ -339,7 +339,6 @@ pub(super) fn declarations(enabled: bool, mcp: Option<&str>) -> Vec<Value> {
         json!({"name":"end_session","description":"End this voice session now, stopping any reply and work still in progress.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
     ];
-    tools.extend(screen_tools());
     if enabled {
         tools.push(json!({"name":"read_skill","description":"Read the Markdown body of an enabled owner skill.",
             "inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}));

@@ -343,18 +343,3 @@ fn binary() -> std::path::PathBuf {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 mod startup;
-
-/// The runner's screen tools: every fixture here serves a screen, so its
-/// catalog follows the session builtins with them (design a2ui-screen 4.4).
-fn screen_tools() -> [Value; 3] {
-    [
-        json!({"name":"screen_render","description":"Show content on the Echo's 960x600 touch screen as A2UI 1.0 server messages (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction), applied in order. One surface at a time: a new createSurface replaces the open one. The screen has no keyboard and never opens links. Returns the surface id, or the first validation error to fix.",
-            "inputSchema":{"type":"object","properties":{"messages":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object"}}},
-                "required":["messages"],"additionalProperties":false}}),
-        json!({"name":"screen_close","description":"Close the surface on the Echo's screen; the face returns.",
-            "inputSchema":{"type":"object","properties":{"surface_id":{"type":"string"}},"additionalProperties":false}}),
-        json!({"name":"screen_control","description":"Control the surface on the Echo's screen: next or previous picture of a Gallery, close it, or pause or play its video or audio.",
-            "inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["next","previous","close","pause","play"]}},
-                "required":["action"],"additionalProperties":false}}),
-    ]
-}
