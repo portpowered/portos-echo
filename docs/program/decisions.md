@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 3
 status: active; decision log. Newest first within each list
 ---
 
@@ -19,6 +19,14 @@ On 2026-12-02 the owner answered the open questions of the
 bottom of the screen, as `screen.captions`, on by default. The strip shows the last two sentences.
 The user's own words are never shown, for now. Chinese gets pinyin with tone marks and Korean gets
 Revised Romanization over hangul. The reading dictionaries are built into the binary, not downloaded.
+
+On 2026-12-03 the owner asked that the captions plan prove the feature end to end before product
+code: a one-command full-stack test of the real voice path, screen server and page in headless
+Chromium, run in CI and extended by every phase, plus a T5 device recipe with a trace checker and a
+visual rubric for Ring snapshots, and armv7 size and memory figures. Section 7 of the
+[agent captions plan](../design/2026-12-02-agent-captions.md) now holds them. The owner also moved
+the captions work to one direct subagent rather than factory lanes. Phase 0's licence check chose
+IPADIC, Unihan and the MIT phrase-pinyin table with no new crate (section 3.1).
 
 On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
 current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
