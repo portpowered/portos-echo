@@ -311,4 +311,40 @@ mod tests {
         headers.insert(CAPTURE, report.parse().unwrap());
         assert_eq!(Metadata::read(&headers).err(), Some(StatusCode::BAD_REQUEST));
     }
+
+    #[test]
+    fn camera_wire_signs_the_decoded_size_and_luma_with_the_capture_report() {
+        let key: [u8; 32] = Sha256::digest(b"synthetic-screen-pair").into();
+        let vectors = include_str!("../../../../tests/echo-screen/camera-vectors.tsv");
+        let line = vectors.lines().find(|line| line.contains(";luma_sd=")).unwrap();
+        let fields: Vec<_> = line.split('\t').collect();
+        let mut proof = [0_u8; 32];
+        hex::decode_to_slice(fields[0], &mut proof).unwrap();
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("content-type", fields[4]),
+            (WIDTH, fields[5]),
+            (HEIGHT, fields[6]),
+            (SAMPLED_AT, fields[7]),
+            (CAPTURE, fields[9]),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+        }
+        let jpeg = [0xFF_u8, 0xD8, 0xFF, 0xD9];
+        let signed = Metadata::read(&headers).unwrap();
+        assert!(signed.verify(&key, fields[3], &proof, fields[3], &jpeg));
+        let sample = signed.result(Bytes::copy_from_slice(&jpeg)).unwrap().unwrap();
+        let image = sample.capture.unwrap().image.unwrap();
+        assert_eq!(
+            (image.decoded_width, image.decoded_height, image.luma_mean, image.luma_sd),
+            (1440, 1080, 118, 52)
+        );
+        let changed = fields[9].replace("luma_mean=118", "luma_mean=119");
+        headers.insert(CAPTURE, changed.parse().unwrap());
+        assert!(
+            !Metadata::read(&headers)
+                .unwrap()
+                .verify(&key, fields[3], &proof, fields[3], &jpeg)
+        );
+    }
 }

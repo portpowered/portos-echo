@@ -225,6 +225,7 @@ interface StillCapture {
                     if (result == null) return;
                     capture.captured = arrived;
                     capture.encoded = Math.max(arrived, elapsed());
+                    capture.health = result.health;
                     taken = result;
                     report();
                 });
@@ -319,30 +320,38 @@ interface StillCapture {
         final Failure failure;
         /** The still's exposure and timing report, or null when none was taken. */
         final Capture capture;
+        /** The sent JPEG decoded back on the device, or null when the reader did not check it. */
+        final Health health;
 
-        private Result(byte[] jpeg, int width, int height, long sampledAt, Failure failure, Capture capture) {
+        private Result(byte[] jpeg, int width, int height, long sampledAt, Failure failure, Capture capture,
+                Health health) {
             this.jpeg = jpeg;
             this.width = width;
             this.height = height;
             this.sampledAt = sampledAt;
             this.failure = failure;
             this.capture = capture;
+            this.health = health;
         }
 
         Result reported(Capture report) {
-            return failure != null ? this : new Result(jpeg, width, height, sampledAt, null, report);
+            return failure != null ? this : new Result(jpeg, width, height, sampledAt, null, report, health);
         }
 
         static Result jpeg(byte[] data, int width, int height, long sampledAt) {
+            return jpeg(data, width, height, sampledAt, null);
+        }
+
+        static Result jpeg(byte[] data, int width, int height, long sampledAt, Health health) {
             if (width < 1 || width > 1920 || height < 1 || height > 1080
                     || data.length < 1 || data.length > CameraWire.MAX_JPEG || sampledAt < 0) {
                 return failure(Failure.CAMERA);
             }
-            return new Result(data, width, height, sampledAt, null, null);
+            return new Result(data, width, height, sampledAt, null, null, health);
         }
 
         static Result failure(Failure failure) {
-            return new Result(null, 0, 0, 0, failure, null);
+            return new Result(null, 0, 0, 0, failure, null, null);
         }
     }
 
@@ -364,6 +373,7 @@ interface StillCapture {
         long encoded;
         int sourceWidth;
         int sourceHeight;
+        Health health;
 
         static String ae(Integer state) {
             return state == null || state < 0 || state >= AE.length ? "unknown" : AE[state];
@@ -373,7 +383,47 @@ interface StillCapture {
             return "ae=" + ae + ";warmup=" + warmup + ";frames=" + frames + ";exposure_ns=" + exposureNs
                     + ";iso=" + iso + ";open_ms=" + open + ";configured_ms=" + configured + ";settled_ms=" + settled
                     + ";captured_ms=" + captured + ";encoded_ms=" + encoded + ";source=" + sourceWidth + "x"
-                    + sourceHeight;
+                    + sourceHeight + (health == null ? "" : health.fields());
+        }
+    }
+
+    /**
+     * The sent JPEG decoded back on the device: its pixel size and the mean and spread of luma
+     * over a sample grid. Numbers only; the pixels are dropped after measuring.
+     */
+    final class Health {
+        /** One sample per this many pixels, across and down. */
+        static final int STEP = 4;
+        final int width;
+        final int height;
+        final int lumaMean;
+        final int lumaSd;
+
+        private Health(int width, int height, int lumaMean, int lumaSd) {
+            this.width = width;
+            this.height = height;
+            this.lumaMean = lumaMean;
+            this.lumaSd = lumaSd;
+        }
+
+        /** BT.601 luma of each ARGB sample; the mean and standard deviation round down. */
+        static Health measure(int width, int height, int[] argb, int count) {
+            if (width < 1 || height < 1 || count < 1 || count > argb.length) return null;
+            long sum = 0;
+            long squares = 0;
+            for (int i = 0; i < count; i++) {
+                int pixel = argb[i];
+                long luma = (77L * ((pixel >> 16) & 0xff) + 150L * ((pixel >> 8) & 0xff) + 29L * (pixel & 0xff)) >> 8;
+                sum += luma;
+                squares += luma * luma;
+            }
+            double mean = (double) sum / count;
+            double variance = Math.max(0, (double) squares / count - mean * mean);
+            return new Health(width, height, (int) mean, (int) Math.sqrt(variance));
+        }
+
+        String fields() {
+            return ";decoded=" + width + "x" + height + ";luma_mean=" + lumaMean + ";luma_sd=" + lumaSd;
         }
     }
 
