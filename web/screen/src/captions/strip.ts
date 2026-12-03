@@ -92,6 +92,14 @@ export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
             lines.some((line) => line.segments.some((s) => s.kind === "ruby")),
         );
         place(strip);
+        // Two sentences that need more than two lines: the older one goes
+        // whole rather than showing its tail. One sentence that needs more
+        // keeps its newest words.
+        while (
+            strip.childElementCount > 1 &&
+            strip.scrollHeight > strip.clientHeight + 1
+        )
+            strip.firstElementChild?.remove();
         strip.setAttribute("data-shown", "");
     }
     const captions = new Captions(show);

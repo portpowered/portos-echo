@@ -89,7 +89,8 @@ for await (const command of createInterface({ input: process.stdin })) {
         await page.waitForFunction(() => {
             const strip = document.querySelector(".caption-strip");
             return (
-                strip.hasAttribute("data-shown") || strip.childElementCount === 0
+                strip.hasAttribute("data-shown") ||
+                strip.childElementCount === 0
             );
         });
         await page.evaluate(() =>
