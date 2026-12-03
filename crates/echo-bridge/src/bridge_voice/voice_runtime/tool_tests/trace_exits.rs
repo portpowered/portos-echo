@@ -1,11 +1,10 @@
-//! T3: actual configured owner exits, controlled child/media, real dispatcher/MCP.
+//! T3: actual configured owner exits, typed Codex and controlled media, real dispatcher/MCP.
 use super::*;
 
 #[tokio::test]
-#[ignore = "T3 controlled child and loopback MCP"]
 async fn delegation_trace_configured_native_managed_exits_close_once_without_effects() {
     for cause in [
-        "child",
+        "disconnected",
         "failed",
         "error",
         "closed",
@@ -15,24 +14,21 @@ async fn delegation_trace_configured_native_managed_exits_close_once_without_eff
         "media",
         "kill",
     ] {
-        let fixture = Fixture::new("chatgpt");
-        journey(&fixture, cause).await;
+        journey(cause).await;
     }
 }
 
 #[tokio::test]
-#[ignore = "T3 controlled child and loopback MCP"]
 async fn delegation_trace_configured_native_session_ceiling_keeps_first_outcome() {
-    let fixture = Fixture::new("chatgpt");
-    journey(&fixture, "timeout").await;
+    journey("timeout").await;
 }
 
-async fn journey(fixture: &Fixture, cause: &str) {
-    std::fs::write(fixture.home.join("mode"), format!("tool-trace-exit-{cause}")).unwrap();
+async fn journey(cause: &'static str) {
+    let fixture = Fixture::new(Scenario::Exit(cause));
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = config(fixture, spoof.url());
+    let mut config = fixture.config(spoof.url());
     if cause == "timeout" {
         config.voice.session_max_seconds = 1;
     }
@@ -46,7 +42,7 @@ async fn journey(fixture: &Fixture, cause: &str) {
     )
     .unwrap();
     let (stop, stopping) = tokio::sync::oneshot::channel();
-    let work = prepared.execute(
+    let work = fixture.launch(prepared.execute(
         FakeConnector::new(observer.clone()),
         async || {
             let mut peer = media(&closed);
@@ -57,26 +53,19 @@ async fn journey(fixture: &Fixture, cause: &str) {
         async {
             stopping.await.unwrap();
         },
-    );
-    let inspect = inspect(fixture, cause, &observer, &lost, stop);
+    ));
+    let inspect = inspect(&fixture, cause, &observer, &lost, stop);
     let (outcome, ()) = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
         tokio::join!(work, inspect)
     }))
     .await
     .unwrap();
-    assert_eq!(
-        outcome,
-        if cause == "kill" {
-            Err(echo_bridge::Error::Control)
-        } else {
-            Ok(())
-        }
-    );
+    assert_eq!(outcome, if cause == "kill" { Err(Error::Control) } else { Ok(()) });
     assert_eq!(closed.load(Ordering::SeqCst), 1);
     assert_eq!(observer.commands().last(), Some(&echo_link::fake::Command::Close));
-    assert_rows(fixture, cause);
+    assert_rows(&fixture, cause);
     assert_eq!(spoof.snapshot().unwrap().calls.len(), 0);
-    super::super::host::released(fixture).await;
+    fixture.released(1);
     spoof.shutdown().await.unwrap();
 }
 
@@ -88,10 +77,10 @@ async fn inspect(
     stop: tokio::sync::oneshot::Sender<()>,
 ) {
     let address = screen_address(&fixture.directory.path().join("tool-trace"), 0).await;
-    let (mut control, mut screen) = ready(fixture, address).await;
+    let mut screen = ready(address).await;
     observer.wake("native trace exit", vec![]);
     wait(fixture, "delegation.created").await;
-    control.write_all(b"exit").await.unwrap();
+    fixture.peer.release_exit.notify_one();
     let mut stop = Some(stop);
     match cause {
         "shutdown" => stop.take().unwrap().send(()).unwrap(),
@@ -124,7 +113,7 @@ async fn settle(fixture: &Fixture, cause: &str, observer: &Observer, stop: Optio
         observer.finish(Ok(()));
         return;
     }
-    let recovering = matches!(cause, "child" | "error" | "closed" | "malformed" | "media");
+    let recovering = matches!(cause, "disconnected" | "error" | "closed" | "malformed" | "media");
     if recovering {
         // Release the fake playback/capture before awaiting real recovery.
         observer.finish(Ok(()));
@@ -150,9 +139,9 @@ async fn release(observer: &Observer) {
     observer.finish(Ok(()));
 }
 
-async fn expire(fixture: &Fixture, screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
-    while bridge_wire_screen::state(screen).await["state"] != "approval" {}
-    let clock = bridge_short::ReadyClock::new();
+async fn expire(fixture: &Fixture, screen: &mut Screen) {
+    while screen_state(screen).await["state"] != "approval" {}
+    let clock = super::super::Clock::hold();
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(1)).await;
     wait(fixture, "delegation.resolved").await;
@@ -195,7 +184,7 @@ fn assert_rows(fixture: &Fixture, cause: &str) {
 
 fn expected(cause: &str) -> (&str, Option<&str>) {
     match cause {
-        "child" => ("failed", Some("app_server_exit")),
+        "disconnected" => ("failed", Some("app_server_exit")),
         "failed" => ("failed", Some("turn_failed")),
         "error" => ("failed", Some("realtime_error")),
         "closed" => ("failed", Some("realtime_closed")),

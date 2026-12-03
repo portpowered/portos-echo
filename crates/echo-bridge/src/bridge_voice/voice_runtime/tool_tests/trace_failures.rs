@@ -2,15 +2,13 @@
 use super::*;
 
 #[tokio::test]
-#[ignore = "T3 requires local Python"]
 async fn delegation_trace_configured_declined_and_failed_tools_resolve_once_without_retry() {
     for (accepted, payloads) in [(false, true), (true, true), (false, false), (true, false)] {
-        let fixture = Fixture::new("chatgpt");
-        std::fs::write(fixture.home.join("mode"), "tool-trace-approval").unwrap();
+        let fixture = Fixture::new(Scenario::TraceApproval);
         let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
             .await
             .unwrap();
-        let mut config = config(&fixture, spoof.url());
+        let mut config = fixture.config(spoof.url());
         config.trace.payloads = payloads;
         let output = generation(&fixture, config, 0, Some(accepted)).await;
         assert_eq!(output["success"], false);

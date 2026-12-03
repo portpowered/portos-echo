@@ -2,18 +2,16 @@
 use super::*;
 
 #[tokio::test]
-#[ignore = "T3 controlled children and loopback MCP"]
 async fn delegation_trace_configured_isolates_owners_turns_and_replaced_generations() {
     tokio::join!(owner("synthetic-left"), owner("synthetic-right"));
 }
 
 async fn owner(server: &str) {
-    let fixture = Fixture::new("chatgpt");
-    std::fs::write(fixture.home.join("mode"), "tool-trace-isolation").unwrap();
+    let fixture = Fixture::new(Scenario::Isolation);
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let mut config = config(&fixture, spoof.url());
+    let mut config = fixture.config(spoof.url());
     config.mcp.server[0].name = server.into();
     for generation_number in 0..2 {
         let result = generation(&fixture, config.clone(), 0, None).await;
@@ -22,11 +20,9 @@ async fn owner(server: &str) {
         // external identities produce fresh diagnostic rows, never replayed MCP.
         assert_eq!(spoof.snapshot().unwrap().calls.len(), 2);
         assert_rows(&fixture, server);
-        // The first owner has fully reaped and released its home. Reusing the
+        // The first owner has fully shut down and released its home. Reusing the
         // same external IDs must start fresh state in the next generation.
         std::fs::remove_file(fixture.directory.path().join("tool-trace")).unwrap();
-        std::fs::remove_file(fixture.home.join("tool-result")).unwrap();
-        std::fs::remove_file(fixture.home.join("peer-port")).unwrap();
     }
     spoof.shutdown().await.unwrap();
 }
