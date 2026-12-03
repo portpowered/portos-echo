@@ -12,7 +12,7 @@ pub(crate) mod http;
 mod report;
 mod wire;
 
-pub use report::CaptureReport;
+pub use report::{CaptureReport, ImageHealth};
 
 const STALE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3);
 

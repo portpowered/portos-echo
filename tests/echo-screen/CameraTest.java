@@ -44,14 +44,51 @@ public final class CameraTest {
         check(wire.result(nonce, "application/json", "", "", "", busy, null)
                 .equals(vectors.get(4).split("\t")[0]));
         capture(wire, nonce, vectors.get(5).split("\t"));
+        health(wire, nonce, vectors.get(6).split("\t"));
         replay(wire, sse(vectors.get(1)), sse(vectors.get(2)));
         pairing();
-        System.out.println("camera JVM: signed vectors and capture report, replay refusal, pairing");
+        System.out.println("camera JVM: signed vectors, capture report and decoded luma, replay refusal, pairing");
     }
 
     /** The capture report is signed after the digest; dropping or changing it breaks the proof. */
     private static void capture(CameraWire wire, String nonce, String[] vector) throws Exception {
         byte[] jpeg = {(byte) 255, (byte) 216, (byte) 255, (byte) 217};
+        StillCapture.Capture report = report();
+        check(report.header().equals(vector[9]));
+        check(wire.result(nonce, "image/jpeg", "1440", "1080", "125", jpeg, report.header()).equals(vector[0]));
+        check(!wire.result(nonce, "image/jpeg", "1440", "1080", "125", jpeg, null).equals(vector[0]));
+        check("unknown".equals(StillCapture.Capture.ae(null)) && "unknown".equals(StillCapture.Capture.ae(9)));
+        StillCapture.Result taken = StillCapture.Result.jpeg(jpeg, 1440, 1080, 125).reported(report);
+        check(taken.capture == report && taken.jpeg == jpeg && taken.health == null);
+        StillCapture.Result failed = StillCapture.Result.failure(StillCapture.Failure.CAMERA);
+        check(failed.reported(report).capture == null);
+    }
+
+    /** The decoded size and luma of the sent JPEG follow the report and are signed with it. */
+    private static void health(CameraWire wire, String nonce, String[] vector) throws Exception {
+        byte[] jpeg = {(byte) 255, (byte) 216, (byte) 255, (byte) 217};
+        int dark = 0xff424242;
+        int light = 0xffaaaaaa;
+        StillCapture.Capture report = report();
+        report.health = StillCapture.Health.measure(1440, 1080, new int[] {dark, light, dark, light, 7}, 4);
+        check(report.health.lumaMean == 118 && report.health.lumaSd == 52);
+        check(report.header().equals(vector[9]));
+        check(wire.result(nonce, "image/jpeg", "1440", "1080", "125", jpeg, report.header()).equals(vector[0]));
+        StillCapture.Health black = StillCapture.Health.measure(4, 4, new int[] {0xff000000}, 1);
+        check(black.lumaMean == 0 && black.lumaSd == 0);
+        StillCapture.Health white = StillCapture.Health.measure(4, 4, new int[] {0xffffffff, 0xffffffff}, 2);
+        check(white.lumaMean == 255 && white.lumaSd == 0);
+        StillCapture.Health red = StillCapture.Health.measure(4, 4, new int[] {0xffff0000}, 1);
+        check(red.lumaMean == 76);
+        check(StillCapture.Health.measure(4, 4, new int[] {0}, 0) == null);
+        check(StillCapture.Health.measure(4, 4, new int[] {0}, 2) == null);
+        check(StillCapture.Health.measure(0, 4, new int[] {0}, 1) == null);
+        StillCapture.Health measured = StillCapture.Health.measure(1440, 1080, new int[] {dark}, 1);
+        StillCapture.Result taken = StillCapture.Result.jpeg(jpeg, 1440, 1080, 125, measured);
+        check(taken.health == measured && taken.reported(report).health == measured);
+    }
+
+    private static StillCapture.Capture report() {
         StillCapture.Capture report = new StillCapture.Capture();
         report.ae = StillCapture.Capture.ae(2);
         report.warmup = "converged";
@@ -65,14 +102,7 @@ public final class CameraTest {
         report.encoded = 1400;
         report.sourceWidth = 2560;
         report.sourceHeight = 1920;
-        check(report.header().equals(vector[9]));
-        check(wire.result(nonce, "image/jpeg", "1440", "1080", "125", jpeg, report.header()).equals(vector[0]));
-        check(!wire.result(nonce, "image/jpeg", "1440", "1080", "125", jpeg, null).equals(vector[0]));
-        check("unknown".equals(StillCapture.Capture.ae(null)) && "unknown".equals(StillCapture.Capture.ae(9)));
-        StillCapture.Result taken = StillCapture.Result.jpeg(jpeg, 1440, 1080, 125).reported(report);
-        check(taken.capture == report && taken.jpeg == jpeg);
-        StillCapture.Result failed = StillCapture.Result.failure(StillCapture.Failure.CAMERA);
-        check(failed.reported(report).capture == null);
+        return report;
     }
 
     private static String sse(String vector) {

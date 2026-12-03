@@ -177,10 +177,32 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
                 if (buffer.remaining() > limit) return Result.failure(Failure.CAMERA);
                 byte[] bytes = new byte[buffer.remaining()];
                 buffer.get(bytes);
-                if (!mode.scaled()) return Result.jpeg(bytes, image.getWidth(), image.getHeight(), sampledAt);
-                byte[] scaled = scale(bytes, mode);
-                return scaled == null ? Result.failure(Failure.CAMERA)
-                        : Result.jpeg(scaled, mode.outputWidth, mode.outputHeight, sampledAt);
+                byte[] sent = mode.scaled() ? scale(bytes, mode) : bytes;
+                Health health = sent == null ? null : measure(sent);
+                if (health == null) return Result.failure(Failure.CAMERA);
+                return Result.jpeg(sent, health.width, health.height, sampledAt, health);
+            }
+        }
+
+        /** Decode the JPEG that will be sent and measure it; a frame that does not decode fails. */
+        private static Health measure(byte[] jpeg) {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
+            if (decoded == null) return null;
+            try {
+                int width = decoded.getWidth();
+                int height = decoded.getHeight();
+                int[] row = new int[width];
+                int[] samples = new int[((width + Health.STEP - 1) / Health.STEP) * ((height + Health.STEP - 1) / Health.STEP)];
+                int count = 0;
+                for (int y = 0; y < height; y += Health.STEP) {
+                    decoded.getPixels(row, 0, width, 0, y, width, 1);
+                    for (int x = 0; x < width; x += Health.STEP) samples[count++] = row[x];
+                }
+                return Health.measure(width, height, samples, count);
+            } finally {
+                decoded.recycle();
             }
         }
 

@@ -182,6 +182,12 @@ async fn snapshot_traces_the_capture_report_and_size_never_the_frame() {
         encoded_ms: 1400,
         source_width: 2560,
         source_height: 1920,
+        image: Some(echo_screen_server::CameraImage {
+            decoded_width: 1440,
+            decoded_height: 1080,
+            luma_mean: 118,
+            luma_sd: 52,
+        }),
     });
     let mut camera = Camera::default();
     camera.source = Some(source.clone());
@@ -196,7 +202,8 @@ async fn snapshot_traces_the_capture_report_and_size_never_the_frame() {
     let size = STANDARD.decode(JPEG).unwrap().len();
     let capture = json!({"ae":"converged","warmup":"converged","frames":7,"exposure_ns":33_333_333,"iso":400,
         "open_ms":120,"configured_ms":310,"settled_ms":820,"captured_ms":1150,"encoded_ms":1400,
-        "source_width":2560,"source_height":1920});
+        "source_width":2560,"source_height":1920,
+        "image":{"decoded_width":1440,"decoded_height":1080,"luma_mean":118,"luma_sd":52}});
     for (row, capture) in rows.iter().zip([capture, Value::Null]) {
         let mut row = row.clone();
         row["elapsed_ms"] = json!(0);
