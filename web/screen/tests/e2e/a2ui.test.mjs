@@ -76,3 +76,45 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
     );
     await bridge.stop();
 });
+
+test("the bridge's screen takes A2UI messages on /a2ui/actions", async (t) => {
+    const bridge = await world(t);
+    const { page, streams } = await openPage(t, browser, bridge);
+    await page.locator('[data-ui-state="ready"]').waitFor();
+    assert.ok(
+        streams.length > 0 &&
+            streams.every(
+                (query) => new URLSearchParams(query).get("a2ui") === "1",
+            ),
+        "the page opts in with a2ui=1",
+    );
+    const action = JSON.stringify({
+        version: "1.0",
+        action: {
+            name: "echo.close",
+            surfaceId: "s1",
+            sourceComponentId: "echo.page",
+            timestamp: "2026-11-21T09:41:00.000Z",
+            context: {},
+        },
+    });
+    const post = (token, body, origin = bridge.origin) =>
+        fetch(bridge.origin + "/a2ui/actions?token=" + token, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Origin: origin },
+            body,
+        }).then((response) => response.status);
+    assert.deepEqual(
+        [
+            await post(bridge.pairing, action),
+            await post(
+                bridge.pairing,
+                '{"version":"1.0","callAgentFunction":{}}',
+            ),
+            await post("wrong-pairing", action),
+            await post(bridge.pairing, action, "http://127.0.0.1:1"),
+        ],
+        [204, 400, 401, 403],
+    );
+    await bridge.stop();
+});

@@ -14,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response, Sse},
     routing::{get, post},
 };
-use echo_screen_contract::UiAction;
+use echo_screen_contract::{UiAction, a2ui::ClientMessage};
 use futures_util::stream;
 use std::{convert::Infallible, sync::Arc};
 use tokio::sync::{Mutex, mpsc, watch};
@@ -23,6 +23,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 pub(super) struct HttpState {
     pub(crate) core: Arc<Mutex<Core>>,
     pub(crate) actions: mpsc::Sender<UiAction>,
+    pub(crate) a2ui: mpsc::Sender<ClientMessage>,
     pub(crate) stop: watch::Receiver<bool>,
     pub(crate) drain: watch::Receiver<Option<tokio::time::Instant>>,
     pub(crate) packs: Arc<crate::packs::Files>,
@@ -42,6 +43,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/screen.js", get(screen_assets::js))
         .route("/events", get(events))
         .route("/actions", post(actions_post))
+        .route(echo_screen_contract::a2ui::ACTIONS_PATH, post(a2ui_post))
         .route("/_screen/wifi", post(crate::screen_wifi::post))
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
@@ -126,7 +128,12 @@ async fn events(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let uri = request.uri();
-    let Some(client) = core.attach_with(cancel, crate::screen_mouth::wanted(uri), crate::caption::wanted(uri)) else {
+    let Some(client) = core.attach_streams(
+        cancel,
+        crate::screen_mouth::wanted(uri),
+        crate::caption::wanted(uri),
+        crate::screen_stream::a2ui::wanted(uri),
+    ) else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     drop(core);
@@ -152,40 +159,9 @@ async fn events(
 }
 
 async fn actions_post(State(state): State<HttpState>, request: Request) -> Response {
-    {
-        let core = state.core.lock().await;
-        if !authorized(&core, request.uri()) {
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
-    }
-    if request
-        .headers()
-        .get("origin")
-        .is_some_and(|origin| origin != state.origin.as_str())
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if !request
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
-        })
-    {
-        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
-    }
-    let uri = request.uri().clone();
-    let bytes = tokio::select! {
-        biased;
-        () = cancelled(state.stop.clone()) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        bytes = to_bytes(request.into_body(), 65536) => bytes,
-    };
-    let Ok(bytes) = bytes else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    let (uri, bytes) = match json_body(&state, request).await {
+        Ok(body) => body,
+        Err(refused) => return refused.into_response(),
     };
     let Ok(action) = serde_json::from_slice::<UiAction>(&bytes) else {
         return StatusCode::BAD_REQUEST.into_response();
@@ -198,6 +174,64 @@ async fn actions_post(State(state): State<HttpState>, request: Request) -> Respo
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// The page's A2UI messages (ADR 0044), under the same checks as `/actions`.
+async fn a2ui_post(State(state): State<HttpState>, request: Request) -> Response {
+    let (uri, bytes) = match json_body(&state, request).await {
+        Ok(body) => body,
+        Err(refused) => return refused.into_response(),
+    };
+    let Some(message) = crate::screen_stream::a2ui::read(&bytes) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let core = state.core.lock().await;
+    if !authorized(&core, &uri) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if *state.stop.borrow() || state.a2ui.try_send(message).is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// An authorized, same-origin JSON body of at most 64 KiB, or the refusal.
+async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
+    {
+        let core = state.core.lock().await;
+        if !authorized(&core, request.uri()) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+    }
+    if request
+        .headers()
+        .get("origin")
+        .is_some_and(|origin| origin != state.origin.as_str())
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !request
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+        })
+    {
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    let uri = request.uri().clone();
+    let bytes = tokio::select! {
+        biased;
+        () = cancelled(state.stop.clone()) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        bytes = to_bytes(request.into_body(), 65536) => bytes,
+    };
+    bytes
+        .map(|bytes| (uri, bytes))
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)
 }
 
 #[cfg(test)]
@@ -216,6 +250,7 @@ mod tests {
         let state = HttpState {
             core: core.clone(),
             actions: mpsc::channel(1).0,
+            a2ui: mpsc::channel(1).0,
             stop: stop_rx,
             drain: drain_rx,
             origin: "http://127.0.0.1:1".into(),
@@ -276,6 +311,7 @@ mod tests {
         let state = HttpState {
             core: core.clone(),
             actions: mpsc::channel(1).0,
+            a2ui: mpsc::channel(1).0,
             stop: stop_rx,
             drain: drain_rx,
             origin: "http://127.0.0.1:1".into(),
@@ -315,6 +351,7 @@ mod tests {
             let state = HttpState {
                 core: core.clone(),
                 actions: mpsc::channel(1).0,
+                a2ui: mpsc::channel(1).0,
                 stop: stop_rx,
                 drain: drain_rx,
                 origin: "http://127.0.0.1:1".into(),

@@ -38,7 +38,12 @@ const CLOSED = "http://127.0.0.1:1";
 export async function launchBrowser() {
     return chromium.launch({
         headless: true,
-        args: ["--disable-background-networking", "--no-proxy-server"],
+        // The screen app lets media play without a gesture (design 4.3).
+        args: [
+            "--disable-background-networking",
+            "--no-proxy-server",
+            "--autoplay-policy=no-user-gesture-required",
+        ],
     });
 }
 
@@ -158,6 +163,7 @@ export async function world(t, { extra } = {}) {
     return {
         root,
         origin: "http://" + address,
+        pairing: PAIRING,
         satellite: peer,
         codex,
         trace: () => readTrace(tracePath),
@@ -171,7 +177,8 @@ export async function world(t, { extra } = {}) {
 /**
  * Open the paired page as the screen app does. Requests off the bridge's
  * origin are aborted unless `stubs` maps their origin to a route handler;
- * `aborted` lists every aborted URL so a case can assert it stayed empty.
+ * `aborted` lists every aborted URL so a case can assert it stayed empty;
+ * `streams` lists the query of every events stream the page opened.
  */
 export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
     const context = await browser.newContext({
@@ -185,9 +192,13 @@ export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
     // The page's date is fixed for screenshots; timers and media keep running.
     await context.clock.setFixedTime(Date.parse("2026-11-21T09:41:00Z"));
     const aborted = [];
+    const streams = [];
     await context.route("**/*", (route) => {
         const url = new URL(route.request().url());
-        if (url.origin === bridge.origin) return route.continue();
+        if (url.origin === bridge.origin) {
+            if (url.pathname === "/events") streams.push(url.search);
+            return route.continue();
+        }
         const stub = stubs[url.origin];
         if (stub) return stub(route);
         aborted.push(url.origin);
@@ -201,7 +212,7 @@ export async function openPage(t, browser, bridge, { stubs = {} } = {}) {
     });
     await page.goto(bridge.origin + "/?" + query);
     await page.evaluate(() => document.fonts.ready);
-    return { page, aborted };
+    return { page, aborted, streams };
 }
 
 export async function shoot(page, name) {

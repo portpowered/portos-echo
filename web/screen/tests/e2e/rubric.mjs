@@ -123,3 +123,160 @@ export async function matchReference(page, name) {
     );
     return result;
 }
+
+/**
+ * The surface's rubric numbers (design 6.2): how much of the surface its root
+ * fills, each text's size, contrast and fit, what the surface overlaps, and
+ * its theme against the pack's.
+ */
+export function surfaceRubric(page) {
+    return page.evaluate(() => {
+        const rect = (node) => {
+            if (!node || !node.getClientRects().length) return null;
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return { x, y, width, height };
+        };
+        const meets = (a, b) =>
+            a.x < b.x + b.width &&
+            b.x < a.x + a.width &&
+            a.y < b.y + b.height &&
+            b.y < a.y + a.height;
+        const inside = (a, b) =>
+            a.x >= b.x - 0.5 &&
+            a.y >= b.y - 0.5 &&
+            a.x + a.width <= b.x + b.width + 0.5 &&
+            a.y + a.height <= b.y + b.height + 0.5;
+        const channels = (colour) =>
+            colour
+                .match(/[\d.]+/g)
+                .slice(0, 4)
+                .map(Number);
+        const luminance = ([r, g, b]) => {
+            const linear = (value) => {
+                const c = value / 255;
+                return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            };
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        };
+        const backdrop = (node) => {
+            for (let at = node; at; at = at.parentElement) {
+                const colour = channels(getComputedStyle(at).backgroundColor);
+                if (colour.length < 4 || colour[3] > 0) return colour;
+            }
+            return [0, 0, 0];
+        };
+        const surface = document.querySelector(".pack-surface");
+        const area = rect(surface);
+        const root = surface.querySelector("a2ui-surface > *");
+        const rootBox = rect(root);
+        const texts = [];
+        for (const node of surface.querySelectorAll("a2ui-surface *")) {
+            const own = [...node.childNodes].some(
+                (child) => child.nodeType === 3 && child.textContent.trim(),
+            );
+            if (!own || !node.getClientRects().length) continue;
+            const style = getComputedStyle(node);
+            const [hi, lo] = [
+                luminance(channels(style.color)),
+                luminance(backdrop(node)),
+            ].sort((a, b) => b - a);
+            texts.push({
+                text: node.textContent.trim(),
+                size: parseFloat(style.fontSize),
+                contrast: (hi + 0.05) / (lo + 0.05),
+                fits:
+                    node.scrollWidth <= node.clientWidth + 1 &&
+                    node.scrollHeight <= node.clientHeight + 1,
+                inside: inside(rect(node), area),
+            });
+        }
+        const fixed = {
+            badge: rect(document.querySelector(".pack-stage")),
+            clock: rect(document.querySelector(".pack-clock")),
+            date: rect(document.querySelector(".pack-date")),
+            gear: rect(document.querySelector(".corner-control")),
+        };
+        const overlaps = Object.entries(fixed)
+            .filter(([, box]) => box && meets(box, area))
+            .map(([name]) => name);
+        const stage = document.querySelector(".pack-stage");
+        const style = getComputedStyle(surface);
+        return {
+            surface: area,
+            fill: rootBox
+                ? (rootBox.width * rootBox.height) / (area.width * area.height)
+                : 0,
+            texts,
+            overlaps,
+            badge: fixed.badge,
+            closeInside: inside(
+                rect(surface.querySelector(".surface-close")),
+                area,
+            ),
+            theme: {
+                background: style
+                    .getPropertyValue("--a2ui-color-background")
+                    .trim(),
+                text: style
+                    .getPropertyValue("--a2ui-color-on-background")
+                    .trim(),
+            },
+            pack: {
+                background: stage?.style.backgroundColor ?? "",
+                text: fixed.clock
+                    ? getComputedStyle(document.querySelector(".pack-clock"))
+                          .color
+                    : "",
+            },
+            errors: surface.querySelectorAll(".a2ui-validation-errors").length,
+        };
+    });
+}
+
+/** Distinct colours in the surface's part of a screenshot. */
+export async function distinctColours(page, box) {
+    const shot = await page.screenshot({ clip: box });
+    return page.evaluate(async (base64) => {
+        const bitmap = await createImageBitmap(
+            await (await fetch("data:image/png;base64," + base64)).blob(),
+        );
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(bitmap, 0, 0);
+        const data = context.getImageData(
+            0,
+            0,
+            bitmap.width,
+            bitmap.height,
+        ).data;
+        const seen = new Set();
+        for (let i = 0; i < data.length; i += 4)
+            seen.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+        return seen.size;
+    }, shot.toString("base64"));
+}
+
+/** Assert the rubric of design 6.2 on an open surface; returns its numbers. */
+export async function assertRubric(page, name) {
+    const numbers = await surfaceRubric(page);
+    assert.ok(numbers.fill >= 0.6, `${name}: the root fills ${numbers.fill}`);
+    assert.ok(numbers.texts.length > 0, `${name}: the surface shows text`);
+    for (const text of numbers.texts) {
+        assert.ok(text.size >= 20, `${name}: "${text.text}" is ${text.size}px`);
+        assert.ok(
+            text.contrast >= 4.5,
+            `${name}: "${text.text}" has contrast ${text.contrast}`,
+        );
+        assert.ok(
+            text.fits && text.inside,
+            `${name}: "${text.text}" is clipped`,
+        );
+    }
+    assert.deepEqual(numbers.overlaps, [], `${name}: the surface overlaps`);
+    assert.ok(numbers.closeInside, `${name}: the close control is inside`);
+    assert.deepEqual(numbers.theme, numbers.pack, `${name}: the pack's theme`);
+    assert.equal(numbers.errors, 0, `${name}: an error element shows`);
+    const colours = await distinctColours(page, numbers.surface);
+    assert.ok(colours > 16, `${name}: ${colours} colours; blank surface`);
+    return { ...numbers, colours };
+}

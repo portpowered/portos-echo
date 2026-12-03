@@ -1,50 +1,12 @@
-use crate::caption::{CaptionQueue, Slot};
+use crate::caption::CaptionQueue;
 use crate::screen_mouth::Samples;
+pub(crate) use crate::screen_stream::Publication;
 use echo_contracts::secret::Secret;
 use echo_screen_contract::mouth::MouthSample;
 use echo_screen_contract::{ScreenFrame, UiState};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, watch};
-
-#[derive(Clone)]
-pub(crate) enum Publication {
-    Frame(String),
-    PackReload(String),
-    Mouth(Samples),
-    Caption(Slot),
-}
-
-impl Publication {
-    pub fn event(self) -> axum::response::sse::Event {
-        let event = axum::response::sse::Event::default();
-        match self {
-            Self::Frame(data) => event.data(data),
-            Self::PackReload(data) => event.event("screen-pack-reload").data(data),
-            Self::Mouth(samples) => event.event("mouth").data(samples.json()),
-            Self::Caption(slot) => slot.event(event),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn name(&self) -> Option<&'static str> {
-        match self {
-            Self::Frame(_) => None,
-            Self::PackReload(_) => Some("screen-pack-reload"),
-            Self::Mouth(_) => Some("mouth"),
-            Self::Caption(_) => Some("caption"),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn data(&self) -> String {
-        match self {
-            Self::Frame(data) | Self::PackReload(data) => data.clone(),
-            Self::Mouth(samples) => samples.json(),
-            Self::Caption(slot) => slot.data(),
-        }
-    }
-}
 
 pub(crate) struct Client {
     pub frames: mpsc::Receiver<Publication>,
@@ -53,11 +15,13 @@ pub(crate) struct Client {
 
 pub(crate) struct Writer {
     pub(crate) frames: mpsc::Sender<Publication>,
-    cancel: watch::Sender<bool>,
+    pub(crate) cancel: watch::Sender<bool>,
     /// The client asked for lip-sync batches on this stream.
     mouth: bool,
     /// The client asked for captions on this stream: what it has queued.
     pub(crate) captions: Option<CaptionQueue>,
+    /// The client asked for A2UI messages on this stream.
+    pub(crate) a2ui: bool,
 }
 
 /// Queue slots a lip-sync batch never takes: screen frames keep them.
@@ -78,6 +42,8 @@ pub(crate) struct Core {
     pub pack_publication: Option<([u8; 32], Option<String>)>,
     pub pack_identity: PackObservation,
     current: Option<String>,
+    /// The A2UI messages that rebuild the open surface on a new stream.
+    pub(crate) a2ui_replay: Vec<Arc<str>>,
     pub(crate) clients: Vec<Writer>,
 }
 
@@ -92,6 +58,7 @@ impl Core {
             pack_identity: PackObservation::Unobserved,
             pack_publication: None,
             current: None,
+            a2ui_replay: Vec::new(),
             clients: Vec::new(),
         }
     }
@@ -138,6 +105,16 @@ impl Core {
     }
 
     pub fn attach_with(&mut self, cancel: watch::Sender<bool>, mouth: bool, captions: bool) -> Option<Client> {
+        self.attach_streams(cancel, mouth, captions, false)
+    }
+
+    pub fn attach_streams(
+        &mut self,
+        cancel: watch::Sender<bool>,
+        mouth: bool,
+        captions: bool,
+        a2ui: bool,
+    ) -> Option<Client> {
         if self.draining {
             return None;
         }
@@ -150,11 +127,15 @@ impl Core {
         if let Some(current) = &self.current {
             let _ = tx.try_send(Publication::Frame(current.clone()));
         }
+        for message in self.a2ui_replay.iter().filter(|_| a2ui) {
+            let _ = tx.try_send(Publication::A2ui(message.clone()));
+        }
         self.clients.push(Writer {
             frames: tx,
             cancel,
             mouth,
             captions: captions.then(CaptionQueue::default),
+            a2ui,
         });
         Some(Client { frames, cancelled })
     }
