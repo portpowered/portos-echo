@@ -26,31 +26,22 @@ use echo_link::fake::{Command, FakeConnector, Observer};
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
-    // Reserve the port without listening so the first connection is refused.
-    let device = tokio::net::TcpSocket::new_v4().unwrap();
-    device.bind(([127, 0, 0, 1], 0).into()).unwrap();
-    let config = fixture.root().join("bridge.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    let original = fixture.satellite.local_addr().unwrap().port();
-    let refused = device.local_addr().unwrap().port();
-    std::fs::write(
-        config,
-        text.replace(
-            &format!("wyoming_port = {original}"),
-            &format!("wyoming_port = {refused}"),
-        ),
-    )
-    .unwrap();
     let path = fixture.root().join("trace");
     let mut process = Process::spawn(fixture.command().arg("--sim-clock"));
+    let mut refused = fixture.ready_socket(&mut process).await;
+    tokio::time::timeout(Duration::from_secs(5), refuse_registration(&mut refused))
+        .await
+        .expect("first Wyoming registration did not arrive");
+    drop(refused);
     let address = screen_address(&path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
-    assert_device_refused(&mut screen).await;
+    tokio::time::timeout(Duration::from_secs(5), assert_device_refused(&mut screen))
+        .await
+        .unwrap_or_else(|_| panic!("device refusal did not reach the screen: {:?}", fixture.trace_events()));
     assert!(process.child.try_wait().unwrap().is_none());
-    let listener = device.listen(1).unwrap();
-    super::voice_entry::assert_no_dial(&listener).await;
+    super::voice_entry::assert_no_dial(&fixture.satellite).await;
     super::idle_probe::advance(&mut process, 1001).await;
-    let mut satellite = restart::binary_ready(&listener, &mut process).await;
+    let mut satellite = restart::embedded_ready(&fixture, &mut process).await;
     assert_eq!(
         bridge_wire_screen::state(&mut screen).await,
         json!({"state":"ready","message":"Echo Live ready"})
@@ -64,6 +55,13 @@ async fn t3_embedded_voice_refused_device_shows_error_then_retries_to_ready() {
     assert_eq!(fixture.refreshes(), 0);
     presentation_released(&path, "chatgpt", true);
     assert_device_retry_trace(&path);
+}
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+async fn refuse_registration(satellite: &mut tokio::net::TcpStream) {
+    assert_eq!(bridge_short::read(satellite).await.0["type"], "run-satellite");
+    assert_eq!(bridge_short::read(satellite).await.0["type"], "describe");
+    satellite.shutdown().await.unwrap();
 }
 
 #[cfg(all(target_os = "linux", feature = "codex-embed"))]
