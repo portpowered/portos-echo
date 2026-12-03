@@ -451,7 +451,8 @@ fn admitted_instructions_name_the_own_endpoint_only_while_paired() {
     let (runner, voice) = assemble(Some(FULL));
     let line = format!("This device is Port OS endpoint {COMPACT}.");
     assert_eq!(runner.matches(&line).count(), 1);
-    assert_eq!(runner.matches(&format!("call control directly with id {COMPACT}")).count(), 1);
+    let call = format!("call control directly with id {COMPACT}");
+    assert_eq!(runner.matches(&call).count(), 1);
     assert_eq!(voice.matches("delegate it with the user's exact words").count(), 1);
     assert!(voice.contains("Never say you can't see.") && !voice.contains(COMPACT));
     let (unpaired_runner, unpaired_voice) = assemble(None);
