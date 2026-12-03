@@ -12,7 +12,10 @@ pub(in crate::lab_run::sim) mod tone;
 #[cfg(test)]
 mod wake;
 
-use super::{DEADLINE, oracle};
+use super::{
+    DEADLINE, oracle,
+    process_trace::{self, ProcessTrace},
+};
 use crate::lab_run::{
     run_options::Options,
     sim::{
@@ -41,6 +44,7 @@ struct Case {
     clock: Value,
     bridge: Option<Process>,
     codex_children: Option<usize>,
+    process_trace: Option<ProcessTrace>,
     provider: Option<provider::Provider>,
     collector: Option<tokio::task::JoinHandle<Result<(), String>>>,
     frames: Arc<Mutex<Vec<Value>>>,
@@ -62,14 +66,14 @@ impl Case {
             process::connect,
         )
         .await?;
-        self.start_bridge(options, address.port()).await?;
+        self.start_bridge(options, address.port(), None).await?;
         let host = self.host.as_mut().ok_or("m2: missing host")?;
         host.send(&json!({"action":"registered"})).await?;
         host.expect("host.ack").await?;
         Ok(())
     }
 
-    async fn start_bridge(&mut self, options: &Options, port: u16) -> Result<(), String> {
+    async fn start_bridge(&mut self, options: &Options, port: u16, ca: Option<&Path>) -> Result<(), String> {
         self.root = Some(config::Root::new()?);
         let root = self.root.as_ref().ok_or("m2: missing private root")?;
         if self.trace_path.as_os_str().is_empty() {
@@ -79,7 +83,8 @@ impl Case {
             self.provider = Some(provider::Provider::start(&options.python).await?);
         }
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
-        let mut command = tokio::process::Command::new(options.bridge.as_deref().ok_or("m2: missing bridge")?);
+        let (mut command, trace) = ProcessTrace::command_for(options.bridge.as_deref().ok_or("m2: missing bridge")?)?;
+        self.process_trace = trace;
         let address = ([127, 0, 0, 1], port).into();
         let relay = if let Some(fixture) = self.fixture.clone() {
             crate::lab_run::sim::m4::wire::Relay::bind_fixture(address, fixture).await?
@@ -88,7 +93,7 @@ impl Case {
         };
         let port = relay.address.port();
         self.relay = Some(relay);
-        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch)?;
+        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch, ca)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
             config::disable_earcon(&root.0)?;
@@ -97,10 +102,13 @@ impl Case {
             .insert(Process::start_bridge(&mut command, false)?)
             .expect("bridge.ready")
             .await?;
-        self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
-        if self.codex_children.is_some_and(|count| count != 0) {
-            return Err("m2: embedded bridge owns a child process".into());
+        if self.process_trace.is_none() {
+            self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
         }
+        self.open_screen().await
+    }
+
+    async fn open_screen(&mut self) -> Result<(), String> {
         self.trace = read_trace(&self.trace_path)?;
         let address = self
             .trace
@@ -215,9 +223,9 @@ impl Case {
         if let Some(provider) = &self.provider {
             errors.extend(provider.quiesce().await.err());
         }
-        if let Some(mut bridge) = self.bridge.take() {
-            errors.extend(bridge.close().await.err());
-        }
+        let (bridge, trace) = (self.bridge.take(), self.process_trace.take());
+        let closed = process_trace::close_bridge(bridge, trace, &mut self.codex_children).await;
+        errors.extend(closed.err());
         if let Some(collector) = self.collector.take() {
             errors.extend(
                 collector

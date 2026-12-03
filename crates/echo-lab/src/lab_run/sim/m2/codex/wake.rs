@@ -25,7 +25,7 @@ async fn native(enabled: bool) -> Value {
     let mut state = Case {
         earcon: enabled,
         fixture: Some(finite_pcm(&utterance).unwrap()),
-        ..Case::default()
+        ..Case::fixture()
     };
     let work = async {
         state.start(&options).await?;
@@ -73,9 +73,9 @@ async fn exercise(enabled: bool) -> Value {
     let satellite = tokio::spawn(tests::satellite_configured(listener, requested, enabled));
     let mut state = Case {
         earcon: enabled,
-        ..Case::default()
+        ..Case::fixture()
     };
-    let started = state.start_bridge(&options, port).await;
+    let started = state.start_bridge(&options, port, None).await;
     if started.is_err() {
         let cleanup = state.close().await;
         satellite.abort();
@@ -277,7 +277,7 @@ async fn interrupted(fault: &'static str) {
     let root = config::Root::new().unwrap();
     let output = tempfile::tempdir().unwrap();
     let (listener, lifetime) = super::lifecycle::observed_listener().await;
-    let provider = provider::Provider::start_fault(&options.python, "pending_call")
+    let mut provider = provider::Provider::start_fault(&options.python, "pending_call")
         .await
         .unwrap();
     let binary = options.bridge.as_ref().unwrap();
@@ -294,20 +294,18 @@ async fn interrupted(fault: &'static str) {
     let (wake, requested) = oneshot::channel();
     let (active, first_frame) = oneshot::channel();
     let satellite = tokio::spawn(interrupted_satellite(listener, requested, active, fault));
-    let mut bridge = Process::start(&mut command).unwrap();
+    let mut bridge = Process::start_observed(&mut command).unwrap();
     let collected = bridge.observe_collection();
     bridge.expect("bridge.ready").await.unwrap();
     let path = output.path().join("bridge.private.jsonl");
     let mut screen = super::lifecycle::paired_screen(&path).await;
     wake.send(()).unwrap();
     first_frame.await.unwrap();
-    assert_eq!(screen.next().await.unwrap()["state"]["state"], "listening");
-    interrupt_control(binary, &root.0, &mut screen, fault).await;
+    interrupt_while_listening(&mut provider, binary, &root.0, &mut screen, fault).await;
     interrupted_cleanup(bridge, collected, &path, fault).await;
     let frames = satellite.await.unwrap();
     interrupted_frames(fault, frames);
-    let observed = provider.close().await.unwrap();
-    interrupted_provider(&observed);
+    verify_interrupted_provider(provider, fault).await;
     interrupted_receipts(&path, fault);
     assert!(lifetime.upgrade().is_none());
     release_home(binary, root).await;
@@ -316,6 +314,28 @@ async fn interrupted(fault: &'static str) {
         "T3-WAKE {fault}: frames={frames}; no success; child/socket/home released"
     )
     .unwrap();
+}
+
+async fn interrupt_while_listening(
+    provider: &mut provider::Provider,
+    binary: &Path,
+    root: &Path,
+    screen: &mut Screen,
+    fault: &str,
+) {
+    assert_eq!(screen.next().await.unwrap()["state"]["state"], "listening");
+    if fault == "shutdown" {
+        provider.tick().await.unwrap();
+    }
+    interrupt_control(binary, root, screen, fault).await;
+}
+
+async fn verify_interrupted_provider(provider: provider::Provider, fault: &str) {
+    let observed = provider.close().await.unwrap();
+    interrupted_provider(&observed);
+    if fault == "shutdown" {
+        assert_eq!(observed["calls"].as_array().unwrap().len(), 1);
+    }
 }
 
 async fn release_home(binary: &Path, root: config::Root) {
@@ -337,10 +357,11 @@ async fn interrupted_cleanup(
         return super::lifecycle::recovered_process(bridge, collected, path).await;
     }
     let result = bridge.close().await;
+    let exit = bridge.exit_summary();
     drop(bridge);
     let status = collected.try_recv().unwrap();
     if fault == "shutdown" {
-        assert_eq!(result, Ok(()));
+        assert_eq!(result, Ok(()), "{exit}");
         assert!(status.success());
     } else {
         assert_eq!(result, Err("cleanup: owned child exited nonzero".into()));
