@@ -1,7 +1,7 @@
 //! Boot supervision policy. All time, processes and filesystem access are supplied by the host.
 
 pub mod alexa;
-mod firewall;
+pub mod firewall;
 pub mod layout;
 mod selection;
 mod services;
