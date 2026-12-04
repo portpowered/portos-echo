@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 4
 status: active; measured facts, each with its date and source
 ---
 
@@ -551,3 +551,20 @@ The [hosted build](https://github.com/portpowered/portos-echo/actions/runs/46933
 [`echo-bridge-codex-embed-armv7-c6f474c283b4d0398c9476a9bb354ffc70f2f402`](https://github.com/portpowered/portos-echo/actions/runs/46933108759).
 The downloaded artifact contained one ELF32 ARM EABI5 executable with interpreter `/system/bin/linker`.
 Its byte count matched the hosted build summary after NDK stripping.
+
+### Release dist size profile (2026-12-04)
+
+Measured on pe-ci on 2026-12-04 by the coordinator investigation. Same source (main `ed017054`, Codex
+`rust-v0.173.0` at `fcff6f63`), Rust 1.100.0, NDK 27.3, `armv7-linux-androideabi`, 24 cores, a cold target
+directory for each build. The sizes are stripped `echo-bridge` without the embedded screen APK (about 1.41 MB).
+
+| Profile | Stripped bytes | `.text` | `.ARM.extab` + `.ARM.exidx` | Cold build | CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `release` (no LTO, 16 codegen units, `opt-level = 3`, unwind) | 214,377,044 | 172.1 MB | 22.7 MB | about 14 min (161 s + 679 s) | 5,841 s |
+| `lto = "fat"`, `codegen-units = 1`, `opt-level = "s"`, unwind | 76,470,828 (-64%) | 57.0 MB | 6.1 MB | 18.1 min (1,087 s) | 3,309 s |
+
+With the size profile, the final `echo-bridge` unit (LTO and code generation) ran 785 s serially at about 9 GB
+resident. The shipped `bin/echo-bridge` of a main dist at the time was 215,790,792 bytes, APK included. The
+measured variant had no per-package overrides. The `dist` profile in `.cargo/config.toml` adds them for the
+real-time audio crates (`echo-audio`, `echo-media`, `rubato`, `opus`, `opusic-sys`), so the first dist built
+with it will measure slightly larger than the 76,470,828 bytes above.

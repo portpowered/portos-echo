@@ -19,6 +19,7 @@ name, *args = sys.argv[1:]
 with open(os.environ['COMMAND_LOG'], 'a') as log:
     log.write(json.dumps({'name': name, 'args': args, 'env': dict(os.environ)}) + '\n')
 if name == 'cargo':
+    profile = next((a.split('=', 1)[1] for a in args if a.startswith('--profile=')), 'release')
     if os.environ.get('CARGO_FAILURE'):
         if os.environ.get('PARTIAL_BINARY'):
             binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
@@ -27,7 +28,7 @@ if name == 'cargo':
         print(os.environ['CARGO_FAILURE'], file=sys.stderr)
         sys.exit(23)
     if 'echo-bridge' in args and not os.environ.get('NO_BINARY'):
-        binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
+        binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi' / profile / 'echo-bridge'
         binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_bytes(b'controlled artifact')
 elif name == 'llvm-readelf':
@@ -72,7 +73,7 @@ class BuildEchoTests(unittest.TestCase):
         for name in ('ANDROID_NDK_HOME', 'ANDROID_NDK_LATEST_HOME', 'MAKEFLAGS',
                      'MFLAGS', 'MAKELEVEL', 'CARGO_FAILURE', 'NO_BINARY',
                      'HEADERS', 'INSPECT_FAILURE', 'COMPILER_FAILURE', 'PARTIAL_BINARY',
-                     'ECHO_ARMV7_PREBUILT_DIR'):
+                     'ECHO_ARMV7_PREBUILT_DIR', 'ECHO_CARGO_PROFILE'):
             self.env.pop(name, None)
         self.env.update(COMMAND_LOG=str(self.log), WITNESS=self.witness.as_posix(),
                         CARGO_TARGET_DIR=(self.root / 'output with spaces').as_posix())
@@ -249,6 +250,28 @@ class BuildEchoTests(unittest.TestCase):
         self.assertIn('binary size 19 bytes', result.stdout)
         self.assertEqual([c['name'] for c in commands],
                          ['armv7a-linux-androideabi24-clang', 'rustc', 'cargo', 'file', 'llvm-readelf'])
+
+    def test_dist_profile_builds_and_inspects_the_size_profile_binary(self):
+        release = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
+        release.parent.mkdir(parents=True, exist_ok=True)
+        release.write_bytes(b'per-PR release build')
+        result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE='dist')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cargo, = [c for c in commands if c['name'] == 'cargo']
+        self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', '--profile=dist',
+                                           '--target', 'armv7-linux-androideabi'])
+        dist = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/dist/echo-bridge'
+        inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
+        self.assertEqual(Path(inspector['args'][-1]), dist)
+        self.assertIn('build-echo: built echo-bridge for armv7-linux-androideabi (dist)', result.stdout)
+        self.assertIn('binary size 19 bytes', result.stdout)
+        self.assertEqual(release.read_bytes(), b'per-PR release build')
+
+    def test_unknown_profile_fails_before_any_tools(self):
+        result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE='dev')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('build-echo: ECHO_CARGO_PROFILE must be release or dist', result.stderr)
+        self.assertEqual(commands, [])
 
     def test_fallback_and_empty_primary(self):
         for primary in (None, ''):

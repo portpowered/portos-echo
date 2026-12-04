@@ -1,7 +1,17 @@
 #!/bin/sh
 # Build only with installed tools/cached dependencies. Provisioning belongs to CI setup.
 set -eu
-binary="${CARGO_TARGET_DIR:-target}/armv7-linux-androideabi/release/echo-bridge"
+# Release dists build the size profile in .cargo/config.toml; every other caller keeps release.
+profile=${ECHO_CARGO_PROFILE:-release}
+case "$profile" in
+  release) profile_arg=--release ;;
+  dist) profile_arg=--profile=dist ;;
+  *)
+    printf 'build-echo: %s\n' 'ECHO_CARGO_PROFILE must be release or dist' >&2
+    exit 1
+    ;;
+esac
+binary="${CARGO_TARGET_DIR:-target}/armv7-linux-androideabi/$profile/echo-bridge"
 has_binary=false
 for package; do
   if [ "$package" = echo-bridge ]; then
@@ -64,16 +74,16 @@ build_packages() {
     set -- "$@" --config "$config"
     export PATH="$tools:$PATH" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
   fi
-  cargo build --offline --locked --release --target armv7-linux-androideabi "$@" || fail 'offline locked Cargo build failed; check installed target/cache and compiler diagnostic above'
+  cargo build --offline --locked "$profile_arg" --target armv7-linux-androideabi "$@" || fail 'offline locked Cargo build failed; check installed target/cache and compiler diagnostic above'
 }
 build_packages "$@"
 for argument; do
   if [ "$argument" != -p ]; then
-    printf 'build-echo: built %s for armv7-linux-androideabi (release)\n' "$argument"
+    printf 'build-echo: built %s for armv7-linux-androideabi (%s)\n' "$argument" "$profile"
   fi
 done
 if "$has_binary"; then
-  [ -f "$binary" ] || fail 'expected echo-bridge release binary is missing'
+  [ -f "$binary" ] || fail "expected echo-bridge $profile binary is missing"
   file "$binary"
   headers=$("$tools/llvm-readelf" -h -l -d "$binary") || fail 'NDK ELF inspection failed'
   printf '%s\n' "$headers"
