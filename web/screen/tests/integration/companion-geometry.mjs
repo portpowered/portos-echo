@@ -463,41 +463,6 @@ async function checkReturnHome(f, screenshots) {
     });
 }
 
-// Clips are fetched ahead and replay from memory, so an entry clip can only
-// be pending while its first fetch is: hold that from before the pack is used.
-export async function checkInterruptedEntry(f, select) {
-    const { page } = f;
-    const entry = (url) => url.pathname.endsWith("/setup-enter.webm");
-    const pending = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    await page.route(entry, async (route) => {
-        if (route.request().resourceType() === "media") pending.resolve();
-        await release.promise;
-        await route.continue().catch(() => {});
-    });
-    try {
-        await select();
-        await f.update(link.frame);
-        await pending.promise;
-        await f.update(thinking);
-        await playing(page, "thinking.webm", id);
-        const observer = await armPlayback(page, ["thinking.webm"], 1);
-        release.resolve();
-        const { seen } = await playbackTrace(observer);
-        assert.deepEqual(seen, ["thinking.webm"]);
-        assert.equal(
-            await page.getByText("TEST-CODE", { exact: true }).isVisible(),
-            false,
-        );
-        console.log(
-            "LINK_INTERRUPTED pending=setup-enter.webm replacement=thinking.webm replay=thinking.webm",
-        );
-    } finally {
-        release.resolve();
-    }
-    assert.deepEqual(f.outside, []);
-}
-
 export async function checkCompanionDisplay(f) {
     const screenshots = "test-results/screenshots";
     await mkdir(screenshots, { recursive: true });

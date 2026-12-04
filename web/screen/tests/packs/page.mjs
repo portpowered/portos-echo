@@ -383,6 +383,83 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
     console.log(`pack clip sequence: ${observed.join(" -> ")}`);
 });
 
+// An entry clip can only be pending while its first fetch is: once fetched,
+// clips replay from memory. If the state moves on first, the entry is
+// dropped: its video is pointed at the new clip, and the fetch finishing
+// later shows nothing.
+test("pack page: a pending entry clip is dropped when the state moves on", async (t) => {
+    const setup = { clip: clip("setup"), enter: clip("setup-enter") };
+    const page = await packPage(t, {
+        ...manifest,
+        character: {
+            ...character,
+            states: { ...character.states, setup },
+        },
+    });
+    await page.locator(".screen-pack").waitFor();
+    await page.evaluate(() => {
+        window.serveClips = true;
+        const fetchClip = window.fetch;
+        const held = Promise.withResolvers();
+        window.releaseEntry = held.resolve;
+        window.fetch = async (url, options) => {
+            if (/\/setup-enter\.webm\?/.test(url)) await held.promise;
+            return fetchClip(url, options);
+        };
+    });
+    const sources = () =>
+        page.evaluate(() =>
+            [...document.querySelectorAll("video")].flatMap((video) =>
+                [video.dataset.src, video.dataset.clip]
+                    .filter(Boolean)
+                    .map((url) => url.split("?")[0].split("/").at(-1)),
+            ),
+        );
+    // The clip a hidden video is loading, by its own name whichever copy of
+    // its bytes plays.
+    const named = (selector) =>
+        page.evaluate(
+            (selector) =>
+                new URL(
+                    [...document.querySelectorAll(selector)].find(
+                        (v) => v.dataset.src,
+                    ).dataset.clip,
+                ).pathname
+                    .split("/")
+                    .at(-1),
+            selector,
+        );
+    const loading = () => named("video[hidden]");
+    const shown = () => named("video:not([hidden]):not([data-leaving])");
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await loaded(page);
+    assert.equal(await visible(page), "idle.webm");
+    await send(page, 2, {
+        state: "link_code",
+        user_code: "TEST-CODE",
+        verification_uri: "https://127.0.0.1/activate",
+        expires_at_unix: 1795187160,
+    });
+    assert.equal(await loading(), "setup-enter.webm");
+    await send(page, 3, { state: "thinking", message: "" });
+    await page.clock.runFor(400);
+    assert.equal(await loading(), "thinking.webm");
+    await page.evaluate(() => window.releaseEntry());
+    await page.waitForFunction(() =>
+        window.clipRequests.includes("setup-enter.webm"),
+    );
+    await loaded(page);
+    assert.equal(await shown(), "thinking.webm");
+    await end(page);
+    await loaded(page);
+    assert.equal(await shown(), "thinking.webm");
+    assert.equal((await sources()).includes("setup-enter.webm"), false);
+    assert.equal(
+        await page.getByText("TEST-CODE", { exact: true }).isVisible(),
+        false,
+    );
+});
+
 // A playing clip costs the display the frames it codes, which
 // tests/test_companion_shown.py counts for the Companion's idle loop and
 // still poses. The page adds nothing per frame: while a clip plays it arms no
