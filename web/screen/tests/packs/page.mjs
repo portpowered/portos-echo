@@ -133,6 +133,9 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                     HTMLMediaElement.prototype.load = function () {};
                     HTMLMediaElement.prototype.pause = function () {};
                     HTMLMediaElement.prototype.play = function () {
+                        this.dataset.plays = String(
+                            Number(this.dataset.plays ?? 0) + 1,
+                        );
                         return window.rejectPlay
                             ? Promise.reject(new Error("controlled"))
                             : Promise.resolve();
@@ -281,9 +284,19 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
         back.dispatchEvent(new Event("loadeddata"));
     });
     assert.equal(await visible(page), "idle.webm");
+    // The next clip waits on its first frame, unplayed, until it is in view:
+    // a busy page then delays it but never reveals it partway through.
+    const plays = () =>
+        page.evaluate(() =>
+            [...document.querySelectorAll("video")].map(
+                (video) => video.dataset.plays ?? "0",
+            ),
+        );
+    assert.deepEqual(await plays(), ["1", "0"]);
     await page.evaluate(() =>
         document.querySelector("video[hidden]").firstFrame(),
     );
+    assert.deepEqual(await plays(), ["1", "1"]);
     observed.push(await visible(page));
     // Thinking shows after THINK_START_MS of work, speaking after
     // SPEAK_START_MS, and the mouth closes only after SPEAK_HOLD_MS of silence.

@@ -212,15 +212,19 @@ export function mediaStage(
             front = index;
             shownPath = path;
             revealed();
-        };
-        video.onloadeddata = () => {
-            if (!valid()) return;
-            if (video.requestVideoFrameCallback)
-                frame = video.requestVideoFrameCallback(reveal);
-            else reveal();
+            // A clip plays only once it is in view, so a busy page can delay
+            // it but never show it from partway through.
             void video.play().catch(() => {
                 if (valid()) failed();
             });
+        };
+        video.onloadeddata = () => {
+            if (!valid()) return;
+            if (video.requestVideoFrameCallback) {
+                frame = video.requestVideoFrameCallback(reveal);
+                // A paused clip presents its first frame only on a seek.
+                video.currentTime = 0;
+            } else reveal();
         };
         video.onended = () => {
             if (valid()) ended(playback.ticket);
