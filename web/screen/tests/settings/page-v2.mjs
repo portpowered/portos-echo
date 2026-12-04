@@ -141,7 +141,6 @@ test("settings V2 displays configured options and submits only changed requested
     );
     await openai.press("Enter");
     for (const [label, value] of [
-        ["Live voice", "marin"],
         ["Web search", "cached"],
         ["Delegated model", "synthetic-runner"],
         ["Delegated reasoning effort", "low"],
@@ -233,6 +232,31 @@ test("settings V2 displays configured options and submits only changed requested
             .evaluate((node) => node === document.activeElement),
         true,
     );
+});
+
+test("settings: a select's arrow is drawn like the stepper buttons", async (t) => {
+    const page = await open(t, v2Snapshot());
+    await section(page, "OpenAI").tap();
+    const search = page.getByLabel("Web search", { exact: true });
+    const look = await search.evaluate((select) => {
+        const style = getComputedStyle(select);
+        const plus = select
+            .closest(".settings-fields")
+            .querySelector(".settings-stepper button");
+        return {
+            appearance: style.appearance,
+            paddingRight: style.paddingRight,
+            background: style.backgroundImage,
+            height: select.getBoundingClientRect().height,
+            stepper: plus.getBoundingClientRect().height,
+            stepperWidth: plus.getBoundingClientRect().width,
+        };
+    });
+    assert.equal(look.appearance, "none", "no native arrow");
+    assert.equal(look.paddingRight, "84px");
+    assert.match(look.background, /^url\("data:image\/svg\+xml/);
+    assert.equal(look.height, look.stepper);
+    assert.equal(look.stepperWidth, 72);
 });
 
 test("settings V2 observes replacement without resending a successful save", async (t) => {

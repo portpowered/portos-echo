@@ -189,13 +189,12 @@ fn codex_defaults_and_override_precedence_are_offline() {
     let binary = directory.0.join("missing-binary");
     let original = BridgeConfig::from_toml_str(MINIMAL).unwrap();
     assert_eq!(original.codex, echo_config::CodexConfig::default());
-    assert_eq!(original.codex_voice(), None);
     assert_eq!(original.codex_model(), None);
     let input = MINIMAL
         .replace("[live]", "[live]\nvoice='cedar'")
         .replace("[agent]", "[agent]\nmodel='legacy-model'");
     let legacy = BridgeConfig::from_toml_str(&input).unwrap();
-    assert_eq!(legacy.codex_voice(), Some("cedar"));
+    assert_eq!(legacy.live.voice.as_deref(), Some("cedar"));
     assert_eq!(legacy.codex_model(), Some("legacy-model"));
     let input = format!(
         "{input}\n[home]\ndir='{}'\n[codex]\nhome='{}'\nbinary='{}'\nvoice='marin'\nmodel='thread-model'\n",
@@ -208,7 +207,6 @@ fn codex_defaults_and_override_precedence_are_offline() {
     assert_eq!(config, BridgeConfig::from_toml_str(&input).unwrap());
     assert_eq!(config.home.as_ref().unwrap().dir, home);
     assert_eq!(config.codex.home, Some(home.clone()));
-    assert_eq!(config.codex_voice(), Some("marin"));
     assert_eq!(config.codex_model(), Some("thread-model"));
     assert!(!home.exists());
     assert!(!binary.exists());
@@ -218,44 +216,42 @@ fn codex_defaults_and_override_precedence_are_offline() {
 fn voices(live: Option<&str>, codex: Option<&str>) -> String {
     let mut input = MINIMAL.to_owned();
     if let Some(voice) = live {
-        input = input.replace(
-            "[live]",
-            &format!(
-                "[live]
-voice='{voice}'"
-            ),
-        );
+        input = input.replace("[live]", &format!("[live]\nvoice='{voice}'"));
     }
     if let Some(voice) = codex {
-        input = format!(
-            "{input}
-[codex]
-voice='{voice}'
-"
-        );
+        input = format!("{input}\n[codex]\nvoice={voice}\n");
     }
     input
 }
 
+/// `codex.voice` is ignored whatever it holds (owner, 2026-12-04); `live.voice`
+/// still feeds only the legacy direct Live path, so its shape is still checked.
 #[test]
-fn default_voice_is_omitted_and_unknown_voices_are_refused_offline() {
+fn codex_voice_is_ignored_and_live_voice_keeps_its_shape_check_offline() {
     let example = BridgeConfig::from_toml_str(EXAMPLE).unwrap();
     assert_eq!(example.live.voice.as_deref(), Some("default"));
-    assert_eq!(example.codex_voice(), None);
-    let load = |live, codex| BridgeConfig::from_toml_str(&voices(live, codex));
-    assert_eq!(load(Some("alloy"), Some("default")).unwrap().codex_voice(), None);
-    assert_eq!(load(Some("alloy"), Some("cove")).unwrap().codex_voice(), Some("cove"));
-    // A retired v2-only voice still parses; `load_effective` replaces it.
-    assert_eq!(load(None, Some("alloy")).unwrap().codex_voice(), Some("alloy"));
-    for (live, codex, field) in [
-        (Some("Default"), None, "live.voice"),
-        (Some("synthetic-voice"), None, "live.voice"),
-        (Some("alloy"), Some("alloy "), "codex.voice"),
-        (None, Some("synthetic-voice"), "codex.voice"),
+    let load = |live, codex| BridgeConfig::from_toml_str_with_warnings(&voices(live, codex));
+    for codex in [
+        "'default'",
+        "'cove'",
+        "'alloy'",
+        "'alloy '",
+        "''",
+        "'synthetic-voice'",
+        "false",
     ] {
+        let (config, warnings) = load(Some("cedar"), Some(codex)).unwrap();
+        assert_eq!(config.codex, echo_config::CodexConfig::default(), "{codex}");
+        assert_eq!(config.live.voice.as_deref(), Some("cedar"));
         assert_eq!(
-            load(live, codex).unwrap_err().to_string(),
-            format!("{field}: expected default or a realtime voice name")
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["codex.voice: ignored; the ChatGPT account's voice applies"]
+        );
+    }
+    for live in ["Default", "synthetic-voice"] {
+        assert_eq!(
+            load(Some(live), None).unwrap_err().to_string(),
+            "live.voice: expected default or a realtime voice name"
         );
     }
 }
@@ -279,7 +275,7 @@ fn codex_rejects_bad_paths_blank_fields_types_and_inline_secrets_safely() {
             );
         }
     }
-    for field in ["voice", "model"] {
+    for field in ["model"] {
         for value in ["''", "'   '", "false"] {
             let input = format!("{MINIMAL}\n[codex]\n{field}={value}");
             let error = BridgeConfig::from_toml_str(&input).unwrap_err();

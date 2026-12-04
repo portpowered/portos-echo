@@ -35,7 +35,6 @@ pub struct CodexConfig {
     pub home: Option<PathBuf>,
     /// A PEM bundle admitted before embedded Codex starts.
     pub ca_file: Option<PathBuf>,
-    pub voice: Option<String>,
     pub model: Option<String>,
     pub delegate_model: Option<String>,
     pub delegate_effort: Option<String>,
@@ -46,63 +45,12 @@ pub struct CodexConfig {
     pub skills: Vec<String>,
 }
 
-/// The names Settings offers before the running app server has listed its own.
-/// No Codex release is pinned (owner, 2026-11-21), so the app server is the
-/// authority: the bridge reads `thread/realtime/listVoices` for the realtime
-/// version it sends (`"v3"`), offers that list, and leaves an unlisted voice
-/// out of the start. These nine have been v3 voices in every release since
-/// the floor in `codex.release`.
-/// `default` is ours: it omits the field so the app server picks its voice.
-const REALTIME_VOICES: [&str; 9] = [
-    "arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale",
-];
-
-/// The v2-only voices no v3 list has carried. Settings offered them before the
-/// bridge sent v3, so a stored one still loads, as `default` with a warning;
-/// it is never sent and cannot be saved.
-const RETIRED_VOICES: [&str; 9] = [
-    "alloy", "ash", "ballad", "cedar", "coral", "echo", "sage", "shimmer", "verse",
-];
-
-pub(crate) const RETIRED_VOICE: &str = "not supported by the v3 realtime version; using default";
-
-/// The built-in choices; `default` omits the outgoing voice field.
-pub fn realtime_voices() -> impl Iterator<Item = &'static str> {
-    std::iter::once("default").chain(REALTIME_VOICES)
-}
-
-pub(crate) fn retired_voice(voice: &str) -> bool {
-    RETIRED_VOICES.contains(&voice)
-}
-
-/// Replace a retired startup voice with `default`, so no later sparse merge
-/// can send it. The legacy Live path keeps `live.voice`, and stays quiet.
-pub(crate) fn retire_base_voice(config: &mut BridgeConfig) -> Option<ConfigError> {
-    if !config.codex_voice().is_some_and(retired_voice) {
-        return None;
-    }
-    let field = if config.codex.voice.is_some() {
-        "codex.voice"
-    } else {
-        "live.voice"
-    };
-    config.codex.voice = Some("default".into());
-    (field == "codex.voice" || config.codex.home.is_some())
-        .then(|| ConfigError::new("bridge.toml", format!("ignored {field}: {RETIRED_VOICE}")))
-}
+/// Owner, 2026-12-04: "use the voice from chatGPT". The app server no longer
+/// takes a per-call voice; the `ChatGPT` backend speaks with the account's saved
+/// one. An old `codex.voice` still loads, of any type, and is reported once.
+pub(crate) const VOICE_IGNORED: &str = "ignored; the ChatGPT account's voice applies";
 
 impl BridgeConfig {
-    /// Omit the voice when neither setting is supplied, or the chosen one is
-    /// `default`, using the app server's default.
-    #[must_use]
-    pub fn codex_voice(&self) -> Option<&str> {
-        self.codex
-            .voice
-            .as_deref()
-            .or(self.live.voice.as_deref())
-            .filter(|voice| *voice != "default")
-    }
-
     /// The delegated thread's model; the realtime model stays owned by the app server.
     #[must_use]
     pub fn codex_model(&self) -> Option<&str> {
@@ -116,6 +64,9 @@ impl BridgeConfig {
 
 pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Result<CodexConfig, ConfigError> {
     let mut fields = Fields::new(value, "codex")?;
+    if fields.discard("voice") {
+        warnings.push(ConfigError::new("codex.voice", VOICE_IGNORED));
+    }
     fields.reject("instructions", "removed; use <home>/prompts/runner.md")?;
     fields.reject("live_instructions", "removed; use <home>/prompts/voice.md")?;
     let launch: Option<String> = fields.compatibility_value("launch")?;
@@ -128,7 +79,6 @@ pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Res
     let config = CodexConfig {
         home: fields.optional("home")?,
         ca_file: fields.optional("ca_file")?,
-        voice: fields.optional("voice")?,
         model: fields.optional("model")?,
         delegate_model: fields.optional("delegate_model")?,
         delegate_effort: fields.optional("delegate_effort")?,
@@ -179,20 +129,26 @@ impl BridgeConfig {
     }
 }
 
-/// Only the shape of a voice name is checked offline: which names exist is the
-/// running app server's answer, not this crate's. The bridge leaves a voice the
-/// server does not list out of the realtime start, and Settings refuses to
-/// save one. A retired voice still loads; see `RETIRED_VOICES`.
+/// `live.voice` reaches only the legacy direct Live path, which still sends it,
+/// so only its shape is checked offline. The Codex call never reads it.
 pub(super) fn validate_voice(config: &BridgeConfig) -> Result<(), ConfigError> {
-    for (field, voice) in [("codex.voice", &config.codex.voice), ("live.voice", &config.live.voice)] {
-        if let Some(voice) = voice
-            && !voice.trim().is_empty()
-            && !(voice.len() <= 32 && voice.bytes().all(|byte| byte.is_ascii_lowercase()))
-        {
-            return Err(ConfigError::new(field, "expected default or a realtime voice name"));
-        }
+    if let Some(voice) = &config.live.voice
+        && !voice.trim().is_empty()
+        && !(voice.len() <= 32 && voice.bytes().all(|byte| byte.is_ascii_lowercase()))
+    {
+        return Err(ConfigError::new(
+            "live.voice",
+            "expected default or a realtime voice name",
+        ));
     }
     Ok(())
+}
+
+/// A named `live.voice` beside a Codex home was the Codex call's fallback voice.
+pub(super) fn ignored_live_voice(config: &BridgeConfig, warnings: &mut Vec<ConfigError>) {
+    if config.codex.home.is_some() && config.live.voice.as_deref().is_some_and(|voice| voice != "default") {
+        warnings.push(ConfigError::new("live.voice", VOICE_IGNORED));
+    }
 }
 
 pub(super) fn validate(config: &CodexConfig) -> Result<(), ConfigError> {
@@ -202,7 +158,6 @@ pub(super) fn validate(config: &CodexConfig) -> Result<(), ConfigError> {
         }
     }
     for (field, value) in [
-        ("codex.voice", config.voice.as_deref()),
         ("codex.model", config.model.as_deref()),
         ("codex.delegate_model", config.delegate_model.as_deref()),
     ] {

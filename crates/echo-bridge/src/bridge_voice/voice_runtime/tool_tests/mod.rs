@@ -258,7 +258,7 @@ async fn codex_configured_tools_exhausted_call_admission_never_opens_media_or_mo
             .iter()
             .map(|request| request["method"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["account/read", "thread/realtime/listVoices"]
+        ["account/read"]
     );
     fixture.released(1);
     spoof.shutdown().await.unwrap();

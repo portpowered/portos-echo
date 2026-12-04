@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 1
+last modified: 2026, december, 4
 status: active; accepted bridge configuration reference
 ---
 
@@ -44,8 +44,10 @@ The base must validate first. If `[home]` is configured, `BridgeConfig::load_eff
 optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leaves:
 
 - Voice and OpenAI use `voice.session_listen_enabled`, `voice.session_listen_seconds`,
-  `codex.voice`, `codex.web_search`, `codex.delegate_model`, `codex.delegate_effort` and `codex.delegate_speed`
+  `codex.web_search`, `codex.delegate_model`, `codex.delegate_effort` and `codex.delegate_speed`
   (a stored legacy `codex.delegate_fast` still loads; the next save writes `delegate_speed`).
+  A `codex.voice` an earlier release saved still loads, is ignored with one settings warning, and is not
+  written back by the next save.
   An empty delegated model or effort selects the pinned app server's default.
 - Agent settings include `agent.daily_request_cap`
   and the `notes` and `prompts` groups in `home.agent_tools`. An empty group list disables both groups.
@@ -387,7 +389,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `live` | Required credential/Live policy table. | restart / no |
 | `live.mode` | `chatgpt` (default) or `api_key`. `api_key` skips ChatGPT sign-in; usage is billed to the key at API rates. | restart / no |
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
-| `live.voice` | Optional legacy voice fallback when codex.voice absent; pinned voice list below. | restart / no |
+| `live.voice` | Optional; read only by the legacy direct Live path of lab sims. Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
 | `voice.session_listen_enabled` | Boolean, default true; keep listening after reply. | boundary / yes |
@@ -465,7 +467,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. | restart / no |
 | `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. The bridge applies it as `CODEX_CA_CERTIFICATE` before embedded Codex starts. An unset path leaves the launch environment's trust configuration in effect. | restart / no |
 | `codex.web_search` | `live` default (also with table/key omitted), `cached` or `disabled`. Provider-backed search only (hosted or native `web.run`); all other tool restrictions stay intact. Invalid type/value: `codex.web_search: invalid type or value`, exit 2 before runtime effects. Set disabled and restart to turn off; remove key before restoring an older binary. | boundary / yes |
-| `codex.voice` | Default unset; overrides live.voice. `default` omits outgoing field; other choices below, nonblank. | boundary / yes |
+| `codex.voice` | Deprecated and ignored, any value or type: loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `codex.model` | Optional nonblank legacy runner-model alias; overrides agent.model. | restart / no |
 | `codex.delegate_model` | Optional nonblank runner model; overrides both older model keys. Unset everywhere, the bridge selects `gpt-6.1-sol`. An empty screen override selects that default even when a legacy model key is set. gpt-6.2-* models currently refuse the direct `web.run` that search needs (HTTP 400, decision 2026-11-21), so every delegated turn fails with them while search is on. | boundary / yes |
 | `codex.delegate_effort` | Optional nonempty string sent to runner; decoder imposes no enum, pinned app server validates supported effort. | boundary / yes |
@@ -489,23 +491,28 @@ Defaults are independent constants: changing issuer alone does not derive new de
 The public client defaults are defined in
 [config_auth.rs](../crates/echo-config/src/config_auth.rs) and [lib.rs](../crates/echo-config/src/lib.rs).
 
-Realtime voices: `default` plus every voice the running Codex app server lists for the realtime version the bridge
-sends (`v3`). The bridge reads that list after sign-in, so Settings follows the bundled Codex release; `miko`,
-`himari`, `hanul` and `leher` are among the 26 voices `rust-v0.171.0` lists. Until the list has been read, Settings
-offers `arbor`, `breeze`, `cove`, `ember`, `juniper`, `maple`, `sol`, `spruce` and `vale`. Settings refuses to save a
-voice that is not listed. A configured voice absent from the app server's usable list is left out of the call,
-with one line on stderr, and the app server's default voice speaks. The v2-only voices earlier builds offered (`alloy`,
-`ash`, `ballad`, `cedar`, `coral`, `echo`, `sage`, `shimmer`, `verse`) still load from an existing `bridge.toml` or
-`settings.toml`, as `default` with one settings warning; they are never offered or saved.
-Offline, only the shape of a voice name is checked: lowercase ASCII letters, at most 32.
-`live.voice` is a legacy fallback; use `codex.voice` for the screen editor.
+### Call voice
 
-In `private/bridge.trace`, `call.realtime_start_sent` records `voice` as the name sent in
-`thread/realtime/start`, or `"omitted"` when the request leaves the choice to the server. `voice_listed`
-is `true` for a named match, `false` for a miss or default selection with a usable V3 list, and `null`
-when no usable V3 list was returned. When a usable list rejects a named voice, `call.voice_dropped`
-records `configured_voice` and `listed_count` before the start marker. These events describe the request
-that left the bridge.
+The call speaks with the voice saved in the signed-in ChatGPT account (owner decision, 2026-12-04). To change
+it, change the voice in ChatGPT; the next call uses it. The bridge sends no `voice` in `thread/realtime/start`
+and does not read the app server's voice list. Codex `rust-v0.174.0` and later ignore a per-call voice, so the
+bridge has no voice setting of its own. In API-key mode the app server chooses the voice.
+
+Existing configurations still boot. Each line below goes to stderr once at startup and appears in Settings
+warnings:
+
+- `codex.voice` in `bridge.toml`, of any value or type: `codex.voice: ignored; the ChatGPT account's voice applies`.
+- `live.voice` other than `default` beside `codex.home`:
+  `live.voice: ignored; the ChatGPT account's voice applies`.
+- `codex.voice` in `settings.toml`: `settings.toml: ignored codex.voice; the ChatGPT account's voice applies`.
+  The next Settings save drops it from the file.
+
+The Settings wire keeps `codex.voice` and `allowed_voices` for older screens. The bridge reports `default` and
+`["default"]`, accepts `default`, and refuses any other voice with
+`codex.voice: the ChatGPT account's voice applies; only default is accepted`.
+
+In `private/bridge.trace`, `call.realtime_start_sent` records `voice_source` as `"account"`: the request that
+left the bridge named no voice.
 
 ## Private trace files
 

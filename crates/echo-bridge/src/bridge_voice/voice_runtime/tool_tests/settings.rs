@@ -15,8 +15,10 @@ mod muse;
 mod recovery;
 
 #[tokio::test(start_paused = true)]
-async fn t3_voice_overlay_without_catalog_is_sent_and_traced() {
-    let fixture = Fixture::new(Scenario::VoiceWithoutCatalog);
+async fn t3_voice_overlay_stored_is_ignored_and_no_voice_is_sent() {
+    // Owner, 2026-12-04: the call uses the ChatGPT account's voice. A voice
+    // saved by an older bridge loads, is dropped, and never reaches Codex.
+    let fixture = Fixture::new(Scenario::StoredVoice);
     let mut startup = settings_startup(&fixture, None);
     let raw = "[codex]\nvoice = 'himari'\n[voice]\nsession_listen_enabled = false\n";
     let home = &startup.base.home.as_ref().unwrap().dir;
@@ -54,16 +56,15 @@ async fn t3_voice_overlay_without_catalog_is_sent_and_traced() {
     .await
     .unwrap();
     assert!(!result.unwrap().restart_requested);
-    assert_eq!(fixture.peer.parameters("thread/realtime/start")["voice"], "himari");
+    assert_eq!(fixture.peer.parameters("thread/realtime/start").get("voice"), None);
     let rows = trace(&path);
     let starts: Vec<_> = rows
         .iter()
         .filter(|row| row["event"] == "call.realtime_start_sent")
         .collect();
     assert_eq!(starts.len(), 1);
-    assert_eq!(starts[0]["voice"], "himari");
-    assert_eq!(starts[0].get("voice_listed"), Some(&Value::Null));
-    assert!(rows.iter().all(|row| row["event"] != "call.voice_dropped"));
+    assert_eq!(starts[0]["voice_source"], "account");
+    assert_eq!(starts[0].get("voice"), None);
     fixture.released(1);
 }
 
@@ -134,7 +135,7 @@ async fn save_during_playback(observer: &Observer, path: &Path, closed: &std::sy
     }
     for patch in [
         json!({"agent":{"daily_request_cap":"3"}}),
-        json!({"codex":{"voice":"maple"}}),
+        json!({"voice":{"session_listen_seconds":4}}),
     ] {
         assert_eq!(
             settings_runtime_patch(address, patch).await,
@@ -161,7 +162,7 @@ async fn pending_snapshot(address: SocketAddr) {
         .await
         .unwrap();
     assert_eq!(snapshot["settings"]["agent"]["daily_request_cap"], "3");
-    assert_eq!(snapshot["settings"]["codex"]["voice"], "maple");
+    assert_eq!(snapshot["settings"]["voice"]["session_listen_seconds"], 4);
     assert_eq!(snapshot["restart_pending"], true);
 }
 
@@ -175,7 +176,7 @@ fn assert_coalesced(path: &Path, host: &mut crate::bridge_settings::SettingsHost
     };
     assert!(snapshot.restart_pending);
     assert_eq!(snapshot.settings.agent.daily_request_cap.as_str(), "3");
-    assert_eq!(snapshot.settings.codex.voice, "maple");
+    assert_eq!(snapshot.settings.voice.session_listen_seconds, 4);
     let rows = trace(path);
     for event in ["bridge.run_completed", "settings.restart_prepared"] {
         assert_eq!(rows.iter().filter(|row| row["event"] == event).count(), 1);

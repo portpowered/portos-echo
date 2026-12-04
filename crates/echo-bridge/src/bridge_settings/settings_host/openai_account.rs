@@ -21,8 +21,6 @@ struct State {
     queued: Option<Action>,
     /// `api_key` mode has no sign-in to start or end from Settings.
     api_key: bool,
-    /// The realtime voices the admitted app server listed, once it has.
-    voices: Option<Vec<String>>,
     recovery: Option<Recovery>,
     attempt: u64,
     /// Random per bridge lifetime, so a restarted bridge never reissues an old attempt id.
@@ -80,7 +78,6 @@ impl Account {
                 },
                 queued: None,
                 api_key: mode == LiveMode::ApiKey,
-                voices: None,
                 recovery: None,
                 attempt: 0,
                 lifetime: lifetime_token(),
@@ -91,10 +88,6 @@ impl Account {
             presentation,
             trace,
         )
-    }
-
-    pub fn voices(&self) -> Option<Vec<String>> {
-        self.0.borrow().voices.clone()
     }
 
     /// `api_key` comes from the settings host, which owns the configured file.
@@ -430,21 +423,6 @@ pub(crate) fn observed(result: Result<(), AccountError>) {
             }
             state.snapshot.link_status = status;
             true
-        });
-    });
-}
-
-/// The voice list comes from the same process generation that serves the calls.
-/// A generation that could not list keeps the last list read.
-pub(crate) fn voices_observed(voices: Option<&[String]>) {
-    let Some(voices) = voices else { return };
-    let _ = CURRENT.try_with(|account| {
-        account.0.send_if_modified(|state| {
-            let changed = state.voices.as_deref() != Some(voices);
-            if changed {
-                state.voices = Some(voices.to_vec());
-            }
-            changed
         });
     });
 }

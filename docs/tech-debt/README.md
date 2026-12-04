@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 4
 status: active; accepted technical debt
 ---
 
@@ -29,7 +29,7 @@ Recorded in [decisions](../program/decisions.md) and
   worked around, and then search vanishing without an error.
 
 **Why we accept it now.** Codex provides the ChatGPT sign-in, the Live realtime call (`thread/realtime/start`), the
-voice list and the delegated tool loop.
+account's voice and the delegated tool loop.
 
 **Exit plan (owner, 2026-11-21).** Remove the Codex dependency. The bridge would call the API endpoints that Codex
 calls for us today: the sign-in and token refresh, the realtime call, the responses and tool loop, and search. After

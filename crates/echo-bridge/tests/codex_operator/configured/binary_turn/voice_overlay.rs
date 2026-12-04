@@ -184,25 +184,22 @@ async fn acknowledge_flush(satellite: &mut TcpStream) {
     bridge_short::send(satellite, "played", json!({})).await;
 }
 
+// Owner, 2026-12-04: the call speaks with the ChatGPT account's voice. A
+// `codex.voice` an earlier Settings saved still boots, warns once, and never
+// reaches the app server, whatever the pinned Codex release.
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
-async fn t3_voice_overlay_listed_is_sent_and_traced() {
-    exercise_voice("himari", Some("himari")).await;
+async fn t3_voice_overlay_stored_voice_is_ignored_and_never_sent() {
+    exercise_voice("himari").await;
 }
 
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
-async fn t3_voice_overlay_unlisted_is_omitted_and_traced() {
-    exercise_voice("unlistedvoice", None).await;
+async fn t3_voice_overlay_default_is_ignored_and_never_sent() {
+    exercise_voice("default").await;
 }
 
-#[tokio::test]
-#[ignore = "T3 requires a prebuilt embedded echo-bridge and local Python"]
-async fn t3_voice_overlay_default_omits_without_a_drop() {
-    exercise_voice("default", None).await;
-}
-
-async fn exercise_voice(overlay: &str, sent: Option<&str>) {
+async fn exercise_voice(overlay: &str) {
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::ApiKey).await;
     super::super::add_binary_home(fixture.root());
     let home = fixture.root().join("agent-home");
@@ -212,13 +209,13 @@ async fn exercise_voice(overlay: &str, sent: Option<&str>) {
         format!("[codex]\nvoice = '{overlay}'\n[voice]\nsession_listen_enabled = false\n"),
     )
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(23), observe_voice(&fixture, overlay, sent))
+    tokio::time::timeout(Duration::from_secs(23), observe_voice(&fixture, overlay))
         .await
         .map_err(|_| format!("voice overlay stalled: {:?}", fixture.trace_events()))
         .unwrap();
 }
 
-async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str>) {
+async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str) {
     let mut provider = Provider::start().await;
     let mut process = Process::spawn(&mut fixture.command_with_provider(&provider.origin));
     let mut satellite = super::super::embedded_ready(fixture, &mut process).await;
@@ -231,24 +228,22 @@ async fn observe_voice(fixture: &EmbeddedVoice, overlay: &str, sent: Option<&str
     process.finish(0).await;
     stop_media(media).await;
     fixture.assert_released();
-    assert_provider_voice(provider, sent).await;
-
-    let dropped = overlay != "default" && sent.is_none();
-    let warning = if dropped {
-        "echo-bridge: codex.voice is not listed by the app server; using its default voice\n"
-    } else {
-        ""
-    };
-    assert_eq!(process.stderr().await, warning);
-    check_voice_trace(fixture.root(), overlay, sent, dropped);
+    assert_call_voices(provider, overlay).await;
+    assert_eq!(
+        process.stderr().await,
+        "echo-bridge: settings.toml: ignored codex.voice; the ChatGPT account's voice applies\n"
+    );
+    check_voice_trace(fixture.root());
 }
 
-async fn assert_provider_voice(mut provider: Provider, sent: Option<&str>) {
+/// One call, and the stored voice is not the one the server asked for. Which
+/// voice the pinned server names, if any, is its own and varies by release.
+async fn assert_call_voices(mut provider: Provider, overlay: &str) {
     provider.send(json!({"call_voices":true})).await;
-    assert_eq!(
-        message(&mut provider.output).await,
-        json!({"call_voices":[sent.unwrap_or("cove")]})
-    );
+    let observed = message(&mut provider.output).await;
+    let voices = observed["call_voices"].as_array().unwrap();
+    assert_eq!(voices.len(), 1, "{observed}");
+    assert_ne!(voices[0], overlay, "{observed}");
     provider.close().await;
 }
 
@@ -333,7 +328,7 @@ async fn message(output: &mut Lines<BufReader<ChildStdout>>) -> Value {
     serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
 }
 
-fn check_voice_trace(root: &Path, overlay: &str, sent: Option<&str>, dropped: bool) {
+fn check_voice_trace(root: &Path) {
     let rows: Vec<_> = trace(&root.join("trace"))
         .into_iter()
         .filter(|row| {
@@ -343,14 +338,8 @@ fn check_voice_trace(root: &Path, overlay: &str, sent: Option<&str>, dropped: bo
             )
         })
         .collect();
-    assert_eq!(rows.len(), 1 + usize::from(dropped));
-    if dropped {
-        assert_eq!(rows[0]["event"], "call.voice_dropped");
-        assert_eq!(rows[0]["configured_voice"], overlay);
-        assert!(rows[0]["listed_count"].as_u64().unwrap() >= 9);
-    }
-    let start = &rows[usize::from(dropped)];
-    assert_eq!(start["event"], "call.realtime_start_sent");
-    assert_eq!(start["voice"], sent.unwrap_or("omitted"));
-    assert_eq!(start["voice_listed"], sent.is_some());
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["event"], "call.realtime_start_sent");
+    assert_eq!(rows[0]["voice_source"], "account");
+    assert_eq!(rows[0].get("voice"), None);
 }

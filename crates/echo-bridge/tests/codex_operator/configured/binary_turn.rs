@@ -120,7 +120,7 @@ async fn step(peer: &mut LivePeer) {
 async fn save_during_playback(root: &Path, address: SocketAddr) {
     for patch in [
         json!({"agent":{"daily_request_cap":"3"}}),
-        json!({"codex":{"voice":"maple"}}),
+        json!({"voice":{"session_listen_seconds":4}}),
     ] {
         assert_eq!(
             settings_runtime_patch(address, patch).await,
@@ -130,7 +130,7 @@ async fn save_during_playback(root: &Path, address: SocketAddr) {
     let snapshot = binary_snapshot(address).await;
     assert_eq!(snapshot["restart_pending"], true);
     assert_eq!(snapshot["settings"]["agent"]["daily_request_cap"], "3");
-    assert_eq!(snapshot["settings"]["codex"]["voice"], "maple");
+    assert_eq!(snapshot["settings"]["voice"]["session_listen_seconds"], 4);
     let rows = trace(&root.join("trace"));
     assert_eq!(
         rows.iter()
@@ -183,7 +183,7 @@ async fn after_cleanup(address: SocketAddr, finish: Finish) {
     let snapshot = binary_snapshot(address).await;
     assert_eq!(snapshot["restart_pending"], finish == Finish::Kill);
     assert_eq!(snapshot["settings"]["agent"]["daily_request_cap"], "3");
-    assert_eq!(snapshot["settings"]["codex"]["voice"], "maple");
+    assert_eq!(snapshot["settings"]["voice"]["session_listen_seconds"], 4);
     if finish == Finish::Kill {
         let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
         assert_eq!(

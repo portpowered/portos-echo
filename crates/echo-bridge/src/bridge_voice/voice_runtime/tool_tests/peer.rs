@@ -20,7 +20,7 @@ pub(super) enum Scenario {
     Approval,
     Idle,
     Reply,
-    VoiceWithoutCatalog,
+    StoredVoice,
     MuseReplacement,
     UnlinkedReply,
     Trace,
@@ -149,15 +149,6 @@ impl Transport {
                 assert_eq!(params, &json!({"refreshToken":false}));
                 json!({"account":{"type":"chatgpt","planType":"synthetic"},"requiresOpenaiAuth":true})
             }
-            "thread/realtime/listVoices" => {
-                assert_eq!(params, &json!({}));
-                if self.peer.scenario == Scenario::VoiceWithoutCatalog {
-                    return self.push(json!({"id":request["id"],"error":{
-                        "code":-32603,"message":"fixture catalog unavailable"
-                    }}));
-                }
-                json!({"voices":{"v3":["cove","maple","miko"]}})
-            }
             "thread/start" => self.thread(params),
             "thread/realtime/start" => return self.realtime(request),
             "thread/realtime/stop" => {
@@ -183,7 +174,7 @@ impl Transport {
         let scenario = self.peer.scenario;
         if !matches!(
             scenario,
-            Scenario::UnlinkedReply | Scenario::MuseReplacement | Scenario::VoiceWithoutCatalog
+            Scenario::UnlinkedReply | Scenario::MuseReplacement | Scenario::StoredVoice
         ) {
             expected.extend(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"]);
         }
@@ -213,7 +204,7 @@ impl Transport {
         let scenario = self.peer.scenario;
         if matches!(
             scenario,
-            Scenario::Reply | Scenario::UnlinkedReply | Scenario::MuseReplacement | Scenario::VoiceWithoutCatalog
+            Scenario::Reply | Scenario::UnlinkedReply | Scenario::MuseReplacement | Scenario::StoredVoice
         ) {
             return self.event(
                 "thread/realtime/transcript/done",

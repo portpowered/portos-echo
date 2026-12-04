@@ -68,9 +68,9 @@ pub enum Event {
 }
 
 /// Call media and thread profile; admission consumes the zone as instruction text.
+/// No voice: the app server applies the signed-in account's own (owner, 2026-12-04).
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
-    pub voice: Option<&'a str>,
     /// The delegated thread's base instructions; never sent as the Live prompt.
     pub instructions: &'a str,
     /// The GPT-Live prompt; never sent as the delegated base instructions.
@@ -237,10 +237,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
     async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
         let thread = self.thread.as_deref().ok_or(Error::Input)?;
         let mut params = serde_json::to_value(RealtimeStart::new(thread, offer)).map_err(|_| Error::Decode)?;
-        let (voice, voice_listed) = call_host::admitted_voice(options.voice, self.setup_trace.as_mut())?;
-        if let Some(voice) = voice {
-            params["voice"] = voice.into();
-        }
         params["prompt"] = options.prompt.into();
         if let Some(items) = live_history(options.prompt) {
             params["initialItems"] = items;
@@ -251,11 +247,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             .map_err(rpc_error)?;
         self.io.flush().await.map_err(rpc_error)?;
         if let Some(trace) = &mut self.setup_trace {
-            trace.record(
-                "call.realtime_start_sent",
-                None,
-                json!({"voice":params["voice"].as_str().unwrap_or("omitted"),"voice_listed":voice_listed}),
-            )?;
+            trace.record("call.realtime_start_sent", None, json!({"voice_source":"account"}))?;
         }
         self.io.wait_reply(&request).await.map_err(rpc_error)?;
         let answer = self.answer().await?;

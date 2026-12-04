@@ -150,6 +150,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
             .unwrap_or_default(),
     };
     root.finish()?;
+    crate::config_codex::ignored_live_voice(&result, &mut warnings);
     Ok((result, warnings))
 }
 

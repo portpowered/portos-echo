@@ -35,10 +35,6 @@ impl Transport {
                 assert_eq!(request["params"], json!({"refreshToken":false}));
                 self.backend.read(id).await
             }
-            "thread/realtime/listVoices" => {
-                self.backend.voice_catalogs.fetch_add(1, Ordering::SeqCst);
-                Some(json!({"id":id,"result":{"voices":{"v3":["maple"]}}}))
-            }
             "account/login/start" => {
                 assert!(matches!(
                     *self.backend.reply.lock().unwrap(),

@@ -87,13 +87,6 @@ export function settingsForm(
         300,
         10n,
     );
-    const voice = element("select");
-    for (const name of snapshot.allowed_voices) {
-        const option = element("option", name);
-        option.value = name;
-        voice.append(option);
-    }
-    voice.value = values.codex.voice;
     const cap = element("input");
     Object.assign(cap, {
         type: "text",
@@ -112,7 +105,6 @@ export function settingsForm(
         ...(extra ? [] : [element("h2", "Conversation")]),
         field("Follow-up listening", enabled),
         seconds.label,
-        field("Live voice", voice),
         field("Daily request cap", stepper(cap, 0n, CAP_MAX, 10n), cap),
         ...(tools ? [tools.label] : []),
         ...(extra?.rows ?? []),
@@ -129,8 +121,6 @@ export function settingsForm(
         if (seconds.input.valueAsNumber !== values.voice.session_listen_seconds)
             (patch.voice ??= {}).session_listen_seconds =
                 seconds.input.valueAsNumber;
-        if (voice.value !== values.codex.voice)
-            patch.codex = { voice: voice.value };
         if (cap.value !== values.agent.daily_request_cap)
             (patch.agent ??= {}).daily_request_cap = cap.value;
         // Read the saved cap now: an accepted save has already updated it.

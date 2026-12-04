@@ -219,8 +219,7 @@ pub(super) fn setup_stages(rows: &[Value]) {
         let event = row["event"].as_str().unwrap();
         let mut expected = json!({"elapsed_ms": current, "event": event, "provider_auth_mode": "api_key"});
         if event == "call.realtime_start_sent" {
-            expected["voice"] = json!("omitted");
-            expected["voice_listed"] = json!(false);
+            expected["voice_source"] = json!("account");
         }
         assert_eq!(row, &expected);
         writeln!(

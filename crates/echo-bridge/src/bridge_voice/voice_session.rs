@@ -60,7 +60,6 @@ impl<'o> super::ServeOptions<'o> {
     {
         ConversationOptions {
             call: crate::bridge_codex::Options {
-                voice: self.call.voice,
                 instructions: texts.0,
                 prompt: texts.1,
                 model: self.call.model,

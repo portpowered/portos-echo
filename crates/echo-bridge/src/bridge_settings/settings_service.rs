@@ -235,7 +235,6 @@ impl SettingsService {
                                 let view = GrantView::read(grant.as_deref(), request.reads_portos()).await;
                                 request.commit(|operation| {
                                     if let Some(account) = &account {
-                                        host.listed_voices(account.voices());
                                         match operation {
                                             SettingsOperation::OpenAiSnapshot => return account.snapshot(host.api_key()),
                                             SettingsOperation::OpenAiOperation(request) => return account.start(request),

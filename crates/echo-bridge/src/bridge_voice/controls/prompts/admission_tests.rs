@@ -213,7 +213,7 @@ async fn prompt_result(
         assert_eq!(request["params"]["threadId"], thread);
         if method == "thread/realtime/start" {
             assert_eq!(request["params"]["prompt"], format!("{}{suffix}", expected.1));
-            assert_eq!(request["params"]["voice"], "cedar");
+            assert_eq!(request["params"].get("voice"), None);
             let event =
                 serde_json::json!({"method":"thread/realtime/sdp","params":{"threadId":thread,"sdp":"fixture-answer"}});
             send(server, &event).await;

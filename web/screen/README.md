@@ -35,8 +35,8 @@ never creates a frame or sends an action. Muted remains visible in Settings.
 
 Settings loads the versioned `/settings/v1` snapshot with the existing action
 endpoint's pairing token. Only changed allowlisted fields are submitted;
-the voice options come from the bridge, and daily caps remain decimal text
-without JavaScript integer rounding. The two prompt editors submit exact
+there is no voice choice, because the call speaks with the ChatGPT account's
+voice, and daily caps remain decimal text without JavaScript integer rounding. The two prompt editors submit exact
 nonblank UTF-8 text of at most 32 KiB to the fixed voice/runner endpoints.
 Port OS status and bridge version are read-only; Relink sends the existing
 action. Error messages display as inert text and keep the entered values.

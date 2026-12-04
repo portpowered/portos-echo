@@ -53,10 +53,8 @@ test("settings: gear/back preserves the exact authoritative frame and focus, wit
         await page.getByLabel("Daily request cap").inputValue(),
         "9223372036854775807",
     );
-    assert.deepEqual(
-        await page.getByLabel("Live voice").locator("option").allTextContents(),
-        snapshot.allowed_voices,
-    );
+    // The call speaks with the ChatGPT account's voice: no voice choice.
+    assert.equal(await page.getByLabel("Live voice").count(), 0);
     assert.equal(
         await page.getByText("Port OS: linked", { exact: true }).count(),
         1,
@@ -140,30 +138,6 @@ test("settings: a save result fades after 4 s, and Back cancels the fade", async
     assert.equal(await status.textContent(), "");
 });
 
-test("settings: the Live voice arrow is drawn like the stepper buttons", async (t) => {
-    const page = await settingsPage(t);
-    const voice = page.getByLabel("Live voice");
-    const look = await voice.evaluate((select) => {
-        const style = getComputedStyle(select);
-        const plus = select
-            .closest(".settings-fields")
-            .querySelector(".settings-stepper button");
-        return {
-            appearance: style.appearance,
-            paddingRight: style.paddingRight,
-            background: style.backgroundImage,
-            height: select.getBoundingClientRect().height,
-            stepper: plus.getBoundingClientRect().height,
-            stepperWidth: plus.getBoundingClientRect().width,
-        };
-    });
-    assert.equal(look.appearance, "none", "no native arrow");
-    assert.equal(look.paddingRight, "84px");
-    assert.match(look.background, /^url\("data:image\/svg\+xml/);
-    assert.equal(look.height, look.stepper);
-    assert.equal(look.stepperWidth, 72);
-});
-
 test("settings: sparse saves preserve decimal caps and report exact validation without automatic retry", async (t) => {
     const page = await settingsPage(t);
     await page
@@ -192,7 +166,6 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         .click();
     assert.equal((await calls(page)).length, 3);
     await page.getByLabel("Follow-up window (seconds)").fill("20");
-    await page.getByLabel("Live voice").selectOption("cedar");
     await page.getByLabel("Daily request cap").fill("9007199254740993");
     await page.getByLabel("Tool calls per task").fill("10");
     const message = "agent.daily_request_cap: outside allowed range";
@@ -208,7 +181,6 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         version: 1,
         settings: {
             voice: { session_listen_seconds: 20 },
-            codex: { voice: "cedar" },
             agent: {
                 daily_request_cap: "9007199254740993",
                 max_tool_calls: 10,

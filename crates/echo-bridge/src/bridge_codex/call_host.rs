@@ -7,60 +7,6 @@ use echo_signin::signin_codex::{self, AccountError};
 use std::path::Path;
 use tokio::time::{Instant, timeout_at};
 
-tokio::task_local! {
-    /// The realtime voices this host generation's app server listed.
-    static LISTED: Option<Vec<String>>;
-}
-
-/// The voices the running app server accepts for the realtime version the
-/// bridge sends (`v3`). No release is pinned, so the list is read from the
-/// process itself. `None` when it cannot be read.
-async fn listed_voices(io: &mut LocalIo) -> Option<Vec<String>> {
-    let request = io
-        .begin_request("thread/realtime/listVoices", &serde_json::json!({}))
-        .ok()?;
-    let result = io.wait_reply(&request).await.ok()?;
-    let names = result["voices"]["v3"].as_array()?;
-    let names: Vec<String> = names
-        .iter()
-        .filter_map(|name| name.as_str().map(String::from))
-        .collect();
-    (!names.is_empty()).then_some(names)
-}
-
-/// The voice to send with a realtime start. The app server refuses the whole
-/// start for a voice it does not list, after the wake, so such a voice is left
-/// out and the server's default speaks instead. Outside a host, and when the
-/// list could not be read, the configured voice is sent as it is.
-pub(super) fn admitted_voice<'a>(
-    voice: Option<&'a str>,
-    trace: Option<&mut crate::bridge_trace::Trace>,
-) -> Result<(Option<&'a str>, Option<bool>), Error> {
-    let catalog = LISTED
-        .try_with(|listed| {
-            listed.as_ref().map(|names| {
-                let contains = voice.is_some_and(|voice| names.iter().any(|name| name == voice));
-                (contains, names.len())
-            })
-        })
-        .ok()
-        .flatten();
-    if let (Some(configured_voice), Some((false, listed_count))) = (voice, catalog) {
-        use std::io::Write as _;
-        let warning = "codex.voice is not listed by the app server; using its default voice";
-        let _ = writeln!(std::io::stderr(), "echo-bridge: {warning}");
-        if let Some(trace) = trace {
-            trace.record(
-                "call.voice_dropped",
-                None,
-                serde_json::json!({"configured_voice":configured_voice,"listed_count":listed_count}),
-            )?;
-        }
-        return Ok((None, Some(false)));
-    }
-    Ok((voice, catalog.map(|(contains, _)| contains)))
-}
-
 #[derive(Clone)]
 pub struct HostOptions<'a> {
     pub config: &'a CodexConfig,
@@ -149,10 +95,7 @@ async fn with_supervisor<T>(
         crate::bridge_settings::openai_account::observed(account);
         account.map_err(account_error)?;
         crate::bridge_state::admitted();
-        let io = supervisor.io().map_err(codex_host::process_error)?;
-        let voices = timeout_at(deadline, listed_voices(io)).await.ok().flatten();
-        crate::bridge_settings::openai_account::voices_observed(voices.as_deref());
-        LISTED.scope(voices, session(io)).await
+        session(supervisor.io().map_err(codex_host::process_error)?).await
     })
     .await
 }
@@ -303,7 +246,6 @@ mod tests {
                             .map(|kind| json!({"type":kind,"planType":"synthetic"}));
                         json!({"account":account,"requiresOpenaiAuth":true})
                     }
-                    "thread/realtime/listVoices" => json!({"voices":{"v3":["cove"]}}),
                     _ => return Err(RpcError::Disconnected),
                 };
                 self.replies
@@ -382,7 +324,6 @@ mod tests {
                 async |io| {
                     admissions += 1;
                     assert_exclusive(&home, mode);
-                    assert_eq!(admitted_voice(Some("cove"), None), Ok((Some("cove"), Some(true))));
                     let id = io
                         .begin_request("account/read", &json!({"refreshToken":false}))
                         .unwrap();
@@ -401,7 +342,7 @@ mod tests {
                 events.push(request("account/read"));
             }
             if expected.is_ok() {
-                events.extend([request("thread/realtime/listVoices"), request("account/read")]);
+                events.push(request("account/read"));
             }
             events.push(Event::Joined);
             assert_events(&mut observed, events);
@@ -480,15 +421,7 @@ mod tests {
             )
             .await;
             assert_eq!(result, expected);
-            assert_events(
-                &mut observed,
-                [
-                    Event::Started,
-                    request("account/read"),
-                    request("thread/realtime/listVoices"),
-                    Event::Joined,
-                ],
-            );
+            assert_events(&mut observed, [Event::Started, request("account/read"), Event::Joined]);
             assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
         }
     }

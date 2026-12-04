@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 4
 status: proposed; the target README quick start once the single-binary plan ships
 ---
 
@@ -186,8 +186,8 @@ endpoint is absent.
 
 All of these apply from the next conversation; nothing needs a restart.
 
-- **Voice.** **Settings > Conversation > Live voice** lists every voice the bundled Codex release offers. Pick one
-  and choose **Save settings**. `default` uses the service's own default voice.
+- **Voice.** The Echo speaks with the voice saved in your ChatGPT account. To change it, change the voice in
+  ChatGPT; the next conversation uses it.
 - **How it talks.** **Settings > Voice instructions** is the prompt for the voice conversation: its personality,
   how long its answers are, which language it speaks. Edit it and choose **Save voice.md**.
 - **How it works on tasks.** **Settings > Runner instructions** is the prompt for the agent that runs tools for it.
@@ -197,7 +197,7 @@ All of these apply from the next conversation; nothing needs a restart.
 - **From a PC.** The same prompts are the files `home/prompts/voice.md` and `home/prompts/runner.md` under
   `/data/local/echo` on the Echo. A prompt that can't be read keeps the last good one.
 
-> **TODO screenshot (Echo screen):** Settings > Conversation with the voice list, and the Voice instructions editor.
+> **TODO screenshot (Echo screen):** Settings > Conversation and the Voice instructions editor.
 
 The other settings (listening time, the daily request cap, the delegated model) are in
 [configuration](../configuration.md).

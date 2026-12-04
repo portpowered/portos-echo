@@ -37,16 +37,16 @@ fn screen_settings_store_sparse_saves_preserve_siblings_base_and_effective_value
         fs::read_to_string(store.home.join("settings.toml")).unwrap(),
         "[agent]\ndaily_request_cap = 4\n"
     );
-    assert!(store.save(&patch("[codex]\nvoice='maple'")).unwrap());
+    assert!(store.save(&patch("[codex]\nweb_search='cached'")).unwrap());
     let persisted = fs::read_to_string(store.home.join("settings.toml")).unwrap();
     assert_eq!(
         persisted,
-        "[agent]\ndaily_request_cap = 4\n\n[codex]\nvoice = \"maple\"\n"
+        "[agent]\ndaily_request_cap = 4\n\n[codex]\nweb_search = \"cached\"\n"
     );
     let effective = patch(&persisted).apply_to(&store.base).unwrap();
     assert_eq!(effective, *store.effective());
     assert_eq!(effective.agent.daily_request_cap, 4);
-    assert_eq!(effective.codex_voice(), Some("maple"));
+    assert_eq!(effective.codex.web_search, echo_config::WebSearch::Cached);
     assert_eq!(effective.voice.session_listen_seconds, 15);
     assert_eq!(fs::read_to_string(root.path().join("bridge.toml")).unwrap(), BASE);
     assert_eq!(files(&store.home), ["settings.toml"]);
@@ -65,8 +65,8 @@ fn screen_settings_store_invalid_candidate_does_not_write_or_change_accepted_sta
             "agent.max_tool_calls: must be within 1..=32",
         ),
         (
-            "[codex]\nvoice='SYNTHETIC_VALUE'",
-            "codex.voice: expected default or a realtime voice name",
+            "[voice]\nsession_listen_seconds=0",
+            "voice.session_listen_seconds: must be within 3..=300",
         ),
     ] {
         assert_eq!(store.save(&patch(input)).unwrap_err().to_string(), expected);
@@ -274,7 +274,7 @@ fn screen_settings_store_shared_owner_serializes_sparse_concurrent_saves() {
     let (_root, store) = setup();
     let shared = std::sync::Mutex::new(store);
     std::thread::scope(|scope| {
-        for input in ["[agent]\ndaily_request_cap=4", "[codex]\nvoice='maple'"] {
+        for input in ["[agent]\ndaily_request_cap=4", "[codex]\nweb_search='cached'"] {
             let shared = &shared;
             scope.spawn(move || assert!(shared.lock().unwrap().save(&patch(input)).unwrap()));
         }
@@ -283,7 +283,7 @@ fn screen_settings_store_shared_owner_serializes_sparse_concurrent_saves() {
     let persisted = fs::read_to_string(store.home.join("settings.toml")).unwrap();
     assert_eq!(patch(&persisted).apply_to(&store.base).unwrap(), *store.effective());
     assert_eq!(store.effective().agent.daily_request_cap, 4);
-    assert_eq!(store.effective().codex_voice(), Some("maple"));
+    assert_eq!(store.effective().codex.web_search, echo_config::WebSearch::Cached);
     assert_eq!(files(&store.home), ["settings.toml"]);
 }
 
