@@ -102,8 +102,9 @@ update 4) the asset stays; the next update retains update 5 as `previous` and `b
 Last, a committed update or rollback restarts the running A2 init services while the supervisor is parked, the
 firewall writer first. Init starts them only at boot, so without this they keep running the files `bin/boot`
 named then. The restarted writer runs the rules of `bin/current`
-([ADR 0039](0039-a2-boot-supervision.md#writer-follows-current-amendment-2026-12-04)). A failed restart keeps
-the running services and does not undo the rotation.
+([ADR 0039](0039-a2-boot-supervision.md#writer-follows-current-amendment-2026-12-04)). The restart comes after
+an update's `[codex.exec]` config write, so the restarted supervisor reads the updated `bridge.toml`. A failed
+restart keeps the running services and does not undo the rotation.
 
 Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
 fork hook and hands back the latest private state and home data if the fork copy still matches its

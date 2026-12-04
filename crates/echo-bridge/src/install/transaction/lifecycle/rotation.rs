@@ -65,6 +65,8 @@ pub(super) fn update(
         // a failure only leaves them off until the next update.
         let _ = super::payload::exec_table::enable(files, &p.root.join(layout::PRIVATE), &p.work);
     }
+    // Last, so the restarted supervisor reads the config written above.
+    let _ = super::restart_boot_services(ops);
     Ok(outcome)
 }
 
@@ -97,7 +99,9 @@ pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, a
         retain: None,
         operation: Operation::Rollback,
     };
-    rotate(files, ops, p, active, &rotation)
+    let outcome = rotate(files, ops, p, active, &rotation)?;
+    let _ = super::restart_boot_services(ops);
+    Ok(outcome)
 }
 
 fn slot_signer(files: &Files<'_>, slot: &Path) -> Result<[u8; 32]> {
@@ -204,9 +208,6 @@ fn rotate(
         layout::CURRENT
     };
     let _ = files::link_boot(&p.bin, boot);
-    // The rules of the release now in `bin/current` take force without a
-    // reboot. A failure keeps the running services; the rotation committed.
-    let _ = super::restart_boot_services(ops);
     // Only a committed rotation frees a retired asset, and only when no
     // release left in `bin` needs it. A failure or crash here keeps the asset,
     // which the next rotation frees; the rotation itself already succeeded.

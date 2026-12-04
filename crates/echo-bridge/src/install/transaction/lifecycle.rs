@@ -200,8 +200,9 @@ struct BootGeneration {
 /// starts them only at boot, so each still runs the file `bin/boot` named
 /// then, which a later rotation may have freed. Restarted, the supervisor runs
 /// the release `bin/boot` links now and the writer hands its rules to
-/// `bin/current` (ADR 0039, writer follows current). The first failure stops
-/// here and keeps the supervisor that already ran.
+/// `bin/current` (ADR 0039, writer follows current). Callers run it after a
+/// committed rotation and after any config it writes. The first failure stops
+/// here and keeps the supervisor that already ran; the rotation stays.
 fn restart_boot_services(ops: &mut impl Lifecycle) -> Result<()> {
     for name in BOOT_SERVICES {
         if ops.service(name)? == Service::Running {
