@@ -34,6 +34,12 @@ that its cache exists. A branch whose build inputs changed restores main's newes
 building from scratch. Fewer, shared lint caches keep the repository under its 10 GB cache limit, so main's
 embedded builds stop being evicted. Every required check name is unchanged.
 
+On 2026-12-04 the owner said "finish up B4": remove duplicated test runs, keeping every behaviour covered. A test
+goes only when the same run and assertion already happen in another test or job. A test that covers a different
+code path, driver or failure mode stays. The M3 discovery test no longer repeats test-sim-scenarios'
+`run --all`. The unseeded M4 CLI world runs once in test-sim-host instead of twice. The pinned kill journey no
+longer repeats the idle journey's second reply.
+
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
 covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step
