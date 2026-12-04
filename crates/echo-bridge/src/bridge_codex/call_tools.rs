@@ -1,4 +1,5 @@
 //! Caller-driven tool work shares the media owner's single process reader.
+mod connections;
 mod muse;
 mod session_parts;
 pub(crate) use muse::MuseTool;
@@ -45,6 +46,7 @@ pub struct ToolSession<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: M
     current_run: Option<Arc<()>>,
     muse: Option<MuseTool>,
     screen: Option<crate::bridge_a2ui::CallInbox>,
+    connections: Option<crate::bridge_connections::ConnectionDriver>,
 }
 
 impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static>
@@ -78,6 +80,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             current_run: None,
             muse: None,
             screen: None,
+            connections: None,
         })
     }
 
@@ -135,6 +138,10 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                 self.deliver(action);
                 Ok(other())
             },
+            outgoing = connections::step(&mut self.connections) => {
+                self.forward(outgoing);
+                Ok(other())
+            },
             // Keep nested real-media polling off the main stack.
             event = Box::pin(self.port.next()) => event?.map_control(|event| match event {
                 event @ (Event::Tool { .. } | Event::TurnStarted { .. } | Event::TurnCompleted { .. }) => {
@@ -145,6 +152,10 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                         muse.handoff(id.clone());
                     }
                     Ok(MediaEvent::control(Event::ReplyHandoff(id)))
+                },
+                event @ (Event::ConnectLogin { .. } | Event::ConnectionReply(_)) => {
+                    self.connection_event(event);
+                    Ok(other())
                 },
                 event => Ok(MediaEvent::control(event)),
             }),
@@ -372,6 +383,16 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     }
     fn retire_audio(&mut self) {
         self.port.retire_audio();
+    }
+    fn connect_waiting(&self) -> bool {
+        self.connections
+            .as_ref()
+            .is_some_and(crate::bridge_connections::ConnectionDriver::waiting)
+    }
+    async fn finish_connections(&mut self) {
+        if let Some(connections) = &mut self.connections {
+            connections.finish().await;
+        }
     }
     fn rtp_lost(&self) -> u64 {
         self.port.dropped_frames().lost

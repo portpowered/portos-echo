@@ -3,7 +3,7 @@ use super::tool_policy::Policy;
 use crate::{
     Error,
     bridge_a2ui::A2ui,
-    bridge_codex::{SessionWiring, ToolBudget},
+    bridge_codex::ToolBudget,
     bridge_mcp::{self, Token},
     bridge_notes::{Local, NAMES, Notes},
     bridge_runtime::bridge_screen::Screen,
@@ -17,7 +17,8 @@ use echo_mcp_client::{McpClient, McpError};
 use echo_screen_contract::settings_v1::LinkStatusV1;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::mpsc;
+#[path = "voice_tools/connections.rs"]
+mod connections;
 #[path = "voice_tools/emotion.rs"]
 mod emotion;
 #[path = "voice_tools/muse.rs"]
@@ -152,6 +153,8 @@ pub(super) struct Tools {
     trace: Option<Trace>,
     a2ui: Option<A2ui>,
     faces: Option<emotion::Faces>,
+    /// The connection tools' per-call owner; none without a home.
+    connections: Option<Box<connections::Offer>>,
     /// A page that draws A2UI was attached when this call started.
     screen_offered: bool,
 }
@@ -178,6 +181,7 @@ impl Tools {
             trace: None,
             a2ui: None,
             faces: None,
+            connections: None,
             screen_offered: false,
         }
     }
@@ -271,6 +275,7 @@ impl Tools {
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
         self.faces = emotion::Faces::offered(screen, trace);
+        self.connections = connections::Offer::open(config, screen, trace);
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
@@ -324,6 +329,11 @@ impl Tools {
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
+        local.extend(
+            self.connections
+                .iter()
+                .flat_map(|_| crate::bridge_connections::tools::specs()),
+        );
         local_catalog(self.specs.clone().unwrap_or_default(), &self.allowed, local)
     }
 
@@ -396,33 +406,11 @@ fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>)
     let mut reserved = NAMES.to_vec();
     reserved.extend(crate::bridge_a2ui::NAMES);
     reserved.extend([crate::bridge_muse::TOOL, emotion::TOOL]);
+    reserved.extend(crate::bridge_connections::tools::NAMES);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
     Catalog::with_local(specs, allowed, local, &reserved).map_err(|_| Error::Input)
-}
-
-/// The runner tool host of one call.
-type CallSession = Session<Local<Policy<Mcp>>>;
-
-impl Tools {
-    /// One call's session tools and the run owner's side of them. One
-    /// bounded request at a time; the dispatch awaits the run's answer.
-    fn session_parts(&self) -> Result<(CallSession, SessionWiring), Error> {
-        let (requests, receiver) = mpsc::channel(1);
-        let (run_token, active) = tokio::sync::watch::channel(None);
-        let host = self.host.as_ref().ok_or(Error::Unavailable)?.clone();
-        let screen = (self.a2ui.clone(), self.faces());
-        let session = Session::new(host, self.skills.clone(), requests, active, screen);
-        let wiring = SessionWiring {
-            requests: receiver,
-            run: run_token,
-            skills_enabled: self.skills.is_enabled(),
-            muse: self.muse_for_call(),
-            screen: self.a2ui.as_ref().map(A2ui::inbox),
-        };
-        Ok((session, wiring))
-    }
 }
 
 pub(super) async fn conversation<L, R, W, P>(
@@ -498,3 +486,7 @@ mod mcp_trust_tests;
 #[cfg(test)]
 #[path = "voice_tools/muse_tests.rs"]
 mod muse_tests;
+
+#[cfg(test)]
+#[path = "voice_tools/connections_tests.rs"]
+mod connections_tests;

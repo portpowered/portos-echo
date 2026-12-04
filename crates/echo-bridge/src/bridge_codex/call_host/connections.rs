@@ -68,7 +68,7 @@ pub(crate) async fn write_connections<R: AsyncRead + Unpin, W: AsyncWrite + Unpi
     Ok(())
 }
 
-fn server_entry(connection: &Connection) -> McpServerEntry {
+pub(crate) fn server_entry(connection: &Connection) -> McpServerEntry {
     McpServerEntry {
         name: connection.name.clone(),
         url: connection.url.clone(),

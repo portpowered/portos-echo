@@ -380,6 +380,8 @@ async fn t3_agent_tools_independent_groups_catalog_and_disabled_calls_are_inert(
         if selection.prompts {
             expected.extend(["prompt_read", "prompt_write"]);
         }
+        // A home also offers the connection tools (MCP connections Task 7).
+        expected.extend(crate::bridge_connections::tools::NAMES);
         assert_eq!(names, expected);
         for name in crate::bridge_notes::NAMES {
             if !names.contains(&name) {

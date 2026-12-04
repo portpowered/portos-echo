@@ -7,6 +7,9 @@ mod call_media;
 mod call_text;
 mod call_tools;
 pub use call_audio::{CaptureAudio, ReplyAudio};
+use call_events::live_history;
+pub(crate) use call_events::rpc_error;
+pub(crate) use call_host::server_entry;
 pub use call_host::{HostOptions, with_host, with_host_options};
 pub(crate) use call_media::RetainedCall;
 pub use call_media::{MediaCall, MediaEvent};
@@ -63,6 +66,13 @@ pub enum Event {
     SpeechStarted,
     SpeechStopped,
     Session(SessionRequest),
+    /// Codex ended the connection sign-in routed by `MediaCall::await_login`.
+    ConnectLogin {
+        name: String,
+        success: bool,
+    },
+    /// The reply to `MediaCall::begin_connection_request`.
+    ConnectionReply(Result<serde_json::Value, Error>),
     Closed,
     Other,
 }
@@ -107,6 +117,8 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     interrupted: Option<TurnInterrupt>,
     /// A screen action's appended text whose reply `next` still reads.
     queued_text: Option<(RequestId, Instant)>,
+    /// The connections owner's request and awaited login (`call_text/owned.rs`).
+    owned: call_text::Owned,
     handoffs: std::collections::HashSet<String>,
     answered: Option<String>,
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
@@ -124,6 +136,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             interrupt: None,
             interrupted: None,
             queued_text: None,
+            owned: call_text::Owned::default(),
             handoffs: std::collections::HashSet::new(),
             answered: None,
             tool_trace: None,
@@ -332,10 +345,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         if let Some(event) = self.early.pop_front() {
             return Ok(event);
         }
-        let read = if self.queued_text.is_some() {
-            Box::pin(self.next_message()).await
-        } else {
-            self.io.next_event().await
+        let read = match Box::pin(self.next_owned()).await {
+            Ok(read) => read,
+            Err(reply) => return Ok(*reply),
         };
         let result = match read {
             Ok(message) => self.project(message),
@@ -448,7 +460,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         .unwrap_or(Err(Error::Deadline));
         self.early.clear();
         let interrupt = self.interrupt.take().map(|(id, ..)| id);
-        for id in [interrupt, self.queued_text.take().map(|(id, _)| id)]
+        let owned = self.owned.request.take().map(|(id, _)| id);
+        for id in [interrupt, self.queued_text.take().map(|(id, _)| id), owned]
             .into_iter()
             .flatten()
         {
@@ -472,6 +485,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         self.interrupt = None;
         self.interrupted = None;
         self.queued_text = None;
+        self.owned = call_text::Owned::default();
     }
 }
 
@@ -481,20 +495,4 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Drop for Call<'_, R, W> {
             self.io.close(RpcError::Disconnected);
         }
     }
-}
-
-pub(crate) fn rpc_error(error: RpcError) -> Error {
-    match error {
-        RpcError::Deadline => Error::Deadline,
-        RpcError::Malformed => Error::Decode,
-        _ => Error::Unavailable,
-    }
-}
-
-/// The chatgpt call route was measured to drop session `instructions` on v3
-/// calls, so the prompt also opens the Live history as a developer item. The
-/// pin refuses an item past 8192 estimated tokens (four bytes each); a longer
-/// prompt is sent as `prompt` only.
-fn live_history(prompt: &str) -> Option<serde_json::Value> {
-    (!prompt.is_empty() && prompt.len() <= 32_768).then(|| json!([{"role": "developer", "text": prompt}]))
 }

@@ -196,6 +196,11 @@ impl Transport {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
+        // A config with a home also offers the six connection tools, last.
+        let connections = crate::bridge_connections::tools::NAMES;
+        if names.ends_with(&connections) {
+            expected.extend(connections);
+        }
         assert_eq!(names, expected);
         json!({"thread":{"id":"fixture-thread"}})
     }

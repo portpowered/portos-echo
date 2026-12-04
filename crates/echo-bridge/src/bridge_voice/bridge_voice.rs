@@ -87,6 +87,14 @@ pub trait VoicePort {
     fn end_remote(&mut self) -> impl Future<Output = Result<(), Error>> {
         self.flush_session_answer()
     }
+    /// A connection's sign-in waits for the phone: an idle session stays open.
+    fn connect_waiting(&self) -> bool {
+        false
+    }
+    /// The call is ending: end a waiting sign-in without the call's IO.
+    fn finish_connections(&mut self) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
     /// # Errors
     /// The call must be active and the bounded media sender available.
     fn send(&self, frame: PcmFrame) -> Result<(), Error>;
@@ -438,7 +446,10 @@ async fn media(
             session_tools::answer(request, &source.controller, observe)?;
             voice_listen::end_if_ended(port, source).await
         }
-        (Some(Event::Other | Event::ReplyHandoff(_)), _) => Ok(()),
+        // The tool session hands connection traffic to its owner first.
+        (Some(Event::Other | Event::ReplyHandoff(_) | Event::ConnectLogin { .. } | Event::ConnectionReply(_)), _) => {
+            Ok(())
+        }
         (Some(Event::Closed | Event::Tool { .. }), _) | (None, None) => Err(Error::Unavailable),
     }
 }

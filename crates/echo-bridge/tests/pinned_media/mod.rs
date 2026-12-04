@@ -217,7 +217,9 @@ async fn transcripts<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWrite +
                 | Event::ReplyHandoff(_)
                 | Event::SpeechStarted
                 | Event::SpeechStopped
-                | Event::Session(_),
+                | Event::Session(_)
+                | Event::ConnectLogin { .. }
+                | Event::ConnectionReply(_),
             ) => {
                 transcript.push(json!(["unexpected pinned-server event"]));
                 break;

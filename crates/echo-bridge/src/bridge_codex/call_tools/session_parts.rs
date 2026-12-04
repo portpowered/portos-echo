@@ -83,6 +83,8 @@ pub(crate) struct SessionWiring {
     pub(crate) muse: Option<MuseTool>,
     /// The screen's agent actions for this call; none without a screen.
     pub(crate) screen: Option<CallInbox>,
+    /// The connection tools' owner; none without a home.
+    pub(crate) connections: Option<crate::bridge_connections::ConnectionWiring>,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static> ToolSession<'_, '_, R, W, P, H> {
@@ -90,6 +92,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
         self.skills_enabled = wiring.skills_enabled;
         self.muse = wiring.muse;
         self.screen = wiring.screen;
+        self.connections = wiring
+            .connections
+            .map(|connections| crate::bridge_connections::ConnectionDriver::new(connections, self.thread.clone()));
         self.with_session(wiring.requests, wiring.run)
     }
 

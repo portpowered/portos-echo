@@ -18,6 +18,8 @@ pub(crate) struct Presentation {
     current: Arc<Mutex<Projection>>,
     emotion_changed: Arc<tokio::sync::Notify>,
     face: Arc<watch::Sender<Face>>,
+    /// The connect attempt the screen asked to cancel (`bridge_connections`).
+    connect_cancels: Arc<watch::Sender<Option<String>>>,
 }
 
 /// Whether the screen shows the face, for captions drawn over it.
@@ -37,7 +39,9 @@ impl Face {
             | UiState::Approval { .. }
             | UiState::Error { .. }
             | UiState::OpenAiRelink { .. }
-            | UiState::OpenAiSignin { .. } => Self::Hidden,
+            | UiState::OpenAiSignin { .. }
+            | UiState::Connect { .. }
+            | UiState::ConnectDone { .. } => Self::Hidden,
             _ => Self::Shown,
         }
     }
@@ -50,6 +54,8 @@ struct Projection {
     openai: Option<UiState>,
     muted: bool,
     emotion: Option<(UiState, Instant)>,
+    /// A connection's QR code, or its outcome until the instant.
+    connect: Option<(UiState, Option<Instant>)>,
 }
 
 #[derive(PartialEq)]
@@ -65,6 +71,12 @@ impl Projection {
             match &mut state {
                 UiState::OpenAiRelink { muted, .. } | UiState::OpenAiSignin { muted, .. } => *muted = self.muted,
                 _ => (),
+            }
+            Some(state)
+        } else if let Some((connect, _)) = &self.connect {
+            let mut state = connect.clone();
+            if let UiState::Connect { muted, .. } | UiState::ConnectDone { muted, .. } = &mut state {
+                *muted = self.muted;
             }
             Some(state)
         } else if self.muted {
@@ -115,6 +127,7 @@ impl Presentation {
             states,
             emotion_changed: Arc::default(),
             face: Arc::new(watch::channel(Face::Shown).0),
+            connect_cancels: Arc::new(watch::channel(None).0),
             current: Arc::new(Mutex::new(Projection {
                 activity: Activity::State(UiState::Ready {
                     message: "Ready".into(),
@@ -124,6 +137,7 @@ impl Presentation {
                 openai: None,
                 muted: false,
                 emotion: None,
+                connect: None,
             })),
         }
     }
@@ -207,6 +221,31 @@ impl Presentation {
         self.show(&mut current)
     }
 
+    /// Show a connection's QR code or outcome over the face; an outcome
+    /// clears itself at `until`. `None` clears it.
+    pub(crate) fn connect(&self, state: Option<UiState>, until: Option<Instant>) -> Result<(), Error> {
+        let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        current.connect = state.map(|state| (state, until));
+        if until.is_some() {
+            self.emotion_changed.notify_one();
+        }
+        self.send(current.visible())
+    }
+
+    /// The screen's cancel; only the attempt on screen is passed on.
+    pub(crate) fn cancel_connect(&self, attempt_id: &str) -> Result<(), Error> {
+        let current = self.current.lock().map_err(|_| Error::Screen)?;
+        if matches!(&current.connect, Some((UiState::Connect { attempt_id: shown, .. }, _)) if shown == attempt_id) {
+            self.connect_cancels.send_replace(Some(attempt_id.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Attempt ids the screen cancelled, for the call's connections owner.
+    pub(crate) fn connect_cancels(&self) -> watch::Receiver<Option<String>> {
+        self.connect_cancels.subscribe()
+    }
+
     pub(crate) fn clear_approval(&self, id: &str) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if matches!(&current.overlay, Some(UiState::Approval { id: active, .. }) if active == id) {
@@ -218,7 +257,7 @@ impl Presentation {
 
     pub(crate) fn approval(&self, state: UiState) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
-        if current.muted || current.openai.is_some() || current.overlay.is_some() {
+        if current.muted || current.openai.is_some() || current.connect.is_some() || current.overlay.is_some() {
             return Err(Error::Screen);
         }
         current.overlay = Some(state);
@@ -276,23 +315,24 @@ impl Presentation {
 
     pub fn expire_emotion(&self) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
-        if current
-            .emotion
-            .as_ref()
-            .is_some_and(|(_, deadline)| *deadline <= Instant::now())
-        {
-            current.emotion = None;
+        let now = Instant::now();
+        let emotion = current.emotion.take_if(|(_, deadline)| *deadline <= now).is_some();
+        let connect = current
+            .connect
+            .take_if(|(_, until)| until.is_some_and(|until| until <= now))
+            .is_some();
+        if emotion || connect {
             self.send(current.visible())?;
         }
         Ok(())
     }
 
     pub async fn emotion_deadline(&self) {
-        let deadline = self
-            .current
-            .lock()
-            .ok()
-            .and_then(|current| current.emotion.as_ref().map(|(_, deadline)| *deadline));
+        let deadline = self.current.lock().ok().and_then(|current| {
+            let emotion = current.emotion.as_ref().map(|(_, deadline)| *deadline);
+            let connect = current.connect.as_ref().and_then(|(_, until)| *until);
+            emotion.into_iter().chain(connect).min()
+        });
         match deadline {
             Some(deadline) => tokio::time::sleep_until(deadline).await,
             None => std::future::pending().await,
@@ -318,10 +358,9 @@ impl Presentation {
         self.face
             .send_if_modified(|current| std::mem::replace(current, face) != face);
         if let Some(states) = &self.states {
-            let projected = self
-                .clock
-                .as_ref()
-                .and_then(|_| (!matches!(state, UiState::OpenAiSignin { .. })).then(|| state.clone()));
+            let projected = self.clock.as_ref().and_then(|_| {
+                (!matches!(state, UiState::OpenAiSignin { .. } | UiState::Connect { .. })).then(|| state.clone())
+            });
             states.try_send(state).map_err(|_| Error::Screen)?;
             if let (Some(clock), Some(projected)) = (&self.clock, projected) {
                 clock.projected(&projected)?;

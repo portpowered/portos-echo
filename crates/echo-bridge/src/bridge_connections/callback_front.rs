@@ -58,6 +58,7 @@ pub(crate) struct CallbackFront {
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
     counts: Arc<Counts>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "tests reach the front at its bound port"))]
     local: SocketAddr,
 }
 
@@ -106,6 +107,7 @@ impl CallbackFront {
     }
 
     /// The address the front listens on.
+    #[cfg_attr(not(test), expect(dead_code, reason = "tests reach the front at its bound port"))]
     pub(crate) fn local_addr(&self) -> SocketAddr {
         self.local
     }

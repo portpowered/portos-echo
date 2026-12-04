@@ -7,6 +7,7 @@ use echo_signin::signin_codex::{self, AccountError};
 use std::path::Path;
 use tokio::time::{Instant, timeout_at};
 mod connections;
+pub(crate) use connections::server_entry;
 pub(super) use connections::thread_settings;
 
 #[derive(Clone)]

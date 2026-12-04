@@ -360,6 +360,7 @@ fn recovery_action(
             account.stop_recovery(attempt_id, true);
             Ok(())
         }
+        (UiAction::CancelConnect { attempt_id }, _) => presentation.cancel_connect(attempt_id),
         (UiAction::Relink, Some(account)) if account.relink_start() => Ok(()),
         (UiAction::Relink, None) if muted => Ok(()),
         (UiAction::Relink, None) if relink_required => presentation.publish(failure_state(true)),

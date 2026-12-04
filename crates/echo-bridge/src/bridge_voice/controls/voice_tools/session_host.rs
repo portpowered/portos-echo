@@ -7,6 +7,7 @@ use super::emotion::{Faces, TOOL};
 use super::runner_skills::READ_SKILL;
 use crate::bridge_a2ui::A2ui;
 use crate::bridge_codex::{SessionCommand, SessionRequest};
+use crate::bridge_connections::{ConnectionRequest, ConnectionTool};
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -41,6 +42,8 @@ pub(in crate::bridge_voice) struct Session<H> {
     a2ui: Option<A2ui>,
     /// `show_emotion`; none without a served screen.
     faces: Option<Faces>,
+    /// The call's connections owner; none without a home.
+    connections: Option<mpsc::Sender<ConnectionRequest>>,
 }
 
 impl<H> Session<H> {
@@ -58,7 +61,14 @@ impl<H> Session<H> {
             run,
             a2ui,
             faces,
+            connections: None,
         }
+    }
+
+    #[must_use]
+    pub(in crate::bridge_voice) fn with_connections(mut self, connections: mpsc::Sender<ConnectionRequest>) -> Self {
+        self.connections = Some(connections);
+        self
     }
 }
 
@@ -77,6 +87,12 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
             && let Some(faces) = &self.faces
         {
             return Ok(faces.call(&args).await);
+        }
+        if let (Some(connections), Some(tool)) = (&self.connections, ConnectionTool::named(name)) {
+            let (reply, answer) = oneshot::channel();
+            let request = ConnectionRequest { tool, args, reply };
+            connections.send(request).await.map_err(|_| ToolError::Transport)?;
+            return answer.await.map_err(|_| ToolError::Transport);
         }
         // Raw arguments never leave this host; only the parsed command does.
         let command = match name {
