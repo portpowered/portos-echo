@@ -45,6 +45,49 @@ def function_tools(tools):
     return expected + [{'type': 'web_search', 'external_web_access': True}]
 
 
+# A world with a home also offers the six connection tools (MCP connections
+# Task 7) after the session tools. Lowering drops their string length bounds.
+CONNECTION_NAME = {'type': 'string', 'description': "The service's name, as the user said it, e.g. notion."}
+CONNECTION_EMPTY = {'type': 'object', 'properties': {}, 'additionalProperties': False}
+CONNECTION_TOOLS = [
+    {'name': 'list_connections',
+     'description': 'List the services the Echo can connect to and those already connected, each with its source and '
+                    'state (available, connecting, connected, needs_sign_in or error).',
+     'inputSchema': CONNECTION_EMPTY},
+    {'name': 'connect_service',
+     'description': "Connect a service so its tools reach you. Shows a QR code on the Echo's screen for the user to "
+                    'scan with a phone on the same Wi-Fi and sign in there. Give url only for a service\'s MCP server '
+                    'address that the user names.',
+     'inputSchema': {'type': 'object', 'properties': {'name': CONNECTION_NAME, 'url': {'type': 'string'}},
+                     'required': ['name'], 'additionalProperties': False}},
+    {'name': 'connect_status',
+     'description': 'Say whether a sign-in is waiting for the phone, and how long it has left.',
+     'inputSchema': CONNECTION_EMPTY},
+    {'name': 'cancel_connect',
+     'description': 'Cancel the sign-in that is waiting and clear its QR code.',
+     'inputSchema': CONNECTION_EMPTY},
+    {'name': 'disconnect_service',
+     'description': 'Disconnect a service: remove it and forget its sign-in.',
+     'inputSchema': {'type': 'object', 'properties': {'name': CONNECTION_NAME}, 'required': ['name'],
+                     'additionalProperties': False}},
+    {'name': 'set_connection_approval',
+     'description': 'Set whether a connected service may change things: approve lets its tools run, read_only '
+                    'refuses its write tools.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'name': CONNECTION_NAME, 'mode': {'type': 'string', 'enum': ['approve', 'read_only']}},
+                     'required': ['name', 'mode'], 'additionalProperties': False}},
+]
+
+
+def homed_tools(tools):
+    """`function_tools` for a world with a home: the connection tools follow
+    the session tools, ahead of web search."""
+    expected = function_tools(tools)
+    connections = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
+                    'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in CONNECTION_TOOLS]
+    return expected[:-1] + connections + expected[-1:]
+
+
 def response_stream(identity, item):
     response = {'id': identity, 'status': 'completed', 'output': [item]}
     events = [{'type': 'response.created', 'response': {'id': identity, 'status': 'in_progress', 'output': []}},
