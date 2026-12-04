@@ -1,7 +1,11 @@
 use super::*;
-use echo_codex::codex_supervisor::{HomeMode, Supervisor, SupervisorConfig};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use echo_config::LiveMode;
 use std::net::{Ipv4Addr, SocketAddr};
+
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[path = "fixture/embedded_voice.rs"]
+pub(super) mod embedded_voice;
 
 pub(super) struct Fixture {
     pub directory: tempfile::TempDir,
@@ -33,14 +37,15 @@ impl Fixture {
         assert!(binary.status.success());
         let binary = PathBuf::from(String::from_utf8(binary.stdout).unwrap().trim());
         let configured_home = directory.path().join("home");
-        let (home, home_mode, config_mode) = match live_mode {
-            LiveMode::Chatgpt => (configured_home.clone(), HomeMode::Single, "chatgpt"),
-            LiveMode::ApiKey => (directory.path().join("home-api-key"), HomeMode::ApiKey, "api_key"),
+        let (home_mode, config_mode) = match live_mode {
+            LiveMode::Chatgpt => (HomeMode::Single, "chatgpt"),
+            LiveMode::ApiKey => (HomeMode::ApiKey, "api_key"),
         };
-        let mut config = SupervisorConfig::new(binary.clone(), configured_home.clone());
+        let mut config = SupervisorConfig::new(PathBuf::new(), configured_home.clone());
         config.home_mode = home_mode;
-        let owner = Supervisor::new(config).unwrap();
-        std::fs::write(home.join("work/app-server"), include_str!("peer.py")).unwrap();
+        let owner = LocalHome::reserve(&config).unwrap();
+        let home = owner.path().to_path_buf();
+        std::fs::write(owner.cwd().join("app-server"), include_str!("peer.py")).unwrap();
         std::fs::write(home.join("mode"), mode).unwrap();
         let lifetimes = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         std::fs::write(
@@ -84,10 +89,10 @@ impl Fixture {
         .unwrap();
     }
 
-    pub fn owner(&self) -> Supervisor {
-        let mut config = SupervisorConfig::new(self.binary.clone(), self.configured_home.clone());
+    pub fn owner(&self) -> LocalHome {
+        let mut config = SupervisorConfig::new(PathBuf::new(), self.configured_home.clone());
         config.home_mode = self.home_mode;
-        Supervisor::new(config).unwrap()
+        LocalHome::reserve(&config).unwrap()
     }
 
     pub async fn child_lifetime(&self) -> tokio::net::TcpStream {
@@ -174,6 +179,7 @@ fn traced_screen(path: &Path, generation: usize) -> Option<SocketAddr> {
 
 /// Standalone sign-in publishes a prompt without a runtime trace. Resolve
 /// only IPv4 listeners whose socket inodes are held by that bridge child.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) async fn signin_screen(process: &mut Process) -> SocketAddr {
     let pid = process.child.id().expect("sign-in child PID after prompt");
     let proc = PathBuf::from(format!("/proc/{pid}"));
@@ -202,6 +208,7 @@ pub(super) async fn signin_screen(process: &mut Process) -> SocketAddr {
     .unwrap()
 }
 
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 fn child_listeners(proc: &Path) -> std::io::Result<Vec<SocketAddr>> {
     let mut sockets = std::collections::HashSet::new();
     for fd in std::fs::read_dir(proc.join("fd"))? {
@@ -261,6 +268,7 @@ fn watch_children(
 
 /// The bridge's `run-satellite` registration data. The pinned hassmic reads
 /// it only from the frame's data segment, never inline in the header.
+#[cfg(all(target_os = "linux", feature = "codex-embed"))]
 pub(super) async fn registration(satellite: &mut tokio::net::TcpStream) -> Value {
     let mut decoder = echo_contracts::wyoming::Decoder::new();
     loop {

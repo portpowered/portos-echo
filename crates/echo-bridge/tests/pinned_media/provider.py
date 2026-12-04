@@ -237,12 +237,18 @@ try:
                 emit({'initialized': identity})
         elif 'runner_skills' in command:
             assert delegation is None
-            delegation = tools_provider.RunnerSkills(command['runner_skills'], command.get('skills_mcp'))
+            delegation = tools_provider.RunnerSkills(
+                command['runner_skills'], command['skills_enabled'], command.get('skills_mcp'))
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
         elif 'end_call' in command:
             assert delegation is None
             delegation = tools_provider.EndCall(command['end_call'])
+            manual_cases[delegation.identity] = delegation
+            emit({'initialized': delegation.identity})
+        elif command == {'delegate_speed': True}:
+            assert delegation is None
+            delegation = tools_provider.DelegateSpeed()
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
         elif command == {'release_end': True}:

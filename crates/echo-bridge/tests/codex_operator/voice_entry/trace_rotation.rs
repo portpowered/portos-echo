@@ -9,10 +9,10 @@ const ROW_BYTES: u64 = 4096;
 const ROWS: u64 = SIZE / ROW_BYTES;
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_trace_rotation_retains_forty_mib_and_configured_bridge_continues() {
-    let fixture = Fixture::new("chatgpt");
-    let path = fixture.directory.path().join("trace");
+    let fixture = installation().await;
+    let path = fixture.root().join("trace");
     let files = trace_family(&path);
     write_forty_mib(&path);
     let bytes = files.each_ref().map(|file| fs::metadata(file).unwrap().len());
@@ -40,8 +40,7 @@ async fn t3_trace_rotation_retains_forty_mib_and_configured_bridge_continues() {
     )
     .unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    let listener = configure_peer(&fixture).await;
-    boot_ready(&fixture, &listener).await;
+    boot_ready(&fixture).await;
     assert_eq!(mode(&path), 0o640);
     let rows = trace(&path);
     assert_eq!(rows[2047]["id"], "10239");
@@ -66,14 +65,13 @@ fn write_forty_mib(path: &Path) {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_trace_rotation_restart_retires_over_cap_files_and_repairs_tail() {
-    let fixture = Fixture::new("chatgpt");
-    let root = fixture.directory.path();
+    let fixture = installation().await;
+    let root = fixture.root();
     let [older, recent, path] = trace_family(&root.join("trace"));
     let sentinel = root.join("unrelated");
-    let listener = configure_peer(&fixture).await;
-    boot_ready(&fixture, &listener).await;
+    boot_ready(&fixture).await;
     for file in [&older, &path] {
         fs::File::create(file).unwrap().set_len(MIB + 1).unwrap();
     }
@@ -85,7 +83,7 @@ async fn t3_trace_rotation_restart_retires_over_cap_files_and_repairs_tail() {
     let cfg = root.join("bridge.toml");
     let text = fs::read_to_string(&cfg).unwrap();
     fs::write(cfg, text.replace("[trace]", "[trace]\nmax_file_mib = 1")).unwrap();
-    boot_ready(&fixture, &listener).await;
+    boot_ready(&fixture).await;
     assert!(!older.exists());
     assert_eq!(fs::read(&recent).unwrap(), eligible);
     assert_eq!(trace(&path)[0]["event"], "bridge.started");
@@ -104,17 +102,16 @@ async fn t3_trace_rotation_restart_retires_over_cap_files_and_repairs_tail() {
 }
 
 #[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_trace_rotation_symlink_refuses_startup_and_removal_allows_retry() {
-    let fixture = Fixture::new("chatgpt");
-    let root = fixture.directory.path();
+    let fixture = installation().await;
+    let root = fixture.root();
     let [older, _, path] = trace_family(&root.join("trace"));
     let sentinel = root.join("unrelated");
     fs::write(&sentinel, "unrelated").unwrap();
     let sentinel_mode = mode(&sentinel);
     std::os::unix::fs::symlink(&sentinel, &older).unwrap();
-    let listener = configure_peer(&fixture).await;
-    let output = tokio::time::timeout(OBSERVATION_TIMEOUT, command(&fixture).output())
+    let output = tokio::time::timeout(OBSERVATION_TIMEOUT, fixture.command().output())
         .await
         .unwrap()
         .unwrap();
@@ -124,8 +121,10 @@ async fn t3_trace_rotation_symlink_refuses_startup_and_removal_allows_retry() {
     assert!(!path.exists());
     assert_eq!(fs::read_to_string(&sentinel).unwrap(), "unrelated");
     assert_eq!(mode(&sentinel), sentinel_mode);
+    fixture.assert_released();
+    assert_no_dial(&fixture.satellite).await;
     fs::remove_file(older).unwrap();
-    boot_ready(&fixture, &listener).await;
+    boot_ready(&fixture).await;
     assert_eq!(trace(&path)[0]["event"], "bridge.started");
     writeln!(
         std::io::stdout(),
@@ -142,21 +141,17 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o7777
 }
 
-async fn configure_peer(fixture: &Fixture) -> TcpListener {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    configure(fixture, listener.local_addr().unwrap().port());
-    let path = fixture.directory.path().join("bridge.toml");
+async fn installation() -> EmbeddedVoice {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let path = fixture.root().join("bridge.toml");
     let text = fs::read_to_string(&path).unwrap();
     fs::write(path, format!("{text}\n[clock]\nservers = []\n")).unwrap();
-    listener
+    fixture
 }
 
-async fn boot_ready(fixture: &Fixture, listener: &TcpListener) {
-    let mut process = Process::spawn(&mut command(fixture));
-    let (mut satellite, _) = tokio::time::timeout(OBSERVATION_TIMEOUT, listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
+async fn boot_ready(fixture: &EmbeddedVoice) {
+    let mut process = Process::spawn(&mut fixture.command());
+    let mut satellite = fixture.ready_socket(&mut process).await;
     assert_eq!(
         fixture::registration(&mut satellite).await,
         json!({"hassmic_failsafe_seconds":605})
@@ -164,6 +159,8 @@ async fn boot_ready(fixture: &Fixture, listener: &TcpListener) {
     assert_eq!(bridge_short::read(&mut satellite).await.0["type"], "describe");
     bridge_short::send(&mut satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
     assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    fixture.assert_owned();
     process.finish(0).await;
     assert_eq!(process.stderr().await, "");
+    fixture.assert_released();
 }
