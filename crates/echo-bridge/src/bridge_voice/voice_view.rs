@@ -332,9 +332,9 @@ impl<'a> View<'a> {
     }
 
     fn completed(&mut self) -> Result<(), Error> {
+        self.thinking_off()?;
         let id = self.run.as_deref().ok_or(Error::Unavailable)?;
         self.trace.record("wyoming.run_ended", Some(id), json!({}))?;
-        self.thinking_off()?;
         self.health.state.send_modify(|state| state.live = "idle");
         if self.mouth != MouthActivity::Paused {
             self.screen.ready()?;
