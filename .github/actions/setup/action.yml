@@ -29,6 +29,7 @@ runs:
       shell: sh
       env:
         BUILD_TARGET: ${{ inputs.target }}
+        WARM: ${{ inputs.warm }}
         BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'codex.release', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh') }}
       run: |
         make prepare-codex-embed
@@ -61,25 +62,34 @@ runs:
         if [ -n "${family:-}" ]; then
           printf 'family=%s\nprofile=%s-%s\n' "$family" "$family" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
         fi
+        if [ "$WARM" = true ] && [ "$BUILD_TARGET" = build-host ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+          printf 'idle=true\n' >> "$GITHUB_OUTPUT"
+        fi
         printf 'rust-group=%s\nrust-save=%s\n' "${rust_group:-}" "${rust_save:-false}" >> "$GITHUB_OUTPUT"
         printf 'paths<<EOF\ntarget\n~/.cargo/registry\n~/.cargo/git\n%s\n%s\nEOF\n' \
           "$source" "${arm_cache:-}" >> "$GITHUB_OUTPUT"
         printf 'CARGO_INCREMENTAL=0\n' >> "$GITHUB_ENV"
     # rust-cache prunes the prepared Codex path crates under the checkout. Keep
     # the complete target and its matching sources in the two build profile caches.
-    # The warm host build only checks that its cache exists; its dependents download it.
+    # Each is about 1.8 GB, so only main saves them; a pull request's saves evicted main's.
+    # The warm host build only checks that its cache exists; its dependents download it. On a
+    # pull request it does nothing: it could not save, so its dependents restore main's entry.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: inputs.warm == 'true' && inputs.target == 'build-host' && steps.codex.outputs.profile != ''
+      if: >-
+        inputs.warm == 'true' && inputs.target == 'build-host' && steps.codex.outputs.profile != ''
+        && steps.codex.outputs.idle != 'true'
       id: embedded-lookup
       with:
         path: ${{ steps.codex.outputs.paths }}
         key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
         lookup-only: true
     # A branch whose build inputs changed starts from main's newest build of the same
-    # family and recompiles only what changed. Main always builds from scratch, so its caches
-    # never carry stale artifacts.
+    # family and recompiles only what changed, in each job. Main always builds from scratch, so
+    # its caches never carry stale artifacts.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: steps.codex.outputs.profile != '' && steps.embedded-lookup.outputs.cache-hit != 'true'
+      if: >-
+        steps.codex.outputs.profile != '' && steps.embedded-lookup.outputs.cache-hit != 'true'
+        && steps.codex.outputs.idle != 'true'
       id: embedded-cache
       with:
         path: ${{ steps.codex.outputs.paths }}
@@ -97,7 +107,7 @@ runs:
         add-rust-environment-hash-key: false
         save-if: ${{ steps.codex.outputs.rust-save == 'true' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
-      if: steps.embedded-lookup.outputs.cache-hit != 'true'
+      if: steps.embedded-lookup.outputs.cache-hit != 'true' && steps.codex.outputs.idle != 'true'
       shell: sh
       run: cargo fetch --locked
     - name: Prepare the locked Android target and Codex overrides
@@ -113,7 +123,9 @@ runs:
         config=$(sh scripts/prepare-codex-embed-armv7.sh)
         printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
     - name: Compile the embedded build
-      if: inputs.warm == 'true' && (inputs.target == 'build-echo' || (steps.embedded-lookup.outputs.cache-hit != 'true' && steps.embedded-cache.outputs.cache-hit != 'true'))
+      if: >-
+        inputs.warm == 'true' && steps.codex.outputs.idle != 'true' && (inputs.target == 'build-echo'
+        || (steps.embedded-lookup.outputs.cache-hit != 'true' && steps.embedded-cache.outputs.cache-hit != 'true'))
       env:
         BUILD_TARGET: ${{ inputs.target }}
       shell: sh
@@ -123,13 +135,12 @@ runs:
           build-echo) make build-echo ;;
           *) exit 2 ;;
         esac
-    # Pull requests save only the host build, which their test jobs restore. The ARMv7 build
-    # has no dependents, so a pull request does not spend 1.7 GB of cache on it.
+    # A pull request still compiles the ARMv7 build, which build-echo checks, but never saves it.
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
       if: >-
-        inputs.warm == 'true' && steps.embedded-lookup.outputs.cache-hit != 'true'
+        inputs.warm == 'true' && github.ref == 'refs/heads/main'
+        && steps.embedded-lookup.outputs.cache-hit != 'true'
         && steps.embedded-cache.outputs.cache-hit != 'true'
-        && (inputs.target == 'build-host' || github.ref == 'refs/heads/main')
       with:
         path: ${{ steps.codex.outputs.paths }}
         key: ${{ steps.embedded-cache.outputs.cache-primary-key }}
