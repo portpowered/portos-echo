@@ -149,8 +149,6 @@ impl Transport {
                 assert_eq!(params, &json!({"refreshToken":false}));
                 json!({"account":{"type":"chatgpt","planType":"synthetic"},"requiresOpenaiAuth":true})
             }
-            // Each call renders its connections before `thread/start`.
-            "config/batchWrite" | "config/mcpServer/reload" => json!({}),
             "thread/start" => self.thread(params),
             "thread/realtime/start" => return self.realtime(request),
             "thread/realtime/stop" => {
@@ -171,7 +169,8 @@ impl Transport {
                 assert_eq!(params, &Value::Null);
                 json!({"selected":"cove","voices":[{"voice":"cove","name":"Cove"},{"voice":"maple","name":"Maple"}]})
             }
-            "account/voiceSettings/write" => json!({}),
+            // Each call also renders its connections before `thread/start`.
+            "account/voiceSettings/write" | "config/batchWrite" | "config/mcpServer/reload" => json!({}),
             _ => return Err(RpcError::Malformed),
         };
         self.response(request, &result)
