@@ -503,6 +503,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #501 | A8: ARMv7 builds only `echo-bridge`, as the release dist does | 47385598027 | 61.22 |
 | #517 | Base of the halving lane: test jobs 36.85, wall 9.67 | 47425274277 | 59.72 |
 | #519 | Companion holds reference built with the shared packs | 47433190649 | see below |
+| #521 | Dev builds optimize `jsonschema` and its regex crates | 47441780948 | 77.82, cold |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
@@ -511,6 +512,10 @@ A8 cut the ARMv7 job from 10.03 to 8.43.
 The change in #519 altered the screen-pack cache key, so its own run built the packs cold (`test-unit-screen`
 11.45). The rerun of that job on the saved cache took 6.62 against 7.73 at #517, with `CompanionHolds` at 11.7 s
 instead of 91.2 s.
+
+The change in #521 moved `.cargo/config.toml`, which keys the build cache, so its run compiled cold (test jobs
+51.40, wall 15.90). Its tests, without the compile: the `test-unit-rust` nextest step took 257.9 s against 323.5 s
+at #517, and echo-lab's 103 `run_cli` tests summed 341 s instead of 469 s.
 
 ## Milestones
 

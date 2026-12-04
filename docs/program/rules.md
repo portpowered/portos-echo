@@ -60,6 +60,14 @@ check exists, the coordinator checks it by hand.
   One intermittent hosted failure permits `gh run rerun <id> --failed` once; file a persistent flake as its
   own lane. Required red checks still block merge; nextest retries remain zero. pe-ci stays coordinator-scheduled
   for T5 and rare work hosted runners cannot support. Release T6 and milestone T5 definitions stay in force.
+- **Fake clocks and deterministic renders; the smallest test.** Owner (2026-12-04): tests validate with fake
+  clocks and renders as much as possible, never real sleeps or the equivalent. Time-dependent logic runs under a
+  paused or injected clock (`tokio::time::pause`/`advance`, an injected `Schedule`, Playwright's `page.clock`,
+  Node's mock timers); a picture is checked by rendering the frame of a given time, not by recording real
+  playback. No real sleep, wall-clock wait or per-second timing budget decides a pass, and a cost is checked by
+  what can be counted. Where a smaller test gives the same logical coverage as an e2e, sim or integration test,
+  the smaller test carries it and the larger one is removed. Waiting on readiness for a real process or socket
+  is not a sleep.
 - **Behavior, not presence.** Assert values: the call count is 1, the delegation id matches, the spoken reply
   contains the phrase. `len(x) > 0` and "no error" are not acceptance.
 - **Tiers are enforced.** T0–T2 never touch the network. T3 uses only local fakes. T4 uses the Port OS pilot with
