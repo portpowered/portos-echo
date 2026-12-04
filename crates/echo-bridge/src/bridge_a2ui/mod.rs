@@ -19,7 +19,10 @@ use crate::bridge_trace::Trace;
 use echo_screen_contract::a2ui::{ClientMessage, DeleteSurface, ServerMessage};
 use echo_screen_server::A2uiSender;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, mpsc},
     time::{Duration, Instant},
@@ -36,6 +39,8 @@ struct Inner {
     sender: A2uiSender,
     idle: Duration,
     store: AsyncMutex<store::Store>,
+    /// A surface is open, for readers that cannot wait on the store.
+    open: AtomicBool,
     trace: Mutex<Option<Trace>>,
     changed: Notify,
     routes: Mutex<route::Routes>,
@@ -82,6 +87,7 @@ impl A2ui {
                 sender,
                 idle: Duration::from_secs(idle_seconds.into()),
                 store: AsyncMutex::default(),
+                open: AtomicBool::new(false),
                 trace: Mutex::new(None),
                 changed: Notify::new(),
                 routes: Mutex::new(route::Routes::default()),
@@ -107,6 +113,16 @@ impl A2ui {
         self.inner.sender.wanted().await
     }
 
+    /// A picture, video, map or other surface covers the screen now.
+    pub(crate) fn surface_open(&self) -> bool {
+        self.inner.open.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cover(&self, open: bool) {
+        self.inner.open.store(open, Ordering::Relaxed);
+    }
+
     /// Trace rows are best effort: a full disk never stops the screen.
     fn trace(&self, event: &str, fields: Value) {
         let trace = self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -118,6 +134,7 @@ impl A2ui {
     /// Send one message with the replay it leaves behind.
     async fn send(&self, store: &store::Store, message: &ServerMessage) {
         let replay = store.replay();
+        self.inner.open.store(store.open().is_some(), Ordering::Relaxed);
         let _ = self.inner.sender.send(message, &replay).await;
         self.trace(
             "a2ui.sent",

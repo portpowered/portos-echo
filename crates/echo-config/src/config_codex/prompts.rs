@@ -37,7 +37,7 @@ pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's lates
 /// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
 /// to the admitted voice prompt only while it offers `show_emotion`.
-pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy or wink. When the user asks you to make a face, delegate it with the user's words. On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud.
+pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud.
 User: Make an angry face! You: [delegate "Make an angry face!"] Grr!"#;
 
 /// The runner's half of the faces guidance, appended to its admitted prompt.
@@ -94,6 +94,7 @@ mod tests {
             "confused",
             "sleepy",
             "wink",
+            "thinking",
         ] {
             assert!(LIVE_EMOTION_GUIDANCE.contains(name), "voice misses {name}");
         }

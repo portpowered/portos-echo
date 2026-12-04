@@ -28,10 +28,11 @@ The coordinator's agent made the remaining choices:
 
 - **Runner only.** The pinned app server's `thread/realtime/start` takes no tools. The Live voice reaches a
   face by handing off.
-- **Faces.** The set is happy, sad, angry, surprised, laughing, love, confused, sleepy and wink. Only the
-  active pack's emote clips draw them. The owner corrected the first draft, which fell back to ASCII text
-  faces: "the default if there is no render should just use the default face, don't use text faces". A
-  face the pack lacks is skipped as `no_art`, which is not an error, and the pack's face stays.
+- **Faces.** The set is happy, sad, angry, surprised, laughing, love, confused, sleepy, wink and
+  thinking. Only the active pack's emote clips draw them. The owner corrected the first draft, which fell
+  back to ASCII text faces: "the default if there is no render should just use the default face, don't
+  use text faces". A face the pack lacks is skipped as `no_art`, which is not an error, and the pack's face
+  stays.
 - **Duration.** Default 2400 ms, clamped to 500–8000 ms.
 - **When it is offered.** Only while the screen is served. On a muted screen, or while a card is up, the
   face is skipped without an error.
@@ -39,6 +40,11 @@ The coordinator's agent made the remaining choices:
   carries only the name, and an `emotion.skipped` row carries the name and the reason.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
+- **Thinking.** The owner asked for `thinking` as a tenth face, and then said it should show on its own
+  while the Echo works: "technically thinking should be yes". Owner 2026-12-04: thinking shows
+  automatically while delegating. It is the existing Thinking state, which the pack draws with its
+  `thinking` state's enter, loop and exit clips. The page waits 400 ms before drawing it. An open agent
+  surface keeps the screen, a `show_emotion` face wins over it, and `emotion.auto` traces it on and off.
 - **Packs.** Default 0.3 has generated once-clips for every face. Companion 0.2.3 has a pose for every
   face, made with Codex image generation at the owner's word: "generate the images via codex". Each is an
   edit of her neutral frame, reviewed by eye.

@@ -16,7 +16,7 @@ SESSION_TOOLS = [
                     'Use it sparingly, when the tone calls for it, and never instead of an answer.',
      'inputSchema': {'type': 'object', 'properties': {
          'name': {'type': 'string', 'enum': ['happy', 'sad', 'angry', 'surprised', 'laughing', 'love', 'confused',
-                                             'sleepy', 'wink']},
+                                             'sleepy', 'wink', 'thinking']},
          'duration_ms': {'type': 'integer', 'minimum': 500, 'maximum': 8000,
                          'description': 'Milliseconds the face shows, 500 to 8000; default 2400.'}},
                      'required': ['name'], 'additionalProperties': False}},

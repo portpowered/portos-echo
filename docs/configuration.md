@@ -222,7 +222,7 @@ runner prompt, settings, and tool declarations. An oversized selection reports `
 
 When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
 `show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
-`angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy` or `wink`. It also takes an optional
+`angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy`, `wink` or `thinking`. It also takes an optional
 `duration_ms`, which defaults to 2400 and is clamped to 500–8000. The active pack's emote of that name
 plays once, and the face returns when the duration ends. The next state the call publishes, such as
 speaking, replaces the face early. There are no text faces. When the active pack has no emote of that
@@ -236,6 +236,15 @@ face writes one `emotion.shown` trace row carrying only `name`. Each skipped fac
 pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
 the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
 place of speaking. A headless bridge offers no faces.
+
+While the runner works on a handed-off request, the screen shows the active pack's `thinking` state
+(owner, 2026-12-04). It is the existing Thinking presentation, not a separate face. The page draws it only
+once the work has lasted 400 ms, so quick work never flickers it. The pack's `enter` clip eases into it,
+its loop holds while the work runs, and its `exit` clip eases back out when the reply starts or the run
+ends. A pack without a `thinking` state keeps its idle face. While a picture, video, map or other agent
+surface is open, the screen stays as it is. A `show_emotion` face shown during the work wins, and Thinking
+comes back when it ends. Each start and end writes one `emotion.auto` trace row carrying only
+`"name": "thinking"` and `on` (`true` or `false`).
 
 ## Voice agent access and what it may do
 

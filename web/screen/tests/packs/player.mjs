@@ -6,6 +6,7 @@ import {
     source,
     SPEAK_START_MS,
     SPEAK_HOLD_MS,
+    THINK_START_MS,
 } from "../../dist/lib/packs/player.js";
 
 const clip = (name, mode = "loop") => ({
@@ -75,6 +76,8 @@ test("pack player: every state cuts at once, without waiting for the clip to end
         ["error", "error.webm"],
     ]) {
         player.update({ state });
+        // Thinking alone waits THINK_START_MS, so quick work never shows it.
+        if (state === "thinking") advance(THINK_START_MS);
         assert.equal(shown(), expected, `${state} shows at once`);
     }
     // Loops replay on their own ended event.
@@ -211,7 +214,7 @@ test("pack player: emote once, unknown frames fallback, idle/rest fallback and o
 });
 
 test("pack player: enter/exit once, stale completion refused and reduced-motion state updates", () => {
-    const { player, calls, end, shown } = harness({
+    const { player, calls, end, shown, advance } = harness({
         rest: "rest.png",
         states: {
             idle: { clip: clip("idle"), exit: clip("idle-exit") },
@@ -226,6 +229,7 @@ test("pack player: enter/exit once, stale completion refused and reduced-motion 
     player.update({ state: "ready" });
     const stale = calls.at(-1).ticket;
     player.update({ state: "thinking" });
+    advance(THINK_START_MS);
     assert.equal(shown(), "idle-exit.webm");
     end();
     assert.equal(shown(), "thinking-enter.webm");
@@ -246,4 +250,55 @@ test("pack player: enter/exit once, stale completion refused and reduced-motion 
     assert.equal(source(clip("idle"), false), "idle.mp4");
     assert.equal(source({ mp4: "only.mp4", mode: "loop" }, true), "only.mp4");
     assert.equal(source({ webm: "only.webm", mode: "loop" }, false), undefined);
+});
+
+test("pack player: the runner's work shows thinking after 400 ms, eases out, and quick work never shows it", () => {
+    const { player, calls, end, shown, advance } = harness({
+        rest: "rest.png",
+        states: {
+            idle: { clip: clip("idle") },
+            listening: { clip: clip("listening") },
+            thinking: {
+                clip: clip("thinking"),
+                enter: clip("thinking-in"),
+                exit: clip("thinking-out"),
+            },
+            speaking: { clip: clip("speaking") },
+        },
+        emotes: { wink: clip("wink", "once") },
+    });
+    player.update({ state: "listening" });
+    // Work that ends inside 400 ms never draws the face.
+    const quick = calls.length;
+    player.update({ state: "thinking" });
+    advance(THINK_START_MS - 1);
+    player.update({ state: "listening" });
+    advance(THINK_START_MS);
+    assert.equal(calls.length, quick);
+    assert.equal(shown(), "listening.webm");
+    // Longer work eases in from the rest pose, holds, and eases out.
+    player.update({ state: "thinking" });
+    advance(THINK_START_MS);
+    assert.equal(shown(), "thinking-in.webm");
+    end();
+    assert.equal(shown(), "thinking.webm");
+    end();
+    assert.equal(shown(), "thinking.webm", "the middle loops while the work runs");
+    // A show_emotion face wins, then the work's face comes back.
+    assert.equal(player.update({ state: "emotion", name: "wink" }), true);
+    assert.equal(shown(), "wink.webm");
+    end();
+    assert.equal(shown(), "thinking-in.webm");
+    end();
+    player.update({ state: "speaking" });
+    advance(SPEAK_START_MS);
+    assert.equal(shown(), "thinking-out.webm");
+    end();
+    assert.equal(shown(), "speaking.webm");
+    // A pack without a thinking state keeps its idle face.
+    const plain = harness({ rest: "rest.png", states: { idle: { clip: clip("idle") } } });
+    plain.player.update({ state: "ready" });
+    plain.player.update({ state: "thinking" });
+    plain.advance(THINK_START_MS);
+    assert.equal(plain.shown(), "idle.webm");
 });

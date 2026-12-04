@@ -29,6 +29,9 @@ export type Schedule = (run: () => void, ms: number) => () => void;
 // than SPEAK_HOLD_MS, so short pauses never snap it shut and open again.
 export const SPEAK_START_MS = 100;
 export const SPEAK_HOLD_MS = 500;
+// The runner's work shows the thinking face only once it has lasted
+// THINK_START_MS, so quick work never flickers it (owner, 2026-12-04).
+export const THINK_START_MS = 400;
 const urgent = ["listening", "error", "approval", "muted", "setup"];
 
 function own<T>(
@@ -130,6 +133,7 @@ export class Player {
             if (next === "speaking") return this.later(SPEAK_START_MS);
             if (this.shown === "speaking" && !urgent.includes(next))
                 return this.later(SPEAK_HOLD_MS);
+            if (next === "thinking") return this.later(THINK_START_MS);
         }
         this.transition(next);
     }

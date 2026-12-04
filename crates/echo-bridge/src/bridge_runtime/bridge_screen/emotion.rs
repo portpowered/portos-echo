@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 /// The faces the voice agent may make (owner, 2026-12-04). Only the active
 /// pack draws one; a name it has no clip for leaves its face as it is.
-pub(crate) const NAMES: [&str; 9] = [
+pub(crate) const NAMES: [&str; 10] = [
     "happy",
     "sad",
     "angry",
@@ -17,6 +17,7 @@ pub(crate) const NAMES: [&str; 9] = [
     "confused",
     "sleepy",
     "wink",
+    "thinking",
 ];
 
 /// The pack-drawn face of a known name: no text frames (owner, 2026-12-04).

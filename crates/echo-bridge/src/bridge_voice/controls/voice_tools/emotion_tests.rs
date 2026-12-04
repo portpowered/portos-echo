@@ -17,7 +17,7 @@ struct World {
     _root: tempfile::TempDir,
 }
 
-/// Every face but `sleepy` has a clip in the test pack.
+/// Every face but `sleepy` and `thinking` has a clip in the test pack.
 const DRAWN: &[&str] = &[
     "happy",
     "sad",
@@ -79,7 +79,7 @@ fn t3_show_emotion_spec_lists_every_face_and_bounds_the_duration() {
         spec.input_schema,
         json!({"type":"object","properties":{
                 "name":{"type":"string","enum":["happy","sad","angry","surprised","laughing","love",
-                    "confused","sleepy","wink"]},
+                    "confused","sleepy","wink","thinking"]},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
                     "description":"Milliseconds the face shows, 500 to 8000; default 2400."}},
             "required":["name"],"additionalProperties":false})
@@ -133,7 +133,8 @@ async fn t3_show_emotion_refuses_unknown_and_malformed_calls_and_the_call_goes_o
                 "love",
                 "confused",
                 "sleepy",
-                "wink"
+                "wink",
+                "thinking"
             ])
         );
     }

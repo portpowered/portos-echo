@@ -119,6 +119,16 @@ impl Screen {
         Ok(screen)
     }
 
+    /// A picture, video, map or other agent surface covers the face now.
+    pub(crate) fn surface_open(&self) -> bool {
+        self.a2ui.as_ref().is_some_and(A2ui::surface_open)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_a2ui(&mut self, a2ui: A2ui) {
+        self.a2ui = Some(a2ui);
+    }
+
     /// The agent surface (design 4.4); none without a screen.
     pub(crate) fn a2ui(&self) -> Option<A2ui> {
         self.a2ui.clone()

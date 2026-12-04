@@ -176,9 +176,12 @@ async fn a_refused_batch_sends_nothing_and_names_the_error() {
 #[tokio::test]
 async fn a_new_surface_replaces_the_open_one_and_close_reasons_are_traced() {
     let world = world(300).await;
+    assert!(!world.a2ui.surface_open());
     world.render(gallery("one")).await;
     world.render(gallery("two")).await;
+    assert!(world.a2ui.surface_open(), "a surface covers the screen");
     let close = world.a2ui.call_tool(tools::CLOSE, &json!({})).await.unwrap();
+    assert!(!world.a2ui.surface_open());
     assert_eq!((close.content, close.is_error), (json!({"closed":"two"}), false));
     let again = world.a2ui.call_tool(tools::CLOSE, &json!({})).await.unwrap();
     assert_eq!(

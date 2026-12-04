@@ -329,7 +329,11 @@ session closes with Ready. Speaking follows the bridge, which publishes Speaking
 while reply audio plays and Connected in the gaps. The page debounces it in one
 place: Speaking starts 100 ms after it arrives, and the mouth keeps moving
 through gaps shorter than 500 ms; a longer silence closes it once. Listening,
-Error, Approval, Muted and setup end Speaking at once.
+Error, Approval, Muted and setup end Speaking at once. Thinking, which the bridge
+publishes while the runner works, starts 400 ms after it arrives, so work that
+ends sooner never shows it (owner, 2026-12-04). A pack draws it with its
+`thinking` state: an `enter` clip that eases in from rest, a loop that holds,
+and an `exit` clip that eases back to rest.
 
 ## Lip sync
 
@@ -438,7 +442,8 @@ right 40% of the page. Frames are transparent outside the face; nothing covers
 the rest still, so no static eyes show behind a glance. The clock and date share
 the page's centre line along the bottom (`pack.css` centres them).
 
-Default 0.3.0 has an emote for every `show_emotion` face, each played once from
+Default 0.3.0 has an emote for every `show_emotion` face but `thinking` (its
+`thinking` state shows while the runner works), each played once from
 rest and back (1.2 to 2.5 s). `happy` lifts the eyes into arcs; `laughing` does
 the same with a bouncing open mouth; `love` arcs them in pink with a pulse; `sad`
 lowers them in blue under lids that slant down to the outer edge; `angry` narrows
@@ -510,7 +515,7 @@ release downloads in tests.
 ## Companion pack
 
 Companion 0.2.3 is an optional cel-shaded character with poses for Echo's screen
-states and an emote for every `show_emotion` face, each a generated pose played
+states and an emote for every `show_emotion` face but `thinking`, each a generated pose played
 once from rest and back in 1.5 s. In Listening, she tilts her head with her mouth closed.
 Beside a card (link code, approval, error) she stands left of centre from the
 clip's first frame. The idle loop is one slow breath at 10 fps and then a
