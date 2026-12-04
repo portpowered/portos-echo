@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 use std::{cell::Cell, future::Future, pin::Pin, time::SystemTime};
 use tokio::{sync::watch, time::Instant};
 
+use super::account_voice::AccountVoice;
+
 struct State {
     snapshot: OpenAiAccountV2,
     queued: Option<Action>,
@@ -57,7 +59,7 @@ fn lifetime_token() -> u64 {
 }
 
 #[derive(Clone)]
-pub(crate) struct Account(watch::Sender<State>, Presentation, Trace);
+pub(crate) struct Account(watch::Sender<State>, Presentation, Trace, AccountVoice);
 
 tokio::task_local! {
     static CURRENT: Account;
@@ -86,8 +88,19 @@ impl Account {
             })
             .0,
             presentation,
-            trace,
+            trace.clone(),
+            AccountVoice::new(Some(trace)),
         )
+    }
+
+    pub(crate) fn voice(&self) -> &AccountVoice {
+        &self.3
+    }
+
+    /// Only a linked `ChatGPT` sign-in has an account voice to read.
+    pub(crate) fn voice_readable(&self) -> bool {
+        let state = self.0.borrow();
+        !state.api_key && state.snapshot.link_status == LinkStatus::Linked
     }
 
     /// `api_key` comes from the settings host, which owns the configured file.
@@ -425,6 +438,11 @@ pub(crate) fn observed(result: Result<(), AccountError>) {
             true
         });
     });
+}
+
+/// The account voice this runtime's Settings and voice owner share.
+pub(crate) fn voice() -> Option<AccountVoice> {
+    CURRENT.try_with(|account| account.3.clone()).ok()
 }
 
 /// Share the settled voice boundary with settings restart without requesting exec.

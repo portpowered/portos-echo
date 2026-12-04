@@ -9,10 +9,10 @@ export const snapshot = {
     version: 1,
     settings: {
         voice: { session_listen_enabled: true, session_listen_seconds: 15 },
-        codex: { voice: "default" },
+        codex: { voice: "cove" },
         agent: { daily_request_cap: "9223372036854775807", max_tool_calls: 8 },
     },
-    allowed_voices: ["default", "marin", "cedar"],
+    allowed_voices: ["cove", "maple", "ember"],
     prompts: { voice: "Voice instructions", runner: "Runner instructions" },
     link_status: "linked",
     bridge_version: "0.1.0",
@@ -53,8 +53,23 @@ test("settings: gear/back preserves the exact authoritative frame and focus, wit
         await page.getByLabel("Daily request cap").inputValue(),
         "9223372036854775807",
     );
-    // The call speaks with the ChatGPT account's voice: no voice choice.
-    assert.equal(await page.getByLabel("Live voice").count(), 0);
+    // The ChatGPT account's voice and its choices, as the bridge read them.
+    const voice = page.getByLabel("ChatGPT voice", { exact: true });
+    assert.deepEqual(await voice.locator("option").allTextContents(), [
+        "Cove",
+        "Maple",
+        "Ember",
+    ]);
+    assert.equal(await voice.inputValue(), "cove");
+    assert.equal(
+        await page
+            .getByText(
+                "This is your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.",
+                { exact: true },
+            )
+            .count(),
+        1,
+    );
     assert.equal(
         await page.getByText("Port OS: linked", { exact: true }).count(),
         1,
@@ -166,6 +181,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         .click();
     assert.equal((await calls(page)).length, 3);
     await page.getByLabel("Follow-up window (seconds)").fill("20");
+    await page.getByLabel("ChatGPT voice").selectOption("maple");
     await page.getByLabel("Daily request cap").fill("9007199254740993");
     await page.getByLabel("Tool calls per task").fill("10");
     const message = "agent.daily_request_cap: outside allowed range";
@@ -181,6 +197,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         version: 1,
         settings: {
             voice: { session_listen_seconds: 20 },
+            codex: { voice: "maple" },
             agent: {
                 daily_request_cap: "9007199254740993",
                 max_tool_calls: 10,

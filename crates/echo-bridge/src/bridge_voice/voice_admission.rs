@@ -438,6 +438,8 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                         probe.set(self::probe(client));
                     },
                     event = io.next_event() => idle_message(io, event.map_err(bridge_codex::rpc_error)?)?,
+                    // Settings' account voice read or explicit pick, between conversations.
+                    job = crate::bridge_settings::account_voice::next() => job.serve(io).await,
                     event = events.recv() => match event?.ok_or(Error::Wyoming)? {
                         LinkEvent::Wake(run) => {
                             if gate.sync(observe)? {

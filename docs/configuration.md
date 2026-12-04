@@ -531,10 +531,18 @@ The public client defaults are defined in
 
 ### Call voice
 
-The call speaks with the voice saved in the signed-in ChatGPT account (owner decision, 2026-12-04). To change
-it, change the voice in ChatGPT; the next call uses it. The bridge sends no `voice` in `thread/realtime/start`
-and does not read the app server's voice list. Codex `rust-v0.174.0` and later ignore a per-call voice, so the
-bridge has no voice setting of its own. In API-key mode the app server chooses the voice.
+The call speaks with the voice saved in the signed-in ChatGPT account (owner decisions, 2026-12-04). The bridge
+sends no `voice` in `thread/realtime/start`; Codex `rust-v0.174.0` and later ignore a per-call voice. Change the
+voice in Settings or in ChatGPT; the next call uses it. In API-key mode the app server chooses the voice.
+
+Settings shows the account's voice as **ChatGPT voice**, with one line under it: "This is your ChatGPT voice.
+Changing it here changes it in ChatGPT everywhere." The bridge reads the voice and its choices with the app
+server's `account/voiceSettings/read` when Settings opens (at most once every 30 seconds) and writes a pick with
+`account/voiceSettings/write` only when a Settings save carries a different voice. It never writes the voice at
+boot, from `bridge.toml` or `settings.toml`, on migration or on reconnect. Reads and writes wait for the
+conversation to end: a pick made during a call is refused with
+`codex.voice: the voice can change between conversations; try again`, and a pick also ends a follow-up window
+that is still open.
 
 Existing configurations still boot. Each line below goes to stderr once at startup and appears in Settings
 warnings:
@@ -545,12 +553,25 @@ warnings:
 - `codex.voice` in `settings.toml`: `settings.toml: ignored codex.voice; the ChatGPT account's voice applies`.
   The next Settings save drops it from the file.
 
-The Settings wire keeps `codex.voice` and `allowed_voices` for older screens. The bridge reports `default` and
-`["default"]`, accepts `default`, and refuses any other voice with
+The Settings wire carries the account's voice in `codex.voice` and its choices in `allowed_voices`; the
+current voice is always among them. While the voice cannot be read (signed out, API-key mode, or the app server
+refused) the bridge reports `default` and `["default"]`, and the screen shows the row as unavailable. A save of
+`default` is a no-op. A save of another voice is refused, and nothing else in that save is applied, when:
+
+- the voice cannot be read: `codex.voice: the ChatGPT account's voice is unavailable; sign in to ChatGPT and
+  open Settings again`;
+- it is not one of the account's voices: `codex.voice: not one of the ChatGPT account's voices`;
+- a conversation holds the app server: `codex.voice: the voice can change between conversations; try again`;
+- ChatGPT refuses it or does not answer within 4 seconds: `codex.voice: ChatGPT did not accept the voice
+  change`.
+
+Without a voice owner (the Settings host alone, as in tests) only `default` is accepted, with
 `codex.voice: the ChatGPT account's voice applies; only default is accepted`.
 
 In `private/bridge.trace`, `call.realtime_start_sent` records `voice_source` as `"account"`: the request that
-left the bridge named no voice.
+left the bridge named no voice. `voice_settings.read` records `outcome` (`ok` with the `listed` count, or
+`failed` with a `reason` of `refused`, `timeout`, `unavailable` or `malformed`); `voice_settings.write` records
+`outcome`, the chosen `voice` name and, when it failed, the `reason`. Neither records an account id or token.
 
 ## Private trace files
 

@@ -38,7 +38,7 @@ export function v2Snapshot() {
         settings: {
             ...base.settings,
             codex: {
-                voice: "marin",
+                voice: "maple",
                 web_search: "cached",
                 delegate_model: "synthetic-runner",
                 delegate_effort: "low",
@@ -141,6 +141,7 @@ test("settings V2 displays configured options and submits only changed requested
     );
     await openai.press("Enter");
     for (const [label, value] of [
+        ["ChatGPT voice", "maple"],
         ["Web search", "cached"],
         ["Delegated model", "synthetic-runner"],
         ["Delegated reasoning effort", "low"],
@@ -234,6 +235,48 @@ test("settings V2 displays configured options and submits only changed requested
     );
 });
 
+// Owner, 2026-12-04: the row shows the ChatGPT account's voice; a saved pick
+// is the bridge's only write of it. Unreadable, the row says so.
+test("settings V2: the ChatGPT voice row picks the account voice or reads unavailable", async (t) => {
+    const unreadable = v2Snapshot();
+    unreadable.settings.codex.voice = "default";
+    unreadable.allowed_voices = ["default"];
+    let page = await open(t, unreadable);
+    await section(page, "OpenAI").tap();
+    assert.equal(
+        await page.getByLabel("ChatGPT voice", { exact: true }).textContent(),
+        "Unavailable",
+    );
+    assert.equal(
+        await page.getByRole("combobox", { name: "ChatGPT voice" }).count(),
+        0,
+    );
+    const save = () =>
+        page.getByRole("button", { name: "Save settings", exact: true }).tap();
+    await save();
+    assert.equal(
+        await page.getByRole("status").textContent(),
+        "No settings changed",
+    );
+    page = await open(t, v2Snapshot());
+    await section(page, "OpenAI").tap();
+    await page
+        .getByLabel("ChatGPT voice", { exact: true })
+        .selectOption("cove");
+    await response(page, { version: 2, restart_pending: false });
+    await save();
+    assert.deepEqual(
+        (await calls(page)).map(({ method, body }) => ({ method, body })),
+        [
+            { method: "GET", body: undefined },
+            {
+                method: "PATCH",
+                body: '{"version":2,"settings":{"codex":{"voice":"cove"}}}',
+            },
+        ],
+    );
+});
+
 test("settings: a select's arrow is drawn like the stepper buttons", async (t) => {
     const page = await open(t, v2Snapshot());
     await section(page, "OpenAI").tap();
@@ -288,7 +331,9 @@ test("settings V2 observes replacement without resending a successful save", asy
         ],
     );
     assert.equal(
-        await page.locator(".settings-hint").textContent(),
+        await page
+            .locator(".settings-hint", { hasText: "Ultrafast" })
+            .textContent(),
         "Ultrafast needs GPT-6 Astra or GPT-6.1 Sol and costs more. Unsupported models run at standard.",
     );
     const save = page.getByRole("button", {

@@ -11,6 +11,7 @@ mod settings_editing_cases;
 #[path = "../../../../tests/codex_operator/configured/settings_fixture.rs"]
 mod settings_fixture;
 
+mod account_voice;
 mod muse;
 mod recovery;
 
