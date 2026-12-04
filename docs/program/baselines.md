@@ -500,9 +500,11 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #487 | A1 + A2 + A9: screen packs built once; A2UI e2e inside `test-unit-screen` | 47358762448 | 71.55 |
 | #495 | Only main saves caches over 100 MB | 47363357485 | 61.87 |
 | #496 | A3: no standalone Codex install; catalog replay on the embedded server | 47378699651 | 64.92 |
+| #501 | A8: ARMv7 builds only `echo-bridge`, as the release dist does | 47385598027 | 61.22 |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
-took 67.10, so A3 itself saved about 2.2.
+took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
+A8 cut the ARMv7 job from 10.03 to 8.43.
 
 ## Milestones
 
