@@ -168,12 +168,7 @@ async fn remote(
             && voice.contains("first delegate it to the background agent")
             && voice.contains(r#"A quiet "mm-hm" while the user is still talking is not a reply"#)
     );
-    // A helper-agent request joins either owner file too: word for word from
-    // the voice, and as the explicit request Codex needs before spawn_agent.
-    assert!(
-        runner.contains("the user has explicitly asked for sub-agents: use spawn_agent for that work")
-            && voice.contains("A helper agent is a background-agent task too")
-    );
+    assert_helper_agent_guidance(&runner, &voice);
     let advertised: Vec<_> = catalog.as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
     assert_eq!(advertised.iter().filter(|name| **name == "end_session").count(), 1);
     for method in ["thread/start", "thread/realtime/start", "thread/realtime/stop"] {
@@ -194,6 +189,13 @@ async fn remote(
             replies(server, run.0, run.1, &thread, if index == 0 { 1 } else { 2 }).await;
         }
     }
+}
+
+/// A helper-agent request joins either owner file too: word for word from the
+/// voice, and as the explicit request Codex needs before `spawn_agent`.
+fn assert_helper_agent_guidance(runner: &str, voice: &str) {
+    assert!(runner.contains("the user has explicitly asked for sub-agents: use spawn_agent for that work"));
+    assert!(voice.contains("A helper agent is a background-agent task too"));
 }
 
 async fn turn(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str, index: usize) {
