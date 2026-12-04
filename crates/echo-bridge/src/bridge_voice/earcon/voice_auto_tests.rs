@@ -41,7 +41,7 @@ async fn delegated_work_shows_thinking_until_the_reply_and_traces_on_and_off() {
     // Work that ends without a reply gives the face back at the run's end.
     work_starts(&mut view);
     assert_eq!(receive.try_recv().unwrap(), UiState::Thinking);
-    view.session(SessionNotice::Completed(Default::default())).unwrap();
+    view.session(SessionNotice::Completed(Stats::default())).unwrap();
     drop(view);
     assert_eq!(
         auto_rows(&path),
