@@ -5553,6 +5553,7 @@ name = "echo-bridge"
 version = "0.1.0"
 dependencies = [
  "allocation-counter",
+ "axum",
  "base64 0.23.0",
  "echo-agent-api",
  "echo-audio",
@@ -5591,8 +5592,11 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac 0.13.0",
+ "hyper",
+ "hyper-util",
  "p256 0.14.0",
  "portos-device",
+ "rcgen",
  "reqwest 0.12.28",
  "rustix",
  "rustls",
@@ -5603,8 +5607,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite 0.29.0",
  "toml 0.9.11+spec-1.1.0",
+ "x509-parser 0.18.1",
 ]
 
 [[package]]
