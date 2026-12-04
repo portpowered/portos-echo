@@ -1,7 +1,11 @@
 //! The one live surface: its header, components and data model, kept so a
-//! reopened page can be rebuilt with one `createSurface` (design 4.1, 4.4).
+//! reopened page can be rebuilt with one `createSurface` (design 4.1, 4.4),
+//! and what its media does, which sets when the surface closes.
+use super::Reason;
 use echo_screen_contract::a2ui::{
-    Component, CreateSurface, Kind, ServerMessage, UpdateComponents, UpdateDataModel, values::Dynamic,
+    Component, CreateSurface, Kind, ServerMessage, UpdateComponents, UpdateDataModel,
+    page::{MediaReason, MediaState},
+    values::Dynamic,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -10,6 +14,38 @@ use tokio::time::{Duration, Instant};
 /// Three draws of one surface within this window are a crash loop.
 const CRASH_WINDOW: Duration = Duration::from_secs(30);
 const CRASH_DRAWS: usize = 3;
+/// An ended video or song stays this long, then its surface closes (design 4.4).
+pub(super) const END_HOLD: Duration = Duration::from_secs(5);
+/// Playing media holds the idle close off, but never longer than this after
+/// it first played.
+pub(super) const MEDIA_CAP: Duration = Duration::from_mins(30);
+/// The surface's main component is the first of these it holds.
+const MAIN: [&str; 5] = ["WebVideo", "Video", "AudioPlayer", "Gallery", "Map"];
+const PLAYS: [&str; 3] = ["WebVideo", "Video", "AudioPlayer"];
+
+/// What the surface's media does, from the page's reports and the voice's controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Media {
+    /// Nothing has played yet.
+    None,
+    /// Playing, or held only while the user talks or the Echo answers.
+    Playing,
+    /// Paused by a touch or by voice.
+    Paused,
+    /// Played to its end at this instant.
+    Ended(Instant),
+}
+
+impl Media {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Playing => "playing",
+            Self::Paused => "paused",
+            Self::Ended(_) => "ended",
+        }
+    }
+}
 
 pub(super) struct Surface {
     header: CreateSurface,
@@ -17,6 +53,9 @@ pub(super) struct Surface {
     model: Map<String, Value>,
     pub(super) touched: Instant,
     rendered: VecDeque<Instant>,
+    media: Media,
+    /// When the media first played; the cap counts from here.
+    played: Option<Instant>,
 }
 
 impl Surface {
@@ -30,6 +69,8 @@ impl Surface {
             model,
             touched: Instant::now(),
             rendered: VecDeque::new(),
+            media: Media::None,
+            played: None,
         }
     }
 
@@ -78,6 +119,62 @@ impl Surface {
             .iter()
             .find(|component| component.common.id == id)
             .map(|component| component.kind.name())
+    }
+
+    /// The surface's main component: `WebVideo`, `Video`, `AudioPlayer`,
+    /// `Gallery` or `Map`, in that order, when it holds one.
+    pub(super) fn kind(&self) -> Option<&'static str> {
+        MAIN.into_iter().find(|main| self.holds(&[main]))
+    }
+
+    /// True when the surface holds a component with one of these names.
+    pub(super) fn holds(&self, names: &[&str]) -> bool {
+        self.components
+            .iter()
+            .any(|component| names.contains(&component.kind.name()))
+    }
+
+    /// True when the surface holds something that plays.
+    pub(super) fn plays(&self) -> bool {
+        self.holds(&PLAYS)
+    }
+
+    pub(super) fn media(&self) -> Media {
+        self.media
+    }
+
+    /// Apply one media report or voice control; true when the close moved.
+    /// A pause while the user talks or the Echo answers is a hold, not a pause.
+    pub(super) fn media_changed(&mut self, state: MediaState, reason: Option<MediaReason>, now: Instant) -> bool {
+        let next = match state {
+            MediaState::Playing | MediaState::Resumed => Media::Playing,
+            MediaState::Paused if matches!(reason, Some(MediaReason::Listening | MediaReason::Speaking)) => {
+                return false;
+            }
+            MediaState::Paused => Media::Paused,
+            MediaState::Ended if matches!(self.media, Media::Ended(_)) => return false,
+            MediaState::Ended => Media::Ended(now),
+        };
+        if next == Media::Playing {
+            self.played.get_or_insert(now);
+        }
+        if next == Media::Paused {
+            self.touched = now;
+        }
+        let moved = next != self.media;
+        self.media = next;
+        moved
+    }
+
+    /// When this surface closes and why (design 4.4): `END_HOLD` after its
+    /// media ended; `MEDIA_CAP` after it first played while it plays, touched
+    /// or not; otherwise `idle` after its last touch.
+    pub(super) fn deadline(&self, idle: Duration) -> (Instant, Reason) {
+        match (self.media, self.played) {
+            (Media::Ended(at), _) => (at + END_HOLD, Reason::Ended),
+            (Media::Playing, Some(played)) => (played + MEDIA_CAP, Reason::MediaCap),
+            _ => (self.touched + idle, Reason::Idle),
+        }
     }
 
     /// The first gallery's index moved by touch: kept where the gallery reads it.

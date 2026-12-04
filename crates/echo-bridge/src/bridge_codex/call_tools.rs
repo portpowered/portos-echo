@@ -325,7 +325,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
     for ToolSession<'_, '_, R, W, P, H>
 {
     async fn refresh_wake_time(&mut self, deadline: Instant, cancelled: impl Future<Output = ()>) -> Result<(), Error> {
-        self.port.refresh_wake_time(deadline, cancelled).await
+        // The voice's instructions are from call start; the screen may have changed since.
+        let screen = match &self.screen {
+            Some(inbox) => inbox.screen_now().await,
+            None => None,
+        };
+        self.port
+            .refresh_wake_context(screen.as_deref(), deadline, cancelled)
+            .await
     }
 }
 

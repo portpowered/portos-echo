@@ -1,16 +1,53 @@
 //! The `echo-screen` skill (design 2026-12-02-a2ui-screen.md, 4.3): how to use
 //! the Echo's screen and our catalog. The runner reads it with `read_skill`
 //! once, so the guidance is not sent on every turn. Without a Maps key the
-//! skill never names `Map` or `maps_route`.
-use super::A2ui;
+//! skill never names `Map` or `maps_route`. The standing screen rules are
+//! not in the skill: every call with the screen tools carries them, with
+//! what the screen shows as the call starts (design 4.4, amended 2026-12-04).
+use super::{A2ui, store::Media};
 
 pub(crate) const NAME: &str = "echo-screen";
 
-/// A built-in runner skill: its catalog line and its Markdown body.
+/// A built-in runner skill: its catalog line and its Markdown body, and the
+/// call's screen rules for the runner and the voice.
 pub(crate) struct ScreenSkill {
     pub(crate) name: &'static str,
     pub(crate) description: String,
     pub(crate) body: String,
+    pub(crate) runner: String,
+    pub(crate) voice: String,
+}
+
+/// The runner's standing rule while it has the screen tools. What the screen
+/// shows outlives the call, so stop-like words go to `screen_control` first;
+/// only `no_surface` turns them into the end of the call.
+pub(super) const RUNNER_RULE: &str = "The Echo's screen keeps showing what you put on it after the call ends, so \
+the user's short commands are often about the screen. When the user says stop, close it, turn it off, enough, \
+go away, pause or play, and the screen may show something (see Screen at call start, or something you showed \
+in this call), call screen_control first: close for stop, close it, turn it off, enough or go away; pause for \
+pause; play for play, go on or resume. Do not call end_session or extend_session for those words. Only when \
+screen_control answers no_surface do they mean the call, as above. A question, such as what time is it, is \
+never a request to end the call: answer it, whatever the screen shows. After screen_control, finish with an \
+empty reply: the voice has already acknowledged it.";
+
+/// The voice's half: delegate screen commands without a goodbye.
+pub(super) const VOICE_RULE: &str = "While the screen shows something, such as a video, pictures or a map, stop, \
+close it, turn it off, enough, pause and play are about the screen, not the call: delegate them to the \
+background agent with the user's exact words, then say only a brief okay, never goodbye. A question asked \
+while the screen shows something is an ordinary question.";
+
+/// What the screen shows, for a model: the main component and, for media,
+/// what it does. Never ids, values, text or URLs.
+pub(super) fn describe(open: Option<&super::store::Surface>) -> String {
+    let Some(open) = open else {
+        return "nothing".into();
+    };
+    let kind = open.kind().unwrap_or("a surface");
+    match open.plays().then(|| open.media()) {
+        Some(Media::None) => format!("{kind} (not playing)"),
+        Some(media) => format!("{kind} ({})", media.as_str()),
+        None => kind.into(),
+    }
 }
 
 const SCREEN: &str = "# The Echo's screen
@@ -38,7 +75,8 @@ to the page.
 Full-screen pictures with the caption and source at the top, \"n of m\", swipe, Next and Back.
 `images`: 1 to 24 of `{url, caption?, source?}`, every url `https:`. `index`: the picture
 shown, from 0; bind it to the data model (`{\"@path\": \"/index\"}`) so it survives a replay.
-`fit`: `contain` (default) or `cover`.
+`fit`: `cover` (default, fills the screen) or `contain`, for portrait pictures where cover
+would crop heads.
 
 ```json
 [{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"pandas\",
@@ -48,8 +86,8 @@ shown, from 0; bind it to the data model (`{\"@path\": \"/index\"}`) so it survi
       \"source\":\"https://example.org/pandas\"}]}]}}]
 ```
 
-When the user says next, back or close, call `screen_control` with `next`, `previous` or
-`close`. A touch already moves the gallery; nothing comes back to you.
+When the user says next, back, close or stop, call `screen_control` with `next`, `previous`
+or `close`. A touch already moves the gallery; nothing comes back to you.
 
 ### Finding pictures
 
@@ -62,8 +100,9 @@ thumbnails smaller than about 600 px. Four to eight pictures are usually enough.
 
 A YouTube video in its embed player: `{\"component\":\"WebVideo\",\"provider\":\"youtube\",
 \"videoId\":\"<id>\",\"start\":<seconds>?}`. The id is the `v=` value of a watch URL or the last
-path segment of a `youtu.be` link. The video pauses while the user talks and resumes after.
-`screen_control` `pause` and `play` control it. If the owner of the video refused embedding,
+path segment of a `youtu.be` link. The video pauses while the user talks and resumes once the
+Echo has answered. It plays once: when it ends, the screen closes a few seconds later.
+`screen_control` `pause` and `play` control it, and `close` stops it. If the owner of the video refused embedding,
 the screen says so and you receive an `EMBED_REFUSED` note: tell the user and offer another
 video. For a direct video file use the basic `Video`.
 ";
@@ -100,6 +139,24 @@ impl A2ui {
             name: NAME,
             description: description.into(),
             body,
+            runner: String::new(),
+            voice: String::new(),
         }
+    }
+
+    /// The skill with this call's screen rules and what the screen shows as
+    /// the call starts.
+    pub(crate) async fn call_skill(&self) -> ScreenSkill {
+        let now = self.screen_now().await;
+        ScreenSkill {
+            runner: format!("\n\n{RUNNER_RULE}\nScreen at call start: {now}."),
+            voice: format!("\n\n{VOICE_RULE}\nScreen at call start: {now}."),
+            ..self.skill()
+        }
+    }
+
+    /// What the screen shows now, as `describe` says it.
+    pub(crate) async fn screen_now(&self) -> String {
+        describe(self.inner.store.lock().await.open())
     }
 }

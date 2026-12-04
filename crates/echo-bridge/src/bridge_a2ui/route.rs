@@ -202,6 +202,14 @@ impl CallInbox {
     pub(crate) fn reroute(&self, action: Action) {
         self.a2ui.start(action);
     }
+
+    /// What the screen shows now, while a page that draws A2UI is attached.
+    pub(crate) async fn screen_now(&self) -> Option<String> {
+        if !self.a2ui.attached().await {
+            return None;
+        }
+        Some(self.a2ui.screen_now().await)
+    }
 }
 
 impl Drop for CallInbox {

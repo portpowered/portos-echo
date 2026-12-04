@@ -6,6 +6,7 @@ use super::{A2ui, Reason, store::Store};
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_contract::a2ui::{
     CallRendererFunction, ECHO_CATALOG_ID, ServerMessage,
+    page::{MediaReason, MediaState},
     validate::{self, Offer},
     values::FunctionCall,
 };
@@ -65,8 +66,12 @@ impl A2ui {
             },
             ToolSpec {
                 name: CONTROL.into(),
-                description: "Control the surface on the Echo's screen: next or previous picture of a \
-                    Gallery, close it, or pause or play its video or audio."
+                description: "Control what is on the Echo's screen. Use it whenever the user tells the \
+                    screen or its video, pictures or map to stop, close, go away, turn off, pause, play, \
+                    go on, or go to the next or previous picture: close for stop, close it, turn it off \
+                    or enough; pause and play for its video or audio; next and previous for a Gallery. \
+                    Returns the open surface's component and media state, or no_surface when nothing \
+                    is open."
                     .into(),
                 input_schema: json!({"type":"object","properties":{"action":{"type":"string","enum":ACTIONS}},
                     "required":["action"],"additionalProperties":false}),
@@ -183,19 +188,31 @@ impl A2ui {
         let mut store = self.inner.store.lock().await;
         let open = store
             .open_mut()
-            .ok_or_else(|| Refusal::new("no_surface", CONTROL, "no surface is open"))?;
-        open.touched = tokio::time::Instant::now();
+            .ok_or_else(|| Refusal::new("no_surface", CONTROL, "nothing is on the screen"))?;
+        let now = tokio::time::Instant::now();
+        open.touched = now;
         let id = open.id().to_owned();
+        let component = open.kind();
         if action == "close" {
             self.delete(&mut store, Some(&id), Reason::Voice).await;
-            return Ok(json!({ "closed": id }));
+            return Ok(described(json!({ "closed": id }), component, None));
         }
-        let function = match action {
-            "next" => "gallery.next",
-            "previous" => "gallery.previous",
-            "pause" => "media.pause",
-            _ => "media.play",
+        let (function, media) = match action {
+            "next" | "previous" if !open.holds(&["Gallery"]) => {
+                return Err(Refusal::new("no_gallery", CONTROL, "the screen shows no Gallery"));
+            }
+            "pause" | "play" if !open.plays() => {
+                return Err(Refusal::new("no_media", CONTROL, "nothing on the screen plays"));
+            }
+            "next" => ("gallery.next", None),
+            "previous" => ("gallery.previous", None),
+            "pause" => ("media.pause", Some(MediaState::Paused)),
+            _ => ("media.play", Some(MediaState::Playing)),
         };
+        if let Some(state) = media {
+            open.media_changed(state, Some(MediaReason::Voice), now);
+        }
+        let media = open.plays().then(|| open.media().as_str());
         let message = ServerMessage::CallRendererFunction(CallRendererFunction {
             surface_id: Some(id.clone()),
             function_call_id: format!("echo-{}", CALLS.fetch_add(1, Ordering::Relaxed)),
@@ -207,8 +224,24 @@ impl A2ui {
         });
         self.send(&store, &message).await;
         self.inner.changed.notify_one();
-        Ok(json!({ "surface_id": id, "sent": function }))
+        Ok(described(
+            json!({ "surface_id": id, "sent": function }),
+            component,
+            media,
+        ))
     }
+}
+
+/// A `screen_control` answer with the surface's main component and, for
+/// media, what it does now: names only, never values.
+fn described(mut result: Value, component: Option<&str>, media: Option<&str>) -> Value {
+    if let Some(component) = component {
+        result["component"] = json!(component);
+    }
+    if let Some(media) = media {
+        result["media"] = json!(media);
+    }
+    result
 }
 
 fn read_messages(args: &Value) -> Result<Vec<ServerMessage>, Refusal> {

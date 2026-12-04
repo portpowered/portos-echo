@@ -87,7 +87,11 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     await rewake(bridge);
     assert.deepEqual(await call(bridge, "screen_control", { action: "next" }), {
         success: true,
-        value: { surface_id: "pandas", sent: "gallery.next" },
+        value: {
+            surface_id: "pandas",
+            component: "Gallery",
+            sent: "gallery.next",
+        },
     });
     await counted(page, "3 of 4");
     const answered = await posted(

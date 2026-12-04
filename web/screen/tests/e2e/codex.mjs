@@ -153,6 +153,8 @@ export async function provider(t, remoteBinary) {
     // Every Live call the bridge started, in order: a new run starts another.
     const calls = [];
     const texts = [];
+    // The quiet wake-time contexts of retained calls, in order.
+    const quiet = [];
     const failures = [];
     const listeners = [];
     let tools;
@@ -258,7 +260,7 @@ export async function provider(t, remoteBinary) {
     function sidebandMessage(value) {
         if (value.type === "session.context.append") {
             const text = value.content.map((item) => item.text).join("");
-            if (!text.startsWith(QUIET)) texts.push(text);
+            (text.startsWith(QUIET) ? quiet : texts).push(text);
             changed();
         } else if (value.type === "delegation.context.append") {
             if (current?.id === value.delegation_item_id) {
@@ -367,6 +369,8 @@ export async function provider(t, remoteBinary) {
                 .join("\n"),
         /** Every user text the bridge appended to a call, in order. */
         texts: () => [...texts],
+        /** Every quiet wake-time context the bridge appended, in order. */
+        quiet: () => [...quiet],
         /** Resolves once the bridge has appended `count` user texts. */
         async appended(count) {
             await waitFor(() => texts.length >= count);

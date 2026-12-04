@@ -51,6 +51,10 @@ impl A2ui {
                     .and_then(|reason| serde_json::to_value(reason).ok())
                     .and_then(|reason| reason.as_str().map(str::to_owned));
                 self.page_row(state, id, component, reason.as_deref());
+                let open = store.open_mut().filter(|open| open.id() == id);
+                if open.is_some_and(|open| open.media_changed(media.state, media.reason, Instant::now())) {
+                    self.inner.changed.notify_one();
+                }
             }
             PageReport::Close => {
                 self.action_row(&action.name, id, "bridge");
