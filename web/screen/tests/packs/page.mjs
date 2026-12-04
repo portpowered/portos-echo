@@ -285,10 +285,10 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
         document.querySelector("video[hidden]").firstFrame(),
     );
     observed.push(await visible(page));
-    // States cut at once; speaking starts after SPEAK_START_MS and the
-    // mouth closes only after SPEAK_HOLD_MS of silence.
+    // Thinking shows after THINK_START_MS of work, speaking after
+    // SPEAK_START_MS, and the mouth closes only after SPEAK_HOLD_MS of silence.
     for (const [seq, state, wait] of [
-        [3, "thinking", 0],
+        [3, "thinking", 400],
         [4, "speaking", 100],
         [5, "ready", 500],
     ]) {

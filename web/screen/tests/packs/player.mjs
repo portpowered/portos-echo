@@ -284,7 +284,11 @@ test("pack player: the runner's work shows thinking after 400 ms, eases out, and
     end();
     assert.equal(shown(), "thinking.webm");
     end();
-    assert.equal(shown(), "thinking.webm", "the middle loops while the work runs");
+    assert.equal(
+        shown(),
+        "thinking.webm",
+        "the middle loops while the work runs",
+    );
     // A show_emotion face wins, then the work's face comes back.
     assert.equal(player.update({ state: "emotion", name: "wink" }), true);
     assert.equal(shown(), "wink.webm");
@@ -297,7 +301,10 @@ test("pack player: the runner's work shows thinking after 400 ms, eases out, and
     end();
     assert.equal(shown(), "speaking.webm");
     // A pack without a thinking state keeps its idle face.
-    const plain = harness({ rest: "rest.png", states: { idle: { clip: clip("idle") } } });
+    const plain = harness({
+        rest: "rest.png",
+        states: { idle: { clip: clip("idle") } },
+    });
     plain.player.update({ state: "ready" });
     plain.player.update({ state: "thinking" });
     plain.advance(THINK_START_MS);
