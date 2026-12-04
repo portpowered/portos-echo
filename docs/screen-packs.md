@@ -607,12 +607,14 @@ by the same sources plus the test itself), or by the test when
 `SCREEN_COMPANION_FIXTURE` stages the held pack: each VP9 frame of the held clip equals the
 30 fps clip's frame of that time, each H.264 frame is within 1 mean level of it,
 and a held clip codes at most 23 frames. `CompanionPack` checks that every clip
-lasts its full length in both codecs. The screen integration tests `T3
-Companion error and approval stay cheap to draw` and `T3 Companion link code
-and muted stay cheap to draw` count the frames the page is given a second in
-each state, with a budget of 2 that a 30 fps clip fails. In headless Chromium
-the 30 fps clips gave 28 to 30 frames a second and the holds give none, apart
-from the link code's two-second loop at about 1.
+lasts its full length in both codecs. `tests/test_companion_shown.py`
+(`CompanionShown`) reads the frames each clip carries without decoding it: the
+idle loop codes at most 7 a second, the link code at most 4 and error, approval
+and muted at most 2, each from time 0, where every 30 fps clip codes 30. The
+pack page unit test `a playing clip arms nothing per frame and has no per-frame
+effect` (`web/screen/tests/packs/page.mjs`) checks, under a fake clock, that the
+page adds no frame callback, short timer or visual effect of its own while a
+clip plays, so the display is given the frames the clip codes.
 
 On Linux with Python 3 and ffmpeg (libvpx-vp9 and libx264 enabled):
 

@@ -383,6 +383,93 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
     console.log(`pack clip sequence: ${observed.join(" -> ")}`);
 });
 
+// A playing clip costs the display the frames it codes, which
+// tests/test_companion_shown.py counts for the Companion's idle loop and
+// still poses. The page adds nothing per frame: while a clip plays it arms no
+// frame callback and no timer shorter than a second, a loop's replay arms the
+// one first-frame callback that reveals it, and no ancestor of the video puts
+// an effect on its frames.
+test("pack page: a playing clip arms nothing per frame and has no per-frame effect", async (t) => {
+    const page = await packPage(t);
+    await page.locator(".screen-pack").waitFor();
+    await page.evaluate(() => {
+        window.armed = [];
+        const counted = (target, name) => {
+            const call = target[name];
+            target[name] = function (...args) {
+                window.armed.push([
+                    name,
+                    typeof args[1] === "number" ? args[1] : 0,
+                ]);
+                return call.apply(this, args);
+            };
+        };
+        counted(window, "setTimeout");
+        counted(window, "setInterval");
+        counted(window, "requestAnimationFrame");
+        counted(HTMLVideoElement.prototype, "requestVideoFrameCallback");
+    });
+    const armed = () => page.evaluate(() => window.armed.splice(0));
+    const perFrame = (calls) =>
+        calls.filter(
+            ([name, ms]) =>
+                !["setTimeout", "setInterval"].includes(name) || ms < 1000,
+        );
+    for (const [seq, state, clip] of [
+        [1, { state: "ready", message: "Ready" }, "idle.webm"],
+        [2, { state: "error", message: "Failed", relink: false }, "error.webm"],
+        [
+            3,
+            {
+                state: "approval",
+                id: "local",
+                prompt: "Approve this action",
+                accept_label: "Allow",
+                deny_label: "Deny",
+            },
+            "approval.webm",
+        ],
+    ]) {
+        await send(page, seq, state);
+        await loaded(page);
+        assert.equal(await visible(page), clip);
+        await armed();
+        await page.clock.runFor(20_000);
+        assert.deepEqual(perFrame(await armed()), [], `${clip} plays`);
+        await end(page);
+        await loaded(page);
+        assert.equal(await visible(page), clip);
+        assert.deepEqual(
+            perFrame(await armed()),
+            [["requestVideoFrameCallback", 0]],
+            `${clip} replays`,
+        );
+        const effects = await page
+            .locator("video:not([hidden]):not([data-leaving])")
+            .evaluate((video) => {
+                const chain = [];
+                for (let node = video; node; node = node.parentElement) {
+                    const style = getComputedStyle(node);
+                    chain.push([
+                        node.className || node.tagName,
+                        style.filter,
+                        style.backdropFilter,
+                        style.mixBlendMode,
+                        style.animationName,
+                    ]);
+                }
+                return { chain, rate: video.playbackRate };
+            });
+        assert.equal(effects.rate, 1);
+        for (const [node, ...values] of effects.chain)
+            assert.deepEqual(
+                values,
+                ["none", "none", "normal", "none"],
+                `${node} adds a per-frame effect to ${clip}`,
+            );
+    }
+});
+
 test("pack page: MP4 capability fallback, idle/rest, character-only, and reduced motion", async (t) => {
     const page = await packPage(
         t,

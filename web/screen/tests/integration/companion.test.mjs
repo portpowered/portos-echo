@@ -8,9 +8,7 @@ import {
     checkCompanionDisplay,
     checkHandoffs,
     checkHeldLinkCode,
-    checkIdleCost,
     checkInterruptedEntry,
-    checkStillCost,
     checkSteadyColour,
     checkStillBody,
     playbackTrace,
@@ -535,21 +533,6 @@ test(
 test(
     "T3 Companion changes only her mouth while she speaks",
     withSelected(checkStillBody),
-);
-
-test(
-    "T3 Companion idle home screen stays cheap to draw",
-    withSelected(checkIdleCost),
-);
-
-test(
-    "T3 Companion error and approval stay cheap to draw",
-    withSelected(checkStillCost("error", "approval")),
-);
-
-test(
-    "T3 Companion link code and muted stay cheap to draw",
-    withSelected(checkStillCost("link_code", "muted")),
 );
 
 test(
