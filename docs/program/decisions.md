@@ -14,6 +14,13 @@ one place.
 
 ## Decided
 
+On 2026-12-04 the owner asked for short animated faces that play from the default position, to "work with
+the codex chatgpt to make it work better", "primarily with the dots faces", and for "some type of idling
+animation as well". Dots 1.6.0 draws all ten
+`show_emotion` faces as clips that leave and return to an awake rest frame, an awake idle loop with blinks
+and a glance, and a thinking state for the runner's work. This lifts the 2026-11-21 blinking hold for Dots.
+Its sleeping idle and wake gesture stay as they were.
+
 On 2026-12-04, after upstream `rust-v0.174.0` turned main red mid-day, the owner was asked "pin codex?" and
 chose "Pin with auto-bump". This supersedes the 2026-11-21 no-pin rule for Codex only; other upstreams keep
 it. `codex.release` names the release, its tag commit and the app-server digests GitHub publishes, and every
