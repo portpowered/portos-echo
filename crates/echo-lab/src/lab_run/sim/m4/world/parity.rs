@@ -60,7 +60,14 @@ async fn t3_codex_tool_declarations_match_default_cli_and_configured_catalog() {
         Box::pin(capture(&options, true)),
     );
     assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
-    let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    let mut cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    // The CLI reads under the Echo config, whose exec role adds the shell
+    // tools; the M4 world has no exec role (B2, ADR 0049).
+    assert_eq!(
+        without_exec_role(&mut cli),
+        EXEC_ROLE.len(),
+        "the CLI declares the shell tools once"
+    );
     let mut default = default.unwrap();
     let configured = configured.unwrap();
     // The sim serves the screen, which adds show_emotion; the CLI has no screen.
@@ -145,6 +152,26 @@ fn without_faces(namespaces: &mut Value) -> usize {
         let before = tools.len();
         tools.retain(|tool| tool["name"] != "show_emotion");
         dropped += before - tools.len();
+    }
+    dropped
+}
+
+/// The tools the exec role's environment adds to the Echo's declarations.
+const EXEC_ROLE: [&str; 2] = ["exec_command", "write_stdin"];
+
+/// Drop the exec role's tools, top level or namespaced; returns how many.
+fn without_exec_role(declarations: &mut Value) -> usize {
+    let is_exec = |tool: &Value| tool["name"].as_str().is_some_and(|name| EXEC_ROLE.contains(&name));
+    let top = declarations.as_array_mut().unwrap();
+    let before = top.len();
+    top.retain(|tool| !is_exec(tool));
+    let mut dropped = before - top.len();
+    for namespace in top.iter_mut() {
+        if let Some(tools) = namespace["tools"].as_array_mut() {
+            let before = tools.len();
+            tools.retain(|tool| !is_exec(tool));
+            dropped += before - tools.len();
+        }
     }
     dropped
 }

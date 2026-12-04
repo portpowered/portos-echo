@@ -44,7 +44,9 @@ pub(crate) fn prepare(root: &Path, owners: Owners) -> Result<Vec<String>> {
         return Err("exec paths differ from the installed layout");
     }
     let digest = token_digest(&directory(&private)?, owners.core)?;
-    open_workspace(&directory(&root.join(layout::HOME))?, owners)?;
+    let home = directory(&root.join(layout::HOME))?;
+    open_workspace(&home, owners)?;
+    copy_notes(&home, owners);
     let workspace = workspace.to_str().ok_or("invalid workspace path")?;
     Ok([
         "exec",
@@ -57,6 +59,24 @@ pub(crate) fn prepare(root: &Path, owners: Owners) -> Result<Vec<String>> {
     ]
     .map(str::to_owned)
     .to_vec())
+}
+
+/// A failed copy is reported and retried at the next launch; it never keeps
+/// the tools off.
+fn copy_notes(home: &OwnedFd, owners: Owners) {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let outcome = openat(home, "workspace", flags, Mode::empty())
+        .map_err(|_| "open workspace")
+        .and_then(|workspace| super::notes::migrate(home, &workspace, owners));
+    let line = match outcome {
+        Ok(None) => return,
+        Ok(Some(copied)) => format!(
+            "notes copied to the workspace: files={} bytes={} skipped={}",
+            copied.files, copied.bytes, copied.skipped
+        ),
+        Err(error) => format!("notes copy failed: {error}"),
+    };
+    let _ = writeln!(std::io::stderr(), "echo-bridge exec: {line}");
 }
 
 fn directory(path: &Path) -> Result<OwnedFd> {

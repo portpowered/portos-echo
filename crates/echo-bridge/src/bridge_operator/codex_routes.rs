@@ -95,28 +95,46 @@ pub(crate) fn validate_configured_origin(origin: &str, codex: &echo_config::Code
     crate::bridge_input::loopback(address, false).map(|_| ())
 }
 
+/// Switches that would reach a service other than the configured provider.
+/// They stay off on the Echo and in the parity oracle's reference alike.
+const SERVICES_OFF: [&str; 11] = [
+    "features.plugins",
+    "features.recommended_plugins",
+    "features.remote_models",
+    // Since 0.174 an API-key provider on an https base URL also probes `{base_url}/models`.
+    "features.api_key_model_discovery",
+    "features.apps",
+    "features.remote_control",
+    "features.skill_search",
+    "cloud.skills.enabled",
+    "analytics.enabled",
+    "feedback.enabled",
+    "check_for_update_on_startup",
+];
+
+/// Tool switches still off on the Echo. The shell pair is lifted by the exec
+/// role (ADR 0049); the rest of the 4.1 table follows in B2.
+const TOOLS_OFF: [&str; 7] = [
+    "features.multi_agent",
+    "features.multi_agent_v2",
+    "features.goals",
+    "tools.experimental_request_user_input.enabled",
+    "features.shell_tool",
+    "features.unified_exec",
+    "tools.update_plan.enabled",
+];
+
 pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
-    for key in [
-        "features.plugins",
-        "features.recommended_plugins",
-        "features.remote_models",
-        // Since 0.174 an API-key provider on an https base URL also probes `{base_url}/models`.
-        "features.api_key_model_discovery",
-        "features.apps",
-        "features.remote_control",
-        "features.skill_search",
-        "cloud.skills.enabled",
-        "analytics.enabled",
-        "feedback.enabled",
-        "features.multi_agent",
-        "features.multi_agent_v2",
-        "features.goals",
-        "tools.experimental_request_user_input.enabled",
-        "features.shell_tool",
-        "features.unified_exec",
-        "tools.update_plan.enabled",
-        "check_for_update_on_startup",
-    ] {
+    for key in TOOLS_OFF {
+        config.config_overrides.push((key.into(), "false".into()));
+    }
+    services_off(config, web_search);
+}
+
+/// The restrictions without the tool switches: Codex's own tool defaults under
+/// the Echo's provider, search and MCP settings. The B2 parity reference.
+pub(super) fn services_off(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
+    for key in SERVICES_OFF {
         config.config_overrides.push((key.into(), "false".into()));
     }
     // The same direct namespaces as the thread settings: `web` only while search is on.

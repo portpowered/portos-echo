@@ -103,6 +103,13 @@ pub(super) fn embedded_restrictions(config: &mut SupervisorConfig, web_search: e
     disable_embedded_hosts(config);
 }
 
+/// Codex's own tool defaults under the Echo's hosts, provider and services:
+/// the reference the B2 parity check compares the Echo's tools with.
+pub(super) fn embedded_codex_defaults(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
+    super::codex_routes::services_off(config, web_search);
+    disable_embedded_hosts(config);
+}
+
 fn disable_embedded_hosts(config: &mut SupervisorConfig) {
     for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
         config.config_overrides.push((feature.into(), "false".into()));
@@ -118,6 +125,13 @@ fn exec_environment(config: &mut SupervisorConfig, exec: &CodexExec) -> Result<(
     if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::CodexExecToken);
     }
+    lift_shell_switches(config, exec, token);
+    Ok(())
+}
+
+/// What the core does with a valid token: register the exec role's
+/// environment and stop switching the shell features off.
+pub(super) fn lift_shell_switches(config: &mut SupervisorConfig, exec: &CodexExec, token: &str) {
     config
         .config_overrides
         .retain(|(key, _)| !matches!(key.as_str(), "features.shell_tool" | "features.unified_exec"));
@@ -125,7 +139,6 @@ fn exec_environment(config: &mut SupervisorConfig, exec: &CodexExec) -> Result<(
         url: format!("ws://{}", exec.listen),
         bearer: Secret::new(token.to_owned()),
     });
-    Ok(())
 }
 
 fn supervisor_config(home: PathBuf, mode: LiveMode, credential_source: Option<&Path>) -> SupervisorConfig {

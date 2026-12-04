@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 4
-status: accepted for B2, off by default until the on-device check passes
+status: accepted; the tools are on by default since B2's second pull request
 ---
 
 # ADR 0049 B2 exec role for Codex's shell and file tools
@@ -17,7 +17,12 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 ## Decision
 
 - **One switch.** `[codex.exec]` in `bridge.toml` sets `listen` (loopback, nonzero port), `token_file` and
-  `workspace`. Absent, nothing changes: no environment, no exec role, the shell switches stay off.
+  `workspace`. Absent, or with `enabled = false`, nothing changes: no environment, no exec role, the shell
+  switches stay off.
+- **On by default.** The Echo example sets the table, so a fresh install writes it. An update appends it to an
+  installed `private/bridge.toml` that has no `[codex.exec]`: text is appended, the owner's keys are never
+  rewritten or reordered, and a table that is present, `enabled = false` included, is left alone. A handback to
+  the legacy layout drops the table, which that layout cannot run.
 - **A role of the one binary.** `echo-bridge exec --listen ADDR --token-sha256 HEX --workspace DIR` serves Codex's
   exec-server (`codex-exec-server`, already in the lock through the embedded app server) over loopback WebSocket.
   The core registers it as the remote environment `echo` with the bearer token, and a thread with the workspace
@@ -36,6 +41,10 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
   read secrets or write outside the workspace; apply_patch outside the workspace fails on file permissions.
 - **Install and handback.** The installer accepts a 0710 home. A handback copies the home without `workspace`, which
   holds tool output of any shape and owner.
+- **Notes.** Before the uid drop the launcher copies `home/notes` into `home/workspace/notes` once, when the
+  workspace has no `notes`: regular files and directories only, no links or hard-linked files, at most 4 levels,
+  64 KiB a file, 1024 files and 16 MiB, staged and renamed into place, owned by the exec uid. A failure is
+  logged and never stops the role. `home/notes` itself stays until the notes tools retire (B6).
 
 ## Deferred and not changed
 
@@ -52,5 +61,10 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 
 ## Consequences
 
-The notes tools retire once the tools pass on the Echo (B6). Turning the tools on by default, and the parity
-assertion against `echo-bridge codex tools --json`, follow in the next B2 pull request.
+The notes tools retire once the tools pass on the Echo (B6). `echo-bridge codex tools --json` reads the
+declarations under the Echo example with the exec role registered. A T3 test compares them with Codex's own
+defaults under the same hosts and exec role: they differ only by the tools the next B2 change turns on, and
+neither declares code mode's `exec` or `wait`, the one difference from Codex on x86_64 Linux.
+
+An updated config carries `[codex.exec]`, which binaries before the exec role reject as an unknown key, so a
+rollback must land on a retained slot that has the exec role.
