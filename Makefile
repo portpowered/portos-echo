@@ -79,6 +79,7 @@ test-unit-python:
 	python -B tests/test_screen_pack_css.py
 	python -B tests/test_screenpacks_carry.py
 	python -B -m unittest discover -v -s scripts -p test_codex_release.py
+	python -B -m unittest discover -v -s scripts -p test_package_cache.py
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
 test-unit-screen:
@@ -239,6 +240,8 @@ prepare-codex-embed:
 	python3 scripts/codex_release.py embed .
 
 DIST_VERSION ?= 0.0.0-dev.$(shell git rev-parse --short=12 HEAD)
+# Set to an absolute directory outside the checkout and home to reuse build outputs between dists.
+DIST_CACHE_DIR ?=
 
 .PHONY: dist test-release-screen
 # The offline screen proof needs the embedded Codex path manifests.
@@ -246,4 +249,4 @@ test-release-screen: prepare-codex-embed
 	python3 scripts/package-dist.py screen-proof
 
 dist: test-release-screen
-	python3 scripts/package-dist.py build --version "$(DIST_VERSION)"
+	python3 scripts/package-dist.py build --version "$(DIST_VERSION)" $(if $(DIST_CACHE_DIR),--cache-dir "$(DIST_CACHE_DIR)")

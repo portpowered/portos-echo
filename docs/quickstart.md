@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 4
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -116,6 +116,14 @@ The screen build needs Java and `ANDROID_HOME` pointing to Android SDK platform 
 Use an operator keystore via `ECHO_SCREEN_KEYSTORE` for a stable update identity; preserve it privately.
 The bridge output is `target/armv7-linux-androideabi/release/echo-bridge` (or under `CARGO_TARGET_DIR`).
 The APK is `target/echo-screen/echo-screen.apk`.
+
+`make dist DIST_VERSION=X.Y.Z` builds the release assets cold, in a temporary directory it deletes afterwards. To
+reuse build outputs between dists, set `DIST_CACHE_DIR` (`scripts/package-dist.py build --cache-dir DIR`) to an
+absolute directory outside the checkout and your home, such as `/var/cache/echo-release`. It keeps the Cargo home,
+the bridge and installer target directories and the ARMv7 Codex overrides at fixed paths, and one dist at a time
+holds it. Cargo rebuilds by source modification times, so a wrapper that cleans the checkout before a dist must
+keep the prepared Codex source in `.cache` as well as `target`: `git clean -qfdx -e target -e .cache`. Without it,
+`make prepare-codex-embed` fetches and prepares Codex again and every Codex crate recompiles.
 
 During an operator-started A1 T5 window, the coordinator can run `sh a1-override.sh install /data/local/tmp/echo-bridge`
 from an authorized root shell on the Echo after verifying the ARMv7 build and confirming that the fork's Wyoming
