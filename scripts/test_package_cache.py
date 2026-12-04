@@ -1,5 +1,7 @@
 """T1 witnesses for the release dist's build directories: the default cold work directory and `--cache-dir`."""
 
+import contextlib
+import io
 import os
 from pathlib import Path
 import sys
@@ -162,6 +164,30 @@ class DistDirsTests(unittest.TestCase):
         with self.assertRaises(BundleError) as refused, self.dirs(self.fixture.cache):
             pass
         self.assertEqual(str(refused.exception), 'run make prepare-codex-embed first')
+
+    def test_ci_entry_point_keeps_restored_overrides_only_for_the_same_inputs(self):
+        cache, previous = self.base / 'ci-cache', os.getcwd()
+        os.chdir(self.fixture.root)
+        self.addCleanup(os.chdir, previous)
+
+        def armv7_dir():
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                package_cache.main(['armv7-dir', str(cache)])
+            return printed.getvalue()
+
+        work = cache / 'codex-armv7'
+        self.assertEqual(armv7_dir(), f'{work}\n')
+        self.assertFalse(work.exists())
+        self.fixture.helper(work)
+        self.assertEqual(armv7_dir(), f'{work}\n')
+        self.assertEqual(mtime(work / 'cargo-config.toml'), OLD)
+        self.fixture.lock(pagable='d' * 64, serde='b' * 64)
+        self.assertEqual(armv7_dir(), f'{work}\n')
+        self.assertFalse(work.exists())
+        with self.assertRaises(SystemExit) as usage:
+            package_cache.main(['armv7-dir'])
+        self.assertEqual(str(usage.exception), 'usage: package_cache.py armv7-dir <cache directory>')
 
 
 if __name__ == '__main__':
