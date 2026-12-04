@@ -228,13 +228,9 @@ class BuildEchoTests(unittest.TestCase):
         cargo, = [c for c in commands if c['name'] == 'cargo']
         self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', '--release',
                                            '--target', 'armv7-linux-androideabi'])
+        # Only the shipped binary, as the release dist builds it.
         packages = cargo['args'][7:-5:2]
-        self.assertEqual(packages, ['echo-contracts', 'echo-config', 'echo-wyoming',
-                                   'echo-audio', 'echo-live', 'echo-chatgpt-auth',
-                                   'echo-agent-api', 'echo-agent-loop', 'echo-mcp-auth',
-                                   'echo-mcp-client', 'echo-screen-contract',
-                                   'echo-screen-server', 'echo-delegation', 'echo-signin',
-                                   'echo-bridge'])
+        self.assertEqual(packages, ['echo-bridge'])
         child = cargo['env']
         self.assertTrue(child['ANDROID_NDK_HOME'].endswith('/ndk with spaces'))
         for key, tool in (
@@ -296,13 +292,15 @@ class BuildEchoTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([c['name'] for c in commands], ['armv7a-linux-androideabi24-clang'])
 
-    def test_optional_packages_and_inspection(self):
+    def test_bridge_package_and_inspection(self):
         self.optional('echo-bridge')
         self.optional('echo-link')
         result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk))
         self.assertEqual(result.returncode, 0, result.stderr)
         cargo, = [c for c in commands if c['name'] == 'cargo']
-        self.assertEqual(cargo['args'][-9:-5], ['-p', 'echo-bridge', '-p', 'echo-link'])
+        # A library crate's manifest adds no package: it builds as one of echo-bridge's dependencies.
+        self.assertEqual(cargo['args'][-7:-5], ['-p', 'echo-bridge'])
+        self.assertEqual(cargo['args'].count('-p'), 1)
         inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
         self.assertEqual(inspector['args'][:3], ['-h', '-l', '-d'])
         self.assertIn('binary size 19 bytes', result.stdout)
