@@ -208,7 +208,6 @@ fn codex_defaults_and_override_precedence_are_offline() {
     assert_eq!(config, BridgeConfig::from_toml_str(&input).unwrap());
     assert_eq!(config.home.as_ref().unwrap().dir, home);
     assert_eq!(config.codex.home, Some(home.clone()));
-    assert_eq!(config.codex.binary, Some(binary.clone()));
     assert_eq!(config.codex_voice(), Some("marin"));
     assert_eq!(config.codex_model(), Some("thread-model"));
     assert!(!home.exists());
@@ -263,7 +262,7 @@ fn default_voice_is_omitted_and_unknown_voices_are_refused_offline() {
 
 #[test]
 fn codex_rejects_bad_paths_blank_fields_types_and_inline_secrets_safely() {
-    for field in ["home", "binary"] {
+    for field in ["home", "ca_file"] {
         for value in ["''", "'relative/path'", "'~/path'", "false"] {
             let input = format!("{MINIMAL}\n[codex]\n{field}={value}");
             let error = BridgeConfig::from_toml_str(&input).unwrap_err();

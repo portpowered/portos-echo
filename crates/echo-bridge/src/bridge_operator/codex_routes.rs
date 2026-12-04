@@ -1,6 +1,6 @@
-//! Explicit local-fake routing, passed only to the owned child process.
+//! Explicit local-fake routing, admitted before the embedded generation starts.
 use crate::{Error, bridge_input::lab_origin};
-use echo_codex::codex_supervisor::{Supervisor, SupervisorConfig};
+use echo_codex::codex_supervisor::SupervisorConfig;
 use serde_json::json;
 
 /// Validated numeric loopback origins. Payloads are never diagnostics.
@@ -63,33 +63,6 @@ impl LocalRoutes {
         restrictions(config, web_search);
     }
 
-    pub(super) fn environment(&self, supervisor: &mut Supervisor) -> Result<(), Error> {
-        supervisor
-            .set_environment("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{}/token", self.live))
-            .map_err(super::codex_host::process_error)?;
-        // The fake also rejects proxy attempts to external origins. Set both
-        // spellings because the pin's HTTP and websocket clients differ.
-        for key in [
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-        ] {
-            supervisor
-                .set_environment(key, self.live.clone())
-                .map_err(super::codex_host::process_error)?;
-        }
-        for key in ["NO_PROXY", "no_proxy"] {
-            supervisor
-                .set_environment(key, "127.0.0.1".into())
-                .map_err(super::codex_host::process_error)?;
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "codex-embed")]
     pub(super) fn check_embedded_environment(&self) -> Result<(), Error> {
         let token = format!("{}/token", self.live);
         let expected = [
@@ -114,7 +87,7 @@ impl LocalRoutes {
 }
 
 pub(crate) fn validate_configured_origin(origin: &str, codex: &echo_config::CodexConfig) -> Result<(), Error> {
-    let tls = codex.launch == echo_config::CodexLaunch::Embedded && codex.home.is_some() && codex.ca_file.is_some();
+    let tls = codex.home.is_some() && codex.ca_file.is_some();
     let address = origin
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://").filter(|_| tls))
@@ -169,7 +142,7 @@ mod tests {
             echo_config::WebSearch::Cached,
             echo_config::WebSearch::Disabled,
         ] {
-            let mut config = SupervisorConfig::new("/unused/binary".into(), "/unused/home".into());
+            let mut config = SupervisorConfig::new("/unused/home".into());
             routes.configure(&mut config, mode);
             let mut expected = std::collections::BTreeMap::from([
                 ("features.skip_host_skill_discovery".to_owned(), "true".to_owned()),
@@ -268,7 +241,6 @@ mod tests {
         let mut codex = echo_config::CodexConfig::default();
         let origin = "https://127.0.0.1:8";
         assert!(validate_configured_origin(origin, &codex).is_err());
-        codex.launch = echo_config::CodexLaunch::Embedded;
         codex.home = Some("/unused/home".into());
         assert!(validate_configured_origin(origin, &codex).is_err());
         codex.ca_file = Some("/unused/ca.pem".into());

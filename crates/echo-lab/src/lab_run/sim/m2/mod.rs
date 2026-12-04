@@ -8,7 +8,6 @@ mod process_trace;
 mod tests;
 
 use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
-use codex::config::Launch;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -41,7 +40,7 @@ pub fn negative(scenario: &Value) -> Result<Vec<Step>, String> {
 
 pub struct M2<'a> {
     options: &'a Options,
-    launch: Launch,
+
     runtime: tokio::runtime::Runtime,
     case: usize,
     measured: Option<Value>,
@@ -52,7 +51,7 @@ impl<'a> M2<'a> {
     pub fn new(options: &'a Options) -> Result<Self, String> {
         Ok(Self {
             options,
-            launch: Launch::from_env()?,
+
             runtime: tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
@@ -86,7 +85,6 @@ impl Driver for M2<'_> {
                     &artifacts.root,
                     case,
                     self.utterance.as_deref().ok_or("m2: missing utterance")?,
-                    self.launch,
                 ));
                 let file = format!("m2-{case}.json");
                 std::fs::write(artifacts.root.join(&file), measured.to_string())

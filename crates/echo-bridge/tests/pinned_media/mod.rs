@@ -18,8 +18,53 @@ mod daily;
 mod tools;
 mod voice;
 
+const PROBE_ORIGIN: &str = "http://127.0.0.1:18480";
+
+/// Launch each embedded provider witness with a private network and a
+/// launch-time proxy, without mutating the test runner's process environment.
+async fn run_isolated(module: &str, name: &str) -> bool {
+    let namespace = std::fs::read_link("/proc/self/ns/net").unwrap();
+    if let Some(parent) = std::env::var_os("ECHO_PINNED_MEDIA_PARENT_NETNS") {
+        assert_ne!(namespace.as_os_str(), parent);
+        return false;
+    }
+    let (_, module) = module.split_once("::").unwrap();
+    let mut probe = Command::new("unshare");
+    probe.args([
+        "--user",
+        "--map-root-user",
+        "--net",
+        "sh",
+        "-c",
+        "ip link set lo up && exec \"$@\"",
+        "pinned-media",
+    ]);
+    probe
+        .arg(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg(format!("{module}::{name}"))
+        .arg("--nocapture");
+    probe
+        .env("ECHO_PINNED_MEDIA_PARENT_NETNS", namespace)
+        .env("ECHO_PINNED_MEDIA_PORT", "18480")
+        .env("RUST_MIN_STACK", "16777216")
+        .kill_on_drop(true);
+    voice::configure_provider_environment(&mut probe, PROBE_ORIGIN);
+    let result = probe.output().await.unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "{name}: isolated embedded probe {stdout}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    true
+}
+
 #[tokio::test]
 async fn t3_pinned_codex_media_and_role_aware_transcripts() {
+    if run_isolated(module_path!(), "t3_pinned_codex_media_and_role_aware_transcripts").await {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(None, "cove")))
         .await
         .unwrap();
@@ -27,6 +72,9 @@ async fn t3_pinned_codex_media_and_role_aware_transcripts() {
 
 #[tokio::test]
 async fn t3_pinned_codex_himari_negotiates_v3_media() {
+    if run_isolated(module_path!(), "t3_pinned_codex_himari_negotiates_v3_media").await {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(Some("himari"), "himari")))
         .await
         .unwrap();
@@ -34,6 +82,9 @@ async fn t3_pinned_codex_himari_negotiates_v3_media() {
 
 #[tokio::test]
 async fn t3_pinned_codex_refuses_alloy_before_call_or_sideband() {
+    if run_isolated(module_path!(), "t3_pinned_codex_refuses_alloy_before_call_or_sideband").await {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(refuse_alloy()))
         .await
         .unwrap();
@@ -92,7 +143,6 @@ async fn refuse_alloy() {
 
 fn pinned_config(root: &Path) -> CodexConfig {
     CodexConfig {
-        binary: Some(binary()),
         home: Some(root.join("home")),
         ..CodexConfig::default()
     }
@@ -298,15 +348,4 @@ async fn echo_ready(peer: &mut LivePeer) -> usize {
     echoed
 }
 
-fn binary() -> std::path::PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut command = {
-        let mut command = std::process::Command::new("sh");
-        command.arg(root.join("scripts/codex-app-server.sh"));
-        command
-    };
-    let output = command.env("ECHO_CODEX_OFFLINE", "1").output().unwrap();
-    assert!(output.status.success(), "offline pinned-binary resolution failed");
-    String::from_utf8(output.stdout).unwrap().trim().into()
-}
 mod startup;

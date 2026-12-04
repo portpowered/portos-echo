@@ -100,8 +100,8 @@ async fn exercise_completion(browser: bool, outcome: Completion) {
     let login = Arc::new(Login {
         browser,
         outcome,
-        waiting: tokio::sync::Notify::default(),
-        complete: tokio::sync::Notify::default(),
+        waiting: tokio::sync::Notify::new(),
+        complete: tokio::sync::Notify::new(),
     });
     let prompt = if browser {
         "url: http://127.0.0.1:12345/authorize\n"

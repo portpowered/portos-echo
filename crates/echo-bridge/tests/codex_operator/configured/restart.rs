@@ -1,9 +1,9 @@
 //! T3: configured recovery and delivered CLI replacement through paired HTTP.
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 use super::super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_stdin_once() {
@@ -60,7 +60,7 @@ async fn t3_embedded_settings_binary_idle_save_execs_same_image_argv_and_held_st
     drop(replacement);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(super) fn assert_idle_restart_trace(path: &Path) {
     let rows = trace(path);
     assert_eq!(rows.iter().filter(|row| row["event"] == "bridge.ready").count(), 2);
@@ -81,7 +81,7 @@ pub(super) fn process_identity(pid: u32) -> (PathBuf, Vec<u8>, PathBuf) {
     )
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(super) fn owner_only(path: &Path) {
     #[cfg(unix)]
     {
@@ -102,7 +102,7 @@ pub(super) async fn binary_ready(listener: &tokio::net::TcpListener, process: &m
     satellite
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(in crate::codex_operator) async fn embedded_ready(
     fixture: &EmbeddedVoice,
     process: &mut Process,
@@ -135,7 +135,7 @@ pub(super) async fn binary_snapshot(address: SocketAddr) -> Value {
 
 // Remove execute permission only from this case's private copy, after the OS
 // has admitted it. /proc/self/exe then reaches the real failing exec syscall.
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_without_retry() {
@@ -179,7 +179,7 @@ async fn t3_embedded_settings_binary_failed_exec_remounts_pending_surface_withou
     drop((satellite, recovery, replacement));
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn binary_retry(fixture: &EmbeddedVoice, address: SocketAddr, process: &mut Process) -> tokio::net::TcpStream {
     assert_eq!(
         settings_runtime_patch(address, json!({"agent":{"daily_request_cap":"3"}})).await,
@@ -202,7 +202,7 @@ async fn binary_retry(fixture: &EmbeddedVoice, address: SocketAddr, process: &mu
     replacement
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 fn binary_retry_trace(path: &Path) {
     let rows = trace(path);
     for (event, count) in [
@@ -217,11 +217,6 @@ fn binary_retry_trace(path: &Path) {
     }
 }
 
-pub(super) fn binary_home(fixture: &Fixture, port: u16) {
-    super::super::voice_entry::configure(fixture, port);
-    add_binary_home(fixture.directory.path());
-}
-
 pub(in crate::codex_operator) fn add_binary_home(root: &Path) -> String {
     let base = root.join("bridge.toml");
     let home = root.join("agent-home");
@@ -234,7 +229,7 @@ pub(in crate::codex_operator) fn add_binary_home(root: &Path) -> String {
     text
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn binary_pending_surface(root: &Path, address: SocketAddr) {
     for _ in 0..2 {
         let snapshot = binary_snapshot(address).await;
@@ -269,7 +264,7 @@ async fn binary_pending_surface(root: &Path, address: SocketAddr) {
     owner_only(&path);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 fn binary_failed_trace(path: &Path) {
     let rows = trace(path);
     for (event, count) in [

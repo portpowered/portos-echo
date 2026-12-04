@@ -2,9 +2,7 @@
 SHELL := sh
 .SHELLFLAGS := -ec
 COVERAGE_BASE ?= origin/main
-# Select the bridge feature for the Rust quality and simulation entry points. Host builds include
-# embedded Codex; the ARMv7 release (build-echo) reads only the environment and stays without it.
-ECHO_CARGO_FEATURES ?= echo-bridge/codex-embed
+# Select the bridge feature for the Rust quality and simulation entry points.
 ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARGO_FEATURES)")
 # Audit each shipped graph independently. On Windows only echo-setup ships.
 ECHO_DENY_TARGETS = $(or $(strip $(ECHO_DENY_TARGET)),x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-gnu x86_64-pc-windows-msvc)
@@ -82,7 +80,7 @@ test-unit-python:
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
 test-unit-screen:
-	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && ECHO_CARGO_FEATURES="$(ECHO_CARGO_FEATURES)" npm test; fi
+	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi
 
 .PHONY: codex-app-server
 codex-app-server:
@@ -96,13 +94,12 @@ test-contract:
 
 # The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
 # echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
-# a fake Live and runner provider behind embedded Codex. Screenshots of synthetic content land in
-# web/screen/test-results.
+# a fake Live and runner provider. Screenshots of synthetic content land in web/screen/test-results.
 E2E_PACK := web/screen/test-results/e2e-pack
 .PHONY: e2e-a2ui
 e2e-a2ui:
 	cd web/screen && npm ci && npm run build
-	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture $(ECHO_FEATURE_ARGS)
+	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture
 	rm -rf $(E2E_PACK)
 	sh scripts/make-template-screenpack.sh --version 0.3.0 --name default --out $(E2E_PACK)
 	cd web/screen && E2E_SCREEN_PACK="$(CURDIR)/$(E2E_PACK)/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
@@ -110,10 +107,6 @@ e2e-a2ui:
 
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host
-
-.PHONY: print-features
-print-features:
-	@echo '$(ECHO_CARGO_FEATURES)'
 
 .PHONY: sim-prereqs
 sim-prereqs:
@@ -238,10 +231,6 @@ build-echo:
 	fi
 
 ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract e2e-a2ui test-sim-suites test-sim-host test-concurrency build-host build-echo
-
-.PHONY: build-codex-armv7
-build-codex-armv7:
-	nice -n 10 sh scripts/build-codex-armv7.sh
 
 .PHONY: prepare-codex-embed
 prepare-codex-embed:

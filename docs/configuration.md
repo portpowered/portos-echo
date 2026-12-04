@@ -16,7 +16,7 @@ Paths are literal: no tilde or environment expansion and no automatic credential
 
 The installer root is `/data/local/echo-bridge`. Root owns `bin/` (0755); its executables are 0755 and
 `bin/cacert.pem` is 0644. The bridge runs as `nobody` (9999:9999), groups `3990,inet,input`.
-It and the child share that identity. Other processes using `nobody` share its filesystem privileges;
+Other processes using `nobody` share the bridge's filesystem privileges;
 this is not a dedicated per-agent sandbox. The screen app receives public state and pairing access, not raw tokens.
 
 | File or directory under the install root | Purpose and access |
@@ -463,9 +463,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `chatgpt_auth.browser_redirect_uri` | Default `http://localhost:1455/auth/callback`; HTTP loopback (`localhost` or literal IPv4 loopback), path exactly /auth/callback. | restart / no |
 | `codex` | Optional app-server table in decoder; current voice runtime requires home. | restart / no |
 | `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. | restart / no |
-| `codex.binary` | Default unset (pinned host helper resolves multi-tool); if set absolute path. Device must name installed standalone app server. | restart / no |
-| `codex.launch` | `subcommand` default (`app-server --listen stdio://`), `standalone` (`--listen stdio://`, requires binary), or `embedded` (requires a build with `codex-embed`, uses the private home in the bridge process). | restart / no |
-| `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. Child launches receive it as `SSL_CERT_FILE`. With embedded Codex, the bridge applies it as `CODEX_CA_CERTIFICATE` before startup. An unset path leaves the launch environment's trust configuration in effect. | restart / no |
+| `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. The bridge applies it as `CODEX_CA_CERTIFICATE` before embedded Codex starts. An unset path leaves the launch environment's trust configuration in effect. | restart / no |
 | `codex.web_search` | `live` default (also with table/key omitted), `cached` or `disabled`. Provider-backed search only (hosted or native `web.run`); all other tool restrictions stay intact. Invalid type/value: `codex.web_search: invalid type or value`, exit 2 before runtime effects. Set disabled and restart to turn off; remove key before restoring an older binary. | boundary / yes |
 | `codex.voice` | Default unset; overrides live.voice. `default` omits outgoing field; other choices below, nonblank. | boundary / yes |
 | `codex.model` | Optional nonblank legacy runner-model alias; overrides agent.model. | restart / no |
@@ -476,7 +474,11 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `codex.time_zone` | Default unset; IANA-name syntax (nonempty slash components using ASCII letters/digits/underscore/plus/minus). Not a lookup validating that zone exists. | restart / no |
 | `codex.skills` | Default []; ordered list of distinct owner skill names under `home.dir/skills`. Nonempty requires the configured Codex client runner and agent home. | restart / no |
 
-On builds with `codex-embed`, `echo-bridge codex tools --json` prints the model-facing tool declarations
+Codex runs inside the bridge. For one release, existing string values for `codex.launch` and
+`codex.binary` still load and each present key emits one deprecation warning. Remove those keys
+when updating the config.
+
+`echo-bridge codex tools --json` prints the model-facing tool declarations
 for the default Echo policy as a JSON array. The command takes no configuration input and runs no turn.
 
 Set `codex.time_zone` to the operator's IANA time zone for time answers.

@@ -252,7 +252,6 @@ fn release_bytes(input: &Input, path: InstallPath, config: Option<&Path>) -> Res
             [
                 "MANIFEST",
                 "bin/echo-bridge",
-                "bin/codex-app-server",
                 "bin/cacert.pem",
                 "examples/bridge.echo.toml",
             ],
@@ -263,15 +262,7 @@ fn release_bytes(input: &Input, path: InstallPath, config: Option<&Path>) -> Res
     let promoted = match path {
         // The host stage remains until the transaction has copied NEXT, BOOT and the shared assets.
         InstallPath::A2 => sum([
-            members(
-                root,
-                [
-                    "bin/echo-bridge",
-                    "bin/echo-bridge",
-                    "bin/codex-app-server",
-                    "bin/cacert.pem",
-                ],
-            )?,
+            members(root, ["bin/echo-bridge", "bin/echo-bridge", "bin/cacert.pem"])?,
             if bundle.native {
                 0
             } else {
@@ -455,8 +446,8 @@ mod tests {
             version: "0.2.0".into(),
         };
         let offline = Input::Offline(bundle);
-        assert_eq!(release_bytes(&offline, InstallPath::Legacy, None), Ok(280));
-        assert_eq!(release_bytes(&offline, InstallPath::A2, None), Ok(220));
+        assert_eq!(release_bytes(&offline, InstallPath::Legacy, None), Ok(260));
+        assert_eq!(release_bytes(&offline, InstallPath::A2, None), Ok(200));
         let Input::Offline(mut bundle) = offline else {
             return Err("expected offline fixture".into());
         };
@@ -467,7 +458,7 @@ mod tests {
         };
         bundle.native = true;
         let remote = Input::Remote(download, bundle);
-        assert_eq!(release_bytes(&remote, InstallPath::A2, None), Ok(121));
+        assert_eq!(release_bytes(&remote, InstallPath::A2, None), Ok(101));
         Ok(())
     }
 

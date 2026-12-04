@@ -14,6 +14,7 @@ mod wake;
 
 use super::{
     DEADLINE, oracle,
+    oracle::{collect_observations, connected},
     process_trace::{self, ProcessTrace},
 };
 use crate::lab_run::{
@@ -35,7 +36,9 @@ const LIVE_IDLE_ADVANCE_MS: u64 = 120_000;
 
 #[derive(Default)]
 struct Case {
-    launch: config::Launch,
+    #[cfg(test)]
+    check_deprecations: Option<bool>,
+
     earcon: bool,
     fixture: Option<Vec<u8>>,
     host: Option<Process>,
@@ -93,17 +96,35 @@ impl Case {
         };
         let port = relay.address.port();
         self.relay = Some(relay);
-        config::configure(&mut command, &root.0, port, origin, &self.trace_path, self.launch, ca)?;
+        config::configure(&mut command, &root.0, port, origin, &self.trace_path, ca)?;
         if !self.earcon {
             // Existing reply-only component fixtures retain their baseline.
             config::disable_earcon(&root.0)?;
         }
+        let observed = false;
+        #[cfg(test)]
+        let observed = if let Some(retired) = self.check_deprecations {
+            if retired {
+                config::add_retired_keys(&root.0)?;
+            }
+            true
+        } else {
+            observed
+        };
         self.bridge
-            .insert(Process::start_bridge(&mut command, false)?)
+            .insert(Process::start_bridge(&mut command, observed)?)
             .expect("bridge.ready")
             .await?;
         if self.process_trace.is_none() {
-            self.codex_children = self.launch.child_count(self.bridge.as_ref().and_then(Process::id))?;
+            let pid = self
+                .bridge
+                .as_ref()
+                .and_then(Process::id)
+                .ok_or("m2: missing bridge PID")?;
+            self.codex_children = Some(config::child_count(pid)?);
+            if self.codex_children.is_some_and(|count| count != 0) {
+                return Err("m2: embedded bridge owns a child process".into());
+            }
         }
         self.open_screen().await
     }
@@ -223,9 +244,15 @@ impl Case {
         if let Some(provider) = &self.provider {
             errors.extend(provider.quiesce().await.err());
         }
-        let (bridge, trace) = (self.bridge.take(), self.process_trace.take());
-        let closed = process_trace::close_bridge(bridge, trace, &mut self.codex_children).await;
-        errors.extend(closed.err());
+        let mut bridge = self.bridge.take();
+        let trace = self.process_trace.take();
+        errors.extend(
+            process_trace::close_bridge(bridge.as_mut(), trace, &mut self.codex_children)
+                .await
+                .err(),
+        );
+        #[cfg(test)]
+        errors.extend(self.deprecation_error(bridge.as_ref()));
         if let Some(collector) = self.collector.take() {
             errors.extend(
                 collector
@@ -255,16 +282,21 @@ impl Case {
             Err(errors.join("; "))
         }
     }
+
+    #[cfg(test)]
+    fn deprecation_error(&self, bridge: Option<&Process>) -> Option<String> {
+        let expected = if self.check_deprecations? {
+            "one warning each for codex.launch and codex.binary"
+        } else {
+            "empty"
+        };
+        let matched = bridge.is_some_and(|bridge| bridge.exit_summary().ends_with(&format!("; diagnostic={expected}")));
+        (!matched).then(|| "m2: unexpected retired Codex key diagnostics".into())
+    }
 }
 
-pub(super) async fn run(
-    options: &Options,
-    root: &Path,
-    utterance: &Path,
-    launch: config::Launch,
-) -> (Value, Result<(), String>) {
+pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Value, Result<(), String>) {
     let mut state = Case {
-        launch,
         earcon: true,
         fixture: finite_pcm(utterance).ok(),
         ..Case::default()
@@ -462,36 +494,4 @@ pub(in crate::lab_run::sim) async fn collect_run_playout(
             event => return Err(format!("playout: unexpected bridge clock observation {event:?}")),
         }
     }
-}
-
-fn collect_observations(clock: &mut Value, row: &Value) -> Result<(), String> {
-    if clock["earcon_pcm"].is_null() {
-        clock["earcon_pcm"] = json!([]);
-    }
-    let pcm = row["pcm"].as_array().ok_or("playout: missing receipt observations")?;
-    for frame in pcm {
-        let key = match frame["source"].as_str() {
-            Some("reply") => "pcm",
-            Some("earcon") => "earcon_pcm",
-            _ => return Err("playout: unknown PCM source".into()),
-        };
-        clock[key]
-            .as_array_mut()
-            .ok_or("playout: malformed stored clock")?
-            .push(frame.clone());
-    }
-    let states = row["states"]
-        .as_array()
-        .ok_or("playout: missing receipt observations")?;
-    clock["states"]
-        .as_array_mut()
-        .ok_or("playout: malformed stored clock")?
-        .extend(states.iter().cloned());
-    Ok(())
-}
-
-fn connected(clock: &Value) -> bool {
-    clock["states"]
-        .as_array()
-        .is_some_and(|states| states.iter().any(|row| row["state"]["state"] == "connected"))
 }

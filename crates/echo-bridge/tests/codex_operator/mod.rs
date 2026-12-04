@@ -1,32 +1,20 @@
-//! T3: delivered CLI, controlled stdio account process and paired loopback screen.
+//! T3: delivered CLI, embedded account generation and paired loopback screen.
 use super::*;
 mod configured;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[path = "fixture/embedded_signin.rs"]
 mod embedded_signin;
 mod fixture;
-mod host;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[path = "voice_entry/idle_probe.rs"]
 mod idle_probe;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod settings_link;
 mod voice_entry;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+use fixture::screen_address;
+#[cfg(target_os = "linux")]
 use fixture::signin_screen;
-use fixture::{Fixture, screen_address};
 use std::net::SocketAddr;
-
-#[cfg(not(feature = "codex-embed"))]
-impl Fixture {
-    pub async fn invoke(&self, args: &[&str], code: i32, stdout: &str, stderr: &str) {
-        let mut command = bridge_wire_auth::command(self.directory.path(), args);
-        command
-            .env("OPENAI_API_KEY", "synthetic-inherited-key")
-            .env("OPENAI_ACCESS_TOKEN", "synthetic-inherited-token");
-        assert_cli(&mut command, code, stdout, stderr).await;
-    }
-}
 
 async fn assert_cli(command: &mut Command, code: i32, stdout: &str, stderr: &str) {
     let output = tokio::time::timeout(OBSERVATION_TIMEOUT, command.output())
@@ -38,7 +26,7 @@ async fn assert_cli(command: &mut Command, code: i32, stdout: &str, stderr: &str
     assert_eq!(String::from_utf8(output.stderr).unwrap(), stderr);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 fn presentation_owned(path: &Path) {
     assert!(
         trace(path)
@@ -76,7 +64,7 @@ fn presentation_released(path: &Path, mode: &str, screen: bool) {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_import_and_kill_work_without_claiming_the_codex_home() {
@@ -119,7 +107,7 @@ async fn t3_embedded_voice_import_and_kill_work_without_claiming_the_codex_home(
     fixture.assert_released();
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_api_key_status_and_invalid_argv_do_not_acquire_legacy_credentials() {
@@ -151,7 +139,7 @@ async fn t3_embedded_voice_api_key_status_and_invalid_argv_do_not_acquire_legacy
     assert_eq!(fixture.refreshes(), 0);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_status_requires_home_and_works_with_an_empty_binary_cache() {
@@ -177,7 +165,7 @@ async fn t3_embedded_voice_status_requires_home_and_works_with_an_empty_binary_c
     fixture.assert_released();
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_invalid_search_rejects_before_trace_home_or_connection() {
@@ -203,37 +191,4 @@ async fn t3_embedded_voice_invalid_search_rejects_before_trace_home_or_connectio
     assert!(!fixture.root().join("trace").exists());
     fixture.assert_released();
     voice_entry::assert_no_dial(&fixture.satellite).await;
-}
-
-#[cfg(not(feature = "codex-embed"))]
-#[tokio::test]
-#[ignore = "T3 requires prebuilt echo-bridge and local Python"]
-async fn codex_embed_disabled_rejects_voice_and_status_before_runtime() {
-    let fixture = Fixture::new("chatgpt");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    voice_entry::configure(&fixture, listener.local_addr().unwrap().port());
-    let path = fixture.directory.path().join("bridge.toml");
-    let absent = fixture.directory.path().join("absent-codex-home");
-    let text = std::fs::read_to_string(&path)
-        .unwrap()
-        .replace("\n[codex]\n", "\n[codex]\nlaunch = 'embedded'\n")
-        .replace(&fixture.home.display().to_string(), &absent.display().to_string());
-    std::fs::write(path, text).unwrap();
-    for args in [
-        &["--config", "bridge.toml", "--trace", "trace"][..],
-        &["status", "--config", "bridge.toml"][..],
-    ] {
-        fixture
-            .invoke(
-                args,
-                2,
-                "",
-                "echo-bridge: codex.launch: embedded requires the codex-embed feature\n",
-            )
-            .await;
-    }
-    assert!(!absent.exists());
-    assert!(!fixture.home.join("launches").exists());
-    assert!(!fixture.directory.path().join("trace").exists());
-    assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }

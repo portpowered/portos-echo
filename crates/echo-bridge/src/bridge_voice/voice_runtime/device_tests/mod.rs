@@ -19,7 +19,7 @@ struct DeviceFixture {
 impl DeviceFixture {
     fn new(reply: Reply) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let mut owner = SupervisorConfig::new(PathBuf::new(), directory.path().join("codex-home"));
+        let mut owner = SupervisorConfig::new(directory.path().join("codex-home"));
         owner.home_mode = HomeMode::Chatgpt;
         Self {
             directory,
@@ -300,7 +300,7 @@ async fn t3_codex_device_auth_precedes_connect_and_failure_always_closes_device_
         let observer = Observer::default();
         let result = fixture
             .backend
-            .scope(Box::pin(with_device(
+            .scope(with_device(
                 options(&config),
                 Connector {
                     fixture: &fixture,
@@ -320,7 +320,7 @@ async fn t3_codex_device_auth_precedes_connect_and_failure_always_closes_device_
                     assert_eq!(io.wait_reply(&id).await.unwrap()["account"]["type"], "chatgpt");
                     if fail_session { Err(Error::Audio) } else { Ok(42) }
                 },
-            )))
+            ))
             .await;
         assert_eq!(result, if fail_session { Err(Error::Audio) } else { Ok(42) });
         assert_eq!(
@@ -339,7 +339,7 @@ async fn t3_codex_device_cancellation_keeps_io_and_lease_until_callback_cleanup_
     let (entered, admission) = tokio::sync::oneshot::channel();
     let result = fixture
         .backend
-        .scope(Box::pin(with_device(
+        .scope(with_device(
             options(&config),
             FakeConnector::new(observer.clone()),
             async {
@@ -359,7 +359,7 @@ async fn t3_codex_device_cancellation_keeps_io_and_lease_until_callback_cleanup_
                 fixture.assert_owned();
                 Err(Error::Control)
             },
-        )))
+        ))
         .await;
     assert_eq!(result, Err(Error::Control));
     assert_eq!(
@@ -384,12 +384,12 @@ async fn t3_codex_device_rejected_account_or_missing_home_never_dials() {
         let observer = Observer::default();
         let result = fixture
             .backend
-            .scope(Box::pin(with_device(
+            .scope(with_device(
                 options(&config),
                 FakeConnector::new(observer.clone()),
                 std::future::pending(),
                 async |_, _, _| -> Result<(), Error> { unreachable!() },
-            )))
+            ))
             .await;
         assert_eq!(
             result,
@@ -412,7 +412,7 @@ async fn t3_codex_device_connect_failure_joins_and_precancelled_start_has_zero_e
     let observer = Observer::default();
     let result = fixture
         .backend
-        .scope(Box::pin(with_device(
+        .scope(with_device(
             options(&config),
             Connector {
                 fixture: &fixture,
@@ -421,19 +421,19 @@ async fn t3_codex_device_connect_failure_joins_and_precancelled_start_has_zero_e
             },
             std::future::pending(),
             async |_, _, _| -> Result<(), Error> { unreachable!() },
-        )))
+        ))
         .await;
     assert_eq!(result, Err(Error::Wyoming));
     assert_eq!(observer.commands(), []);
     fixture.released(1);
     let result = fixture
         .backend
-        .scope(Box::pin(with_device(
+        .scope(with_device(
             options(&config),
             FakeConnector::new(observer.clone()),
             async {},
             async |_, _, _| -> Result<(), Error> { unreachable!() },
-        )))
+        ))
         .await;
     assert_eq!(result, Err(Error::Control));
     assert_eq!(observer.commands(), []);
@@ -453,7 +453,7 @@ async fn t3_codex_host_missing_home_and_precancelled_admission_have_no_generatio
         }
         let result = fixture
             .backend
-            .scope(Box::pin(with_host(
+            .scope(with_host(
                 &settings,
                 LiveMode::Chatgpt,
                 None,
@@ -464,7 +464,7 @@ async fn t3_codex_host_missing_home_and_precancelled_admission_have_no_generatio
                     }
                 },
                 async |_| -> Result<(), Error> { unreachable!("no account admission") },
-            )))
+            ))
             .await;
         assert_eq!(
             result,

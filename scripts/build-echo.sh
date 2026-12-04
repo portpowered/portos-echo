@@ -58,14 +58,12 @@ build_packages() {
   if [ -n "${ECHO_CARGO_FEATURES:-}" ]; then
     set -- "$@" --features "$ECHO_CARGO_FEATURES"
   fi
-  case " ${ECHO_CARGO_FEATURES:-} " in
-    *" echo-bridge/codex-embed "*)
-      config=${ECHO_CODEX_EMBED_ARMV7_CONFIG:-}
-      [ -r "$config" ] || fail 'set ECHO_CODEX_EMBED_ARMV7_CONFIG from scripts/prepare-codex-embed-armv7.sh'
-      set -- --config "$config" "$@"
-      export PATH="$tools:$PATH" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-      ;;
-  esac
+  if "$has_binary"; then
+    config=${ECHO_CODEX_EMBED_ARMV7_CONFIG:-}
+    [ -r "$config" ] || fail 'set ECHO_CODEX_EMBED_ARMV7_CONFIG from scripts/prepare-codex-embed-armv7.sh'
+    set -- "$@" --config "$config"
+    export PATH="$tools:$PATH" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+  fi
   cargo build --offline --locked --release --target armv7-linux-androideabi "$@" || fail 'offline locked Cargo build failed; check installed target/cache and compiler diagnostic above'
 }
 build_packages "$@"

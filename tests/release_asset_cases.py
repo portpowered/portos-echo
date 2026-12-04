@@ -172,5 +172,5 @@ def path_diagnostic_cases(pack, assemble_fixture):
         require(result.returncode == 1 and result.stdout == "", "private binary CLI status differs")
         expected = dict(counts, registry=1, external=3)
         require(result.stderr == "release-kit: rejected path categories " + json.dumps(expected, sort_keys=True)
-                + "\nrelease-kit: private path or key in bin/codex-app-server\n", "diagnostic leaked or counts differ")
+                + "\nrelease-kit: private path or key in bin/echo-bridge\n", "diagnostic leaked or counts differ")
     print("U-PACK sanitized path diagnostics: PASS")

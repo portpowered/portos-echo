@@ -66,6 +66,7 @@ fn configure_at(
         command.env_remove(name);
     }
     let origin = live.trim_end_matches('/');
+    super::super::m2::codex::config::embedded_environment(command, origin);
     command.current_dir(directory).args([
         "--config",
         "bridge.toml",

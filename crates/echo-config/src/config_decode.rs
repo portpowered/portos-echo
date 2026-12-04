@@ -101,7 +101,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
         codex: root
             .table
             .remove("codex")
-            .map(|v| crate::config_codex::decode(v.into_inner()))
+            .map(|v| crate::config_codex::decode(v.into_inner(), &mut warnings))
             .transpose()?
             .unwrap_or_default(),
         chatgpt_auth: root

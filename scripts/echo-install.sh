@@ -40,7 +40,7 @@ if [ "${1:-}" = --device ]; then
     tar -tzf "$archive" >"$stage/names" 2>/dev/null || exit 1
     awk '
       /(^\/|(^|\/)\.\.?($|\/)|[^A-Za-z0-9_.\/-])/ { bad=1 }
-      !/^(MANIFEST|LICENSE|NOTICE|bin\/(echo-bridge|codex-app-server|cacert.pem)|apk\/echo-screen.apk|scripts\/echo-install(-(release|setup))?.sh|examples\/(bridge.echo.toml|prompts\/(voice|runner).md)|licenses\/[A-Za-z0-9_.\/-]+)$/ { bad=1 }
+      !/^(MANIFEST|LICENSE|NOTICE|bin\/(echo-bridge|cacert.pem)|apk\/echo-screen.apk|scripts\/echo-install(-(release|setup))?.sh|examples\/(bridge.echo.toml|prompts\/(voice|runner).md)|licenses\/[A-Za-z0-9_.\/-]+)$/ { bad=1 }
       { if (seen[$0]++) bad=1 }
       END { exit bad }' "$stage/names" || exit 1
     tar -tvzf "$archive" >"$stage/types" 2>/dev/null || exit 1
@@ -48,7 +48,7 @@ if [ "${1:-}" = --device ]; then
     umask 077
     mkdir "$stage/bundle" || exit 1
     tar -xzf "$archive" -C "$stage/bundle" --no-same-owner --no-same-permissions 2>/dev/null || exit 1
-    for member in MANIFEST LICENSE NOTICE bin/echo-bridge bin/codex-app-server bin/cacert.pem apk/echo-screen.apk scripts/echo-install.sh scripts/echo-install-release.sh scripts/echo-install-setup.sh examples/bridge.echo.toml examples/prompts/voice.md examples/prompts/runner.md licenses/codex/LICENSE licenses/codex/NOTICE licenses/ca/MPL-2.0.txt licenses/ca/NOTICE; do
+    for member in MANIFEST LICENSE NOTICE bin/echo-bridge bin/cacert.pem apk/echo-screen.apk scripts/echo-install.sh scripts/echo-install-release.sh scripts/echo-install-setup.sh examples/bridge.echo.toml examples/prompts/voice.md examples/prompts/runner.md licenses/codex/LICENSE licenses/codex/NOTICE licenses/ca/MPL-2.0.txt licenses/ca/NOTICE; do
       [ -f "$stage/bundle/$member" ] || exit 1
     done
     exit 0
@@ -71,7 +71,7 @@ if [ "${1:-}" = --device ]; then
     case $config in "$bundle/examples/bridge.echo.toml" | "$stage/config") ;; *) exit 1 ;; esac
     [ "$#" != 8 ] || { [ "$config" = "$stage/config" ] && [ ! -L "$stage" ] && [ ! -L "$config" ]; } || exit 1
     release_bundle=$bundle
-    set -- install --config "$config" --bridge "$bundle/bin/echo-bridge" --codex "$bundle/bin/codex-app-server" --ca "$bundle/bin/cacert.pem" ${8+"$8"}
+    set -- install --config "$config" --bridge "$bundle/bin/echo-bridge" --ca "$bundle/bin/cacert.pem" ${8+"$8"}
   fi
 fi
 # Fixed product identity, never a caller override or evaluated shell fragment.
@@ -85,7 +85,7 @@ run_groups=${ECHO_RUN_AS#* }
 help() {
   cat <<'HELP'
 Usage: sh scripts/echo-install.sh --help
-       sh scripts/echo-install.sh install --config FILE [--bridge FILE] [--codex FILE] [--ca FILE] [--force]
+       sh scripts/echo-install.sh install --config FILE [--bridge FILE] [--ca FILE] [--force]
        sh scripts/echo-install.sh start
        sh scripts/echo-install.sh stop
        sh scripts/echo-install.sh status
@@ -96,13 +96,13 @@ Linux only; requires adb on PATH and exactly one ready device with hassmic.
 --config FILE: required readable operator config; never printed or rewritten.
 --bridge FILE: default ${CARGO_TARGET_DIR:-target}/armv7-linux-androideabi/release/echo-bridge
   (relative defaults are resolved from the checkout).
---codex FILE: default $CODEX_ARMV7_OUTPUT_DIR/codex-app-server; otherwise required.
 --ca FILE: default $CODEX_ARMV7_OUTPUT_DIR/cacert.pem; otherwise required.
+Codex runs inside echo-bridge. An earlier release's bin/codex-app-server stays for its rollback.
 --force: replace bridge.toml.
 --purge: also remove private/ and home/ after a verified stop.
 Device root: /data/local/echo-bridge
 Config: private/bridge.toml (0600); private/ and home/ are 0700.
-Config must select [codex] launch = "standalone", binary = "/data/local/echo-bridge/bin/codex-app-server", ca_file = "/data/local/echo-bridge/bin/cacert.pem".
+Config must set [codex] ca_file = "/data/local/echo-bridge/bin/cacert.pem".
 W5 shared-home config: [home] dir = "/data/local/echo-bridge/home";
 all secrets and codex.home stay in private/.
 Supply config compatible with the bridge build; TOML is not validated or rewritten.
@@ -126,7 +126,7 @@ Success with --purge: echo-install: uninstalled (purged)
 A running root process fails; unverifiable running identity fails closed.
 Exit status: 0 success/help/safe status observation; 1 operation/prerequisite/unsafe process-user failure;
 2 usage error. Errors use fixed diagnostics without raw adb output.
-Example: sh scripts/echo-install.sh install --config ./bridge.toml --bridge ./build/echo-bridge --codex ./build/codex-app-server --ca ./build/cacert.pem
+Example: sh scripts/echo-install.sh install --config ./bridge.toml --bridge ./build/echo-bridge --ca ./build/cacert.pem
 HELP
 }
 fail() {
@@ -148,19 +148,18 @@ shift
 case $command_name in signin | ensure-signin | link | screen-setup | api-key | api-key-status | reclaim-caches) [ "$device_mode" = true ] || usage ;;
 esac
 case $command_name in install | start | stop | status | uninstall | doctor | rollback | signin | ensure-signin | link | screen-setup | api-key | api-key-status | reclaim-caches) ;; *) usage ;; esac
-config='' bridge='' codex='' ca='' force=false purge=false seen=' '
+config='' bridge='' ca='' force=false purge=false seen=' '
 while [ "$#" -gt 0 ]; do
   flag=$1
   case $seen in *" $flag "*) usage ;; esac
   seen="$seen$flag "
   case $flag in
-    --config | --bridge | --codex | --ca)
+    --config | --bridge | --ca)
       [ "$command_name" = install ] && [ "$#" -ge 2 ] || usage
       case $2 in '' | --*) usage ;; esac
       case $flag in
         --config) config=$2 ;;
         --bridge) bridge=$2 ;;
-        --codex) codex=$2 ;;
         --ca) ca=$2 ;;
       esac
       shift
@@ -185,10 +184,9 @@ if [ "$command_name" = install ]; then
   case $target in /*) ;; *) target=$checkout/$target ;; esac
   bridge=${bridge:-$target/armv7-linux-androideabi/release/echo-bridge}
   if [ -n "${CODEX_ARMV7_OUTPUT_DIR:-}" ]; then
-    codex=${codex:-$CODEX_ARMV7_OUTPUT_DIR/codex-app-server}
     ca=${ca:-$CODEX_ARMV7_OUTPUT_DIR/cacert.pem}
   fi
-  for input in "$config" "$bridge" "$codex" "$ca"; do
+  for input in "$config" "$bridge" "$ca"; do
     [ -f "$input" ] && [ -r "$input" ] || fail 'required local input is not readable'
   done
 fi
@@ -488,7 +486,6 @@ migrate_state
 release_recover
 release_snapshot
 copy_file "$bridge" "$device/bin/echo-bridge" 755 true
-copy_file "$codex" "$device/bin/codex-app-server" 755 true
 copy_file "$ca" "$device/bin/cacert.pem" 644 true
 copy_file "$config" "$device/private/bridge.toml" 600 "$force"
 release_install_prompts "${release_bundle:-$checkout}/examples/prompts"

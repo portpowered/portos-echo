@@ -51,7 +51,7 @@ pub(super) fn make_native_with(root: &Scratch, capability: &[u8]) -> Test {
     .concat();
     fs::write(source.join("bin/echo-bridge"), &bridge)?;
     members.insert("bin/echo-bridge".to_owned(), integrity::digest(&bridge).into());
-    let name = "bin/codex-app-server";
+    let name = "bin/cacert.pem";
     fs::write(source.join(name), BINARY_MEMBER)?;
     members.insert(name.to_owned(), integrity::digest(BINARY_MEMBER).into());
     let name = "examples/bridge.echo.toml";

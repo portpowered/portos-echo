@@ -4,6 +4,7 @@ use super::super::{Action, report_install, transaction::lifecycle::Lifecycle};
 use super::*;
 use echo_boot::layout;
 
+mod bridge_only;
 mod device_roles;
 mod native;
 mod recarry;
@@ -435,7 +436,7 @@ fn t3_a2_device_lifecycle_fork_handback_refuses_divergence_and_preserves_config(
     );
     assert_eq!(
         fs::read(fixture.path("data/local/echo-bridge/private/bridge.toml")).unwrap(),
-        CONFIG.as_bytes()
+        legacy_config().as_bytes()
     );
     assert_eq!(
         fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),

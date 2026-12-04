@@ -154,7 +154,6 @@ async fn only_a_stop_and_startup_configuration_are_terminal() {
         Error::Input,
         Error::CodexHomeRequired,
         Error::CodexHome,
-        Error::CodexBinary,
         Error::CodexCaFile,
         Error::CodexImport,
         Error::Authorization,

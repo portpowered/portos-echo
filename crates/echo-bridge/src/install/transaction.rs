@@ -320,7 +320,7 @@ impl Paths {
             self.bin.join(layout::BOOT_STATE),
         ]
         .into_iter()
-        .chain(ASSETS.iter().map(|(_, name, _)| self.bin.join(name)))
+        .chain(Release::owned_names().map(|name| self.bin.join(name)))
         {
             if files::exists(&path)? {
                 return Err("conflicting install ownership");

@@ -60,11 +60,11 @@ impl ProcessTrace {
 }
 
 pub(super) async fn close_bridge(
-    bridge: Option<Process>,
+    bridge: Option<&mut Process>,
     trace: Option<ProcessTrace>,
     children: &mut Option<usize>,
 ) -> Result<(), String> {
-    if let Some(mut bridge) = bridge {
+    if let Some(bridge) = bridge {
         bridge.close().await?;
     }
     if let Some(trace) = trace {

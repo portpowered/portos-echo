@@ -10,7 +10,7 @@ const API_MARKER: &str = ".echo-codex-api-key-owner";
 
 pub(super) struct ReservedHome {
     pub(super) path: PathBuf,
-    pub(super) base_lease: File,
+    _base_lease: File,
     api_lease: Option<File>,
 }
 
@@ -19,7 +19,7 @@ impl ReservedHome {
         let base_lease = reserve(base, BASE_MARKER, API_MARKER, true)?.ok_or(ProcessError::PrivateHome)?;
         let mut home = Self {
             path: base.to_path_buf(),
-            base_lease,
+            _base_lease: base_lease,
             api_lease: None,
         };
         if mode != HomeMode::Single {
@@ -38,13 +38,6 @@ impl ReservedHome {
 
     pub(super) fn cwd(&self) -> PathBuf {
         self.path.join("work")
-    }
-
-    pub(super) fn unlock(&self) {
-        if let Some(lease) = &self.api_lease {
-            let _ = lease.unlock();
-        }
-        let _ = self.base_lease.unlock();
     }
 }
 

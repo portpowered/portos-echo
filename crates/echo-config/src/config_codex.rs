@@ -7,17 +7,6 @@ mod prompts;
 pub use delegate_speed::DelegateSpeed;
 pub use prompts::{LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE};
 
-/// How the bridge starts Codex. The multi-tool takes the `app-server`
-/// subcommand, while a standalone app-server build takes none.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CodexLaunch {
-    #[default]
-    Subcommand,
-    Standalone,
-    Embedded,
-}
-
 /// Hosted read-only search modes admitted by the bridge at the pinned server.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,13 +29,11 @@ impl WebSearch {
 }
 
 /// Offline settings for the app server. Runtime admission requires `home`;
-/// parsing never resolves the binary, expands paths or reads credentials.
+/// parsing never expands paths or reads credentials.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CodexConfig {
     pub home: Option<PathBuf>,
-    pub binary: Option<PathBuf>,
-    pub launch: CodexLaunch,
-    /// A PEM bundle the child receives as `SSL_CERT_FILE`; opened only by the child.
+    /// A PEM bundle admitted before embedded Codex starts.
     pub ca_file: Option<PathBuf>,
     pub voice: Option<String>,
     pub model: Option<String>,
@@ -127,14 +114,19 @@ impl BridgeConfig {
     }
 }
 
-pub(super) fn decode(value: DeValue<'_>) -> Result<CodexConfig, ConfigError> {
+pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Result<CodexConfig, ConfigError> {
     let mut fields = Fields::new(value, "codex")?;
     fields.reject("instructions", "removed; use <home>/prompts/runner.md")?;
     fields.reject("live_instructions", "removed; use <home>/prompts/voice.md")?;
+    let launch: Option<String> = fields.compatibility_value("launch")?;
+    let binary: Option<String> = fields.compatibility_value("binary")?;
+    for (key, present) in [("codex.launch", launch.is_some()), ("codex.binary", binary.is_some())] {
+        if present {
+            warnings.push(ConfigError::new(key, "deprecated and ignored"));
+        }
+    }
     let config = CodexConfig {
         home: fields.optional("home")?,
-        binary: fields.optional("binary")?,
-        launch: fields.optional("launch")?.unwrap_or_default(),
         ca_file: fields.optional("ca_file")?,
         voice: fields.optional("voice")?,
         model: fields.optional("model")?,
@@ -204,18 +196,10 @@ pub(super) fn validate_voice(config: &BridgeConfig) -> Result<(), ConfigError> {
 }
 
 pub(super) fn validate(config: &CodexConfig) -> Result<(), ConfigError> {
-    for (field, path) in [
-        ("codex.home", &config.home),
-        ("codex.binary", &config.binary),
-        ("codex.ca_file", &config.ca_file),
-    ] {
+    for (field, path) in [("codex.home", &config.home), ("codex.ca_file", &config.ca_file)] {
         if path.as_ref().is_some_and(|path| !path.is_absolute()) {
             return Err(ConfigError::new(field, "expected nonempty absolute path"));
         }
-    }
-    // The release helper resolves only the multi-tool, so a standalone build is always named.
-    if config.launch == CodexLaunch::Standalone && config.binary.is_none() {
-        return Err(ConfigError::new("codex.launch", "standalone requires codex.binary"));
     }
     for (field, value) in [
         ("codex.voice", config.voice.as_deref()),
@@ -283,30 +267,40 @@ mod tests {
     }
 
     #[test]
-    fn launch_form_and_ca_file_default_off_and_are_validated_offline() {
-        let load = |codex: &str| BridgeConfig::from_toml_str(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
-        let unset = BridgeConfig::from_toml_str(EXAMPLE).unwrap().codex;
-        assert_eq!((unset.launch, unset.ca_file), (CodexLaunch::Subcommand, None));
-        assert_eq!(
-            load("launch = 'subcommand'").unwrap().codex.launch,
-            CodexLaunch::Subcommand
-        );
-        // Neither path exists: parsing stays offline and never opens them.
-        let device = load("binary = '/absent/app-server'\nlaunch = 'standalone'\nca_file = '/absent/ca.pem'")
-            .unwrap()
-            .codex;
-        assert_eq!(device.launch, CodexLaunch::Standalone);
-        assert_eq!(device.ca_file, Some(PathBuf::from("/absent/ca.pem")));
-        let embedded = load("launch = 'embedded'").unwrap().codex;
-        assert_eq!(embedded.launch, CodexLaunch::Embedded);
-        assert_eq!(embedded.binary, None);
-        for (codex, expected) in [
+    fn retired_launch_keys_are_ignored_and_warn_independently() {
+        let load = |codex: &str| BridgeConfig::from_toml_str_with_warnings(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
+        let (config, no_warnings) = load("").unwrap();
+        assert!(no_warnings.is_empty());
+        let launch = "codex.launch: deprecated and ignored";
+        let binary = "codex.binary: deprecated and ignored";
+        for (input, expected) in [
+            ("launch = 'standalone'", vec![launch]),
+            ("binary = 'relative or absent'", vec![binary]),
             (
-                "launch = 'standalone'",
-                "codex.launch: standalone requires codex.binary",
+                "launch = 'arbitrary'\nbinary = '/absent/app-server'",
+                vec![launch, binary],
             ),
-            ("launch = 'wrapper'", "codex.launch: invalid type or value"),
-            ("launch = true", "codex.launch: invalid type or value"),
+        ] {
+            let (parsed, warnings) = load(input).unwrap();
+            assert_eq!(parsed, config);
+            assert_eq!(warnings.iter().map(ToString::to_string).collect::<Vec<_>>(), expected);
+        }
+        for field in ["launch", "binary"] {
+            let error = load(&format!("{field} = true")).unwrap_err();
+            assert_eq!(error.to_string(), format!("codex.{field}: invalid type or value"));
+            assert!(load(&format!("{field} = 'one'\n{field} = 'two'")).is_err());
+        }
+    }
+
+    #[test]
+    fn ca_file_defaults_off_and_is_validated_offline() {
+        let load = |codex: &str| BridgeConfig::from_toml_str(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
+        assert_eq!(load("").unwrap().codex.ca_file, None);
+        assert_eq!(
+            load("ca_file = '/absent/ca.pem'").unwrap().codex.ca_file,
+            Some(PathBuf::from("/absent/ca.pem"))
+        );
+        for (input, expected) in [
             (
                 "ca_file = 'relative/ca.pem'",
                 "codex.ca_file: expected nonempty absolute path",
@@ -314,7 +308,7 @@ mod tests {
             ("ca_file = ''", "codex.ca_file: expected nonempty absolute path"),
             ("ca_file = 7", "codex.ca_file: invalid type or value"),
         ] {
-            assert_eq!(load(codex).unwrap_err().to_string(), expected, "{codex}");
+            assert_eq!(load(input).unwrap_err().to_string(), expected);
         }
     }
 
@@ -363,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn echo_example_is_a_private_standalone_install_with_loopback_listeners() {
+    fn echo_example_is_a_private_install_with_loopback_listeners() {
         let config = BridgeConfig::from_toml_str(include_str!("../../../examples/bridge.echo.toml")).unwrap();
         assert_eq!(
             (config.echo.host.as_str(), config.echo.wyoming_port),
@@ -371,7 +365,6 @@ mod tests {
         );
         assert_eq!(config.screen.listen, "127.0.0.1:16900".parse().unwrap());
         assert_eq!(config.live.mode, crate::LiveMode::Chatgpt);
-        assert_eq!(config.codex.launch, CodexLaunch::Standalone);
         let private = std::path::Path::new("/data/local/echo-bridge/private");
         for path in [
             config.codex.home.as_deref(),
@@ -381,10 +374,6 @@ mod tests {
         ] {
             assert_eq!(path.and_then(std::path::Path::parent), Some(private));
         }
-        assert_eq!(
-            config.codex.binary,
-            Some(PathBuf::from("/data/local/echo-bridge/codex-app-server"))
-        );
         assert_eq!(
             config.codex.ca_file,
             Some(PathBuf::from("/data/local/echo-bridge/cacert.pem"))

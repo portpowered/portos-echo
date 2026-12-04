@@ -1,26 +1,25 @@
 //! Staged cancellation keeps device cleanup inside the authenticated IO lease.
 use crate::{Error, bridge_codex::with_host_options};
-use echo_codex::codex_io::RpcIo;
+use echo_codex::{codex_io::RpcIo, codex_supervisor::LocalIo};
 use echo_link::{EchoLink, LinkConnector};
 use std::{cell::Cell, future::Future, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    process::{ChildStdin, ChildStdout},
     sync::watch,
     time::{Instant, timeout, timeout_at},
 };
 
 pub use crate::bridge_codex::HostOptions;
 
-/// Initialize and authenticate one child before connecting the device. Capture
+/// Initialize and authenticate one generation before connecting the device. Capture
 /// and probe must succeed before invoking the session; Connected still requires
 /// the session's successful media negotiation. No legacy call path is invoked.
 ///
 /// Before admission, cancellation interrupts startup. Afterwards it reaches the
 /// callback through a watch receiver, so the conversation can await call/media
 /// stop before returning. The callback must service that receiver and clean up
-/// its calls on every return. This owner then closes the device and reaps the
-/// child, retaining the private home lease throughout both operations.
+/// its calls on every return. This owner then closes the device and shuts down the
+/// generation, retaining the private home lease throughout both operations.
 ///
 /// # Errors
 /// Fixed process/account/device/deadline categories. No session on unsuccessful
@@ -29,7 +28,7 @@ pub async fn with_device<C: LinkConnector, T>(
     options: HostOptions<'_>,
     connector: C,
     cancelled: impl Future<Output = ()>,
-    session: impl AsyncFnOnce(&mut RpcIo<ChildStdout, ChildStdin>, &mut C::Link, watch::Receiver<bool>) -> Result<T, Error>,
+    session: impl AsyncFnOnce(&mut LocalIo, &mut C::Link, watch::Receiver<bool>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     with_capture(options, &connector, 30, cancelled, session).await
 }
@@ -40,7 +39,7 @@ pub(super) async fn with_capture<C: LinkConnector, T>(
     connector: &C,
     failsafe_seconds: u32,
     cancelled: impl Future<Output = ()>,
-    session: impl AsyncFnOnce(&mut RpcIo<ChildStdout, ChildStdin>, &mut C::Link, watch::Receiver<bool>) -> Result<T, Error>,
+    session: impl AsyncFnOnce(&mut LocalIo, &mut C::Link, watch::Receiver<bool>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let admitted = Cell::new(false);
     let (stop, stopping) = watch::channel(false);

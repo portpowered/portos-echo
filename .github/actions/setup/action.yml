@@ -29,7 +29,7 @@ runs:
       shell: sh
       env:
         BUILD_TARGET: ${{ inputs.target }}
-        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-codex-armv7.sh', 'scripts/build-echo.sh') }}
+        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh') }}
       run: |
         make prepare-codex-embed
         source=$(realpath .cache/codex-embed)
@@ -85,7 +85,7 @@ runs:
       shell: sh
       run: |
         case "$BUILD_TARGET" in
-          build-host) cargo build --workspace --locked --features "$(make --no-print-directory -s print-features)" ;;
+          build-host) cargo build --workspace --locked ;;
           build-echo) make build-echo ;;
           *) exit 2 ;;
         esac

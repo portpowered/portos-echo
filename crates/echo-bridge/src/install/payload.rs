@@ -19,11 +19,15 @@ const DEFAULT_CONFIG: &str = "examples/bridge.echo.toml";
 const HOST_CONFIG: &str = ".host-config";
 pub(super) const MANIFEST_LIMIT: u64 = 1024 * 1024;
 pub(super) const PAIRING: &str = "screen-pairing.txt";
-pub(super) const ASSETS: [(&str, &str, u32); 3] = [
-    ("bin/codex-app-server", "codex-app-server", 0o755),
+pub(super) const ASSETS: [(&str, &str, u32); 2] = [
     ("bin/cacert.pem", "cacert.pem", 0o644),
     ("apk/echo-screen.apk", layout::SCREEN_APK, 0o644),
 ];
+/// Shared assets that earlier releases installed and no release ships now. A
+/// retained previous slot may still run with one, so update and rollback leave
+/// it in place; a fresh install treats it as foreign ownership and uninstall
+/// removes it.
+pub(super) const RETIRED_ASSETS: [&str; 1] = ["codex-app-server"];
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -70,7 +74,12 @@ impl Release {
     }
 
     pub(super) fn assets(&self) -> &[(&str, &str, u32)] {
-        if self.native { &ASSETS[..2] } else { &ASSETS }
+        if self.native { &ASSETS[..1] } else { &ASSETS }
+    }
+
+    /// Every runtime file name in `bin/` a release of any age may own.
+    pub(super) fn owned_names() -> impl Iterator<Item = &'static str> {
+        ASSETS.iter().map(|(_, name, _)| *name).chain(RETIRED_ASSETS)
     }
 
     pub(super) fn prepare_slots(&self, files: &Files<'_>, work: &Path, next: &Path) -> Result<()> {
@@ -121,6 +130,12 @@ fn verify_members(
     assets: &[(&str, &str, u32)],
     hashes: &BTreeMap<String, String>,
 ) -> Result<()> {
+    if RETIRED_ASSETS
+        .iter()
+        .any(|name| hashes.contains_key(&format!("bin/{name}")))
+    {
+        return Err("install manifest lists a retired member");
+    }
     for (name, path) in assets.iter().map(|(name, _, _)| (*name, stage.join(name))).chain([
         (DEFAULT_CONFIG, stage.join(DEFAULT_CONFIG)),
         (CANDIDATE, next.to_path_buf()),

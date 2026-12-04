@@ -226,7 +226,6 @@ fn configured(
 ) -> Result<Option<Settings>, Error> {
     let effective = echo_config::BridgeConfig::load_effective(config).map_err(|error| prompt_config_error(&error))?;
     let config = effective.config.clone();
-    crate::bridge_operator::codex_host::check_launch(config.codex.launch)?;
     let runner_skills = RunnerSkills::load(&config)?;
     let mode = match config.live.mode {
         echo_config::LiveMode::Chatgpt => LiveAuthMode::Chatgpt,

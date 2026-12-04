@@ -209,20 +209,8 @@ async fn m2_t3_concurrent_cases_are_independent_and_reap_all_endpoints() {
     second_options.python = second_host.python().into();
     let utterance = utterance();
     let ((success, a), (expired, b)) = tokio::join!(
-        journey::run(
-            &first_options,
-            first.path(),
-            "success",
-            &utterance,
-            Launch::for_fixture()
-        ),
-        journey::run(
-            &second_options,
-            second.path(),
-            "expired",
-            &utterance,
-            Launch::for_fixture()
-        )
+        journey::run(&first_options, first.path(), "success", &utterance),
+        journey::run(&second_options, second.path(), "expired", &utterance)
     );
     assert_eq!(a, Ok(()));
     assert_eq!(b, Ok(()));
@@ -250,14 +238,7 @@ async fn m2_t3_startup_failure_and_input_error_retain_partial_evidence_and_reap(
         if failure == "startup" {
             options.bridge = Some(root.path().join("missing-bridge"));
         }
-        let (measured, result) = journey::run(
-            &options,
-            root.path(),
-            "success",
-            &root.path().join("missing-pcm"),
-            Launch::for_fixture(),
-        )
-        .await;
+        let (measured, result) = journey::run(&options, root.path(), "success", &root.path().join("missing-pcm")).await;
         assert!(result.is_err());
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
         if failure == "input" {
@@ -296,7 +277,7 @@ async fn m2_t3_cancellation_after_wake_reaps_and_retains_observed_frames() {
         .unwrap();
     };
     let ((measured, result), ()) = tokio::join!(
-        journey::run(&options, root.path(), "success", &utterance, Launch::for_fixture()),
+        journey::run(&options, root.path(), "success", &utterance),
         request_cancel
     );
     assert!(result.unwrap_err().contains("cancel"));

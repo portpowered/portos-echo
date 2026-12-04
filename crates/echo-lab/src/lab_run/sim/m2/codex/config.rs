@@ -4,63 +4,6 @@ use std::{
 };
 use tokio::process::Command;
 
-#[cfg(test)]
-impl super::Case {
-    pub(super) fn fixture() -> Self {
-        Self {
-            launch: Launch::for_fixture(),
-            ..Self::default()
-        }
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(in crate::lab_run::sim::m2) enum Launch {
-    #[default]
-    Child,
-    Embedded,
-}
-
-impl Launch {
-    #[cfg(test)]
-    pub(in crate::lab_run::sim::m2) fn for_fixture() -> Self {
-        if cfg!(feature = "codex-embed") {
-            Self::Embedded
-        } else {
-            Self::Child
-        }
-    }
-
-    pub(in crate::lab_run::sim::m2) fn from_env() -> Result<Self, String> {
-        match std::env::var_os("ECHO_LAB_M2_CODEX_LAUNCH").as_deref() {
-            None => Ok(Self::Child),
-            Some(value) if value == "embedded" => Ok(Self::Embedded),
-            Some(_) => Err("m2: ECHO_LAB_M2_CODEX_LAUNCH must be unset or embedded".into()),
-        }
-    }
-
-    /// The embedded bridge's child count, which must be zero; `None` for the child launch.
-    pub(super) fn child_count(self, pid: Option<u32>) -> Result<Option<usize>, String> {
-        match self {
-            Self::Child => Ok(None),
-            Self::Embedded => match child_count(pid.ok_or("m2: no embedded bridge process")?)? {
-                0 => Ok(Some(0)),
-                _ => Err("m2: embedded bridge owns a child process".into()),
-            },
-        }
-    }
-
-    pub(super) fn fixture_config(self, command: &mut Command, root: &Path, origin: &str) -> &'static str {
-        if self == Self::Embedded {
-            embedded_environment(command, origin);
-            command.env("ECHO_CODEX_CACHE_DIR", root.join("unused-child-cache"));
-            "launch = 'embedded'\n"
-        } else {
-            ""
-        }
-    }
-}
-
 /// A private external fixture owner, never a repository credential directory.
 pub(in crate::lab_run::sim) struct Root(pub PathBuf);
 impl Root {
@@ -102,7 +45,6 @@ pub(super) fn configure(
     port: u16,
     origin: &str,
     trace: &Path,
-    launch: Launch,
     ca_file: Option<&Path>,
 ) -> Result<(), String> {
     let template = include_str!("../../../../../../../examples/bridge.example.toml");
@@ -120,15 +62,12 @@ pub(super) fn configure(
         .replace("credentials/screen-pairing.txt", "pairing")
         // Keep each persistent duplex run's post-reply listen short.
         .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
-    let launch = launch.fixture_config(command, root, origin);
+    embedded_environment(command, origin);
     let ca = ca_file.map_or_else(String::new, |path| format!("ca_file = '{}'\n", path.display()));
     for (name, contents) in [
         (
             "bridge.toml",
-            format!(
-                "{text}\n[codex]\n{launch}{ca}home = '{}'\n",
-                root.join("home").display()
-            ),
+            format!("{text}\n[codex]\n{ca}home = '{}'\n", root.join("home").display()),
         ),
         ("key", "dummy-local-only\n".into()),
         ("pairing", "synthetic-local-screen".into()),
@@ -173,7 +112,7 @@ pub(in crate::lab_run::sim) fn embedded_environment(command: &mut Command, origi
     command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
 }
 
-fn child_count(pid: u32) -> Result<usize, String> {
+pub(super) fn child_count(pid: u32) -> Result<usize, String> {
     let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).map_err(|_| "m2: cannot inspect bridge tasks")?;
     let mut children = std::collections::BTreeSet::new();
     for task in tasks {
@@ -185,4 +124,15 @@ fn child_count(pid: u32) -> Result<usize, String> {
         }
     }
     Ok(children.len())
+}
+
+#[cfg(test)]
+pub(super) fn add_retired_keys(root: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("bridge.toml"))
+        .map_err(|_| "m2: cannot open legacy config fixture")?;
+    writeln!(file, "launch = 'standalone'\nbinary = 'absent-private-legacy-binary'")
+        .map_err(|_| "m2: cannot add retired fixture keys".to_owned())
 }

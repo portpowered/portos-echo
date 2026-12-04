@@ -50,7 +50,6 @@ pub use voice_session::{
     ConversationOptions, SessionNotice, SessionOptions, conversation, open_conversation, tool_conversation,
 };
 pub use voice_tools::RunnerSkills;
-#[cfg(feature = "codex-embed")]
 pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatch::Catalog, crate::Error> {
     voice_tools::session_catalog(Vec::new(), &[])
 }

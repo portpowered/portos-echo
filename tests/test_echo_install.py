@@ -135,7 +135,7 @@ if [ -f "$FAKE_ROOT/time-zone" ]; then cat "$FAKE_ROOT/time-zone"; fi
         (self.root / "devices").write_text("fixture\tdevice\n")
         self.files = {}
         # Hostile local filenames must stay literal across the adb argv boundary.
-        for name in ("config", "bridge", "codex", "ca"):
+        for name in ("config", "bridge", "ca"):
             path = self.root / (name + " ' $(touch escaped).input")
             path.write_text(SENTINEL + name)
             self.files[name] = path
@@ -195,7 +195,9 @@ def cli_cases():
         for args in ([], ["--help", "extra"], ["install", "--config"],
                      ["install", "--other", SENTINEL], ["start", "--config", SENTINEL],
                      ["install", "--force", "--force"], ["install", "--purge"],
-                     ["install", "--config", "x", "--config", "y"]):
+                     ["install", "--config", "x", "--config", "y"],
+                     # Codex runs inside echo-bridge; the standalone executable input is gone.
+                     ["install", "--config", "x", "--codex", "y"]):
             result = box.run(args, 2)
             require(result.stderr == "echo-install: invalid usage; see --help\n", "usage output differs")
         box.install(code=1)
@@ -229,7 +231,6 @@ def modes_and_defaults():
                 shutil.copyfile(box.files["bridge"], target)
                 output = box.root / "codex-output"
                 output.mkdir()
-                shutil.copyfile(box.files["codex"], output / "codex-app-server")
                 shutil.copyfile(box.files["ca"], output / "cacert.pem")
                 box.env["CODEX_ARMV7_OUTPUT_DIR"] = str(output)
                 result = box.run(["install", "--config", str(box.files["config"])])
@@ -238,16 +239,16 @@ def modes_and_defaults():
             require(result.stdout == "echo-install: prompt voice.md seeded\necho-install: installed\n"
                     and result.stderr == TIME_ZONE_HINT + "\n", "install output differs")
             modes = {"": 0o755, "bin": 0o755, "private": 0o700, "home": 0o700,
-                     "bin/echo-bridge": 0o755, "bin/codex-app-server": 0o755,
+                     "bin/echo-bridge": 0o755,
                      "bin/cacert.pem": 0o644, "private/bridge.toml": 0o600,
                      "private/launch.sh": 0o700, "private/bridge.log": 0o600}
             for name, mode in modes.items():
                 require((box.device / name).stat().st_mode & 0o777 == mode, "installed mode differs")
-            for name, remote in (("bridge", "bin/echo-bridge"), ("codex", "bin/codex-app-server"),
-                                 ("ca", "bin/cacert.pem"), ("config", "private/bridge.toml")):
+            for name, remote in (("bridge", "bin/echo-bridge"), ("ca", "bin/cacert.pem"),
+                                 ("config", "private/bridge.toml")):
                 require((box.device / remote).read_bytes() == box.files[name].read_bytes(), "installed bytes differ")
             pushes = [call for call in box.calls() if call[0] == "push"]
-            require(len(pushes) == 5 and all(call[2] == DEVICE + "/private/.install-stage" for call in pushes),
+            require(len(pushes) == 4 and all(call[2] == DEVICE + "/private/.install-stage" for call in pushes),
                     "push destinations or count differ")
             require(not (box.root / "remote/echo-bridge.lock").exists(), "lock leaked")
     print("F05: PASS")
@@ -274,7 +275,7 @@ def retention_cases():
             result = box.install()
             require(result.stdout == "echo-install: prompt defaults absent; skipped\necho-install: installed\n",
                     "missing prompts output differs")
-            require(len([call for call in box.calls() if call[0] == "push"]) == 4, "empty glob pushed")
+            require(len([call for call in box.calls() if call[0] == "push"]) == 3, "empty glob pushed")
     print("F06 F07: PASS")
 
 def failure_cases():

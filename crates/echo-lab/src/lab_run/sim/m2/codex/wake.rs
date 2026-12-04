@@ -25,7 +25,7 @@ async fn native(enabled: bool) -> Value {
     let mut state = Case {
         earcon: enabled,
         fixture: Some(finite_pcm(&utterance).unwrap()),
-        ..Case::fixture()
+        ..Case::default()
     };
     let work = async {
         state.start(&options).await?;
@@ -73,7 +73,7 @@ async fn exercise(enabled: bool) -> Value {
     let satellite = tokio::spawn(tests::satellite_configured(listener, requested, enabled));
     let mut state = Case {
         earcon: enabled,
-        ..Case::fixture()
+        ..Case::default()
     };
     let started = state.start_bridge(&options, port, None).await;
     if started.is_err() {

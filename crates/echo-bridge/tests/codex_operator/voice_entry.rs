@@ -1,21 +1,17 @@
 //! T3: prebuilt executable selects Codex before loopback Wyoming readiness.
 use super::*;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 use fixture::embedded_voice::{EmbeddedVoice, chatgpt_auth};
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 use tokio::net::TcpListener;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod auth_mode_isolation;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod last_good;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod portos_freshness;
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 mod trace_rotation;
-
-pub(super) fn configure(fixture: &Fixture, port: u16) {
-    configure_root(fixture.directory.path(), port);
-}
 
 pub(super) fn configure_root(root: &Path, port: u16) {
     let path = root.join("bridge.toml");
@@ -27,21 +23,7 @@ pub(super) fn configure_root(root: &Path, port: u16) {
     std::fs::write(path, text).unwrap();
 }
 
-pub(super) fn command(fixture: &Fixture) -> Command {
-    bridge_wire_auth::command(
-        fixture.directory.path(),
-        &[
-            "--config",
-            "bridge.toml",
-            "--trace",
-            "trace",
-            "--health-listen",
-            "127.0.0.1:0",
-        ],
-    )
-}
-
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eof() {
@@ -95,7 +77,7 @@ async fn t3_embedded_voice_authenticates_before_ready_and_releases_home_after_eo
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_requires_home_and_readable_ca_before_dialing_wyoming() {
@@ -141,21 +123,21 @@ async fn t3_embedded_voice_requires_home_and_readable_ca_before_dialing_wyoming(
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_signed_out_shows_relink_without_device_admission() {
     rejected_account(None, 0).await;
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_invalid_account_relinks_and_recovers_on_explicit_restart() {
     rejected_account(Some(b"malformed synthetic store"), 0).await;
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_expired_account_relinks_and_recovers_on_explicit_restart() {
@@ -163,7 +145,7 @@ async fn t3_embedded_voice_expired_account_relinks_and_recovers_on_explicit_rest
     rejected_account(Some(&chatgpt_auth(true)), 2).await;
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn rejected_account(auth: Option<&[u8]>, refreshes: usize) {
     let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
     fixture.replace_auth(auth);
@@ -185,7 +167,7 @@ async fn rejected_account(auth: Option<&[u8]>, refreshes: usize) {
     assert_eq!(fixture.refreshes(), refreshes);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn wait_for_screen(path: &Path, process: &mut Process) -> SocketAddr {
     tokio::select! {
         address = screen_address(path, 0) => Ok(address),
@@ -196,7 +178,7 @@ async fn wait_for_screen(path: &Path, process: &mut Process) -> SocketAddr {
     .unwrap()
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 fn rejected_trace(path: &Path) {
     let rows = trace(path);
     for event in [
@@ -223,7 +205,7 @@ fn rejected_trace(path: &Path) {
     );
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(super) async fn screen_ended(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     tokio::time::timeout(OBSERVATION_TIMEOUT, async {
         // HTTP chunk/SSE separators may remain after the last parsed frame.
@@ -235,7 +217,7 @@ pub(super) async fn screen_ended(screen: &mut Lines<BufReader<tokio::net::TcpStr
     .unwrap();
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn relink(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     loop {
         let state = bridge_wire_screen::state(screen).await;
@@ -251,12 +233,12 @@ async fn relink(screen: &mut Lines<BufReader<tokio::net::TcpStream>>) {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 pub(super) async fn assert_no_dial(listener: &TcpListener) {
     assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await);
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn completed(process: &mut Process, code: i32, stderr: &str) {
     drop(process.input.take());
     process.collect(code).await;
@@ -264,7 +246,7 @@ async fn completed(process: &mut Process, code: i32, stderr: &str) {
     assert!(process.lines.next_line().await.unwrap().is_none());
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn recover(fixture: &EmbeddedVoice, path: &Path) {
     fixture.restore_auth();
     std::fs::remove_file(path).unwrap();
@@ -283,7 +265,7 @@ async fn recover(fixture: &EmbeddedVoice, path: &Path) {
     screen_ended(&mut screen).await;
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn admitted(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net::TcpStream {
     let mut satellite = fixture.ready_socket(process).await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -298,7 +280,7 @@ async fn admitted(fixture: &EmbeddedVoice, process: &mut Process) -> tokio::net:
     satellite
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_epoch_without_sim_clock_refuses_before_device_admission() {
@@ -312,7 +294,7 @@ async fn t3_embedded_voice_epoch_without_sim_clock_refuses_before_device_admissi
     assert_no_dial(&fixture.satellite).await;
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "T3 requires a prebuilt embedded echo-bridge"]
 async fn t3_embedded_voice_local_routes_require_isolation_before_admission() {
@@ -360,7 +342,7 @@ async fn t3_embedded_voice_local_routes_require_isolation_before_admission() {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn refuses_mismatched_proxy(fixture: &EmbeddedVoice, model: &str) {
     let mut command = fixture.command_with_model(model);
     command.env("HTTP_PROXY", "http://127.0.0.1:1");
@@ -378,7 +360,7 @@ async fn refuses_mismatched_proxy(fixture: &EmbeddedVoice, model: &str) {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "codex-embed"))]
+#[cfg(target_os = "linux")]
 async fn advance_clock(process: &mut Process) {
     process
         .input

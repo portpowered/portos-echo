@@ -28,7 +28,7 @@ pub(in crate::lab_run::sim) struct Provider {
     task: Option<JoinHandle<Result<Value, String>>>,
 }
 impl Provider {
-    #[cfg(all(test, feature = "codex-embed"))]
+    #[cfg(test)]
     pub(super) async fn start_tls(python: &str, root: &std::path::Path) -> Result<Self, String> {
         let mut command = provider_command(python);
         command.env("ECHO_LAB_M2_PROVIDER_TLS", root);

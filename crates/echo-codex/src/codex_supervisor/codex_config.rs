@@ -3,15 +3,6 @@ use super::codex_home::ReservedHome;
 use crate::codex_rpc::Limits;
 use std::{path::PathBuf, time::Duration};
 
-/// How the executable is asked to serve stdio. The pinned multi-tool takes the
-/// `app-server` subcommand; a standalone app-server build takes only its flags.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Launch {
-    #[default]
-    Subcommand,
-    Standalone,
-}
-
 /// Credential storage policy for the dedicated app-server home.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HomeMode {
@@ -21,11 +12,8 @@ pub enum HomeMode {
     ApiKey,
 }
 
-/// Explicit executable and dedicated home. Overrides are TOML values passed as
-/// individual argv entries; no shell evaluation or inherited provider environment.
+/// Private home and bounded request and restart policy for embedded Codex.
 pub struct SupervisorConfig {
-    pub binary: PathBuf,
-    pub launch: Launch,
     pub codex_home: PathBuf,
     pub home_mode: HomeMode,
     /// Nominated key source to protect from the app server's sibling auth store.
@@ -41,11 +29,9 @@ pub struct SupervisorConfig {
 
 impl SupervisorConfig {
     #[must_use]
-    pub fn new(binary: PathBuf, codex_home: PathBuf) -> Self {
+    pub fn new(codex_home: PathBuf) -> Self {
         let limits = Limits::default();
         Self {
-            binary,
-            launch: Launch::default(),
             codex_home,
             home_mode: HomeMode::default(),
             credential_source: None,

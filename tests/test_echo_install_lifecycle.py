@@ -52,8 +52,7 @@ def recovered_metadata(box):
             require(path.stat().st_mode & 0o777 == expected, "recovery runtime mode differs")
             expected_owner = "9999:3990" if path.name == "credential" else "9999:9999"
             require(owner(box.root, path) == expected_owner, "recovery runtime owner differs")
-    for name, mode in (("", 0o755), ("bin", 0o755), ("bin/echo-bridge", 0o755),
-                       ("bin/codex-app-server", 0o755), ("bin/cacert.pem", 0o644)):
+    for name, mode in (("", 0o755), ("bin", 0o755), ("bin/echo-bridge", 0o755), ("bin/cacert.pem", 0o644)):
         path = box.device / name
         require(owner(box.root, path) == "0:0", "recovery executable owner differs")
         require(path.stat().st_mode & 0o777 == mode, "recovery executable mode differs")
@@ -272,7 +271,7 @@ def nonroot_cases():
                     require(owner(box.root, path) == "9999:9999", "runtime ownership differs")
                     expected = 0o700 if path.is_dir() or path.name == "launch.sh" else 0o600
                     require(path.stat().st_mode & 0o777 == expected, "runtime mode differs")
-            for name in ("bin", "bin/echo-bridge", "bin/codex-app-server", "bin/cacert.pem"):
+            for name in ("bin", "bin/echo-bridge", "bin/cacert.pem"):
                 require(owner(box.root, box.device / name) == "0:0", "executable ownership differs")
             set_owner(box.root, box.device / "private/credential", "9999:3990")
             before = (box.root / "ownership-ledger").read_text().splitlines()

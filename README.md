@@ -7,8 +7,8 @@ Read [why and how it works](https://portoperatingsystem.com/blog/chatgpt-on-alex
 Say **"Computer"** and talk: ChatGPT Live answers out loud, a delegated Codex agent handles requests that need tools
 or live data, Port OS controls your home, and an animated character shows what the assistant is doing.
 
-Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app, and the Codex app server
-handles the conversation. Your PC installs and maintains the release.
+Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app. Embedded Codex
+handles the conversation inside the bridge. Your PC installs and maintains the release.
 
 > [!CAUTION]
 > Rooting wipes the Echo, unlocks its bootloader and can brick it. See [Known limits](#known-limits).
@@ -217,7 +217,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 
 Building, testing and running from source is supported on Linux only; `echo-setup` also runs on Windows x86_64.
 Install Rust through rustup (`rust-toolchain.toml` pins the toolchain), then follow
-[Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo`, `make build-codex-armv7`,
+[Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo` (with Codex inside the bridge),
 `make build-echo-screen` and `scripts/echo-install.sh`. `make dist DIST_VERSION=X.Y.Z` builds the release assets
 listed under [Release assets and maintenance](#release-assets-and-maintenance).
 Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate. Locally, run
