@@ -167,8 +167,12 @@ fn assert_direct(observed: &Value, apps: bool) {
     }
     assert_eq!(observed["turn"], "completed", "{observed}");
     assert_eq!(observed["external"], 0, "{observed}");
-    // The trace reads a connection call as an `mcpToolCall` item whose
-    // `mcp__{server}` is a connection namespace (Task 13).
+    assert_items(observed, apps);
+}
+
+/// The trace reads a connection call as an `mcpToolCall` item whose
+/// `mcp__{server}` is a connection namespace (Task 13).
+fn assert_items(observed: &Value, apps: bool) {
     let server = if apps { "codex_apps" } else { "spoof" };
     let items = observed["items"].as_array().unwrap();
     assert!(!items.is_empty(), "{observed}");
