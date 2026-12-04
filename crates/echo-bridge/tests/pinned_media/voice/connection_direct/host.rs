@@ -18,7 +18,7 @@ const MODEL: &str = "gpt-6.1-sol";
 const TOOL_ITEMS: [&str; 3] = ["mcpToolCall", "dynamicToolCall", "functionCallOutput"];
 
 /// What the product's `restrictions` switch off. `features.apps` is per case.
-const OFF: [&str; 18] = [
+const OFF: [&str; 14] = [
     "features.plugins",
     "features.recommended_plugins",
     "features.remote_models",
@@ -28,10 +28,6 @@ const OFF: [&str; 18] = [
     "cloud.skills.enabled",
     "analytics.enabled",
     "feedback.enabled",
-    "features.multi_agent",
-    "features.multi_agent_v2",
-    "features.goals",
-    "tools.experimental_request_user_input.enabled",
     "features.shell_tool",
     "features.unified_exec",
     "tools.update_plan.enabled",
@@ -135,11 +131,6 @@ pub(super) async fn start_thread(io: &mut Io, namespace: &str) -> String {
         "features.view_image": false,
         "features.shell_tool": false,
         "features.unified_exec": false,
-        "features.multi_agent": false,
-        "features.multi_agent_v2": false,
-        "agents.enabled": false,
-        "features.goals": false,
-        "tools.experimental_request_user_input.enabled": false,
         "tools.update_plan.enabled": false,
         "features.code_mode.direct_only_tool_namespaces": namespaces(namespace),
         "web_search": "live",

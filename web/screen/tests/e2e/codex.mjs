@@ -15,6 +15,14 @@ const ACCEPT = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 // The bridge's quiet wake-time snapshot reaches the call as a developer
 // text; the wire carries no role, so the fake drops it from `texts()`.
 const QUIET = "[Wake-time context:";
+// Codex's own default tools (B2) sit ahead of the bridge's catalog; `tools()`
+// reports only what the bridge declares.
+const CODEX_OWN = new Set([
+    "request_user_input",
+    "get_goal",
+    "create_goal",
+    "update_goal",
+]);
 
 function deferred() {
     let resolve;
@@ -207,7 +215,8 @@ export async function provider(t, remoteBinary) {
         }
         tools = (input.tools ?? [])
             .filter((tool) => tool.type === "function")
-            .map((tool) => tool.name);
+            .map((tool) => tool.name)
+            .filter((name) => !CODEX_OWN.has(name));
         runner = [
             input.instructions,
             ...input.input

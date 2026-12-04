@@ -32,7 +32,9 @@ pub struct ThreadSettings {
 }
 
 impl ThreadSettings {
-    /// Disable built-in execution tools and preserve exactly the caller's tools.
+    /// Disable the tools that need the exec role or the screen, keep Codex's
+    /// other defaults (subagents, goals, asking the user) and preserve exactly
+    /// the caller's tools.
     #[must_use]
     pub fn new(dynamic_tools: Vec<DynamicTool>) -> Self {
         Self {
@@ -45,11 +47,6 @@ impl ThreadSettings {
                 "features.view_image": false,
                 "features.shell_tool": false,
                 "features.unified_exec": false,
-                "features.multi_agent": false,
-                "features.multi_agent_v2": false,
-                "agents.enabled": false,
-                "features.goals": false,
-                "tools.experimental_request_user_input.enabled": false,
                 "tools.update_plan.enabled": false,
                 // Every catalog model is code-mode-only. `functions` is the pin's
                 // namespace for the caller's tools and `web` holds `web.run`, the
@@ -74,7 +71,8 @@ impl ThreadSettings {
     }
 
     /// With a workspace, select the exec role's environment and turn on Codex's
-    /// shell and file tools, which run there as the exec uid (B2, ADR 0049).
+    /// shell, file and image tools, which run there as the exec uid (B2, ADR 0049):
+    /// `view_image` reads through the environment, so never as the core's uid.
     #[must_use]
     pub fn with_exec_environment(mut self, cwd: Option<&str>) -> Self {
         let Some(cwd) = cwd else {
@@ -83,6 +81,7 @@ impl ThreadSettings {
         self.environments = vec![json!({"environmentId": EXEC_ENVIRONMENT_ID, "cwd": cwd})];
         self.config["features.shell_tool"] = true.into();
         self.config["features.unified_exec"] = true.into();
+        self.config["features.view_image"] = true.into();
         self
     }
 
@@ -188,11 +187,6 @@ mod tests {
                 "features.view_image": false,
                 "features.shell_tool": false,
                 "features.unified_exec": false,
-                "features.multi_agent": false,
-                "features.multi_agent_v2": false,
-                "agents.enabled": false,
-                "features.goals": false,
-                "tools.experimental_request_user_input.enabled": false,
                 "tools.update_plan.enabled": false,
                 "features.code_mode.direct_only_tool_namespaces": ["web", "functions"],
                 "web_search": "live",
@@ -211,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn exec_environment_selects_one_environment_and_only_the_shell_switches() -> Result<(), serde_json::Error> {
+    fn exec_environment_selects_one_environment_and_only_the_exec_tool_switches() -> Result<(), serde_json::Error> {
         let plain = serde_json::to_value(ThreadSettings::new(vec![]))?;
         let off = serde_json::to_value(ThreadSettings::new(vec![]).with_exec_environment(None))?;
         assert_eq!(off, plain);
@@ -224,6 +218,7 @@ mod tests {
         expected["environments"] = exec["environments"].clone();
         expected["config"]["features.shell_tool"] = true.into();
         expected["config"]["features.unified_exec"] = true.into();
+        expected["config"]["features.view_image"] = true.into();
         assert_eq!(exec, expected);
         assert_eq!(exec["sandbox"], "read-only");
         assert_eq!(exec["approvalPolicy"], "never");

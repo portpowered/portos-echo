@@ -112,13 +112,10 @@ const SERVICES_OFF: [&str; 11] = [
     "check_for_update_on_startup",
 ];
 
-/// Tool switches still off on the Echo. The shell pair is lifted by the exec
-/// role (ADR 0049); the rest of the 4.1 table follows in B2.
-const TOOLS_OFF: [&str; 7] = [
-    "features.multi_agent",
-    "features.multi_agent_v2",
-    "features.goals",
-    "tools.experimental_request_user_input.enabled",
+/// Tool switches still off on the Echo. The exec role lifts the shell pair
+/// (ADR 0049); `update_plan` is off in Codex's defaults too. Subagents, goals
+/// and asking the user keep Codex's defaults (B2).
+const TOOLS_OFF: [&str; 3] = [
     "features.shell_tool",
     "features.unified_exec",
     "tools.update_plan.enabled",
@@ -189,10 +186,6 @@ mod tests {
                 "cloud.skills.enabled",
                 "analytics.enabled",
                 "feedback.enabled",
-                "features.multi_agent",
-                "features.multi_agent_v2",
-                "features.goals",
-                "tools.experimental_request_user_input.enabled",
                 "features.shell_tool",
                 "features.unified_exec",
                 "tools.update_plan.enabled",

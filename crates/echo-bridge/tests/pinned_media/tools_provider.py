@@ -6,11 +6,10 @@ import sys
 import threading
 from copy import deepcopy
 
-# Built-in tools the bridge disables in every thread (echo-codex ThreadSettings):
-# command execution, images, planning, synchronous user input and sub-agents.
+# Off without the exec role (echo-codex ThreadSettings): command execution and
+# images run only there; planning is off in Codex's defaults too (B2).
 SWITCHED_OFF = ('shell', 'shell_command', 'local_shell', 'exec_command', 'unified_exec', 'write_stdin',
-                'view_image', 'update_plan', 'request_user_input', 'spawn_agent', 'send_message',
-                'wait_agent', 'close_agent', 'resume_agent')
+                'view_image', 'update_plan')
 
 
 def exact(connection, count):
@@ -155,7 +154,13 @@ class Delegation:
             search = {'type': 'web_search', 'external_web_access': self.web_search == 'live'}
             hosted = [search]
         if not self.native:
-            assert body['tools'] == expected + hosted, 'model exposed tools beyond exact dynamic catalog: ' + json.dumps(body['tools'])
+            # The bridge's catalog exactly and in order, then search; Codex's own defaults may sit beside it (B2).
+            tools = body['tools']
+            local = [tool for tool in tools if tool.get('name') in {tool['name'] for tool in expected}]
+            assert local == expected and tools[len(tools) - len(hosted):] == hosted, 'catalog mismatch: ' + json.dumps(tools)
+            names = {nested['name'] for tool in tools for nested in tool.get('tools', [tool]) if 'name' in nested}
+            refused = sorted(names & set(self.switched_off))
+            assert not refused, 'a tool the bridge switches off reached the model: ' + json.dumps(refused)
             return [tool['name'] for tool in expected]
         assert 'tools' not in body, 'unexpected conventional native tools field'
         assert not any(item.get('additional_tools') for item in body['input']), 'unexpected hosted native tools'

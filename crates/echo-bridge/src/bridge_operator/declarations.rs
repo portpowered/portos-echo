@@ -64,23 +64,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The 4.1 table's tools that Codex declares by default and the Echo does
-    /// not yet: B2's next change turns them on and empties this list.
-    const PENDING: [&str; 12] = [
-        "create_goal",
-        "followup_task",
-        "get_goal",
-        "interrupt_agent",
-        "list_agents",
-        "request_user_input",
-        "request_user_input_async",
-        "send_message",
-        "spawn_agent",
-        "update_goal",
-        "view_image",
-        "wait_agent",
-    ];
-
     /// Every declared tool's name; a namespace contributes its tools' names.
     fn names(declarations: &[serde_json::Value]) -> BTreeSet<String> {
         let tools = declarations.iter().flat_map(|tool| match tool["tools"].as_array() {
@@ -93,12 +76,12 @@ mod tests {
             .collect()
     }
 
-    /// The parity assertion (B2): the Echo declares what Codex declares by
-    /// default under the same hosts and exec role, short of the pending tools.
-    /// Neither declares code mode's `exec` or `wait`: the Echo has no code-mode
-    /// host, the one difference from Codex on `x86_64` Linux.
+    /// The parity assertion (B2): the Echo declares exactly what Codex declares
+    /// by default under the same hosts and exec role. Neither declares code
+    /// mode's `exec` or `wait`: the Echo has no code-mode host, the one
+    /// difference from Codex on `x86_64` Linux.
     #[test]
-    fn the_echo_declares_codex_defaults_short_of_the_pending_tools() -> Result<(), Error> {
+    fn the_echo_declares_exactly_codex_defaults() -> Result<(), Error> {
         // As the CLI reads them, on one thread, with a large stack:
         // embedded Codex startup overflows a test thread's in debug builds.
         let read = |switches| {
@@ -119,13 +102,19 @@ mod tests {
         let codex = names(&read(Switches::CodexDefaults)?);
         let missing: Vec<_> = codex.difference(&echo).map(String::as_str).collect();
         let extra: Vec<_> = echo.difference(&codex).map(String::as_str).collect();
-        assert_eq!(
-            (missing, extra),
-            (PENDING.to_vec(), vec![]),
-            "echo={echo:?} codex={codex:?}"
-        );
-        let shell = ["apply_patch", "exec_command", "write_stdin"];
-        assert_eq!(shell.map(|name| echo.contains(name)), [true; 3], "echo={echo:?}");
+        assert_eq!((missing, extra), (vec![], vec![]), "echo={echo:?} codex={codex:?}");
+        // The 4.1 rows B2 turns on, by the names they declare.
+        let rows = [
+            "apply_patch",
+            "exec_command",
+            "write_stdin",
+            "view_image",
+            "spawn_agent",
+            "wait_agent",
+            "create_goal",
+            "request_user_input",
+        ];
+        assert_eq!(rows.map(|name| echo.contains(name)), [true; 8], "echo={echo:?}");
         assert_eq!(["exec", "wait"].map(|name| codex.contains(name)), [false; 2]);
         Ok(())
     }

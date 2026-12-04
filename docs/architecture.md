@@ -55,7 +55,9 @@ fixed failure classes. Final agent-item text may populate
 notifications cannot produce additional lifetimes or resolutions.
 The native observer also writes `delegation.tool` for observed search, catalogued
 dynamic tools, MCP, command and function completions. Catalogued notes/prompt
-tools have kind `agent`; session controls have kind `home`. Function outputs
+tools have kind `agent`; session controls have kind `home`. Codex's own patches are kind `file`
+(name `apply_patch`, paths and change kinds only), image reads kind `image` (name `view_image`, the path) and
+subagent operations kind `subagent` (the collab tool's name and the receiving thread ids). Function outputs
 retain their reported namespace/name, with catalog aliases recovered when
 applicable. Native execution/wait/input and clock wrappers do not add rows.
 MCP server identity comes from the reported item or the configured single MCP
