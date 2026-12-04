@@ -22,7 +22,9 @@ folded into it. `scripts/lint_codex_pin.py` (in `make lint-rules`) fails when th
 differ from the pin or a workflow or build script picks a release of its own. The daily
 `.github/workflows/codex-bump.yml` opens or updates one pull request on `bot/codex-bump` for each newer stable
 release and dispatches CI on it; it never merges, and a person or the coordinator merges bump pull requests.
-The pin starts at `rust-v0.173.0` because the bridge fix for 0.174 had not merged; the bump job proposes 0.174.
+The pin starts at `rust-v0.173.0`, and stays there until the owner answers the voice question under Open:
+0.174 removed the per-call voice override (openai/codex#63810), so no bridge change restores it. The bump
+job still proposes 0.174, and its pull request fails the `pinned_media` voice tests; that is the pin working.
 
 On 2026-12-04 the owner asked for faster CI, then directed that it optimise for less total compute (job minutes
 summed across all jobs) rather than more parallelism, with wall clock second. The coordinator's subagent
@@ -419,6 +421,7 @@ device-code sign-in stays the fallback.
 
 | Question | Recommendation | Decides |
 | --- | --- | --- |
+| Which voice does Echo use on Codex `rust-v0.174.0` and later? Upstream commit e2c31f625 (openai/codex#63810, "Use ChatGPT account preferences for Codex voice chat") removed `voice` from `ThreadRealtimeStartParams` and `realtime_call.rs` and ignores `realtime.voice` in config: the voice now comes from the ChatGPT account's saved setting. Echo stays on `rust-v0.173.0` until this is answered | (a) In ChatGPT mode the bridge calls `account/voiceSettings/write`, which changes the account's voice everywhere that account is used; or (b) accept the account's voice, ignore `codex.voice` on 0.174 and later, and drop the voice list from Settings | Owner |
 | May the Codex bump job open its own pull request? The repository setting "Allow GitHub Actions to create and approve pull requests" is off, so `gh pr create` with the workflow token is refused; the job still pushes `bot/codex-bump`, dispatches CI on it and fails with a compare link | Turn the setting on (the job never approves or merges), or let the coordinator open the pull request from the pushed branch | Owner |
 | Should hassmic get an option to discard queued reply audio on `audio-stop`? S2 found it plays everything already received, so barge-in costs up to the bridge's 200 ms send lead | Not yet. Measure the paced cut on `hassmic-host` first, and propose the upstream change only if the cut misses the barge-in budget. Opening a PR on echo-dot-assist needs the owner's OK | Owner |
 | May a third-party client use the backend realtime endpoints (`chatgpt.com/backend-api/codex/realtime/calls`, `/v1/live`) and `gpt-live-1.1-codex` under a ChatGPT sign-in? The code license (Apache-2.0) does not answer it | Proceed for development and the bench, as with the `chatgpt` mode's other risks (plan section 4.5); revisit before anyone else uses the device | Owner |

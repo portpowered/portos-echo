@@ -1322,3 +1322,8 @@ selection or a `CODEX_RELEASE` override. `CODEX_RELEASE` remains for local repro
 `.github/workflows/codex-bump.yml` runs daily; `scripts/codex_bump.py` finds the newest stable release and,
 when it is newer, rewrites the pin on `bot/codex-bump`, reconciles `Cargo.lock`, dispatches CI and the
 targeted release build, and opens or updates one pull request. Nothing merges it automatically.
+
+The pin is `rust-v0.173.0`. Upstream 0.174 removed the per-call voice override (openai/codex#63810): `voice`
+left `ThreadRealtimeStartParams`, `realtime.voice` in config is ignored, and the voice follows the ChatGPT
+account's saved setting. The 0.174 bump therefore fails the `pinned_media` voice tests and stays unmerged until
+the owner answers the voice question in [decisions](../program/decisions.md).
