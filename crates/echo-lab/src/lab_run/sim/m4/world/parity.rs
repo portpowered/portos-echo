@@ -137,7 +137,7 @@ fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
         .flat_map(|namespace| namespace["tools"].as_array().unwrap())
 }
 
-/// Drop the screen's show_emotion declaration; returns how many were dropped.
+/// Drop the screen's `show_emotion` declaration; returns how many were dropped.
 fn without_faces(namespaces: &mut Value) -> usize {
     let mut dropped = 0;
     for namespace in namespaces.as_array_mut().unwrap() {
