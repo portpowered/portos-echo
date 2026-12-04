@@ -1,5 +1,6 @@
 /* Our catalog (design 2026-12-02-a2ui-screen.md, section 4.2): Gallery,
-   WebVideo and Map fill the surface edge to edge. The captions strip covers
+   WebVideo and Map fill the surface edge to edge, and as its root the surface
+   is the whole screen (surface.css). The captions strip covers
    the surface's bottom edge while the agent speaks, so captions, counts and
    the route summary sit at the top, clear of the close control. */
 .pack-surface:has(echo-gallery, echo-web-video, echo-map) {
@@ -33,6 +34,7 @@ echo-map {
     inset: 0;
     width: 100%;
     height: 100%;
+    object-position: center;
 }
 .echo-gallery-image[hidden] {
     display: none;

@@ -130,8 +130,9 @@ export async function matchReference(page, name) {
 
 /**
  * The surface's rubric numbers (design 6.2): how much of the surface its root
- * fills, each text's size, contrast and fit, what the surface overlaps, and
- * its theme against the pack's.
+ * fills, each text's size, contrast and fit, what the surface overlaps, which
+ * fixed parts stepped aside for a full-screen surface, the shown picture's box
+ * and its theme against the pack's.
  */
 export function surfaceRubric(page) {
     return page.evaluate((caption) => {
@@ -195,15 +196,55 @@ export function surfaceRubric(page) {
                 underCaption: meets(rect(node), caption),
             });
         }
-        const fixed = {
-            badge: rect(document.querySelector(".pack-stage")),
-            clock: rect(document.querySelector(".pack-clock")),
-            date: rect(document.querySelector(".pack-date")),
-            gear: rect(document.querySelector(".corner-control")),
+        const parts = {
+            badge: document.querySelector(".pack-stage"),
+            clock: document.querySelector(".pack-clock"),
+            date: document.querySelector(".pack-date"),
+            gear: document.querySelector(".corner-control"),
         };
-        const overlaps = Object.entries(fixed)
-            .filter(([, box]) => box && meets(box, area))
+        const fixed = Object.fromEntries(
+            Object.entries(parts).map(([name, node]) => [name, rect(node)]),
+        );
+        // A part that steps aside for a full-screen surface is hidden.
+        const hidden = Object.entries(parts)
+            .filter(
+                ([, node]) =>
+                    node && getComputedStyle(node).visibility === "hidden",
+            )
             .map(([name]) => name);
+        const overlaps = Object.entries(fixed)
+            .filter(
+                ([name, box]) =>
+                    box && !hidden.includes(name) && meets(box, area),
+            )
+            .map(([name]) => name);
+        // The shown picture's element and the part of it the picture draws
+        // in, from its natural size and object-fit (cover or contain).
+        const image = surface.querySelector(
+            ".echo-gallery-image:not([hidden])",
+        );
+        let picture = null;
+        if (image) {
+            const box = rect(image);
+            const fit = getComputedStyle(image).objectFit;
+            const scale = (fit === "cover" ? Math.max : Math.min)(
+                box.width / image.naturalWidth,
+                box.height / image.naturalHeight,
+            );
+            const drawn = {
+                width: image.naturalWidth * scale,
+                height: image.naturalHeight * scale,
+            };
+            picture = {
+                box,
+                fit,
+                drawn: {
+                    x: box.x + (box.width - drawn.width) / 2,
+                    y: box.y + (box.height - drawn.height) / 2,
+                    ...drawn,
+                },
+            };
+        }
         const stage = document.querySelector(".pack-stage");
         const style = getComputedStyle(surface);
         return {
@@ -213,6 +254,15 @@ export function surfaceRubric(page) {
                 : 0,
             texts,
             overlaps,
+            hidden,
+            full: !!root?.matches("echo-gallery, echo-web-video, echo-map"),
+            viewport: {
+                x: 0,
+                y: 0,
+                width: innerWidth,
+                height: innerHeight,
+            },
+            picture,
             badge: fixed.badge,
             closeInside: inside(
                 rect(surface.querySelector(".surface-close")),
@@ -286,6 +336,12 @@ export async function assertRubric(page, name, { texts = true } = {}) {
         );
     }
     assert.deepEqual(numbers.overlaps, [], `${name}: the surface overlaps`);
+    // A picture, video or map is the whole screen and every fixed part steps
+    // aside (owner 2026-12-04); a text surface hides nothing.
+    if (numbers.full) {
+        assert.deepEqual(numbers.surface, numbers.viewport, `${name}: full`);
+        assert.deepEqual(numbers.hidden, ["badge", "clock", "date", "gear"]);
+    } else assert.deepEqual(numbers.hidden, [], `${name}: nothing hidden`);
     assert.ok(numbers.closeInside, `${name}: the close control is inside`);
     assert.deepEqual(numbers.theme, numbers.pack, `${name}: the pack's theme`);
     assert.equal(numbers.errors, 0, `${name}: an error element shows`);

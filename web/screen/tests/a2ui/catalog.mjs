@@ -8,9 +8,9 @@ import assert from "node:assert/strict";
 import { packPage, send } from "../packs/page.mjs";
 import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
 
-const ECHO = "urn:portos:echo:a2ui:catalog:v1";
+export const ECHO = "urn:portos:echo:a2ui:catalog:v1";
 
-async function open(t, { key } = {}) {
+export async function open(t, { key } = {}) {
     const page = await packPage(t);
     await page.evaluate((key) => {
         window.posts = [];
@@ -36,7 +36,7 @@ async function open(t, { key } = {}) {
     return page;
 }
 
-const a2ui = (page, message) =>
+export const a2ui = (page, message) =>
     page.evaluate(
         (data) =>
             window.streams
@@ -45,7 +45,7 @@ const a2ui = (page, message) =>
         JSON.stringify({ version: "1.0", ...message }),
     );
 
-const create = (surfaceId, components, dataModel) => ({
+export const create = (surfaceId, components, dataModel) => ({
     createSurface: { surfaceId, catalogId: ECHO, components, dataModel },
 });
 
@@ -54,7 +54,7 @@ const create = (surfaceId, components, dataModel) => ({
  * paused, so waitForFunction's frame polling never runs again: this asks,
  * then lets 50 ms of page time pass, up to 10 s of page time.
  */
-async function until(page, predicate, arg) {
+export async function until(page, predicate, arg) {
     for (let i = 0; i < 200; i++) {
         if (await page.evaluate(predicate, arg)) return;
         await page.clock.runFor(50);
@@ -81,7 +81,7 @@ const call = (page, surfaceId, name, id) =>
         },
     });
 
-const picture = (colour) =>
+export const picture = (colour) =>
     "data:image/svg+xml," +
     encodeURIComponent(
         `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="${colour}"/></svg>`,

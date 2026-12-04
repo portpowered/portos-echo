@@ -1,6 +1,7 @@
 /* The open A2UI surface (design 2026-12-02-a2ui-screen.md, section 4.3).
    The page sets its rectangle; the face shrinks to a badge in the top-left
-   corner while it is open. The pack's colours arrive as the A2UI custom
+   corner while it is open. A picture, video or map takes the whole screen
+   instead (the last rules). The pack's colours arrive as the A2UI custom
    properties on .pack-surface; text is at least 20 px, titles 28 px. */
 .pack-surface {
     --a2ui-color-background: #101827;
@@ -74,4 +75,50 @@
     transform: none !important;
     border-radius: 12px;
     z-index: 3 !important;
+}
+/* A picture, a video or a map takes the whole screen (owner request
+   2026-12-04). While one of our catalog's full-bleed components is the open
+   surface's root, the surface covers the page edge to edge, over the page's
+   inline rectangle and above every pack layer, with no frame. The face, the
+   clock, the date, every other pack overlay and the gear step aside; the
+   captions strip, the system grip and band and the page's status line stay
+   above it. A covering state (an emote, a card) removes .surface-open and a
+   closed surface leaves the page, so every part comes back as it was. Text
+   surfaces keep the badge layout above. */
+.surface-open
+    > .pack-surface:has(
+        > a2ui-surface > :is(echo-gallery, echo-web-video, echo-map)
+    ) {
+    inset: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none;
+    z-index: 10;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+}
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )
+    > :not(.pack-surface),
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )::before,
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )::after,
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )
+    ~ .corner-control {
+    visibility: hidden !important;
 }

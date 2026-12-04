@@ -1,7 +1,9 @@
 // Where an open surface goes (design 2026-12-02-a2ui-screen.md, section 4.3).
 // The pack's face shrinks to a badge in the top-left corner; the surface
 // takes the rest of the screen below the badge and the gear, and stops short
-// of the pack's clock and date, whichever edge they sit on.
+// of the pack's clock and date, whichever edge they sit on. A surface whose
+// root is a Gallery, WebVideo or Map ignores this rectangle: it is the whole
+// screen (surface.css).
 
 export interface Rect {
     x: number;
