@@ -10,7 +10,6 @@ mod startup;
 pub(super) mod wake;
 pub(super) mod wire;
 
-use echo_live::fake::FakeLive;
 use serde_json::{Value, json};
 
 use super::super::{
@@ -23,7 +22,6 @@ pub struct Runtime {
     pub(super) plays: Vec<Value>,
     pub(super) clip: Option<Value>,
     pub(super) bridge: Option<Process>,
-    live: Option<FakeLive>,
     pub(super) spoof_port: Option<u16>,
     spoof: Option<echo_spoof_mcp::Spoof>,
     real_config: Option<PathBuf>,
@@ -209,9 +207,6 @@ impl Runtime {
         failures.extend(self.close_remote(artifacts).await);
         failures.extend(self.summary(artifacts).err());
         failures.extend(self.close_spoof(artifacts).await.err());
-        if let Some(live) = self.live.take() {
-            live.shutdown().await;
-        }
         for path in [root.join("configured.private"), self.trace_path.clone()] {
             let result = if path.is_dir() {
                 std::fs::remove_dir_all(path)
@@ -234,7 +229,7 @@ impl Runtime {
     }
 }
 
-/// One fake-Live run ends with its single reply. Startup phases keep this too.
+/// The base observation window: startup phases and each wake wait at most this long.
 pub(super) const OBSERVATION: Duration = Duration::from_secs(20);
 
 /// How long one reply, screen or trace observation may wait for its run.
@@ -244,10 +239,7 @@ pub(super) const OBSERVATION: Duration = Duration::from_secs(20);
 /// window once more, never past `voice.session_max_seconds`. Measured on the
 /// Echo on 2026-11-18 at the default 15 s: `wyoming.run_started` at 15.2 s and
 /// `wyoming.run_ended` at 43.2 s, a 28 s run that the fixed 20 s missed.
-pub(super) fn observation(real: bool, config: &str) -> Result<Duration, String> {
-    if !real {
-        return Ok(OBSERVATION);
-    }
+pub(super) fn observation(config: &str) -> Result<Duration, String> {
     let voice = echo_config::BridgeConfig::from_toml_str(config)
         .map_err(|_| "device: invalid effective configuration")?
         .voice;
@@ -302,11 +294,11 @@ mod tests {
         let result = controlled(
             async {
                 tokio::time::advance(Duration::from_millis(3)).await;
-                state.next("fake_live_bind");
-                tokio::time::advance(Duration::from_millis(7)).await;
                 state.next("bridge_spawn");
-                tokio::time::advance(Duration::from_millis(11)).await;
+                tokio::time::advance(Duration::from_millis(7)).await;
                 state.next("bridge_ready");
+                tokio::time::advance(Duration::from_millis(11)).await;
+                state.next("wyoming_connect");
                 std::future::pending::<Result<(), String>>().await
             },
             None,
@@ -314,7 +306,7 @@ mod tests {
         .await;
         assert_eq!(
             state.error(result.unwrap_err()),
-            "device: observation timed out; phase=bridge_ready; elapsed_ms=20000; completed=[config_stage:3ms,fake_live_bind:7ms,bridge_spawn:11ms]"
+            "device: observation timed out; phase=wyoming_connect; elapsed_ms=20000; completed=[config_stage:3ms,bridge_spawn:7ms,bridge_ready:11ms]"
         );
     }
 
@@ -329,7 +321,7 @@ mod tests {
             runtime.startup_result(Err("device: observation timed out".into())),
             Err("device: observation timed out; phase=config_stage; elapsed_ms=4; completed=[]".into())
         );
-        runtime.phase("fake_live_bind").unwrap();
+        runtime.phase("bridge_spawn").unwrap();
         runtime.startup = Some(Startup::new("bridge_spawn"));
         tokio::time::advance(Duration::from_millis(2)).await;
         runtime.phase("bridge_ready").unwrap();
@@ -413,7 +405,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn device_observation_window_is_20s_for_fake_live_and_follows_the_voice_config_for_real_live() {
+    async fn device_observation_window_follows_the_voice_config_for_real_live() {
         let base = include_str!("../../../../../examples/bridge.example.toml");
         let voice = |listen: u32, max: u32| {
             base.replace(
@@ -422,17 +414,20 @@ mod tests {
             )
             .replace("session_max_seconds = 600", &format!("session_max_seconds = {max}"))
         };
-        assert_eq!(observation(false, base), Ok(Duration::from_secs(20)));
-        assert_eq!(observation(false, "not toml"), Ok(Duration::from_secs(20)));
-        assert_eq!(observation(true, base), Ok(Duration::from_secs(50)));
-        assert_eq!(observation(true, &voice(3, 30)), Ok(Duration::from_secs(26)));
-        assert_eq!(observation(true, &voice(300, 400)), Ok(Duration::from_secs(420)));
+        assert_eq!(observation(base), Ok(Duration::from_secs(50)));
+        assert_eq!(observation(&voice(3, 30)), Ok(Duration::from_secs(26)));
+        assert_eq!(observation(&voice(300, 400)), Ok(Duration::from_secs(420)));
         assert_eq!(
-            observation(true, "not toml"),
+            observation("not toml"),
             Err("device: invalid effective configuration".into())
         );
-        // The measured real run: 28 s from the wake to wyoming.run_ended.
-        for (real, expected) in [(true, Ok(28_000)), (false, Err("device: observation timed out".into()))] {
+        // The measured real run: 28 s from the wake to wyoming.run_ended; the
+        // 20 s base window alone misses it.
+        let real = observation(base).unwrap();
+        for (window, expected) in [
+            (real, Ok(28_000)),
+            (OBSERVATION, Err("device: observation timed out".into())),
+        ] {
             let began = tokio::time::Instant::now();
             let result = observed(
                 async {
@@ -440,13 +435,13 @@ mod tests {
                     Ok(began.elapsed().as_millis())
                 },
                 None,
-                observation(real, base).unwrap(),
+                window,
             )
             .await;
             assert_eq!(result, expected);
         }
         let began = tokio::time::Instant::now();
-        let window = observation(true, base).unwrap();
+        let window = observation(base).unwrap();
         let silent = observed(std::future::pending::<Result<(), String>>(), None, window).await;
         assert_eq!(silent, Err("device: observation timed out".into()));
         assert_eq!(began.elapsed(), Duration::from_secs(50));

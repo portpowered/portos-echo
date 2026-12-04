@@ -10,7 +10,6 @@ use tokio::{
 
 fn options(root: &std::path::Path) -> Options {
     Options {
-        live: crate::lab_run::run_options::Live::Fake,
         wake_clip: None,
         sim: false,
         bridge: None,

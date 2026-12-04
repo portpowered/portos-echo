@@ -14,9 +14,7 @@ fn device_unsafe_or_unreadable_config_never_invokes_bench_tools() {
         Some(original.replace("daily_request_cap = 500", "unexpected_field = 8")),
         Some(original.replace("daily_request_cap = 500", "daily_request_cap = \"invalid\"")),
         Some(original.replace("host = \"127.0.0.1\"", "host = \"localhost\"")),
-        Some(original.replace("http://127.0.0.1:18080/mcp", "https://mcp.example.invalid/mcp")), // lint-rules: allow-literal inert rejected config; no tool is invoked
         Some(original.replace("auth = \"none\"", "auth = \"bearer_file\"")),
-        Some(format!("{original}\n[muse]\n")),
     ] {
         let session = Session::new(&json!({}));
         let expected = if template.is_none() {
@@ -52,6 +50,8 @@ fn device_unsafe_or_unreadable_config_never_invokes_bench_tools() {
                 "python3",
                 "--out",
                 "artifacts",
+                "--live",
+                "real",
             ])
             .output()
             .unwrap();
@@ -105,7 +105,21 @@ pub(crate) fn configured(session: &Session, steps: &serde_json::Value) -> std::p
     let path = session.0.join("one.yaml");
     let scenario = std::fs::read_to_string(&path).unwrap().replace("\"B0\"", "\"M1\"");
     std::fs::write(path, scenario).unwrap();
-    session.run_command(&["--bridge", FAKE, "--bridge-config", "bridge.toml"])
+    session.run_command(&["--bridge", FAKE, "--bridge-config", "bridge.toml", "--live", "real"])
+}
+
+#[test]
+fn device_configured_run_without_real_live_is_refused_before_effects() {
+    let session = Session::new(&json!({"real_config":true}));
+    // Writes the nomination and an M1 scenario; the real-Live command itself is not run.
+    drop(configured(&session, &json!([{ "say":"utterance.wav" }])));
+    let output = session.run(&["--bridge", FAKE, "--bridge-config", "bridge.toml"]);
+    failed(
+        &output,
+        "device: the fake-Live device lane is retired; use --live real with --bridge-config",
+    );
+    assert_eq!(session.operations(), Vec::<String>::new());
+    assert!(!session.0.join("artifacts").exists());
 }
 
 #[test]
@@ -126,8 +140,8 @@ fn device_schema_rejection_precedes_even_the_projection_child() {
             &command.output().unwrap(),
             "device: invalid or unsafe nominated bridge configuration",
         );
-        // Every nominated executable, including the projection helper, writes
-        // this ledger. Rejection must happen before any of them is launched.
+        // Every nominated executable writes this ledger. Rejection must happen
+        // before any of them is launched.
         assert_eq!(session.operations(), Vec::<String>::new());
         assert!(!session.0.join("artifacts").exists());
     }

@@ -3,6 +3,7 @@ use super::fixture::embedded_voice::EmbeddedVoice;
 use super::*;
 use echo_mcp_auth::mock::Mock;
 
+mod cli_failures;
 mod replacement;
 pub(super) use replacement::{controlled_grant, replacement_grant};
 

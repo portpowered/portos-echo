@@ -10,7 +10,7 @@ impl Runtime {
     ) -> Result<(), String> {
         for path in &options.scenarios {
             if crate::lab_validate::load(path)?["id"] == "m5-port-os-link" {
-                if options.on_device.is_none() || !options.live_real() || options.wake_clip.is_none() {
+                if options.on_device.is_none() || options.wake_clip.is_none() {
                     return Err(
                         "device: M5 requires --device-bridge, --live real and --wake-clip naming only Echo test light"
                             .into(),

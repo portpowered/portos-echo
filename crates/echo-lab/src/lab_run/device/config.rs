@@ -14,7 +14,7 @@ pub fn load(options: &Options) -> Result<Option<String>, String> {
     let contents =
         std::fs::read_to_string(path).map_err(|_| "device: invalid or unsafe nominated bridge configuration")?;
     let config = echo_config::BridgeConfig::from_toml_str(&contents).map_err(|error| {
-        if options.live_real() && error.to_string().contains("secrets go in files, not config") {
+        if error.to_string().contains("secrets go in files, not config") {
             "device: inline secret in bridge configuration"
         } else {
             "device: invalid or unsafe nominated bridge configuration"
@@ -27,11 +27,10 @@ pub fn load(options: &Options) -> Result<Option<String>, String> {
         setup::port(&config)?;
     }
     let settings = voice::collect(options)?;
-    if options.live_real() {
-        real::separate(&config, path, &options.out)?;
-        if settings.is_empty() {
-            return Ok(Some(contents));
-        }
+    // Every configured device run is real Live (A5): pass the nomination through, or overlay only voice.
+    real::separate(&config, path, &options.out)?;
+    if settings.is_empty() {
+        return Ok(Some(contents));
     }
     let bytes = run_command::controlled(
         Path::new(&options.python),
@@ -40,7 +39,7 @@ pub fn load(options: &Options) -> Result<Option<String>, String> {
             include_str!("config.py").into(),
             path.to_string_lossy().into_owned(),
             serde_json::to_string(&settings).map_err(|_| "device: cannot encode voice settings")?,
-            if options.live_real() { "real" } else { "fake" }.into(),
+            "real".into(),
         ],
         std::time::Instant::now() + std::time::Duration::from_secs(5),
         options.cancel.as_deref(),
@@ -51,27 +50,8 @@ pub fn load(options: &Options) -> Result<Option<String>, String> {
     let derived = value["toml"].as_str().ok_or("device: missing configuration result")?;
     echo_config::BridgeConfig::from_toml_str(derived)
         .map_err(|error| format!("device: invalid projected configuration: {error}"))?;
-    if options.live_real() {
-        voice::validate(&contents, derived, &settings)?;
-    }
+    voice::validate(&contents, derived, &settings)?;
     Ok(Some(derived.to_owned()))
-}
-
-pub fn stage(root: &Path, contents: &str) -> Result<(), String> {
-    let directory = root.join("configured.private");
-    std::fs::create_dir(&directory).map_err(|_| "device: cannot create private configuration")?;
-    for (name, contents) in [
-        ("bridge.toml", contents),
-        ("credential", "synthetic-local-api"),
-        ("pairing", "synthetic-local-screen"),
-    ] {
-        write_private(&directory.join(name), contents)?;
-        if name == "bridge.toml" {
-            echo_config::BridgeConfig::load(directory.join(name))
-                .map_err(|_| "device: invalid staged configuration")?;
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn write_private(path: &Path, contents: &str) -> Result<(), String> {
@@ -91,46 +71,6 @@ pub(super) fn write_private(path: &Path, contents: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    #[test]
-    fn device_staging_revalidates_before_writing_synthetic_inputs() {
-        let root = tempfile::tempdir().unwrap();
-        let contents = include_str!("../../../../../examples/bridge.example.toml")
-            .replace("daily_request_cap = 500", "daily_request_cap = -1");
-        assert_eq!(
-            stage(root.path(), &contents),
-            Err("device: invalid staged configuration".into())
-        );
-        let directory = root.path().join("configured.private");
-        assert_eq!(
-            std::fs::read_to_string(directory.join("bridge.toml")).unwrap(),
-            contents
-        );
-        assert!(!directory.join("credential").exists());
-        assert!(!directory.join("pairing").exists());
-    }
-
-    #[test]
-    fn device_staging_preserves_valid_configuration_without_reading_credential_paths() {
-        let root = tempfile::tempdir().unwrap();
-        let contents = include_str!("../../../../../examples/bridge.example.toml");
-        stage(root.path(), contents).unwrap();
-        let directory = root.path().join("configured.private");
-        assert_eq!(
-            std::fs::read_to_string(directory.join("bridge.toml")).unwrap(),
-            contents
-        );
-        assert_eq!(
-            std::fs::read_to_string(directory.join("credential")).unwrap(),
-            "synthetic-local-api"
-        );
-        assert_eq!(
-            std::fs::read_to_string(directory.join("pairing")).unwrap(),
-            "synthetic-local-screen"
-        );
-        assert!(!root.path().join("credentials").exists());
-    }
 
     const REFUSAL: &str = "device: invalid or unsafe nominated bridge configuration";
 
@@ -150,35 +90,8 @@ mod tests {
             .join("\n")
     }
 
-    fn options(path: &Path) -> Options {
-        Options {
-            live: crate::lab_run::run_options::Live::Fake,
-            bridge_config: Some(path.to_owned()),
-            python: "python3".into(),
-            wake_clip: None,
-            sim: false,
-            bridge: None,
-            on_device: None,
-            scenarios: Vec::new(),
-            port: PathBuf::default(),
-            adb: PathBuf::default(),
-            stt: PathBuf::default(),
-            ring: String::new(),
-            out: PathBuf::default(),
-            keep_audio: false,
-            speech: None,
-            cancel: None,
-            operator_confirm: None,
-            allow_quiet_hours: false,
-        }
-    }
-
     // T3: real Python/filesystem, synthetic inputs only. The audit hook observes
     // opens and directory access independently of the sentinel equality check.
-    fn observed_projection(path: &Path, home: &Path) -> serde_json::Value {
-        observed_config(path, home, "{}", "fake")
-    }
-
     #[allow(clippy::disallowed_methods, reason = "Host time for test")]
     fn observed_config(path: &Path, home: &Path, settings: &str, mode: &str) -> serde_json::Value {
         let observer = r"
@@ -206,7 +119,7 @@ print(json.dumps(dict(status=status, stdout=stdout.getvalue(),
                       stderr=stderr.getvalue(), accesses=accesses)))
 ";
         let bytes = run_command::controlled(
-            Path::new(&options(path).python),
+            Path::new("python3"),
             &[
                 "-c".into(),
                 observer.into(),
@@ -223,107 +136,30 @@ print(json.dumps(dict(status=status, stdout=stdout.getvalue(),
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    fn assert_refused(path: &Path, home: &Path, run: &Path) {
-        let result = load(&options(path));
-        if let Ok(Some(contents)) = &result {
-            stage(run, contents).unwrap();
-        }
-        assert_eq!(result, Err(REFUSAL.into()));
-        assert!(!run.join("configured.private").exists());
-        let observed = observed_projection(path, home);
-        assert_eq!(observed["status"], 1);
-        assert_eq!(observed["stdout"], "");
-        assert_eq!(observed["stderr"], format!("{REFUSAL}\n"));
-        assert_eq!(observed["accesses"], serde_json::json!([]));
-    }
-
     #[test]
-    fn t3_device_config_refuses_codex_home_without_access_or_staging() {
+    fn t3_device_config_projection_without_real_live_is_refused_before_any_access() {
         let root = tempfile::tempdir().unwrap();
-        let home = tempfile::tempdir().unwrap();
+        let protected = root.path().join("protected");
+        std::fs::create_dir(&protected).unwrap();
         let sentinel = b"inert synthetic sentinel\n";
-        let auth = home.path().join("auth.json");
-        std::fs::write(&auth, sentinel).unwrap();
-        let before: Vec<_> = std::fs::read_dir(home.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
+        std::fs::write(protected.join("auth.json"), sentinel).unwrap();
         let path = root.path().join("nomination.toml");
-        let home_value = serde_json::to_string(&home.path().to_string_lossy()).unwrap();
-        let contents = format!("{}\n[codex]\nhome = {home_value}\n", nomination());
-        // Ensure this reaches the projector, rather than failing schema validation.
-        echo_config::BridgeConfig::from_toml_str(&contents).unwrap();
-        std::fs::write(&path, contents).unwrap();
-        assert_refused(&path, home.path(), root.path());
-        assert_eq!(std::fs::read(auth).unwrap(), sentinel);
-        let after: Vec<_> = std::fs::read_dir(home.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(before, after);
-    }
-
-    #[test]
-    fn t3_device_config_refuses_nonexistent_codex_home_and_mcp_state() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("absent-home");
-        let value = serde_json::to_string(&home.to_string_lossy()).unwrap();
-        let path = root.path().join("nomination.toml");
-        for contents in [
-            format!("{}\n[codex]\nhome = {value}\n", nomination()),
-            nomination().replace("[[mcp.server]]", &format!("[mcp]\nstate_dir = {value}\n[[mcp.server]]")),
-        ] {
+        let home = serde_json::to_string(&protected.to_string_lossy()).unwrap();
+        for contents in [nomination(), format!("{}\n[codex]\nhome = {home}\n", nomination())] {
             echo_config::BridgeConfig::from_toml_str(&contents).unwrap();
-            std::fs::write(&path, contents).unwrap();
-            assert_refused(&path, &home, root.path());
-            assert!(!home.exists());
+            std::fs::write(&path, &contents).unwrap();
+            for mode in ["fake", "projection"] {
+                let observed = observed_config(&path, root.path(), "{}", mode);
+                assert_eq!(observed["status"], 1, "mode={mode}");
+                assert_eq!(observed["stdout"], "");
+                assert_eq!(observed["stderr"], format!("{REFUSAL}\n"));
+                // Refused before the nomination or anything it names is opened.
+                assert_eq!(observed["accesses"], serde_json::json!([]));
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
         }
-    }
-
-    fn assert_safe_projection(contents: &str, model: Option<&str>) {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("nomination.toml");
-        std::fs::write(&path, contents).unwrap();
-        let projected = load(&options(&path)).unwrap().unwrap();
-        let actual = echo_config::BridgeConfig::from_toml_str(&projected).unwrap();
-        let mut expected = echo_config::BridgeConfig::from_toml_str(contents).unwrap();
-        expected.live.mode = echo_config::LiveMode::ApiKey;
-        expected.live.credential_file = "credential".into();
-        expected.live.voice = Some("alloy".into());
-        expected.live.session_idle_seconds = 0;
-        expected.screen.listen = "127.0.0.1:0".parse().unwrap();
-        expected.screen.pairing_token_file = "pairing".into();
-        expected.audit.log_dir = "audit".into();
-        assert_eq!(actual, expected);
-        assert_eq!(actual.codex.home, None);
-        assert_eq!(actual.codex.model.as_deref(), model);
-        stage(root.path(), &projected).unwrap();
-        let directory = root.path().join("configured.private");
-        assert_eq!(
-            std::fs::read_to_string(directory.join("bridge.toml")).unwrap(),
-            projected
-        );
-        assert_eq!(
-            std::fs::read_to_string(directory.join("credential")).unwrap(),
-            "synthetic-local-api"
-        );
-        assert_eq!(
-            std::fs::read_to_string(directory.join("pairing")).unwrap(),
-            "synthetic-local-screen"
-        );
-        assert_eq!(std::fs::read_dir(directory).unwrap().count(), 3);
-        assert!(!root.path().join("credentials").exists());
-    }
-
-    #[test]
-    fn t3_device_config_without_codex_preserves_safe_projection_and_stage() {
-        assert_safe_projection(&nomination(), None);
-    }
-
-    #[test]
-    fn t3_device_config_preserves_home_free_codex_settings() {
-        let contents = format!("{}\n[codex]\nmodel = \"synthetic-model\"\n", nomination());
-        assert_safe_projection(&contents, Some("synthetic-model"));
+        assert_eq!(std::fs::read(protected.join("auth.json")).unwrap(), sentinel);
+        assert_eq!(std::fs::read_dir(protected).unwrap().count(), 1);
     }
 
     #[test]

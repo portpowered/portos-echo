@@ -678,15 +678,16 @@ adb forward tcp:16700 tcp:16700
 
 Copy `examples/bridge.example.toml` outside the repository. In its existing
 `[echo]` table set `host = "127.0.0.1"` and `wyoming_port = 16700`.
-The nominated configuration must use loopback screen and unauthenticated local
-MCP endpoints; it must not nominate real auth state or Muse credentials. Never
-include the operator's Codex home: any `codex.home` key is refused with
-`device: invalid or unsafe nominated bridge configuration`, even if its path
-does not exist. Remove `home` from the disposable nomination before retrying;
-leave the operator home and its `auth.json` untouched. Home-free `[codex]`
-settings may remain. The
-device journey validates it before effects and stages a private synthetic
-configuration. A LAN Echo address is refused with
+A device run with `--bridge-config` always uses real Live and needs `--live real`.
+The fake-Live device lane, which staged a credential-free projection of the
+nomination and bound a loopback fake Live, is retired (A5); without `--live real`
+the run is refused before effects with
+`device: the fake-Live device lane is retired; use --live real with --bridge-config`.
+The bridge runs the nominated configuration as written, or a private copy with
+only the scenario's voice settings overlaid. echo-lab never opens the Codex
+home, MCP state or credential files it names; the configuration and `--out`
+must lie outside them. The device journey validates the nomination before
+effects. A LAN Echo address is refused with
 `device: echo.host must be 127.0.0.1; forward the Echo's Wyoming port with adb forward`.
 
 Supply an operator WAV outside every repository worktree: PCM format 1,
@@ -695,7 +696,7 @@ wake word **Computer** and the intended utterance. No audio is committed.
 
 ```sh
 target/debug/echo-lab run tests/scenarios/m1-hassmic-bridge.yaml \
-  --driver device --bench ring --port /path/to/port --adb /path/to/adb \
+  --driver device --bench ring --live real --port /path/to/port --adb /path/to/adb \
   --stt /path/to/stt --ring "$RING_ENDPOINT" \
   --bridge /path/to/echo-bridge --bridge-config /outside/repository/bridge.toml \
   --wake-clip /outside/repository/computer.wav \
@@ -742,10 +743,10 @@ the hassmic log must still show the link. A wake that hassmic answers with
 `wake word: no Home Assistant link, nothing started` fails with
 `device: wake without a hassmic link`. The wake clip still plays through the Ring.
 
-Under `--live real` each reply, screen and trace observation waits 20 s plus twice
-the effective `voice.session_listen_seconds` (at most `voice.session_max_seconds`),
-50 s by default, because the bridge keeps the run open for a follow-up after its
-reply; fake Live keeps 20 s, and so does bridge startup.
+Each reply, screen and trace observation waits 20 s plus twice the effective
+`voice.session_listen_seconds` (at most `voice.session_max_seconds`), 50 s by
+default, because the bridge keeps the run open for a follow-up after its reply.
+Bridge startup and each wake keep 20 s.
 
 The launcher is a JSON file kept outside the repository. Every device path comes
 from it; the driver holds none.

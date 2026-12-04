@@ -47,19 +47,13 @@ pub fn record(options: &Options, config: Option<&str>, artifacts: &mut Artifacts
     }
     for path in &options.scenarios {
         let scenario = crate::lab_validate::load(path)?;
-        if !admits(&scenario)? && !options.live_real() {
-            continue;
-        }
-        if !options.live_real() {
-            artifacts.device_limits.push("live: fake (not milestone proof)".into());
-        }
+        // Admission errors still refuse; every configured run is real Live (A5).
+        admits(&scenario)?;
         super::super::observations::append(
             artifacts,
             &json!({
-                "event":"device.startup_mode", "step":null,
-                "live":if options.live_real() { "real" } else { "fake" },
-                "limitation":if options.live_real() { "physical proof requires coordinator T5" }
-                    else { "live: fake (not milestone proof)" }
+                "event":"device.startup_mode", "step":null, "live":"real",
+                "limitation":"physical proof requires coordinator T5"
             }),
         )?;
         for (index, _) in scenario["negative"]

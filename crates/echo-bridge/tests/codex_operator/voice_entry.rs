@@ -7,6 +7,10 @@ use tokio::net::TcpListener;
 #[cfg(target_os = "linux")]
 mod auth_mode_isolation;
 #[cfg(target_os = "linux")]
+mod idle_cpu;
+#[cfg(target_os = "linux")]
+mod kill_switch;
+#[cfg(target_os = "linux")]
 mod last_good;
 #[cfg(target_os = "linux")]
 mod portos_freshness;
@@ -121,6 +125,32 @@ async fn t3_embedded_voice_requires_home_and_readable_ca_before_dialing_wyoming(
             0
         );
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "T3 requires a prebuilt embedded echo-bridge"]
+async fn t3_embedded_voice_screen_events_require_the_pairing_token() {
+    let fixture = EmbeddedVoice::new(echo_config::LiveMode::Chatgpt).await;
+    let mut process = Process::spawn(&mut fixture.command());
+    let _satellite = admitted(&fixture, &mut process).await;
+    let address = screen_address(&fixture.root().join("trace"), 0).await.to_string();
+    for url in ["/events", "/events?token=wrong"] {
+        let response = health(&address, "GET", url).await;
+        assert!(
+            response.starts_with("HTTP/1.1 401 Unauthorized\r\n"),
+            "{url}: {response}"
+        );
+        assert_eq!(response.split_once("\r\n\r\n").unwrap().1, "");
+    }
+    let mut screen = bridge_wire_screen::stream(&address).await;
+    assert_eq!(
+        bridge_wire_screen::state(&mut screen).await,
+        json!({"state":"ready","message":"Echo Live ready"})
+    );
+    completed(&mut process, 0, "").await;
+    screen_ended(&mut screen).await;
+    fixture.assert_released();
 }
 
 #[cfg(target_os = "linux")]

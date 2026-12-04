@@ -105,9 +105,9 @@ pub(super) fn receive(socket: &mut BufReader<TcpStream>) -> String {
     header.r#type
 }
 
-fn session_command(session: &Session, id: &str, real: bool) -> Command {
+fn session_command(session: &Session, id: &str) -> Command {
     let path = scenario().parent().unwrap().join(format!("{id}.yaml"));
-    let mut command = voice::budget_command(session, real, &path);
+    let mut command = voice::budget_command(session, &path);
     // The fake Port boundary receives text directly and never calls this service.
     command.args(["--speech-endpoint", "http://127.0.0.1:1", "--speech-model", "synthetic"]);
     command
@@ -115,10 +115,10 @@ fn session_command(session: &Session, id: &str, real: bool) -> Command {
 
 #[test]
 fn t3_device_t5_listen_sessions_execute_authored_speech_with_one_wire_run() {
-    for (id, replies, real) in [("session-two-turns", 2, false), ("session-idle-timeout", 1, true)] {
+    for (id, replies) in [("session-two-turns", 2), ("session-idle-timeout", 1)] {
         let (session, peer) = prepare_session(replies, json!({}));
         let original = fs::read(session.0.join("bridge.toml")).unwrap();
-        let output = session_command(&session, id, real).output().unwrap();
+        let output = session_command(&session, id).output().unwrap();
         peer.join().unwrap();
         assert_eq!(
             output.status.code(),
@@ -196,9 +196,7 @@ fn t3_device_t5_listen_sessions_missing_end_and_late_error_revoke_success() {
         ),
     ] {
         let (session, peer) = prepare_session(1, fixture);
-        let output = session_command(&session, "session-idle-timeout", false)
-            .output()
-            .unwrap();
+        let output = session_command(&session, "session-idle-timeout").output().unwrap();
         peer.join().unwrap();
         failed(&output, error);
         assert_eq!(session.report()["result"], "fail");
