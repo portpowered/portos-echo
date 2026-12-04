@@ -140,7 +140,7 @@ pub(super) struct Tools {
     pub host: Option<Local<Policy<Mcp>>>,
     pub budget: ToolBudget,
     pub(super) skills: RunnerSkills,
-    muse: Option<Arc<crate::bridge_muse::Backend>>,
+    muse: Option<Arc<crate::bridge_muse::Muse>>,
     muse_access: Option<crate::bridge_muse::Access>,
     allowed: Vec<String>,
     server: Option<String>,

@@ -1,83 +1,50 @@
-//! T3: real Settings dispatch and typed Codex catalog across failed replacement recovery.
+//! T3: real Settings dispatch and typed Codex catalog: unpair withdraws Muse from the next generation.
 use super::*;
-use crate::{bridge_settings::SettingsHost, bridge_voice::RuntimeCompletion};
-use echo_config::{EffectiveConfig, MuseConfig, SettingsOverlay};
+use crate::{bridge_muse::PAIRING, bridge_settings::SettingsHost, bridge_voice::RuntimeCompletion};
+use echo_config::{EffectiveConfig, MuseConfig};
+use echo_svc_muse::{fake::FakeMuse, import_pairing};
 
 #[tokio::test]
-async fn t3_settings_muse_clear_withdraws_next_catalog_after_failed_replacement() {
+async fn t3_settings_muse_unpair_withdraws_the_next_catalog() {
     let fixture = Fixture::new(Scenario::MuseReplacement);
+    let fake = FakeMuse::start().await.unwrap();
     let mut startup = settings_startup(&fixture, None);
-    let muse = configure(&fixture, &mut startup);
-    let base = startup.base.clone();
-    let home = base.home.as_ref().unwrap().dir.clone();
+    let muse = configure(&fixture, &fake, &mut startup);
     let trace = fixture.directory.path().join("runtime-muse");
     let mut runtime = Configured::from_effective(startup, trace.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let first = catalog_turn(&fixture, &trace, &mut runtime, None, true).await;
-    assert!(first.restart_requested);
-    let mut retained = first.settings.unwrap();
-    let overlay = std::fs::read_to_string(home.join("settings.toml")).unwrap();
-    assert_eq!(overlay, "[agent]\ndaily_request_cap = 8\n\n[muse]\nenabled = false\n");
-    assert_eq!(base.muse, Some(muse.clone()));
-    assert!(
-        SettingsOverlay::from_toml_str(&overlay)
-            .unwrap()
-            .apply_to(&base)
-            .unwrap()
-            .muse
-            .is_none()
-    );
-    assert!(muse.ca_file.is_file());
-    assert_eq!(std::fs::read(&muse.credential_file).unwrap(), [b'x'; 32]);
-    runtime.replacement_failed(&mut retained).unwrap();
-    let recovered = catalog_turn(&fixture, &trace, &mut runtime, Some(retained), false).await;
-    assert!(!recovered.restart_requested);
-    let events = super::trace(&trace);
-    for event in ["settings.reexec_failed", "settings.restart_recovered"] {
-        assert_eq!(events.iter().filter(|row| row["event"] == event).count(), 1);
-    }
+    assert!(!first.restart_requested);
+    assert!(!muse.state_dir.join(PAIRING).exists());
+    let second = catalog_turn(&fixture, &trace, &mut runtime, first.settings, false).await;
+    assert!(!second.restart_requested);
+    let states: Vec<_> = super::trace(&trace)
+        .into_iter()
+        .filter(|row| row["event"] == "muse.link")
+        .map(|row| row["state"].clone())
+        .collect();
+    assert!(states.contains(&json!("pairingremoved")), "{states:?}");
+    assert_eq!(states.last(), Some(&json!("stopped")));
     writeln!(
         std::io::stdout().lock(),
-        "Muse catalog: ask_muse before=1 after_failed_exec=0; inherited config masked and base files retained"
+        "Muse catalog: ask_muse before=1 after_unpair=0; pairing removed; link states={states:?}"
     )
     .unwrap();
 }
 
-fn configure(fixture: &Fixture, startup: &mut EffectiveConfig) -> MuseConfig {
+fn configure(fixture: &Fixture, fake: &FakeMuse, startup: &mut EffectiveConfig) -> MuseConfig {
     let root = fixture.directory.path();
-    let certificate = std::process::Command::new("openssl")
-        .current_dir(root)
-        .args([
-            "req",
-            "-x509",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:P-256",
-            "-nodes",
-            "-days",
-            "1",
-            "-subj",
-            "/CN=synthetic",
-            "-keyout",
-            "probe-key.pem",
-            "-outform",
-            "DER",
-        ])
-        .output()
-        .unwrap();
-    assert!(certificate.status.success());
     let muse = MuseConfig {
-        url: "https://127.0.0.1:1".into(),
-        ca_file: root.join("owner-ca.der"),
-        credential_file: root.join("owner-muse"),
+        state_dir: root.join("muse"),
+        ca_file: Some(root.join("muse-roots.pem")),
     };
-    std::fs::write(&muse.ca_file, certificate.stdout).unwrap();
-    std::fs::write(&muse.credential_file, [b'x'; 32]).unwrap();
+    std::fs::create_dir(&muse.state_dir).unwrap();
     #[cfg(unix)]
-    for file in [&muse.ca_file, &muse.credential_file] {
+    {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&muse.state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
+    import_pairing(&muse.state_dir.join(PAIRING), &fake.upstream_pairing()).unwrap();
+    std::fs::write(root.join("muse-roots.pem"), fake.roots_pem()).unwrap();
     startup.base.muse = Some(muse.clone());
     startup.config = startup.overlay.apply_to(&startup.base).unwrap();
     muse
@@ -98,8 +65,7 @@ async fn catalog_turn(
         async || Ok(media(&Arc::default())),
         vec![],
         async {
-            // The first journey releases playback and lets the Settings owner
-            // end the generation. Dropping its sender is not a shutdown.
+            // Dropping the sender is not a shutdown.
             if stopping.await.is_err() {
                 std::future::pending::<()>().await;
             }
@@ -108,7 +74,7 @@ async fn catalog_turn(
     ));
     let journey = async {
         let address = screen_address(path, usize::from(!before_clear)).await;
-        let _screen = settings_ready(address, before_clear).await;
+        let _screen = settings_ready(address).await;
         observer.wake("catalog fixture", vec![]);
         while !observer.commands().contains(&Command::Stop) {
             tokio::task::yield_now().await;
@@ -121,11 +87,9 @@ async fn catalog_turn(
         );
         if before_clear {
             clear(address).await;
-            observer.finish(Ok(()));
-        } else {
-            observer.finish(Ok(()));
-            stop.send(()).unwrap();
         }
+        observer.finish(Ok(()));
+        stop.send(()).unwrap();
     };
     let (completion, ()) = Box::pin(tokio::time::timeout(OBSERVATION_TIMEOUT, async {
         tokio::join!(work, journey)
@@ -136,14 +100,9 @@ async fn catalog_turn(
     completion.unwrap()
 }
 
-async fn settings_ready(address: SocketAddr, before_clear: bool) -> Screen {
+async fn settings_ready(address: SocketAddr) -> Screen {
     let mut screen = super::super::super::test_observers::screen_stream(address).await;
-    let message = if before_clear {
-        "Echo Live ready"
-    } else {
-        "Could not restart bridge; saved settings remain pending"
-    };
-    while screen_state(&mut screen).await["message"] != message {}
+    while screen_state(&mut screen).await["message"] != "Echo Live ready" {}
     screen
 }
 
@@ -159,10 +118,9 @@ async fn clear(address: SocketAddr) {
     assert_eq!(receipt.status(), reqwest::StatusCode::OK);
     assert_eq!(
         receipt.json::<Value>().await.unwrap(),
-        json!({"version":2,"restart_pending":true})
+        json!({"version":2,"restart_pending":false})
     );
     let response = client.get(url).query(&[("include_muse", true)]).send().await.unwrap();
     let snapshot: Value = response.json().await.unwrap();
     assert_eq!(snapshot["muse"], json!({"configured":false,"reachability":"unchecked"}));
-    assert_eq!(snapshot["restart_pending"], true);
 }

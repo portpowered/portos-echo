@@ -130,7 +130,6 @@ const RULES: &[Rule] = &[
             "echo-mcp-auth",
             "echo-mcp-client",
             "echo-media",
-            "echo-muse-bridge",
             "echo-screen-server",
             "echo-setup",
             "echo-signin",

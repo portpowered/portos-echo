@@ -1,12 +1,9 @@
 //! The screen's sparse, non-secret overlay. Never rewrites the operator's base.
 use crate::{BridgeConfig, ConfigError, DelegateSpeed, McpAuth, SettingsEndpoint, WebSearch, config_decode::Fields};
-#[path = "config_settings/settings_muse.rs"]
-mod settings_muse;
 #[path = "config_settings/settings_screen.rs"]
 mod settings_screen;
 #[path = "config_settings/settings_validate.rs"]
 mod settings_validate;
-pub use settings_muse::SettingsMuse;
 pub use settings_screen::SettingsScreen;
 use settings_validate::{home_tools, single_server};
 use std::{collections::BTreeMap, io::Read, path::Path};
@@ -23,7 +20,6 @@ pub struct SettingsOverlay {
     daily_cap: Option<u64>,
     tool_cap: Option<u32>,
     options: SettingsOptions,
-    muse: Option<SettingsMuse>,
     endpoint: SettingsEndpoint,
     screen: SettingsScreen,
 }
@@ -77,7 +73,6 @@ impl SettingsOverlay {
             daily_cap,
             tool_cap,
             options: SettingsOptions::default(),
-            muse: None,
             endpoint: SettingsEndpoint::default(),
             screen: SettingsScreen::default(),
         }
@@ -86,12 +81,6 @@ impl SettingsOverlay {
     #[must_use]
     pub fn with_options(mut self, options: SettingsOptions) -> Self {
         self.options = options;
-        self
-    }
-
-    #[must_use]
-    pub fn with_muse(mut self, muse: Option<SettingsMuse>) -> Self {
-        self.muse = muse;
         self
     }
 
@@ -165,12 +154,13 @@ impl SettingsOverlay {
             mcp.finish()?;
         }
         if let Some(mut muse) = fields.section("muse")? {
-            let enabled = muse.optional("enabled")?;
-            let url = muse.optional("url")?;
-            let ca_file = muse.optional("ca_file")?;
-            let credential_file = muse.optional("credential_file")?;
+            // Daemon-era connections and clears no longer apply: Muse is on when the
+            // base names its state directory and an operator has imported a pairing.
+            muse.discard("enabled");
+            muse.discard("url");
+            muse.discard("ca_file");
+            muse.discard("credential_file");
             muse.finish()?;
-            result.muse = Some(SettingsMuse::from_fields(enabled, url, ca_file, credential_file)?);
         }
         if let Some(mut endpoint) = fields.section("portos_endpoint")? {
             result.endpoint.enabled = endpoint.optional("enabled")?;
@@ -212,9 +202,6 @@ impl SettingsOverlay {
         self.options.apply_to(&mut config)?;
         self.endpoint.apply_to(&mut config.portos_endpoint);
         self.screen.apply_to(&mut config.screen);
-        if let Some(muse) = &self.muse {
-            config.muse = muse.resolve(base.home.as_ref().map(|home| home.dir.as_path()))?;
-        }
         crate::config_validate::validate(&config)?;
         Ok(config)
     }
@@ -229,7 +216,6 @@ impl SettingsOverlay {
             daily_cap: patch.daily_cap.or(self.daily_cap),
             tool_cap: patch.tool_cap.or(self.tool_cap),
             options: self.options.merge(&patch.options),
-            muse: patch.muse.clone().or_else(|| self.muse.clone()),
             endpoint: self.endpoint.merge(&patch.endpoint),
             screen: self.screen.merge(&patch.screen),
         }
@@ -270,9 +256,6 @@ impl SettingsOverlay {
         self.options.encode(&mut tables)?;
         self.endpoint.encode(&mut tables);
         self.screen.encode(&mut tables);
-        if let Some(muse) = &self.muse {
-            tables.insert("muse", muse.encode());
-        }
         let mut root: BTreeMap<&str, toml::Value> = tables
             .into_iter()
             .map(|(key, table)| {

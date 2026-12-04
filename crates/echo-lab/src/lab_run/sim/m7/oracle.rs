@@ -38,7 +38,7 @@ pub fn observe(world: &World, negative: bool) -> Result<Value, String> {
     }
     native_tool(records, run, delegation, status)?;
     ordering(records)?;
-    let (session, deadline) = gadget(world, task, delegation)?;
+    let (session, deadline) = gadget(world, task, negative)?;
     let report = report(&world.muse.reports, task, negative)?;
     let text = dialogue(world, delegation, negative)?;
     playback(world, run)?;
@@ -51,7 +51,7 @@ pub fn observe(world: &World, negative: bool) -> Result<Value, String> {
         "report_task_id":report,"transcript":text,"delegation_count":1,"muse_submit_count":1,
         "progress_count":progress,"terminal_count":1,"completed_count":usize::from(!negative),
         "failed_count":usize::from(negative),"spoken_reply_count":1,"commentary_count":commentary_count,
-        "gadget_submit_count":world.muse.calls.len(),"report_accepted_count":world.muse.reports.len(),
+        "gadget_submit_count":world.muse.prompts.len(),"report_accepted_count":world.muse.reports.len(),
         "report_attempt_count":world.muse.reports.len(),"reply_pcm_bytes":world.playback["pcm_bytes"],
         "audibility":world.audibility,"ui_states":world.ui_states,
         "client_tool_call_count":world.tool_calls,"responses_request_count":world.dialogue["external"],
@@ -175,46 +175,39 @@ fn ordering(records: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-fn gadget(world: &World, task: &str, delegation: &str) -> Result<(String, u64), String> {
-    let calls = &world.muse.calls;
-    if calls.len() != 1 {
-        return Err(format!("m7 gadget submits: expected 1; observed {}", calls.len()));
+/// The fake gadget saw one prompt for the admitted task; the negative case also
+/// proves the deadline the link stored, relative to its controlled clock.
+fn gadget(world: &World, task: &str, negative: bool) -> Result<(String, Value), String> {
+    let prompts = &world.muse.prompts;
+    if prompts.len() != 1 {
+        return Err(format!("m7 gadget prompts: expected 1; observed {}", prompts.len()));
     }
     let record = &world.muse.admission;
-    equal("daemon task ID", &record["task_id"], &json!(task))?;
-    equal(
-        "daemon delegation ID",
-        &record["task"]["delegation_id"],
-        &json!(delegation),
-    )?;
-    let deadline = record["task"]["deadline_seconds"]
-        .as_u64()
-        .filter(|seconds| (5..=10).contains(seconds))
-        .ok_or("m7: invalid admitted deadline")?;
-    equal(
-        "daemon absolute deadline",
-        &record["deadline_unix_seconds"],
-        &json!(100 + deadline),
-    )?;
-    let argv = calls[0]["argv"]
-        .as_array()
-        .filter(|a| a.len() == 6)
-        .ok_or("m7: invalid gadget argv")?;
-    equal("gadget command", &argv[0], &json!("send-user-msg"))?;
-    equal("gadget session option", &argv[1], &json!("--session-id"))?;
-    equal("gadget wait option", &argv[3], &json!("--wait"))?;
-    equal("gadget wait", &argv[4], &json!("1"))?;
-    equal("gadget stdin", &calls[0]["stdin"], &json!(""))?;
-    let session = argv[2]
+    equal("stored task ID", &record["task_id"], &json!(task))?;
+    equal("prompt task ID", &prompts[0]["task_id"], &json!(task))?;
+    let session = prompts[0]["session_id"]
         .as_str()
         .filter(|s| s.len() == 36 && s.as_bytes()[14] == b'4')
         .ok_or("m7: invalid gadget session")?;
-    equal("gadget-to-daemon session", &record["session_id"], &json!(session))?;
+    equal("prompt-to-store session", &record["session_id"], &json!(session))?;
     let expected = format!(
         "Run the test job\nContext: null\nTask ID: {task}\nWhen you are finished, call the echo.report.result command with task_id {task}, status completed or failed, and a short summary. Do not report success any other way."
     );
-    equal("gadget request and correlation", &argv[5], &json!(expected))?;
-    Ok((session.into(), deadline))
+    equal(
+        "gadget request and correlation",
+        &prompts[0]["message"],
+        &json!(expected),
+    )?;
+    if !negative {
+        return Ok((session.into(), Value::Null));
+    }
+    let deadline = record["deadline_unix_seconds"]
+        .as_u64()
+        .zip(world.muse.clock)
+        .and_then(|(deadline, clock)| deadline.checked_sub(clock))
+        .filter(|seconds| (5..=10).contains(seconds))
+        .ok_or("m7: invalid admitted deadline")?;
+    Ok((session.into(), json!(deadline)))
 }
 
 fn report(reports: &[Value], task: &str, negative: bool) -> Result<String, String> {
@@ -228,11 +221,12 @@ fn report(reports: &[Value], task: &str, negative: bool) -> Result<String, Strin
     if negative {
         return Ok(String::new());
     }
-    equal("report exit", &reports[0]["exit"], &json!(0))?;
-    equal("report stderr", &reports[0]["stderr"], &json!(""))?;
-    let ack: Value = serde_json::from_str(reports[0]["stdout"].as_str().ok_or("m7: missing handler stdout")?)
-        .map_err(|_| "m7: invalid report acknowledgement")?;
-    equal("report acknowledgement", &ack, &json!({"accepted":true,"task_id":task}))?;
+    equal("report result", &reports[0]["ok"], &json!(true))?;
+    equal(
+        "report acknowledgement",
+        &reports[0]["payload"],
+        &json!({"accepted":true,"task_id":task}),
+    )?;
     Ok(task.into())
 }
 

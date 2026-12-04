@@ -5598,6 +5598,7 @@ dependencies = [
  "echo-sub-session",
  "echo-sub-tools",
  "echo-sub-trace",
+ "echo-svc-muse",
  "echo-svc-trace",
  "echo-wyoming",
  "futures-util",
@@ -5754,6 +5755,7 @@ dependencies = [
  "echo-mcp-auth",
  "echo-screen-contract",
  "echo-spoof-mcp",
+ "echo-svc-muse",
  "echo-wyoming",
  "jsonschema",
  "p256 0.14.0",
@@ -5818,29 +5820,6 @@ dependencies = [
  "rubato 5.0.0",
  "tokio",
  "webrtc",
-]
-
-[[package]]
-name = "echo-muse-bridge"
-version = "0.1.0"
-dependencies = [
- "axum",
- "echo-agent-api",
- "echo-contracts",
- "getrandom 0.4.2",
- "hyper",
- "hyper-util",
- "rcgen",
- "reqwest 0.12.28",
- "rustls",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-rustls",
- "uuid",
 ]
 
 [[package]]
@@ -5990,6 +5969,7 @@ dependencies = [
  "base64 0.23.0",
  "echo-agent-api",
  "echo-contracts",
+ "echo-svc-muse",
  "futures-util",
  "hex",
  "rcgen",

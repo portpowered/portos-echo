@@ -57,7 +57,7 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
 - Port OS permissions use `mcp.scopes` and the `allow_tools` list under `[[mcp.server]]`, bound to the configured
   Port OS server by its `name`. An empty tool list disables all Port OS tools.
 - Port OS endpoint Settings stores `portos_endpoint.enabled` and `portos_endpoint.device_name`.
-- Muse Settings stores an HTTPS origin and references to its private CA and credential files in `[muse]`.
+- Muse Settings stores nothing; it shows the link, tests it and unpairs it.
 - The root `screen_pack` selects installed screen packs.
 - Captions Settings stores `screen.captions` and `screen.caption_readings`; no other `[screen]` key is accepted.
 
@@ -184,14 +184,22 @@ To downgrade, remove this section from the base file and Settings overlay.
 
 ### Muse
 
-In the paired Muse section, enter the bridge origin, the CA as base64-encoded DER and the Muse service
-credential. Saving a new origin requires both private inputs. At the same origin, leave a private input blank
-to preserve it. Settings stores the inputs in owner-only files under `home/muse/` and returns only the accepted
-origin and connection status. Test connection checks the saved origin once with an authenticated request
-and submits no task. Changes apply after the idle restart. Clear Muse immediately withdraws `ask_muse`
-even if replacement fails, and saves `[muse] enabled = false` to mask any inherited base connection.
-To restore a prior connection, stop the bridge and restore its overlay and matching files together.
-Before downgrading to a bridge without Muse Settings support, remove the overlay's `[muse]` section.
+The bridge is the Muse gadget ([ADR 0048](adr/0048-muse-link-in-process.md)). Set `[muse] state_dir` to a
+private directory, pair once with the upstream Muse gadget service on any Linux machine, then stop the bridge and
+import that service's `pairing.json`:
+
+```sh
+echo-bridge import-muse --config <bridge.toml> --path <pairing.json>
+```
+
+The import writes `<state_dir>/pairing.json` with owner-only permissions. Delete the source copy and stop the
+upstream service afterwards; one pairing must not run in two places. Restart the bridge; `ask_muse` is offered
+once the link starts. The SDK token stays with the upstream pairing and never reaches the bridge.
+
+In Settings, the Muse section shows whether Muse is paired and connected. Test connection waits for the link
+to settle and submits no task. Unpair Muse withdraws `ask_muse` at once and removes the pairing; pair and import
+again to restore it. Settings accepts no URL, CA or credential. A Settings overlay `[muse]` section from an
+earlier release is ignored.
 
 Prompts are separate UTF-8 files, not TOML keys: `prompts/voice.md` guides the conversation and
 `prompts/runner.md` guides delegated turns. Reloads apply at new call/thread boundaries, not mid-turn.
@@ -437,11 +445,10 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `agent.backend` | Removed. Delete this key and configure the optional `[muse]` table to enable Muse. | rejected |
 | `agent.daily_request_cap` | Unsigned 64-bit integer, default 500; UTC-day delegated-request cap. Overlay must also fit signed TOML integer. | boundary / yes |
 | `agent.model` | Optional nonblank runner-model alias, lowest precedence. | restart / no |
-| `muse` | Optional connection for the Codex voice tool `ask_muse`. The bridge advertises it after loading a usable CA and credential. Tasks use the remaining Wyoming run time. | restart / yes |
-| `muse.url` | Required HTTPS origin without credentials, query, fragment or non-root path; optional valid u16 port. | restart / yes |
-| `muse.ca_file` | Required nonblank literal CA path. | restart / no |
-| `muse.credential_file` | Required nonblank literal credential path. | restart / no |
-| `muse.enabled` | Settings overlay only. A lone `false` masks the base Muse connection and immediately withdraws the tool. | withdraw immediately / yes |
+| `muse` | Optional in-process Muse link for the Codex voice tool `ask_muse`. The bridge advertises the tool while the imported pairing is in use. Tasks use the remaining Wyoming run time. | restart / no |
+| `muse.state_dir` | Required absolute path of the private directory holding `pairing.json` and `tasks.json`. Without it Muse stays off with a warning. | restart / no |
+| `muse.ca_file` | Optional nonblank PEM roots for the Muse API and VM. Default: `codex.ca_file`, then the system roots. | restart / no |
+| `muse.url`, `muse.credential_file` | Retired with the separate Muse daemon; loaded with a warning and ignored. | ignored |
 | `mcp` | Required server/grant table. | restart / no |
 | `mcp.state_dir` | Optional nonempty path; runtime Port OS requires private state outside a repository, no parent traversal. | restart / no |
 | `mcp.client_id` | Optional override for an already registered public client. Omit it to register this Echo when you link Port OS. Accepts nonblank text without control characters. | restart / no |

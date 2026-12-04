@@ -368,12 +368,52 @@ pub(in crate::lab_run::sim) fn configure(root: &Path) -> Result<(), String> {
     .map_err(|_| "m4: cannot configure Codex".into())
 }
 
+/// One extra bridge control a journey sends between clock steps, with its acknowledgement row.
+#[derive(Default)]
+pub(in crate::lab_run::sim) struct Interjection {
+    pub request: std::cell::Cell<Option<Value>>,
+    pub acknowledged: std::cell::Cell<Option<Value>>,
+}
+
+impl Interjection {
+    /// Queue `control` for the next clock step and wait for the bridge's row.
+    pub async fn send(&self, control: Value) -> Value {
+        self.request.set(Some(control));
+        loop {
+            if let Some(row) = self.acknowledged.take() {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Deliver any queued control, then take the next clock step.
+    async fn step(&self, bridge: &mut Process, clock: &mut Value, milliseconds: u64) -> Result<Option<Value>, String> {
+        if let Some(control) = self.request.take() {
+            bridge.send(&control).await?;
+            self.acknowledged.set(Some(bridge.line().await?));
+        }
+        crate::lab_run::sim::m2::codex::collect_playout(bridge, clock, milliseconds).await
+    }
+}
+
 pub(in crate::lab_run::sim) async fn settle(
+    bridge: &mut Process,
+    provider: &mut Provider,
+    relay: &Relay,
+    connected: tokio::sync::oneshot::Receiver<()>,
+    clock: &mut Value,
+) -> Result<Value, String> {
+    settle_with(bridge, provider, relay, connected, clock, &Interjection::default()).await
+}
+
+pub(in crate::lab_run::sim) async fn settle_with(
     bridge: &mut Process,
     provider: &mut Provider,
     relay: &Relay,
     mut connected: tokio::sync::oneshot::Receiver<()>,
     clock: &mut Value,
+    interjection: &Interjection,
 ) -> Result<Value, String> {
     let mut admitted = false;
     let mut delegated = false;
@@ -420,7 +460,7 @@ pub(in crate::lab_run::sim) async fn settle(
         }
         let milliseconds = if released && timing.played < 9600 { 0 } else { 20 };
         idle = completed && timing.played >= 9600 && timing.replies_played() == 1;
-        let result = crate::lab_run::sim::m2::codex::collect_playout(bridge, clock, milliseconds).await?;
+        let result = interjection.step(bridge, clock, milliseconds).await?;
         if let Some(result) = result {
             relay.wait_session(1, 1).await?;
             return Ok(result);

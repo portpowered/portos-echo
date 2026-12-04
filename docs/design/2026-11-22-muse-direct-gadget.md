@@ -1,8 +1,8 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
-status: proposed; M1 may start (the owner approved `x25519-dalek`); section 6 questions 3 and 4 are open
+last modified: 2026, december, 4
+status: M1 and M2 implemented; M3 (pairing on the Echo) waits for the BLE probe. Section 6 is answered
 ---
 
 # The Echo as a Muse gadget
@@ -10,11 +10,12 @@ status: proposed; M1 may start (the owner approved `x25519-dalek`); section 6 qu
 Owner (2026-11-22): "we are the muse gadget, that hooks into another muse agent. we're supposed to subsume the muse
 gadget responsibilities so that we can talk to the muse directly".
 
-Today the Echo does not reach Muse itself. `echo-bridge` calls `echo-muse-daemon` (crate `echo-muse-bridge`) on a
-separate Linux host over HTTPS. That daemon shells out to the Muse gadget SDK's `musegadget send-user-msg`, and Muse
-calls back through one command spec, `echo.report.result` ([plan section 7](../program/plan.md#7-muse-a-wrapper-around-the-gadget-sdk)).
+Before M2 the Echo did not reach Muse itself. `echo-bridge` called `echo-muse-daemon` (crate `echo-muse-bridge`) on a
+separate Linux host over HTTPS. That daemon shelled out to the Muse gadget SDK's `musegadget send-user-msg`, and Muse
+called back through one command spec, `echo.report.result` ([plan section 7](../program/plan.md#7-muse-a-wrapper-around-the-gadget-sdk)).
 This design makes `echo-bridge` on the Echo the gadget: it pairs, registers its commands and talks to the Muse
-agent directly. The Linux host, `echo-muse-daemon`, `echo-muse-report` and the `musegadget` service go away.
+agent directly. The Linux host, `echo-muse-daemon`, `echo-muse-report` and the `musegadget` service go away; M2
+deleted them ([ADR 0048](../adr/0048-muse-link-in-process.md)).
 
 ## 1. What the gadget service does
 
@@ -86,7 +87,7 @@ pieces. In Rust on armv7:
 | Phase | Delivers | Acceptance (observable) | Deletes |
 | --- | --- | --- | --- |
 | **M1** Protocol core | `echo-svc-muse`: Noise XX, frames, streams, control, registration, invoke and result, chat send and follow, all against a fake Muse VM in T3 (our own, modelled on upstream's test) | Upstream's Noise test vectors pass; T3: register, an `echo.report.result` invoke completes a task, a 401 refetches VM credentials, a deadline fails honestly, a fifth concurrent invoke waits | Nothing |
-| **M2** Import and switch | `echo-setup muse import` (P2); `ask_muse` uses `echo-svc-muse`; Settings shows Muse paired and connected | T5: a harmless Port OS read that Muse performs and reports, ids correlated end to end (the M7 proof), with no Linux host | `crates/echo-muse-bridge`, `echo-muse-daemon`, `echo-muse-report`, the `[muse]` URL, CA and credential settings |
+| **M2** Import and switch | `echo-setup muse import` (P2; shipped as `echo-bridge import-muse`); `ask_muse` uses `echo-svc-muse`; Settings shows Muse paired and connected | T5: a harmless Port OS read that Muse performs and reports, ids correlated end to end (the M7 proof), with no Linux host | `crates/echo-muse-bridge`, `echo-muse-daemon`, `echo-muse-report`, the `[muse]` URL, CA and credential settings |
 | **M3** Pair on the Echo (optional) | P1 | T5: pair from the Muse app with only the Echo | Nothing |
 
 M1 can run alongside track A of the single-binary plan: it touches no device code. M2 changes the Echo, so it
@@ -98,6 +99,9 @@ waits until A1 has passed its T5.
    dependency for Noise.
 2. **Terms and token.** The owner has the SDK token from the Muse gadgets portal and keeps it outside this
    repository. It is read only at pairing time, by path, and never printed, logged or committed.
-3. **Pairing order.** Open. Recommended: P2 first, then P1 if the BLE probe passes. M1 does not depend on it.
-4. **What Muse may call.** Open. Until answered, the catalogue has only `echo.report.result`. M1 does not depend on
-   it.
+3. **Pairing order.** Answered (coordinator, on owner's "finish up B3", 2026-12-04): P2 first, then P1 if the BLE
+   probe passes. M1 does not depend on it. M2 ships P2 as `echo-bridge import-muse` on the bridge host instead of
+   an `echo-setup muse import` command, so pairing stays a runtime step of the one binary
+   ([ADR 0048](../adr/0048-muse-link-in-process.md)).
+4. **What Muse may call.** Answered (coordinator, on owner's "finish up B3", 2026-12-04): the catalogue stays
+   `echo.report.result` only.

@@ -7,13 +7,16 @@ pub use codex_host::prepare_codex_ca;
 mod codex_operator;
 pub(crate) use codex_operator::screen_account;
 mod codex_routes;
+mod muse_import;
 pub use codex_routes::LocalRoutes;
 pub(crate) use codex_routes::validate_configured_origin;
+pub use muse_import::ImportMuse;
 use std::{io::Write, path::PathBuf};
 
 pub const HELP: &str = "echo-bridge --config PATH --trace PATH [--health-listen 127.0.0.1:PORT] [--live-loopback ORIGIN --model-loopback ORIGIN] [--sim-clock [--sim-epoch UNIX_SECONDS]]\n\
 echo-bridge signin --config PATH [--browser]\n\
 echo-bridge import-codex --config PATH --path PATH\n\
+echo-bridge import-muse --config PATH --path PATH\n\
 echo-bridge status --config PATH\n\
 echo-bridge kill --config PATH [--clear]\n\
 echo-bridge link --config PATH\n\

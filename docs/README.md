@@ -102,8 +102,8 @@ Add each new tracked documentation page to this index in the same change.
 - [Bridge-hosted delegation runner](adr/0017-echo-delegation.md)
 - [Loopback screen transport](adr/0016-screen-server.md)
 - [Operator sign-in command library](adr/0018-signin.md)
-- [Correlated Muse core](adr/0020-muse-core.md)
-- [Authenticated Muse service](adr/0022-muse-service.md)
+- [Correlated Muse core](adr/0020-muse-core.md) (superseded by 0048)
+- [Authenticated Muse service](adr/0022-muse-service.md) (superseded by 0048)
 - [Direct Muse gadget protocol](adr/0035-muse-direct-protocol.md)
 - [A1 World composition](adr/0036-a1-world.md)
 - [A2 live call subsystem](adr/0037-a2-live-call.md)
@@ -115,6 +115,7 @@ Add each new tracked documentation page to this index in the same change.
 - [Built-in reading dictionaries for captions](adr/0045-echo-ruby-readings.md)
 - [Shared Port OS client crates](adr/0046-shared-portos-rs-crates.md)
 - [B1 delegated tool lifecycle in World](adr/0047-b1-world-delegation.md)
+- [Muse link inside echo-bridge](adr/0048-muse-link-in-process.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 

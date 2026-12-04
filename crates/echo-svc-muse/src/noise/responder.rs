@@ -43,6 +43,7 @@ impl Responder {
             Session {
                 send,
                 receive,
+                #[cfg(test)]
                 hash: self.state.hash,
             },
         ))

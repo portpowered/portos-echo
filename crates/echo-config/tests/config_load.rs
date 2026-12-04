@@ -329,19 +329,17 @@ fn minimal_config_defaults_match_both_loaders() {
 }
 
 #[test]
-fn muse_loaders_preserve_literal_paths_and_never_create_credential_files() {
+fn muse_loaders_preserve_literal_paths_and_never_create_state() {
     let directory = Directory::new().unwrap();
-    let input = format!(
-        "{MINIMAL}\n[muse]\nurl='https://127.0.0.1:7448/'\nca_file='absent/ca.der'\ncredential_file='~/absent/muse'\n"
-    );
+    let input = format!("{MINIMAL}\n[muse]\nstate_dir='/absent/muse'\nca_file='absent/roots.pem'\n");
     let path = directory.write(&input).unwrap();
     let expected = BridgeConfig::from_toml_str(&input).unwrap();
     for _ in 0..2 {
         assert_eq!(BridgeConfig::load(&path).unwrap(), expected);
     }
     let muse = expected.muse.unwrap();
-    assert_eq!(muse.ca_file, PathBuf::from("absent/ca.der"));
-    assert_eq!(muse.credential_file, PathBuf::from("~/absent/muse"));
+    assert_eq!(muse.state_dir, PathBuf::from("/absent/muse"));
+    assert_eq!(muse.ca_file, Some(PathBuf::from("absent/roots.pem")));
     assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
     assert!(!directory.0.join("absent").exists());
 }

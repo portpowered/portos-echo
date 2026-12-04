@@ -2,7 +2,7 @@
 
 mod symmetric;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 pub(crate) mod responder;
 #[cfg(test)]
 mod vectors;

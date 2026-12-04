@@ -18,7 +18,7 @@ use echo_media::MediaPeer;
 use echo_screen_contract::settings_v1::LinkStatusV1;
 use echo_screen_server::SettingsRequest;
 pub(super) use lifecycle::execute_owned;
-use std::{cell::Cell, future::Future, net::SocketAddr, path::Path, pin::Pin};
+use std::{cell::Cell, future::Future, net::SocketAddr, path::Path, pin::Pin, sync::Arc};
 use tokio::{sync::OnceCell, time::Instant};
 
 pub struct RuntimeOptions<'a> {
@@ -60,6 +60,7 @@ struct SettingsLink<'a> {
     portos: bool,
     permissions: Option<PortosPermissions>,
     muse_access: Option<crate::bridge_muse::Access>,
+    muse: Option<Arc<crate::bridge_muse::Muse>>,
     account: Option<Account>,
     retained: OnceCell<Option<crate::bridge_mcp::Runtime>>,
     own_camera: Option<crate::bridge_endpoint::OwnCamera>,
@@ -71,6 +72,7 @@ impl<'a> SettingsLink<'a> {
         health: &'a Health,
         service: Option<&SettingsService>,
         account: Option<Account>,
+        muse: Option<Arc<crate::bridge_muse::Muse>>,
     ) -> Self {
         let portos = config.is_some_and(|config| {
             config
@@ -87,6 +89,7 @@ impl<'a> SettingsLink<'a> {
             portos,
             permissions: service.map(SettingsService::permissions),
             muse_access: service.map(SettingsService::muse_access),
+            muse,
             account,
             retained: OnceCell::new(),
             own_camera: service.and_then(SettingsService::own_camera),
@@ -96,12 +99,23 @@ impl<'a> SettingsLink<'a> {
     fn tools(&self, options: &RuntimeOptions<'_>) -> Option<super::voice_tools::Tools> {
         options.delegation.map(|config| {
             super::voice_tools::Tools::new(config, options.utc_day.clone())
-                .with_muse(config, options.host.routes.is_some())
+                .with_muse(self.muse.clone())
                 .with_muse_access(self.muse_access.clone())
                 .with_portos_permissions(self.permissions.clone())
                 .with_own_camera(self.own_camera.clone())
                 .with_runner_skills(options.runner_skills)
         })
+    }
+
+    /// Release the generation's retained Port OS runtime and Muse link.
+    async fn close(&mut self) {
+        if let Some(Some(mut portos)) = self.retained.take() {
+            portos.close().await;
+        }
+        if let Some(muse) = self.muse.take() {
+            // An unpair that could not remove its pairing is already traced as `muse.link`.
+            let _ = muse.stop().await;
+        }
     }
 
     async fn retain_portos(
@@ -247,8 +261,8 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         .map(|_| Account::new(options.host.mode, screen.presentation.clone(), trace.clone()));
     let recovery = account.clone().filter(|_| options.host.mode == LiveMode::Chatgpt);
     screen.supervise_actions(health.state.subscribe(), recovery.clone());
-    let local = options.host.routes.is_some();
-    let service = service.map(|host| host.with_local_muse(local).with_trace(trace.clone()));
+    let muse = open_muse(&options, &trace);
+    let service = service.map(|host| host.with_muse(muse.clone()).with_trace(trace.clone()));
     let service = service.map(|host| host.with_screen_camera(&screen));
     let world = trace.world();
     if let Some(config) = options.delegation {
@@ -260,7 +274,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     let captions = screen.captions(options.screen, &trace);
     let mut view = View::new(&screen, &health, &mut trace).with_screen_account(recovery);
     let requested = Cell::new(false);
-    let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone());
+    let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone(), muse);
     let lips = screen.lips(options.screen);
     let work = work(options, connector, &mut peer, cancelled, &mut view, &requested, &link);
     // Boxed before the caption scope wraps it: the voice future is large.
@@ -277,10 +291,17 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     } else {
         (work.await, None)
     };
-    if let Some(Some(mut portos)) = link.retained.take() {
-        portos.close().await;
-    }
+    link.close().await;
     finish(screen, health, trace, result, settings, requested.get()).await
+}
+
+/// One Muse link per generation; simulation routes never trust the system roots.
+fn open_muse(options: &RuntimeOptions<'_>, trace: &Trace) -> Option<Arc<crate::bridge_muse::Muse>> {
+    let local = options.host.routes.is_some();
+    options
+        .delegation
+        .and_then(|config| crate::bridge_muse::Muse::open(config, Some(trace.clone()), local))
+        .map(Arc::new)
 }
 
 async fn finish(

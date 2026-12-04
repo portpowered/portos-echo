@@ -103,10 +103,10 @@ export async function open(
 export const section = (page, name) =>
     page.getByText(name, { exact: true }).and(page.locator("summary"));
 
-test("paired Muse settings support keyboard save, test and clear without echoing private inputs", async (t) => {
+test("paired Muse settings support keyboard test and unpair without private inputs", async (t) => {
     const page = await open(t, {
         ...v2Snapshot(),
-        muse: { configured: false, reachability: "unchecked" },
+        muse: { configured: true, reachability: "unchecked" },
     });
     await verifyMuseSettings(page, calls);
 });
