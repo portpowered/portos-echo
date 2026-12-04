@@ -435,13 +435,16 @@ def build(args):
             apk = ROOT / "target/echo-screen/echo-screen.apk"
             subprocess.run(["make", "build-echo-screen"], cwd=ROOT, env=env, check=True)
         subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py", str(apk)], cwd=ROOT, env=env, check=True)
-        arm_config = subprocess.check_output(["sh", "scripts/prepare-codex-embed-armv7.sh"],
-                                             cwd=ROOT, env=env, text=True).strip()
-        subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT,
-                       env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config}, check=True)
+        # Embedded Codex links vendored OpenSSL, which keeps its build-tree paths;
+        # build the bridge and its Codex workspace under the work directory too.
+        arm_config = subprocess.check_output(["sh", "scripts/prepare-codex-embed-armv7.sh"], cwd=ROOT, text=True,
+                                             env={**env, "ECHO_CODEX_ARMV7_WORK_DIR": str(work / "codex-embed")}).strip()
+        target = work / "bridge-target"
+        subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT, check=True,
+                       env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config,
+                            "CARGO_TARGET_DIR": str(target)})
         codex_commit = codex_inputs(work / "codex-out", env)
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
         print("release-kit: collecting license texts", flush=True)
         licenses = license_inputs(env)
         print("release-kit: assembling and verifying bundle", flush=True)
