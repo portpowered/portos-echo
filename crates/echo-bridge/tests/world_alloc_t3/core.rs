@@ -14,8 +14,15 @@ use std::{
 };
 use tokio::{runtime::Runtime, time::Instant};
 
-type VoiceWorld =
-    World<echo_sub_device::Device, voice_reducers::VoiceReducers, echo_sub_trace::Trace, PausedClock, SeededRng>;
+type VoiceWorld = World<
+    echo_sub_device::Device,
+    voice_reducers::VoiceReducers,
+    echo_sub_portos::Portos,
+    echo_sub_timers::Timers,
+    echo_sub_trace::Trace,
+    PausedClock,
+    SeededRng,
+>;
 pub(super) const RUN: SessionHandle = SessionHandle {
     index: 0,
     generation: NonZeroU64::MIN,
@@ -65,6 +72,8 @@ impl Witness {
                 delegation: echo_sub_delegation::State::default(),
                 tools: echo_sub_tools::State::default(),
             },
+            portos: echo_sub_portos::State::default(),
+            timers: echo_sub_timers::State::default(),
             trace: echo_sub_trace::State::default(),
             clock: PausedClock::new(UNIX_EPOCH),
             rng: SeededRng::new(101),
@@ -302,10 +311,10 @@ fn trace_tick(world: &Witness) {
     let mut core = world.core();
     assert!(!core.step(&mut input).take_trace_wake());
     assert!(matches!(input, Event::TraceRow(None)));
-    let deadline = core.world.trace_deadline().unwrap();
+    let deadline = core.world.core_deadline().unwrap();
     let before = core.world.clock.now().monotonic;
     core.world.clock.advance(deadline.checked_sub(before).unwrap());
-    assert!(core.count(World::tick_trace).take_trace_wake());
+    assert!(core.count(World::tick).take_trace_wake());
     let (through, row) = core.world.trace.next_row().unwrap();
     assert_eq!(row.row.event, "synthetic.audio");
     core.step(&mut Event::TraceFlushed { through });

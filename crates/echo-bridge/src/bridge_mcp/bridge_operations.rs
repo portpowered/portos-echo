@@ -221,7 +221,7 @@ async fn execute(
     if let Err(error) = &result {
         if *error == AuthError::Storage && was_linked && grant.client.has_grant() {
             // The new grant could not be fenced. The admitted grant still owns access.
-            grant.rejected.store(false, Ordering::Release);
+            grant.admit(false)?;
             grant.presentation.overlay(None).map_err(|_| AuthError::Storage)?;
         } else if *error == AuthError::RelinkRequired {
             grant.reject(RELINK);
@@ -244,7 +244,7 @@ async fn execute(
 }
 
 async fn link(grant: &Grant, progress: mpsc::Sender<UiState>) -> Result<(), AuthError> {
-    grant.rejected.store(true, Ordering::Release);
+    grant.block();
     let link = grant.client.begin_link().await?;
     let epoch = grant.now();
     let state = UiState::LinkCode {
@@ -260,7 +260,5 @@ async fn link(grant: &Grant, progress: mpsc::Sender<UiState>) -> Result<(), Auth
     grant.client.await_approval(link).await?;
     grant.reloaded.store(false, Ordering::Release);
     grant.presentation.overlay(None).map_err(|_| AuthError::Storage)?;
-    grant.reset_scope_status()?;
-    grant.rejected.store(false, Ordering::Release);
-    Ok(())
+    grant.admit(true)
 }

@@ -4,8 +4,10 @@ mod call;
 mod delegation;
 mod device;
 mod pacer;
+mod portos;
 mod rng;
 mod session;
+mod timers;
 mod trace;
 
 pub use backoff::Backoff;
@@ -13,10 +15,12 @@ pub use call::*;
 pub use delegation::*;
 pub use device::{CapturePrivacy, DeviceControl, DeviceEvent, DeviceState, DeviceView, LinkState};
 pub use pacer::*;
+pub use portos::*;
 // The clock seam is shared with every Port OS client.
 pub use portos_types::clock::{Clock, Now, PausedClock, SystemClock};
 pub use rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
 pub use session::*;
+pub use timers::{CORE_TICK, TimersView};
 pub use trace::{PendingTrace, TraceDrain, TraceFailure, TraceRow};
 
 use std::time::Duration;
@@ -31,6 +35,7 @@ pub enum Event<'a> {
     Call(CallEvent<'a>),
     Delegation(DelegationEvent<'a>),
     Tools(ToolsEvent),
+    Portos(PortosEvent<'a>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +49,7 @@ pub enum EventKind {
     Call,
     Delegation,
     Tools,
+    Portos,
 }
 
 pub enum Command {
@@ -81,6 +87,8 @@ pub enum CommandKind {
     BudgetOutcome,
     WriteReservation,
     RunEffect,
+    RecordRelink,
+    RecordScopeDenial,
 }
 
 #[derive(Default)]
@@ -92,6 +100,7 @@ pub struct Commands {
     call: CallCommands,
     delegation: DelegationCommands,
     tools: ToolsCommands,
+    portos: PortosCommands,
 }
 
 impl Commands {
@@ -150,6 +159,14 @@ impl Commands {
     pub fn take_tools(&mut self) -> Option<ToolsCommand> {
         self.tools.command.take()
     }
+
+    pub fn portos(&mut self) -> &mut PortosCommands {
+        &mut self.portos
+    }
+
+    pub fn take_portos(&mut self) -> Option<PortosCommand> {
+        self.portos.command.take()
+    }
 }
 
 /// One safe invariant failure, with no transport or customer payloads.
@@ -173,24 +190,38 @@ pub trait Subsystem {
     fn check(state: &Self::State) -> Result<(), Broken>;
 }
 
-pub struct World<D: Subsystem, P: Subsystem, T: Subsystem, C, R> {
+/// The core loop's state. Subsystems step in a fixed order: device, the voice
+/// slot (session, pacer, call, delegation, tools), Port OS, timers and trace.
+pub struct World<D: Subsystem, P: Subsystem, O: Subsystem, M: Subsystem, T: Subsystem, C, R> {
     pub device: D::State,
     pub pacer: P::State,
+    pub portos: O::State,
+    pub timers: M::State,
     pub trace: T::State,
     pub clock: C,
     pub rng: R,
 }
 
-impl<D: Subsystem, P: Subsystem, T: Subsystem, C: Clock, R: Rng> World<D, P, T, C, R> {
+impl<D: Subsystem, P: Subsystem, O: Subsystem, M: Subsystem, T: Subsystem, C: Clock, R: Rng>
+    World<D, P, O, M, T, C, R>
+{
     pub fn step(&mut self, event: &mut Event, out: &mut Commands) {
         let now = self.clock.now();
         D::on_event(&mut self.device, event, now, out);
         P::on_event(&mut self.pacer, event, now, out);
+        O::on_event(&mut self.portos, event, now, out);
+        M::on_event(&mut self.timers, event, now, out);
         T::on_event(&mut self.trace, event, now, out);
     }
 
-    pub fn tick_trace(&mut self, out: &mut Commands) {
-        T::on_tick(&mut self.trace, self.clock.now(), out);
+    /// The core tick: Port OS, timers and trace, in step order. The device and
+    /// the voice slot keep their own wakes, so no reply frame or mouth change
+    /// waits for a tick.
+    pub fn tick(&mut self, out: &mut Commands) {
+        let now = self.clock.now();
+        O::on_tick(&mut self.portos, now, out);
+        M::on_tick(&mut self.timers, now, out);
+        T::on_tick(&mut self.trace, now, out);
     }
 
     /// Tick the mouth on its own wake, independent of PCM offers and trace flushes.
@@ -198,9 +229,17 @@ impl<D: Subsystem, P: Subsystem, T: Subsystem, C: Clock, R: Rng> World<D, P, T, 
         P::on_tick(&mut self.pacer, self.clock.now(), out);
     }
 
+    /// The earliest deadline among the subsystems the core tick runs.
     #[must_use]
-    pub fn trace_deadline(&self) -> Option<Duration> {
-        T::next_deadline(&self.trace)
+    pub fn core_deadline(&self) -> Option<Duration> {
+        [
+            O::next_deadline(&self.portos),
+            M::next_deadline(&self.timers),
+            T::next_deadline(&self.trace),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// # Errors
@@ -208,6 +247,8 @@ impl<D: Subsystem, P: Subsystem, T: Subsystem, C: Clock, R: Rng> World<D, P, T, 
     pub fn check(&self) -> Result<(), Broken> {
         D::check(&self.device)?;
         P::check(&self.pacer)?;
+        O::check(&self.portos)?;
+        M::check(&self.timers)?;
         T::check(&self.trace)
     }
 }

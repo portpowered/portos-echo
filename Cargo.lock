@@ -5595,7 +5595,9 @@ dependencies = [
  "echo-sub-delegation",
  "echo-sub-device",
  "echo-sub-pacer",
+ "echo-sub-portos",
  "echo-sub-session",
+ "echo-sub-timers",
  "echo-sub-tools",
  "echo-sub-trace",
  "echo-svc-muse",
@@ -5946,7 +5948,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "echo-sub-portos"
+version = "0.1.0"
+dependencies = [
+ "echo-core-api",
+]
+
+[[package]]
 name = "echo-sub-session"
+version = "0.1.0"
+dependencies = [
+ "echo-core-api",
+]
+
+[[package]]
+name = "echo-sub-timers"
 version = "0.1.0"
 dependencies = [
  "echo-core-api",

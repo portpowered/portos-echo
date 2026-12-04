@@ -19,7 +19,9 @@ echo-sub-call = { version = "0.1.0", path = "../echo-sub-call" }
 echo-sub-delegation = { version = "0.1.0", path = "../echo-sub-delegation" }
 echo-sub-device = { version = "0.1.0", path = "../echo-sub-device" }
 echo-sub-pacer = { version = "0.1.0", path = "../echo-sub-pacer" }
+echo-sub-portos = { version = "0.1.0", path = "../echo-sub-portos" }
 echo-sub-session = { version = "0.1.0", path = "../echo-sub-session" }
+echo-sub-timers = { version = "0.1.0", path = "../echo-sub-timers" }
 echo-sub-tools = { version = "0.1.0", path = "../echo-sub-tools" }
 echo-sub-trace = { version = "0.1.0", path = "../echo-sub-trace" }
 echo-svc-trace = { version = "0.1.0", path = "../echo-svc-trace" }
