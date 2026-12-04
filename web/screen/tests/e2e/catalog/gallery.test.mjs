@@ -124,6 +124,10 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     );
     await page.reload();
     await counted(page, "3 of 4");
+    // The replayed surface can arrive before the reloaded pack mounts its
+    // stage; the stage is hidden under a full-screen picture, so wait for it
+    // to be attached rather than visible.
+    await page.locator(".pack-stage").waitFor({ state: "attached" });
     // Close: the face is whole again and the clock, date and gear are back.
     await page.getByRole("button", { name: "Close" }).click();
     await page.locator(".pack-surface").waitFor({ state: "detached" });
