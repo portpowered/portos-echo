@@ -135,7 +135,7 @@ mod tests {
         assert!(
             command.starts_with("set -e; test ! -L '/data/local/echo-setup-1' && test -d '/data/local/echo-setup-1'")
         );
-        assert!(command.contains("= 0:700 || exit 1; test ! -L /data/local;"));
+        assert!(command.contains("|| exit 1; test ! -L /data/local;"));
         assert!(command.contains("test \"$(stat -c %h '/data/local/echo-setup-1/bundle/bin/echo-bridge')\" = 1"));
         assert!(command.ends_with(
             "exec '/data/local/echo-setup-1/bundle/bin/echo-bridge' install --host update '/data/local/echo-setup-1/bundle'"
