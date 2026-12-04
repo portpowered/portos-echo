@@ -67,6 +67,33 @@ def companion():
     return root / "companion@0.2.3"
 
 
+def build_continuous(pack):
+    """Encode every held role again as the 30 fps clip it replaces, from the same frames, into
+    pack. scripts/screen_fixture_packs.py builds this beside the shared packs, keyed by the same
+    sources (this file and the Companion generator) and encoder."""
+    with tempfile.TemporaryDirectory(prefix="companion-holds-") as work:
+        render.MATCHES = Path(work)
+        frames = render.keyframes([role for role in render.HELD if role in render.VARIANTS],
+                                  breath=False)
+        pack.mkdir(parents=True)
+        render.run([*render.raw_input("pipe:0"), "-frames:v", "1", "-threads", "1",
+                    str(pack / "rest.png")], frames["neutral"])
+        with mock.patch.dict(render.FRAMES, PREVIOUS):
+            for role in render.HELD:
+                render.clip(pack, Path(work), role, frames, hold=False)
+
+
+def continuous(cls):
+    """The 30 fps clips: the shared build's, or encoded here when the held pack is staged."""
+    if not os.environ.get("SCREEN_COMPANION_FIXTURE"):
+        return screen_fixture_packs.ensure() / screen_fixture_packs.CONTINUOUS
+    directory = tempfile.TemporaryDirectory(prefix="companion-continuous-")
+    cls.addClassCleanup(directory.cleanup)
+    pack = Path(directory.name) / "continuous"
+    build_continuous(pack)
+    return pack
+
+
 class CompanionHolds(unittest.TestCase):
     """T1: a held clip looks as the 30 fps clip it replaces did. The held
     clips are the generated pack's; each is encoded again as a 30 fps clip
@@ -75,20 +102,7 @@ class CompanionHolds(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory(prefix="companion-holds-")
-        cls.addClassCleanup(directory.cleanup)
-        cls.root = Path(directory.name)
-        cls.packs = {"held": companion(), "continuous": cls.root / "continuous"}
-        render.MATCHES = cls.root
-        frames = render.keyframes([role for role in render.HELD if role in render.VARIANTS],
-                                  breath=False)
-        pack = cls.packs["continuous"]
-        pack.mkdir()
-        render.run([*render.raw_input("pipe:0"), "-frames:v", "1", "-threads", "1",
-                    str(pack / "rest.png")], frames["neutral"])
-        with mock.patch.dict(render.FRAMES, PREVIOUS):
-            for role in render.HELD:
-                render.clip(pack, cls.root, role, frames, hold=False)
+        cls.packs = {"held": companion(), "continuous": continuous(cls)}
 
     def previous(self, role, ext):
         """The 30 fps clip's frames, looped to the held clip's length."""
@@ -130,4 +144,7 @@ class CompanionHolds(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:2] == ["--continuous"]:
+        build_continuous(Path(sys.argv[2]))
+    else:
+        unittest.main(verbosity=2)
