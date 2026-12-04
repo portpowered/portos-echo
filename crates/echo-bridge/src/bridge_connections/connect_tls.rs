@@ -134,7 +134,7 @@ mod tests {
     fn cert_is_self_signed_echo_for_ten_years() {
         let pair = generate(SystemTime::UNIX_EPOCH + DAY * 20_000).unwrap();
         let (rest, cert) = X509Certificate::from_der(&pair.cert_der).unwrap();
-        assert_eq!(rest, []);
+        assert_eq!(rest, [0_u8; 0]);
         let names: Vec<_> = cert
             .subject()
             .iter_common_name()
