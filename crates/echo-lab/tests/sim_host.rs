@@ -345,9 +345,9 @@ fn m4_cli_wrong_count_reports_exact_failure_and_cleanup() {
 
 /// The M4 cases a run observed, in order, and the removal of their private worlds.
 fn assert_m4_report(session: &Session, report: &Value, cases: usize) {
-    let observations = report["observations"].as_array().unwrap();
-    assert_eq!(observations.len(), cases);
-    for (index, observation) in observations.iter().enumerate() {
+    let observations = report["observations"].as_array();
+    assert_eq!(observations.map(Vec::len), Some(cases));
+    for (index, observation) in observations.into_iter().flatten().enumerate() {
         assert_m4_case(observation, index == 1);
     }
     assert!(!session.0.join("artifacts/private-success").exists());
