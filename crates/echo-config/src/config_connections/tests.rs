@@ -72,9 +72,8 @@ fn approval_modes_map_to_codex() {
 
 #[test]
 fn overlay_round_trips_connections() {
-    // The encoder writes each entry's keys in sorted order.
     let text = format!(
-        "[[connections]]\nname = \"notion\"\n\n[[connections]]\napproval = \"read_only\"\nname = \"docs\"\nurl = \"{USER_URL}\"\n"
+        "[[connections]]\nname = \"notion\"\n\n[[connections]]\nname = \"docs\"\nurl = \"{USER_URL}\"\napproval = \"read_only\"\n"
     );
     let overlay = SettingsOverlay::from_toml_str(&text).unwrap();
     let expected = vec![
@@ -90,7 +89,16 @@ fn overlay_round_trips_connections() {
         },
     ];
     assert_eq!(overlay.connections(), expected);
-    assert_eq!(overlay.to_toml_string().unwrap(), text);
+    // Key order inside an entry follows toml's map: sorted for this crate alone,
+    // insertion order once the workspace turns on `preserve_order`.
+    let encoded = overlay.to_toml_string().unwrap();
+    assert_eq!(
+        encoded.parse::<toml::Table>().unwrap(),
+        text.parse::<toml::Table>().unwrap()
+    );
+    let again = SettingsOverlay::from_toml_str(&encoded).unwrap();
+    assert_eq!(again, overlay);
+    assert_eq!(again.to_toml_string().unwrap(), encoded);
     // A patch without the list keeps it; a patch with one replaces it whole.
     let cap = SettingsOverlay::from_toml_str("[agent]\ndaily_request_cap = 4\n").unwrap();
     let merged = overlay.merge(&cap);

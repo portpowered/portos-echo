@@ -471,6 +471,10 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `camera` | Optional camera table for snapshots from the native Echo screen app. | see individual keys |
 | `camera.enabled` | Boolean, default true on Android and false on Linux. Linux always reports the production camera as unavailable. | restart / no |
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
+| `connections` | Optional table for connection sign-ins (user MCP servers; see the [connections design](design/2026-12-02-mcp-connections.md)). Unknown keys are rejected. In `settings.toml` the same name is the `[[connections]]` list below, not this table. | restart / no |
+| `connections.codex_callback_port` | Integer 1024 to 65535, default `8766`: the loopback port of the app server's own OAuth listener. Never `8765`, the phone-facing callback port. | restart / no |
+| `connections.login_timeout_secs` | Integer 30 to 600, default `300`: how long a connection sign-in waits for the phone. | restart / no |
+| `connections[]` (`settings.toml` only) | The saved connections, in order. Each entry has `name` (`^[a-z][a-z0-9_]{0,31}$`, unique, never `portos` or the Port OS server's name), an optional `url` (HTTPS without credentials or fragment, at most 512 bytes; omitted for a catalog name such as `notion`, required otherwise) and an optional `approval` (`approve`, the default, or `read_only`). A change needs no restart; each call reads the list again. | next call / no |
 | `screen` | Required screen transport table. | restart / no |
 | `screen.listen` | Socket address; decoder defaults to all IPv4 interfaces on port 16900. Runtime device config must use 127.0.0.1:16900. | restart / no |
 | `screen.pairing_token_file` | Required literal private token-file path. | restart / no |
