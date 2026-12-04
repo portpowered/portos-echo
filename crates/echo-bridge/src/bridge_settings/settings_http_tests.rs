@@ -146,7 +146,7 @@ async fn t3_settings_host_http_sparse_merge_validation_permissions_and_base_pres
     fixture.close().await;
 }
 
-/// Owner, 2026-12-04: the call speaks with the ChatGPT account's voice. The base
+/// Owner, 2026-12-04: the call speaks with the `ChatGPT` account's voice. The base
 /// names `live.voice`, yet Settings offers and accepts only `default`.
 #[tokio::test]
 async fn t3_settings_host_http_offers_and_accepts_only_the_account_voice() {

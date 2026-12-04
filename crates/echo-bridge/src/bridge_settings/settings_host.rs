@@ -343,7 +343,7 @@ mod tests {
     use echo_config::{AgentTools, HomeConfig, McpAuth, McpServer};
     use std::io::Write as _;
 
-    /// Owner, 2026-12-04: the call speaks with the ChatGPT account's voice.
+    /// Owner, 2026-12-04: the call speaks with the `ChatGPT` account's voice.
     #[test]
     fn screen_settings_offer_only_the_account_voice() {
         let root = tempfile::tempdir().unwrap();
