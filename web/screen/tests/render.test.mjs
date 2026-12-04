@@ -23,6 +23,7 @@ import "./a2ui/catalog.mjs";
 import "./a2ui/fullscreen.mjs";
 import "./connect/page.mjs";
 import "./a2ui/text.mjs";
+import "./a2ui/clock.mjs";
 
 test("F01 F02 F11: exact state, link and error values, semantic snapshots and reference bounds", async (t) => {
     const page = await pageFor(t);

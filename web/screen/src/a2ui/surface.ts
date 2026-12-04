@@ -213,9 +213,6 @@ export function mountA2ui(
             window.innerWidth,
             window.innerHeight,
             measure(document.querySelector(".corner-control")),
-            [".pack-clock", ".pack-date", ".home-clock"].map((selector) =>
-                measure(host.querySelector(selector)),
-            ),
         );
         const style = open.node.style;
         style.left = `${rect.x}px`;
@@ -224,7 +221,8 @@ export function mountA2ui(
         style.height = `${rect.height}px`;
     }
     // The surface wears the pack's colours: its stage background and its
-    // clock's text colour. A page with no pack keeps the screen's own.
+    // clock's text colour. A page with no pack keeps the screen's own. The
+    // clock is hidden while the surface is open, but keeps its colour.
     function theme(node: HTMLElement): void {
         const stage = host.querySelector<HTMLElement>(".pack-stage");
         const clock = host.querySelector(".pack-clock");

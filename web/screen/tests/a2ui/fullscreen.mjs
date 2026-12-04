@@ -3,7 +3,7 @@
 // WebVideo or Map is the open surface's root, the surface covers the page edge
 // to edge and the face, the clock and the date step aside. The captions strip
 // stays. Everything comes back as it was when the surface closes, however it
-// closes; a text surface keeps the badge layout.
+// closes; a text surface keeps the badge layout and hides the clock and date.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { send } from "../packs/page.mjs";
@@ -191,7 +191,8 @@ test("a2ui fullscreen: covering states and the bridge's close restore the pack; 
         [closed.stage, closed.clock, closed.date],
         [face.stage, face.clock, face.date],
     );
-    // A text card keeps today's layout: the face as the badge, the clock.
+    // A text card keeps the badge layout: the face as the badge; the clock
+    // and the date hide while it is open (owner 2026-12-04, ./clock.mjs).
     await a2ui(page, {
         createSurface: {
             surfaceId: "card",
@@ -204,7 +205,7 @@ test("a2ui fullscreen: covering states and the bridge's close restore the pack; 
     assert.equal(card.surface.x, 12, "the card leaves the edge");
     assert.equal(card.frame.border, "2px");
     assert.deepEqual(card.stage.box, { x: 12, y: 12, width: 144, height: 90 });
-    assert.deepEqual(parts(card), ["visible", "visible", "visible"]);
+    assert.deepEqual(parts(card), ["visible", "hidden", "hidden"]);
     assert.equal(
         await page.evaluate(() => window.posts.filter((m) => m.error).length),
         0,
