@@ -65,6 +65,8 @@ pub(super) fn update(
         // a failure only leaves them off until the next update.
         let _ = super::payload::exec_table::enable(files, &p.root.join(layout::PRIVATE), &p.work);
     }
+    // Last, so the restarted supervisor reads the config written above.
+    let _ = super::restart_boot_services(ops);
     Ok(outcome)
 }
 
@@ -97,7 +99,9 @@ pub(super) fn rollback(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, a
         retain: None,
         operation: Operation::Rollback,
     };
-    rotate(files, ops, p, active, &rotation)
+    let outcome = rotate(files, ops, p, active, &rotation)?;
+    let _ = super::restart_boot_services(ops);
+    Ok(outcome)
 }
 
 fn slot_signer(files: &Files<'_>, slot: &Path) -> Result<[u8; 32]> {

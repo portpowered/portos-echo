@@ -78,11 +78,17 @@ fn run(_: Mode) -> echo_boot::Result<()> {
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn run(mode: Mode) -> echo_boot::Result<()> {
     launcher::require_root()?;
-    let _firewall_lock = match mode {
-        Mode::Firewall => Some(layout_io::lock_firewall()?),
-        Mode::Run => None,
-    };
-    execute(mode, &mut android::Android::open(matches!(mode, Mode::Run))?)
+    let mut host = android::Android::open(matches!(mode, Mode::Run))?;
+    if matches!(mode, Mode::Firewall) {
+        // The rules in force are those of `bin/current`; this release writes
+        // only when that is itself or its writer ended (ADR 0039).
+        if host.follow_current_firewall() {
+            return Ok(());
+        }
+        let _firewall_lock = layout_io::lock_firewall()?;
+        return execute(mode, &mut host);
+    }
+    execute(mode, &mut host)
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]

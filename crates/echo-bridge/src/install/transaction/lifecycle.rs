@@ -1,7 +1,8 @@
 use echo_boot::{Selection, Slot};
 
 use super::{
-    Files, Operation, Paths, Phase, ROOT, RebootFailure, Receipt, Result, Step, System, files, layout, payload,
+    Files, Operation, Paths, Phase, ROOT, RebootFailure, Receipt, Result, Service, Step, System, files, layout,
+    payload,
     receipt::{self, read_active, save, slot},
 };
 use crate::install::Action;
@@ -14,12 +15,24 @@ mod rotation;
 #[cfg(all(test, target_os = "linux"))]
 pub(in crate::install) use rotation::faults;
 
+/// The A2 supervisor's init service (`bin/boot boot run`).
+pub(in crate::install) const SUPERVISOR_SERVICE: &str = "portos_echo";
+/// Init's A2 services in restart order: the firewall writer (`bin/boot boot
+/// firewall`) first, so the supervisor resumes against the new rules.
+const BOOT_SERVICES: [&str; 2] = ["portos_echo_fw", SUPERVISOR_SERVICE];
+
 pub(in crate::install) trait Lifecycle: System {
     fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>>;
     fn park(&mut self, files: &Files<'_>) -> Result<()>;
     fn verify_onboarding_park(&mut self, files: &Files<'_>) -> Result<()>;
     fn resume(&mut self, files: &Files<'_>) -> Result<()>;
     fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()>;
+    /// Restarts a running init service so it runs the file its fixed command
+    /// names now. Init on the device restarts in one step.
+    fn restart_service(&mut self, name: &'static str) -> Result<()> {
+        self.set_service(name, Service::Stopped)?;
+        self.set_service(name, Service::Running)
+    }
 }
 
 enum Outcome {
@@ -181,6 +194,22 @@ pub(in crate::install) fn selection(files: &Files<'_>, current: &str) -> Result<
 struct BootGeneration {
     current_sha256: String,
     attempt_in_progress: bool,
+}
+
+/// Restarts the running A2 services while the supervisor is parked. Init
+/// starts them only at boot, so each still runs the file `bin/boot` named
+/// then, which a later rotation may have freed. Restarted, the supervisor runs
+/// the release `bin/boot` links now and the writer hands its rules to
+/// `bin/current` (ADR 0039, writer follows current). Callers run it after a
+/// committed rotation and after any config it writes. The first failure stops
+/// here and keeps the supervisor that already ran; the rotation stays.
+fn restart_boot_services(ops: &mut impl Lifecycle) -> Result<()> {
+    for name in BOOT_SERVICES {
+        if ops.service(name)? == Service::Running {
+            ops.restart_service(name)?;
+        }
+    }
+    Ok(())
 }
 
 fn parked_path(files: &Files<'_>) -> std::path::PathBuf {

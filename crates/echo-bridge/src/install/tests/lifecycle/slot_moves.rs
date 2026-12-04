@@ -148,6 +148,53 @@ fn t3_a2_rotation_moves_releases_without_copies() {
     assert_eq!(boot_links(&fixture), Some("current"));
 }
 
+/// Init runs both A2 services from `bin/boot` and only at boot. A committed
+/// update or rollback restarts each running one while parked, writer first;
+/// a failed one restarts nothing.
+#[test]
+fn t3_a2_rotation_restarts_the_boot_services_only_once_committed() {
+    const RESTARTS: [&str; 4] = [
+        "service portos_echo_fw Stopped",
+        "service portos_echo_fw Running",
+        "service portos_echo Stopped",
+        "service portos_echo Running",
+    ];
+    let mut fixture = two_releases();
+    for name in ["portos_echo_fw", "portos_echo"] {
+        fixture.host.services.insert(name, Service::Running);
+    }
+    stage_c1(&fixture, "0.2.2", &screen("C"));
+    faults::seed(Some(0), false);
+    fixture.host.calls.clear();
+    assert_eq!(action(&mut fixture, UPDATE), Err("seeded rotation fault"));
+    faults::seed(None, false);
+    assert!(fixture.host.calls.iter().all(|call| !call.starts_with("service")));
+
+    for (operation, version) in [(UPDATE, "0.2.2"), (Action::Rollback, "0.2.1")] {
+        running(&fixture, "C");
+        fixture.host.calls.clear();
+        assert_eq!(
+            public_action(&mut fixture, operation, false),
+            Ok(format!("promoted {version}"))
+        );
+        let mut expected = vec!["park acknowledged"];
+        expected.extend(RESTARTS);
+        expected.push("resume");
+        assert_eq!(fixture.host.calls, expected, "{version}");
+    }
+
+    // A service init does not run stays down.
+    fixture.host.services.insert("portos_echo", Service::Stopped);
+    stage_c1(&fixture, "0.2.2", &screen("C"));
+    running(&fixture, "B");
+    fixture.host.calls.clear();
+    assert_eq!(public_action(&mut fixture, UPDATE, false), Ok("promoted 0.2.2".into()));
+    assert_eq!(
+        fixture.host.calls,
+        ["park acknowledged", RESTARTS[0], RESTARTS[1], "resume"]
+    );
+}
+
 #[test]
 fn t3_a2_update_from_update4_shaped_install_moves_the_bridge_only_release() {
     let mut fixture = Fixture::new(false);
