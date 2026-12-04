@@ -130,10 +130,10 @@ runs:
       if: >-
         inputs.warm == 'true' && steps.embedded-lookup.outputs.cache-hit != 'true'
         && steps.embedded-cache.outputs.cache-hit != 'true'
-        && (inputs.target == 'build-host' || github.ref == 'refs/heads/main')
+        && (inputs.target == 'build-host' || inputs.target == 'build-echo' || github.ref == 'refs/heads/main')
       with:
         path: ${{ steps.codex.outputs.paths }}
-        key: ${{ steps.embedded-cache.outputs.cache-primary-key }}
+        key: ${{ steps.embedded-cache.outputs.cache-primary-key }}${{ inputs.target == 'build-echo' && github.ref != 'refs/heads/main' && '-seed' || '' }}
     - name: Shell tools
       if: contains(fromJSON('["fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
