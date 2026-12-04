@@ -520,7 +520,7 @@ components:
           additionalProperties: false
           required: [voice]
           properties:
-            voice: { type: string, description: "always default; the call speaks with the ChatGPT account's voice" }
+            voice: { type: string, description: "the ChatGPT account's voice as the bridge last read it; default while it cannot be read" }
         agent:
           type: object
           additionalProperties: false
@@ -551,7 +551,7 @@ components:
               additionalProperties: false
               required: [voice]
               properties:
-                voice: { type: string, description: Validated by echo-config against its pinned allowed list }
+                voice: { type: string, description: "a voice from allowed_voices; the bridge writes it to the ChatGPT account. default is a no-op" }
             agent:
               type: object
               additionalProperties: false
@@ -566,7 +566,7 @@ components:
       properties:
         version: { type: integer, const: 1 }
         settings: { $ref: '#/components/schemas/SettingsValuesV1' }
-        allowed_voices: { type: array, items: { type: string }, description: "[default] only; kept for older screens" }
+        allowed_voices: { type: array, items: { type: string }, description: "the ChatGPT account's voices, including codex.voice; [default] while they cannot be read" }
         prompts:
           type: object
           additionalProperties: false

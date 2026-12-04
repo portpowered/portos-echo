@@ -103,7 +103,7 @@ export function settingsBody(portos) {
                 },
                 home: { agent_tools: ["notes", "prompts"] },
             },
-            allowed_voices: ["default", "marin", "cedar"],
+            allowed_voices: ["cove", "marin", "cedar"],
             prompts: {
                 voice: "Voice instructions",
                 runner: "Runner instructions",

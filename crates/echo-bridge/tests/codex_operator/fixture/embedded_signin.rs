@@ -241,6 +241,10 @@ pub(super) async fn managed_backend(home: &Path) -> tokio::task::JoinHandle<()> 
                     json!({"accounts":[{"id":ACCOUNT,"workspace_backend_origin":workspace_origin,
                         "account_routing_override":"NO_CONSTRAINT"}]}),
                 ),
+                // Settings reads the synthetic account's voices (owner, 2026-12-04).
+                "GET /backend-api/settings/voices?voice_mode=wingman HTTP/1.1" => {
+                    Ok(json!({"selected":"cove","voices":[{"voice":"cove","name":"Cove"},{"voice":"maple"}]}))
+                }
                 _ => Err(format!("unexpected managed account route: {route}")),
             };
             respond(stream, 200, reply.unwrap()).await;

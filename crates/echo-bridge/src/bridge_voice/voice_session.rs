@@ -426,6 +426,7 @@ async fn wait<E: LinkEvents>(
             biased;
             () = cancelled.as_mut() => return Err(Error::Control),
             () = crate::bridge_settings::settings_restart::requested() => return Ok(None),
+            () = crate::bridge_settings::account_voice::waiting() => return Ok(None),
             () = crate::bridge_endpoint::voice::start_waiting() => return Ok(None),
             () = expiry(expires) => return Ok(None),
             result = idle_step(events, call, muted, observe) => {

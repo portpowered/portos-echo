@@ -1,4 +1,5 @@
 //! Runtime-owned dispatch: no detached transactions survive the voice owner.
+use super::account_voice::{self, AccountVoice};
 use super::openai_account::Account;
 use super::{SettingsError, SettingsHost, portos_permissions::PortosPermissions, settings_restart::Restart};
 use crate::{bridge_endpoint, bridge_mcp::Grant};
@@ -150,6 +151,12 @@ impl SettingsService {
     }
 
     pub(crate) fn with_trace(mut self, trace: crate::bridge_trace::Trace) -> Self {
+        if self.host.take_voice_removed() {
+            // No value: the removed voice is the account owner's choice.
+            let _ = trace
+                .clone()
+                .record("settings.voice_removed", None, serde_json::json!({}));
+        }
         self.trace = Some(trace);
         self
     }
@@ -233,17 +240,15 @@ impl SettingsService {
                                 }
                                 let grant = current_grant();
                                 let view = GrantView::read(grant.as_deref(), request.reads_portos()).await;
+                                let (voice, picked) = voice_pick(account.as_ref(), &request).await;
                                 request.commit(|operation| {
-                                    if let Some(account) = &account {
-                                        match operation {
-                                            SettingsOperation::OpenAiSnapshot => return account.snapshot(host.api_key()),
-                                            SettingsOperation::OpenAiOperation(request) => return account.start(request),
-                                            _ => {}
-                                        }
-                                    }
+                                    let operation = match account_operation(account.as_ref(), &host, operation, picked) {
+                                        Ok(operation) => operation,
+                                        Err(reply) => return *reply,
+                                    };
                                     let current = current_grant();
                                     let view = view.for_owner(grant.as_ref(), current.as_ref());
-                                    commit_with_endpoint(&mut host, &restart, trace.as_mut(), operation,
+                                    commit_with_endpoint(&mut host, &restart, (trace.as_mut(), voice), operation,
                                         (link_status(), view, current.as_deref()), endpoint)
                                 }).await;
                             };
@@ -270,10 +275,38 @@ impl SettingsService {
     }
 }
 
+/// Before commit, the account voice owner reads a snapshot's stale voice again
+/// and writes an explicit pick (owner, 2026-12-04).
+async fn voice_pick<'a>(
+    account: Option<&'a Account>,
+    request: &SettingsRequest,
+) -> (Option<&'a AccountVoice>, Option<Result<(), &'static str>>) {
+    let Some(account) = account else {
+        return (None, None);
+    };
+    let picked = account_voice::prepare(account.voice(), account.voice_readable(), request).await;
+    (Some(account.voice()), picked)
+}
+
+/// The account owner answers its own operations; a refused voice pick refuses the save.
+fn account_operation(
+    account: Option<&Account>,
+    host: &SettingsHost,
+    operation: SettingsOperation,
+    picked: Option<Result<(), &'static str>>,
+) -> Result<SettingsOperation, Box<SettingsReply>> {
+    let operation = match (account, operation) {
+        (Some(account), SettingsOperation::OpenAiSnapshot) => return Err(Box::new(account.snapshot(host.api_key()))),
+        (Some(account), SettingsOperation::OpenAiOperation(request)) => return Err(Box::new(account.start(request))),
+        (_, operation) => operation,
+    };
+    account_voice::admit(operation, picked)
+}
+
 fn commit_with_endpoint(
     host: &mut SettingsHost,
     restart: &Restart,
-    trace: Option<&mut crate::bridge_trace::Trace>,
+    (trace, voice): (Option<&mut crate::bridge_trace::Trace>, Option<&AccountVoice>),
     operation: SettingsOperation,
     grant: (LinkStatusV1, GrantView, Option<&Grant>),
     endpoint: Option<&bridge_endpoint::Control>,
@@ -284,6 +317,9 @@ fn commit_with_endpoint(
         SettingsOperation::PortosV2(PortosOperationV2::Unlink { .. })
     );
     let mut reply = commit(host, restart, trace, operation, grant);
+    if let Some(voice) = voice {
+        voice.project(&mut reply);
+    }
     if let Some((control, before)) = endpoint.zip(before) {
         endpoint_commit(control, &before, &host.effective().portos_endpoint, unlink, &mut reply);
     }

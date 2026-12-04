@@ -3,6 +3,8 @@
 use echo_config::{BridgeConfig, ConfigError, SettingsOverlay};
 use std::path::PathBuf;
 
+#[path = "settings_host/account_voice.rs"]
+pub(crate) mod account_voice;
 #[path = "settings_host/openai_account.rs"]
 pub(crate) mod openai_account;
 #[path = "settings_host/portos_permissions.rs"]
@@ -171,6 +173,36 @@ impl SettingsStore {
             self.effective = config;
         }
         Ok(changed)
+    }
+
+    /// Remove a stored `codex.voice` from `settings.toml`, once (owner,
+    /// 2026-12-04: the `ChatGPT` account's voice applies). Every other key is
+    /// kept and an emptied `[codex]` is dropped. Returns whether it rewrote
+    /// the file; anything the loader would refuse is left for the loader.
+    fn drop_stored_voice(&mut self) -> Result<bool, SettingsError> {
+        let path = self.home.join("settings.toml");
+        if !std::fs::symlink_metadata(&path).is_ok_and(|file| file.is_file() && file.len() <= 65_536) {
+            return Ok(false);
+        }
+        let parsed = std::fs::read_to_string(&path)
+            .ok()
+            .map(|text| text.parse::<toml::Table>());
+        let Some(Ok(mut table)) = parsed else {
+            return Ok(false);
+        };
+        let Some(toml::Value::Table(codex)) = table.get_mut("codex") else {
+            return Ok(false);
+        };
+        if codex.remove("voice").is_none() {
+            return Ok(false);
+        }
+        if codex.is_empty() {
+            table.remove("codex");
+        }
+        let text = toml::to_string(&table).map_err(|_| SettingsError::Persistence)?;
+        let result = settings_atomic::replace(&self.home, "settings.toml", text.as_bytes(), |_| Ok(()));
+        self.uncertain = matches!(result, Err(SettingsError::Durability));
+        result.map(|()| true)
     }
 
     /// Save exact UTF-8 bytes to a fixed prompt destination, without a restart.

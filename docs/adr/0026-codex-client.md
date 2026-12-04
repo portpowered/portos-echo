@@ -1300,8 +1300,33 @@ choice. A `codex.voice` stored in `settings.toml` loads with one settings warnin
 other than `default` beside `codex.home` loads as a deprecation; it keeps its shape check and still names the
 voice for the legacy direct Live path the lab sims use. An Echo with an old configuration boots.
 
-**Not done.** The bridge never calls `account/voiceSettings/write`: that would change the owner's voice in
-every ChatGPT client. It does not call `/read` either; the voice needs no bridge display.
+**Not done.** (Superseded the same day by the Settings pick below.) The bridge never calls
+`account/voiceSettings/write`: that would change the owner's voice in every ChatGPT client. It does not call
+`/read` either; the voice needs no bridge display.
+
+**Settings pick (owner, 2026-12-04, later).** Owner: "we should just set the cloud overall voice". Settings shows
+and changes the account's voice; an explicit Settings pick is the only write. The protocol, from the embedded
+`rust-v0.174.0` source (`app-server-protocol` v2 `account.rs`), needs ChatGPT authentication and the
+experimental capability the bridge already declares:
+
+- `account/voiceSettings/read`, no params, answers `{ "selected": string, "voices": [{ "voice": string,
+  "name": string }] }`. The app server reads `GET {chatgpt_base_url}/settings/voices?voice_mode=wingman`.
+- `account/voiceSettings/write`, params `{ "voice": string }`, answers `{}`. The app server sends
+  `PATCH {chatgpt_base_url}/settings/account_user_setting?feature=voice_name&value=<voice>`.
+
+`thread/realtime/listVoices` lists the realtime model's voices, not the account's, so the bridge does not use
+it: the read's `voices` are both the Settings choices and the check before a write. Only the voice owner holds
+the app server's IO, so Settings queues a read or a write in a shared slot and the owner serves it between
+conversations (`bridge_settings/settings_host/account_voice.rs`). A snapshot waits at most 1 second and keeps
+the last read; a pick waits 4 seconds for the owner (ending an open follow-up window), then 4 more for the
+answer, inside the screen's 10-second request. Nothing is persisted: the bridge never writes at boot, from
+configuration, on migration or on reconnect. `voice_settings.read` and `voice_settings.write` trace the
+outcome and, for a write, the chosen voice name only.
+
+**T1/T3.** `account_voice_tests.rs` drives the slot over an in-memory app-server pipe: reads are lazy, `default`,
+the current voice and an unlisted voice never reach the app server, a refusal and a missing owner are reported.
+`tool_tests/settings/account_voice.rs` boots with a stored `codex.voice`, proves no write at boot, reads once
+through `GET /settings/v2`, writes exactly once on `PATCH /settings/v2`, and the call still sends no voice.
 
 **T3.** Fake app servers assert that the start request has no `voice` key and answer no `listVoices`, so a
 call to it fails. The pinned media journeys assert only that the provider saw one call: which voice, if any,

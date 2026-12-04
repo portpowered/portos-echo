@@ -164,6 +164,12 @@ impl Transport {
                 }
                 return Ok(());
             }
+            // Synthetic account voices; Settings reads them and writes a pick.
+            "account/voiceSettings/read" => {
+                assert_eq!(params, &Value::Null);
+                json!({"selected":"cove","voices":[{"voice":"cove","name":"Cove"},{"voice":"maple","name":"Maple"}]})
+            }
+            "account/voiceSettings/write" => json!({}),
             _ => return Err(RpcError::Malformed),
         };
         self.response(request, &result)

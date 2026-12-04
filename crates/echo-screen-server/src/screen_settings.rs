@@ -1,5 +1,6 @@
 //! Bounded typed dispatch. The bridge owns validation, persistence and restart.
 mod receipt;
+mod voice_pick;
 
 use crate::{
     cancelled,
