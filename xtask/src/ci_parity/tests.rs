@@ -94,7 +94,7 @@ fn shards_cover_every_partition_exactly_once() {
         (
             "test-unit-rust",
             "run: make test-unit-rust\n",
-            "run: make test-unit-rust NEXTEST_PARTITION=count:1/2\n",
+            "run: make test-unit-rust || true\n",
         ),
         ("test-sim-host-shards", "shard: [1, 2]", "shard: [1]"),
         (
