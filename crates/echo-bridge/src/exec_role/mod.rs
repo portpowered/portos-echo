@@ -20,6 +20,7 @@ use std::{
 };
 
 pub(crate) mod launch;
+mod notes;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 

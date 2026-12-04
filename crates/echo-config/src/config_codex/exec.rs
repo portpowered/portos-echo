@@ -1,5 +1,7 @@
 //! `[codex.exec]`: the one switch for Codex's shell and file tools (B2, ADR 0049).
-//! Absent, the delegated thread keeps no environment and the exec role never starts.
+//! Absent, or with `enabled = false`, the delegated thread keeps no environment
+//! and the exec role never starts. An update adds the table to an installed
+//! configuration that has none; `enabled = false` is how an owner keeps it off.
 
 use crate::{BridgeConfig, ConfigError};
 use std::{net::SocketAddr, path::PathBuf};
@@ -73,6 +75,30 @@ mod tests {
                 workspace: PathBuf::from("/absent/home/workspace"),
             })
         );
+        let explicit = load(HOME, &exec("enabled = true", &format!("{LISTEN}\n{TOKEN}"), WORKSPACE)).unwrap();
+        assert_eq!(explicit.codex.exec, on.codex.exec);
+    }
+
+    #[test]
+    fn exec_enabled_false_turns_the_tools_off_with_or_without_paths() {
+        for codex in [
+            format!("{RUNNER}[codex.exec]\nenabled = false"),
+            exec("enabled = false", &format!("{LISTEN}\n{TOKEN}"), WORKSPACE),
+        ] {
+            assert_eq!(load(HOME, &codex).unwrap().codex.exec, None, "{codex}");
+        }
+        for (codex, expected) in [
+            (
+                format!("{RUNNER}[codex.exec]\nenabled = 'no'"),
+                "codex.exec.enabled: invalid type or value",
+            ),
+            (
+                format!("{RUNNER}[codex.exec]\nenabled = false\nextra = 1"),
+                "codex.exec: unknown field",
+            ),
+        ] {
+            assert_eq!(load(HOME, &codex).unwrap_err().to_string(), expected);
+        }
     }
 
     #[test]

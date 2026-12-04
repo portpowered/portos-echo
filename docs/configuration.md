@@ -507,7 +507,8 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `codex.delegate_fast` | Legacy boolean read when `delegate_speed` is absent: true is `fast`, false is `standard`. Both set to different tiers: `codex.delegate_speed: conflicts with codex.delegate_fast; remove delegate_fast`. Settings no longer writes it. | boundary / yes |
 | `codex.time_zone` | Default unset; IANA-name syntax (nonempty slash components using ASCII letters/digits/underscore/plus/minus). Not a lookup validating that zone exists. | restart / no |
 | `codex.skills` | Default []; ordered list of distinct owner skill names under `home.dir/skills`. Nonempty requires the configured Codex client runner and agent home. | restart / no |
-| `codex.exec` | Default unset: Codex's shell and file tools stay off. Set, the delegated thread runs them in the `echo-bridge exec` role ([ADR 0049](adr/0049-b2-exec-role.md)), as the `shell` uid inside the workspace, under the external sandbox policy with network on. Requires `codex.home` and `[home]`. All three keys below are required. | restart / no |
+| `codex.exec` | Unset: Codex's shell and file tools stay off. Set, the delegated thread runs them in the `echo-bridge exec` role ([ADR 0049](adr/0049-b2-exec-role.md)), as the `shell` uid inside the workspace, under the external sandbox policy with network on. Requires `codex.home` and `[home]`. The Echo example sets it, and `echo-bridge install` and updates append it to an installed config that has no `[codex.exec]`, leaving every other line as it was. A handback to the legacy layout drops it. | restart / no |
+| `codex.exec.enabled` | Default true. `false` turns the tools off and keeps them off across updates; the other keys may then be omitted. Otherwise all three keys below are required. | restart / no |
 | `codex.exec.listen` | Loopback address with a nonzero port the exec role serves and the core connects to. | restart / no |
 | `codex.exec.token_file` | Absolute path of the 64-hex capability token the core presents. On the Echo exactly `<root>/private/exec-token.txt`; boot creates it (0600) when missing. The exec role sees only its SHA-256. | restart / no |
 | `codex.exec.workspace` | Absolute working directory for the tools. On the Echo exactly `<root>/home/workspace`; boot creates it 0700 for the exec uid and sets the home to 0710. An update's handback leaves it behind. | restart / no |
@@ -518,13 +519,15 @@ when updating the config.
 
 The bridge starts embedded Codex with a fixed set of off switches that `bridge.toml` cannot change: plugins,
 apps, remote models, model discovery, analytics, feedback, the update check and the tools the Echo does not
-use ([codex_routes.rs](../crates/echo-bridge/src/bridge_operator/codex_routes.rs) `restrictions`). Codex
+use yet ([codex_routes.rs](../crates/echo-bridge/src/bridge_operator/codex_routes.rs) `restrictions`); the
+exec role lifts the shell pair. Codex
 `rust-v0.174.0` added automatic model discovery for API-key providers on an `https` base URL: it requests
 `{base_url}/models` before the first turn. The bridge sets `features.api_key_model_discovery = false`, so
 Codex uses its bundled model list and sends no such request, as on 0.173.
 
 `echo-bridge codex tools --json` prints the model-facing tool declarations
-for the default Echo policy as a JSON array. The command takes no configuration input and runs no turn.
+for the default Echo policy as a JSON array: the Echo example's settings, with the exec role's environment
+registered but never connected. The command takes no configuration input and runs no turn.
 
 Set `codex.time_zone` to the operator's IANA time zone for time answers.
 Run `adb shell getprop persist.sys.timezone` to see the device zone.

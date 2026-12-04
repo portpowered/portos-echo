@@ -181,3 +181,105 @@ fn prepare_refuses_other_paths_and_unsafe_directories() {
     fs::write(bad_token.path().join("private").join(TOKEN), "short").unwrap();
     assert_eq!(prepare(bad_token.path(), bad_token.owners), Err("invalid exec token"));
 }
+
+#[test]
+fn prepare_copies_the_notes_into_the_workspace_once_without_following_links() {
+    let root = Root::new(None).unwrap();
+    let notes = plant_notes(&root).unwrap();
+    // An interrupted earlier copy, with a link that must be unlinked, not followed.
+    let staged = root.path().join("home/workspace/.notes-migration");
+    fs::create_dir_all(&staged).unwrap();
+    std::os::unix::fs::symlink(root.path().join("private"), staged.join("private")).unwrap();
+    fs::set_permissions(root.path().join("home/workspace"), fs::Permissions::from_mode(0o700)).unwrap();
+
+    prepare(root.path(), root.owners).unwrap();
+
+    let copy = root.path().join("home/workspace/notes");
+    let mut copied = walk(&copy).unwrap();
+    copied.sort();
+    assert_eq!(
+        copied,
+        [
+            "shopping.md",
+            "trips",
+            "trips/2026",
+            "trips/2026/june",
+            "trips/2026/june/day.md"
+        ]
+    );
+    for (path, text) in [("shopping.md", "milk"), ("trips/2026/june/day.md", "beach")] {
+        assert_eq!(fs::read_to_string(copy.join(path)).unwrap(), text);
+    }
+    assert_eq!(
+        (
+            root.mode("home/workspace/notes").unwrap(),
+            root.mode("home/workspace/notes/trips/2026").unwrap(),
+            root.mode("home/workspace/notes/shopping.md").unwrap(),
+        ),
+        (0o700, 0o700, 0o600)
+    );
+    assert!(!staged.exists());
+    assert!(root.path().join("private/bridge.toml").exists());
+    assert_eq!(
+        fs::read_to_string(notes.join("shopping.md")).unwrap(),
+        "milk",
+        "the original stays"
+    );
+
+    fs::write(copy.join("shopping.md"), "eggs").unwrap();
+    fs::write(notes.join("later.md"), "after").unwrap();
+    prepare(root.path(), root.owners).unwrap();
+    assert_eq!(
+        fs::read_to_string(copy.join("shopping.md")).unwrap(),
+        "eggs",
+        "a copy is never redone"
+    );
+    assert!(!copy.join("later.md").exists());
+}
+
+#[test]
+fn prepare_without_notes_leaves_the_workspace_empty() {
+    let root = Root::new(None).unwrap();
+    prepare(root.path(), root.owners).unwrap();
+    assert_eq!(walk(&root.path().join("home/workspace")).unwrap(), Vec::<String>::new());
+
+    let linked = Root::new(None).unwrap();
+    std::os::unix::fs::symlink(linked.path().join("private"), linked.path().join("home/notes")).unwrap();
+    prepare(linked.path(), linked.owners).unwrap();
+    assert_eq!(
+        walk(&linked.path().join("home/workspace")).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+/// Two notes to copy, then what the copy must skip: a fourth directory level, a
+/// staging draft, an oversized note, a symlink and a hard link to a secret.
+fn plant_notes(root: &Root) -> std::io::Result<PathBuf> {
+    let notes = root.path().join("home/notes");
+    let secret = root.path().join("private/bridge.toml");
+    fs::create_dir_all(notes.join("trips/2026/june/deeper"))?;
+    fs::write(notes.join("shopping.md"), "milk")?;
+    fs::write(notes.join("trips/2026/june/day.md"), "beach")?;
+    fs::write(notes.join("trips/2026/june/deeper/lost.md"), "too deep")?;
+    fs::write(notes.join(".note-tmp-1-0"), "draft")?;
+    fs::write(notes.join("big.md"), vec![b'x'; 65_537])?;
+    std::os::unix::fs::symlink(&secret, notes.join("secret.md"))?;
+    fs::hard_link(&secret, notes.join("linked.md"))?;
+    Ok(notes)
+}
+
+/// Every entry below `dir`, relative and without following links.
+fn walk(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next)? {
+            let path = entry?.path();
+            found.push(path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().into_owned());
+            if fs::symlink_metadata(&path)?.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    Ok(found)
+}

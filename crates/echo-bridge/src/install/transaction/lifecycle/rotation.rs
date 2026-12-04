@@ -51,6 +51,7 @@ pub(super) fn update(
         require_signer(signer, slot_signer(files, &p.bin.join(good.name()))?)?;
         check_installed_signer(files, ops, signer)?;
     }
+    let native = release.native;
     let rotation = Rotation {
         candidate,
         digest,
@@ -58,7 +59,13 @@ pub(super) fn update(
         retain: Some((good, good_digest, good_version)),
         operation: Operation::Update,
     };
-    rotate(files, ops, p, active, &rotation)
+    let outcome = rotate(files, ops, p, active, &rotation)?;
+    if native {
+        // Codex's tools are on by default (B2). The rotation has committed, so
+        // a failure only leaves them off until the next update.
+        let _ = super::payload::exec_table::enable(files, &p.root.join(layout::PRIVATE), &p.work);
+    }
+    Ok(outcome)
 }
 
 fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path, release: &Release) -> Result<()> {

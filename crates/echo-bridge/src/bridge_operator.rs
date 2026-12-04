@@ -7,6 +7,7 @@ pub use codex_host::prepare_codex_ca;
 mod codex_operator;
 pub(crate) use codex_operator::screen_account;
 mod codex_routes;
+mod declarations;
 mod muse_import;
 pub use codex_routes::LocalRoutes;
 pub(crate) use codex_routes::validate_configured_origin;
@@ -41,34 +42,9 @@ pub fn codex_tools(args: impl IntoIterator<Item = std::ffi::OsString>, out: &mut
         .enable_all()
         .build()
         .map_err(|_| Error::Unavailable)?;
-    let declarations = runtime.block_on(default_declarations())?;
+    let declarations = runtime.block_on(declarations::declarations(declarations::Switches::Echo))?;
     serde_json::to_writer(&mut *out, &declarations).map_err(|_| Error::Control)?;
     writeln!(out).map_err(|_| Error::Control)
-}
-
-async fn default_declarations() -> Result<Vec<serde_json::Value>, Error> {
-    let private = tempfile::tempdir().map_err(|_| Error::Unavailable)?;
-    let home = private.path().canonicalize().map_err(|_| Error::Unavailable)?;
-    let web_search = echo_config::WebSearch::default();
-    let mut config = echo_codex::codex_supervisor::SupervisorConfig::new(home.clone());
-    codex_host::embedded_restrictions(&mut config, web_search);
-    // The declaration reader does not submit a turn. Disable provider warmup and
-    // auth here as well so initialization cannot use the operator's provider.
-    config.config_overrides.extend([
-        ("model_provider".into(), "\"declaration_preview\"".into()),
-        ("model_providers.declaration_preview".into(),
-         r#"{name="Declaration preview",base_url="http://127.0.0.1:1/v1",wire_api="responses",supports_websockets=false,supports_standalone_web_search=true}"#.into()),
-    ]);
-    let catalog = crate::bridge_voice::default_session_catalog()?;
-    let settings = echo_codex::ThreadSettings::new(catalog.tools().to_vec()).with_web_search(web_search.as_str());
-    echo_codex_embed::tool_declarations(
-        &home,
-        config.config_overrides,
-        settings,
-        echo_config::DEFAULT_DELEGATE_MODEL,
-    )
-    .await
-    .map_err(|_| Error::Unavailable)
 }
 
 /// Write the notices for components linked into this bridge.

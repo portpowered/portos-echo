@@ -86,11 +86,18 @@ pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Res
     }
     let mut exec = None;
     if let Some(mut table) = fields.section("exec")? {
-        exec = Some(CodexExec {
-            listen: table.required("listen")?,
-            token_file: table.required("token_file")?,
-            workspace: table.required("workspace")?,
-        });
+        // `enabled = false` keeps the tools off, and keeps the installer from adding the table again.
+        if table.optional("enabled")?.unwrap_or(true) {
+            exec = Some(CodexExec {
+                listen: table.required("listen")?,
+                token_file: table.required("token_file")?,
+                workspace: table.required("workspace")?,
+            });
+        } else {
+            table.discard("listen");
+            table.discard("token_file");
+            table.discard("workspace");
+        }
         table.finish()?;
     }
     let config = CodexConfig {

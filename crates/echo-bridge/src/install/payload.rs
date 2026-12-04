@@ -201,15 +201,12 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
         _ if files::exists(&staged_config)? => read_text(files.trusted_file(&staged_config)?, CONFIG_LIMIT)?,
         _ => release.default_config(files)?,
     };
+    let mut config = migrate_config(&config)?;
     if release.native {
         seed_pairing(files, &private)?;
+        config = exec_table::with_exec(&config).unwrap_or(config);
     }
-    files.write(
-        &private.join(layout::CONFIG),
-        migrate_config(&config)?.as_bytes(),
-        CORE,
-        0o600,
-    )?;
+    files.write(&private.join(layout::CONFIG), config.as_bytes(), CORE, 0o600)?;
     if let Some(source) = &source {
         residue.unchanged(files, source)?;
     }
@@ -298,6 +295,8 @@ pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result
     check_home_dir(files, target).map(|_| ())
 }
 
+#[path = "payload/exec_table.rs"]
+pub(super) mod exec_table;
 #[path = "payload/private_carry.rs"]
 pub(super) mod private_carry;
 
@@ -407,18 +406,27 @@ fn map_config(source: &str, from: &str, to: &str) -> Result<String> {
             .get_mut(section)
             .and_then(toml::Value::as_table_mut)
             .and_then(|part| part.get_mut(key))
-            && let Some(old) = value
-                .as_str()
-                .and_then(|old| old.strip_prefix(from))
-                .and_then(|old| old.strip_prefix('/'))
-            && (old == path || (section == "codex" && path.strip_prefix("bin/") == Some(old)))
         {
-            let target = if to == LEGACY && section == "codex" {
-                path.strip_prefix("bin/").unwrap_or(path)
-            } else {
-                path
-            };
-            *value = toml::Value::String(format!("{to}/{target}"));
+            relocate(value, from, to, path, section == "codex");
+        }
+    }
+    let codex = table.get_mut("codex").and_then(toml::Value::as_table_mut);
+    if to == LEGACY {
+        // The legacy layout has no exec role, so a handback turns the tools off.
+        if let Some(codex) = codex {
+            codex.remove("exec");
+        }
+    } else if let Some(exec) = codex
+        .and_then(|codex| codex.get_mut("exec"))
+        .and_then(toml::Value::as_table_mut)
+    {
+        for (key, path) in [
+            ("token_file", "private/exec-token.txt"),
+            ("workspace", "home/workspace"),
+        ] {
+            if let Some(value) = exec.get_mut(key) {
+                relocate(value, from, to, path, false);
+            }
         }
     }
     let encoded = toml::to_string(&table).map_err(|_| "encode install configuration")?;
@@ -427,4 +435,22 @@ fn map_config(source: &str, from: &str, to: &str) -> Result<String> {
         return Err("A2 configuration requires the local satellite");
     }
     Ok(encoded)
+}
+
+/// Move one installed path between the legacy and the native root. Codex's
+/// assets lived beside the legacy binary, not under `bin/`.
+fn relocate(value: &mut toml::Value, from: &str, to: &str, path: &str, codex: bool) {
+    let matches = value
+        .as_str()
+        .and_then(|old| old.strip_prefix(from))
+        .and_then(|old| old.strip_prefix('/'))
+        .is_some_and(|old| old == path || (codex && path.strip_prefix("bin/") == Some(old)));
+    if matches {
+        let target = if to == LEGACY && codex {
+            path.strip_prefix("bin/").unwrap_or(path)
+        } else {
+            path
+        };
+        *value = toml::Value::String(format!("{to}/{target}"));
+    }
 }

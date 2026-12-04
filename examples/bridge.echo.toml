@@ -36,13 +36,14 @@ home = "/data/local/echo-bridge/private/codex-home"
 # The Echo has no system CA bundle. This PEM file adds trust roots for embedded
 # Codex and the bridge's Port OS OAuth and MCP HTTPS clients.
 ca_file = "/data/local/echo-bridge/cacert.pem"
-# Codex's shell and file tools (ADR 0049), off unless this table is set. Boot then runs
-# `echo-bridge exec` as the shell uid in home/workspace and creates the token if missing.
-# The paths must be exactly these; [home] is required.
-# [codex.exec]
-# listen = "127.0.0.1:16910"
-# token_file = "/data/local/echo-bridge/private/exec-token.txt"
-# workspace = "/data/local/echo-bridge/home/workspace"
+# Codex's shell and file tools (ADR 0049). Boot runs `echo-bridge exec` as the shell uid
+# in home/workspace and creates the token if missing. The paths must be exactly these;
+# [home] is required. Add `enabled = false` here to keep the tools off: an update adds this
+# table back to a config that has none.
+[codex.exec]
+listen = "127.0.0.1:16910"
+token_file = "/data/local/echo-bridge/private/exec-token.txt"
+workspace = "/data/local/echo-bridge/home/workspace"
 
 [agent]
 daily_request_cap = 500
