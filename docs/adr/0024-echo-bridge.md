@@ -83,17 +83,10 @@ fixed scratch and complete 20 ms Opus frames. Reply buffering is bounded and
 evicts oldest frames. The local health listener accepts one bounded request
 at a time, with a deadline. Trace records contain fixed categories and counters.
 
-Lab mode validates all three existing lab inputs before dialing and uses only
-synthetic credentials. The echo adapter completes after ten microphone chunks
-have been converted, all packets echoed and their count acknowledged. This
-adapter does not establish real provider completion vocabulary. Unknown events
-never imply success. The coordinator's M2 gate owns real provider compatibility.
-
-Optional `ECHO_LAB_SESSION_IDLE_SECONDS` selects the idle interval only when all
-three lab inputs are present. Its decimal `u64` grammar includes zero; absent
-means 120 seconds. Invalid values and any override in configured mode fail
-offline. This permits delivered-binary expiry proof within the T3 time budget
-without changing configured TOML behavior, credentials or the lab stdout protocol.
+Lab mode and its `ECHO_LAB_*` inputs, including `ECHO_LAB_SESSION_IDLE_SECONDS`,
+were deleted with the legacy direct Live owner (A5, 2026-12-04). The shipped
+bridge reads only the Wi-Fi fixture variables; `echo-lab-sim-bridge` keeps its
+own lab inputs. Loopback runs go to the Codex voice owner (ADR 0026).
 
 Configured runs use `echo-signin` providers for Live credentials in both modes.
 Operator commands dispatch before run initialization; import requires an explicit

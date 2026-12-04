@@ -94,7 +94,7 @@ fn schema_field(path: &str, key: &str) -> bool {
             "exec",
         ],
         "codex.exec" => &["listen", "token_file", "workspace"],
-        "chatgpt_auth" => crate::config_auth::FIELDS,
+        "chatgpt_auth" => crate::chatgpt_auth::FIELDS,
         "echo" => &["host", "wyoming_port"],
         "live" => &["mode", "credential_file", "voice", "session_idle_seconds"],
         "agent" => &["max_tool_calls", "task_deadline_seconds", "daily_request_cap", "model"],
@@ -139,7 +139,6 @@ pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     crate::config_codex::validate_exec(config)?;
     crate::config_codex::validate_voice(config)?;
     crate::config_muse::validate(config)?;
-    config.chatgpt_auth.validate()?;
     validate_mcp(&config.mcp)?;
     config.portos_endpoint.validate()?;
     crate::config_clock::validate(&config.clock)?;

@@ -49,7 +49,7 @@ fn settings_cli_handoff_retains_single_startup_read() {
             "--trace".into(),
             directory.path().join("trace").to_str().unwrap().into(),
         ];
-        let settings = crate::bridge_input::parse(&args, [None, None, None]).unwrap().unwrap();
+        let settings = crate::bridge_input::parse(&args).unwrap().unwrap();
         // Any accidental second config/overlay read must fail or see 1.
         std::fs::write(&path, "invalid").unwrap();
         std::fs::write(home.join("settings.toml"), "[agent]\nmax_tool_calls=1\n").unwrap();

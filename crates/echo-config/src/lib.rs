@@ -1,7 +1,7 @@
 //! Synchronous bridge configuration. Base loaders read only the nominated TOML file;
 //! credential paths remain literal and are never opened or expanded.
 
-mod config_auth;
+mod chatgpt_auth;
 mod config_camera;
 mod config_clock;
 mod config_codex;
@@ -13,7 +13,7 @@ mod config_screen;
 mod config_settings;
 mod config_validate;
 mod config_voice;
-pub use config_auth::ChatGptAuthConfig;
+pub use chatgpt_auth::ChatGptAuthConfig;
 pub use config_camera::CameraConfig;
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
@@ -126,7 +126,6 @@ pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.1-sol";
 pub struct BridgeConfig {
     pub home: Option<HomeConfig>,
     pub wake_earcon: bool,
-    pub chatgpt_auth: ChatGptAuthConfig,
     pub codex: CodexConfig,
     pub echo: EchoConfig,
     pub live: LiveConfig,

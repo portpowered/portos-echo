@@ -24,8 +24,8 @@ pub struct Command {
 
 /// Recognizes the `clock` verb without loading configuration or dialing.
 /// # Errors
-/// Rejects unknown actions, duplicate or incomplete flags and lab mode.
-pub fn parse(args: &[String], lab_present: bool) -> Result<Option<Command>, Error> {
+/// Rejects unknown actions and duplicate or incomplete flags.
+pub fn parse(args: &[String]) -> Result<Option<Command>, Error> {
     if args.first().map(String::as_str) != Some("clock") {
         return Ok(None);
     }
@@ -48,9 +48,6 @@ pub fn parse(args: &[String], lab_present: bool) -> Result<Option<Command>, Erro
         if seen {
             return Err(Error::Input);
         }
-    }
-    if lab_present {
-        return Err(Error::Input);
     }
     Ok(Some(Command {
         sync,

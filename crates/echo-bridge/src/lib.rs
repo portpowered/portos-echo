@@ -99,17 +99,6 @@ impl From<echo_link::Error> for Error {
         }
     }
 }
-impl From<echo_live::call::CallError> for Error {
-    fn from(error: echo_live::call::CallError) -> Self {
-        use echo_live::call::CallError;
-        match error {
-            CallError::Authorization => Self::Authorization,
-            CallError::Deadline => Self::Deadline,
-            CallError::Decode => Self::Decode,
-            _ => Self::Unavailable,
-        }
-    }
-}
 
 #[cfg(test)]
 mod bridge_spine;

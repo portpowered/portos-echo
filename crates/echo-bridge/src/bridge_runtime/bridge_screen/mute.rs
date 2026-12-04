@@ -9,7 +9,6 @@ pub(super) struct Mute {
     pub muted: bool,
     windows: u64,
     received: u64,
-    forwarded: u64,
 }
 
 impl Mute {
@@ -32,29 +31,17 @@ impl Mute {
         if muted {
             self.windows += 1;
             self.received = 0;
-            self.forwarded = 0;
         } else {
+            // Nothing forwards microphone audio while muted; trace readers keep the zero.
             trace.record(
                 "mic.mute_window",
                 None,
                 json!({"window_id":format!("mute-{}", self.windows),
-                    "received_frames":self.received,"forwarded_frames":self.forwarded}),
+                    "received_frames":self.received,"forwarded_frames":0}),
             )?;
         }
         self.muted = muted;
         Ok(())
-    }
-
-    pub fn received(&mut self) {
-        if self.muted {
-            self.received += 1;
-        }
-    }
-
-    pub fn sent(&mut self) {
-        if self.muted {
-            self.forwarded += 1;
-        }
     }
 
     pub fn project(&self, state: UiState) -> UiState {
@@ -111,14 +98,5 @@ mod tests {
         let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(path).unwrap().trim()).unwrap();
         assert_eq!(row["received_frames"], 5);
         assert_eq!(row["forwarded_frames"], 0);
-    }
-    #[test]
-    fn send_accounting_still_exposes_a_broken_guard() {
-        let mut mute = Mute {
-            muted: true,
-            ..Mute::default()
-        };
-        mute.sent();
-        assert_eq!(mute.forwarded, 1);
     }
 }

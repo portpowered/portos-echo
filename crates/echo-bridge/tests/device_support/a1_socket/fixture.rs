@@ -36,8 +36,8 @@ pub(super) async fn isolated(case: &str, run: impl Future<Output = ()>) {
 pub(super) struct Fixture {
     root: tempfile::TempDir,
     pub(super) socket: PathBuf,
-    pub(super) trace: PathBuf,
-    keys: File,
+    /// Held open so the role's key FIFO always has a writer.
+    _keys: File,
 }
 
 impl Fixture {
@@ -59,9 +59,8 @@ impl Fixture {
         let keys = OpenOptions::new().read(true).write(true).open(keys).unwrap();
         Self {
             socket: run.join("wyoming.sock"),
-            trace: dir.join("bridge.jsonl"),
             root,
-            keys,
+            _keys: keys,
         }
     }
 
@@ -98,20 +97,6 @@ impl Fixture {
         let mut satellite = Satellite { child, logs };
         satellite.wait_for_log("wyoming on Unix socket").await;
         satellite
-    }
-
-    pub(super) fn bridge(&self, live: &str) -> Process {
-        let mut command = super::super::bridge(PORT, live, &self.trace);
-        Process::spawn(command.env("ECHO_LAB_WYOMING_SOCKET", &self.socket))
-    }
-
-    pub(super) fn toggle_mic(&mut self) {
-        // Native Linux input_event followed by EV_KEY/KEY_MUTE key-up.
-        let mut event = vec![0; 2 * size_of::<isize>()];
-        event.extend(1_u16.to_ne_bytes());
-        event.extend(113_u16.to_ne_bytes());
-        event.extend(0_i32.to_ne_bytes());
-        self.keys.write_all(&event).unwrap();
     }
 }
 
@@ -199,21 +184,5 @@ pub(super) async fn reject_terminal_components(setup: &Fixture) {
             assert!(String::from_utf8(result.stderr).unwrap().contains("--wyoming-socket"));
             assert_eq!(fs::read_dir(run).unwrap().count(), 0);
         }
-        let result = timeout(
-            LIMIT,
-            super::super::bridge(PORT, "http://127.0.0.1:1", &setup.trace)
-                .env("ECHO_LAB_WYOMING_SOCKET", &path)
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!((result.status.code(), result.stdout), (Some(2), vec![]));
-        assert_eq!(
-            result.stderr,
-            format!("echo-bridge: {}\n", echo_bridge::Error::Input).as_bytes()
-        );
-        assert!(!setup.trace.exists());
     }
 }

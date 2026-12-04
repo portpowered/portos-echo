@@ -147,8 +147,8 @@ impl BridgeConfig {
     }
 }
 
-/// `live.voice` reaches only the legacy direct Live path, which still sends it,
-/// so only its shape is checked offline. The Codex call never reads it.
+/// `live.voice` is read by nothing since the legacy direct Live owner was deleted;
+/// its shape is still checked offline so existing files keep loading the same way.
 pub(super) fn validate_voice(config: &BridgeConfig) -> Result<(), ConfigError> {
     if let Some(voice) = &config.live.voice
         && !voice.trim().is_empty()

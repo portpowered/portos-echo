@@ -87,16 +87,13 @@ pub struct Command {
 
 /// Recognizes operator verbs without loading config, reading credentials or dialing.
 /// # Errors
-/// Rejects duplicate, incomplete, mixed lab and command-inappropriate flags.
-pub fn parse(args: &[String], lab_present: bool) -> Result<Option<Command>, Error> {
+/// Rejects duplicate, incomplete and command-inappropriate flags.
+pub fn parse(args: &[String]) -> Result<Option<Command>, Error> {
     let Some(verb) = args.first().map(String::as_str) else {
         return Ok(None);
     };
     if !["signin", "import-codex", "status", "kill"].contains(&verb) {
         return Ok(None);
-    }
-    if lab_present {
-        return Err(Error::Input);
     }
     let mut config = None;
     let mut path = None;
@@ -235,7 +232,7 @@ mod tests {
             ("import-codex --path explicit --config absent", "import"),
             ("status --config absent", "status"),
         ] {
-            let command = parse(&args(text), false).unwrap().unwrap();
+            let command = parse(&args(text)).unwrap().unwrap();
             assert_eq!(command.config, PathBuf::from("absent"));
             match command.operation {
                 OperatorCommand::Signin { browser } => assert_eq!(expected, if browser { "browser" } else { "device" }),
@@ -247,11 +244,11 @@ mod tests {
                 OperatorCommand::Signout | OperatorCommand::KillSwitch { .. } => unreachable!(),
             }
         }
-        assert!(parse(&args("--help"), false).unwrap().is_none());
+        assert!(parse(&args("--help")).unwrap().is_none());
     }
 
     #[test]
-    fn operator_invalid_inputs_and_lab_mixing_fail_offline() {
+    fn operator_invalid_inputs_fail_offline() {
         for text in [
             "signin",
             "signin --config",
@@ -269,17 +266,15 @@ mod tests {
             "kill --clear",
             "status --config x --clear",
         ] {
-            assert_eq!(parse(&args(text), false).err(), Some(Error::Input));
+            assert_eq!(parse(&args(text)).err(), Some(Error::Input));
         }
-        assert_eq!(parse(&args("status --config absent"), true).err(), Some(Error::Input));
     }
 
     #[test]
     fn kill_flags_select_exact_state_without_reading_a_credential() {
         for (text, enabled) in [("kill --config absent", true), ("kill --clear --config absent", false)] {
-            let command = parse(&args(text), false).unwrap().unwrap();
+            let command = parse(&args(text)).unwrap().unwrap();
             assert!(matches!(command.operation, OperatorCommand::KillSwitch { enabled: actual } if actual == enabled));
-            assert_eq!(parse(&args(text), true).err(), Some(Error::Input));
         }
     }
 }

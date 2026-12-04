@@ -1,18 +1,25 @@
 //! One admitted task and terminal; the run owner controls cancellation.
-use super::bridge_resolution::Outcome;
 use crate::{Error, bridge_trace::Trace};
 use echo_agent_api::{AgentBackend, Task};
 use echo_contracts::{ids::TaskId, task::TaskEvent};
 use serde_json::json;
 use tokio::sync::oneshot;
 
+/// How the admitted task ended; only a completion is reported as success.
+#[derive(Clone, Copy)]
+enum Outcome {
+    Completed,
+    Failed,
+    TimedOut,
+}
+
 pub(crate) struct Prepared {
     pub text: String,
-    pub(super) outcome: Outcome,
+    outcome: Outcome,
 }
 
 impl Prepared {
-    pub(super) fn new(text: &str, outcome: Outcome) -> Self {
+    fn new(text: &str, outcome: Outcome) -> Self {
         Self {
             text: text.into(),
             outcome,
@@ -41,7 +48,7 @@ pub(crate) async fn execute(
     // cancellation: retain its admitted ID if possible and then cancel it.
     let Ok(id) = backend.submit(task).await else {
         return Ok(if stop.try_recv() == Err(oneshot::error::TryRecvError::Empty) {
-            Some(Prepared::new(UNAVAILABLE, Outcome::Failed("submission_failed")))
+            Some(Prepared::new(UNAVAILABLE, Outcome::Failed))
         } else {
             None
         });
@@ -105,7 +112,7 @@ fn observe(
             let outcome = if message == DEADLINE {
                 Outcome::TimedOut
             } else {
-                Outcome::Failed("task_failed")
+                Outcome::Failed
             };
             (task_id, message, outcome)
         }

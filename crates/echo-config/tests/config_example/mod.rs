@@ -12,7 +12,6 @@ fn committed_example_loads_with_all_expected_values() {
         wake_earcon: true,
         codex: echo_config::CodexConfig::default(),
         muse: None,
-        chatgpt_auth: echo_config::ChatGptAuthConfig::default(),
         audio: echo_config::AudioConfig::default(),
         clock: echo_config::ClockConfig::default(),
         voice: echo_config::VoiceConfig::default(),

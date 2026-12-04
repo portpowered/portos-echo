@@ -15,7 +15,6 @@ mod diagnostics;
 
 #[derive(Default)]
 pub struct World {
-    pub m2: Option<(String, String)>,
     pub host: Option<Process>,
     pub bridge: Option<Process>,
     spoof: Option<Spoof>,
@@ -128,18 +127,6 @@ impl World {
         if let Some(wifi) = &self.wifi {
             command.env("ECHO_LAB_WIFI_SOCKET", wifi.socket());
         }
-        command
-            .env("ECHO_LAB_WYOMING_ADDR", address.to_string())
-            .env(
-                "ECHO_LAB_MCP_URL",
-                self.spoof.as_ref().ok_or("launch: missing spoof")?.url(),
-            )
-            .env(
-                "ECHO_LAB_LIVE_URL",
-                self.live.as_ref().ok_or("launch: missing fake Live")?.base_url(),
-            )
-            .env("ECHO_LAB_TRACE_PATH", &self.trace_path)
-            .env("ECHO_LAB_UI_STATE_PATH", &self.ui_path);
         if super::production::selected(bridge) {
             self.private = Some(super::m2::codex::config::Root::new()?);
             let private = &self.private.as_ref().ok_or("m1: missing private root")?.0;
@@ -155,9 +142,20 @@ impl World {
             if self.wifi.is_some() {
                 super::production::wifi::configure_settings(private)?;
             }
-            if let Some((case, auth)) = &self.m2 {
-                super::m2::auth::configure(&mut command, root, case, auth)?;
-            }
+        } else {
+            // Only the sim fixture reads these; the shipped bridge has no lab mode.
+            command
+                .env("ECHO_LAB_WYOMING_ADDR", address.to_string())
+                .env(
+                    "ECHO_LAB_MCP_URL",
+                    self.spoof.as_ref().ok_or("launch: missing spoof")?.url(),
+                )
+                .env(
+                    "ECHO_LAB_LIVE_URL",
+                    self.live.as_ref().ok_or("launch: missing fake Live")?.base_url(),
+                )
+                .env("ECHO_LAB_TRACE_PATH", &self.trace_path)
+                .env("ECHO_LAB_UI_STATE_PATH", &self.ui_path);
         }
         self.bridge = Some(match &self.wifi {
             Some(wifi) => Process::start_bridge_with_log(&mut command, wifi.bridge_log()?)?,
