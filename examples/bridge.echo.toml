@@ -85,7 +85,9 @@ log_dir = "/data/local/echo-bridge/private/audit"
 [home]
 dir = "/data/local/echo-bridge/home"
 agent_tools = true
-# false or [] disables local tools; ["notes"] or ["prompts"] selects one group.
+# false or [] disables local tools; ["prompts"] selects the prompt tools. "notes" is still
+# accepted but selects nothing: the notes tools retired (B6), and Codex's file tools edit
+# home/workspace/notes instead.
 # Copy examples/prompts/voice.md and runner.md into this home's prompts directory.
 # Edits apply to new conversations; missing files use built-ins, bad edits retain prior text.
 # settings.toml is reserved; the prompt loader never reads or writes it.

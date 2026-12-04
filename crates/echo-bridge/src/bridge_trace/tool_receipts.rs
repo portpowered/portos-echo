@@ -235,17 +235,6 @@ impl ToolTrace {
 }
 
 impl Trace {
-    /// Local completion summary: callers supply only an authored tool/error
-    /// and a validated path. Contents and rejected arguments never reach here.
-    pub(crate) fn agent_tool(&mut self, tool: &str, path: Option<&str>, bytes: u64, result: &str) -> Result<(), Error> {
-        let run = self.current_run()?;
-        self.record(
-            "agent.tool",
-            run.as_deref(),
-            json!({"tool":tool,"path":path,"bytes":bytes,"result":result}),
-        )
-    }
-
     /// Only the validated prompt selector enters this receipt, never its text.
     pub(crate) fn agent_prompt(
         &mut self,

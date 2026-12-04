@@ -45,7 +45,9 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 - **Notes.** Before the uid drop the launcher copies `home/notes` into `home/workspace/notes` once, when the
   workspace has no `notes`: regular files and directories only, no links or hard-linked files, at most 4 levels,
   64 KiB a file, 1024 files and 16 MiB, staged and renamed into place, owned by the exec uid. A failure is
-  logged and never stops the role. `home/notes` itself stays until the notes tools retire (B6).
+  logged and never stops the role. Since the notes tools retired (B6), `echo-bridge install --update` makes the
+  same copy after it writes `[codex.exec]`, because the supervisor still runs the previous release until the next
+  update. `home/notes` itself stays in place.
 
 ## Deferred and not changed
 
@@ -62,7 +64,8 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 
 ## Consequences
 
-The notes tools retire once the tools pass on the Echo (B6). `echo-bridge codex tools --json` reads the
+The notes tools retired in B6; `home.agent_tools` still accepts `notes` as a no-op.
+`echo-bridge codex tools --json` reads the
 declarations under the Echo example with the exec role registered. A T3 test compares them with Codex's own
 defaults under the same hosts and exec role: they declare the same tools, and neither declares code mode's `exec`
 or `wait`, the one difference from Codex on x86_64 Linux. Subagents, goals and asking the user keep Codex's

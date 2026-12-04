@@ -54,7 +54,7 @@ fixed failure classes. Final agent-item text may populate
 `answer`, but never changes `handback=unobserved`. Duplicate handoffs and terminal
 notifications cannot produce additional lifetimes or resolutions.
 The native observer also writes `delegation.tool` for observed search, catalogued
-dynamic tools, MCP, command and function completions. Catalogued notes/prompt
+dynamic tools, MCP, command and function completions. Catalogued prompt
 tools have kind `agent`; session controls have kind `home`. Codex's own patches are kind `file`
 (name `apply_patch`, paths and change kinds only), image reads kind `image` (name `view_image`, the path) and
 subagent operations kind `subagent` (the collab tool's name and the receiving thread ids). Function outputs
@@ -574,7 +574,7 @@ Configure `[home] dir` with an absolute path (no tilde or environment expansion)
 `/data/local/echo-bridge/home`, separate from `/data/local/echo-bridge/private`, which still holds secrets.
 The bridge creates missing home/prompts directories with mode 0700 and preserves existing modes.
 The bridge user needs only search permission on the home's ancestors, as a non-root user has under `/data`;
-it owns and reads only the `prompts/` and `notes/` directories.
+it owns and reads only the `prompts/` directory; `notes/` stays from before B6 and is copied into `workspace/`.
 Copy `examples/prompts/voice.md` and `runner.md` into the home's `prompts/` directory, then edit them.
 Omitting `[home]` intentionally selects built-ins without file access. A missing configured prompt uses
 its built-in default and emits one payload-free `prompt.defaulted` per kind per runtime lifetime.

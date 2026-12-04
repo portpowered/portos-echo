@@ -1,4 +1,4 @@
-import { groups, readingModes, searchModes, speeds } from "./api-v2";
+import { readingModes, searchModes, shownGroups, speeds } from "./api-v2";
 import { actions, element, field } from "./forms";
 import type { Save, Track } from "./forms";
 import type { PatchV2, SnapshotV2 } from "./api";
@@ -61,7 +61,7 @@ export function openAIOptions(settings: SnapshotV2["settings"]) {
     const speedHint = element("p", SPEED_HINT);
     speedHint.className = "settings-hint";
     const local =
-        home && choices("Local agent tools", groups, home.agent_tools);
+        home && choices("Local agent tools", shownGroups, home.agent_tools);
     return {
         rows: [
             field("Web search", search),

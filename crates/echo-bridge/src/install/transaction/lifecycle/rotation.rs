@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use echo_boot::Slot;
 
-use crate::screen_apk;
+use crate::{
+    exec_role::launch::{self, INSTALLED, Owners},
+    screen_apk,
+};
 
 use super::{
     Files, Lifecycle, Operation, Outcome, Paths, ROOT, Receipt, Result, Step, begin, files, layout, park,
@@ -64,10 +67,23 @@ pub(super) fn update(
         // Codex's tools are on by default (B2). The rotation has committed, so
         // a failure only leaves them off until the next update.
         let _ = super::payload::exec_table::enable(files, &p.root.join(layout::PRIVATE), &p.work);
+        // The notes tools retired (B6): copy home/notes into the exec workspace
+        // now, not at the previous release's next launch. Every launch retries
+        // a failed copy, and home/notes stays in place.
+        let _ = launch::adopt_notes(&p.root, exec_owners(files));
     }
     // Last, so the restarted supervisor reads the config written above.
     let _ = super::restart_boot_services(ops);
     Ok(outcome)
+}
+
+/// The installed owners on the device; a non-root test run owns everything.
+fn exec_owners(files: &Files<'_>) -> Owners {
+    if files.root_uid == 0 {
+        return INSTALLED;
+    }
+    let me = (files.root_uid, rustix::process::getgid().as_raw());
+    Owners { core: me, exec: me }
 }
 
 fn check_assets(files: &Files<'_>, p: &Paths, stage: &Path, release: &Release) -> Result<()> {
