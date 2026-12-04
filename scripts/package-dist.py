@@ -437,12 +437,13 @@ def build(args):
         subprocess.run([sys.executable, "tests/verify_echo_screen_apk.py", str(apk)], cwd=ROOT, env=env, check=True)
         # Embedded Codex links vendored OpenSSL, which keeps its build-tree paths;
         # build the bridge and its Codex workspace under the work directory too.
+        # Strip symbols as the retired Codex build did: they would otherwise double the /data stage.
         arm_config = subprocess.check_output(["sh", "scripts/prepare-codex-embed-armv7.sh"], cwd=ROOT, text=True,
                                              env={**env, "ECHO_CODEX_ARMV7_WORK_DIR": str(work / "codex-embed")}).strip()
         target = work / "bridge-target"
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT, check=True,
                        env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config,
-                            "CARGO_TARGET_DIR": str(target)})
+                            "CARGO_TARGET_DIR": str(target), "CARGO_PROFILE_RELEASE_STRIP": "symbols"})
         codex_commit = codex_inputs(work / "codex-out", env)
         source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         print("release-kit: collecting license texts", flush=True)
