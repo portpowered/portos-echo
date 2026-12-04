@@ -169,23 +169,15 @@ fn args(text: &str) -> Vec<String> {
 
 #[test]
 fn clock_command_parses_check_and_sync_and_rejects_the_rest() {
-    assert!(
-        clock_command::parse(&args("--config x --trace y"), false)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        clock_command::parse(&args("status --config x"), false)
-            .unwrap()
-            .is_none()
-    );
+    assert!(clock_command::parse(&args("--config x --trace y")).unwrap().is_none());
+    assert!(clock_command::parse(&args("status --config x")).unwrap().is_none());
     for good in [
         "clock sync",
         "clock check",
         "clock sync --threshold-ms 0",
         "clock sync --config bridge.toml --threshold-ms 5000",
     ] {
-        assert!(clock_command::parse(&args(good), false).unwrap().is_some(), "{good}");
+        assert!(clock_command::parse(&args(good)).unwrap().is_some(), "{good}");
     }
     for bad in [
         "clock",
@@ -197,16 +189,8 @@ fn clock_command_parses_check_and_sync_and_rejects_the_rest() {
         "clock sync --config a --config b",
         "clock sync extra",
     ] {
-        assert_eq!(
-            clock_command::parse(&args(bad), false).err(),
-            Some(Error::Input),
-            "{bad}"
-        );
+        assert_eq!(clock_command::parse(&args(bad)).err(), Some(Error::Input), "{bad}");
     }
-    assert_eq!(
-        clock_command::parse(&args("clock sync"), true).err(),
-        Some(Error::Input)
-    );
 }
 
 fn settle(outcome: Outcome, sync: bool, threshold_ms: i64, allowed: bool) -> (Result<(), Error>, String, Vec<i64>) {

@@ -192,16 +192,6 @@ impl Screen {
         Ok(self.mute.lock().map_err(|_| Error::Screen)?.muted)
     }
 
-    pub fn received(&self) -> Result<(), Error> {
-        self.mute.lock().map_err(|_| Error::Screen)?.received();
-        Ok(())
-    }
-
-    pub fn sent(&self) -> Result<(), Error> {
-        self.mute.lock().map_err(|_| Error::Screen)?.sent();
-        Ok(())
-    }
-
     pub fn observe<R>(
         &self,
         event: &echo_link::LinkEvent<R>,

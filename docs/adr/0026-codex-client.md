@@ -1352,3 +1352,12 @@ The pin started at `rust-v0.173.0` and moved to `rust-v0.174.0` the same day. Up
 per-call voice override (openai/codex#63810); the account voice section above makes the bridge send no voice on
 any release. The owner agreed to turn on the repository setting that lets the job's token open its pull
 request; until then the job fails with a compare link and the coordinator opens it.
+
+## Legacy simulator deleted (A5, 2026-12-04)
+
+The retained legacy simulator, the bridge's lab mode and the direct Live owner are deleted. `--live-loopback`
+and `--model-loopback` now reach only the Codex voice owner described in "Process-local simulation routing".
+Any run without `codex.home`, loopback and fake-clock runs included, is refused by that owner
+(`codex.home: required for Codex runtime`) before any runtime effect; the temporary guards of the cutover
+section above have no legacy path left to guard. `[chatgpt_auth]` loads with one deprecation warning and is
+ignored; `[live]` keeps its keys.

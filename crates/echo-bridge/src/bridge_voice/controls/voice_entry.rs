@@ -128,10 +128,7 @@ pub(crate) async fn execute<C: LinkConnector>(
 // Keep the single offline base/overlay read across executable admission. This
 // prepares ownership without reopening the base or pending overlay.
 pub(super) fn prepare(mut settings: Settings) -> Result<Configured, Error> {
-    if settings.lab
-        || (settings.sim_clock && settings.model_url.is_none())
-        || (settings.sim_epoch.is_some() && !settings.sim_clock)
-    {
+    if (settings.sim_clock && settings.model_url.is_none()) || (settings.sim_epoch.is_some() && !settings.sim_clock) {
         return Err(Error::Input);
     }
     let config = settings.config.take().ok_or(Error::Input)?;

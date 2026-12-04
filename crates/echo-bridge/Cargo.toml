@@ -31,7 +31,6 @@ echo-device = { version = "0.1.0", path = "../echo-device" }
 echo-media = { version = "0.1.0", path = "../echo-media" }
 echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
 echo-link = { version = "0.1.0", path = "../echo-link" }
-echo-agent-loop = { version = "0.1.0", path = "../echo-agent-loop" }
 echo-delegation = { version = "0.1.0", path = "../echo-delegation" }
 echo-mcp-client = { version = "0.1.0", path = "../echo-mcp-client" }
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
@@ -40,7 +39,6 @@ echo-audio = { version = "0.1.0", path = "../echo-audio" }
 echo-camera = { version = "0.1.0", path = "../echo-camera" }
 echo-config = { version = "0.1.0", path = "../echo-config" }
 echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
-echo-live = { version = "0.1.0", path = "../echo-live" }
 echo-ruby = { version = "0.1.0", path = "../echo-ruby" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }

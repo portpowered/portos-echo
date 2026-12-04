@@ -38,7 +38,7 @@ fn prepare(fixture: &Fixture, browser: bool) -> Prepared {
     if browser {
         args.push("--browser".into());
     }
-    parse(&args, false).unwrap().unwrap().prepare().unwrap()
+    parse(&args).unwrap().unwrap().prepare().unwrap()
 }
 
 fn released(

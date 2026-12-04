@@ -143,7 +143,7 @@ fn clock(parent: &str) -> Result<()> {
         parent,
     )?;
     let args = ["clock".to_owned(), "sync".to_owned()];
-    let command = clock_command::parse(&args, false)
+    let command = clock_command::parse(&args)
         .map_err(|_| "prepare clock sync")?
         .ok_or("prepare clock sync")?;
     command.execute(&mut std::io::stdout()).map_err(|_| "clock sync failed")

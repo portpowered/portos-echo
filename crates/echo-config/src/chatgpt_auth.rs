@@ -1,5 +1,6 @@
-//! Plain, offline `ChatGPT` endpoint configuration; no credential discovery.
-use crate::{ConfigError, config_decode::Fields, config_validate::http_url};
+//! Plain, offline `ChatGPT` endpoint configuration for the old sign-in crates; no credential discovery.
+//! `[chatgpt_auth]` in a config file is no longer decoded (A5): it loads with a warning and is ignored.
+use crate::{ConfigError, config_validate::http_url};
 
 pub(super) const FIELDS: &[&str] = &[
     "issuer",
@@ -44,27 +45,6 @@ impl Default for ChatGptAuthConfig {
             browser_redirect_uri: "http://localhost:1455/auth/callback".into(),
         }
     }
-}
-
-pub(super) fn decode(value: toml::de::DeValue<'_>) -> Result<ChatGptAuthConfig, ConfigError> {
-    let mut f = Fields::new(value, "chatgpt_auth")?;
-    let d = ChatGptAuthConfig::default();
-    let result = ChatGptAuthConfig {
-        issuer: f.optional("issuer")?.unwrap_or(d.issuer),
-        client_id: f.optional("client_id")?.unwrap_or(d.client_id),
-        scopes: f.optional("scopes")?.unwrap_or(d.scopes),
-        usercode_endpoint: f.optional("usercode_endpoint")?.unwrap_or(d.usercode_endpoint),
-        device_token_endpoint: f.optional("device_token_endpoint")?.unwrap_or(d.device_token_endpoint),
-        token_endpoint: f.optional("token_endpoint")?.unwrap_or(d.token_endpoint),
-        authorization_endpoint: f
-            .optional("authorization_endpoint")?
-            .unwrap_or(d.authorization_endpoint),
-        verification_url: f.optional("verification_url")?.unwrap_or(d.verification_url),
-        device_redirect_uri: f.optional("device_redirect_uri")?.unwrap_or(d.device_redirect_uri),
-        browser_redirect_uri: f.optional("browser_redirect_uri")?.unwrap_or(d.browser_redirect_uri),
-    };
-    f.finish()?;
-    Ok(result)
 }
 
 fn authority(url: &str) -> &str {

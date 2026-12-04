@@ -59,8 +59,6 @@ pairing_token_file = "pairing"
 session_listen_seconds = 3
 [audit]
 log_dir = "audit"
-[chatgpt_auth]
-token_endpoint = "http://127.0.0.1:1/token"
 "#,
         spoof.url()
     );

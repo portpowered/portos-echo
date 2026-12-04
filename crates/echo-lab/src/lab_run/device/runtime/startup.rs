@@ -75,17 +75,6 @@ impl Runtime {
 
     fn command(&self, bridge: &Path) -> Result<tokio::process::Command, String> {
         let mut command = tokio::process::Command::new(bridge);
-        // The real child never inherits echo-lab's own fixture or sim overrides.
-        for name in [
-            "ECHO_LAB_WYOMING_ADDR",
-            "ECHO_LAB_LIVE_URL",
-            "ECHO_LAB_TRACE_PATH",
-            "ECHO_LAB_SESSION_IDLE_SECONDS",
-            "ECHO_LAB_UI_STATE_PATH",
-            "ECHO_LAB_MCP_URL",
-        ] {
-            command.env_remove(name);
-        }
         let path = self
             .real_config
             .as_ref()

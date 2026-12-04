@@ -20,12 +20,7 @@ pub(crate) mod receipt;
 #[cfg(test)]
 #[path = "bridge_clock/tests.rs"]
 mod receipt_tests;
-use crate::{
-    Error,
-    bridge_input::Settings,
-    bridge_runtime::{self, Control},
-    bridge_trace::tick_fixture,
-};
+use crate::{Error, bridge_input::Settings, bridge_runtime::Control, bridge_trace::tick_fixture};
 use serde_json::{Value, json};
 use std::{
     future::Future,
@@ -39,7 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 /// # Errors
 /// Rejects malformed controls, I/O failures and the normal runtime categories.
 pub fn execute(settings: Settings) -> Result<(), Error> {
-    if !settings.sim_clock || settings.model_url.is_none() || settings.lab {
+    if !settings.sim_clock || settings.model_url.is_none() {
         return Err(Error::Input);
     }
     let epoch = settings
@@ -88,7 +83,7 @@ async fn run(
     let (stop, shutdown) = oneshot::channel();
     let (connector, world) = crate::bridge_world::connector(settings.wyoming.clone(), true)?;
     let work = async {
-        let result = bridge_runtime::execute_with_world(
+        let result = Box::pin(crate::bridge_voice::voice_entry::execute(
             settings,
             Control {
                 utc_day: std::sync::Arc::new(|| 0),
@@ -96,7 +91,7 @@ async fn run(
             },
             connector,
             Some(world.clone()),
-        )
+        ))
         .await;
         result.and(world.publish())
     };

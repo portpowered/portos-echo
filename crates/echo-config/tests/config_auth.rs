@@ -1,5 +1,4 @@
 use echo_config::{BridgeConfig, ChatGptAuthConfig};
-use std::fmt::Write;
 const MINIMAL: &str = "[echo]\nhost='local'\n[live]\ncredential_file='missing'\n[agent]\n[mcp]\n[screen]\npairing_token_file='missing'\n[audit]\nlog_dir='missing'\n";
 
 #[test]
@@ -121,22 +120,11 @@ fn mcp_link_rejects_invalid_fields_without_echoing_values() {
 }
 
 #[test]
-fn auth_defaults_and_every_override_are_offline() {
-    let old = BridgeConfig::from_toml_str(MINIMAL).unwrap();
-    let d = old.chatgpt_auth;
-    assert_eq!(d, ChatGptAuthConfig::default());
+fn auth_defaults_are_offline() {
+    let d = ChatGptAuthConfig::default();
     assert_eq!(d.client_id, "app_EMoamEEZ73f0CkXaXp7hrann");
     assert_eq!(d.scopes, "openid profile email offline_access");
     assert_eq!(d.issuer, "https://auth.openai.com"); // lint-rules: allow-literal inert defaults assertion
-    let fields = [
-        "issuer",
-        "usercode_endpoint",
-        "device_token_endpoint",
-        "token_endpoint",
-        "authorization_endpoint",
-        "verification_url",
-        "device_redirect_uri",
-    ];
     let expected = [
         "",
         "/api/accounts/deviceauth/usercode",
@@ -159,66 +147,57 @@ fn auth_defaults_and_every_override_are_offline() {
         assert_eq!(**value, format!("{}{suffix}", d.issuer));
     }
     assert_eq!(d.browser_redirect_uri, "http://localhost:1455/auth/callback");
-    let mut input = format!(
-        "{MINIMAL}\n[chatgpt_auth]\nclient_id='mock-client'\nscopes='mock scopes'\nbrowser_redirect_uri='http://127.0.0.1:1234/auth/callback'\n"
+    assert_eq!(d.validate().map_err(|error| error.to_string()), Ok(()));
+}
+
+/// An installed or last-good config from before the update carries both `[live]` and `[chatgpt_auth]`;
+/// it still loads with the one deprecation warning, and every `[live]` key keeps its value.
+#[test]
+fn installed_config_with_live_and_chatgpt_auth_still_loads() {
+    let input = format!(
+        "{}\n[chatgpt_auth]\ntoken_endpoint = 'http://127.0.0.1:1/token'\n",
+        include_str!("../../../examples/bridge.example.toml")
     );
-    for field in fields {
-        writeln!(input, "{field}='http://127.0.0.1:1234/{field}'").unwrap();
-    }
-    let config = BridgeConfig::from_toml_str(&input).unwrap().chatgpt_auth;
-    assert_eq!(config.client_id, "mock-client");
-    assert_eq!(config.scopes, "mock scopes");
-    assert_eq!(config.browser_redirect_uri, "http://127.0.0.1:1234/auth/callback");
-    let values = [
-        config.issuer,
-        config.usercode_endpoint,
-        config.device_token_endpoint,
-        config.token_endpoint,
-        config.authorization_endpoint,
-        config.verification_url,
-        config.device_redirect_uri,
-    ];
-    for (field, value) in fields.iter().zip(values) {
-        assert_eq!(value, format!("http://127.0.0.1:1234/{field}"));
-    }
+    let (config, warnings) = BridgeConfig::from_toml_str_with_warnings(&input).unwrap();
+    let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(warnings, ["chatgpt_auth: deprecated and ignored"]);
+    assert_eq!(config.live.mode, echo_config::LiveMode::Chatgpt);
+    assert_eq!(
+        config.live.credential_file,
+        std::path::Path::new("credentials/live.json")
+    );
+    assert_eq!(config.live.voice.as_deref(), Some("default"));
+    assert_eq!(config.live.session_idle_seconds, 120);
 }
 
 #[test]
-fn auth_rejects_unsafe_values_with_field_only_errors() {
-    let cases = [
-        ("client_id=''", "client_id"),
-        ("scopes='  '", "scopes"),
-        ("issuer=3", "issuer"),
-        ("token_endpoint='http://remote.invalid/token'", "token_endpoint"), // lint-rules: allow-literal inert invalid configuration fixture
-        (
-            "usercode_endpoint='https://user:pass@example.invalid/x'", // lint-rules: allow-literal inert invalid configuration fixture
-            "usercode_endpoint",
+fn legacy_chatgpt_auth_loads_with_one_deprecation_warning() {
+    let (_, warnings) = BridgeConfig::from_toml_str_with_warnings(MINIMAL).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    for input in [
+        format!(
+            "{MINIMAL}
+[chatgpt_auth]
+token_endpoint='http://127.0.0.1:1/token'
+"
         ),
-        (
-            "verification_url='https://example.invalid/x#fragment'", // lint-rules: allow-literal inert invalid configuration fixture
-            "verification_url",
+        format!(
+            "{MINIMAL}
+[chatgpt_auth]
+client_id=''
+unexpected='VALUE'
+"
         ),
-        ("device_redirect_uri='file:///tmp/auth'", "device_redirect_uri"), // lint-rules: allow-literal inert invalid configuration fixture
-        (
-            "browser_redirect_uri='http://0.0.0.0:1234/auth/callback'", // lint-rules: allow-literal inert invalid configuration fixture
-            "browser_redirect_uri",
+        format!(
+            "chatgpt_auth=1
+{MINIMAL}"
         ),
-        (
-            "browser_redirect_uri='http://[::1]:1234/auth/callback'", // lint-rules: allow-literal inert invalid configuration fixture
-            "browser_redirect_uri",
-        ),
-        (
-            "browser_redirect_uri='http://127.0.0.1:1234/wrong'",
-            "browser_redirect_uri",
-        ),
-    ];
-    for (input, field) in cases {
-        let err = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n[chatgpt_auth]\n{input}")).unwrap_err();
-        assert!(err.to_string().starts_with(&format!("chatgpt_auth.{field}:")), "{err}");
-        assert!(!err.to_string().contains("example.invalid"));
+    ] {
+        let (_, warnings) = BridgeConfig::from_toml_str_with_warnings(&input).unwrap();
+        let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(warnings, ["chatgpt_auth: deprecated and ignored"]);
     }
     for (input, expected) in [
-        ("unexpected='VALUE'", "chatgpt_auth: unknown field"),
         ("token='VALUE'", "chatgpt_auth.token: secrets go in files, not config"),
         (
             "client_id={secret='VALUE'}",
@@ -226,27 +205,14 @@ fn auth_rejects_unsafe_values_with_field_only_errors() {
         ),
     ] {
         assert_eq!(
-            BridgeConfig::from_toml_str(&format!("{MINIMAL}\n[chatgpt_auth]\n{input}"))
-                .unwrap_err()
-                .to_string(),
-            expected
-        );
-    }
-    assert_eq!(
-        BridgeConfig::from_toml_str(&format!("chatgpt_auth=1\n{MINIMAL}"))
+            BridgeConfig::from_toml_str(&format!(
+                "{MINIMAL}
+[chatgpt_auth]
+{input}"
+            ))
             .unwrap_err()
             .to_string(),
-        "chatgpt_auth: expected table"
-    );
-}
-
-#[test]
-fn auth_loader_rejects_prefixed_callback_paths() {
-    for host in ["localhost", "127.0.0.1"] {
-        let input = format!("{MINIMAL}\n[chatgpt_auth]\nbrowser_redirect_uri='http://{host}:0/prefix/auth/callback'\n"); // lint-rules: allow-literal inert rejected callback configuration, never requested
-        assert_eq!(
-            BridgeConfig::from_toml_str(&input).unwrap_err().to_string(),
-            "chatgpt_auth.browser_redirect_uri: expected loopback HTTP /auth/callback"
+            expected
         );
     }
 }

@@ -70,6 +70,17 @@ Codex owner fail closed as killed instead of exiting `echo-bridge: control` at s
 with that text. Call expiry followed by a fresh call on the next wake is already covered by the Codex call-media
 tests, so the legacy check retires with its owner. Every other legacy-owner test retires with the old path.
 
+The second A5 pull request deletes the bridge's old path: the direct Live owner, the lab mode and its `ECHO_LAB_*`
+inputs, the legacy delegation runner, the daily budget and the probe backoff. Every run now goes to the Codex
+voice owner. A `--live-loopback` or `--model-loopback` run without `codex.home` is refused by that owner before
+any effect instead of entering a legacy simulator. `[chatgpt_auth]` was read only by the old owner; an installed
+or last-good config that still has it loads with one warning (`chatgpt_auth: deprecated and ignored`) and the
+table is ignored, like `codex.launch`. `[live]` stays: the Codex owner, the operator and echo-setup still read
+`mode`, `credential_file` and `session_idle_seconds`, and only `live.voice` is read by nothing (its shape is still
+checked). The installer leaves both tables alone. echo-lab sets its lab variables only for `echo-lab-sim-bridge`,
+which still reads them, and the Wi-Fi fixture variables stay. The bad-marker behaviour of the first pull request
+stands. The third pull request removes the old crates.
+
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
 covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step

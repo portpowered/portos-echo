@@ -35,16 +35,6 @@ pub(super) async fn health(address: std::net::SocketAddr) -> Result<Value, Strin
 pub fn command(binary: &Path, root: &Path) -> Command {
     let mut command = Command::new(binary);
     command.current_dir(root).kill_on_drop(true);
-    for name in [
-        "ECHO_LAB_WYOMING_ADDR",
-        "ECHO_LAB_MCP_URL",
-        "ECHO_LAB_LIVE_URL",
-        "ECHO_LAB_TRACE_PATH",
-        "ECHO_LAB_UI_STATE_PATH",
-        "ECHO_LAB_SESSION_IDLE_SECONDS",
-    ] {
-        command.env_remove(name);
-    }
     command
 }
 

@@ -177,6 +177,7 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
+    #[cfg(test)]
     pub async fn open(
         settings: Settings,
         presentation: Presentation,

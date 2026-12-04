@@ -61,37 +61,26 @@ fn device(args: impl IntoIterator<Item = OsString>) -> ExitCode {
 }
 
 fn bridge(args: &[String]) -> ExitCode {
-    let lab = ["ECHO_LAB_WYOMING_ADDR", "ECHO_LAB_LIVE_URL", "ECHO_LAB_TRACE_PATH"].map(|key| std::env::var(key).ok());
-    let lab_idle = std::env::var("ECHO_LAB_SESSION_IDLE_SECONDS").ok();
-    let lab_socket = std::env::var_os("ECHO_LAB_WYOMING_SOCKET");
-    let lab_requested = lab.iter().any(Option::is_some) || lab_idle.is_some() || lab_socket.is_some();
-    match bridge_mcp::parse(args, lab_requested) {
+    match bridge_mcp::parse(args) {
         Ok(Some(command)) => return mcp_operator(command),
         Err(error) => return input_error(&error),
         Ok(None) => (),
     }
-    match clock_command::parse(args, lab_requested) {
+    match clock_command::parse(args) {
         Ok(Some(command)) => return outcome(command.execute(&mut std::io::stdout())),
         Err(error) => return input_error(&error),
         Ok(None) => (),
     }
-    match bridge_operator::parse(args, lab_requested) {
+    match bridge_operator::parse(args) {
         Ok(Some(command)) => return operator(command),
         Err(error) => return input_error(&error),
         Ok(None) => (),
     }
     // Repair broken config or settings from last-good before they are read.
-    if !lab_requested && let Err(error) = bridge_state::boot(args) {
+    if let Err(error) = bridge_state::boot(args) {
         return input_error(&error);
     }
-    let settings = match bridge_input::parse_with_lab_socket(args, lab, lab_socket).and_then(|settings| {
-        settings
-            .map(|mut settings| {
-                settings.lab_idle(lab_idle.as_deref())?;
-                Ok(settings)
-            })
-            .transpose()
-    }) {
+    let settings = match bridge_input::parse(args) {
         Ok(Some(settings)) => settings,
         Ok(None) => {
             return outcome(writeln!(std::io::stdout(), "{}", bridge_operator::HELP).map_err(|_| Error::Control));
@@ -113,12 +102,7 @@ fn bridge(args: &[String]) -> ExitCode {
     if settings.sim_clock {
         return outcome(bridge_mcp::bridge_clock::execute(settings));
     }
-    if bridge_runtime::configured(&settings) {
-        return outcome(echo_bridge::bridge_voice::execute_process(settings));
-    }
-    outcome(
-        bridge_runtime::owner_runtime().and_then(|runtime| runtime.block_on(bridge_runtime::execute_wyoming(settings))),
-    )
+    outcome(echo_bridge::bridge_voice::execute_process(settings))
 }
 
 fn state(args: impl Iterator<Item = OsString>) -> ExitCode {

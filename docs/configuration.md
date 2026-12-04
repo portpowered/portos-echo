@@ -428,7 +428,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `live` | Required credential/Live policy table. | restart / no |
 | `live.mode` | `chatgpt` (default) or `api_key`. `api_key` skips ChatGPT sign-in; usage is billed to the key at API rates. | restart / no |
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
-| `live.voice` | Optional; read only by the legacy direct Live path of lab sims. Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
+| `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
 | `voice.session_listen_enabled` | Boolean, default true; keep listening after reply. | boundary / yes |
@@ -494,17 +494,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `trace` | Optional private trace table. Omission or an empty table uses defaults. | restart / no |
 | `trace.payloads` | Boolean, default `true`; `false` disables task/request/response/answer capture while retaining lifecycle metadata. Credentials and account/installation identifiers are redacted; captured objects are capped at 64 KiB. Invalid types and unknown trace keys fail offline with sanitized diagnostics. | restart / no |
 | `trace.max_file_mib` | Positive integer per file, default 16 MiB. Its byte equivalent must fit in an unsigned 64-bit integer. The bridge keeps up to two rotated files. | restart / no |
-| `chatgpt_auth` | Optional legacy endpoint table, all defaults from config_auth.rs; current app-server ChatGPT path owns its own endpoints and ignores these overrides. | restart / no |
-| `chatgpt_auth.issuer` | Default `https://auth.openai.com`; safe endpoint URL as below. | restart / no |
-| `chatgpt_auth.client_id` | Default `app_EMoamEEZ73f0CkXaXp7hrann` (public Codex OAuth client); nonblank text, no controls. Not an account identifier or secret. | restart / no |
-| `chatgpt_auth.scopes` | Default `openid profile email offline_access`; nonblank text, no controls. | restart / no |
-| `chatgpt_auth.usercode_endpoint` | Default `https://auth.openai.com/api/accounts/deviceauth/usercode`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.device_token_endpoint` | Default `https://auth.openai.com/api/accounts/deviceauth/token`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.token_endpoint` | Default `https://auth.openai.com/oauth/token`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.authorization_endpoint` | Default `https://auth.openai.com/oauth/authorize`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.verification_url` | Default `https://auth.openai.com/codex/device`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.device_redirect_uri` | Default `https://auth.openai.com/deviceauth/callback`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.browser_redirect_uri` | Default `http://localhost:1455/auth/callback`; HTTP loopback (`localhost` or literal IPv4 loopback), path exactly /auth/callback. | restart / no |
+| `chatgpt_auth` | Deprecated and ignored: a loader warns `chatgpt_auth: deprecated and ignored` and discards the table. The embedded Codex owner signs in with its own endpoints. Secret-named keys inside it are still rejected. | restart / no |
 | `codex` | Optional app-server table in decoder; current voice runtime requires home. | restart / no |
 | `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. | restart / no |
 | `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. The bridge applies it as `CODEX_CA_CERTIFICATE` before embedded Codex starts. An unset path leaves the launch environment's trust configuration in effect. | restart / no |
@@ -539,10 +529,9 @@ for the default Echo policy as a JSON array. The command takes no configuration 
 Set `codex.time_zone` to the operator's IANA time zone for time answers.
 Run `adb shell getprop persist.sys.timezone` to see the device zone.
 
-Safe legacy endpoint URLs use HTTPS or literal IPv4 loopback HTTP, with no inline credentials, query or fragment.
-Defaults are independent constants: changing issuer alone does not derive new defaults for other endpoints.
-The public client defaults are defined in
-[config_auth.rs](../crates/echo-config/src/config_auth.rs) and [lib.rs](../crates/echo-config/src/lib.rs).
+A `[chatgpt_auth]` table is no longer decoded: the config loads with one warning and the table is ignored.
+The old sign-in crates keep their endpoint defaults in
+[chatgpt_auth.rs](../crates/echo-config/src/chatgpt_auth.rs) until they are removed.
 
 ### Call voice
 
