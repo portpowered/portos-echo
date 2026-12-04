@@ -47,8 +47,8 @@ write-temp-then-rename and `notes_files::replace` the one for a directory held b
 and API-key saves now go through `write_atomic_staged`. The installer's two credential replaces share
 `Files::replace_private`, and echo-svc-muse's pairing and task saves share `pairing::replace`. Copies with their
 own semantics stay: the root supervisor's boot journal and markers, the A1 wake selection (`RENAME_NOREPLACE`),
-the lab Wi-Fi radio substitute, and the crates with no common dependency on echo-bridge (echo-chatgpt-auth, echo-device-sys, echo-lab). File
-modes and error texts are unchanged.
+the lab Wi-Fi radio substitute, and the crates with no common dependency on echo-bridge (echo-chatgpt-auth,
+echo-device-sys, echo-lab). File modes and error texts are unchanged.
 
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
