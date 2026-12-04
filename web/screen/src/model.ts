@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: dbabb449dfd098f62589ac8e7d80f1efa0310b665ba9ca0230e79ab9ec7debda
+// Schema SHA-256: 31559b57f13081f2e58c9538dafa5cbae629139b3f1aa1c5622d18abb67051b8
 export type UiState =
     | { state: "ready"; message: string }
     | { state: "connecting" }
@@ -41,6 +41,20 @@ export type UiState =
           verification_uri: string;
           expires_at_unix: bigint;
           muted: boolean;
+      }
+    | {
+          state: "connect";
+          attempt_id: string;
+          service: string;
+          authorization_url: string;
+          expires_at_unix: bigint;
+          muted: boolean;
+      }
+    | {
+          state: "connect_done";
+          service: string;
+          connected: boolean;
+          muted: boolean;
       };
 export type UiAction =
     | { action: "tap"; target: string }
@@ -49,7 +63,8 @@ export type UiAction =
     | { action: "relink" }
     | { action: "dismiss" }
     | { action: "cancel_open_ai_signin"; attempt_id: string }
-    | { action: "renew_open_ai_signin"; attempt_id: string };
+    | { action: "renew_open_ai_signin"; attempt_id: string }
+    | { action: "cancel_connect"; attempt_id: string };
 export type ScreenFrame = { seq: bigint; state: UiState };
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
 export type CaptionEvent = {
@@ -137,6 +152,24 @@ export const models = {
                     muted: { type: "boolean" },
                 },
             },
+            {
+                fields: {
+                    state: { literal: "connect" },
+                    attempt_id: { type: "string" },
+                    service: { type: "string" },
+                    authorization_url: { type: "string" },
+                    expires_at_unix: { type: "u64" },
+                    muted: { type: "boolean" },
+                },
+            },
+            {
+                fields: {
+                    state: { literal: "connect_done" },
+                    service: { type: "string" },
+                    connected: { type: "boolean" },
+                    muted: { type: "boolean" },
+                },
+            },
         ],
     },
     UiAction: {
@@ -165,6 +198,12 @@ export const models = {
             {
                 fields: {
                     action: { literal: "renew_open_ai_signin" },
+                    attempt_id: { type: "string" },
+                },
+            },
+            {
+                fields: {
+                    action: { literal: "cancel_connect" },
                     attempt_id: { type: "string" },
                 },
             },

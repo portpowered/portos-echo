@@ -3,6 +3,8 @@ use echo_screen_contract::{ScreenFrame, UiAction, UiState};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::Write as _;
 
+#[path = "screen_wire/connect.rs"]
+mod connect;
 #[path = "screen_wire/openai.rs"]
 mod openai;
 #[path = "screen_wire/screen.rs"]

@@ -99,7 +99,8 @@ release builds and the device.
   spoken or returned in a tool result.
 - New dependencies: `rcgen`, `tokio-rustls` (both already in `Cargo.lock`) for `echo-bridge`, and
   `qrcode-generator` for `web/screen`. The coordinator signs these off in this plan; Task 6 records the npm one
-  in ADR 0043. Keep lockfiles and follow the existing version style (owner, 2026-11-21: no pins beyond that).
+  in ADR 0051 (planned as 0043, which was taken). Keep lockfiles and follow the existing version style
+  (owner, 2026-11-21: no pins beyond that).
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -362,7 +363,7 @@ If Step 1 or 2 fails, the device source falls back to approach A. If Step 4 fail
 - Modify: `crates/echo-screen-contract/src/lib.rs`, `crates/echo-screen-contract/tests/screen_wire.rs` and its
   `screen_wire/` fixtures, `schemas/screen/*.json` (regenerated), `web/screen/src/model.ts` (regenerated),
   `web/screen/src/page.ts`, `web/screen/src/screen.css`, `web/screen/package.json` and `package-lock.json`
-- Create: `web/screen/src/connect.ts`, a test in `web/screen/tests/`, `docs/adr/0043-screen-qr-generator.md`
+- Create: `web/screen/src/connect.ts`, a test in `web/screen/tests/`, `docs/adr/0051-screen-qr-generator.md`
   (indexed in `docs/adr/README.md`)
 
 **Interfaces:**
@@ -392,7 +393,7 @@ If Step 1 or 2 fails, the device source falls back to approach A. If Step 4 fail
 - [ ] **Step 2: Run and expect them to fail.** Run `cargo test -p echo-screen-contract`, and in `web/screen`
   run `npm test`.
 - [ ] **Step 3: Implement.** Add the variants, then regenerate the schemas and model (`npm run generate:schema`).
-  Add the dependency and the page. ADR 0043 records why `qrcode-generator` was chosen: MIT, no dependencies,
+  Add the dependency and the page. ADR 0051 records why `qrcode-generator` was chosen: MIT, no dependencies,
   a small bundle, and SVG output. It also records the alternatives that were turned down.
 - [ ] **Step 4: Run and expect them to pass.** Run `cargo test -p echo-screen-contract`, then
   `npm run lint && npm test` in `web/screen`, then `make lint-docs`.

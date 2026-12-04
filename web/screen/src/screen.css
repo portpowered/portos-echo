@@ -806,3 +806,90 @@ main.settings-open {
         transition: none;
     }
 }
+/* A connection's sign-in: the face, the service and the countdown in a
+   left column, the QR code as large as fits on the right, under the gear's
+   row and clear of the clock (connect.ts lifts it above a clock below).
+   Nothing covers the code, captions included. */
+.screen-presentation:is(
+        [data-ui-state="connect"],
+        [data-ui-state="connect_done"]
+    ):not(.screen-pack) {
+    position: fixed;
+    inset: 0;
+    max-height: none;
+}
+.screen-presentation[data-ui-state="connect"] {
+    --connect-qr: min(
+        100dvh - 136px,
+        100vw - 540px,
+        var(--connect-qr-limit, 100dvh)
+    );
+    --connect-column: calc(100vw - var(--connect-qr) - 168px);
+    padding: calc(48px + var(--connect-column) * 0.625) 0 0 24px;
+}
+.screen-presentation[data-ui-state="connect"] > .pack-stage {
+    left: 24px !important;
+    top: 24px !important;
+    width: var(--connect-column) !important;
+    height: calc(var(--connect-column) * 0.625) !important;
+    transform: none;
+}
+.screen-presentation[data-ui-state="connect"] > :is(.details, .controls) {
+    width: var(--connect-column);
+    max-width: none;
+}
+.screen-presentation[data-ui-state="connect"] > .controls button {
+    max-width: 100%;
+}
+.connect-title {
+    margin: 0 0 8px;
+    font-size: 40px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+.screen-presentation:is(
+        [data-ui-state="connect"],
+        [data-ui-state="connect_done"]
+    )
+    :is(.details p, .controls button) {
+    margin-block: 4px;
+    font-size: 24px;
+    line-height: 1.3;
+}
+.connect-countdown {
+    font-variant-numeric: tabular-nums;
+}
+.connect-qr {
+    position: absolute;
+    top: 24px;
+    right: calc(var(--corner-right) + var(--corner-size) + var(--corner-gap));
+    width: var(--connect-qr);
+    height: var(--connect-qr);
+}
+.connect-qr svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 8px;
+}
+.screen-presentation[data-ui-state="connect"] ~ .caption-strip {
+    display: none;
+}
+/* How it ended, in one line under the face. */
+.screen-presentation[data-ui-state="connect_done"] > .details {
+    position: absolute;
+    top: 64%;
+    inset-inline: 24px;
+    max-width: none;
+    text-align: center;
+    overflow: hidden;
+}
+.screen-presentation[data-ui-state="connect_done"] .connect-result {
+    margin: 0;
+    font-size: 40px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}

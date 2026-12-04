@@ -29,5 +29,18 @@ export const recoveryActions = [
     '{"action":"cancel_open_ai_signin","attempt_id":"attempt-1"}',
     '{"action":"renew_open_ai_signin","attempt_id":"attempt-1"}',
 ];
+// A synthetic authorization URL as long as a real one (600 bytes).
+const AUTHORIZE =
+    "https://example.test/oauth/authorize?response_type=code&client_id=synthetic-client&redirect_uri=https%3A%2F%2F127.0.0.1%3A8765%2Fcallback&code_challenge_method=S256&state=synthetic-state&code_challenge=";
+export const connectUrl = AUTHORIZE + "x".repeat(600 - AUTHORIZE.length);
+export const connectState = (expires_at_unix, muted = false) =>
+    JSON.stringify({
+        state: "connect",
+        attempt_id: "attempt-1",
+        service: "Notion",
+        authorization_url: connectUrl,
+        expires_at_unix,
+        muted,
+    });
 export const frame = (seq, state = states[0]) =>
     `{"seq":${seq},"state":${state}}`;

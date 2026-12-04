@@ -1,10 +1,13 @@
 // Date supports up to 8.64e15 milliseconds on either side of the epoch.
 const maxDateSeconds = 8_640_000_000_000n;
+const secondMs = 1000n;
 const minuteMs = 60_000n;
 
+// "countdown" counts whole minutes, "clock" counts m:ss and "local-time"
+// names the deadline.
 export function formatExpiry(
     expiresAtUnix: bigint | number,
-    style: "countdown" | "local-time",
+    style: "countdown" | "clock" | "local-time",
 ): { label: string; refreshInMs?: number } {
     const seconds = BigInt(expiresAtUnix);
     if (seconds < -maxDateSeconds || seconds > maxDateSeconds)
@@ -19,6 +22,14 @@ export function formatExpiry(
 
     const remaining = deadline - BigInt(Date.now());
     if (remaining <= 0n) return { label: "Expired" };
+    if (style === "clock") {
+        const left = (remaining + secondMs - 1n) / secondMs;
+        const padded = (left % 60n).toString().padStart(2, "0");
+        return {
+            label: `Expires in ${left / 60n}:${padded}`,
+            refreshInMs: Number(remaining - (left - 1n) * secondMs),
+        };
+    }
     const minutes = (remaining + minuteMs - 1n) / minuteMs;
     return {
         label: `Expires in ${minutes} min`,

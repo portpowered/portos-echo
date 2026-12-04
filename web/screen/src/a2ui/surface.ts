@@ -41,6 +41,8 @@ const COVERED = new Set([
     "emotion",
     "open_ai_relink",
     "open_ai_signin",
+    "connect",
+    "connect_done",
 ]);
 const IDLE = new Set(["ready", "connected"]);
 const GALLERY_TAG = "echo-gallery";

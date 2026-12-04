@@ -72,6 +72,21 @@ pub enum UiState {
         expires_at_unix: u64,
         muted: bool,
     },
+    /// A connection's sign-in waiting for the phone. The page draws `authorization_url` only as a QR code; it
+    /// is never shown as text. Expiry is nonnegative Unix seconds.
+    Connect {
+        attempt_id: String,
+        service: String,
+        authorization_url: String,
+        expires_at_unix: u64,
+        muted: bool,
+    },
+    /// How a connection's sign-in ended, shown briefly.
+    ConnectDone {
+        service: String,
+        connected: bool,
+        muted: bool,
+    },
 }
 
 /// An ordered presentation. Sequence lifecycle is owned by the screen server.
@@ -93,6 +108,7 @@ pub enum UiAction {
     Dismiss,
     CancelOpenAiSignin { attempt_id: String },
     RenewOpenAiSignin { attempt_id: String },
+    CancelConnect { attempt_id: String },
 }
 
 #[cfg(test)]
