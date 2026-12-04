@@ -171,6 +171,8 @@ impl Transport {
             }
             // Each call also renders its connections before `thread/start`.
             "account/voiceSettings/write" | "config/batchWrite" | "config/mcpServer/reload" => json!({}),
+            // With ChatGPT sign-in it also reads the installed connectors.
+            "app/installed" => json!({"apps": []}),
             _ => return Err(RpcError::Malformed),
         };
         self.response(request, &result)
