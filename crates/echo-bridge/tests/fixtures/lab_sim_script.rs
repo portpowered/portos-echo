@@ -192,7 +192,7 @@ fn python_adapter() -> Option<std::process::ExitCode> {
             .arg("-u")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/src/lab_run/sim/host_tests/owner.py"
+                "/../echo-lab/src/lab_run/sim/host_tests/owner.py"
             ))
             .arg(std::env::var_os("ECHO_LAB_TEST_HOST_DIRECTORY")?);
     }
