@@ -11,6 +11,21 @@ const UPDATE: Action<'static> = Action::Update("/data/local/stage");
 /// `previous`: two exchanges, two digest renames, the rotation step.
 const UPDATE_STEPS: usize = 5;
 
+pub(super) fn slot_bytes(fixture: &Fixture, slot: &str) -> Vec<u8> {
+    fs::read(fixture.path(format!("{START}/bin/{slot}"))).unwrap()
+}
+
+/// The release slot `bin/boot` is a second link to, when it is one.
+pub(super) fn boot_links(fixture: &Fixture) -> Option<&'static str> {
+    let boot = fs::metadata(fixture.path(format!("{START}/bin/boot"))).unwrap();
+    let found = ["current", "previous"].into_iter().find(|slot| {
+        fs::metadata(fixture.path(format!("{START}/bin/{slot}")))
+            .is_ok_and(|meta| meta.dev() == boot.dev() && meta.ino() == boot.ino())
+    });
+    assert_eq!(boot.nlink(), if found.is_some() { 2 } else { 1 });
+    found
+}
+
 fn screen(name: &str) -> Vec<u8> {
     native::apk_signer_fixture(1, name.as_bytes())
 }
