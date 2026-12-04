@@ -161,6 +161,7 @@ export const loaded = (page) =>
         );
         video.dispatchEvent(new Event("loadeddata"));
         video.firstFrame?.();
+        video.dispatchEvent(new Event("seeked"));
     });
 const end = (page) =>
     page.evaluate(() =>
@@ -281,8 +282,20 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
         back.dispatchEvent(new Event("loadeddata"));
     });
     assert.equal(await visible(page), "idle.webm");
+    // A busy page may deliver that frame late, with the hidden clip already
+    // run on: it starts over and shows only once its start is ready.
+    const position = await page.evaluate(() => {
+        const back = document.querySelector("video[hidden]");
+        back.currentTime = 2;
+        back.firstFrame();
+        return back.currentTime;
+    });
+    assert.equal(position, 0);
+    assert.equal(await visible(page), "idle.webm");
     await page.evaluate(() =>
-        document.querySelector("video[hidden]").firstFrame(),
+        document
+            .querySelector("video[hidden]")
+            .dispatchEvent(new Event("seeked")),
     );
     observed.push(await visible(page));
     // Thinking shows after THINK_START_MS of work, speaking after
