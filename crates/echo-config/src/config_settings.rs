@@ -1,5 +1,7 @@
 //! The screen's sparse, non-secret overlay. Never rewrites the operator's base.
 use crate::{BridgeConfig, ConfigError, DelegateSpeed, McpAuth, SettingsEndpoint, WebSearch, config_decode::Fields};
+#[path = "config_settings/settings_connections.rs"]
+mod settings_connections;
 #[path = "config_settings/settings_screen.rs"]
 mod settings_screen;
 #[path = "config_settings/settings_validate.rs"]
@@ -22,6 +24,8 @@ pub struct SettingsOverlay {
     options: SettingsOptions,
     endpoint: SettingsEndpoint,
     screen: SettingsScreen,
+    /// `None` keeps the stored list in a merge; `Some(vec![])` clears it.
+    connections: Option<Vec<crate::SettingsConnection>>,
 }
 
 /// Additional sparse leaves admitted by Settings V2.
@@ -75,6 +79,7 @@ impl SettingsOverlay {
             options: SettingsOptions::default(),
             endpoint: SettingsEndpoint::default(),
             screen: SettingsScreen::default(),
+            connections: None,
         }
     }
 
@@ -172,6 +177,7 @@ impl SettingsOverlay {
             result.screen.caption_readings = screen.optional("caption_readings")?;
             screen.finish()?;
         }
+        result.connections = fields.optional("connections")?;
         fields.finish()?;
         result.validate()?;
         Ok((result, stored_voice))
@@ -203,6 +209,7 @@ impl SettingsOverlay {
         self.endpoint.apply_to(&mut config.portos_endpoint);
         self.screen.apply_to(&mut config.screen);
         crate::config_validate::validate(&config)?;
+        crate::resolve_connections(self, settings_connections::portos_name(base))?;
         Ok(config)
     }
 
@@ -218,6 +225,7 @@ impl SettingsOverlay {
             options: self.options.merge(&patch.options),
             endpoint: self.endpoint.merge(&patch.endpoint),
             screen: self.screen.merge(&patch.screen),
+            connections: patch.connections.clone().or_else(|| self.connections.clone()),
         }
     }
 
@@ -268,6 +276,7 @@ impl SettingsOverlay {
         if let Some(value) = self.screen_pack() {
             root.insert("screen_pack", value.into());
         }
+        self.encode_connections(&mut root)?;
         let text = toml::to_string(&root).map_err(|_| ConfigError::new("settings.toml", "cannot encode overlay"))?;
         if text.len() as u64 > MAX_OVERLAY_BYTES {
             return Err(ConfigError::new("settings.toml", "overlay exceeds 65536 bytes"));

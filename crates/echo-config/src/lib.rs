@@ -5,6 +5,7 @@ mod config_auth;
 mod config_camera;
 mod config_clock;
 mod config_codex;
+mod config_connections;
 mod config_decode;
 mod config_endpoint;
 mod config_maps;
@@ -19,6 +20,10 @@ pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
     RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
+};
+pub use config_connections::{
+    ApprovalMode, CatalogEntry, Connection, ConnectionSource, ConnectionsConfig, SettingsConnection,
+    connection_catalog, resolve_connections, validate_connection_name, validate_connection_url,
 };
 pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, SettingsEndpoint};
 pub use config_maps::{MapsConfig, MapsKey, ROUTES_URL};
@@ -143,6 +148,8 @@ pub struct BridgeConfig {
     pub maps: MapsConfig,
     pub audit: AuditConfig,
     pub trace: TraceConfig,
+    /// Connection sign-in ports and timeout; the list itself is in the overlay.
+    pub connections: ConnectionsConfig,
 }
 
 /// Private trace policy, applied when the bridge starts.

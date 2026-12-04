@@ -144,6 +144,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
             .map(|v| trace(v.into_inner()))
             .transpose()?
             .unwrap_or_default(),
+        connections: crate::config_connections::decode(root.table.remove("connections").map(Spanned::into_inner))?,
     };
     root.finish()?;
     crate::config_codex::ignored_live_voice(&result, &mut warnings);
