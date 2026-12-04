@@ -42,9 +42,10 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 - **No SELinux domain yet.** The role runs in the launcher's domain. A confined domain for `echo-bridge install`'s
   rule list needs device facts this repository does not have (the `shell` domain's transitions and what Magisk
   allows); it follows after the on-device check.
-- **Firewall unchanged.** Since the A2UI screen opened egress ([ADR 0039](0039-a2-boot-supervision.md)), every uid
-  reaches `wlan0`, and loopback is open except adb, so the tools reach the internet and the loopback services.
-  Loopback services must keep authenticating.
+- **Firewall: adb stays root-only.** Since the A2UI screen opened egress ([ADR 0039](0039-a2-boot-supervision.md)),
+  every uid reaches `wlan0`, so the tools reach the internet. Loopback is open except the two adb ports: the boot
+  firewall drops loopback TCP to 5555 and to 5037 (where root adbd listens on the Echo) from every uid but 0, so the
+  role cannot reach adbd for a root shell. Other loopback services stay reachable and must keep authenticating.
 - **Known gaps.** RLIMIT_CPU counts the server's own CPU time, so the supervisor restarts the role after 600
   CPU-seconds. A command that starts its own session can outlive the role's process group until the subreaper reaps
   it. If Magisk grants `su` to uid 2000, a tool could become root; the on-device check must confirm it does not.

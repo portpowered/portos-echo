@@ -3,9 +3,11 @@ use std::{fmt::Write as _, net::IpAddr, time::Duration};
 use crate::{HostOps, Log, Result};
 
 pub(crate) const WATCH: Duration = Duration::from_secs(5);
-/// Egress is open (ADR 0039, 2026-12-03 amendment). The one OUTPUT drop keeps
-/// non-root local processes, such as the screen's `WebView`, off root adbd.
-const ADB_LOCAL: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
+/// Egress is open (ADR 0039, 2026-12-03 amendment). The loopback OUTPUT drops
+/// keep non-root local processes, such as the screen's `WebView` and the exec
+/// role, off root adbd: TCP 5555 and adbd's loopback listener on 5037. They
+/// head OUTPUT in this order; the release before 5037 checks only 5555 first.
+const ADB_LOCAL_PORTS: [u16; 2] = [5555, 5037];
 const ADB_GUARD: &str = "-A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP";
 const INPUT_POLICY: &str = "-P INPUT DROP";
 /// The egress lock that boot firewalls before 2026-12-03 installed. The writer
@@ -92,7 +94,8 @@ fn inspect_family(host: &mut impl HostOps, family: Family, enforce: bool) -> Res
     };
     let wanted = Rules::new(family);
     let installed = Table::new(&listing);
-    if wanted.matches(&installed) || (!enforce && wanted.matches_legacy(&installed)) {
+    let earlier = || wanted.matches_previous(&installed) || wanted.matches_legacy(&installed);
+    if wanted.matches(&installed) || (!enforce && earlier()) {
         return Ok(());
     }
     if enforce {
@@ -111,7 +114,12 @@ fn inspect_family(host: &mut impl HostOps, family: Family, enforce: bool) -> Res
 }
 
 struct Rules {
+    adb_local: [String; 2],
     transport: Vec<&'static str>,
+}
+
+fn adb_local(port: u16) -> String {
+    format!("-A OUTPUT -o lo -p tcp -m tcp --dport {port} -m owner ! --uid-owner 0 -j DROP")
 }
 
 impl Rules {
@@ -121,12 +129,21 @@ impl Rules {
             Family::V6 => V6_TRANSPORT,
         };
         Self {
+            adb_local: ADB_LOCAL_PORTS.map(adb_local),
             transport: [TRANSPORT, transport].concat(),
         }
     }
 
     fn matches(&self, table: &Table) -> bool {
-        self.inbound(table) && !table.mentions(LEGACY_CHAIN) && table.hook_at_head("OUTPUT", ADB_LOCAL)
+        self.inbound(table) && !table.mentions(LEGACY_CHAIN) && table.hooks_at_head("OUTPUT", &self.adb_local)
+    }
+
+    /// The table of the release before the 5037 drop: open, with only the 5555
+    /// drop first in OUTPUT. Only the check accepts it, so a rollback that pairs
+    /// this check with that release's writer keeps the product roles up.
+    fn matches_previous(&self, table: &Table) -> bool {
+        let [first, _] = &self.adb_local;
+        self.inbound(table) && !table.mentions(LEGACY_CHAIN) && table.hook_at_head("OUTPUT", first)
     }
 
     /// The earlier release's table: every inbound guard, and the root-only adb
@@ -156,7 +173,10 @@ impl Rules {
             }
             let _ = writeln!(out, "-X {LEGACY_CHAIN}");
         }
-        for (chain, rule) in [("OUTPUT", ADB_LOCAL), ("INPUT", ADB_GUARD)] {
+        // Each guard goes in at position 1, so the loopback drops go in reverse
+        // and end at the head of OUTPUT in ADB_LOCAL_PORTS order.
+        let heads = self.adb_local.iter().rev().map(|rule| ("OUTPUT", rule.as_str()));
+        for (chain, rule) in heads.chain([("INPUT", ADB_GUARD)]) {
             let spec = &rule[3 + chain.len() + 1..];
             for _ in 0..table.count(rule) {
                 let _ = writeln!(out, "-D {chain} {spec}");
@@ -202,6 +222,11 @@ impl Table {
 
     fn hook_at_head(&self, chain: &str, rule: &str) -> bool {
         self.rules(chain).next() == Some(rule) && self.count(rule) == 1
+    }
+
+    fn hooks_at_head(&self, chain: &str, rules: &[String]) -> bool {
+        self.rules(chain).take(rules.len()).eq(rules.iter().map(String::as_str))
+            && rules.iter().all(|rule| self.count(rule) == 1)
     }
 }
 
@@ -272,7 +297,7 @@ mod tests {
         let rules = Rules::new(Family::V4);
         assert!(!rules.matches(&legacy));
         let transaction = rules.transaction(&legacy);
-        let lines: Vec<_> = transaction.lines().take(8).collect();
+        let lines: Vec<_> = transaction.lines().take(9).collect();
         assert_eq!(
             lines,
             [
@@ -282,6 +307,7 @@ mod tests {
                 "-D OUTPUT -j echo_out",
                 "-D OUTPUT -j echo_out",
                 "-X echo_out",
+                "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5037 -m owner ! --uid-owner 0 -j DROP",
                 "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP",
                 "-D INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP",
             ]
@@ -300,15 +326,102 @@ mod tests {
             .collect();
         assert_eq!(
             drops,
-            ["-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP"]
+            [
+                "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5037 -m owner ! --uid-owner 0 -j DROP",
+                "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP",
+            ]
         );
-        let installed: String = [INPUT_POLICY, ADB_LOCAL, ADB_GUARD]
-            .iter()
-            .chain(&rules.transport)
-            .flat_map(|rule| [*rule, "\n"])
-            .collect();
+        let [adb, server] = rules.adb_local.each_ref().map(String::as_str);
+        let installed = installed(&rules, &[adb, server]);
         assert!(rules.matches(&Table::new(&installed)));
         assert!(!rules.matches(&Table::new(&format!("{installed}-N echo_out\n"))));
+    }
+
+    /// The listing of an open table whose OUTPUT chain starts with `head`.
+    fn installed(rules: &Rules, head: &[&str]) -> String {
+        let mut lines = vec![INPUT_POLICY];
+        lines.extend(head);
+        lines.push(ADB_GUARD);
+        lines.extend(&rules.transport);
+        lines.iter().flat_map(|rule| [*rule, "\n"]).collect()
+    }
+
+    /// The target the first matching OUTPUT rule gives a TCP packet on `lo`
+    /// from `uid` to `dport`; only the matches this table uses are modelled.
+    fn loopback_verdict(table: &Table, uid: &str, dport: &str) -> String {
+        for rule in table.rules("OUTPUT") {
+            let mut tokens = rule.split(' ').skip(2);
+            let (mut hit, mut negate, mut target) = (true, false, "");
+            while let Some(flag) = tokens.next() {
+                if flag == "!" {
+                    negate = true;
+                    continue;
+                }
+                let value = tokens.next().unwrap_or_default();
+                let matched = match flag {
+                    "-o" => value == "lo",
+                    "--dport" => value == dport,
+                    "--uid-owner" => value == uid,
+                    "-j" => {
+                        target = value;
+                        true
+                    }
+                    _ => {
+                        assert!(
+                            matches!((flag, value), ("-p" | "-m", "tcp") | ("-m", "owner")),
+                            "{rule}"
+                        );
+                        true
+                    }
+                };
+                hit &= matched != std::mem::take(&mut negate);
+            }
+            if hit {
+                return target.to_owned();
+            }
+        }
+        "policy".to_owned()
+    }
+
+    #[test]
+    fn firewall_drops_non_root_loopback_to_both_adb_ports_and_admits_root() {
+        for family in [Family::V4, Family::V6] {
+            let rules = Rules::new(family);
+            let [adb, server] = rules.adb_local.each_ref().map(String::as_str);
+            let table = Table::new(&installed(&rules, &[adb, server]));
+            assert!(rules.matches(&table));
+            // uid 2000 is the exec role, 9999 the bridge's `nobody`, 0 root.
+            let verdicts = [("2000", "5037"), ("9999", "5037"), ("0", "5037")]
+                .into_iter()
+                .chain([("2000", "5555"), ("0", "5555"), ("2000", "8080")])
+                .map(|(uid, port)| loopback_verdict(&table, uid, port))
+                .collect::<Vec<_>>();
+            assert_eq!(verdicts, ["DROP", "DROP", "ACCEPT", "DROP", "ACCEPT", "ACCEPT"]);
+        }
+    }
+
+    #[test]
+    fn firewall_check_alone_accepts_the_release_before_5037_and_the_writer_adds_it() {
+        let rules = Rules::new(Family::V4);
+        let [adb, server] = rules.adb_local.each_ref().map(String::as_str);
+        let previous = Table::new(&installed(&rules, &[adb]));
+        assert!(!rules.matches(&previous));
+        assert!(rules.matches_previous(&previous));
+        assert_eq!(loopback_verdict(&previous, "2000", "5037"), "ACCEPT");
+        let transaction = rules.transaction(&previous);
+        let output: Vec<_> = transaction.lines().filter(|line| line.contains(" OUTPUT ")).collect();
+        assert_eq!(
+            output,
+            [
+                "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5037 -m owner ! --uid-owner 0 -j DROP",
+                "-D OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP",
+                "-I OUTPUT 1 -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP",
+            ]
+        );
+        for head in [&[server, adb][..], &[server][..]] {
+            let table = Table::new(&installed(&rules, head));
+            assert!(!rules.matches(&table) && !rules.matches_previous(&table), "{head:?}");
+        }
     }
 
     #[test]

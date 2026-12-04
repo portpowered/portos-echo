@@ -1,6 +1,7 @@
 -P INPUT DROP
 -P OUTPUT DROP
 -A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP
+-A OUTPUT -o lo -p tcp -m tcp --dport 5037 -m owner ! --uid-owner 0 -j DROP
 -A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP
 -A OUTPUT -o wlan0 -j ACCEPT
 -A OUTPUT -o lo -j ACCEPT
