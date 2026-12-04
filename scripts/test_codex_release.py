@@ -26,8 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSET_URL = 'https://github.com/openai/codex/releases/download/test/asset'
 TAG = 'rust-v999.0.0'
 COMMIT = 'a' * 40
-CARGO_ARGS = ['nextest', 'run', '--workspace', '--all-targets', '--locked', '--config-file',
-              '.github/nextest.toml', '--profile', 'ci', '--partition', 'count:2/4', '--no-tests=pass']
+CARGO_ARGS = ['nextest', 'run', '--workspace', '--tests', '--benches', '--examples', '--locked',
+              '--config-file', '.github/nextest.toml', '--profile', 'ci', '--partition', 'count:2/4',
+              '--no-tests=pass']
 
 
 def http_error(status, retry_after=None):
