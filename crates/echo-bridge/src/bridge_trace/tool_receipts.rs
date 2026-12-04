@@ -65,6 +65,8 @@ impl ToolTrace {
 
     /// The configured device connections' names: their tools' rows keep
     /// structure only, like every `ChatGPT` connector's (`is_connection_namespace`).
+    /// Test-only until `[connections]` config exists (plan Task 2 calls it).
+    #[cfg(test)]
     pub fn connections(&mut self, names: std::collections::BTreeSet<String>) {
         self.native.connections = names;
     }

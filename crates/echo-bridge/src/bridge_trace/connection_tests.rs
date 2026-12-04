@@ -92,26 +92,40 @@ fn connection_tool_payloads_are_not_traced() {
     assert!(!text.contains("mail.fixture.invalid"), "{text}");
     assert_eq!(rows.len(), 2, "{text}");
     let expected = [
-        ("call-mcp", "mcp", "mcp__codex_apps", Some(12)),
-        ("call-fn", "function", "mcp__codex_apps__spoof_mail", None),
+        ("call-mcp", "mcp", "mcp__codex_apps", "test_echo"),
+        (
+            "call-fn",
+            "function",
+            "mcp__codex_apps__spoof_mail",
+            "mcp__codex_apps__spoof_mail.test_echo",
+        ),
     ];
-    for (row, (id, kind, namespace, duration)) in rows.iter().zip(expected) {
-        assert_eq!(row["item_id"], id);
-        assert_eq!(row["kind"], kind);
-        assert_eq!(row["namespace"], namespace);
-        assert_eq!(row["status"], "completed");
-        assert_eq!(row["content_free"], true);
-        assert_eq!(row["arguments_bytes"], size(&arguments));
-        assert_eq!(row["result_bytes"], size(&mail_result()));
+    for (row, (id, kind, namespace, name)) in rows.iter().zip(expected) {
+        let want = json!({"item_id":id,"kind":kind,"namespace":namespace,"name":name,"status":"completed",
+            "content_free":true,"arguments_bytes":size(&arguments),"result_bytes":size(&mail_result())});
+        assert_eq!(receipt(row), want, "{row}");
         assert!(row["duration_ms"].is_u64(), "{row}");
-        if let Some(duration) = duration {
-            assert_eq!(row["duration_ms"], duration);
-        }
         assert!(row.get("request").is_none() && row.get("response").is_none(), "{row}");
     }
-    assert_eq!(rows[0]["name"], "test_echo");
-    assert_eq!(rows[0]["server"], "codex_apps");
-    assert_eq!(rows[1]["name"], "mcp__codex_apps__spoof_mail.test_echo");
+    assert_eq!(
+        (&rows[0]["server"], &rows[0]["duration_ms"]),
+        (&json!("codex_apps"), &json!(12))
+    );
+}
+
+/// The receipt fields a content-free row is checked on.
+fn receipt(row: &Value) -> Value {
+    let keys = [
+        "item_id",
+        "kind",
+        "namespace",
+        "name",
+        "status",
+        "content_free",
+        "arguments_bytes",
+        "result_bytes",
+    ];
+    keys.iter().map(|key| ((*key).to_owned(), row[*key].clone())).collect()
 }
 
 #[test]
