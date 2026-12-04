@@ -80,6 +80,8 @@ fn m4_cli_both_cases_link_exact_audible_pcm_and_complete_screen_sequence() {
     let report = session.report();
     assert_eq!(report["result"], "pass");
     assert!(report["checks"].as_object().unwrap().values().all(|v| v == true));
+    // sim_host's M4 CLI test now runs only the seeded count, so this run checks the observations.
+    crate::assert_m4_report(&session, &report, 2);
     for case in ["success", "http500"] {
         m4_audio(&session, &report, case);
     }
