@@ -110,7 +110,7 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     assert.deepEqual(installed(value), [companion, defaultPack]);
     assert.match(
         await readFile(overlay(f), "utf8"),
-        /^screen_pack = "companion@0\.2\.2"$/m,
+        /^screen_pack = "companion@0\.2\.3"$/m,
     );
     assert.deepEqual(archiveRequests(f), [companionArchive]);
     assert.deepEqual(posts, [{ version: 1, revision: 1, id: companion }]);

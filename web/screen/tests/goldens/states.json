@@ -10,5 +10,5 @@
   "ready": "- main \"Echo screen\":\n  - region \"Screen presentation\":\n    - paragraph: 12:00 AM\n    - paragraph: 1/1/1970\n    - button \"Begin session\"\n  - status\n",
   "speaking": "- main \"Echo screen\":\n  - region \"Screen presentation\":\n    - heading \"speaking\" [level=1]\n  - status\n",
   "thinking": "- main \"Echo screen\":\n  - region \"Screen presentation\":\n    - heading \"thinking\" [level=1]\n  - status\n",
-  "emotion": "- main \"Echo screen\":\n  - region \"Screen presentation\":\n    - heading \"emotion\" [level=1]\n    - paragraph: happy\n    - paragraph: frame-a\n    - button \"Dismiss\"\n  - status\n"
+  "emotion": "- main \"Echo screen\":\n  - region \"Screen presentation\":\n    - button \"Dismiss\"\n  - status\n"
 }
