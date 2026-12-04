@@ -10,18 +10,24 @@ DEVICE_ROOT=${ECHO_DEVICE_ROOT:-/data/local/echo}
 TRACE=$DEVICE_ROOT/private/bridge.trace
 MARK=${A2UI_T5_MARK:-${TMPDIR:-/tmp}/a2ui-t5.mark}
 APP=org.portos.echoscreen
-EGRESS_PREFIX=a2ui-t5-egress:
 EGRESS_LOG=/data/local/tmp/a2ui-t5-egress.log
 EGRESS_PID=/data/local/tmp/a2ui-t5-egress.pid
-EGRESS_COLLECTOR=/data/local/tmp/a2ui-t5-egress.sh
-EGRESS_RULE="OUTPUT ! -o lo -m conntrack --ctstate NEW -j LOG --log-prefix $EGRESS_PREFIX --log-uid"
-here=$(cd "$(dirname -- "$0")" && pwd)
+EGRESS_SAMPLER=/data/local/tmp/a2ui-t5-egress.sh
+# The kernel LOG rule an earlier recipe added; `egress stop` still removes it.
+LEGACY_RULE="OUTPUT ! -o lo -m conntrack --ctstate NEW -j LOG --log-prefix a2ui-t5-egress: --log-uid"
+
+# A directory as the PC's python3 opens it: Git Bash with MSYS_NO_PATHCONV=1
+# hands python3 /c/... paths it cannot open, so ask for the Windows form there.
+native() {
+  (cd "$1" && { pwd -W 2>/dev/null || pwd; })
+}
+checker=$(native "$(dirname -- "$0")")/a2ui_t5_check.py
 
 usage() {
   cat <<'EOF'
 usage: a2ui-t5.sh preflight [--bridge FILE]
        a2ui-t5.sh mark
-       a2ui-t5.sh check gallery|next|close|map|video|wake-video|idle
+       a2ui-t5.sh check gallery|next|close|map|video|wake-video|video-end|idle
        a2ui-t5.sh memory LABEL [MINUTES]     (default 10 minutes, a sample every 30 s)
        a2ui-t5.sh egress start|check|stop
        a2ui-t5.sh rollback
@@ -31,15 +37,20 @@ Fire OS update hosts for `egress check`; the checker has defaults).
 EOF
 }
 
-# As root on the Echo, the convention of camera-t5.sh: the bridge's files
-# are root's. Commands passed here hold no single quote.
+# As root on the Echo: the bridge's files are root's. Through su when the
+# Echo has it, else plain sh (adbd itself runs as root). Commands passed here
+# hold no single quote.
+as_root() {
+  printf "if command -v su >/dev/null 2>&1; then su -c '%s'; else sh -c '%s'; fi" "$1" "$1"
+}
+
 device() {
-  "$ADB" shell "su -c '$1'" | tr -d '\r'
+  "$ADB" shell "$(as_root "$1")" | tr -d '\r'
 }
 
 # Whether a root command succeeds on the Echo (tr would hide its status).
 device_ok() {
-  answer=$("$ADB" shell "su -c '$1' >/dev/null 2>&1 && echo yes || echo no" | tr -d '\r')
+  answer=$("$ADB" shell "$(as_root "$1") >/dev/null 2>&1 && echo yes || echo no" | tr -d '\r')
   [ "$answer" = yes ]
 }
 
@@ -60,16 +71,9 @@ trace_rows() {
   device "cat $TRACE"
 }
 
-last_seq() {
-  trace_rows | python3 -c '
-import json, sys
-seq = -1
-for line in sys.stdin:
-    try:
-        seq = max(seq, int(json.loads(line).get("seq", -1)))
-    except (ValueError, AttributeError):
-        pass
-print(seq)'
+# Trace rows carry no sequence number: the mark is the trace's line count.
+trace_lines() {
+  trace_rows | wc -l | tr -d ' '
 }
 
 # Counts over the whole trace: open surfaces, unfinished runs, the catalog.
@@ -136,7 +140,7 @@ renderer_pid() {
 }
 
 pss() {
-  device "dumpsys meminfo $1" | python3 "$here/a2ui_t5_check.py" pss || true
+  device "dumpsys meminfo $1" | python3 "$checker" pss || true
 }
 
 # Memory with LABEL's surface open (map or video), sampled every 30 s for
@@ -175,26 +179,40 @@ memory() {
   return "$failed"
 }
 
+# The egress sampler: every 2 s it reads /proc/net/{tcp,tcp6,udp,udp6} and
+# keeps each distinct "table uid remote" line, the remote as the kernel prints
+# it (hex address:port). Sockets with no remote (listening, unconnected UDP)
+# are left out; the checker drops loopback. It needs no firewall rule.
 egress_start() {
-  collector=$(mktemp)
-  cat >"$collector" <<EOF
+  work=$(mktemp -d)
+  cat >"$work/sampler.sh" <<EOF
 #!/system/bin/sh
 echo \$\$ > $EGRESS_PID
-while read -r entry; do
-  case \$entry in *$EGRESS_PREFIX*) echo "\$entry" ;; esac
-done </dev/kmsg >> $EGRESS_LOG
+: > $EGRESS_LOG
+while :; do
+  for table in tcp tcp6 udp udp6; do
+    while read -r sl local remote state queues timer retransmits uid rest; do
+      [ "\$sl" = sl ] && continue
+      case \$remote in
+        00000000:0000 | 00000000000000000000000000000000:0000) ;;
+        *) echo "\$table \$uid \$remote" ;;
+      esac
+    done < /proc/net/\$table
+  done > $EGRESS_LOG.sample
+  sort -u $EGRESS_LOG $EGRESS_LOG.sample > $EGRESS_LOG.next && mv $EGRESS_LOG.next $EGRESS_LOG
+  sleep 2
+done
 EOF
-  "$ADB" push "$collector" "$EGRESS_COLLECTOR" >/dev/null
-  rm -f "$collector"
+  "$ADB" push "$(native "$work")/sampler.sh" "$EGRESS_SAMPLER" >/dev/null
+  rm -rf "$work"
   failed=0
-  device "iptables -C $EGRESS_RULE 2>/dev/null || iptables -I $EGRESS_RULE"
-  line "$(check_result device_ok "iptables -C $EGRESS_RULE")" "IPv4 LOG rule with the uid in place"
-  device "ip6tables -C $EGRESS_RULE 2>/dev/null || ip6tables -I $EGRESS_RULE"
-  line "$(check_result device_ok "ip6tables -C $EGRESS_RULE")" "IPv6 LOG rule with the uid in place"
-  device "rm -f $EGRESS_LOG; nohup setsid sh $EGRESS_COLLECTOR </dev/null >/dev/null 2>&1 &"
-  sleep 1
+  device "test -f $EGRESS_PID && kill \$(cat $EGRESS_PID) 2>/dev/null; true"
+  device "nohup setsid sh $EGRESS_SAMPLER </dev/null >/dev/null 2>&1 &"
+  sleep 5
   running=$(device "kill -0 \$(cat $EGRESS_PID) 2>/dev/null && echo yes || echo no")
-  line "$(check_result test "$running" = yes)" "egress collector running"
+  line "$(check_result test "$running" = yes)" "egress sampler running"
+  sampled=$(device "test -s $EGRESS_LOG && echo yes || echo no")
+  line "$(check_result test "$sampled" = yes)" "egress sampler wrote a sample"
   return "$failed"
 }
 
@@ -202,8 +220,8 @@ egress_check() {
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   failed=0
-  rule=$(check_result device_ok "iptables -C $EGRESS_RULE")
-  line "$rule" "LOG rule still in place (a reboot removes it)"
+  running=$(check_result device_ok "kill -0 \$(cat $EGRESS_PID)")
+  line "$running" "egress sampler still running (a reboot stops it)"
   device "cat $EGRESS_LOG" >"$work/log"
   device "pm list packages -U" >"$work/packages"
   before=$(python3 -c 'import time; print(time.time())')
@@ -213,20 +231,20 @@ egress_check() {
   pc_time=$(python3 -c "print(($before + $after) / 2)")
   set -- --device-time "$device_time" --pc-time "$pc_time"
   for host in ${A2UI_T5_UPDATE_HOSTS:-}; do set -- "$@" --update-host "$host"; done
-  python3 "$here/a2ui_t5_check.py" egress "$work/log" "$work/packages" "$@" || failed=1
+  files=$(native "$work")
+  python3 "$checker" egress "$files/log" "$files/packages" "$@" || failed=1
   return "$failed"
 }
 
 egress_stop() {
-  device "while iptables -C $EGRESS_RULE 2>/dev/null; do iptables -D $EGRESS_RULE; done"
-  device "while ip6tables -C $EGRESS_RULE 2>/dev/null; do ip6tables -D $EGRESS_RULE; done"
-  device "test -f $EGRESS_PID && kill \$(cat $EGRESS_PID) 2>/dev/null; rm -f $EGRESS_PID $EGRESS_LOG $EGRESS_COLLECTOR"
   failed=0
-  if device_ok "iptables -C $EGRESS_RULE" || device_ok "ip6tables -C $EGRESS_RULE"; then
-    line 1 "LOG rules removed"
-  else
-    line 0 "LOG rules removed"
-  fi
+  device "test -f $EGRESS_PID && kill \$(cat $EGRESS_PID) 2>/dev/null; true"
+  sleep 1
+  alive=$(device "test -f $EGRESS_PID && kill -0 \$(cat $EGRESS_PID) 2>/dev/null && echo yes || echo no")
+  line "$(check_result test "$alive" = no)" "egress sampler stopped"
+  device "rm -f $EGRESS_PID $EGRESS_LOG $EGRESS_LOG.sample $EGRESS_LOG.next $EGRESS_SAMPLER"
+  device "while iptables -C $LEGACY_RULE 2>/dev/null; do iptables -D $LEGACY_RULE; done; true"
+  device "while ip6tables -C $LEGACY_RULE 2>/dev/null; do ip6tables -D $LEGACY_RULE; done; true"
   return "$failed"
 }
 
@@ -236,13 +254,13 @@ case "${1:-}" in
     preflight "$@"
     ;;
   mark)
-    last_seq >"$MARK"
-    printf 'mark: seq %s\n' "$(cat "$MARK")"
+    trace_lines >"$MARK"
+    printf 'mark: line %s\n' "$(cat "$MARK")"
     ;;
   check)
     prompt=${2:?check needs a prompt id}
-    since=$(cat "$MARK" 2>/dev/null || echo -1)
-    trace_rows | python3 "$here/a2ui_t5_check.py" "$prompt" --since "$since"
+    since=$(cat "$MARK" 2>/dev/null || echo 0)
+    trace_rows | python3 "$checker" "$prompt" --since "$since"
     ;;
   memory)
     shift
@@ -264,7 +282,7 @@ case "${1:-}" in
 1. Close any surface: say "Close that." or touch the close control.
 2. echo-setup rollback   (restores the previous release)
 3. adb shell am force-stop org.portos.echoscreen; then start it again
-4. a2ui-t5.sh egress stop   (if the egress log rule is still in place)
+4. a2ui-t5.sh egress stop   (if the egress sampler still runs)
 5. a2ui-t5.sh preflight --bridge <previous echo-bridge>   (the sha must match)
 EOF
     ;;

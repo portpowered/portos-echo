@@ -184,9 +184,10 @@ impl Tools {
     }
 
     /// The call-local guidance for the bridge's own capabilities: owner skills,
-    /// Muse, and this device's own Port OS endpoint and camera while paired.
+    /// Muse, the screen, and this device's own Port OS endpoint and camera while paired.
     pub(in crate::bridge_voice) fn append_guidance(&self, runner: &mut String, voice: &mut String) {
         self.skills.append_instructions(runner);
+        self.skills.append_voice(voice);
         if self.muse_enabled() {
             voice.push_str("\n\nHand off an explicit request to use Muse and wait for its result.");
             runner.push_str("\n\nWhen the user asks to use Muse, call ask_muse with the request itself. Leave transcripts, credentials, and unrelated context out of the request. Relay the tool's outcome honestly.");
@@ -282,7 +283,10 @@ impl Tools {
         if let Some(a2ui) = offered {
             a2ui.offered();
         }
-        let skill = offered.map(A2ui::skill);
+        let skill = match offered {
+            Some(a2ui) => Some(a2ui.call_skill().await),
+            None => None,
+        };
         self.skills.with_screen(skill);
     }
 

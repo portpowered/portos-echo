@@ -14,6 +14,18 @@ one place.
 
 ## Decided
 
+On 2026-12-03 the owner reported that a video on the Echo "plays 4ever". Stop requests were delegated without a
+tool call, and a time question ended the call. The coordinator's subagent decided the fix ([A2UI screen design,
+section 4.4](../design/2026-12-02-a2ui-screen.md#44-the-bridge)):
+
+- **The models see the screen.** The runner and the voice know the open component and its media state, as
+  structure only. Stop, close, turn off, enough, pause and play go to `screen_control`, never to `end_session`, and
+  a question never ends the call.
+- **Live stays without tools.** Live does not call `screen_control` itself: it has no function tools, and the
+  bridge matches no words on transcripts.
+- **A video plays once.** It plays with no related videos. The surface closes 5 s after it ends, and a playing
+  video holds the idle close for at most 30 minutes.
+
 On 2026-12-03 the owner requested idle animation for the four voice packs and a reusable approach to motion
 across images. Ship short neutral-ended gestures with a sparse hold through the existing idle state.
 

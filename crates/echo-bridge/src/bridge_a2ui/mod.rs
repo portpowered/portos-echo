@@ -44,13 +44,17 @@ struct Inner {
 }
 
 /// Why a surface closed (`a2ui.surface {reason}`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reason {
     Replaced,
     Touch,
     Voice,
     Tool,
     Idle,
+    /// Its video or song played to the end.
+    Ended,
+    /// Its media played for the whole cap.
+    MediaCap,
     RenderFailed,
     CrashLoop,
 }
@@ -63,6 +67,8 @@ impl Reason {
             Self::Voice => "voice",
             Self::Tool => "tool",
             Self::Idle => "idle",
+            Self::Ended => "ended",
+            Self::MediaCap => "media_cap",
             Self::RenderFailed => "render_failed",
             Self::CrashLoop => "crash_loop",
         }
@@ -158,8 +164,8 @@ impl A2ui {
         Some(open)
     }
 
-    /// Read the page's messages and close an untouched surface, until the
-    /// screen server drops its sender.
+    /// Read the page's messages and close a surface at its deadline (idle,
+    /// ended or capped), until the screen server drops its sender.
     pub(crate) async fn run(self, mut messages: mpsc::Receiver<ClientMessage>) {
         loop {
             let deadline = self
@@ -168,7 +174,7 @@ impl A2ui {
                 .lock()
                 .await
                 .open()
-                .map(|open| open.touched + self.inner.idle);
+                .map(|open| open.deadline(self.inner.idle).0);
             tokio::select! {
                 message = messages.recv() => match message {
                     Some(message) => self.received(message).await,
@@ -184,9 +190,10 @@ impl A2ui {
         let mut store = self.inner.store.lock().await;
         let expired = store
             .open()
-            .is_some_and(|open| Instant::now() >= open.touched + self.inner.idle);
-        if expired {
-            self.delete(&mut store, None, Reason::Idle).await;
+            .map(|open| open.deadline(self.inner.idle))
+            .filter(|(deadline, _)| Instant::now() >= *deadline);
+        if let Some((_, reason)) = expired {
+            self.delete(&mut store, None, reason).await;
         }
     }
 }

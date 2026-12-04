@@ -272,18 +272,29 @@ test("media pauses while the user speaks, resumes after, and pauses and plays by
         node.muted = true;
         await node.play();
     });
-    const reported = (state) =>
+    const reported = (state, reason) =>
         posted(
             (message) =>
                 message.action?.name === "echo.media" &&
-                message.action.context.state === state,
+                message.action.context.state === state &&
+                (reason === undefined ||
+                    message.action.context.reason === reason),
         );
+    // A basic video reports its first play, as WebVideo does.
+    assert.deepEqual((await reported("playing")).action.context, {
+        state: "playing",
+    });
     // By voice: the runner's screen_control pauses and plays the clip.
     assert.deepEqual(
         await call(bridge, "screen_control", { action: "pause" }),
         {
             success: true,
-            value: { surface_id: "clip", sent: "media.pause" },
+            value: {
+                surface_id: "clip",
+                component: "Video",
+                sent: "media.pause",
+                media: "paused",
+            },
         },
     );
     assert.deepEqual((await reported("paused")).action.context, {
@@ -292,7 +303,7 @@ test("media pauses while the user speaks, resumes after, and pauses and plays by
     });
     assert.equal(await video.evaluate((node) => node.paused), true);
     await call(bridge, "screen_control", { action: "play" });
-    assert.deepEqual((await reported("playing")).action.context, {
+    assert.deepEqual((await reported("playing", "voice")).action.context, {
         state: "playing",
         reason: "voice",
     });
@@ -334,6 +345,7 @@ test("media pauses while the user speaks, resumes after, and pauses and plays by
             .filter((row) => row.report.startsWith("media_"))
             .map((row) => [row.report, row.reason ?? null]),
         [
+            ["media_playing", null],
             ["media_paused", "voice"],
             ["media_playing", "voice"],
             ["media_paused", "listening"],

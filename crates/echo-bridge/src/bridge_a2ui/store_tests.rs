@@ -95,3 +95,56 @@ fn three_draws_within_thirty_seconds_are_a_crash_loop() {
     );
     assert!(open.rendered(start + Duration::from_secs(46)));
 }
+
+fn video() -> Store {
+    surface(&json!([{"version":"1.0","createSurface":{"surfaceId":"v","components":[
+        {"id":"root","component":"WebVideo","@catalogId":"urn:portos:echo:a2ui:catalog:v1",
+         "provider":"youtube","videoId":"synthetic01"}]}}]))
+}
+
+#[test]
+fn an_ended_video_closes_after_the_hold_and_playing_media_outlives_the_idle_time_up_to_the_cap() {
+    let idle = Duration::from_secs(300);
+    let mut store = video();
+    let open = store.open_mut().unwrap();
+    let start = open.touched;
+    assert_eq!((open.kind(), open.media()), (Some("WebVideo"), Media::None));
+    assert_eq!(open.deadline(idle), (start + idle, Reason::Idle), "not playing yet");
+    let played = start + Duration::from_secs(2);
+    assert!(open.media_changed(MediaState::Playing, None, played));
+    assert_eq!(open.deadline(idle), (played + MEDIA_CAP, Reason::MediaCap));
+    // A hold while the user talks is not a pause; the resume keeps the first play.
+    let held = played + Duration::from_secs(600);
+    assert!(!open.media_changed(MediaState::Paused, Some(MediaReason::Listening), held));
+    assert!(!open.media_changed(MediaState::Resumed, None, held));
+    assert_eq!(open.deadline(idle), (played + MEDIA_CAP, Reason::MediaCap));
+    // Paused by voice: the idle time runs again from the pause.
+    let paused = held + Duration::from_secs(5);
+    assert!(open.media_changed(MediaState::Paused, Some(MediaReason::Voice), paused));
+    assert_eq!(open.deadline(idle), (paused + idle, Reason::Idle));
+    assert!(open.media_changed(MediaState::Playing, Some(MediaReason::Voice), paused));
+    // The end holds END_HOLD; a repeated end keeps the first.
+    let ended = paused + Duration::from_secs(60);
+    assert!(open.media_changed(MediaState::Ended, None, ended));
+    assert!(!open.media_changed(MediaState::Ended, None, ended + Duration::from_secs(3)));
+    assert_eq!(open.deadline(idle), (ended + END_HOLD, Reason::Ended));
+    assert_eq!((END_HOLD, MEDIA_CAP), (Duration::from_secs(5), Duration::from_mins(30)));
+}
+
+#[test]
+fn the_models_hear_the_main_component_and_its_media_never_a_value() {
+    use super::super::skill::describe;
+    assert_eq!(describe(None), "nothing");
+    let mut store = video();
+    assert_eq!(describe(store.open()), "WebVideo (not playing)");
+    let open = store.open_mut().unwrap();
+    open.media_changed(MediaState::Playing, None, open.touched);
+    assert_eq!(describe(store.open()), "WebVideo (playing)");
+    let gallery = surface(&json!([{"version":"1.0","createSurface":{"surfaceId":"g","components":[
+        {"id":"root","component":"Gallery","@catalogId":"urn:portos:echo:a2ui:catalog:v1",
+         "images":[{"url":PICTURE}]}]}}]));
+    assert_eq!(describe(gallery.open()), "Gallery");
+    let text = surface(&json!([{"version":"1.0","createSurface":{"surfaceId":"t","components":[
+        {"id":"root","component":"Text","text":"synthetic words"}]}}]));
+    assert_eq!(describe(text.open()), "a surface");
+}

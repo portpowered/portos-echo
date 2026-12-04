@@ -23,7 +23,7 @@ import type { StreamEvents } from "../transport";
 import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
-import { pauseAll, playAll, resume, type Playable } from "./media";
+import { pauseAll, playAll, resume, watch, type Playable } from "./media";
 import { measure, place } from "./place";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 
@@ -251,6 +251,7 @@ export function mountA2ui(
         node.addEventListener(MEDIA_EVENT, (event) =>
             report("echo.media", id, { state: detail(event).state }),
         );
+        watch(node, (state) => report("echo.media", id, { state }));
         node.addEventListener(REFUSED_EVENT, () =>
             post({
                 version: VERSION,
@@ -345,8 +346,10 @@ export function mountA2ui(
     function reopened(): void {
         for (const id of [...processor.getSurfaces().keys()]) drop(id);
     }
-    // Media pauses while the user speaks and resumes when the turn is over.
-    function media(next: string): void {
+    // Media pauses while the user speaks and resumes when the turn is over:
+    // at rest, or once the Echo has answered. A call that connects while the
+    // user still speaks keeps it paused, so its sound never joins their words.
+    function media(next: string, previous: string): void {
         if (!open) return;
         if (next === "listening") {
             for (const element of pauseAll(open.node)) held.add(element);
@@ -355,7 +358,11 @@ export function mountA2ui(
                     state: "paused",
                     reason: "listening",
                 });
-        } else if (IDLE.has(next) && held.size) {
+        } else if (
+            IDLE.has(next) &&
+            held.size &&
+            (next === "ready" || previous === "speaking")
+        ) {
             for (const element of held)
                 if (element.isConnected && element.paused) resume(element);
             held.clear();
@@ -409,7 +416,7 @@ export function mountA2ui(
     window.addEventListener("resize", relayout);
     return {
         update(next: UiState): void {
-            if (next.state !== state) media(next.state);
+            if (next.state !== state) media(next.state, state);
             state = next.state;
             shown();
         },

@@ -289,6 +289,84 @@ async fn an_untouched_surface_closes_after_the_idle_time() {
     task.abort();
 }
 
+const VIDEO: &str = r#"[{"version":"1.0","createSurface":{"surfaceId":"clip","components":[{"id":"root",
+    "component":"WebVideo","@catalogId":"urn:portos:echo:a2ui:catalog:v1","provider":"youtube","videoId":"synthetic01"}]}}]"#;
+
+#[tokio::test(start_paused = true)]
+async fn a_playing_video_outlives_the_idle_time_and_closes_shortly_after_it_ends() {
+    let world = world(2).await;
+    let (sender, messages) = mpsc::channel(4);
+    let task = tokio::spawn(world.a2ui.clone().run(messages));
+    world.render(serde_json::from_str(VIDEO).unwrap()).await;
+    let media = |state: &str| action("echo.media", "clip", &json!({ "state": state }));
+    sender.send(media("playing")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(world.replay().await.len(), 1, "playing media holds the idle close");
+    for _ in 0..2 {
+        sender.send(media("ended")).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(4900)).await;
+    assert_eq!(world.replay().await.len(), 1, "the end holds five seconds");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(world.replay().await, Vec::<Value>::new());
+    let last = world.rows("a2ui.surface").last().cloned().unwrap();
+    assert_eq!(
+        (last["op"].clone(), last["reason"].clone()),
+        (json!("deleted"), json!("ended"))
+    );
+    let ended = world
+        .rows("a2ui.page")
+        .iter()
+        .filter(|row| row["report"] == "media_ended")
+        .count();
+    assert_eq!(ended, 2, "each report is traced; the first end sets the close");
+    task.abort();
+}
+
+#[tokio::test]
+async fn screen_control_answers_what_is_on_screen_and_refuses_what_it_cannot_do() {
+    let world = world(300).await;
+    let control = |action: &'static str| {
+        let a2ui = world.a2ui.clone();
+        async move {
+            let result = a2ui
+                .call_tool(tools::CONTROL, &json!({ "action": action }))
+                .await
+                .unwrap();
+            (result.content, result.is_error)
+        }
+    };
+    let (none, failed) = control("close").await;
+    assert_eq!((none["error"].clone(), failed), (json!("no_surface"), true));
+    world.render(serde_json::from_str(VIDEO).unwrap()).await;
+    assert_eq!(control("next").await.0["error"], "no_gallery");
+    let paused = json!({"surface_id":"clip","component":"WebVideo","sent":"media.pause","media":"paused"});
+    assert_eq!(control("pause").await, (paused, false));
+    assert_eq!(control("play").await.0["media"], "playing");
+    assert_eq!(
+        control("close").await,
+        (json!({"closed":"clip","component":"WebVideo"}), false)
+    );
+    world.render(gallery("pandas")).await;
+    assert_eq!(control("pause").await.0["error"], "no_media");
+    let reason = world
+        .rows("a2ui.surface")
+        .iter()
+        .find(|row| row["op"] == "deleted")
+        .cloned()
+        .unwrap();
+    assert_eq!(reason["reason"], "voice");
+    let screen = world.a2ui.call_skill().await;
+    assert!(screen.runner.ends_with("\nScreen at call start: a surface."));
+    assert!(screen.runner.contains("call screen_control first: close for stop"));
+    assert!(
+        screen
+            .runner
+            .contains("A question, such as what time is it, is never a request to end the call")
+    );
+    assert!(screen.voice.contains("say only a brief okay, never goodbye"));
+}
+
 #[tokio::test]
 async fn an_action_goes_to_a_bound_call_and_is_refused_with_no_call_or_voice() {
     let world = world(300).await;

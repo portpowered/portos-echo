@@ -121,6 +121,23 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
+    /// The wake time and, with a screen, what it shows now: quiet context for
+    /// the voice on a retained call, whose instructions are from call start.
+    pub(crate) async fn refresh_wake_context(
+        &mut self,
+        screen: Option<&str>,
+        deadline: Instant,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let mut text = crate::bridge_voice::wake_time_context(self.call.time_zone.as_deref())?;
+        if let Some(screen) = screen {
+            text.push_str("\nScreen now: ");
+            text.push_str(screen);
+            text.push('.');
+        }
+        self.call.append_text("developer", &text, deadline, cancelled).await
+    }
+
     /// Queue a screen action's text on the running call (design 4.4).
     pub(crate) fn queue_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
         self.call.queue_text(text, deadline)
