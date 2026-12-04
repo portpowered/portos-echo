@@ -51,6 +51,13 @@ own semantics stay: the root supervisor's boot journal and markers, the A1 wake 
 the lab Wi-Fi radio substitute, and the crates with no common dependency on echo-bridge (echo-chatgpt-auth,
 echo-device-sys, echo-lab). File modes and error texts are unchanged.
 
+Audit item A7 (coordinator) puts one `Backoff` in echo-core-api: a first delay, doubled to a cap, no jitter, reset
+on success. The Wyoming reconnect (configured 100 ms to 2 s), voice recovery (1 s to 60 s) and the endpoint
+exchange retry (1 s to 60 s) use it, with their schedules unchanged. The echo-boot supervisor's restart and
+exec-role backoff (3 s to 300 s, reset after 60 s of stable run) and the Muse link retry (2 s to 60 s) keep their
+own copies: neither crate depends on echo-core-api, and A7 adds no dependency. `probe_backoff` waits for A5 and
+the route read-back keeps its fixed table.
+
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
 covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step

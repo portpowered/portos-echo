@@ -1,46 +1,28 @@
 use super::{Command, generation};
 use crate::wyoming_events;
 use crate::{ClientOptions, Error};
-use echo_core_api::DeviceControl;
-use std::{future::Future, sync::Arc, time::Duration};
+use echo_core_api::{Backoff, DeviceControl};
+use std::{future::Future, sync::Arc};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, watch},
     time::{sleep, timeout},
 };
 
-struct Backoff {
-    next: Duration,
-    cap: Duration,
-}
-
-impl Backoff {
-    fn new(opts: &ClientOptions) -> Self {
-        Self {
-            next: opts.reconnect_initial,
-            cap: opts.reconnect_cap,
-        }
-    }
-    async fn wait(&mut self) {
-        sleep(self.next).await;
-        self.next = self.next.saturating_mul(2).min(self.cap);
-    }
-}
-
 pub(crate) async fn connect<T, F, Fut>(opts: &ClientOptions, connector: &mut F, delayed: bool) -> T
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = std::io::Result<T>>,
 {
-    let mut backoff = Backoff::new(opts);
+    let mut backoff = Backoff::new(opts.reconnect_initial, opts.reconnect_cap);
     if delayed {
-        backoff.wait().await;
+        sleep(backoff.next_delay()).await;
     }
     loop {
         if let Ok(Ok(socket)) = timeout(opts.connect_timeout, connector()).await {
             return socket;
         }
-        backoff.wait().await;
+        sleep(backoff.next_delay()).await;
     }
 }
 

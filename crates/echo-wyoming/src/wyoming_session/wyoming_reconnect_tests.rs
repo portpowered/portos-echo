@@ -1,7 +1,7 @@
 use super::*;
 use crate::{WyomingClient, wyoming_test_support as peer};
 use serde_json::json;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{DuplexStream, duplex},
     sync::{Mutex, oneshot},

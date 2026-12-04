@@ -3,6 +3,7 @@
 //! switch, or unusable configuration before first readiness end it.
 use super::retained_link::Retained;
 use crate::Error;
+use echo_core_api::Backoff;
 use echo_link::{LinkConnector, LinkEvent, RunFailure};
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::time::Instant;
@@ -19,23 +20,7 @@ pub(super) async fn stopped(mut stopping: tokio::sync::watch::Receiver<bool>) {
 }
 
 /// 1 s doubling to the 60 s cap per consecutive failed generation.
-#[derive(Default)]
-pub(super) struct Backoff {
-    failures: u32,
-}
-
-impl Backoff {
-    pub fn reset(&mut self) {
-        self.failures = 0;
-    }
-
-    /// The attempt number of the retry and the wait that precedes it.
-    pub fn next(&mut self) -> (u32, Duration) {
-        let factor = 1_u32.checked_shl(self.failures).unwrap_or(u32::MAX);
-        self.failures = self.failures.saturating_add(1);
-        (self.failures, FIRST_DELAY.saturating_mul(factor).min(DELAY_CAP))
-    }
-}
+const BACKOFF: Backoff = Backoff::new(FIRST_DELAY, DELAY_CAP);
 
 /// What one authenticated generation (process, account, device, service) did.
 pub(super) struct Round {
@@ -92,7 +77,7 @@ pub(super) async fn supervise<C: LinkConnector>(
     cancelled: impl Future<Output = ()>,
 ) -> Result<(), Error> {
     tokio::pin!(cancelled);
-    let mut backoff = Backoff::default();
+    let mut backoff = BACKOFF;
     let mut ever_ready = false;
     let result = loop {
         let round = stage.generation(link, cancelled.as_mut()).await;
@@ -110,7 +95,8 @@ pub(super) async fn supervise<C: LinkConnector>(
         } else {
             RunFailure::Unavailable
         };
-        let (attempt, delay) = backoff.next();
+        let delay = backoff.next_delay();
+        let attempt = backoff.failures();
         // A device-side failure straight after another failure means the kept
         // connection itself is suspect: the next generation dials a fresh one.
         let linked = link.settle(code, attempt == 1 || error != Error::Wyoming).await;
