@@ -169,7 +169,8 @@ impl Transport {
                 assert_eq!(params, &Value::Null);
                 json!({"selected":"cove","voices":[{"voice":"cove","name":"Cove"},{"voice":"maple","name":"Maple"}]})
             }
-            "account/voiceSettings/write" => json!({}),
+            // Each call also renders its connections before `thread/start`.
+            "account/voiceSettings/write" | "config/batchWrite" | "config/mcpServer/reload" => json!({}),
             _ => return Err(RpcError::Malformed),
         };
         self.response(request, &result)

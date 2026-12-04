@@ -315,6 +315,7 @@ async fn client(
                     time_zone: None,
                     web_search: config.web_search,
                     exec_cwd: config.exec.as_ref().and_then(|exec| exec.workspace.to_str()),
+                    connections: None,
                 },
                 catalog.tools().to_vec(),
                 Instant::now() + Duration::from_secs(10),
@@ -442,8 +443,7 @@ async fn snapshot(
         names.as_array_mut().unwrap().push(json!("web.run"));
     }
     if exhausted {
-        // The app server releases exactly one request before bridge polling.
-        // This is the pre-notification window, not a universal zero-work claim.
+        // One request is released before bridge polling: the pre-notification window, not zero work.
         assert_eq!(
             value,
             json!({"calls":[{

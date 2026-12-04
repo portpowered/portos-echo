@@ -129,7 +129,7 @@ pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_confi
 }
 
 /// The restrictions without the tool switches: Codex's own tool defaults under
-/// the Echo's provider, search and MCP settings. The B2 parity reference.
+/// the Echo's provider and search settings. The B2 parity reference.
 pub(super) fn services_off(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
     for key in SERVICES_OFF {
         config.config_overrides.push((key.into(), "false".into()));
@@ -140,7 +140,6 @@ pub(super) fn services_off(config: &mut SupervisorConfig, web_search: echo_confi
         ("features.skip_host_skill_discovery", "true"),
         ("features.code_mode.direct_only_tool_namespaces", &direct),
         ("web_search", &format!("\"{}\"", web_search.as_str())),
-        ("mcp_servers", "{}"),
         ("cli_auth_credentials_store", "\"file\""),
     ] {
         config.config_overrides.push((key.into(), value.into()));
@@ -172,7 +171,6 @@ mod tests {
                     },
                 ),
                 ("web_search".into(), format!("\"{}\"", mode.as_str())),
-                ("mcp_servers".into(), "{}".into()),
                 ("cli_auth_credentials_store".into(), "\"file\"".into()),
             ]);
             for key in [
@@ -225,6 +223,21 @@ mod tests {
                 "experimental_bearer_token":"dummy-local-only"
             })
         );
+    }
+
+    /// Connections live in the app server's `config.toml`, written at each
+    /// call's start: a launch-layer `mcp_servers` would mask them.
+    #[test]
+    fn launch_overrides_leave_mcp_servers_to_config() {
+        let mut config = SupervisorConfig::new("/unused/home".into());
+        restrictions(&mut config, echo_config::WebSearch::Live);
+        let keys: Vec<&str> = config.config_overrides.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(!keys.iter().any(|key| key.starts_with("mcp_")), "{keys:?}");
+        let store = config
+            .config_overrides
+            .iter()
+            .find(|(key, _)| key == "cli_auth_credentials_store");
+        assert_eq!(store.map(|(_, value)| value.as_str()), Some("\"file\""));
     }
 
     #[test]

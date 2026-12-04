@@ -2,6 +2,7 @@
 //! Wire adaptation, bounded request bookkeeping and asynchronous stream IO.
 //! Explicit process generations with private state and bounded restart.
 pub mod codex_codec;
+pub mod codex_connections;
 pub mod codex_io;
 pub mod codex_protocol;
 pub mod codex_rpc;
@@ -29,6 +30,9 @@ pub struct ThreadSettings {
     environments: Vec<Value>,
     dynamic_tools: Vec<DynamicTool>,
     config: Value,
+    /// Connection names whose namespaces follow the search ones.
+    #[serde(skip)]
+    connections: Vec<String>,
 }
 
 impl ThreadSettings {
@@ -56,9 +60,9 @@ impl ThreadSettings {
                 // bridge's default delegate model is gpt-6.1-sol.
                 "features.code_mode.direct_only_tool_namespaces": DIRECT_WITH_SEARCH,
                 "web_search": "live",
-                "mcp_servers": {},
                 "skills.include_instructions": false,
             }),
+            connections: Vec::new(),
         }
     }
     /// Adapt the caller's validated bridge mode without a config-crate dependency.
@@ -66,7 +70,27 @@ impl ThreadSettings {
     #[must_use]
     pub fn with_web_search(mut self, mode: &str) -> Self {
         self.config["web_search"] = mode.into();
-        self.config["features.code_mode.direct_only_tool_namespaces"] = direct_namespaces(mode).into();
+        self.direct()
+    }
+
+    /// Declare each connection's namespace direct, after `web`/`functions`. A
+    /// namespace with no server yet costs nothing, so a connection made during
+    /// the call needs only a reload. Composes with `with_web_search` either way.
+    #[must_use]
+    pub fn with_connections(mut self, names: &[String]) -> Self {
+        self.connections = names.to_vec();
+        self.direct()
+    }
+
+    fn direct(mut self) -> Self {
+        let mode = self.config["web_search"].as_str().unwrap_or_default();
+        let mut direct: Vec<String> = direct_namespaces(mode).into_iter().map(str::to_owned).collect();
+        direct.extend(
+            self.connections
+                .iter()
+                .map(|name| codex_connections::connection_namespace(name)),
+        );
+        self.config["features.code_mode.direct_only_tool_namespaces"] = direct.into();
         self
     }
 
@@ -86,15 +110,11 @@ impl ThreadSettings {
     }
 
     /// Codex's own default for every tool switch this crate sets, keeping only
-    /// the search mode, its direct namespaces and the empty MCP table: the
-    /// reference the B2 parity oracle compares the Echo's declarations with.
+    /// the search mode and its direct namespaces: the reference the B2 parity
+    /// oracle compares the Echo's declarations with.
     #[must_use]
     pub fn with_codex_defaults(mut self) -> Self {
-        const KEEP: [&str; 3] = [
-            "web_search",
-            "features.code_mode.direct_only_tool_namespaces",
-            "mcp_servers",
-        ];
+        const KEEP: [&str; 2] = ["web_search", "features.code_mode.direct_only_tool_namespaces"];
         if let Some(config) = self.config.as_object_mut() {
             config.retain(|key, _| KEEP.contains(&key.as_str()));
         }
@@ -178,7 +198,7 @@ mod tests {
         assert_eq!(empty["approvalPolicy"], "never");
         assert_eq!(empty["sandbox"], "read-only");
         assert_eq!(empty["environments"], json!([]));
-        assert_eq!(empty["config"]["mcp_servers"], json!({}));
+        assert_eq!(empty["config"].get("mcp_servers"), None);
         assert_eq!(empty["config"]["features.shell_tool"], false);
         assert_eq!(empty["config"]["features.unified_exec"], false);
         assert_eq!(
@@ -190,7 +210,6 @@ mod tests {
                 "tools.update_plan.enabled": false,
                 "features.code_mode.direct_only_tool_namespaces": ["web", "functions"],
                 "web_search": "live",
-                "mcp_servers": {},
                 "skills.include_instructions": false,
             })
         );
@@ -201,6 +220,41 @@ mod tests {
         };
         let configured = serde_json::to_value(ThreadSettings::new(vec![tool.clone()]))?;
         assert_eq!(configured["dynamicTools"], json!([tool]));
+        Ok(())
+    }
+
+    #[test]
+    fn thread_settings_have_no_mcp_servers_pin() -> Result<(), serde_json::Error> {
+        let settings = ThreadSettings::new(vec![]).with_connections(&["notion".into()]);
+        let config = &serde_json::to_value(settings)?["config"];
+        assert_eq!(config.get("mcp_servers"), None);
+        assert_eq!(config.get("connections"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn connections_extend_direct_namespaces() -> Result<(), serde_json::Error> {
+        let names = ["notion".to_owned()];
+        let namespaces = |settings: ThreadSettings| -> Result<Value, serde_json::Error> {
+            Ok(serde_json::to_value(settings)?["config"]["features.code_mode.direct_only_tool_namespaces"].clone())
+        };
+        let after = ThreadSettings::new(vec![])
+            .with_web_search("disabled")
+            .with_connections(&names);
+        let before = ThreadSettings::new(vec![])
+            .with_connections(&names)
+            .with_web_search("disabled");
+        assert_eq!(namespaces(after)?, json!(["functions", "mcp__notion"]));
+        assert_eq!(namespaces(before)?, json!(["functions", "mcp__notion"]));
+        let live = ThreadSettings::new(vec![]).with_connections(&["notion".into(), "docs".into()]);
+        assert_eq!(
+            namespaces(live)?,
+            json!(["web", "functions", "mcp__notion", "mcp__docs"])
+        );
+        assert_eq!(
+            namespaces(ThreadSettings::new(vec![]).with_connections(&[]))?,
+            json!(["web", "functions"])
+        );
         Ok(())
     }
 
@@ -230,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_defaults_drop_every_switch_but_search_and_mcp() -> Result<(), serde_json::Error> {
+    fn codex_defaults_drop_every_switch_but_search() -> Result<(), serde_json::Error> {
         let echo = ThreadSettings::new(vec![]).with_web_search("disabled");
         let stock = serde_json::to_value(echo.with_exec_environment(Some("/w")).with_codex_defaults())?;
         assert_eq!(
@@ -238,7 +292,6 @@ mod tests {
             json!({
                 "web_search": "disabled",
                 "features.code_mode.direct_only_tool_namespaces": ["functions"],
-                "mcp_servers": {},
             })
         );
         assert_eq!(stock["environments"], json!([{"environmentId": "echo", "cwd": "/w"}]));
