@@ -2,7 +2,7 @@
 
 use std::{fmt::Write as _, net::IpAddr, path::Path};
 
-use echo_boot::{Family, Role};
+use echo_boot::{Family, Role, firewall::CONNECT_CALLBACK_PORT};
 
 use super::{
     fake::Fake,
@@ -77,13 +77,14 @@ fn boot_firewall_replaces_the_legacy_egress_chain_left_by_an_earlier_boot() {
     assert_eq!(host.logs, ["firewall ready"]);
 }
 
-/// T3: the release before the 5037 drop wrote only the 5555 drop. Across a
-/// rollback this check admits that table without writing; this writer adds
-/// the 5037 drop second in OUTPUT.
+/// T3: the release before the 5037 drop wrote only the 5555 drop, and no
+/// callback port. Across a rollback this check admits that table without
+/// writing; this writer adds the 5037 drop second in OUTPUT and the IPv4
+/// callback accept.
 #[test]
 fn boot_firewall_check_admits_the_table_before_5037_and_the_writer_adds_the_drop() {
     let previous = |golden: &str| {
-        let listing = golden.replace(SERVER_ADB, "");
+        let listing = golden.replace(SERVER_ADB, "").replace(&format!("{}\n", callback()), "");
         assert_ne!(listing, golden);
         listing
     };
@@ -143,9 +144,15 @@ fn legacy(golden: &str, lan: &[&str], dns: Option<&str>) -> String {
     listing
 }
 
+/// The one new inbound port: the connection sign-in callback (IPv4 only).
+fn callback() -> String {
+    format!("-A INPUT -i wlan0 -p tcp -m tcp --dport {CONNECT_CALLBACK_PORT} -j ACCEPT")
+}
+
 /// T3 of design 2026-12-02-a2ui-screen.md 6.1: no egress lock and every inbound
 /// guard. A2 has no `hassmic_in` chain of its own: Wyoming is a local socket and
-/// the INPUT policy admits nothing new from Wi-Fi, which this checks instead.
+/// the INPUT policy admits nothing new from Wi-Fi but the IPv4 callback port
+/// (design 2026-12-02-mcp-connections.md), which this checks instead.
 fn assert_t3(listing: &str) {
     assert!(!listing.contains("echo_out"), "{listing}");
     let lines: Vec<_> = listing.lines().collect();
@@ -171,8 +178,11 @@ fn assert_t3(listing: &str) {
         .filter(|l| {
             !l.contains("--state RELATED,ESTABLISHED") && !l.contains("--dport 68 ") && !l.contains("--dport 546 ")
         })
+        .map(|l| (*l).to_owned())
         .collect();
-    assert_eq!(new_inbound, Vec::<&&str>::new());
+    let v4 = lines.iter().any(|l| l.contains("-p icmp "));
+    let expected = if v4 { vec![callback()] } else { Vec::new() };
+    assert_eq!(new_inbound, expected, "{listing}");
 }
 
 #[test]

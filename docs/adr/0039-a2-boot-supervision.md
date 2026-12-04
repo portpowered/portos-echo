@@ -202,6 +202,20 @@ restarts the writer from the restored release. The two-step rule and its T3 pair
 the second. The hand-over is code in `bin/boot`, so it starts once this release is `bin/boot`, after the next
 update. Until then the installer's restart runs the retained release's writer: a fresh process, but its rules.
 
+## Connection callback port amendment (2026-12-04)
+
+[Connections](../design/2026-12-02-mcp-connections.md) sign in from the user's phone, which returns to the
+bridge's TLS front on the Echo's Wi-Fi address. The IPv4 writer therefore appends one fixed rule after the
+established accepts: `-A INPUT -i wlan0 -p tcp -m tcp --dport 8765 -j ACCEPT` (`CONNECT_CALLBACK_PORT`). It is a
+constant because the root role cannot read `bridge.toml`. The bridge listens on 8765 only while a sign-in waits,
+so the port is closed otherwise. IPv6 gains nothing, the INPUT policy stays DROP, and Codex's own callback
+listener (`[connections] codex_callback_port`, 8766 by default) stays loopback-only with no rule. The writer
+keeps exactly one copy and deletes duplicates.
+
+Overlap: the earlier checks accept this table, since they look for their rules and allow extra accepts. This
+release's check accepts the earlier table without the rule, as it does the table before 5037. Only the writer
+insists on the rule, and adds it on its next tick.
+
 ## Deferred
 
 - The bounded first-start wait replaces the fork's indefinite wait for a

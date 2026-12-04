@@ -3,6 +3,9 @@ use std::{fmt::Write as _, net::IpAddr, time::Duration};
 use crate::{HostOps, Log, Result};
 
 pub(crate) const WATCH: Duration = Duration::from_secs(5);
+/// The phone-facing connection sign-in port (design 2026-12-02-mcp-connections.md).
+/// IPv4 INPUT admits it from Wi-Fi; the bridge listens only while a sign-in waits.
+pub const CONNECT_CALLBACK_PORT: u16 = 8765;
 /// Egress is open (ADR 0039, 2026-12-03 amendment). The loopback OUTPUT drops
 /// keep non-root local processes, such as the screen's `WebView` and the exec
 /// role, off root adbd: TCP 5555 and adbd's loopback listener on 5037. They
@@ -116,6 +119,13 @@ fn inspect_family(host: &mut impl HostOps, family: Family, enforce: bool) -> Res
 struct Rules {
     adb_local: [String; 2],
     transport: Vec<&'static str>,
+    /// IPv4's callback port, once after the transport rules. Only `matches` and
+    /// the writer insist on it, so the check admits an earlier table.
+    admit: Option<String>,
+}
+
+fn connect_callback() -> String {
+    format!("-A INPUT -i wlan0 -p tcp -m tcp --dport {CONNECT_CALLBACK_PORT} -j ACCEPT")
 }
 
 fn adb_local(port: u16) -> String {
@@ -124,23 +134,27 @@ fn adb_local(port: u16) -> String {
 
 impl Rules {
     fn new(family: Family) -> Self {
-        let transport = match family {
-            Family::V4 => V4_TRANSPORT,
-            Family::V6 => V6_TRANSPORT,
+        let (transport, admit) = match family {
+            Family::V4 => (V4_TRANSPORT, Some(connect_callback())),
+            Family::V6 => (V6_TRANSPORT, None),
         };
         Self {
             adb_local: ADB_LOCAL_PORTS.map(adb_local),
             transport: [TRANSPORT, transport].concat(),
+            admit,
         }
     }
 
     fn matches(&self, table: &Table) -> bool {
-        self.inbound(table) && !table.mentions(LEGACY_CHAIN) && table.hooks_at_head("OUTPUT", &self.adb_local)
+        self.inbound(table)
+            && self.admit.iter().all(|rule| table.count(rule) == 1)
+            && !table.mentions(LEGACY_CHAIN)
+            && table.hooks_at_head("OUTPUT", &self.adb_local)
     }
 
-    /// The table of the release before the 5037 drop: open, with only the 5555
-    /// drop first in OUTPUT. Only the check accepts it, so a rollback that pairs
-    /// this check with that release's writer keeps the product roles up.
+    /// The tables of the releases before the 5037 drop or the callback port:
+    /// open, with the 5555 drop first in OUTPUT. Only the check accepts them,
+    /// so a rollback that pairs this check with such a writer keeps the roles up.
     fn matches_previous(&self, table: &Table) -> bool {
         let [first, _] = &self.adb_local;
         self.inbound(table) && !table.mentions(LEGACY_CHAIN) && table.hook_at_head("OUTPUT", first)
@@ -187,6 +201,12 @@ impl Rules {
             if !table.contains(rule) {
                 let _ = writeln!(out, "{rule}");
             }
+        }
+        for rule in self.admit.iter().filter(|rule| table.count(rule) != 1) {
+            for _ in 0..table.count(rule) {
+                let _ = writeln!(out, "-D {}", &rule[3..]);
+            }
+            let _ = writeln!(out, "{rule}");
         }
         out.push_str("COMMIT\n");
         out
@@ -343,7 +363,40 @@ mod tests {
         lines.extend(head);
         lines.push(ADB_GUARD);
         lines.extend(&rules.transport);
+        lines.extend(rules.admit.iter().map(String::as_str));
         lines.iter().flat_map(|rule| [*rule, "\n"]).collect()
+    }
+
+    #[test]
+    fn firewall_admits_connect_callback_on_wlan0_only() {
+        let callback = connect_callback();
+        for (family, admitted) in [(Family::V4, vec![68, CONNECT_CALLBACK_PORT]), (Family::V6, vec![546])] {
+            let written = Rules::new(family).transaction(&Table::new("-P INPUT ACCEPT\n"));
+            let lines: Vec<_> = written.lines().collect();
+            assert_eq!(lines[1], INPUT_POLICY);
+            // Every port INPUT accepts outright, in order: none is Codex's listener.
+            let ports: Vec<u16> = lines
+                .iter()
+                .filter(|l| l.starts_with("-A INPUT ") && l.ends_with("-j ACCEPT"))
+                .filter_map(|l| l.split_once("--dport ")?.1.split(' ').next()?.parse().ok())
+                .collect();
+            assert_eq!(ports, admitted, "{written}");
+            let at = lines.iter().position(|l| *l == callback);
+            assert!(at > lines.iter().rposition(|l| l.contains("ESTABLISHED")) || at.is_none());
+            assert_eq!(written.matches(&callback).count(), usize::from(family == Family::V4));
+        }
+        let rules = Rules::new(Family::V4);
+        let full = installed(&rules, &rules.adb_local.each_ref().map(String::as_str));
+        assert!(rules.matches(&Table::new(&full)));
+        // Without it only the check accepts; the writer appends it and cuts a duplicate.
+        let before = Table::new(&full.replace(&format!("{callback}\n"), ""));
+        assert!(!rules.matches(&before) && rules.matches_previous(&before));
+        let added = format!("DROP\n{callback}\nCOMMIT\n");
+        assert!(rules.transaction(&before).ends_with(&added));
+        let twice = Table::new(&format!("{full}{callback}\n"));
+        assert!(!rules.matches(&twice));
+        let repair = format!("DROP\n-D {0}\n-D {0}\n{callback}\nCOMMIT\n", &callback[3..]);
+        assert!(rules.transaction(&twice).ends_with(&repair));
     }
 
     /// The target the first matching OUTPUT rule gives a TCP packet on `lo`
