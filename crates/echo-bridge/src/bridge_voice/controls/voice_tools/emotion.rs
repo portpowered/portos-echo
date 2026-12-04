@@ -40,7 +40,11 @@ impl Art {
         match self {
             Self::Pack(art) => art.draws(name).await,
             #[cfg(test)]
-            Self::Drawn(names) => names.iter().any(|drawn| *drawn == name),
+            Self::Drawn(names) => {
+                // Shorten the 'static lifetime to the name's for the lookup.
+                let names: &[&str] = names;
+                names.contains(&name)
+            }
         }
     }
 }

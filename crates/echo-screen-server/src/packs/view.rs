@@ -394,11 +394,11 @@ mod tests {
         }
         install(root, "plain@1.0.0", "plain", "1.0.0");
         let names = |selection| Vec::from_iter(scan(root).unwrap().with_selection(selection).emotes());
-        assert_eq!(names(Some("faces")), ["angry", "happy"]);
+        assert_eq!(names(Some("faces@1.0.0")), ["angry", "happy"]);
         // A pack with no character, or no pack, draws no emote.
-        assert_eq!(names(Some("plain")), Vec::<String>::new());
+        assert_eq!(names(Some("plain@1.0.0")), Vec::<String>::new());
         assert_eq!(names(Some("")), Vec::<String>::new());
-        let page = serde_json::to_string(&scan(root).unwrap().with_selection(Some("faces"))).unwrap();
+        let page = serde_json::to_string(&scan(root).unwrap().with_selection(Some("faces@1.0.0"))).unwrap();
         assert!(!page.contains("emotes") && !page.contains("angry"), "{page}");
     }
 
