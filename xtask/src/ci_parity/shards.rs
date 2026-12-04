@@ -1,7 +1,8 @@
 // Gates that CI runs as parallel part jobs. Every part runs one slice of the gate's Make target,
 // and together the parts run all of it. The job named after the gate is the required check: it
 // runs after its parts and passes only when every part passed, so a failed or cancelled part
-// fails the gate instead of skipping it.
+// fails the gate instead of skipping it. The sim gates run as one job each instead: their setup
+// costs more than splitting saves (owner, 2026-12-04, B1: fewer job minutes over more parallelism).
 
 pub(super) const CHECKOUT: &str = "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n";
 pub(super) const SCREEN: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: |\n            ~/.npm\n          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}\n      - name: Provision locked screen npm cache\n        run: npm --prefix web/screen ci --offline=false\n";
@@ -29,8 +30,8 @@ pub(super) const E2E_EVIDENCE: &str = "      - name: Publish e2e screenshot evid
           path: web/screen/test-results/screenshots/e2e/**
           if-no-files-found: error
 ";
-// The captions full-stack test drives the built page in Chromium inside test-sim-bridge and keeps
-// its synthetic screenshots, never device images.
+// The captions full-stack test drives the built page in Chromium inside test-sim-suites (its
+// test-sim-bridge part) and keeps its synthetic screenshots, never device images.
 const CAPTIONS_EVIDENCE: &str = "      - name: Publish captions e2e screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -77,10 +78,8 @@ pub(super) const MAKE_SPLITS: [&str; 11] = [
 ];
 
 // Split gates and their part job ids, in workflow order.
-pub(super) const SPLIT: [(&str, &[&str]); 4] = [
+pub(super) const SPLIT: [(&str, &[&str]); 2] = [
     ("test-unit", &["test-unit-rust", "test-unit-screen"]),
-    ("test-sim-suites", &["test-sim-scenarios", "test-sim-bridge"]),
-    ("test-sim-host", &["test-sim-host-shards"]),
     ("build-host", &["build-host-workspace", "test-echo-install-parts"]),
 ];
 
@@ -178,12 +177,9 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
         format!("    strategy:\n      fail-fast: false\n      matrix:\n        {key}: [{values}]\n")
     });
     let needs = match id {
-        "test-unit-rust"
-        | "test-unit-screen"
-        | "test-sim-scenarios"
-        | "test-sim-bridge"
-        | "test-sim-host-shards"
-        | "build-host-workspace" => "    needs: [warm-embedded-host]\n",
+        "test-unit-rust" | "test-unit-screen" | "test-sim-suites" | "test-sim-host" | "build-host-workspace" => {
+            "    needs: [warm-embedded-host]\n"
+        }
         "warm-embedded-host" | "test-echo-install-parts" => FILTERED,
         "warm-embedded-armv7" => ARMV7_FILTERED,
         _ => "",
@@ -221,22 +217,6 @@ pub(super) fn part(id: &str) -> String {
             let run = "make test-unit-python test-unit-screen";
             header(id, id, 15, None) + &setup(id, false) + SCREEN + CHROMIUM + SANDBOX + &step(id, run) + EVIDENCE
         }
-        "test-sim-scenarios" => {
-            let run = "make test-sim-scenarios test-sim-components";
-            header(id, id, 15, None) + &setup("test-sim-suites", true) + &step("test-sim-suites", run)
-        }
-        "test-sim-bridge" => {
-            let page = [SCREEN, CHROMIUM, SANDBOX].concat();
-            header(id, id, 15, None)
-                + &setup("test-sim-suites", true)
-                + &page
-                + &step("test-sim-suites", "make test-sim-bridge")
-                + CAPTIONS_EVIDENCE
-        }
-        "test-sim-host-shards" => {
-            let run = "make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/2";
-            sharded(id, "test-sim-host", 2, 15) + &setup("test-sim-host", true) + &step("test-sim-host", run)
-        }
         "build-host-workspace" => {
             header(id, id, 10, None) + &setup("build-host", false) + &step(id, "make build-host-workspace")
         }
@@ -245,6 +225,20 @@ pub(super) fn part(id: &str) -> String {
             sharded(id, "test-echo-install", 2, 10) + CHECKOUT + PYTHON + &step("test-echo-install", run)
         }
         _ => String::new(),
+    }
+}
+
+// The sim gates, each one job that runs the whole Make target after one shared setup. `-k` keeps
+// test-sim-suites running its bridge and component parts after a scenario fails.
+pub(super) fn single(gate: &str) -> Option<String> {
+    match gate {
+        "test-sim-suites" => {
+            let page = [SCREEN, CHROMIUM, SANDBOX].concat();
+            let run = step(gate, "make -k test-sim-suites");
+            Some(header(gate, gate, 25, None) + &setup(gate, true) + &page + &run + CAPTIONS_EVIDENCE)
+        }
+        "test-sim-host" => Some(header(gate, gate, 20, None) + &setup(gate, true) + &step(gate, "make test-sim-host")),
+        _ => None,
     }
 }
 

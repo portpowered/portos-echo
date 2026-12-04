@@ -27,10 +27,13 @@ pub const GATES: &[(&str, &str)] = &[
 // dispatched run is grouped by its commit, like a push to main, and is never cancelled.
 const PREFIX: &str = "name: CI\non:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\nconcurrency:\n  group: ci-${{ github.event.pull_request.number || github.sha }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\npermissions:\n  contents: read\ndefaults:\n  run:\n    shell: sh\njobs:\n";
 // Only the reviewed job grammar is accepted; aliases, matrices and conditional gates are not
-// equivalent. The split and deferred gates in `shards` are the reviewed exceptions.
+// equivalent. The split, single-job sim and deferred gates in `shards` are the reviewed exceptions.
 fn job(name: &str, target: &str) -> String {
     if let Some(parts) = shards::parts(name) {
         return shards::gate(name, parts);
+    }
+    if let Some(block) = shards::single(name) {
+        return block;
     }
     let timeout = if matches!(name, "lint-self-tests" | "e2e-a2ui") {
         20

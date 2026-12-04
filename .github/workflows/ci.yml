@@ -156,84 +156,6 @@ jobs:
             web/screen/test-results/screenshots/**
             web/screen/test-results/summary.txt
           if-no-files-found: error
-  test-sim-scenarios:
-    name: test-sim-scenarios
-    needs: [warm-embedded-host]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-sim-suites
-          sim: 'true'
-      - name: test-sim-suites
-        run: make test-sim-scenarios test-sim-components
-  test-sim-bridge:
-    name: test-sim-bridge
-    needs: [warm-embedded-host]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-sim-suites
-          sim: 'true'
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            ~/.npm
-          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
-      - name: Provision locked screen npm cache
-        run: npm --prefix web/screen ci --offline=false
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            .cache/screen-apt
-          key: screen-chromium-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
-          restore-keys: screen-chromium-${{ runner.os }}-
-      - name: Provision pinned screen Chromium
-        timeout-minutes: 6
-        run: sh scripts/screen-chromium.sh
-      - name: Chromium sandbox user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: test-sim-suites
-        run: make test-sim-bridge
-      - name: Publish captions e2e screenshot evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: e2e-captions-evidence-${{ github.sha }}
-          path: web/screen/test-results/e2e-captions/**
-          if-no-files-found: error
-  test-sim-host-shards:
-    name: test-sim-host ${{ matrix.shard }}/2
-    needs: [warm-embedded-host]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: test-sim-host
-          sim: 'true'
-      - name: test-sim-host
-        run: make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/2
   build-host-workspace:
     name: build-host-workspace
     needs: [warm-embedded-host]
@@ -490,22 +412,62 @@ jobs:
           if-no-files-found: error
   test-sim-suites:
     name: test-sim-suites
-    needs: [changes, test-sim-scenarios, test-sim-bridge]
-    if: always()
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: test-sim-suites
+          sim: 'true'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.npm
+          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
+      - name: Provision locked screen npm cache
+        run: npm --prefix web/screen ci --offline=false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            .cache/screen-apt
+          key: screen-chromium-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
+          restore-keys: screen-chromium-${{ runner.os }}-
+      - name: Provision pinned screen Chromium
+        timeout-minutes: 6
+        run: sh scripts/screen-chromium.sh
+      - name: Chromium sandbox user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: test-sim-suites
-        run: test '${{ needs.test-sim-scenarios.result }}' = success && test '${{ needs.test-sim-bridge.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
+        run: make -k test-sim-suites
+      - name: Publish captions e2e screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-captions-evidence-${{ github.sha }}
+          path: web/screen/test-results/e2e-captions/**
+          if-no-files-found: error
   test-sim-host:
     name: test-sim-host
-    needs: [changes, test-sim-host-shards]
-    if: always()
+    needs: [warm-embedded-host]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          target: test-sim-host
+          sim: 'true'
       - name: test-sim-host
-        run: test '${{ needs.test-sim-host-shards.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
+        run: make test-sim-host
   test-concurrency:
     name: test-concurrency
     needs: [changes, build-host-workspace]

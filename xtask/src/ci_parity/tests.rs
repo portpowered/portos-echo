@@ -96,23 +96,6 @@ fn shards_cover_every_partition_exactly_once() {
             "run: make test-unit-rust\n",
             "run: make test-unit-rust || true\n",
         ),
-        ("test-sim-host-shards", "shard: [1, 2]", "shard: [1]"),
-        (
-            "test-sim-host-shards",
-            "count:${{ matrix.shard }}/2",
-            "hash:${{ matrix.shard }}/2",
-        ),
-        ("test-sim-host-shards", "      fail-fast: false\n", ""),
-        (
-            "test-sim-scenarios",
-            "make test-sim-scenarios test-sim-components",
-            "make test-sim-scenarios",
-        ),
-        (
-            "test-sim-bridge",
-            "make test-sim-bridge",
-            "make test-sim-bridge || true",
-        ),
         (
             "test-unit-screen",
             "make test-unit-python test-unit-screen",
@@ -132,6 +115,53 @@ fn shards_cover_every_partition_exactly_once() {
         let block = shards::part(part);
         assert_job_rejected(&workflow, &block, &block.replace(from, to), part);
     }
+}
+#[test]
+fn sim_gates_run_their_whole_make_target_in_one_job() {
+    let (_, workflow) = fixture();
+    for gate in ["test-sim-suites", "test-sim-host"] {
+        assert!(shards::parts(gate).is_none(), "{gate}");
+        assert!(!workflow.contains(&format!("needs.{gate}")), "{gate}");
+    }
+    for (gate, from, to) in [
+        ("test-sim-suites", "make -k test-sim-suites", "make test-sim-scenarios"),
+        (
+            "test-sim-suites",
+            "make -k test-sim-suites",
+            "make -k test-sim-suites || true",
+        ),
+        ("test-sim-suites", "        run: sh scripts/screen-chromium.sh\n", ""),
+        (
+            "test-sim-suites",
+            "name: e2e-captions-evidence-",
+            "name: other-evidence-",
+        ),
+        ("test-sim-suites", "needs: [warm-embedded-host]", "needs: [changes]"),
+        (
+            "test-sim-host",
+            "make test-sim-host",
+            "make test-sim-host NEXTEST_PARTITION=count:1/2",
+        ),
+        ("test-sim-host", "make test-sim-host", "make test-sim-host || true"),
+        (
+            "test-sim-host",
+            "    timeout-minutes: 20\n",
+            "    timeout-minutes: 15\n",
+        ),
+    ] {
+        let block = shards::single(gate).unwrap();
+        assert_job_rejected(&workflow, &block, &block.replace(from, to), gate);
+    }
+}
+#[test]
+fn single_sim_gates_build_only_known_names() {
+    assert!(shards::single("test-sim-scenarios").is_none());
+    assert!(shards::single("test-unit").is_none());
+    assert!(
+        shards::single("test-sim-host")
+            .unwrap()
+            .contains("    name: test-sim-host\n")
+    );
 }
 #[test]
 fn make_targets_of_split_gates_equal_their_parts() {
@@ -186,9 +216,9 @@ fn codex_provisioning_cannot_be_removed_or_made_optional() {
             "test-unit-rust",
         );
     }
-    for part in ["test-sim-scenarios", "test-sim-bridge", "test-sim-host-shards"] {
-        let block = shards::part(part);
-        assert_job_rejected(&workflow, &block, &block.replace("          sim: 'true'\n", ""), part);
+    for gate in ["test-sim-suites", "test-sim-host"] {
+        let block = shards::single(gate).unwrap();
+        assert_job_rejected(&workflow, &block, &block.replace("          sim: 'true'\n", ""), gate);
     }
 }
 #[test]

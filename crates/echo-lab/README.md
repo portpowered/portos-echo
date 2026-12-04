@@ -624,8 +624,8 @@ fails the case.
 
 `make test-sim` runs two halves. Both build the
 lab binaries once. `make test-sim-suites` validates scenarios, runs the
-host/Wyoming component tests and discovers all T3 scenarios. CI runs both halves
-as parallel part jobs. `run --all --partition K/N` runs every Nth T3 scenario in
+host/Wyoming component tests and discovers all T3 scenarios. CI runs each half
+as one job. `run --all --partition K/N` runs every Nth T3 scenario in
 sorted order, starting at the Kth, so partitions 1/N to N/N run each scenario once.
 `make test-sim-host` runs the ignored `sim_host` integration cases and the
 binary's ignored T3 cases, each with two workers. Discovery prints pass/fail/not-runnable
@@ -643,11 +643,14 @@ cargo run --locked -p echo-lab -- run tests/scenarios/m1-hassmic-bridge.yaml --d
 ```
 
 The schema-valid report's `m1` measurements include one Ready presentation before the first wake,
-all 22 streamed wakes (each at least 10 microphone frames), the real native mute window
-(received and forwarded both zero), and 10 bridge plus 10 hassmic-host restarts. Run IDs are
+all 8 streamed wakes (each at least 10 microphone frames), the real native mute window
+(received and forwarded both zero), and 3 bridge plus 3 hassmic-host restarts. The scenario declares
+10 of each, which `--driver device` runs at T5; `--driver sim` runs at most 3 cycles of each `restart`
+step (owner, 2026-12-04, B5). Run IDs are
 scoped by `bridge_generation`. Each restart stops and collects that process before replacement,
 checks the opposite process identity, reconnects on the same host endpoint, and runs the ordered
-wake oracle. The scenario has a 120 second ceiling; no real service, device or account is used.
+wake oracle. The run has a 120 second ceiling plus 10 s per restart cycle; no real service, device or account
+is used.
 If the native latch acknowledges but the real screen stream does not show Muted within two
 seconds, the runner records the mute observation as unavailable. It skips only the dependent
 privacy checks, unlatches the host, and still runs the next wake and both full restart groups.

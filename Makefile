@@ -54,7 +54,7 @@ lint-self-tests:
 	sh scripts/sync-portos-tokens.sh --check
 
 # NEXTEST_PARTITION=count:K/N runs one shard of a nextest invocation below; the shards together run
-# every test. CI shards only test-sim-host (count:K/2); unset, a target runs all of them.
+# every test. CI runs every nextest target unsharded; unset, a target runs all of them.
 NEXTEST_PARTITION ?=
 NEXTEST_SHARD = $(if $(NEXTEST_PARTITION),--partition $(NEXTEST_PARTITION) --no-tests=pass)
 # SCENARIO_PARTITION=K/N runs every Nth T3 scenario of `run --all`; the shards together run each once.
@@ -116,7 +116,7 @@ sim-prereqs:
 	cargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
 	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
 
-# CI runs test-sim-bridge in one job and the other two parts in another; `make test-sim-suites` runs all three.
+# CI runs `make -k test-sim-suites`, all three parts, in one job after one shared setup.
 .PHONY: test-sim-scenarios test-sim-bridge test-sim-components
 test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components
 
