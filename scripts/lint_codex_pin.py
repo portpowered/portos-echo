@@ -21,7 +21,8 @@ EMBED_SOURCE = '../../.cache/codex-embed/codex-rs/'
 # Each consumer must reach the pin through the one reader.
 CONSUMERS = {
     'Makefile': ('scripts/codex_release.py embed .', 'sh scripts/codex-app-server.sh'),
-    '.github/actions/setup/action.yml': ('make prepare-codex-embed',),
+    # The embedded build cache must be keyed on the pin, or a bump restores the old release's build.
+    '.github/actions/setup/action.yml': ('make prepare-codex-embed', "'codex.release'"),
     '.github/actions/sim/action.yml': ('sh scripts/codex-app-server.sh',),
     '.github/workflows/ci.yml': ('sh scripts/codex-app-server.sh',),
     '.github/workflows/echo-setup.yml': ('scripts/codex_release.py embed .',),

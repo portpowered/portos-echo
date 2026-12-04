@@ -29,7 +29,7 @@ runs:
       shell: sh
       env:
         BUILD_TARGET: ${{ inputs.target }}
-        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh') }}
+        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'codex.release', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh') }}
       run: |
         make prepare-codex-embed
         source=$(realpath .cache/codex-embed)

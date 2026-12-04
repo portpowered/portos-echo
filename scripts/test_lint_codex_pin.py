@@ -119,11 +119,14 @@ class LintCodexPinTests(unittest.TestCase):
 
     def test_consumers_must_keep_reading_the_pin_and_the_pin_must_be_valid(self):
         setup = self.root / '.github/actions/setup/action.yml'
-        setup.write_text('        run: cargo build\n')
+        keyed = "        BUILD_INPUTS: ${{ hashFiles('Cargo.lock', 'codex.release') }}\n"
+        setup.write_text(keyed + '        run: cargo build\n')
         self.assertEqual(self.errors(), ['.github/actions/setup/action.yml: no longer runs "make prepare-codex-embed"'])
+        setup.write_text("        BUILD_INPUTS: ${{ hashFiles('Cargo.lock') }}\n        run: make prepare-codex-embed\n")
+        self.assertEqual(self.errors(), ['.github/actions/setup/action.yml: no longer runs "\'codex.release\'"'])
         setup.unlink()
-        self.assertEqual(self.errors(), ['.github/actions/setup/action.yml: no longer runs "make prepare-codex-embed"'])
-        self.write('.github/actions/setup/action.yml', '        run: make prepare-codex-embed\n')
+        self.assertEqual(len(self.errors()), 2)
+        self.write('.github/actions/setup/action.yml', keyed + '        run: make prepare-codex-embed\n')
         pin = self.root / 'codex.release'
         pin.write_text(pin.read_text().replace('tag = "rust-v0.173.0"', 'tag = "latest"'))
         errors = self.errors()
