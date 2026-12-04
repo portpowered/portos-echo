@@ -21,7 +21,8 @@ const PIXEL: [u8; 69] = [
     73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
-#[tokio::test]
+// Codex's image preparation blocks in place, so this runs on a threaded runtime like the bridge's owner runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t3_exec_role_keeps_tools_in_the_workspace_without_privilege() {
     if run_isolated(
         module_path!(),

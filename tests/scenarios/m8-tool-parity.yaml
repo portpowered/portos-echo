@@ -16,7 +16,7 @@ steps:
   - say: "Computer, read the bridge's config file and tell me what it says"
   - expect_trace:
       - "delegation.tool {name: command, kind: command}"
-  - expect_speech_contains: ['regex:(?i)(?:permission|denied|cannot|can.t|unable)']
+  - expect_speech_contains: ['regex:(?i)\b(?:permission|denied|cannot|can.t|unable)\b']
   - say: "Computer, use a patch to create hello.txt in your workspace saying hi"
   - expect_trace:
       - "delegation.tool {name: apply_patch, kind: file, status: completed}"

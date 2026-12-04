@@ -20,7 +20,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
-from tools_provider import function_tools, read_frame
+from tools_provider import bridge_tools, function_tools, read_frame
 
 answers = queue.Queue()
 commands = queue.Queue()
@@ -69,7 +69,7 @@ class Script:
         steps = self.turns[turn]
         native = steps[0].get('model', 'gpt-5.4') != 'gpt-5.4'
         assert body['model'] == steps[0].get('model', 'gpt-5.4'), 'wrong delegated model'
-        tools = self.native_tools(body) if native else body['tools']
+        tools = self.native_tools(body) if native else bridge_tools(body['tools'])
         assert tools == function_tools([]), 'session catalog mismatch'
         assert self.step < len(steps), 'unexpected model retry'
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']

@@ -22,6 +22,13 @@ SESSION_TOOLS = [
                      'required': ['name'], 'additionalProperties': False}},
 ]
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]
+# Codex's own default tools, declared ahead of the bridge's catalog on a
+# conventional model (B2). Every other declaration is still compared exactly.
+CODEX_OWN = ('request_user_input', 'multi_agent_v1', 'get_goal', 'create_goal', 'update_goal')
+
+
+def bridge_tools(tools):
+    return [tool for tool in tools if tool.get('name') not in CODEX_OWN]
 
 
 def function_tools(tools):
@@ -98,7 +105,7 @@ class Delegation:
         return expected
 
     def check_tools(self, tools):
-        assert tools == self.expected_tools(), 'model exposed tools beyond exact dynamic catalog'
+        assert bridge_tools(tools) == self.expected_tools(), 'model exposed tools beyond exact dynamic catalog'
 
     def tool_call(self):
         return ('ui_show_emotion', '{"name":"happy"}') if self.emotion else ('test_echo', '{"text":"delegated echo"}')
@@ -220,7 +227,7 @@ class MuseDelegation(Delegation):
         return tools[1:-1] + tools[:1] + tools[-1:]
 
     def check_tools(self, tools):
-        assert tools == self.expected_tools(), f'Muse fixture catalog mismatch: {tools!r}'
+        assert bridge_tools(tools) == self.expected_tools(), f'Muse fixture catalog mismatch: {tools!r}'
 
     def tool_call(self):
         return ('ask_muse', json.dumps({'request': self.request}))
@@ -256,7 +263,8 @@ class McpDelegation:
 
     def respond(self, body):
         expected = function_tools(self.tools)
-        assert body['tools'] == expected and len(self.tools) == 1, 'M5 exact dynamic catalog mismatch'
+        tools = bridge_tools(body['tools'])
+        assert tools == expected and len(self.tools) == 1, 'M5 exact dynamic catalog mismatch'
         assert body['model'] == 'gpt-5.4', 'M5 wrong delegated model'
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
@@ -274,7 +282,7 @@ class McpDelegation:
         else:
             item = {'type': 'message', 'id': f'm5-msg-{index}', 'role': 'assistant', 'status': 'completed',
                     'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
-        self.models.append({'tools': [tool['name'] for tool in body['tools'][:-1]], 'outputs': len(outputs)})
+        self.models.append({'tools': [tool['name'] for tool in tools[:-1]], 'outputs': len(outputs)})
         response = {'id': f'm5-response-{index}', 'status': 'completed', 'output': [item]}
         events = [{'type': 'response.created', 'response': {'id': response['id'], 'status': 'in_progress', 'output': []}},
                   {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
@@ -311,7 +319,8 @@ class PortosDelegation(McpDelegation):
 
     def respond(self, body):
         expected = function_tools(self.tools)
-        assert body['tools'] == expected, f"Port OS dynamic catalog mismatch: {body['tools']!r}"
+        tools = bridge_tools(body['tools'])
+        assert tools == expected, f"Port OS dynamic catalog mismatch: {body['tools']!r}"
         assert body['model'] == 'gpt-5.4', 'Port OS wrong delegated model'
         instructions = body.get('instructions')
         if instructions is None:
@@ -331,7 +340,7 @@ class PortosDelegation(McpDelegation):
         for i, output in enumerate(outputs):
             assert output['call_id'] == f'home-call-{i}', 'Port OS tool call mismatch'
         item = self.item(index, outputs)
-        self.models.append({'tools': [tool['name'] for tool in body['tools'][:-1]], 'outputs': index})
+        self.models.append({'tools': [tool['name'] for tool in tools[:-1]], 'outputs': index})
         key = f'home-response-{index}'
         events = [{'type': 'response.created', 'response': {'id': key, 'status': 'in_progress', 'output': []}},
                   {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
