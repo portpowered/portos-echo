@@ -33,3 +33,26 @@ opt-level = 3
 # libopus is C; its CMake build type follows this level (3: Release, "s": MinSizeRel).
 [profile.dist.package.opusic-sys]
 opt-level = 3
+
+# echo-lab compiles the scenario and report schemas on every run, and its tests validate reports
+# again. Unoptimized, that was most of each T3 `echo-lab run` session: on hosted CI the time before
+# a run's first child call fell from about 160 to 50 ms with these optimized, and from its last
+# call to the session's end from about 680 to 240 ms. Release builds already optimize everything.
+# They live here rather than in Cargo.toml for the trybuild reason above.
+[profile.dev.package.jsonschema]
+opt-level = 3
+
+[profile.dev.package.referencing]
+opt-level = 3
+
+[profile.dev.package.fancy-regex]
+opt-level = 3
+
+[profile.dev.package.regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
