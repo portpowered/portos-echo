@@ -66,15 +66,17 @@ mod tests {
 
     /// The 4.1 table's tools that Codex declares by default and the Echo does
     /// not yet: B2's next change turns them on and empties this list.
-    const PENDING: [&str; 10] = [
-        "close_agent",
+    const PENDING: [&str; 12] = [
         "create_goal",
+        "followup_task",
         "get_goal",
-        "resume_agent",
+        "interrupt_agent",
+        "list_agents",
+        "request_user_input",
+        "request_user_input_async",
         "send_message",
         "spawn_agent",
         "update_goal",
-        "update_plan",
         "view_image",
         "wait_agent",
     ];
