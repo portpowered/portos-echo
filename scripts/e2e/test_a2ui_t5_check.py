@@ -152,20 +152,57 @@ class Video(unittest.TestCase):
     def test_wake_pauses_then_resumes(self):
         rows = trace(page("media_paused", reason="listening"), {"event": "reply.played"}, page("media_resumed"))
         self.assertEqual(run("wake-video", rows), (0, [
-            "PASS media paused at listening, before the reply plays",
+            "PASS media paused at listening, before the reply",
             "PASS turn completed (reply.played)",
-            "PASS media resumed after the reply",
+            "PASS media resumed after the pause",
+            "PASS reply start: not traced",
         ]))
+
+    def test_the_device_order_resume_before_reply_played_passes(self):
+        # Device 2026-12-04: paused, resumed, then reply.played; the bridge
+        # writes reply.played after it settles the turn.
+        rows = trace(page("media_paused", reason="listening"), page("media_resumed"), {"event": "reply.played"})
+        self.assertEqual(run("wake-video", rows), (0, [
+            "PASS media paused at listening, before the reply",
+            "PASS turn completed (reply.played)",
+            "PASS media resumed after the pause",
+            "PASS reply start: not traced",
+        ]))
+
+    def test_a_traced_reply_start_bounds_the_resume(self):
+        rows = trace(page("media_paused", reason="listening"), {"event": "reply.started"},
+                     page("media_resumed"), {"event": "reply.played"})
+        self.assertEqual(run("wake-video", rows), (0, [
+            "PASS media paused at listening, before the reply",
+            "PASS turn completed (reply.played)",
+            "PASS media resumed after the pause",
+            "PASS reply start: traced",
+            "PASS media resumed after the reply started",
+        ]))
+        early = trace(page("media_paused", reason="listening"), page("media_resumed"),
+                      {"event": "reply.started"}, {"event": "reply.played"})
+        status, lines = run("wake-video", early)
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL media resumed after the reply started (started=1 resumed=1)", lines)
 
     def test_pause_after_the_reply_played_fails(self):
         rows = trace({"event": "reply.played"}, page("media_paused", reason="listening"), page("media_resumed"))
         status, lines = run("wake-video", rows)
         self.assertEqual(status, 1)
-        self.assertIn("FAIL media paused at listening, before the reply plays (paused=1 played=1)", lines)
+        self.assertIn("FAIL media paused at listening, before the reply (paused=1 started=0 played=1)", lines)
 
-    def test_a_resume_before_the_reply_played_fails(self):
-        rows = trace(page("media_paused", reason="listening"), page("media_resumed"), {"event": "reply.played"})
-        self.assertIn("FAIL media resumed after the reply (resumed=1)", run("wake-video", rows)[1])
+    def test_a_resume_before_the_pause_fails(self):
+        rows = trace(page("media_resumed"), page("media_paused", reason="listening"), {"event": "reply.played"})
+        status, lines = run("wake-video", rows)
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL media resumed after the pause (paused=1 resumed=1)", lines)
+
+    def test_a_turn_without_a_reply_fails(self):
+        rows = trace(page("media_paused", reason="listening"), page("media_resumed"))
+        status, lines = run("wake-video", rows)
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL turn completed (reply.played) (played=0)", lines)
+        self.assertIn("FAIL media paused at listening, before the reply (paused=1 started=0 played=0)", lines)
 
     def test_an_ended_video_closes(self):
         rows = trace(page("media_playing"), page("media_ended"), surface("deleted", reason="ended"))
