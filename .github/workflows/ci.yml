@@ -116,7 +116,7 @@ jobs:
     name: test-unit-screen
     needs: [warm-embedded-host]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -144,6 +144,13 @@ jobs:
         run: sh scripts/screen-chromium.sh
       - name: Chromium sandbox user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Screen fixture pack key
+        id: screen-packs
+        run: echo "key=$(python3 -B scripts/screen_fixture_packs.py --key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .cache/screen-packs
+          key: screen-packs-${{ runner.os }}-${{ steps.screen-packs.outputs.key }}
       - name: test-unit-screen
         run: make test-unit-python test-unit-screen
       - name: Publish screen screenshot evidence
@@ -155,6 +162,13 @@ jobs:
           path: |
             web/screen/test-results/screenshots/**
             web/screen/test-results/summary.txt
+          if-no-files-found: error
+      - name: Publish e2e screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-a2ui-evidence-${{ github.sha }}
+          path: web/screen/test-results/screenshots/e2e/**
           if-no-files-found: error
   build-host-workspace:
     name: build-host-workspace
@@ -368,48 +382,6 @@ jobs:
           target: test-contract
       - name: test-contract
         run: make test-contract
-  e2e-a2ui:
-    name: e2e-a2ui
-    needs: [changes, build-host-workspace]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          target: e2e-a2ui
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            ~/.npm
-          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
-      - name: Provision locked screen npm cache
-        run: npm --prefix web/screen ci --offline=false
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            .cache/screen-apt
-          key: screen-chromium-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}
-          restore-keys: screen-chromium-${{ runner.os }}-
-      - name: Provision pinned screen Chromium
-        timeout-minutes: 6
-        run: sh scripts/screen-chromium.sh
-      - name: Chromium sandbox user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: e2e-a2ui
-        run: make e2e-a2ui
-      - name: Publish e2e screenshot evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: e2e-a2ui-evidence-${{ github.sha }}
-          path: web/screen/test-results/screenshots/e2e/**
-          if-no-files-found: error
   test-sim-suites:
     name: test-sim-suites
     needs: [warm-embedded-host]

@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,9 @@ const fixture = spawnSync(
         "echo-bridge",
         "--example",
         "screen_pack_fixture",
+        // The A2UI e2e tests (make e2e-a2ui) run this bridge too.
+        "--example",
+        "live_remote",
     ],
     {
         cwd: new URL("../../../", import.meta.url),
@@ -37,58 +40,48 @@ if (fixture.error) throw fixture.error;
 if (fixture.status !== 0) process.exit(fixture.status ?? 1);
 // Fixture preparation belongs to the suite owner. Integration tests consume
 // prebuilt executables and generated data; they never compile a binary.
-const packRoot = await mkdtemp(join(tmpdir(), "screen-pack-test-"));
-function generate(script, args) {
-    return new Promise((resolve) => {
-        const child = spawn("sh", [`scripts/${script}`, ...args], {
+// Each generated pack comes from its environment variable when that is set,
+// and otherwise from the shared build, which is made once per source hash and
+// encoder version (scripts/screen_fixture_packs.py) and reused by every
+// screen test, the A2UI e2e tests and the Companion hold test.
+const staged = {
+    SCREEN_PACK_FIXTURE: process.env.SCREEN_PACK_FIXTURE,
+    SCREEN_PACK_EYES_FIXTURE: process.env.SCREEN_PACK_EYES_FIXTURE,
+    SCREEN_PACK_DEFAULT_FIXTURE: process.env.SCREEN_PACK_DEFAULT_FIXTURE,
+    SCREEN_COMPANION_ARCHIVE: process.env.SCREEN_COMPANION_ARCHIVE,
+};
+let shared;
+if (Object.values(staged).includes(undefined)) {
+    const packs = spawnSync(
+        "python3",
+        ["-B", "scripts/screen_fixture_packs.py"],
+        {
             cwd: new URL("../../../", import.meta.url),
-            stdio: "inherit",
-        });
-        child.on("error", (error) => resolve({ error }));
-        child.on("exit", (status) => resolve({ script, status }));
-    });
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "inherit"],
+        },
+    );
+    if (packs.error) throw packs.error;
+    if (packs.status !== 0) throw new Error("Screen fixture packs failed");
+    shared = packs.stdout.trim();
 }
-
-const stagedCompanion = process.env.SCREEN_COMPANION_ARCHIVE;
-const companionDir = join(packRoot, "companion");
+const fixtures = {
+    SCREEN_PACK_FIXTURE: staged.SCREEN_PACK_FIXTURE ?? join(shared, "0.1.0"),
+    SCREEN_PACK_EYES_FIXTURE:
+        staged.SCREEN_PACK_EYES_FIXTURE ?? join(shared, "0.2.0"),
+    SCREEN_PACK_DEFAULT_FIXTURE:
+        staged.SCREEN_PACK_DEFAULT_FIXTURE ?? join(shared, "0.3.0"),
+    SCREEN_COMPANION_ARCHIVE:
+        staged.SCREEN_COMPANION_ARCHIVE ??
+        join(shared, "companion", "companion-0.2.3.screenpack.tar.gz"),
+    // The generated Companion, when its archive is the shared build's.
+    ...(staged.SCREEN_COMPANION_ARCHIVE === undefined && {
+        SCREEN_COMPANION_FIXTURE: join(shared, "companion"),
+    }),
+};
+const packRoot = await mkdtemp(join(tmpdir(), "screen-pack-test-"));
 let result;
 try {
-    // Independent fixture packs encode in parallel.
-    const generations = [
-        ["0.1.0", "template"],
-        ["0.2.0", "template"],
-        ["0.3.0", "default"],
-    ].map(([version, name]) =>
-        generate("make-template-screenpack.sh", [
-            "--version",
-            version,
-            "--name",
-            name,
-            "--out",
-            join(packRoot, version),
-        ]),
-    );
-    if (stagedCompanion === undefined) {
-        generations.push(
-            generate("make-companion-screenpack.sh", [
-                "--version",
-                "0.2.3",
-                "--out",
-                companionDir,
-            ]),
-        );
-    }
-    for (const generated of await Promise.all(generations)) {
-        if (generated.error) throw generated.error;
-        if (generated.status !== 0) {
-            throw new Error(
-                `${generated.script} exited with status ${generated.status ?? 1}`,
-            );
-        }
-    }
-    const companionArchive =
-        stagedCompanion ??
-        join(companionDir, "companion-0.2.3.screenpack.tar.gz");
     const galleryAssets = join(packRoot, "gallery");
     const gallery = spawnSync(
         "python3",
@@ -96,8 +89,11 @@ try {
             "-B",
             "tests/test_screenpacks_index.py",
             "--fixture",
-            join(packRoot, "0.3.0", "default-0.3.0.screenpack.tar.gz"),
-            companionArchive,
+            join(
+                fixtures.SCREEN_PACK_DEFAULT_FIXTURE,
+                "default-0.3.0.screenpack.tar.gz",
+            ),
+            fixtures.SCREEN_COMPANION_ARCHIVE,
             "--browse-assets",
             galleryAssets,
         ],
@@ -120,14 +116,7 @@ try {
             encoding: "utf8",
             env: {
                 ...process.env,
-                SCREEN_PACK_FIXTURE: join(packRoot, "0.1.0"),
-                SCREEN_PACK_EYES_FIXTURE: join(packRoot, "0.2.0"),
-                SCREEN_PACK_DEFAULT_FIXTURE: join(packRoot, "0.3.0"),
-                SCREEN_COMPANION_ARCHIVE: companionArchive,
-                // The generated Companion, when this run built it.
-                ...(stagedCompanion === undefined && {
-                    SCREEN_COMPANION_FIXTURE: companionDir,
-                }),
+                ...fixtures,
                 SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
             },
         },
