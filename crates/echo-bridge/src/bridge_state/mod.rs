@@ -74,6 +74,19 @@ pub(crate) fn admitted() {
     }
 }
 
+/// Copy the boot state after a connection was signed in or removed: the
+/// saved list, its tokens and the callback front's TLS pair.
+pub(crate) fn connection(trace: Option<&mut Trace>) {
+    if let Some(store) = STORE.get() {
+        save(store, "connection", None, trace);
+    }
+}
+
+/// The private directory beside the config, once the store is open.
+pub(crate) fn private_dir() -> Option<std::path::PathBuf> {
+    STORE.get().map(|store| store.layout.private.clone())
+}
+
 /// Drop a credential the owner deliberately removed from every last-good set,
 /// so a later restore never brings it back. Operator snapshots are left alone.
 pub(crate) fn forget(item: Item) {

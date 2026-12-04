@@ -1,6 +1,6 @@
 //! T3: the callback front on loopback, with ephemeral ports and a fake Codex
 //! listener that records each request line it gets.
-use super::{
+use super::super::{
     callback_front::{CallbackFront, HEAD_BYTES, REQUEST_CAP},
     connect_tls::{CertPair, load_or_create_cert},
 };
@@ -17,7 +17,7 @@ const RETRY: &str = "Sign-in did not finish";
 
 /// A fake Codex listener answering every request with `status`. Each request
 /// line arrives on the receiver before its answer is written.
-async fn fake_codex(status: u16) -> (u16, mpsc::UnboundedReceiver<String>) {
+pub(super) async fn fake_codex(status: u16) -> (u16, mpsc::UnboundedReceiver<String>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (seen, lines) = mpsc::unbounded_channel();

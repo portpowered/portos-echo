@@ -281,6 +281,8 @@ where
             &mut observe,
         )
         .await;
+        // Nothing may wait for a phone once the call is gone.
+        super::VoicePort::finish_connections(&mut session).await;
         if result == Err(Error::SessionCeiling) {
             // Record the expiry before cleanup drops dispatch and closes the call.
             session.trace_deadline();

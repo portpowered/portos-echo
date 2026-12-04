@@ -40,7 +40,6 @@ pub(crate) fn screen_socket(local_provider: bool) -> Option<std::path::PathBuf> 
 /// The Echo's own IPv4 address on its network: the source address the kernel picks for a route out.
 /// A UDP `connect` to TEST-NET-1 only selects that route; no packet is sent. Loopback and unspecified
 /// addresses are refused, so a phone is never sent to an address it cannot reach.
-#[expect(dead_code, reason = "the connections owner (MCP connections Task 7) calls it")]
 pub(crate) fn wifi_ipv4() -> Result<Ipv4Addr, crate::Error> {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| crate::Error::Unavailable)?;
     socket
@@ -49,7 +48,6 @@ pub(crate) fn wifi_ipv4() -> Result<Ipv4Addr, crate::Error> {
     usable_ipv4(socket.local_addr().map_err(|_| crate::Error::Unavailable)?.ip())
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "only wifi_ipv4 uses it"))]
 fn usable_ipv4(address: IpAddr) -> Result<Ipv4Addr, crate::Error> {
     match address {
         IpAddr::V4(address) if !address.is_loopback() && !address.is_unspecified() => Ok(address),

@@ -6,10 +6,6 @@ mod bridge_a2ui;
 pub mod bridge_audio;
 #[path = "bridge_codex/bridge_codex.rs"]
 pub mod bridge_codex;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the connections owner (MCP connections Task 7) opens the front")
-)]
 mod bridge_connections;
 mod bridge_endpoint;
 pub mod bridge_health;

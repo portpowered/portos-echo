@@ -152,6 +152,10 @@ impl SettingsStore {
         if self.uncertain {
             return Err(SettingsError::Durability);
         }
+        // The connection tools write the list themselves; never restore an older one.
+        if let Some(stored) = self.stored_connections() {
+            self.overlay = self.overlay.clone().with_connections(stored);
+        }
         let candidate = self.overlay.merge(patch);
         let config = candidate.apply_to(&self.base)?;
         let changed = !same_values(&self.effective, &config);
@@ -173,6 +177,13 @@ impl SettingsStore {
             self.effective = config;
         }
         Ok(changed)
+    }
+
+    /// The list in `settings.toml` now, when it differs from the one held.
+    fn stored_connections(&self) -> Option<Vec<echo_config::SettingsConnection>> {
+        let text = std::fs::read_to_string(self.home.join("settings.toml")).ok()?;
+        let stored = SettingsOverlay::from_toml_str(&text).ok()?;
+        (stored.connections() != self.overlay.connections()).then(|| stored.connections().to_vec())
     }
 
     /// Remove a stored `codex.voice` from `settings.toml`, once (owner,

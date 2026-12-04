@@ -1,6 +1,6 @@
 //! Keep capture and the run owned while a settled reply waits for activity.
 use super::{Error, Event, MediaEvent, Notice, Options, Source, VoicePort};
-use echo_core_api::{SessionOutcome, SessionTurnEvent};
+use echo_core_api::{SessionOutcome, SessionTurnEvent, SessionWait};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, ReplySink};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
@@ -177,7 +177,7 @@ async fn after_reply<L: EchoLink>(
             return Ok(false);
         }
     }
-    if !followup && !source.controller.dispatch_waiting() {
+    if !followup && !source.controller.dispatch_waiting() && !port.connect_waiting() {
         return Ok(false);
     }
     source.controller.listen_after_reply(window(source, options)?)?;
@@ -315,13 +315,23 @@ async fn listen<E: LinkEvents>(
     let (source, drain) = context;
     tokio::pin!(cancelled);
     let mut turn_started = false;
+    let mut held = false;
     loop {
         super::voice_wait::run_marks::report(source, observe)?;
+        // A connection's sign-in waits for the phone: only the session's
+        // ceiling ends the wait, and the idle window starts again after it.
+        let holding = port.connect_waiting();
+        if std::mem::replace(&mut held, holding) && !holding {
+            source.renew_idle();
+        }
         // A granted extension moves the deadline; a requested end closes now.
         let idle = source.controller.idle_deadline().ok_or(Error::Input)?;
         let delegated = source.controller.dispatch_waiting();
-        let (deadline, expiry) = super::voice_wait::listening(source, idle);
-        if source.controller.ending() || (!followup && !delegated) {
+        let (mut deadline, mut expiry) = super::voice_wait::listening(source, idle);
+        if holding && expiry == SessionWait::Listen {
+            (deadline, expiry) = (source.controller.run_ceiling(), SessionWait::Ceiling);
+        }
+        if source.controller.ending() || (!followup && !delegated && !holding) {
             return Ok(false);
         }
         tokio::select! {

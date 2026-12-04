@@ -21,7 +21,7 @@ pub use config_codex::{
     RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
 };
 pub use config_connections::{
-    ApprovalMode, CatalogEntry, Connection, ConnectionSource, ConnectionsConfig, SettingsConnection,
+    ApprovalMode, CatalogEntry, Connection, ConnectionSource, ConnectionsConfig, PHONE_PORT, SettingsConnection,
     connection_catalog, resolve_connections, validate_connection_name, validate_connection_url,
 };
 pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, SettingsEndpoint};

@@ -1,15 +1,31 @@
-//! Connection sign-in on the phone (MCP connections plan, Task 5). While a
-//! device-side MCP server's login waits, the phone's browser returns to the
-//! Echo's Wi-Fi address on the connect callback port (8765). The callback front
-//! ends TLS there with the Echo's own self-signed pair and hands the callback to
-//! Codex's plain loopback listener. The Wi-Fi address comes from
-//! `device_wifi::wifi_ipv4`. The connections owner (Task 7) opens and closes the
-//! front around each login.
+//! Connections (MCP connections plan). The runner's six connection tools
+//! (`tools`, Task 7) reach the per-call owner (`owner`, `login`) through the
+//! call's tool session (`driver`), which keeps the saved list in the home
+//! overlay, renders it into the app server's config and signs in on the phone.
+//!
+//! While a device-side MCP server's login waits, the phone's browser returns to
+//! the Echo's Wi-Fi address on the connect callback port (8765). The callback
+//! front (Task 5) ends TLS there with the Echo's own self-signed pair and hands
+//! the callback to Codex's plain loopback listener; the owner opens and closes
+//! it around each login. `credentials` removes a server's stored tokens.
 //!
 //! `plain_text` (Task 14) turns an email's HTML into the plain text the screen
 //! shows when the runner renders a connector result.
 mod callback_front;
 mod connect_tls;
+mod credentials;
+mod driver;
+mod login;
+mod owner;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the runner renders connector results with it in a later task")
+)]
 mod plain_text;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tools;
+
+pub(crate) use driver::{ConnectionDriver, ConnectionWiring, Outgoing};
+pub(crate) use owner::{Connections, ConnectionsOptions};
+pub(crate) use tools::{ConnectionRequest, ConnectionTool};

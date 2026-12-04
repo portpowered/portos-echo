@@ -1,4 +1,7 @@
 //! Bounded appendText operations on the existing call and event owner.
+mod owned;
+pub(super) use owned::Owned;
+
 use super::{Call, Error, Phase, rpc_error};
 use echo_codex::{codex_protocol::Message, codex_rpc::RpcError};
 use serde_json::json;

@@ -5,9 +5,9 @@
 use crate::{ConfigError, SettingsOverlay, config_decode::Fields, config_validate::http_url};
 use std::{collections::BTreeSet, net::IpAddr, sync::OnceLock};
 
-/// The phone-facing callback port. echo-boot owns `CONNECT_CALLBACK_PORT`;
+/// The phone-facing callback port. echo-boot owns `CONNECT_CALLBACK_PORT`; echo-bridge pins the two equal.
 /// echo-config and echo-boot do not depend on each other, so this mirrors it.
-const PHONE_PORT: u16 = 8765;
+pub const PHONE_PORT: u16 = 8765;
 const NAME_MAX: usize = 32;
 const URL_MAX: usize = 512;
 const CATALOG: &str = include_str!("connections_catalog.toml");
