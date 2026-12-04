@@ -5,8 +5,16 @@ use super::values::DynamicNumber;
 use serde::{Deserialize, Serialize};
 
 /// The renderer functions of our catalog. The bridge sends them with
-/// `callRendererFunction` for "next picture", "pause" and the like.
-pub const FUNCTIONS: [&str; 4] = ["gallery.next", "gallery.previous", "media.pause", "media.play"];
+/// `callRendererFunction` for "next picture", "pause", "scroll down" and the
+/// like. A scroll moves the surface by one panel height.
+pub const FUNCTIONS: [&str; 6] = [
+    "gallery.next",
+    "gallery.previous",
+    "media.pause",
+    "media.play",
+    "surface.scrollDown",
+    "surface.scrollUp",
+];
 
 /// The most pictures one `Gallery` holds.
 pub const GALLERY_MAX_IMAGES: usize = 24;

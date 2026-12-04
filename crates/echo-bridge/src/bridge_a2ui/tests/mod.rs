@@ -494,3 +494,5 @@ async fn a_refused_embed_reaches_only_the_running_call() {
             .all(|row| row["report"] == "embed_refused")
     );
 }
+
+mod scroll;

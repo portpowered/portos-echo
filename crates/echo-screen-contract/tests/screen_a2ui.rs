@@ -59,6 +59,23 @@ fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+/// Long content (MCP connections Task 14): three heading levels and a strong
+/// line for unread mail, besides the basic catalog's caption and body.
+#[test]
+fn text_heading_variants_round_trip() -> Result<(), Box<dyn Error>> {
+    for variant in ["h1", "h2", "h3", "strong", "caption", "body"] {
+        let wire = json!({"id": "t", "component": "Text", "text": "Plan", "variant": variant});
+        let component: Component = round_trip(&wire)?;
+        assert_eq!(component.kind.name(), "Text");
+        assert_eq!(code(&create(&json!([wire])), MAP), None, "{variant}");
+    }
+    refused::<Component>(
+        json!({"id": "t", "component": "Text", "text": "x", "variant": "h4"}),
+        &["`t` (Text)", "unknown variant `h4`"],
+    );
+    Ok(())
+}
+
 #[test]
 fn every_envelope_round_trips_with_its_version_first() -> Result<(), Box<dyn Error>> {
     let kinds: Vec<_> = fixture("server")
@@ -210,6 +227,11 @@ fn send_checks_cover_surfaces_and_function_calls() -> Result<(), Box<dyn Error>>
     let unnamed = json!({"version": "1.0", "callRendererFunction": {"functionCallId": "c", "callFunction": {"@call": "gallery.next"}}});
     let unnamed: ServerMessage = serde_json::from_value(unnamed)?;
     assert_eq!(code(&unnamed, MAP), Some((Code::Function, "gallery.next".into())));
+    for name in ["surface.scrollDown", "surface.scrollUp"] {
+        let scroll = json!({"version": "1.0", "callRendererFunction": {"surfaceId": "s", "functionCallId": "c",
+            "callFunction": {"@call": name, "catalogId": a2ui::ECHO_CATALOG_ID}}});
+        assert_eq!(code(&serde_json::from_value(scroll)?, MAP), None, "{name}");
+    }
     let pointer = json!({"version": "1.0", "updateDataModel": {"surfaceId": "s", "path": "step", "value": 1}});
     assert_eq!(
         code(&serde_json::from_value(pointer)?, MAP),
@@ -236,6 +258,8 @@ fn page_reports_are_reserved_actions() {
         Some(Ok(PageReport::Rendered))
     );
     assert_eq!(read(report("echo.close", &json!({}))), Some(Ok(PageReport::Close)));
+    assert_eq!(read(report("echo.scroll", &json!({}))), Some(Ok(PageReport::Scroll)));
+    assert_eq!(PageReport::Scroll.name(), "echo.scroll");
     let media = PageReport::Media(Media {
         state: MediaState::Paused,
         reason: Some(MediaReason::Listening),
@@ -256,6 +280,7 @@ fn page_reports_are_reserved_actions() {
     for (name, context) in [
         ("echo.gallery", json!({"index": -1})),
         ("echo.close", json!({"x": 1})),
+        ("echo.scroll", json!({"by": 1})),
         ("echo.later", json!({})),
     ] {
         assert!(matches!(read(report(name, &context)), Some(Err(_))), "{name}");

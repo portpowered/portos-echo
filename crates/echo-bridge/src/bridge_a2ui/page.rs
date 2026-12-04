@@ -1,6 +1,6 @@
 //! What the page posts to `/a2ui/actions`: its own `echo.*` reports, the
-//! agent's actions and renderer errors. Close and gallery moves stay in the
-//! bridge; an agent action goes to a model (design 4.4).
+//! agent's actions and renderer errors. Close, gallery moves and scrolls stay
+//! in the bridge; an agent action goes to a model (design 4.4).
 use super::{A2ui, Reason};
 use echo_screen_contract::a2ui::{
     ActionReport, ClientMessage, RendererError,
@@ -68,6 +68,14 @@ impl A2ui {
                         self.keep(&store).await;
                         self.surface_row(&store, "updated", id);
                     }
+                }
+                self.inner.changed.notify_one();
+            }
+            // A scroll by touch counts as a touch for the idle close.
+            PageReport::Scroll => {
+                self.action_row(&action.name, id, "bridge");
+                if let Some(open) = store.open_mut().filter(|open| open.id() == id) {
+                    open.touched = Instant::now();
                 }
                 self.inner.changed.notify_one();
             }

@@ -14,7 +14,16 @@ macro_rules! closed_enum {
     };
 }
 
-closed_enum!(TextVariant { Caption, Body });
+// `caption` and `body` are A2UI 1.0's; `h1` to `h3` and `strong` are the Echo's
+// additions for long content (MCP connections Task 14), drawn by the page.
+closed_enum!(TextVariant {
+    Caption,
+    Body,
+    H1,
+    H2,
+    H3,
+    Strong
+});
 closed_enum!(ImageFit {
     Contain,
     Cover,

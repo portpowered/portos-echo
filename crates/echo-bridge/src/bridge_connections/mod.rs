@@ -5,7 +5,11 @@
 //! Codex's plain loopback listener. The Wi-Fi address comes from
 //! `device_wifi::wifi_ipv4`. The connections owner (Task 7) opens and closes the
 //! front around each login.
+//!
+//! `plain_text` (Task 14) turns an email's HTML into the plain text the screen
+//! shows when the runner renders a connector result.
 mod callback_front;
 mod connect_tls;
+mod plain_text;
 #[cfg(test)]
 mod tests;

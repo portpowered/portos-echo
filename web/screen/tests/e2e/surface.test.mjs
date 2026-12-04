@@ -1,7 +1,8 @@
 // `make e2e-a2ui`, step 5: the bridge's surface store and its routes (design
 // 4.4, 6.2 and 6.3): a picture row from a loopback image server, close by
-// touch and by voice, idle close, reconnect replay, the crash loop, an action
-// after the call ended, and a trace that holds structure and no values.
+// touch and by voice, idle close and a scroll restarting it, reconnect replay,
+// the crash loop, an action after the call ended, and a trace that holds
+// structure and no values.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import {
@@ -154,6 +155,35 @@ test("an untouched surface closes after screen.surface_idle_seconds", async (t) 
     const waited = Date.now() - started;
     assert.ok(waited >= 1900 && waited < 8000, `closed after ${waited} ms`);
     const trace = await traced(bridge, (row) => row.op === "deleted");
+    assert.deepEqual(deleted(trace), [["recipe", "idle"]]);
+    assert.deepEqual(aborted, []);
+    await finish(bridge);
+    await bridge.stop();
+});
+
+test("scroll resets the idle close", async (t) => {
+    const bridge = await world(t, { screen: ["surface_idle_seconds = 3"] });
+    const { page, aborted, posted } = await openPage(t, browser, bridge);
+    await ready(page);
+    await wake(bridge);
+    const started = Date.now();
+    await render(bridge, recipe());
+    await posted((message) => message.action?.name === "echo.rendered");
+    // Two seconds in, a scroll by touch: the bridge hears echo.scroll and the
+    // three idle seconds start again from it.
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await page
+        .locator(".pack-surface > a2ui-surface")
+        .evaluate((node) => node.dispatchEvent(new Event("scroll")));
+    await posted((message) => message.action?.name === "echo.scroll");
+    await page.locator(".pack-surface").waitFor({ state: "detached" });
+    const waited = Date.now() - started;
+    assert.ok(waited >= 4800 && waited < 12000, `closed after ${waited} ms`);
+    const trace = await traced(bridge, (row) => row.op === "deleted");
+    assert.deepEqual(
+        rows(trace, "a2ui.action").map((row) => [row.name, row.routed]),
+        [["echo.scroll", "bridge"]],
+    );
     assert.deepEqual(deleted(trace), [["recipe", "idle"]]);
     assert.deepEqual(aborted, []);
     await finish(bridge);
