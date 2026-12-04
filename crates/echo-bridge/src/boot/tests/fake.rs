@@ -37,6 +37,9 @@ pub(super) struct Fake<'a> {
     pub firewall: Option<FilterFixture>,
     pub services: Option<DeviceIo>,
     pub service_timeline: Option<FilterFixture>,
+    /// Answers the once-a-second Wi-Fi sample in process instead of running the
+    /// getprop fixture, for journeys whose network never changes.
+    pub steady_network: Option<Vec<IpAddr>>,
     pub clock_delay: Option<u64>,
     pub clock_starts: Vec<u64>,
     pub clock_stops: Vec<u64>,
@@ -76,6 +79,7 @@ impl<'a> Fake<'a> {
             firewall: None,
             services: None,
             service_timeline: None,
+            steady_network: None,
             clock_delay: Some(100),
             clock_starts: vec![],
             clock_stops: vec![],
@@ -357,6 +361,9 @@ impl HostOps for Fake<'_> {
     }
 
     fn network(&mut self) -> Result<Vec<IpAddr>> {
+        if let Some(resolvers) = &self.steady_network {
+            return Ok(resolvers.clone());
+        }
         match &self.services {
             Some(device) => device.commands.network(&device.runtime),
             None => self.resolvers(),
