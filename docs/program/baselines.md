@@ -508,7 +508,9 @@ The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
 A8 cut the ARMv7 job from 10.03 to 8.43.
 
-#519 changed the screen-pack cache key, so its own run built the packs cold (`test-unit-screen` 11.45). The rerun of that job on the saved cache took 6.62 against 7.73 at #517, with `CompanionHolds` at 11.7 s instead of 91.2 s.
+The change in #519 altered the screen-pack cache key, so its own run built the packs cold (`test-unit-screen`
+11.45). The rerun of that job on the saved cache took 6.62 against 7.73 at #517, with `CompanionHolds` at 11.7 s
+instead of 91.2 s.
 
 ## Milestones
 
