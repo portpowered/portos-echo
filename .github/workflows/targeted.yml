@@ -265,8 +265,9 @@ jobs:
         with:
           target: ${{ startsWith(matrix.target, 'test-sim-') && 'test-sim' || matrix.target == 'test-alloc' && 'test-unit-rust' || matrix.target }}
           sim: ${{ startsWith(matrix.target, 'test-sim-') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         if: matrix.target == 'test-unit-rust'
+        id: codex-cache
         with:
           path: ~/.cache/portos-echo/codex
           key: codex-${{ runner.os }}-${{ hashFiles('codex.release') }}
@@ -277,6 +278,14 @@ jobs:
         run: |
           sh scripts/codex-app-server.sh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Only main saves the 260 MB Codex cache; other branches restore main's.
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: >-
+          matrix.target == 'test-unit-rust' && github.ref == 'refs/heads/main'
+          && steps.codex-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/portos-echo/codex
+          key: ${{ steps.codex-cache.outputs.cache-primary-key }}
       # The first CI shard also calls test-alloc. Run that separate Cargo graph
       # in its own job so both cold builds get the existing 15-minute budget.
       - name: Run the existing unit selection
