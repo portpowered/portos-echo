@@ -91,6 +91,8 @@ make lint
 
 The default gate checks local links and anchors without external requests after provisioning.
 `make lint-docs-online` also checks external links and is reserved for explicit scheduled validation.
+`lychee.toml` excludes hosts that reject automated clients (xdaforums.com, Amazon storefronts) and expiring
+Actions artifact links; cite a hosted build by its run URL (`actions/runs/<id>`), which does not expire.
 Both modes compile every actual Mermaid block in tracked Markdown.
 Add each new tracked documentation page to this index in the same change.
 
