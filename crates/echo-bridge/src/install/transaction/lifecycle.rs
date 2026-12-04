@@ -8,6 +8,7 @@ use crate::install::Action;
 
 mod handback;
 mod retire;
+pub(in crate::install) mod retired;
 pub(super) use handback::record_fork_data;
 mod rotation;
 #[cfg(all(test, target_os = "linux"))]

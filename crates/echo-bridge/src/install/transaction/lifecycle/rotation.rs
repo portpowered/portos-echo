@@ -150,7 +150,8 @@ impl Move<'_> {
 // The staged bridge is renamed into the installer directory, and the slots
 // change by rename-exchange, so no release file is ever copied. The release
 // that leaves both slots is freed only after the receipt commits (and, when it
-// is `bin/boot`, after boot is re-linked to the retained release).
+// is `bin/boot`, after boot is re-linked to the retained release), and a
+// retired shared asset only once no release left in `bin` needs it.
 fn rotate(
     files: &Files<'_>,
     ops: &mut impl Lifecycle,
@@ -196,6 +197,10 @@ fn rotate(
         layout::CURRENT
     };
     let _ = files::link_boot(&p.bin, boot);
+    // Only a committed rotation frees a retired asset, and only when no
+    // release left in `bin` needs it. A failure or crash here keeps the asset,
+    // which the next rotation frees; the rotation itself already succeeded.
+    let _ = super::retired::sweep(files, p);
     Ok(Outcome::Rotated(change.version.clone()))
 }
 
@@ -380,7 +385,7 @@ pub(in crate::install) mod faults {
     }
 }
 
-fn fault() -> Result<()> {
+pub(super) fn fault() -> Result<()> {
     #[cfg(all(test, target_os = "linux"))]
     faults::hit()?;
     Ok(())
