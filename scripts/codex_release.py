@@ -1,13 +1,14 @@
-"""Select, verify and cache the Codex release that Echo builds and tests against.
+"""Verify and cache the Codex release that Echo builds and tests against.
 
-No release is pinned. The newest stable `rust-v*` release of openai/codex is
-selected when this runs online, and `CODEX_RELEASE` names another one to
-reproduce an old build. `codex.release` holds the floor. Each official asset is
-checked against the SHA-256 digest GitHub publishes for it.
+`codex.release` pins the release (owner, 2026-12-04): its tag, tag commit and the
+SHA-256 digests GitHub publishes for the Linux app-server assets. This script is
+the only reader of the pin. `CODEX_RELEASE` names another release for a local
+reproduction only; CI never sets it, and `scripts/codex_bump.py` proposes newer
+releases as a pull request that edits `codex.release`.
 
     codex_release.py resolve <root>   print tag=, version= and commit= lines
     codex_release.py host <root>      provision the Linux x86_64 app server, print its path
-    codex_release.py embed <root>     provision the reviewed embedded Cargo source
+    codex_release.py embed <root>     provision the pinned embedded Cargo source
 """
 import datetime
 import email.utils
@@ -34,6 +35,7 @@ API = 'https://api.github.com/repos/openai/codex'
 STABLE = re.compile(r'rust-v(\d+)\.(\d+)\.(\d+)')
 TARGET = 'x86_64-unknown-linux-musl'
 POINTER = 'current.json'
+PIN = 'codex.release'
 DOWNLOAD_HOSTS = {'github.com', 'raw.githubusercontent.com'}
 DOWNLOAD_DELAYS = (2, 4, 8, 16)
 
@@ -140,42 +142,35 @@ def stable(record):
     return not record.get('draft') and not record.get('prerelease') and version(record.get('tag_name', ''))
 
 
-def newest_stable():
-    # Releases are listed newest first, and pre-releases outnumber stable ones.
-    for page in range(1, 6):
-        records = json.loads(api(f'/releases?per_page=30&page={page}'))
-        candidates = [record for record in records if stable(record)]
-        if candidates:
-            return max(candidates, key=lambda record: version(record['tag_name']))
-        if not records:
-            break
-    raise ValueError('no stable rust-v release found')
+def host_asset_names():
+    return tuple(prefix + TARGET + '.tar.gz' for prefix in ('codex-', 'codex-code-mode-host-'))
 
 
 def minimum(root):
-    settings = tomllib.loads((root / 'codex.release').read_text())
+    settings = tomllib.loads((root / PIN).read_text())
     floor = version('rust-v' + settings.get('minimum', ''))
     if settings.get('repo') != REPOSITORY or floor is None:
-        raise ValueError('invalid codex.release')
+        raise ValueError('invalid ' + PIN)
     return floor
 
 
-def resolve(root, requested=None):
-    """The release to use: its tag, version, commit and published asset digests."""
-    floor = minimum(root)
-    if requested is None:
-        requested = os.environ.get('CODEX_RELEASE', '').strip()
-    if requested:
-        if version(requested) is None:
-            raise ValueError('CODEX_RELEASE must name a stable rust-v release tag')
-        record = json.loads(api('/releases/tags/' + requested))
-    else:
-        record = newest_stable()
-    tag = record.get('tag_name', '')
-    if not stable(record) or (requested and tag != requested):
+def pinned(root):
+    """The pinned release: tag, version, commit and the host asset digests."""
+    settings = tomllib.loads((root / PIN).read_text())
+    tag, commit, assets = settings.get('tag'), settings.get('commit'), settings.get('assets')
+    release = version(tag) if isinstance(tag, str) else None
+    if (release is None or release < minimum(root) or not re.fullmatch(r'[0-9a-f]{40}', str(commit))
+            or not isinstance(assets, dict) or sorted(assets) != sorted(host_asset_names())
+            or not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) for value in assets.values())):
+        raise ValueError('invalid pin in ' + PIN)
+    return {'tag': tag, 'version': '.'.join(map(str, release)), 'commit': commit, 'assets': dict(assets)}
+
+
+def published_release(tag):
+    """A published stable release: its tag, version, tag commit and published asset digests."""
+    record = json.loads(api('/releases/tags/' + tag))
+    if not stable(record) or record.get('tag_name') != tag:
         raise ValueError('not a published stable release')
-    if version(tag) < floor:
-        raise ValueError(tag + ' is older than the minimum in codex.release')
     commit = api('/commits/' + tag, 'application/vnd.github.sha').decode().strip()
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('release tag did not resolve to a commit')
@@ -185,6 +180,26 @@ def resolve(root, requested=None):
         if algorithm == 'sha256' and re.fullmatch(r'[0-9a-f]{64}', value):
             assets[asset['name']] = value
     return {'tag': tag, 'version': '.'.join(map(str, version(tag))), 'commit': commit, 'assets': assets}
+
+
+def requested_release(root):
+    """The pinned tag, or the tag a local CODEX_RELEASE override names."""
+    requested = os.environ.get('CODEX_RELEASE', '').strip()
+    if requested and version(requested) is None:
+        raise ValueError('CODEX_RELEASE must name a stable rust-v release tag')
+    return requested or pinned(root)['tag']
+
+
+def resolve(root):
+    """The release to use, checked against GitHub: the pin, or a local override."""
+    pin, tag = pinned(root), requested_release(root)
+    if version(tag) < minimum(root):
+        raise ValueError(tag + ' is older than the minimum in ' + PIN)
+    release = published_release(tag)
+    if tag == pin['tag'] and (release['commit'] != pin['commit']
+                              or any(release['assets'].get(name) != value for name, value in pin['assets'].items())):
+        raise ValueError('published release differs from ' + PIN)
+    return release
 
 
 def metadata_path(base, value):
@@ -301,15 +316,17 @@ def remember(cache, release, assets):
     os.replace(target.name, cache / POINTER)
 
 
-def remembered(cache):
+def remembered(root, cache):
     try:
         record = json.loads((cache / POINTER).read_text())
         commit, tag = record['commit'], record['tag']
         assets = host_assets(record['assets'])
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError('binary missing; provision before testing') from error
-    requested = os.environ.get('CODEX_RELEASE', '').strip()
-    if not re.fullmatch(r'[0-9a-f]{40}', str(commit)) or (requested and requested != tag):
+    pin = pinned(root)
+    expected = requested_release(root)
+    if not re.fullmatch(r'[0-9a-f]{40}', str(commit)) or expected != tag or (
+            tag == pin['tag'] and (commit != pin['commit'] or record['assets'] != pin['assets'])):
         raise ValueError('binary missing; provision before testing')
     published = published_directory(cache, commit, assets)
     if not published.exists():
@@ -322,7 +339,7 @@ def host(root):
         raise ValueError('unsupported host; requires Linux x86_64')
     cache = cache_directory(root)
     if os.environ.get('ECHO_CODEX_OFFLINE') == '1':
-        published, assets = remembered(cache)
+        published, assets = remembered(root, cache)
         return verified_binary(published, assets)
     release = resolve(root)
     assets = host_assets(release['assets'])
@@ -334,16 +351,9 @@ def host(root):
     return binary
 
 
-def embedded_release(root, refresh):
-    if refresh:
-        # Prefer the newest permitted release even if the child is using an override.
-        return resolve(root, requested='')
-    record = tomllib.loads((root / 'third_party/codex/embedded-source.toml').read_text())
-    tag, commit = record.get('tag'), record.get('commit')
-    release = version(tag) if isinstance(tag, str) else None
-    if release is None or release < minimum(root) or not re.fullmatch(r'[0-9a-f]{40}', str(commit)):
-        raise ValueError('invalid embedded source identity')
-    return {'tag': tag, 'version': '.'.join(map(str, release)), 'commit': commit}
+def embedded_release(root):
+    pin = pinned(root)
+    return {key: pin[key] for key in ('tag', 'version', 'commit')}
 
 
 def fetch_embedded_source(checkout, commit):
@@ -430,7 +440,7 @@ def stage_embedded_release(root, release):
 
 
 def embedded(root):
-    release = embedded_release(root, os.environ.get('CODEX_EMBED_REFRESH') == '1')
+    release = embedded_release(root)
     source = stage_embedded_release(root, release)
     print(f"tag={release['tag']}\ncommit={release['commit']}\nsource={source / 'codex-rs'}")
 

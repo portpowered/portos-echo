@@ -192,16 +192,16 @@ fn codex_provisioning_cannot_be_removed_or_made_optional() {
     }
 }
 #[test]
-fn codex_credentials_are_step_scoped_and_rust_make_reuses_the_selected_release() {
+fn codex_credentials_are_step_scoped_and_rust_make_reuses_the_pinned_release() {
     let (makefile, workflow) = fixture();
     assert_eq!(evaluate(&makefile, &workflow), Ok(()));
     let block = shards::part("test-unit-rust");
     let token = "          GH_TOKEN: ${{ github.token }}\n";
     let provision = "      - name: Provision verified Codex\n        env:\n";
     let make = "      - name: test-unit-rust\n        env:\n";
-    let make_env = format!(
-        "{make}{token}          CODEX_RELEASE: ${{{{ steps.codex.outputs.tag }}}}\n          ECHO_CODEX_OFFLINE: '1'\n"
-    );
+    let make_env = format!("{make}{token}          ECHO_CODEX_OFFLINE: '1'\n");
+    let override_pin = "          CODEX_RELEASE: rust-v0.0.1\n";
+    let pinned_key = "key: codex-${{ runner.os }}-${{ hashFiles('codex.release') }}";
     let without_make_token = block.replace(&format!("{make}{token}"), make);
     for changed in [
         block.replace(&format!("{provision}{token}"), provision),
@@ -211,10 +211,12 @@ fn codex_credentials_are_step_scoped_and_rust_make_reuses_the_selected_release()
             "    env:\n      GH_TOKEN: ${{ github.token }}\n    steps:\n",
         ),
         block.replace(&make_env, &make_env.replace("          ECHO_CODEX_OFFLINE: '1'\n", "")),
+        block.replace(&make_env, &format!("{make_env}{override_pin}")),
         block.replace(
-            &make_env,
-            &make_env.replace("          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n", ""),
+            &format!("{provision}{token}"),
+            &format!("{provision}{token}{override_pin}"),
         ),
+        block.replace(pinned_key, "key: codex-${{ runner.os }}"),
     ] {
         assert_job_rejected(&workflow, &block, &changed, "test-unit-rust");
     }

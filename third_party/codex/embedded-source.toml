@@ -1,4 +1,0 @@
-# Reviewed source identity for reproducible B0 restores.
-# Refresh stages a candidate. Update this record together with Cargo.lock.
-tag = "rust-v0.173.0"
-commit = "fcff6f6317b59220fa4a928b10c8f75cc706960d"

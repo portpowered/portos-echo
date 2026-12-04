@@ -1,8 +1,18 @@
-# No Codex release is pinned (owner decision, 2026-11-21). Builds and tests take
-# the newest stable rust-v* release when they provision; CODEX_RELEASE names
-# another one to reproduce an old build. `minimum` is a floor, not a pin: it is
+# The one Codex release Echo builds, tests and ships (owner, 2026-12-04: "Pin with auto-bump").
+# Every consumer reads this file through scripts/codex_release.py: the Linux app-server helper,
+# the embedded Cargo source (make prepare-codex-embed), the ARMv7 and release builds and CI.
+# The Codex packages in Cargo.lock carry this version; `make lint-rules` checks that they agree.
+# .github/workflows/codex-bump.yml proposes each newer stable release as one pull request on
+# bot/codex-bump; a person merges it. `minimum` is the floor for a local CODEX_RELEASE override:
 # the first release whose app server lists the v3 voices.
 repo = "https://github.com/openai/codex"
+tag = "rust-v0.173.0"
+commit = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 minimum = "0.164.0"
 license = "Apache-2.0"
 notice = "OpenAI Codex, Copyright 2025 OpenAI"
+
+# SHA-256 digests GitHub publishes for the Linux x86_64 app-server assets of `tag`.
+[assets]
+"codex-x86_64-unknown-linux-musl.tar.gz" = "9f2e6e3cc1979d74c262aab702db9c1140d3c7480594e7bc02955544ccd24619"
+"codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz" = "637c7ff464ad1fc2bc5f21cafb4ceef4a638f9d247f762b754d295bb10faa61d"

@@ -1,0 +1,135 @@
+# Owner, 2026-12-04: "Pin with auto-bump". codex.release pins the Codex release; this job proposes
+# each newer stable openai/codex release as one pull request on bot/codex-bump. It never merges:
+# a person or the coordinator does, once CI is green. A pull request opened with the workflow token
+# starts no pull_request run, so the job dispatches CI and the targeted release build on the branch;
+# their checks land on the branch head and show on the pull request.
+name: Codex bump
+on:
+  schedule:
+    - cron: '29 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codex-bump
+defaults:
+  run:
+    shell: bash
+jobs:
+  codex-bump:
+    name: Propose a newer pinned Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      BUMP_BRANCH: bot/codex-bump
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Compare the pin with the newest stable upstream release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/codex_bump.py check . | tee -a "$GITHUB_OUTPUT"
+      - name: Find the open bump pull request
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BUMP_BRANCH" --base main --state open \
+            --json number --jq '.[0].number // empty')
+          proposed=
+          if [ -n "$number" ] && git fetch --quiet origin "$BUMP_BRANCH"; then
+            proposed=$(git show FETCH_HEAD:codex.release | sed -n 's/^tag = "\(.*\)"$/\1/p')
+          fi
+          printf 'number=%s\nproposed=%s\n' "$number" "$proposed" | tee -a "$GITHUB_OUTPUT"
+      - name: Close a bump that main has caught up with
+        if: steps.check.outputs.newer == 'false' && steps.open.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.open.outputs.number }}
+          CURRENT: ${{ steps.check.outputs.current }}
+        run: gh pr close "$NUMBER" --repo "$GITHUB_REPOSITORY" --comment "main already pins $CURRENT, the newest stable release."
+      # An open pull request that already proposes the newest release is left alone, with any fixes
+      # people pushed to its branch. A newer upstream release rebuilds the branch from main.
+      - name: Rewrite the pin
+        id: bump
+        if: steps.check.outputs.newer == 'true' && steps.open.outputs.proposed != steps.check.outputs.candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/codex_bump.py write . | tee -a "$GITHUB_OUTPUT"
+      - name: Prepare the new embedded source and reconcile Cargo.lock
+        id: lock
+        if: steps.bump.outputs.tag != ''
+        run: |
+          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$channel" --profile minimal
+          status='prepared, Cargo.lock reconciled, lint-codex-pin passed'
+          if ! make prepare-codex-embed; then
+            status='make prepare-codex-embed failed; Cargo.lock still names the old release'
+          elif ! cargo metadata --format-version 1 > /dev/null; then
+            status='Cargo.lock could not be reconciled'
+          elif ! python3 scripts/lint_codex_pin.py; then
+            status='lint-codex-pin failed after reconciling Cargo.lock'
+          fi
+          printf 'status=%s\n' "$status" | tee -a "$GITHUB_OUTPUT"
+      - name: Push the bump branch
+        if: steps.bump.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          gh auth setup-git
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BUMP_BRANCH"
+          git add codex.release Cargo.lock
+          git commit --quiet -m "Pin Codex $TAG" -m "Proposed by .github/workflows/codex-bump.yml. A person reviews and merges it."
+          git push --force origin "HEAD:refs/heads/$BUMP_BRANCH"
+      - name: Run CI and the targeted release build on the bump branch
+        if: steps.bump.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BUMP_BRANCH"
+          gh workflow run targeted.yml --repo "$GITHUB_REPOSITORY" --ref "$BUMP_BRANCH" \
+            -f codex_embed_source=true -f release_bundle=true
+      - name: Open or update the bump pull request
+        if: steps.bump.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          CURRENT: ${{ steps.check.outputs.current }}
+          NUMBER: ${{ steps.open.outputs.number }}
+          STATUS: ${{ steps.lock.outputs.status }}
+        run: |
+          body="$RUNNER_TEMP/codex-bump-body.md"
+          cat > "$body" <<EOF
+          Upstream published [$TAG](https://github.com/openai/codex/releases/tag/$TAG). This moves the pin in
+          \`codex.release\` from \`$CURRENT\` to \`$TAG\` with its tag commit and app-server digests, and the
+          Codex packages in \`Cargo.lock\` with it.
+
+          Preparation: $STATUS.
+
+          This job dispatched CI and the targeted release build (\`codex_embed_source\`, \`release_bundle\`) on
+          \`$BUMP_BRANCH\`; their checks are on the head commit. Nothing merges this automatically: review the
+          upstream changes, fix the bridge on this branch if CI is red, and merge with \`gh pr merge --squash\`
+          when every required check is green.
+          EOF
+          title="Pin Codex $TAG"
+          if [ -n "$NUMBER" ]; then
+            gh pr edit "$NUMBER" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+          elif ! gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BUMP_BRANCH" --title "$title" --body-file "$body"; then
+            printf '::error::The workflow token may not open pull requests here. Enable "Allow GitHub Actions to create and approve pull requests" or open it by hand: %s\n' \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BUMP_BRANCH"
+            exit 1
+          fi

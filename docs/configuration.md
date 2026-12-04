@@ -9,6 +9,9 @@ status: active; accepted bridge configuration reference
 
 Use the [quickstart](quickstart.md) for installation and the first sign-in.
 This reference describes accepted TOML from `echo-config` and the current Codex voice backend.
+No key chooses the Codex release: the repository's `codex.release` pins it for every build and test, and a
+scheduled pull request moves the pin when upstream publishes a newer stable release
+([plan section 3.3](program/plan.md#33-the-codex-app-server)).
 Parsing accepts some legacy fields that this backend does not use; those are identified below.
 Paths are literal: no tilde or environment expansion and no automatic credential discovery.
 

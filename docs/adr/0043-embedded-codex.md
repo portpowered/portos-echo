@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 4
 status: proposed
 ---
 
@@ -9,14 +9,15 @@ status: proposed
 
 B0 prepares the same Codex release family as the standalone ARM build.
 `make prepare-codex-embed` restores the commit recorded in
-[embedded-source.toml](../../third_party/codex/embedded-source.toml). The helper
+[codex.release](../../codex.release), the one Codex pin (owner, 2026-12-04). The helper
 verifies the fetched commit and workspace version, then applies the
 [Codex ARM source preparation](0028-codex-armv7.md) and exact version
 requirements for private Cargo paths. The prepared checkout is disposable.
 Its cache key includes the commit and the preparation script digest.
-`CODEX_EMBED_REFRESH=1 make prepare-codex-embed` stages the newest permitted
-stable release for reconciliation. Publish its source identity and the
-reconciled Cargo lock together after verifying both target graphs.
+A newer release arrives as a pull request from `.github/workflows/codex-bump.yml`,
+which moves the pin and reconciles the Cargo lock together; `make lint-rules`
+fails when the lock's Codex packages and the pin disagree. Verify both target
+graphs before merging it.
 
 The prepared source carries the upstream Apache-2.0 license and complete
 NOTICE. Both are included in `echo-bridge notices` on builds with

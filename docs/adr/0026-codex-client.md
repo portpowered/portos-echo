@@ -10,12 +10,12 @@ status: implementation in progress
 The [program plan](../program/plan.md#33-the-codex-app-server) selects the
 unmodified Codex app server for call control and delegated turns. `echo-codex`
 is an additive component; the bridge and its current Live path remain unchanged.
-No release is pinned (owner, 2026-11-21; see the last section). The Linux helper
-takes the newest stable `rust-v*` release, never older than the floor in
-[codex.release](../../codex.release), and checks the musl and code-mode-host archives
-against the SHA-256 digests GitHub publishes for them before publishing an external
-cache. It retains upstream LICENSE and NOTICE and rejects corrupt warm entries.
-Where this record says "the pin", read "the app server release in use".
+[codex.release](../../codex.release) pins the release (owner, 2026-12-04; see the last
+section). The Linux helper takes that release, checks that GitHub still publishes it
+at the pinned commit with the pinned digests, and checks the musl and code-mode-host
+archives against those SHA-256 digests before publishing an external cache. It
+retains upstream LICENSE and NOTICE and rejects corrupt warm entries.
+Where this record says "the pin", read "the release `codex.release` names".
 `ECHO_CODEX_OFFLINE=1` permits only cache reads during a test.
 
 The crate uses the workspace's existing `serde`, `serde_json`, `tokio` and
@@ -1210,7 +1210,8 @@ Owner: "yeah upgrade, remove all pins generally they're bad practice imo". This 
 selects the newest stable `rust-v*` release when a build or test provisions, or the one
 `CODEX_RELEASE` names, and verifies each official asset against the digest GitHub publishes for it.
 `ECHO_CODEX_OFFLINE=1` still permits only cache reads. On 2026-11-21 the selection is
-`rust-v0.171.0`, commit `ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`.
+`rust-v0.171.0`, commit `ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`. (Release part superseded
+2026-12-04; see the next section.)
 
 **Tool boundary.** The bridge cannot fix the model-facing catalog of a release it has not seen, and
 it does not patch Codex. The rule is now: every tool the bridge declares is present, as a direct
@@ -1306,3 +1307,18 @@ every ChatGPT client. It does not call `/read` either; the voice needs no bridge
 call to it fails. The pinned media journeys assert only that the provider saw one call: which voice, if any,
 the pinned server names in the call session is its own choice and changed between 0.173 and 0.174. The test
 that sent `alloy` to the pinned server is removed.
+
+## Pin with auto-bump (2026-12-04)
+
+Asked "pin codex?" after `rust-v0.174.0` turned CI red mid-day, the owner chose "Pin with auto-bump".
+This supersedes the release part of the 2026-11-21 section for Codex only; other upstreams keep the no-pin
+rule. `codex.release` names the tag, its commit and the SHA-256 digests GitHub publishes for the two Linux
+app-server archives. `scripts/codex_release.py` is the only reader: `resolve` and `host` take the pinned
+release and refuse it when GitHub reports another commit or digest, the offline cache must hold the pinned
+release, and `embed` prepares the pinned commit for the embedded build. The Codex packages in `Cargo.lock`
+carry the pinned version, and `scripts/lint_codex_pin.py` (in `make lint-rules`) fails when they differ,
+when a consumer stops reading the pin, or when a workflow or build script names a release, a newest-release
+selection or a `CODEX_RELEASE` override. `CODEX_RELEASE` remains for local reproduction only.
+`.github/workflows/codex-bump.yml` runs daily; `scripts/codex_bump.py` finds the newest stable release and,
+when it is newer, rewrites the pin on `bot/codex-bump`, reconciles `Cargo.lock`, dispatches CI and the
+targeted release build, and opens or updates one pull request. Nothing merges it automatically.

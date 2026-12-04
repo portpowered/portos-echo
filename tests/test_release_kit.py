@@ -387,7 +387,7 @@ def configure_native():
     """Explicit network provisioning, then configure only; never compiles Codex."""
     import tomllib
     import urllib.request
-    # The same selection the build makes: the newest stable release, or CODEX_RELEASE.
+    # The same release the build takes: the one codex.release pins.
     selected = subprocess.run([sys.executable, str(ROOT / "scripts/codex_release.py"), "resolve", str(ROOT)],
                               check=True, capture_output=True, text=True, timeout=120).stdout
     pin, = re.findall(r"(?m)^commit=([0-9a-f]{40})$", selected)
