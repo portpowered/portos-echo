@@ -624,8 +624,8 @@ This is independent of linking Port OS.
 `chatgptDeviceCode` (or the explicit browser variant), presents the returned prompt and waits for matching
 `account/login/completed`. Normal voice startup reads the nominated home's account; it does not silently
 start interactive login. The app server stores/refreshes its auth file. API-key mode instead supplies the
-explicitly nominated key through the same account RPC boundary. Retained `echo-chatgpt-auth` adapters are
-legacy/Muse consumers, not a second sign-in owner in the configured Codex path.
+explicitly nominated key through the same account RPC boundary. The app server is the only sign-in owner;
+the old `echo-chatgpt-auth` credential source was deleted with the legacy direct Live owner (A5).
 
 #### Language — ChatGPT sign-in
 
@@ -1402,21 +1402,19 @@ in a crate do not imply the configured voice owner calls them.
 | Crate | Role and source/ADR | Execution location | Direct workspace dependencies |
 | --- | --- | --- | --- |
 | echo-agent-api | [Task/backend/tool traits](../crates/echo-agent-api/src/lib.rs), [0007](adr/0007-echo-agent-api.md) | In-process consumers; no runtime of its own | contracts |
-| echo-agent-loop | [Retained Responses backend](../crates/echo-agent-loop/src/lib.rs), [0013](adr/0013-echo-agent-loop.md) | PC legacy/Muse/provider consumers; superseded for configured Codex voice | agent-api, contracts, config |
 | echo-audio | [PCM conversion, Opus, queues/pacer](../crates/echo-audio/src/lib.rs), [0008](adr/0008-echo-audio.md) | Bridge host | contracts |
 | echo-boot | [Boot, firewall and startup service policy](../crates/echo-boot/src/lib.rs), [0039](adr/0039-a2-boot-supervision.md) | In-process policy with Android effects supplied by the bridge through `HostOps` | None |
-| echo-bridge | [Conversation executable and orchestration](../crates/echo-bridge/src/lib.rs), [0024](adr/0024-echo-bridge.md) | PC or Echo core; selectable Android root boot role | boot, codex, core-api, device, sub-call, sub-device, sub-pacer, media, agent-api, link, agent-loop, delegation, mcp-client, mcp-auth, audio, config, contracts, live, screen-contract, screen-server, signin, wyoming |
+| echo-bridge | [Conversation executable and orchestration](../crates/echo-bridge/src/lib.rs), [0024](adr/0024-echo-bridge.md) | PC or Echo core; selectable Android root boot role | boot, codex, core-api, device, sub-call, sub-device, sub-pacer, media, agent-api, link, delegation, mcp-client, mcp-auth, audio, config, contracts, screen-contract, screen-server, signin, wyoming |
 | echo-device | [Rust Wyoming protocol and device role](../crates/echo-device/src/lib.rs), [0034](adr/0034-vendored-device-satellite.md) | Wyoming event dispatch and publication over the existing TCP wire | echo-device-sys |
 | echo-device-sys | [C satellite build and protocol callback boundary](../crates/echo-device-sys/src/lib.rs), [0034](adr/0034-vendored-device-satellite.md) | Pinned framing and native core with Linux file audio and athena Android audio | cc (build) |
-| echo-chatgpt-auth | [Retained independent credential source](../crates/echo-chatgpt-auth/src/lib.rs), [0015](adr/0015-chatgpt-auth.md) | Legacy/Muse/sign-in adapters on bridge host | config, contracts |
 | echo-codex | [App-server JSON-RPC client/supervisor](../crates/echo-codex/src/lib.rs), [0026](adr/0026-codex-client.md) | Bridge host; child itself is upstream, not this crate | contracts, core-api |
 | echo-config | [Synchronous validated TOML](../crates/echo-config/src/lib.rs), [0005](adr/0005-echo-config.md) | Bridge and validation callers; offline | None |
 | echo-contracts | [IDs, secret wrapper and wire vocabulary](../crates/echo-contracts/src/lib.rs), [0006](adr/0006-echo-contracts.md) | Shared in-process data; no transport | None |
 | echo-core-api | [World, clock, RNG and typed subsystem boundaries](../crates/echo-core-api/src/lib.rs), [0036](adr/0036-a1-world.md) | Shared in-process interfaces | None |
-| echo-delegation | [Codex dispatcher and retained legacy runner](../crates/echo-delegation/src/lib.rs), [0017](adr/0017-echo-delegation.md), [0026](adr/0026-codex-client.md) | Bridge host | agent-api, agent-loop, config, codex, contracts, mcp-client |
+| echo-delegation | [Codex dynamic-tool dispatcher](../crates/echo-delegation/src/lib.rs), [0017](adr/0017-echo-delegation.md), [0026](adr/0026-codex-client.md) | Bridge host | agent-api, codex |
 | echo-lab | [Scenario/probe/calibration CLI and fakes](../crates/echo-lab/src/main.rs), [0003](adr/0003-echo-lab-schema-validation.md), [0019](adr/0019-touch-calibration.md), [0036](adr/0036-a1-world.md) | Workstation/CI; test-only in this diagram | contracts, codex, config, wyoming, screen-contract, spoof-mcp, live, bridge |
 | echo-link | [Protocol-neutral capture/playback traits](../crates/echo-link/src/lib.rs), [0025](adr/0025-echo-link.md) | Bridge adapters; no process/runtime of its own | None |
-| echo-live | [Retained encoded-Opus peer/provisional call API](../crates/echo-live/src/lib.rs), [0009](adr/0009-live-transport.md), [0011](adr/0011-live-call.md) | Legacy/Muse and local fake consumers; not configured Codex media | contracts |
+| echo-live | [Retained encoded-Opus peer/provisional call API](../crates/echo-live/src/lib.rs), [0009](adr/0009-live-transport.md), [0011](adr/0011-live-call.md) | echo-lab simulator and bridge test fakes; not configured Codex media | contracts |
 | echo-mcp-auth | [Port OS device grant and rotating store](../crates/echo-mcp-auth/src/lib.rs), [0010](adr/0010-mcp-auth.md) | Bridge host | contracts, core-api |
 | echo-mcp-client | [Stateless MCP ToolHost](../crates/echo-mcp-client/src/lib.rs), [0014](adr/0014-mcp-http.md) | Bridge host | agent-api, config, contracts |
 | echo-media | [Frame-based WebRTC/Opus peer](../crates/echo-media/src/lib.rs), [0027](adr/0027-echo-media.md) | Bridge host | None |
@@ -1424,7 +1422,7 @@ in a crate do not imply the configured voice owner calls them.
 | echo-ruby | [Caption readings from built-in dictionaries](../crates/echo-ruby/src/lib.rs), [0045](adr/0045-echo-ruby-readings.md) | Bridge caption task (phase 6); offline, no runtime | screen-contract |
 | echo-screen-contract | [UiState, ScreenFrame and UiAction](../crates/echo-screen-contract/src/lib.rs), [0004](adr/0004-screen-contract.md) | Bridge data boundary; schema consumed by page | None |
 | echo-screen-server | [Loopback HTTP/SSE and actions](../crates/echo-screen-server/src/lib.rs), [0016](adr/0016-screen-server.md) | Within bridge process | contracts, screen-contract |
-| echo-signin | [Writer-based commands and Codex account adapter](../crates/echo-signin/src/lib.rs), [0018](adr/0018-signin.md), [0026](adr/0026-codex-client.md) | Bridge/operator command process | codex, live, agent-loop, contracts, config, chatgpt-auth |
+| echo-signin | [Operator commands, Codex account adapter and API-key rule](../crates/echo-signin/src/lib.rs), [0018](adr/0018-signin.md), [0026](adr/0026-codex-client.md) | Bridge/operator command process | codex, contracts, config |
 | echo-spoof-mcp | [Deterministic MCP library/executable](../crates/echo-spoof-mcp/src/lib.rs), [0014](adr/0014-mcp-http.md) | Local tests/CI | contracts |
 | echo-sub-call | [Call phase, receive generation and fixed uplink backlog](../crates/echo-sub-call/src/lib.rs), [0037](adr/0037-a2-live-call.md) | Bridge session controller | core-api |
 | echo-sub-device | [Device reducer and World invariants](../crates/echo-sub-device/src/lib.rs), [0036](adr/0036-a1-world.md) | Bridge session controller | core-api |

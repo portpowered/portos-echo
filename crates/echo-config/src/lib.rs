@@ -14,7 +14,6 @@ mod config_screen;
 mod config_settings;
 mod config_validate;
 mod config_voice;
-pub use chatgpt_auth::ChatGptAuthConfig;
 pub use config_camera::CameraConfig;
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{

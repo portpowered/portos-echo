@@ -530,8 +530,8 @@ Set `codex.time_zone` to the operator's IANA time zone for time answers.
 Run `adb shell getprop persist.sys.timezone` to see the device zone.
 
 A `[chatgpt_auth]` table is no longer decoded: the config loads with one warning and the table is ignored.
-The old sign-in crates keep their endpoint defaults in
-[chatgpt_auth.rs](../crates/echo-config/src/chatgpt_auth.rs) until they are removed.
+The old sign-in crates are deleted; only the table's old field names remain in
+[chatgpt_auth.rs](../crates/echo-config/src/chatgpt_auth.rs), so a secret-shaped key under it is still refused.
 
 ### Call voice
 

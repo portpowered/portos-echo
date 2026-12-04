@@ -1,6 +1,7 @@
-use crate::{OperatorCommand, SigninError};
-use echo_chatgpt_auth::AuthSource;
-use std::{future::pending, io::Write};
+use crate::SigninError;
+use echo_contracts::secret::Secret;
+use reqwest::header::HeaderValue;
+use std::io::Write;
 
 pub(super) fn output(writer: &mut impl Write, text: &str) -> Result<(), SigninError> {
     writer
@@ -9,70 +10,23 @@ pub(super) fn output(writer: &mut impl Write, text: &str) -> Result<(), SigninEr
         .map_err(|_| SigninError::Output)
 }
 
-fn redacted(account: &str) -> String {
-    let start = account.char_indices().rev().nth(3).map_or(0, |(index, _)| index);
-    format!("****{}", &account[start..])
-}
-
-pub(super) async fn status(source: Option<&AuthSource>, writer: &mut impl Write) -> Result<(), SigninError> {
-    let Some(source) = source else {
-        return output(writer, "mode: api-key\naccount: n/a\nexpires: n/a\n");
-    };
-    let stored = source.status().await?;
-    output(
-        writer,
-        &format!(
-            "mode: chatgpt\naccount: {}\nexpires: {}\n",
-            redacted(&stored.account_id),
-            stored.expires
-        ),
-    )
-}
-
-pub(super) async fn setup(
-    source: &AuthSource,
-    command: OperatorCommand,
-    writer: &mut impl Write,
-) -> Result<(), SigninError> {
-    match command {
-        OperatorCommand::ImportCodex { path } => {
-            source.import_codex(&path).await?;
-            output(writer, "imported\n")
-        }
-        OperatorCommand::Signin { browser } => signin(source, browser, writer).await,
-        // The public dispatcher handles these before selecting the auth source.
-        OperatorCommand::Status | OperatorCommand::Signout | OperatorCommand::KillSwitch { .. } => {
-            Err(SigninError::UnsupportedMode)
+/// The one API-key rule for the credential file and every writer of it:
+/// drop one trailing LF or CRLF, then require a non-blank header value.
+///
+/// # Errors
+/// `CredentialFile` for empty, control or non-header text; never the text.
+pub fn api_key(mut text: String) -> Result<Secret<String>, SigninError> {
+    if text.ends_with('\n') {
+        text.pop();
+        if text.ends_with('\r') {
+            text.pop();
         }
     }
-}
-
-async fn signin(source: &AuthSource, browser: bool, writer: &mut impl Write) -> Result<(), SigninError> {
-    let (failed, failure) = tokio::sync::oneshot::channel();
-    let operation = async {
-        if browser {
-            source
-                .browser_sign_in(|url| {
-                    let _ = failed.send(output(writer, &format!("url: {url}\n")).is_err());
-                })
-                .await
-        } else {
-            source
-                .device_sign_in(|prompt| {
-                    let text = format!("code: {}\nurl: {}\n", prompt.user_code, prompt.verification_url);
-                    let _ = failed.send(output(writer, &text).is_err());
-                })
-                .await
-        }
-    };
-    tokio::select! {
-        biased;
-        () = async { if !matches!(failure.await, Ok(true)) { pending::<()>().await; } } => {
-            return Err(SigninError::Output);
-        }
-        result = operation => { result?; }
+    if text.trim().is_empty() || text.chars().any(char::is_control) {
+        return Err(SigninError::CredentialFile);
     }
-    output(writer, "signed in\n")
+    HeaderValue::from_str(&text).map_err(|_| SigninError::CredentialFile)?;
+    Ok(Secret::new(text))
 }
 
 #[cfg(test)]
@@ -80,25 +34,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redaction_uses_last_four_characters_with_prefix() {
-        for (account, expected) in [
-            ("synthetic-account-1234", "****1234"),
-            ("abc", "****abc"),
-            ("", "****"),
-            ("prefix-é水🌻λ", "****é水🌻λ"),
-            ("水🌻", "****水🌻"),
-        ] {
-            assert_eq!(redacted(account), expected);
-        }
-    }
-
-    #[test]
-    fn writer_failures_and_auth_errors_are_sanitized() {
+    fn writer_failures_are_sanitized() {
         let mut writer = std::io::Cursor::new([0_u8; 3]);
         assert_eq!(output(&mut writer, "mode: api-key\n"), Err(SigninError::Output));
         assert_eq!(writer.into_inner(), *b"mod");
         assert_eq!(SigninError::Output.to_string(), "command output failed");
-        let error = SigninError::from(echo_chatgpt_auth::AuthError::AccountMismatch);
-        assert_eq!(error.to_string(), "account mismatch");
+    }
+
+    #[test]
+    fn api_key_drops_one_line_ending_and_hides_diagnostics() {
+        for value in ["synthetic-key", "synthetic-key\n", "synthetic-key\r\n"] {
+            assert_eq!(api_key(value.into()).unwrap().expose(), "synthetic-key");
+        }
+        for value in ["", " ", "\n", "key\n\n", "key\r", "key\0", "key\t"] {
+            assert_eq!(api_key(value.into()).err(), Some(SigninError::CredentialFile));
+        }
+        assert_eq!(SigninError::CredentialFile.to_string(), "invalid credential file");
     }
 }

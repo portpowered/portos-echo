@@ -41,10 +41,10 @@ that budget. The normal rtc keepalive schedule remains active; a single delayed
 caller tick cannot count as multiple failed checks. Dead remotes still lose
 readiness, and caller operation deadlines and channel closure remain unchanged.
 
-The canonical bridge path uses Codex and echo-media. Legacy/Muse bridge calls,
-M3, and simulator fake peers still consume echo-live. Sign-in and Responses
-consumers still require echo-chatgpt-auth and echo-agent-loop. Their registrations,
-coverage floors, mutation gates and layering restrictions therefore stay active.
+The canonical bridge path uses Codex and echo-media. echo-lab's simulator fake
+peers and the bridge's test fakes still consume echo-live, so its registration
+and layering restriction stay active. echo-chatgpt-auth and echo-agent-loop
+were deleted with the legacy direct Live owner (A5, 2026-12-04).
 Retirement does not authorize caller migrations, runtime selection changes or
 shared contract changes. Rollback reverts this replacement and its lockfile;
 no persisted state changes. Codex LICENSE/NOTICE and design pin remain intact.

@@ -12,8 +12,9 @@ status: accepted
 It reuses the locked `tokio`, `serde_json` and `thiserror` dependencies;
 tests reuse `tempfile`. No external package is introduced.
 
-Configured delegation mounts the existing `echo-delegation`, `echo-agent-loop`
-and `echo-mcp-client` crates. The header adapter reuses locked `reqwest` types;
+Configured delegation mounted the existing `echo-delegation`, `echo-agent-loop`
+and `echo-mcp-client` crates; `echo-agent-loop` was deleted in A5 and
+`echo-delegation` keeps only the Codex dispatcher. The header adapter reuses locked `reqwest` types;
 component tests reuse `echo-spoof-mcp`. These add dependency edges only, with no
 new locked package. The first configured MCP server is the selected host, with
 its existing exact tool allowlist. Bearer-file auth reads only its nominated,
@@ -88,7 +89,8 @@ were deleted with the legacy direct Live owner (A5, 2026-12-04). The shipped
 bridge reads only the Wi-Fi fixture variables; `echo-lab-sim-bridge` keeps its
 own lab inputs. Loopback runs go to the Codex voice owner (ADR 0026).
 
-Configured runs use `echo-signin` providers for Live credentials in both modes.
+Configured runs used `echo-signin` providers for Live credentials in both modes;
+A5 deleted them, and the Codex owner authenticates through `signin_codex`.
 Operator commands dispatch before run initialization; import requires an explicit
 source and leaves it unchanged. No home-directory credential discovery is used.
 

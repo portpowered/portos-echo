@@ -5528,20 +5528,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "echo-agent-loop"
-version = "0.1.0"
-dependencies = [
- "echo-agent-api",
- "echo-config",
- "echo-contracts",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
 name = "echo-audio"
 version = "0.1.0"
 dependencies = [
@@ -5630,24 +5616,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "echo-chatgpt-auth"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "echo-config",
- "echo-contracts",
- "getrandom 0.4.2",
- "loom",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "thiserror 2.0.18",
- "time",
- "tokio",
-]
-
-[[package]]
 name = "echo-codex"
 version = "0.1.0"
 dependencies = [
@@ -5720,14 +5688,11 @@ name = "echo-delegation"
 version = "0.1.0"
 dependencies = [
  "echo-agent-api",
- "echo-agent-loop",
  "echo-codex",
  "echo-config",
  "echo-contracts",
- "echo-live",
  "echo-mcp-client",
  "echo-spoof-mcp",
- "reqwest 0.12.28",
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
@@ -5889,14 +5854,9 @@ dependencies = [
 name = "echo-signin"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "echo-agent-api",
- "echo-agent-loop",
- "echo-chatgpt-auth",
  "echo-codex",
  "echo-config",
  "echo-contracts",
- "echo-live",
  "reqwest 0.12.28",
  "serde_json",
  "thiserror 2.0.18",

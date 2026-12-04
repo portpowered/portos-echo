@@ -32,7 +32,7 @@ check exists, the coordinator checks it by hand.
   equals the list in `lanes.toml`.
 - **Layering:** `echo-contracts`, `echo-config` and `echo-screen-contract` have no network, hardware or
   async-runtime dependencies. `echo-wyoming`, `echo-audio` and `echo-live` never depend on `agent-*` or `mcp-*`.
-  Port OS OAuth types live only in `echo-mcp-auth`; the ChatGPT sign-in lives only in `echo-chatgpt-auth`.
+  Port OS OAuth types live only in `echo-mcp-auth`; the ChatGPT sign-in runs only through the Codex app server.
   Only `echo-mcp-auth` may depend on OAuth packages (`oauth2`, `openidconnect`).
   [Single-binary plan section 2.4](../design/2026-11-22-single-binary-plan.md#24-world-state-and-subsystems)
   adds three rules to `lint-deps`. R5 bars `echo-sub-*` from depending on other subsystems or any service.
