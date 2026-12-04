@@ -4,6 +4,7 @@
 use crate::Error;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use echo_contracts::secret::Secret;
+use echo_core_api::{Clock as _, SystemClock};
 use rcgen::{CertificateParams, DnType, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, pem::PemObject as _};
 use std::{
@@ -15,7 +16,7 @@ use std::{
 pub(crate) const DIRECTORY: &str = "connect-tls";
 const CERT_FILE: &str = "cert.pem";
 const KEY_FILE: &str = "key.pem";
-const DAY: Duration = Duration::from_secs(86_400);
+const DAY: Duration = Duration::from_hours(24);
 const VALID_DAYS: u32 = 3650;
 
 /// A DER certificate and its PKCS#8 key.
@@ -39,7 +40,7 @@ pub(crate) fn load_or_create_cert(private: &Path) -> Result<CertPair, Error> {
     if let Some(pair) = load(&directory) {
         return Ok(pair);
     }
-    let pair = generate(SystemTime::now())?;
+    let pair = generate(SystemClock.now().wall)?;
     let store = crate::bridge_state::store_io::write_atomic;
     // The key goes first, so a certificate on disk always has its key beside it.
     store(
@@ -93,7 +94,9 @@ fn pem(label: &str, der: &[u8]) -> String {
         text.push_str(body.get(start..body.len().min(start + 64)).unwrap_or_default());
         text.push('\n');
     }
-    text.push_str(&format!("-----END {label}-----\n"));
+    text.push_str("-----END ");
+    text.push_str(label);
+    text.push_str("-----\n");
     text
 }
 
@@ -131,7 +134,7 @@ mod tests {
     fn cert_is_self_signed_echo_for_ten_years() {
         let pair = generate(SystemTime::UNIX_EPOCH + DAY * 20_000).unwrap();
         let (rest, cert) = X509Certificate::from_der(&pair.cert_der).unwrap();
-        assert!(rest.is_empty());
+        assert_eq!(rest, []);
         let names: Vec<_> = cert
             .subject()
             .iter_common_name()

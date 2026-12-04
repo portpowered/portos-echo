@@ -12,7 +12,7 @@ use crate::Error;
 use axum::{
     Router,
     extract::State,
-    http::{Method, StatusCode, Uri, header},
+    http::{Method, StatusCode, Uri, header, uri::PathAndQuery},
     response::{IntoResponse as _, Response},
 };
 use hyper::server::conn::http1;
@@ -181,7 +181,7 @@ fn callback_target<'a>(method: &Method, uri: &'a Uri) -> Option<&'a str> {
     if !(rest.is_empty() || rest.strip_prefix('/').is_some_and(one_segment)) {
         return None;
     }
-    uri.path_and_query().map(|target| target.as_str())
+    uri.path_and_query().map(PathAndQuery::as_str)
 }
 
 /// Send `GET {target}` to Codex's loopback listener and return its status code.
