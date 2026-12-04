@@ -21,10 +21,7 @@ fn native_mute_roundtrip_uses_the_sim_control_path_and_next_wake_streams() {
         ]),
         json!({}),
     );
-    let output = session
-        .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
-        .output()
-        .unwrap();
+    let output = session.command(sim_support::SIM_BRIDGE.as_str()).output().unwrap();
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -71,7 +68,7 @@ fn w1_fixture_pass_seeded_failure_and_action_use_the_same_runner() {
                     let session = Session::new();
                     session.scenario(steps, json!({}));
                     let output = session
-                        .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
+                        .command(sim_support::SIM_BRIDGE.as_str())
                         .output()
                         .unwrap();
                     assert_eq!(
@@ -179,7 +176,7 @@ fn cancellation_and_combined_primary_cleanup_failure_never_pass_remaining_steps(
     )
     .unwrap();
     let output = cancel
-        .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
+        .command(sim_support::SIM_SCRIPT.as_str())
         .args(["--cancel-file", "cancel"])
         .output()
         .unwrap();
@@ -223,10 +220,7 @@ fn actual_counts_survive_impossible_threshold_and_keep_runs_distinct() {
         }
         steps.push(json!({"press":"pair"}));
         session.scenario(json!(steps), json!({}));
-        let output = session
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
-            .output()
-            .unwrap();
+        let output = session.command(sim_support::SIM_BRIDGE.as_str()).output().unwrap();
         assert_eq!(
             output.status.code(),
             Some(expected),
@@ -405,7 +399,7 @@ fn m4_partial_startup_and_explicit_cancellation_fail_and_remove_private_worlds()
         )
         .unwrap();
         // The incompatible prebuilt helper fails configured-bridge readiness.
-        let mut command = session.command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"));
+        let mut command = session.command(sim_support::SIM_BRIDGE.as_str());
         if cancelled {
             std::fs::write(session.0.join("cancel"), "cancel").unwrap();
             command.args(["--cancel-file", "cancel"]);

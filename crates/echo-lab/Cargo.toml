@@ -20,7 +20,6 @@ serde_norway = "0.9.42"
 jsonschema = { version = "0.33", default-features = false }
 echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
 echo-codex = { version = "0.1.0", path = "../echo-codex" }
-echo-bridge = { version = "0.1.0", path = "../echo-bridge" }
 echo-config = { version = "0.1.0", path = "../echo-config" }
 echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
@@ -33,22 +32,15 @@ tempfile = "3"
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 
-[[bin]]
-name = "echo-lab-sim-script"
-path = "tests/fixtures/lab_sim_script.rs"
-bench = false
-
-[[bin]]
-name = "echo-lab-sim-bridge"
-path = "src/lab_sim_bridge/main.rs"
-bench = false
-
+# Test-free fixture binaries: no test harness of their own.
 [[bin]]
 name = "echo-lab-fake-adb"
 path = "tests/fixtures/lab_fake_adb.rs"
+test = false
 bench = false
 
 [[bin]]
 name = "echo-lab-fake-run"
 path = "tests/fixtures/lab_fake_run.rs"
+test = false
 bench = false

@@ -69,6 +69,8 @@ build_packages() {
     set -- "$@" --features "$ECHO_CARGO_FEATURES"
   fi
   if "$has_binary"; then
+    # Only the bridge binary ships; echo-bridge's lab fixture binaries (echo-lab-sim-*) stay host-only.
+    set -- "$@" --lib --bin echo-bridge
     config=${ECHO_CODEX_EMBED_ARMV7_CONFIG:-}
     [ -r "$config" ] || fail 'set ECHO_CODEX_EMBED_ARMV7_CONFIG from scripts/prepare-codex-embed-armv7.sh'
     set -- "$@" --config "$config"

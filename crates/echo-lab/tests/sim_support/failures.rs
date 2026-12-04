@@ -41,7 +41,7 @@ fn m1_restart_diagnostics_incomplete_trace_and_cancellation_keep_original_failur
             "raw_tail":"{\"payload\":\"synthetic-secret-sentinel"});
         std::fs::write(session.0.join("script.json"), script.to_string()).unwrap();
         let output = session
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
+            .command(super::SIM_SCRIPT.as_str())
             .args(["--cancel-file", "cancel"])
             .output()
             .unwrap();
@@ -95,10 +95,7 @@ fn sim_preflight_refuses_unsupported_controls_setups_and_missing_executables() {
     ] {
         let session = Session::new();
         session.scenario(json!([step]), json!({}));
-        let output = session
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
-            .output()
-            .unwrap();
+        let output = session.command(super::SIM_BRIDGE.as_str()).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(!session.0.join("artifacts").exists());
     }
@@ -118,7 +115,7 @@ fn sim_preflight_refuses_unsupported_controls_setups_and_missing_executables() {
         std::fs::write(path, scenario.to_string()).unwrap();
         assert_eq!(
             session
-                .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
+                .command(super::SIM_BRIDGE.as_str())
                 .output()
                 .unwrap()
                 .status
@@ -232,7 +229,7 @@ fn missing_trace_readiness_and_unwritable_publication_never_claim_success() {
             .extend(script.as_object().unwrap().clone());
         std::fs::write(session.0.join("script.json"), fixture.to_string()).unwrap();
         let output = session
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
+            .command(super::SIM_SCRIPT.as_str())
             .args(["--cancel-file", "cancel"])
             .output()
             .unwrap();
@@ -261,7 +258,7 @@ fn independent_worlds_have_distinct_endpoints_and_shared_destination_has_one_own
     let report = std::fs::read(first.0.join("artifacts/report.json")).unwrap();
     assert_eq!(
         first
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
+            .command(super::SIM_SCRIPT.as_str())
             .output()
             .unwrap()
             .status
@@ -272,8 +269,8 @@ fn independent_worlds_have_distinct_endpoints_and_shared_destination_has_one_own
     let race = Session::new();
     race.scenario(json!([{"expect_trace":["wyoming.run_ended"]}]), json!({}));
     std::fs::write(race.0.join("script.json"), json!({"records":records()}).to_string()).unwrap();
-    let mut one = race.command(env!("CARGO_BIN_EXE_echo-lab-sim-script")).spawn().unwrap();
-    let mut two = race.command(env!("CARGO_BIN_EXE_echo-lab-sim-script")).spawn().unwrap();
+    let mut one = race.command(super::SIM_SCRIPT.as_str()).spawn().unwrap();
+    let mut two = race.command(super::SIM_SCRIPT.as_str()).spawn().unwrap();
     let mut codes = [one.wait().unwrap().code(), two.wait().unwrap().code()];
     codes.sort();
     assert_eq!(codes, [Some(0), Some(1)]);
@@ -293,14 +290,8 @@ fn parallel_worlds(first: &Session, second: &Session) {
         for session in [first, second] {
             std::fs::write(session.0.join("script.json"), script.to_string()).unwrap();
         }
-        let mut one = first
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
-            .spawn()
-            .unwrap();
-        let mut two = second
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
-            .spawn()
-            .unwrap();
+        let mut one = first.command(super::SIM_SCRIPT.as_str()).spawn().unwrap();
+        let mut two = second.command(super::SIM_SCRIPT.as_str()).spawn().unwrap();
         let held = async {
             let mut owners = Vec::new();
             for _ in 0..2 {
