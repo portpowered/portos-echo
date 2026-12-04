@@ -307,8 +307,9 @@ or unavailable packs restore the built-in presentation.
 
 Ready and Connected select `idle`; LinkCode selects `setup`. Other current
 states select the same lowercase name. Missing states use `idle`, then the rest
-still. Unknown Emotion names retain the existing frame animation. Known emotes
-play once and resume the prior state loop. State clips with `mode: once` return
+still. An Emotion name the pack has no emote for leaves the face as it was,
+with no text (owner, 2026-12-04). Known emotes play once and resume the prior
+state loop. State clips with `mode: once` return
 to rest after completion. Enter and exit clips play once. Every clip must begin
 and end at the same rest pose; loop clips must join seamlessly.
 
@@ -445,7 +446,8 @@ them in red under lids that slant down to the nose, with a tremble; `surprised`
 widens them with a round mouth; `confused` squints one eye and widens the other
 while they glance; `sleepy` droops them to dim slits; and `wink` closes the right
 eye into an arc. Other packs show a `show_emotion` face as a pack emote of the
-same name, else as its built-in text animation.
+same name. A pack without that emote keeps its normal face, and the tool reports
+the face as skipped (`no_art`). The screen never draws a text face.
 
 Template 0.2.0 draws two glowing eyes in a
 transparent still and ten silent 640 × 400 clips at 30 fps. The 16-second idle

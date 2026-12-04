@@ -5,7 +5,7 @@ use echo_contracts::secret::Secret;
 use echo_screen_contract::mouth::MouthSample;
 use echo_screen_contract::{ScreenFrame, UiState};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 use tokio::sync::{Mutex, mpsc, watch};
 
 pub(crate) struct Client {
@@ -41,6 +41,8 @@ pub(crate) struct Core {
     pub pack_revision: u64,
     pub pack_publication: Option<([u8; 32], Option<String>)>,
     pub pack_identity: PackObservation,
+    /// The emotes of the active pack, observed with its identity.
+    pub pack_emotes: BTreeSet<String>,
     current: Option<String>,
     /// The A2UI messages that rebuild the open surface on a new stream.
     pub(crate) a2ui_replay: Vec<Arc<str>>,
@@ -59,12 +61,19 @@ impl Core {
             seq: 0,
             pack_revision: 0,
             pack_identity: PackObservation::Unobserved,
+            pack_emotes: BTreeSet::new(),
             pack_publication: None,
             current: None,
             a2ui_replay: Vec::new(),
             maps_key: None,
             clients: Vec::new(),
         }
+    }
+
+    /// The active pack as a page now loads it: who it is and what it draws.
+    pub(crate) fn observe_pack(&mut self, catalog: &crate::PackCatalog) {
+        self.pack_identity = PackObservation::Current(catalog.identity());
+        self.pack_emotes = catalog.emotes();
     }
 
     pub fn authorized(&self, token: &str) -> bool {

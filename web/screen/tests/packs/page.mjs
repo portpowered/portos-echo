@@ -339,16 +339,15 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
         frames: ["frame-a", "frame-b"],
         frame_ms: 10,
     });
-    assert.equal(
-        await page.getByLabel("Animation frame").textContent(),
-        "frame-a",
-    );
-    assert.equal(await page.locator(".pack-stage").isVisible(), false);
+    // No clip: the pack's face stays as it was, and no text face is drawn.
+    assert.equal(await page.locator(".pack-stage").isVisible(), true);
+    assert.equal(await visible(page), "idle.webm");
     await page.clock.runFor(10);
-    assert.equal(
-        await page.getByLabel("Animation frame").textContent(),
-        "frame-b",
+    assert.doesNotMatch(
+        await page.locator("main").innerText(),
+        /frame-|unknown/,
     );
+    assert.equal(await page.locator("main h1").count(), 0);
     assert.equal(await page.locator("video").count(), 2);
     // Time and date stay on screen through every state.
     assert.equal(await page.locator(".pack-clock").isVisible(), true);

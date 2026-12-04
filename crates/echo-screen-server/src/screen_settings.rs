@@ -223,7 +223,7 @@ fn publish_reply(core: &mut Core, reply: &mut SettingsReply, installed: bool, wa
                 core.pack_publication = Some(publication);
             }
             if changed || core.pack_identity == PackObservation::Unobserved {
-                core.pack_identity = PackObservation::Current(catalog.identity());
+                core.observe_pack(catalog);
             }
             catalog.set_revision(core.pack_revision);
         }
@@ -236,7 +236,7 @@ fn publish_reply(core: &mut Core, reply: &mut SettingsReply, installed: bool, wa
                 core.pack_publication = Some(publication);
             }
             if installed || watching || core.pack_identity == PackObservation::Unobserved {
-                core.pack_identity = PackObservation::Current(identity);
+                core.observe_pack(catalog);
             }
             catalog.set_revision(core.pack_revision);
         }

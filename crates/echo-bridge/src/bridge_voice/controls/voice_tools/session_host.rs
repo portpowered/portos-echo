@@ -76,7 +76,7 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         if name == TOOL
             && let Some(faces) = &self.faces
         {
-            return Ok(faces.call(&args));
+            return Ok(faces.call(&args).await);
         }
         // Raw arguments never leave this host; only the parsed command does.
         let command = match name {

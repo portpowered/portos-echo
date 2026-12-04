@@ -41,7 +41,9 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
             state.state,
         );
         const heading = presentation.getByRole("heading");
-        if (["ready", "connected"].includes(state.state))
+        // An emote is never text: no heading, name or frames (owner, 2026-12-04).
+        const textless = ["ready", "connected", "emotion"];
+        if (textless.includes(state.state))
             assert.equal(await heading.count(), 0);
         else
             assert.equal(
@@ -58,7 +60,7 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
                 [state.user_code, state.verification_uri, "Expires in 9 min"],
             );
         for (const key of ["message", "prompt", "name"])
-            if (key in state && state.state !== "ready")
+            if (key in state && !["ready", "emotion"].includes(state.state))
                 assert.equal(
                     await page
                         .locator(".details p")

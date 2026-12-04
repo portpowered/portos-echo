@@ -223,15 +223,16 @@ runner prompt, settings, and tool declarations. An oversized selection reports `
 When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
 `show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
 `angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy` or `wink`. It also takes an optional
-`duration_ms`, which defaults to 2400 and is clamped to 500–8000. The tool shows that face on the screen
-until the duration ends, then restores what the screen showed before. While the screen is muted or a card
-is up, the face is skipped. The result then says `skipped`, which is not an error, and no trace row is
-written. A pack emote with the same name plays once. Otherwise the screen animates the built-in text face,
-such as `(>_<)` for angry. The next state the call publishes, such as speaking,
-replaces the face early.
+`duration_ms`, which defaults to 2400 and is clamped to 500–8000. The active pack's emote of that name
+plays once, and the face returns when the duration ends. The next state the call publishes, such as
+speaking, replaces the face early. There are no text faces. When the active pack has no emote of that
+name, or no page has loaded a pack yet, the screen keeps the pack's normal face. The result is then
+`{"skipped": name, "reason": "no_art"}`. While the screen is muted or a card is up, it is the same with
+`"reason": "screen_busy"`. A skip is not an error, so the call goes on.
 
 An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
-face writes one `emotion.shown` trace row carrying only `name`. The Live voice has no function tools at the
+face writes one `emotion.shown` trace row carrying only `name`. Each skipped face writes one
+`emotion.skipped` row carrying only `name` and `reason`. The Live voice has no function tools at the
 pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
 the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
 place of speaking. A headless bridge offers no faces.

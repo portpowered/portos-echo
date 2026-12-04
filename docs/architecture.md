@@ -420,7 +420,7 @@ lets us pin and supervise upstream without embedding its large dependency closur
 #### What it is — Screen client and character UI
 
 `echo-screen` is an Android WebView hosting our screen page. The current page shows status, link prompts,
-approval controls and emotion frames; the requested speaking character is being developed separately.
+approval controls and a pack's emote clips; the requested speaking character is being developed separately.
 
 #### How it works — Screen client and character UI
 
@@ -429,7 +429,8 @@ retains the last valid page URL, uses immersive display and
 retries initial page-load failures with capped backoff. [page.ts](../web/screen/src/page.ts) receives
 `ScreenFrame` via EventSource/SSE and posts correlated `UiAction` JSON for touch or keyboard clicks.
 Stale frames/actions are rejected. Current `speaking` renders a heading; it has no audio-driven mouth.
-Emotion frames use the page's animation timer. Later SSE failures show “Screen connection interrupted”.
+An `Emotion` never renders as text: the pack's emote clip plays it, or the face stays as it was (owner,
+2026-12-04). Later SSE failures show “Screen connection interrupted”.
 
 #### Language — Screen client and character UI
 
@@ -558,7 +559,10 @@ reply opened for the turn that has not spoken yet (an audible farewell plays out
 the running delegated turn (best effort: a missed acknowledgement cancels the request and keeps the
 call). Only the automatic ends (no answer, idle) wait for a running turn, up to `voice.session_max_seconds`.
 When the bridge serves the screen, the runner also gets `show_emotion` (owner, 2026-12-04). It projects one
-of nine built-in faces as `UiState::Emotion` through the presentation, with a deadline. The bridge then
+of nine faces as `UiState::Emotion` through the presentation, with a deadline and no text frames. It
+projects a face only when the active pack has an emote clip of that name. The screen server knows that
+from the catalog the page last loaded. Otherwise the pack's face stays and the call reports `no_art`.
+The bridge then
 appends two pieces of guidance. The voice's guidance says to delegate a face request with the user's words,
 and on its own to ask for a face rarely, when the tone calls for it. The runner's guidance says to answer a
 face-only hand-off with one call and an empty reply. See [Faces](configuration.md#faces).

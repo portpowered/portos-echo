@@ -28,18 +28,20 @@ The coordinator's agent made the remaining choices:
 
 - **Runner only.** The pinned app server's `thread/realtime/start` takes no tools. The Live voice reaches a
   face by handing off.
-- **Faces.** The set is happy, sad, angry, surprised, laughing, love, confused, sleepy and wink. Each has a
-  built-in ASCII text animation at 400 ms per frame.
+- **Faces.** The set is happy, sad, angry, surprised, laughing, love, confused, sleepy and wink. Only the
+  active pack's emote clips draw them. The owner corrected the first draft, which fell back to ASCII text
+  faces: "the default if there is no render should just use the default face, don't use text faces". A
+  face the pack lacks is skipped as `no_art`, which is not an error, and the pack's face stays.
 - **Duration.** Default 2400 ms, clamped to 500–8000 ms.
 - **When it is offered.** Only while the screen is served. On a muted screen, or while a card is up, the
   face is skipped without an error.
 - **Results and trace.** Refusals are error results that list the names. An `emotion.shown` trace row
-  carries only the name.
+  carries only the name, and an `emotion.skipped` row carries the name and the reason.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
 - **Packs.** Default 0.3 has generated once-clips for every face.
-- **Follow-up.** Companion and the gallery packs keep happy only until someone draws art for the other
-  faces.
+- **Follow-up.** Companion and the gallery packs draw happy only. Their other faces are skipped, and their
+  normal face stays, until someone draws art for them.
 
 On 2026-12-03 the owner reported that a video on the Echo "plays 4ever". Stop requests were delegated without a
 tool call, and a time question ended the call. The coordinator's subagent decided the fix ([A2UI screen design,

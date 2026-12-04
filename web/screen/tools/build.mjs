@@ -20,7 +20,6 @@ await build({
         "src/decoder.ts",
         "src/state.ts",
         "src/transport.ts",
-        "src/emotion.ts",
         "src/packs/player.ts",
         "src/packs/mouth.ts",
         "src/captions/captions.ts",

@@ -1,9 +1,11 @@
 //! The runner's `show_emotion` tool (owner, 2026-12-04): a face on the screen
 //! for a moment, then the face returns to what the call is doing. It projects
-//! the built-in `UiState::Emotion` through the presentation, like the spoof
-//! MCP's `ui.show_emotion`. The Live voice has no function tools at the pinned
-//! app server, so the voice asks the runner for a face with a hand-off.
-//! A refused call is a tool error and never ends the turn.
+//! `UiState::Emotion` through the presentation, like the spoof MCP's
+//! `ui.show_emotion`, and the active pack's emote clip draws it. A name the
+//! pack has no clip for is skipped: the pack's own face stays and no text
+//! face is drawn (owner, 2026-12-04). The Live voice has no function tools at
+//! the pinned app server, so the voice asks the runner for a face with a
+//! hand-off. A refused call is a tool error and never ends the turn.
 use super::Tools;
 use crate::{
     bridge_mcp::bridge_presentation::Presentation,
@@ -11,6 +13,7 @@ use crate::{
     bridge_trace::Trace,
 };
 use echo_agent_api::{ToolResult, ToolSpec};
+use echo_screen_server::EmoteArt;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -22,27 +25,51 @@ pub(super) const DEFAULT_MS: u64 = 2_400;
 pub(super) const MIN_MS: u64 = 500;
 pub(super) const MAX_MS: u64 = 8_000;
 
+/// Which emotes the screen can draw.
+#[derive(Clone)]
+pub(in crate::bridge_voice) enum Art {
+    /// The served screen's active pack, as its page last loaded it.
+    Pack(EmoteArt),
+    /// A fixed set, for tests without a page.
+    #[cfg(test)]
+    Drawn(&'static [&'static str]),
+}
+
+impl Art {
+    async fn draws(&self, name: &str) -> bool {
+        match self {
+            Self::Pack(art) => art.draws(name).await,
+            #[cfg(test)]
+            Self::Drawn(names) => names.iter().any(|drawn| *drawn == name),
+        }
+    }
+}
+
 /// One bridge's faces: offered only where a screen is served.
 #[derive(Clone)]
 pub(in crate::bridge_voice) struct Faces {
     presentation: Presentation,
     trace: Trace,
+    art: Art,
 }
 
 impl Faces {
-    pub(in crate::bridge_voice) fn new(presentation: Presentation, trace: Trace) -> Self {
-        Self { presentation, trace }
+    pub(in crate::bridge_voice) fn new(presentation: Presentation, trace: Trace, art: Art) -> Self {
+        Self {
+            presentation,
+            trace,
+            art,
+        }
     }
 
     /// A face needs a served screen; a headless bridge is offered none.
     pub(super) fn offered(screen: &Screen, trace: &Trace) -> Option<Self> {
-        screen
-            .address()
-            .map(|_| Self::new(screen.presentation.clone(), trace.clone()))
+        let art = Art::Pack(screen.emote_art()?);
+        Some(Self::new(screen.presentation.clone(), trace.clone(), art))
     }
 
     pub(in crate::bridge_voice) fn spec() -> ToolSpec {
-        let names: Vec<_> = emotion::FACES.iter().map(|(name, _)| *name).collect();
+        let names = emotion::NAMES;
         ToolSpec {
             name: TOOL.into(),
             description: "Make a face on the Echo's screen for a moment, then the face returns. Use it \
@@ -56,8 +83,9 @@ impl Faces {
         }
     }
 
-    /// Show one face. Only the name reaches the trace, as `emotion.shown`.
-    pub(in crate::bridge_voice) fn call(&self, args: &Value) -> ToolResult {
+    /// Show one face. Only the name reaches the trace, as `emotion.shown`, or
+    /// with the reason as `emotion.skipped` when no face goes up.
+    pub(in crate::bridge_voice) async fn call(&self, args: &Value) -> ToolResult {
         let (name, duration, capped) = match read(args) {
             Ok(request) => request,
             Err(error) => return failure(error),
@@ -68,25 +96,37 @@ impl Faces {
         let Some(deadline) = Instant::now().checked_add(Duration::from_millis(duration)) else {
             return failure("invalid_arguments");
         };
+        // No clip: the pack's face stays, never a text face (owner, 2026-12-04).
+        if !self.art.draws(name).await {
+            return self.skipped(name, "no_art");
+        }
         match self.presentation.show_emotion(state, deadline) {
             Ok(true) => (),
             // Muted, or a card is up: not an error, so the turn does not retry it.
-            Ok(false) => {
-                return ToolResult {
-                    content: json!({ "skipped": name, "reason": "screen_busy" }),
-                    is_error: false,
-                };
-            }
+            Ok(false) => return self.skipped(name, "screen_busy"),
             Err(_) => return failure("screen_unavailable"),
         }
-        let mut trace = self.trace.clone();
-        let run = trace.current_run().ok().flatten();
-        // The face is already up; a failed trace row never fails the call.
-        let _ = trace.record("emotion.shown", run.as_deref(), json!({ "name": name }));
+        self.record("emotion.shown", json!({ "name": name }));
         ToolResult {
             content: json!({ "shown": name, "duration_ms": duration, "capped": capped }),
             is_error: false,
         }
+    }
+
+    /// Not an error, so the call goes on and the turn does not retry it.
+    fn skipped(&self, name: &str, reason: &str) -> ToolResult {
+        self.record("emotion.skipped", json!({ "name": name, "reason": reason }));
+        ToolResult {
+            content: json!({ "skipped": name, "reason": reason }),
+            is_error: false,
+        }
+    }
+
+    /// A failed trace row never fails the call.
+    fn record(&self, kind: &str, fields: Value) {
+        let mut trace = self.trace.clone();
+        let run = trace.current_run().ok().flatten();
+        let _ = trace.record(kind, run.as_deref(), fields);
     }
 }
 
@@ -123,9 +163,8 @@ fn read(args: &Value) -> Result<(&str, u64, bool), &'static str> {
 }
 
 fn failure(error: &str) -> ToolResult {
-    let names: Vec<_> = emotion::FACES.iter().map(|(name, _)| *name).collect();
     ToolResult {
-        content: json!({ "error": error, "names": names }),
+        content: json!({ "error": error, "names": emotion::NAMES }),
         is_error: true,
     }
 }

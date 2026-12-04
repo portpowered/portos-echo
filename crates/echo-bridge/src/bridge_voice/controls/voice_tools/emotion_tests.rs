@@ -1,6 +1,7 @@
-//! T3: `show_emotion` is offered with a served screen, projects the built-in
-//! face through the presentation, refuses what it cannot show as a tool
-//! error, clamps its duration and traces the name only.
+//! T3: `show_emotion` is offered with a served screen, projects a face the
+//! pack draws through the presentation, skips a face the pack has no clip
+//! for, refuses what it cannot show as a tool error, clamps its duration and
+//! traces the name only.
 use super::*;
 use echo_agent_api::ToolHost;
 use echo_config::{BridgeConfig, ScreenConfig};
@@ -16,12 +17,28 @@ struct World {
     _root: tempfile::TempDir,
 }
 
+/// Every face but `sleepy` has a clip in the test pack.
+const DRAWN: &[&str] = &[
+    "happy",
+    "sad",
+    "angry",
+    "surprised",
+    "laughing",
+    "love",
+    "confused",
+    "wink",
+];
+
 fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let trace = root.path().join("trace");
     let (send, states) = mpsc::channel(8);
     let presentation = Presentation::new(Some(send));
-    let faces = Faces::new(presentation.clone(), Trace::open(&trace, "api_key").unwrap());
+    let faces = Faces::new(
+        presentation.clone(),
+        Trace::open(&trace, "api_key").unwrap(),
+        Art::Drawn(DRAWN),
+    );
     World {
         faces,
         presentation,
@@ -43,8 +60,8 @@ fn rows(trace: &std::path::Path, event: &str) -> Vec<Value> {
 fn angry() -> UiState {
     UiState::Emotion {
         name: "angry".into(),
-        frame_ms: 400,
-        frames: vec!["(>_<)".into(), "(>_<#)".into()],
+        frame_ms: 0,
+        frames: vec![],
     }
 }
 
@@ -72,7 +89,7 @@ fn t3_show_emotion_spec_lists_every_face_and_bounds_the_duration() {
 #[tokio::test(start_paused = true)]
 async fn t3_show_emotion_projects_the_named_face_until_its_deadline() {
     let mut world = world();
-    let result = world.faces.call(&json!({"name":"angry"}));
+    let result = world.faces.call(&json!({"name":"angry"})).await;
     assert!(!result.is_error);
     assert_eq!(
         result.content,
@@ -102,7 +119,7 @@ async fn t3_show_emotion_refuses_unknown_and_malformed_calls_and_the_call_goes_o
         (json!({"name":"angry","colour":"red"}), "invalid_arguments"),
         (json!("angry"), "invalid_arguments"),
     ] {
-        let result = world.faces.call(&args);
+        let result = world.faces.call(&args).await;
         assert!(result.is_error, "{args}");
         assert_eq!(result.content["error"], error, "{args}");
         assert_eq!(
@@ -123,7 +140,7 @@ async fn t3_show_emotion_refuses_unknown_and_malformed_calls_and_the_call_goes_o
     assert!(world.states.try_recv().is_err());
     assert_eq!(rows(&world.trace, "emotion.shown"), Vec::<Value>::new());
     // A refusal is only a tool result: the next call on the same faces shows.
-    let result = world.faces.call(&json!({"name":"angry"}));
+    let result = world.faces.call(&json!({"name":"angry"})).await;
     assert!(!result.is_error);
     assert_eq!(world.states.try_recv().unwrap(), angry());
 }
@@ -132,7 +149,7 @@ async fn t3_show_emotion_refuses_unknown_and_malformed_calls_and_the_call_goes_o
 async fn t3_show_emotion_clamps_its_duration_into_the_cap() {
     for (requested, duration, capped) in [(60_000, 8_000, true), (10, 500, true), (8_000, 8_000, false)] {
         let mut world = world();
-        let result = world.faces.call(&json!({"name":"angry","duration_ms":requested}));
+        let result = world.faces.call(&json!({"name":"angry","duration_ms":requested})).await;
         assert_eq!(
             result.content,
             json!({"shown":"angry","duration_ms":duration,"capped":capped})
@@ -150,7 +167,7 @@ async fn t3_show_emotion_clamps_its_duration_into_the_cap() {
 #[tokio::test(start_paused = true)]
 async fn t3_show_emotion_traces_the_name_only() {
     let world = world();
-    world.faces.call(&json!({"name":"wink","duration_ms":3000}));
+    world.faces.call(&json!({"name":"wink","duration_ms":3000})).await;
     let rows = rows(&world.trace, "emotion.shown");
     assert_eq!(
         rows,
@@ -164,11 +181,32 @@ async fn t3_show_emotion_skips_a_muted_screen_without_an_error() {
     let mut world = world();
     world.presentation.muted(true).unwrap();
     while world.states.try_recv().is_ok() {}
-    let result = world.faces.call(&json!({"name":"angry"}));
+    let result = world.faces.call(&json!({"name":"angry"})).await;
     assert!(!result.is_error);
     assert_eq!(result.content, json!({"skipped":"angry","reason":"screen_busy"}));
     assert!(world.states.try_recv().is_err());
     assert_eq!(rows(&world.trace, "emotion.shown"), Vec::<Value>::new());
+    assert_eq!(rows(&world.trace, "emotion.skipped")[0]["reason"], "screen_busy");
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_show_emotion_without_pack_art_keeps_the_packs_face_and_draws_no_text() {
+    let mut world = world();
+    let result = world.faces.call(&json!({"name":"sleepy","duration_ms":3000})).await;
+    // Not an error: the call goes on, and the screen keeps the pack's face.
+    assert!(!result.is_error);
+    assert_eq!(result.content, json!({"skipped":"sleepy","reason":"no_art"}));
+    assert!(world.states.try_recv().is_err());
+    assert_eq!(rows(&world.trace, "emotion.shown"), Vec::<Value>::new());
+    let skipped = rows(&world.trace, "emotion.skipped");
+    assert_eq!(
+        skipped,
+        [json!({"event":"emotion.skipped","elapsed_ms":skipped[0]["elapsed_ms"],
+            "provider_auth_mode":"api_key","name":"sleepy","reason":"no_art"})]
+    );
+    // A face the pack draws still goes up, with no text frames.
+    assert!(!world.faces.call(&json!({"name":"angry"})).await.is_error);
+    assert_eq!(world.states.try_recv().unwrap(), angry());
 }
 
 async fn served_screen(directory: &std::path::Path) -> Screen {
@@ -218,9 +256,10 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
             .call_tool("show_emotion", json!({"name":"surprised"}), "1:t1:u1:c")
             .await;
         if served {
+            // No page has loaded a pack, so nothing draws the face.
             let result = result.unwrap();
             assert!(!result.is_error);
-            assert_eq!(result.content["shown"], "surprised");
+            assert_eq!(result.content, json!({"skipped":"surprised","reason":"no_art"}));
         } else {
             // A headless bridge has no such tool: the policy host refuses it.
             assert!(result.is_err());
@@ -228,9 +267,10 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
         tools.close().await;
         screen.close().await.unwrap();
     }
-    let shown: Vec<_> = rows(&trace_path, "emotion.shown")
+    assert_eq!(rows(&trace_path, "emotion.shown"), Vec::<Value>::new());
+    let skipped: Vec<_> = rows(&trace_path, "emotion.skipped")
         .iter()
-        .map(|row| row["name"].clone())
+        .map(|row| (row["name"].clone(), row["reason"].clone()))
         .collect();
-    assert_eq!(shown, [json!("surprised")]);
+    assert_eq!(skipped, [(json!("surprised"), json!("no_art"))]);
 }

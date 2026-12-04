@@ -42,6 +42,11 @@ impl Screen {
         self.server.as_ref().map(|server| server.bound_addr)
     }
 
+    /// Which emotes the served screen's active pack draws; none without a screen.
+    pub(crate) fn emote_art(&self) -> Option<echo_screen_server::EmoteArt> {
+        Some(self.server.as_ref()?.emotes())
+    }
+
     /// Lips that follow reply audio onto this screen; none without a screen.
     pub(crate) fn lips(&self, config: Option<&ScreenConfig>) -> Option<Lips> {
         let delay = std::time::Duration::from_millis(config?.mouth_delay_ms.into());
