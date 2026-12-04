@@ -22,15 +22,8 @@ folded into it. `scripts/lint_codex_pin.py` (in `make lint-rules`) fails when th
 differ from the pin or a workflow or build script picks a release of its own. The daily
 `.github/workflows/codex-bump.yml` opens or updates one pull request on `bot/codex-bump` for each newer stable
 release and dispatches CI on it; it never merges, and a person or the coordinator merges bump pull requests.
-The pin starts at `rust-v0.173.0`: 0.174 removed the per-call voice override (openai/codex#63810), and its
-bump pull request fails the `pinned_media` voice tests until the bridge follows the voice decision below.
-
-On 2026-12-04 the owner decided how Echo picks its voice on Codex `rust-v0.174.0` and later: "use the voice
-from chatGPT". Upstream commit e2c31f625 (openai/codex#63810) removed `voice` from
-`ThreadRealtimeStartParams` and `realtime_call.rs` and ignores `realtime.voice` in config, so the call uses
-the ChatGPT account's saved voice. `codex.voice` is dropped, and the bridge never calls
-`account/voiceSettings/write`. The pin stays on `rust-v0.173.0` until the bridge and Settings change for this
-has merged; the next bump then moves it to 0.174.
+The pin starts at `rust-v0.173.0`. 0.174 removed the per-call voice override (openai/codex#63810); the
+2026-12-04 account-voice row in the table below covers that, and the bump job proposes 0.174.
 
 On 2026-12-04 the owner asked for faster CI, then directed that it optimise for less total compute (job minutes
 summed across all jobs) rather than more parallelism, with wall clock second. The coordinator's subagent

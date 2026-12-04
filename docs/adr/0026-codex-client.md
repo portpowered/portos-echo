@@ -1323,8 +1323,5 @@ selection or a `CODEX_RELEASE` override. `CODEX_RELEASE` remains for local repro
 when it is newer, rewrites the pin on `bot/codex-bump`, reconciles `Cargo.lock`, dispatches CI and the
 targeted release build, and opens or updates one pull request. Nothing merges it automatically.
 
-The pin is `rust-v0.173.0`. Upstream 0.174 removed the per-call voice override (openai/codex#63810): `voice`
-left `ThreadRealtimeStartParams`, `realtime.voice` in config is ignored, and the voice follows the ChatGPT
-account's saved setting. The owner decided on 2026-12-04 to "use the voice from chatGPT" (see
-[decisions](../program/decisions.md)): `codex.voice` is dropped and the bridge never writes the account's voice.
-The 0.174 bump fails the `pinned_media` voice tests and stays unmerged until that bridge change has merged.
+The pin starts at `rust-v0.173.0`. Upstream 0.174 removed the per-call voice override (openai/codex#63810);
+the account voice section above makes the bridge send no voice on any release, and the bump job proposes 0.174.
