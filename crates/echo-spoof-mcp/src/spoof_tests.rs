@@ -22,9 +22,11 @@ fn t2_catalog_is_exact_with_closed_argument_schemas() {
     assert_eq!(
         catalog(),
         json!([
-            {"name":"test.echo","description":"Echo text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}},
+            {"name":"test.echo","description":"Echo text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},
+                "annotations":{"readOnlyHint":true}},
             {"name":"test.wait","description":"Wait for milliseconds","inputSchema":{"type":"object","properties":{"ms":{"type":"integer","minimum":0}},"required":["ms"],"additionalProperties":false}},
-            {"name":"test.requires_approval","description":"Require approval","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"test.requires_approval","description":"Require approval","inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+                "annotations":{"readOnlyHint":false,"destructiveHint":true}},
             {"name":"ui.show_emotion","description":"Show emotion","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}
         ])
     );
@@ -79,22 +81,12 @@ fn t2_envelope_validation_accepts_only_supported_stateless_requests() {
     assert!(!valid_envelope(
         &json!({"jsonrpc":"2.0","id":1,"method":"notifications/initialized"})
     ));
-    for params in [json!({}), json!({"cursor":"x"})] {
-        assert!(valid_envelope(
-            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
-        ));
-    }
-    for params in [json!(null), json!({"cursor":1}), json!({"cursor":"x","extra":0})] {
-        assert!(!valid_envelope(
-            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
-        ));
-    }
     for method in ["tools/call", "unknown"] {
         assert!(!valid_envelope(
             &json!({"jsonrpc":"2.0","id":1,"method":method,"params":{}})
         ));
     }
-    for id in [json!(0), json!(-1), json!("1"), json!(null)] {
+    for id in [json!(-1), json!("1"), json!(null)] {
         let mut invalid = init.clone();
         invalid["id"] = id;
         assert!(!valid_envelope(&invalid));
@@ -102,4 +94,23 @@ fn t2_envelope_validation_accepts_only_supported_stateless_requests() {
     let mut invalid = init;
     invalid["jsonrpc"] = json!("1.0");
     assert!(!valid_envelope(&invalid));
+}
+
+#[test]
+fn t2_envelope_validation_accepts_a_real_clients_offer_and_list_params() {
+    // Codex's rmcp client starts ids at 0 and offers its own version and capabilities.
+    let offered = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18",
+        "capabilities":{"elicitation":{}},"clientInfo":{"name":"client","version":"1"}}});
+    assert!(valid_envelope(&offered));
+    for params in [json!(null), json!({}), json!({"cursor":"x"}), json!({"_meta":{}})] {
+        assert!(valid_envelope(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
+        ));
+    }
+    assert!(valid_envelope(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})));
+    for params in [json!([]), json!({"cursor":1}), json!({"cursor":"x","extra":0})] {
+        assert!(!valid_envelope(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
+        ));
+    }
 }

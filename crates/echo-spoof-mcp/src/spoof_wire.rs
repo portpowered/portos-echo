@@ -4,9 +4,11 @@ use serde_json::{Value, json};
 #[must_use]
 pub fn catalog() -> Value {
     json!([
-        {"name":"test.echo","description":"Echo text","inputSchema":schema("text",&json!({"type":"string"}))},
+        {"name":"test.echo","description":"Echo text","inputSchema":schema("text",&json!({"type":"string"})),
+            "annotations":{"readOnlyHint":true}},
         {"name":"test.wait","description":"Wait for milliseconds","inputSchema":schema("ms",&json!({"type":"integer","minimum":0}))},
-        {"name":"test.requires_approval","description":"Require approval","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+        {"name":"test.requires_approval","description":"Require approval","inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+            "annotations":{"readOnlyHint":false,"destructiveHint":true}},
         {"name":"ui.show_emotion","description":"Show emotion","inputSchema":schema("name",&json!({"type":"string"}))}
     ])
 }
@@ -54,25 +56,34 @@ pub(crate) fn valid_envelope(value: &Value) -> bool {
     if value["method"] == "notifications/initialized" {
         return value.get("id").is_none();
     }
-    if value["id"].as_u64().is_none_or(|id| id == 0) {
+    // Non-negative integer ids: a real client (Codex's rmcp) starts at 0.
+    if value["id"].as_u64().is_none() {
         return false;
     }
     let params = &value["params"];
     match value["method"].as_str() {
+        // A real client offers its own version and capabilities; the reply
+        // still names 2025-03-26 for the client to accept or refuse.
         Some("initialize") => {
-            params["protocolVersion"] == "2025-03-26"
-                && params["capabilities"]
-                    .as_object()
-                    .is_some_and(serde_json::Map::is_empty)
+            params["protocolVersion"].is_string()
+                && params["capabilities"].is_object()
                 && params["clientInfo"]["name"].is_string()
                 && params["clientInfo"]["version"].is_string()
         }
-        Some("tools/list") => params
-            .as_object()
-            .is_some_and(|p| p.is_empty() || (p.len() == 1 && params["cursor"].is_string())),
-        Some("tools/call") => params["name"].is_string() && params["arguments"].is_object(),
+        Some("tools/list") => params.is_null() || params.as_object().is_some_and(list_params),
+        Some("tools/call") => {
+            params["name"].is_string() && (params["arguments"].is_object() || params.get("arguments").is_none())
+        }
         _ => false,
     }
+}
+
+fn list_params(params: &serde_json::Map<String, Value>) -> bool {
+    params.iter().all(|(key, value)| match key.as_str() {
+        "cursor" => value.is_string(),
+        "_meta" => value.is_object(),
+        _ => false,
+    })
 }
 
 pub(crate) fn rpc(id: &Value, result: &Value) -> Value {
