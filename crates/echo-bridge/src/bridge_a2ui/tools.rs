@@ -20,7 +20,7 @@ pub(crate) const MAPS_ROUTE: &str = "maps_route";
 /// Reserved for the bridge: no MCP tool may take one of these names.
 pub(crate) const NAMES: [&str; 4] = [RENDER, CLOSE, CONTROL, MAPS_ROUTE];
 const MESSAGES_MAX: usize = 16;
-const ACTIONS: [&str; 5] = ["next", "previous", "close", "pause", "play"];
+const ACTIONS: [&str; 7] = ["next", "previous", "close", "pause", "play", "scroll_down", "scroll_up"];
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
@@ -68,9 +68,10 @@ impl A2ui {
                 name: CONTROL.into(),
                 description: "Control what is on the Echo's screen. Use it whenever the user tells the \
                     screen or its video, pictures or map to stop, close, go away, turn off, pause, play, \
-                    go on, or go to the next or previous picture: close for stop, close it, turn it off \
-                    or enough; pause and play for its video or audio; next and previous for a Gallery. \
-                    Returns the open surface's component and media state, or no_surface when nothing \
+                    go on, go to the next or previous picture, or scroll: close for stop, close it, turn \
+                    it off or enough; pause and play for its video or audio; next and previous for a \
+                    Gallery; scroll_down and scroll_up move a long page by one screen (scroll down, \
+                    next page, keep reading; scroll up, go back up). Returns the open surface's component and media state, or no_surface when nothing \
                     is open."
                     .into(),
                 input_schema: json!({"type":"object","properties":{"action":{"type":"string","enum":ACTIONS}},
@@ -184,7 +185,7 @@ impl A2ui {
             .get("action")
             .and_then(Value::as_str)
             .and_then(|action| ACTIONS.iter().copied().find(|known| *known == action))
-            .ok_or_else(|| Refusal::new("arguments", "action", "one of next, previous, close, pause, play"))?;
+            .ok_or_else(|| Refusal::new("arguments", "action", format!("one of {}", ACTIONS.join(", "))))?;
         self.trace("screen_control", json!({ "action": action }));
         let mut store = self.inner.store.lock().await;
         let open = store
@@ -207,6 +208,9 @@ impl A2ui {
             }
             "next" => ("gallery.next", None),
             "previous" => ("gallery.previous", None),
+            // The page scrolls the surface by its own height: one panel.
+            "scroll_down" => ("surface.scrollDown", None),
+            "scroll_up" => ("surface.scrollUp", None),
             "pause" => ("media.pause", Some(MediaState::Paused)),
             _ => ("media.play", Some(MediaState::Playing)),
         };

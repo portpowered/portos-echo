@@ -60,6 +60,8 @@ pub enum PageReport {
     Media(Media),
     /// `echo.gallery`: the user moved a gallery by touch.
     Gallery(GalleryMoved),
+    /// `echo.scroll`: the user scrolled the surface; it counts as a touch.
+    Scroll,
 }
 
 impl PageReport {
@@ -70,6 +72,7 @@ impl PageReport {
             Self::Close => "echo.close",
             Self::Media(_) => "echo.media",
             Self::Gallery(_) => "echo.gallery",
+            Self::Scroll => "echo.scroll",
         }
     }
 
@@ -77,7 +80,7 @@ impl PageReport {
     #[must_use]
     pub fn context(&self) -> Map<String, Value> {
         let value = match self {
-            Self::Rendered | Self::Close => Ok(Value::Object(Map::new())),
+            Self::Rendered | Self::Close | Self::Scroll => Ok(Value::Object(Map::new())),
             Self::Media(media) => serde_json::to_value(media),
             Self::Gallery(moved) => serde_json::to_value(moved),
         };
@@ -99,6 +102,7 @@ impl PageReport {
             "echo.close" => serde_json::from_value::<Empty>(context).map(|_| Self::Close),
             "echo.media" => serde_json::from_value(context).map(Self::Media),
             "echo.gallery" => serde_json::from_value(context).map(Self::Gallery),
+            "echo.scroll" => serde_json::from_value::<Empty>(context).map(|_| Self::Scroll),
             other => return Some(Err(format!("unknown page report `{other}`"))),
         };
         Some(report.map_err(|error| format!("{}: {error}", action.name)))

@@ -19,6 +19,12 @@
     --a2ui-color-border: #3a4766;
     --a2ui-font-size: 24px;
     --a2ui-font-scale: 1.2;
+    /* web_core derives its heading sizes at the root, from a 16 px base, which
+       puts h3 under the body text; on the surface h1 to h3 step down from
+       40 px to the 28 px title size, all above the 24 px body. */
+    --a2ui-font-size-2xl: 40px;
+    --a2ui-font-size-xl: 34px;
+    --a2ui-font-size-l: 28px;
     /* A header picture is one of a row across the 600 px screen: tall enough
        to see, with room left for a caption. */
     --a2ui-image-header-size: 240px;
@@ -41,6 +47,11 @@
 }
 .pack-surface[hidden] {
     display: none;
+}
+/* The Echo's Text variants (src/a2ui/text.ts): web_core draws h1 to h3 at the
+   2xl, xl and l sizes above; strong is body text in bold, for an unread email. */
+.pack-surface .a2ui-text-strong {
+    font-weight: 700;
 }
 .pack-surface > a2ui-surface {
     display: block;

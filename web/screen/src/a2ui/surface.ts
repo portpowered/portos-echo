@@ -25,6 +25,7 @@ import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
 import { measure, place } from "./place";
+import { echoTextComponents } from "./text";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 
 export const EVENT = "a2ui";
@@ -43,6 +44,13 @@ const COVERED = new Set([
 ]);
 const IDLE = new Set(["ready", "connected"]);
 const GALLERY_TAG = "echo-gallery";
+/** Voice paging (`screen_control` `scroll_down` and `scroll_up`). */
+const SCROLLS: Record<string, number> = {
+    "surface.scrollDown": 1,
+    "surface.scrollUp": -1,
+};
+/** A scroll is reported at once, then at most this often while it goes on. */
+const SCROLL_REPORT_MS = 5000;
 
 /** The events URL with the A2UI opt-in, as `mouth=1` opts into lip sync. */
 export function a2uiEvents(events: string): string {
@@ -65,12 +73,16 @@ export function a2uiSettings(actions: string): string {
     return url.href;
 }
 
-/** The basic catalog without `openUrl`: the screen has no browser. */
+/** The basic catalog without `openUrl`, the screen has no browser, and with
+ *  the Echo's Text variants (`./text`). */
 export function screenCatalog() {
     const functions = [...basicCatalog.functions]
         .filter(([name]) => name !== "openUrl")
         .map(([, implementation]) => implementation);
-    return basicCatalog.copyWith({ functions });
+    return basicCatalog.copyWith({
+        functions,
+        components: echoTextComponents(),
+    });
 }
 
 type Outbound = Parameters<OutboundMessageListener>[0];
@@ -119,6 +131,15 @@ export function wire(message: Outbound): Body | undefined {
         };
     // callAgentFunction is refused in the first cut.
     return undefined;
+}
+
+/** Scroll the open surface by one panel height; true when it moved. */
+function scrollPanel(node: HTMLElement, direction: number): boolean {
+    const panel = node.querySelector<HTMLElement>("a2ui-surface");
+    if (!panel) return false;
+    const before = panel.scrollTop;
+    panel.scrollTop = before + direction * panel.clientHeight;
+    return panel.scrollTop !== before;
 }
 
 /** Wait until every Lit element under `node` has drawn; rejects on a fault. */
@@ -265,6 +286,19 @@ export function mountA2ui(
         node.addEventListener(FAILED_EVENT, (event) =>
             fail(id, new Error(String(detail(event).message))),
         );
+        // A scroll counts as a touch for the idle close: the bridge hears the
+        // first scroll at once, then one report per SCROLL_REPORT_MS.
+        let scrolled = -Infinity;
+        node.addEventListener(
+            "scroll",
+            () => {
+                const now = performance.now();
+                if (now - scrolled < SCROLL_REPORT_MS) return;
+                scrolled = now;
+                report("echo.scroll", id);
+            },
+            true,
+        );
     }
     function show(surface: SurfaceModel): void {
         // The catalog's styles go in with the first surface, not at mount.
@@ -370,19 +404,22 @@ export function mountA2ui(
         }
     }
     // The bridge's own renderer functions (design 4.4): a voice "next" or
-    // "previous" for the gallery, "pause" or "play" for the surface's media.
-    // Answered here, never by web_core.
+    // "previous" for the gallery, "pause" or "play" for the surface's media,
+    // "scroll down" or "scroll up" for a long page. Answered here, never by
+    // web_core.
     function ownFunction(call: Body): boolean {
         const name = (call.callFunction as Body | undefined)?.["@call"];
         const step = { "gallery.next": 1, "gallery.previous": -1 }[
             String(name)
         ];
-        if (!step && name !== "media.pause" && name !== "media.play")
+        const scroll = SCROLLS[String(name)];
+        if (!step && !scroll && name !== "media.pause" && name !== "media.play")
             return false;
         const surfaceId = String(call.surfaceId);
         const node = open?.id === surfaceId ? open.node : undefined;
         let value = !!node;
-        if (node && step)
+        if (node && scroll) value = scrollPanel(node, scroll);
+        else if (node && step)
             value =
                 node.querySelector<EchoGallery>(GALLERY_TAG)?.step(step) ??
                 false;
