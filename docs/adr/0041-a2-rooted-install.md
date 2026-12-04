@@ -75,6 +75,16 @@ bundle and screen APK. Updates require those assets to match byte for byte so bo
 their dependencies. Boot owns candidate readiness and the three-tries policy. Setup checks the boot journal and
 observed core identity before reporting the requested version as running.
 
+Setup runs an update with the staged candidate's own installer (`STAGE/bin/echo-bridge install --host update STAGE`),
+as receive-stage and repair already do; rollback and uninstall still run the installed `bin/boot`. So an installed
+installer never has to understand a newer bundle layout. The rotation copies no release: it renames the staged
+executable into the rotation directory, then changes slots with `renameat2(RENAME_EXCHANGE)` (an update swaps the
+candidate into `current` and the old current into `previous`; a rollback swaps `previous` into `current`). `bin/current`
+names a whole release at every step, and a failed step undoes the applied swaps in reverse and returns the candidate to
+its stage. The release that leaves both slots is freed only after the receipt commits and `bin/boot` is re-linked. The
+peak extra space on `/data` is the staged release itself; setup checks that much plus a 64 MiB margin before staging.
+A filesystem without `RENAME_EXCHANGE` is refused before any slot moves.
+
 Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
 fork hook and hands back the latest private state and home data if the fork copy still matches its
 takeover preimage. The original fork configuration and launcher are retained. Uninstall leaves private

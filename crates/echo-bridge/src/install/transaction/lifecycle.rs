@@ -10,6 +10,8 @@ mod handback;
 mod retire;
 pub(super) use handback::record_fork_data;
 mod rotation;
+#[cfg(all(test, target_os = "linux"))]
+pub(in crate::install) use rotation::faults;
 
 pub(in crate::install) trait Lifecycle: System {
     fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>>;

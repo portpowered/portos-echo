@@ -16,7 +16,7 @@ fn assert_retired_asset(fixture: &Fixture) {
 
 /// Install release A as its own installer left it: the native slots plus the
 /// shared codex asset that only A's manifest listed.
-fn install_release_a(fixture: &mut Fixture, screen: &[u8]) {
+pub(super) fn install_release_a(fixture: &mut Fixture, screen: &[u8]) {
     fs::remove_file(fixture.path(format!("{START}/bin/next"))).unwrap();
     stage_c1(fixture, "0.2.0", screen);
     assert_eq!(fixture.call_staged(false, true), Ok("installed"));

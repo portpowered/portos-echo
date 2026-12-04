@@ -9,6 +9,7 @@ mod device_roles;
 mod native;
 mod recarry;
 mod repair;
+mod slot_moves;
 
 impl Lifecycle for Fake {
     fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>> {

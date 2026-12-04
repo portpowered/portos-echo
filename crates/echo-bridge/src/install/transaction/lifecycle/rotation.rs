@@ -9,12 +9,9 @@ use super::{
     payload::Release, save, selection, slot,
 };
 
-const ITEMS: [(&str, u32); 4] = [
-    (layout::CURRENT, 0o755),
-    (layout::PREVIOUS, 0o755),
-    ("current.sha256", 0o600),
-    ("previous.sha256", 0o600),
-];
+/// Slot digests in the installer directory. They are a few bytes each, so
+/// prepare backs them up by copy; release files are never copied.
+const DIGESTS: [&str; 2] = ["current.sha256", "previous.sha256"];
 
 pub(super) fn update(
     files: &Files<'_>,
@@ -122,6 +119,38 @@ struct Rotation {
     operation: Operation,
 }
 
+/// One reversible step of a commit. Both are single atomic directory
+/// operations on `/data`; neither writes file contents.
+#[derive(Clone, Copy)]
+enum Move<'a> {
+    Exchange(&'a Path, &'a Path),
+    Rename(&'a Path, &'a Path),
+}
+
+impl Move<'_> {
+    fn apply(self) -> Result<()> {
+        fault()?;
+        match self {
+            Self::Exchange(first, second) => files::exchange(first, second),
+            Self::Rename(from, to) => files::rename(from, to),
+        }
+    }
+
+    fn undo(self) -> Result<()> {
+        match self {
+            Self::Exchange(first, second) => files::exchange(first, second),
+            Self::Rename(from, to) => files::rename(to, from),
+        }
+    }
+}
+
+// Rotation peak on /data (computed, see docs/program/baselines.md):
+//   new bytes = one staged bridge (already on /data before the update starts)
+//             + two digest files and their backups (64 bytes each).
+// The staged bridge is renamed into the installer directory, and the slots
+// change by rename-exchange, so no release file is ever copied. The release
+// that leaves both slots is freed only after the receipt commits (and, when it
+// is `bin/boot`, after boot is re-linked to the retained release).
 fn rotate(
     files: &Files<'_>,
     ops: &mut impl Lifecycle,
@@ -130,14 +159,28 @@ fn rotate(
     change: &Rotation,
 ) -> Result<Outcome> {
     let work = p.work.join("rotation");
+    let next = work.join(layout::NEXT);
+    let current = p.bin.join(layout::CURRENT);
+    let previous = p.bin.join(layout::PREVIOUS);
+    let mut slots = Slots {
+        work: &work,
+        plan: plan(change, &next, &current, &previous)?,
+        done: Vec::new(),
+    };
     park(files, ops)?;
-    if let Err(error) = prepare(files, p, &work, change) {
-        files::remove(&work)?;
-        ops.resume(files)?;
-        return Err(error);
-    }
-    if let Err(error) = commit(files, ops, p, &work, active, change) {
-        restore(files, p, &work, active)
+    let moved = match prepare(files, p, &work, change) {
+        Ok(moved) => moved,
+        Err((error, moved)) => {
+            return_candidate(&work, change, moved)?;
+            files::remove(&work)?;
+            ops.resume(files)?;
+            return Err(error);
+        }
+    };
+    if let Err(error) = commit(files, ops, p, active, change, &mut slots) {
+        restore(files, p, active, &slots)
+            .and_then(|()| return_candidate(&work, change, moved))
+            .and_then(|()| files::remove(&work))
             .and_then(|()| ops.resume(files))
             .map_err(|_| "slot restoration incomplete; retain installer recovery record")?;
         return Err(error);
@@ -156,68 +199,123 @@ fn rotate(
     Ok(Outcome::Rotated(change.version.clone()))
 }
 
-fn item(p: &Paths, index: usize) -> PathBuf {
-    let (name, mode) = ITEMS[index];
-    if mode == 0o755 {
-        p.bin.join(name)
-    } else {
-        p.work.join(name)
-    }
+/// The slot moves for a change. `bin/current` names a whole, link-checked
+/// release before and after every move, so a supervisor started after a crash
+/// at any point still finds one; `bin/previous` is the retained release or
+/// briefly the release being replaced. The replaced release waits in `next`
+/// inside the rotation directory for restore.
+fn plan<'a>(change: &Rotation, next: &'a Path, current: &'a Path, previous: &'a Path) -> Result<Vec<Move<'a>>> {
+    Ok(match (change.operation, &change.retain) {
+        // current := candidate; previous := the old current.
+        (Operation::Update, Some((Slot::Current, _, _))) => vec![
+            Move::Exchange(next, current),
+            if files::exists(previous)? {
+                Move::Exchange(next, previous)
+            } else {
+                Move::Rename(next, previous)
+            },
+        ],
+        // current := candidate; previous stays the retained release.
+        (Operation::Update, Some((Slot::Previous, _, _))) => vec![Move::Exchange(next, current)],
+        // current := previous; the old current leaves both slots.
+        (Operation::Rollback, None) => vec![Move::Exchange(previous, current), Move::Rename(previous, next)],
+        _ => return Err("invalid slot rotation"),
+    })
 }
 
-fn prepare(files: &Files<'_>, p: &Paths, work: &Path, change: &Rotation) -> Result<()> {
+/// Stages the candidate and the digests. Slot names in `bin` are untouched, so
+/// a crash here leaves both slots bootable. Returns whether the candidate was
+/// moved out of its stage (restored on failure).
+fn prepare(
+    files: &Files<'_>,
+    p: &Paths,
+    work: &Path,
+    change: &Rotation,
+) -> std::result::Result<bool, (&'static str, bool)> {
+    let mut moved = false;
+    prepare_staged(files, p, work, change, &mut moved).map_err(|error| (error, moved))?;
+    Ok(moved)
+}
+
+fn prepare_staged(files: &Files<'_>, p: &Paths, work: &Path, change: &Rotation, moved: &mut bool) -> Result<()> {
     files.directory(work, ROOT, 0o700)?;
+    probe_exchange(files, work)?;
     let backup = work.join("backup");
     files.directory(&backup, ROOT, 0o700)?;
-    for (index, (name, mode)) in ITEMS.into_iter().enumerate() {
-        let original = item(p, index);
+    for name in DIGESTS {
+        let original = p.work.join(name);
         if files::exists(&original)? {
-            files.copy(files.trusted_file(&original)?, &backup.join(name), ROOT, mode)?;
+            files.copy(files.trusted_file(&original)?, &backup.join(name), ROOT, 0o600)?;
         }
     }
-    files.copy(
-        files.trusted_file(&change.candidate)?,
-        &work.join(layout::NEXT),
-        ROOT,
-        0o755,
-    )?;
-    if files::digest(files.trusted_file(&work.join(layout::NEXT))?)? != change.digest {
-        return Err("candidate changed while staging");
+    if change.operation == Operation::Update {
+        *moved = files.move_in(&change.candidate, &work.join(layout::NEXT), ROOT, 0o755)?;
+        if files::digest(files.trusted_file(&work.join(layout::NEXT))?)? != change.digest {
+            return Err("candidate changed while staging");
+        }
     }
-    files.write(&work.join("current.sha256"), change.digest.as_bytes(), ROOT, 0o600)?;
-    if let Some((slot, digest, _)) = &change.retain {
-        files.copy(
-            files.trusted_file(&backup.join(slot.name()))?,
-            &work.join(layout::PREVIOUS),
-            ROOT,
-            0o755,
-        )?;
-        files.write(&work.join("previous.sha256"), digest.as_bytes(), ROOT, 0o600)?;
+    files.write(&work.join(DIGESTS[0]), change.digest.as_bytes(), ROOT, 0o600)?;
+    if let Some((_, digest, _)) = &change.retain {
+        files.write(&work.join(DIGESTS[1]), digest.as_bytes(), ROOT, 0o600)?;
     }
     Ok(())
+}
+
+/// Refuses before any slot moves when `/data` cannot swap two names atomically.
+fn probe_exchange(files: &Files<'_>, work: &Path) -> Result<()> {
+    let (first, second) = (work.join("probe.a"), work.join("probe.b"));
+    files.write(&first, b"a", ROOT, 0o600)?;
+    files.write(&second, b"b", ROOT, 0o600)?;
+    let swapped = files::exchange(&first, &second)
+        .and_then(|()| files::read_text(files.trusted_file(&first)?, 1))
+        .is_ok_and(|text| text == "b");
+    files::remove(&first)?;
+    files::remove(&second)?;
+    swapped
+        .then_some(())
+        .ok_or("data filesystem cannot exchange paths atomically")
+}
+
+/// Puts a candidate moved in by prepare back into its stage.
+fn return_candidate(work: &Path, change: &Rotation, moved: bool) -> Result<()> {
+    let next = work.join(layout::NEXT);
+    if moved && files::exists(&next)? && !files::exists(&change.candidate)? {
+        files::rename(&next, &change.candidate)?;
+    }
+    Ok(())
+}
+
+/// The rotation directory, the planned slot moves and those already applied.
+struct Slots<'a> {
+    work: &'a Path,
+    plan: Vec<Move<'a>>,
+    done: Vec<Move<'a>>,
 }
 
 fn commit(
     files: &Files<'_>,
     ops: &mut impl Lifecycle,
     p: &Paths,
-    work: &Path,
     active: &Receipt,
     change: &Rotation,
+    slots: &mut Slots<'_>,
 ) -> Result<()> {
     let _pending = begin(files, p, active, change.operation, Step::Rotation)?;
-    let next = p.bin.join(layout::NEXT);
-    files::rename(&work.join(layout::NEXT), &next)?;
-    files::rename(&next, &p.bin.join(layout::CURRENT))?;
-    for (index, (name, _)) in ITEMS.into_iter().enumerate().skip(1) {
-        let path = item(p, index);
-        let staged = work.join(name);
+    for step in slots.plan.clone() {
+        step.apply()?;
+        slots.done.push(step);
+    }
+    for name in DIGESTS {
+        fault()?;
+        let path = p.work.join(name);
+        let staged = slots.work.join(name);
         if files::exists(&staged)? {
             files::rename(&staged, &path)?;
         } else {
             files::remove(&path)?;
         }
     }
+    fault()?;
     ops.step(Step::Rotation, false)?;
     let mut receipt = active.clone();
     receipt.operation = change.operation;
@@ -226,20 +324,64 @@ fn commit(
     save(files, p, &receipt)
 }
 
-fn restore(files: &Files<'_>, p: &Paths, work: &Path, active: &Receipt) -> Result<()> {
+fn restore(files: &Files<'_>, p: &Paths, active: &Receipt, slots: &Slots<'_>) -> Result<()> {
     let mut restoring = active.clone();
     restoring.phase = super::Phase::Restoring;
     restoring.in_flight = Some(Step::Rotation);
     save(files, p, &restoring)?;
-    for (index, (name, _)) in ITEMS.into_iter().enumerate() {
-        let prior = work.join("backup").join(name);
+    for step in slots.done.iter().rev() {
+        step.undo()?;
+    }
+    for name in DIGESTS {
+        let prior = slots.work.join("backup").join(name);
         if files::exists(&prior)? {
-            files::rename(&prior, &item(p, index))?;
+            files::rename(&prior, &p.work.join(name))?;
         } else {
-            files::remove(&item(p, index))?;
+            files::remove(&p.work.join(name))?;
         }
     }
     files::remove(&p.bin.join(layout::NEXT))?;
-    save(files, p, active)?;
-    files::remove(work)
+    save(files, p, active)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(in crate::install) mod faults {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Steps left before the seeded fault; `None` disables it.
+        static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+        /// `true` panics (a crash: nothing restores), `false` returns an error.
+        static CRASH: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(in crate::install) fn seed(after: Option<usize>, crash: bool) {
+        LEFT.with(|left| left.set(after));
+        CRASH.with(|value| value.set(crash));
+    }
+
+    pub(super) fn hit() -> echo_boot::Result<()> {
+        let fire = LEFT.with(|left| match left.get() {
+            Some(0) => {
+                left.set(None);
+                true
+            }
+            Some(count) => {
+                left.set(Some(count - 1));
+                false
+            }
+            None => false,
+        });
+        if !fire {
+            return Ok(());
+        }
+        assert!(!CRASH.with(Cell::get), "seeded rotation crash");
+        Err("seeded rotation fault")
+    }
+}
+
+fn fault() -> Result<()> {
+    #[cfg(all(test, target_os = "linux"))]
+    faults::hit()?;
+    Ok(())
 }

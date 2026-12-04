@@ -1,0 +1,145 @@
+//! A2 update: the staged candidate installs itself.
+use super::super::{
+    Scratch, clean_stage,
+    disk_preflight::{MARGIN, free, staged_bytes},
+    guide_installed,
+};
+use super::{PROTECTED_LOCAL, configure_private, create_stage, deadline, require_root, resume_supervisor, started};
+use crate::{
+    Cancellation, Failure, Result,
+    adb::Adb,
+    cli::{InstallPath, Options},
+    integrity::OfflineBundle,
+    setup::Prompt,
+};
+use echo_contracts::secret::Secret;
+
+pub(in crate::install) async fn update(
+    adb: &Adb,
+    scratch: &Scratch,
+    bundle: &OfflineBundle,
+    options: &Options,
+    key: Option<&Secret<String>>,
+    setup: (impl FnMut(&Prompt) -> Result<()>, impl FnMut() -> Result<()>),
+    cancelled: &Cancellation,
+) -> Result<String> {
+    cancelled.until(async { Ok(()) }).await?;
+    if adb.owner() != InstallPath::A2 {
+        return Err(Failure("native_update_requires_owner"));
+    }
+    require_root(adb).await?;
+    let deadline = deadline(options)?;
+    if key.is_some() {
+        let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
+        if connection.auth_mode() != super::super::api_key::AuthMode::ApiKey {
+            return Err(Failure("api_key_mode_required"));
+        }
+    }
+    if free(adb, options, cancelled).await? < update_bytes(bundle)? {
+        return Err(Failure("insufficient_device_space"));
+    }
+    let stage = create_stage(adb, scratch).await?;
+    let operation = apply_update(adb, bundle, scratch, &stage).await;
+    clean_stage(adb, &stage).await.and(operation)?;
+    if key.is_some() {
+        configure_private(adb, scratch, options, key, deadline).await?;
+    }
+    resume_supervisor(adb).await?;
+    started(adb, &bundle.version, deadline).await?;
+    guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
+    Ok(bundle.version.clone())
+}
+
+/// The free `/data` an update needs. The candidate moves its staged bridge
+/// into the slots by rename and swaps slots with `RENAME_EXCHANGE`, so the
+/// peak is the host stage (bridge, CA, manifest, example config) plus the
+/// shared margin, which covers the digest files, receipt and private config.
+/// The release that leaves the slots is freed only after the receipt commits.
+fn update_bytes(bundle: &OfflineBundle) -> Result<u64> {
+    staged_bytes(bundle)?
+        .checked_add(MARGIN)
+        .ok_or(Failure("device_space_unverified"))
+}
+
+async fn apply_update(adb: &Adb, bundle: &OfflineBundle, scratch: &Scratch, stage: &str) -> Result<()> {
+    let staged = format!("{stage}/bundle");
+    if bundle.native {
+        super::super::stage::native(adb, &bundle.root, &scratch.0, stage, None, None).await?;
+    } else {
+        adb.push(&bundle.root, &staged).await?;
+        adb.shell(&format!("chmod 755 '{staged}/bin/echo-bridge'")).await?;
+    }
+    // The staged release installs itself, as receive-stage and repair already
+    // run it as root. An installed installer older than the bridge-only release
+    // (#461) requires `bin/codex-app-server` in every stage and copies whole
+    // slots; the candidate's own installer moves the stage into place and
+    // swaps slots without copying. Rollback and uninstall still go through
+    // the installed `bin/boot`.
+    let output = adb
+        .shell(&update_command(stage, &staged))
+        .await
+        .map_err(|_| Failure("a2_update_failed"))?;
+    if output == format!("parked {}\n", bundle.version) || output == format!("unchanged {}\n", bundle.version) {
+        return Ok(());
+    }
+    Err(Failure("a2_update_failed"))
+}
+
+/// Runs the staged candidate's installer on its own private stage. The stage
+/// is the root-only directory setup created under the protected `/data/local`;
+/// the candidate must be a regular file with a single link.
+fn update_command(stage: &str, staged: &str) -> String {
+    let candidate = format!("{staged}/bin/echo-bridge");
+    format!(
+        "set -e; test ! -L '{stage}' && test -d '{stage}' \
+        && test \"$(stat -c %u:%a '{stage}')\" = 0:700 || exit 1; {PROTECTED_LOCAL}; \
+        test ! -L '{candidate}' && test -f '{candidate}' && test \"$(stat -c %h '{candidate}')\" = 1 || exit 1; \
+        exec '{candidate}' install --host update '{staged}'"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a2_update_needs_one_staged_release_and_the_margin() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let scratch = Scratch::create().map_err(|_| "update preflight scratch")?;
+        let root = scratch.0.join("bundle");
+        for (name, size) in [
+            ("MANIFEST", 1),
+            ("bin/echo-bridge", 1000),
+            ("bin/cacert.pem", 10),
+            ("examples/bridge.echo.toml", 100),
+            ("bin/codex-app-server", 5000),
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().ok_or("missing member parent")?)?;
+            fs::write(path, vec![0; size])?;
+        }
+        let mut bundle = OfflineBundle {
+            root,
+            native: true,
+            version: "0.2.0".into(),
+        };
+        assert_eq!(update_bytes(&bundle), Ok(1111 + MARGIN));
+        bundle.native = false;
+        assert_eq!(update_bytes(&bundle), Ok(6111 + MARGIN));
+        Ok(())
+    }
+
+    #[test]
+    fn a2_update_runs_the_staged_candidate_on_its_private_stage() {
+        let command = update_command("/data/local/echo-setup-1", "/data/local/echo-setup-1/bundle");
+        assert!(
+            command.starts_with("set -e; test ! -L '/data/local/echo-setup-1' && test -d '/data/local/echo-setup-1'")
+        );
+        assert!(command.contains("= 0:700 || exit 1; test ! -L /data/local;"));
+        assert!(command.contains("test \"$(stat -c %h '/data/local/echo-setup-1/bundle/bin/echo-bridge')\" = 1"));
+        assert!(command.ends_with(
+            "exec '/data/local/echo-setup-1/bundle/bin/echo-bridge' install --host update '/data/local/echo-setup-1/bundle'"
+        ));
+        assert!(!command.contains("bin/boot"));
+    }
+}

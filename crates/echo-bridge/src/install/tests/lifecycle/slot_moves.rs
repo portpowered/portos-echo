@@ -1,0 +1,180 @@
+//! T3: update and rollback move releases between slots by rename and
+//! rename-exchange. No release is copied, a crash at any step leaves a bootable
+//! `bin/current`, and a failed step puts every name back.
+use std::{
+    os::unix::fs::MetadataExt as _,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
+use super::*;
+use crate::install::transaction::lifecycle::faults;
+
+const UPDATE: Action<'static> = Action::Update("/data/local/stage");
+/// Fault points in an update that retains `current` over an existing
+/// `previous`: two exchanges, two digest renames, the rotation step.
+const UPDATE_STEPS: usize = 5;
+
+fn screen(name: &str) -> Vec<u8> {
+    native::apk_signer_fixture(1, name.as_bytes())
+}
+
+fn ino(fixture: &Fixture, name: &str) -> u64 {
+    fs::metadata(fixture.path(name)).unwrap().ino()
+}
+
+/// Release A installed and running, then release B updated over it, so both
+/// slots hold a release and `bin/boot` links the retained one.
+fn two_releases() -> Fixture {
+    let mut fixture = Fixture::new(false);
+    fs::remove_file(fixture.path(format!("{START}/bin/next"))).unwrap();
+    stage_c1(&fixture, "0.2.0", &screen("A"));
+    assert_eq!(fixture.call_staged(false, true), Ok("installed"));
+    running(&fixture, "A");
+    stage_c1(&fixture, "0.2.1", &screen("B"));
+    assert_eq!(public_action(&mut fixture, UPDATE, false), Ok("promoted 0.2.1".into()));
+    running(&fixture, "B");
+    assert_eq!(boot_links(&fixture), Some("previous"));
+    fixture
+}
+
+fn running(fixture: &Fixture, release: &str) {
+    seed_selection(fixture.root.path(), "current", false, 0);
+    fixture.write("installed-screen.apk", &screen(release));
+}
+
+/// What `boot run` requires of a slot before it executes it.
+fn bootable(fixture: &Fixture, slot: &str) -> Vec<u8> {
+    let bin = fixture.path(format!("{START}/bin"));
+    let meta = fs::symlink_metadata(bin.join(slot)).unwrap();
+    assert!(meta.is_file(), "{slot}");
+    assert_eq!(meta.mode() & 0o7022, 0, "{slot}");
+    assert_eq!(meta.mode() & 0o111, 0o111, "{slot}");
+    let same = |other: &str| {
+        fs::symlink_metadata(bin.join(other)).is_ok_and(|link| link.dev() == meta.dev() && link.ino() == meta.ino())
+    };
+    assert!(layout::release_links_allowed(slot, meta.nlink(), same), "{slot}");
+    fs::read(bin.join(slot)).unwrap()
+}
+
+fn release(name: &str) -> Vec<u8> {
+    crate::screen_apk::fixture_record(&screen(name))
+}
+
+#[test]
+fn t3_a2_rotation_crash_at_each_step_leaves_a_bootable_current() {
+    for step in 0..UPDATE_STEPS {
+        let mut fixture = two_releases();
+        stage_c1(&fixture, "0.2.2", &screen("C"));
+        faults::seed(Some(step), true);
+        let crashed = catch_unwind(AssertUnwindSafe(|| public_action(&mut fixture, UPDATE, false)));
+        faults::seed(None, false);
+        assert!(crashed.is_err(), "step {step} did not crash");
+        let current = bootable(&fixture, "current");
+        assert!([release("B"), release("C")].contains(&current), "step {step}");
+        let previous = bootable(&fixture, "previous");
+        assert!([release("A"), release("B")].contains(&previous), "step {step}");
+        assert_ne!(current, previous, "step {step}");
+        // `bin/boot` is never a slot; it still holds a whole release.
+        let boot = fs::read(fixture.path(format!("{START}/bin/boot"))).unwrap();
+        assert!([release("A"), release("B")].contains(&boot), "step {step}");
+    }
+}
+
+#[test]
+fn t3_a2_rotation_restore_reverses_every_slot_move() {
+    let mut fixture = two_releases();
+    stage_c1(&fixture, "0.2.2", &screen("C"));
+    let before = snapshot(fixture.root.path());
+    let inodes = ["bin/current", "bin/previous", "bin/boot"].map(|name| ino(&fixture, &format!("{START}/{name}")));
+    for step in 0..UPDATE_STEPS {
+        faults::seed(Some(step), false);
+        assert_eq!(
+            action(&mut fixture, UPDATE),
+            Err("seeded rotation fault"),
+            "step {step}"
+        );
+        faults::seed(None, false);
+        assert_eq!(snapshot(fixture.root.path()), before, "step {step}");
+        let after = ["bin/current", "bin/previous", "bin/boot"].map(|name| ino(&fixture, &format!("{START}/{name}")));
+        assert_eq!(after, inodes, "step {step}");
+    }
+    // The rollback plan: one exchange, one rename, the digests and the step.
+    for step in 0..UPDATE_STEPS {
+        faults::seed(Some(step), false);
+        assert_eq!(
+            action(&mut fixture, Action::Rollback),
+            Err("seeded rotation fault"),
+            "rollback {step}"
+        );
+        faults::seed(None, false);
+        assert_eq!(snapshot(fixture.root.path()), before, "rollback {step}");
+    }
+}
+
+#[test]
+fn t3_a2_rotation_moves_releases_without_copies() {
+    let mut fixture = two_releases();
+    stage_c1(&fixture, "0.2.2", &screen("C"));
+    let candidate = ino(&fixture, "data/local/stage/bin/echo-bridge");
+    let old_current = ino(&fixture, &format!("{START}/bin/current"));
+    assert_eq!(public_action(&mut fixture, UPDATE, false), Ok("promoted 0.2.2".into()));
+    assert_eq!(ino(&fixture, &format!("{START}/bin/current")), candidate);
+    assert_eq!(ino(&fixture, &format!("{START}/bin/previous")), old_current);
+    assert!(!fixture.path("data/local/stage/bin/echo-bridge").exists());
+    assert!(!fixture.path(format!("{START}/bin/.install/rotation")).exists());
+    assert_eq!(boot_links(&fixture), Some("previous"));
+    assert_eq!(bootable(&fixture, "previous"), release("B"));
+
+    running(&fixture, "C");
+    let restored = ino(&fixture, &format!("{START}/bin/previous"));
+    assert_eq!(
+        public_action(&mut fixture, Action::Rollback, false),
+        Ok("promoted 0.2.1".into())
+    );
+    assert_eq!(ino(&fixture, &format!("{START}/bin/current")), restored);
+    assert!(!fixture.path(format!("{START}/bin/previous")).exists());
+    assert_eq!(boot_links(&fixture), Some("current"));
+}
+
+#[test]
+fn t3_a2_update_from_update4_shaped_install_moves_the_bridge_only_release() {
+    let mut fixture = Fixture::new(false);
+    bridge_only::install_release_a(&mut fixture, &screen("A"));
+    assert!(fixture.path(format!("{START}/bin/codex-app-server")).is_file());
+    stage_c1(&fixture, "0.2.1", &screen("B"));
+    assert!(!fixture.path("data/local/stage/bin/codex-app-server").exists());
+    let candidate = ino(&fixture, "data/local/stage/bin/echo-bridge");
+    let release_a = ino(&fixture, &format!("{START}/bin/current"));
+    assert_eq!(public_action(&mut fixture, UPDATE, false), Ok("promoted 0.2.1".into()));
+    assert_eq!(ino(&fixture, &format!("{START}/bin/current")), candidate);
+    assert_eq!(ino(&fixture, &format!("{START}/bin/previous")), release_a);
+    assert_eq!(boot_links(&fixture), Some("previous"));
+    // Release A still needs its asset: it stays until no slot runs A.
+    assert!(fixture.path(format!("{START}/bin/codex-app-server")).is_file());
+}
+
+#[test]
+fn t3_a2_update_refuses_a_candidate_that_fails_the_staged_checks() {
+    let mut fixture = two_releases();
+    let bin = fixture.path("data/local/stage/bin");
+    let stage = bin.join("echo-bridge");
+    for case in ["digest", "hard link", "symlink"] {
+        for name in ["echo-bridge", "second", "real"] {
+            let _ = fs::remove_file(bin.join(name));
+        }
+        stage_c1(&fixture, "0.2.2", &screen("C"));
+        match case {
+            "digest" => fs::write(&stage, b"changed after the manifest").unwrap(),
+            "hard link" => fs::hard_link(&stage, bin.join("second")).unwrap(),
+            _ => {
+                fs::rename(&stage, bin.join("real")).unwrap();
+                std::os::unix::fs::symlink(bin.join("real"), &stage).unwrap();
+            }
+        }
+        let before = snapshot(fixture.root.path());
+        assert!(action(&mut fixture, UPDATE).is_err(), "{case}");
+        assert_eq!(snapshot(fixture.root.path()), before, "{case}");
+        assert_eq!(bootable(&fixture, "current"), release("B"), "{case}");
+        assert_eq!(bootable(&fixture, "previous"), release("A"), "{case}");
+    }
+}

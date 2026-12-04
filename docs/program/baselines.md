@@ -457,6 +457,28 @@ bridge-only release ships no `codex-app-server`: it left `release.assets()`, so 
 previous slot's rollback; the T3 test `t3_b1_lifecycle_update_from_codex_release_keeps_its_asset_and_rolls_back`
 covers update and rollback.
 
+## A2 update peak on /data (2026-12-03)
+
+Computed, not measured on the device. S is the staged `echo-bridge`, C the release in `bin/current`, P the one in
+`bin/previous`. The stage is on `/data/local` before the transaction starts. Digest files and the receipt are a few
+bytes each.
+
+| Rotation | Extra bytes on `/data` at the peak |
+| --- | --- |
+| Before: copies (installed `bin/boot` ran the update) | S (stage) + C + P (backups) + S (copy into `next`) + C (copy of the retained slot) = 2S + 2C + P |
+| After: rename and rename-exchange (the staged candidate runs the update) | S (stage, moved into the slots by rename) |
+
+| Update | Before | After |
+| --- | ---: | ---: |
+| Update 4 (C = P ≈ 29 MB) to a main build (S ≈ 216 MB) | ≈ 520 MB | ≈ 216 MB |
+| The next update (C ≈ 216 MB, P ≈ 29 MB) | ≈ 890 MB | ≈ 216 MB |
+| Steady state (S = C = P ≈ 216 MB) | ≈ 1,080 MB | ≈ 216 MB |
+
+`echo-setup update` now refuses with `insufficient_device_space` unless `/data` has S plus the bundle's CA, `MANIFEST`
+and example config, plus the 64 MiB margin free: about 283 MB for a main build. The release that leaves both slots
+is freed after the receipt commits: the first update frees update 3 (≈ 29 MB). `bin/codex-app-server` (≈ 159 MB) stays
+while update 4 is the previous slot; removing it once no slot needs it is a follow-up.
+
 ## Milestones
 
 | Fact | Value | Measured |
