@@ -44,10 +44,9 @@ runs:
             arm_cache="$RUNNER_TEMP/echo-codex-armv7"
             printf 'arm-cache=%s\n' "$arm_cache" >> "$GITHUB_OUTPUT"
             ;;
-          build-host|test-sim*|test-unit-rust|test-unit-screen|e2e-a2ui)
-            # The host features change what the warm build compiles, so they key the cache too.
-            features=$(make --no-print-directory -s print-features | tr -c 'A-Za-z0-9\n' '_')
-            family="embed-host-$features"
+          build-host|test-sim*|test-unit-rust|test-unit-screen)
+            # The trailing dash keeps the key of the cache saved when a feature list was part of it.
+            family="embed-host-"
             ;;
           lint-rust|test-contract|test-concurrency|coverage)
             rust_group=$BUILD_TARGET
@@ -166,7 +165,7 @@ runs:
         tool: cargo-nextest@0.9.152
         fallback: none
     - name: Generated screen media tools
-      if: contains(fromJSON('["test-unit-rust","test-unit-screen","e2e-a2ui"]'), inputs.target)
+      if: contains(fromJSON('["test-unit-rust","test-unit-screen"]'), inputs.target)
       uses: ./.github/actions/screen-media
     - name: Documentation link checker
       if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)

@@ -65,7 +65,7 @@ SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))
 test-unit: test-unit-rust test-unit-python test-unit-screen
 
 test-unit-rust:
-	cargo nextest run --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
+	cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
 	if [ -z "$(NEXTEST_PARTITION)" ] || [ "$(NEXTEST_PARTITION)" = count:1/4 ]; then $(MAKE) test-alloc; fi
 
 test-alloc:
@@ -82,8 +82,10 @@ test-unit-python:
 	python -B -m unittest discover -v -s scripts -p test_package_cache.py
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
+# The A2UI e2e tests reuse the page bundle, bridge and generated packs that `npm test` prepared.
 test-unit-screen:
 	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi
+	$(MAKE) e2e-a2ui-tests
 
 .PHONY: codex-app-server
 codex-app-server:
@@ -98,15 +100,19 @@ test-contract:
 # The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
 # echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
 # a fake Live and runner provider. Screenshots of synthetic content land in web/screen/test-results.
-E2E_PACK := web/screen/test-results/e2e-pack
-.PHONY: e2e-a2ui
+# CI runs e2e-a2ui-tests inside test-unit-screen; the T5 checker tests below also run in
+# lint-self-tests and test-unit-python there.
+.PHONY: e2e-a2ui e2e-a2ui-tests
 e2e-a2ui:
 	cd web/screen && npm ci && npm run build
 	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture
-	rm -rf $(E2E_PACK)
-	sh scripts/make-template-screenpack.sh --version 0.3.0 --name default --out $(E2E_PACK)
-	cd web/screen && E2E_SCREEN_PACK="$(CURDIR)/$(E2E_PACK)/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
+	$(MAKE) e2e-a2ui-tests
 	python -B -m unittest discover -v -s scripts/e2e -p 'test_*.py'
+
+# The e2e tests alone, on a page bundle and bridge already built; the default pack is the shared
+# generated one (scripts/screen_fixture_packs.py).
+e2e-a2ui-tests:
+	packs=$$(python3 -B scripts/screen_fixture_packs.py) && cd web/screen && E2E_SCREEN_PACK="$$packs/0.3.0/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
 
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host
@@ -233,7 +239,7 @@ build-echo:
 		sh scripts/build-echo.sh $(ECHO_PACKAGES); \
 	fi
 
-ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract e2e-a2ui test-sim-suites test-sim-host test-concurrency build-host build-echo
+ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract test-sim-suites test-sim-host test-concurrency build-host build-echo
 
 .PHONY: prepare-codex-embed
 prepare-codex-embed:

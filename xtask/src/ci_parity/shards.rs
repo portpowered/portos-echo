@@ -21,8 +21,20 @@ pub(super) const CODEX: &str = "      - uses: actions/cache@0057852bfaa89a56745c
 pub(super) const NAMESPACE: &str = "      - name: Enable isolated Codex network namespace\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
 pub(super) const SANDBOX: &str = "      - name: Chromium sandbox user namespaces\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
 const EVIDENCE: &str = "      - name: Publish screen screenshot evidence\n        if: always()\n        id: screen-evidence\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: screen-evidence-${{ github.sha }}\n          path: |\n            web/screen/test-results/screenshots/**\n            web/screen/test-results/summary.txt\n          if-no-files-found: error\n";
-// The full-stack A2UI test keeps its own synthetic screenshots, never device images.
-pub(super) const E2E_EVIDENCE: &str = "      - name: Publish e2e screenshot evidence
+// The generated screen packs, cached under the key their builder prints: a hash of the packs'
+// sources, the generators' Python and the encoder, which the setup step provisions first. A hit
+// skips every pack build in the job; a miss builds them once for all its tests.
+const PACKS: &str = "      - name: Screen fixture pack key
+        id: screen-packs
+        run: echo \"key=$(python3 -B scripts/screen_fixture_packs.py --key)\" >> \"$GITHUB_OUTPUT\"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .cache/screen-packs
+          key: screen-packs-${{ runner.os }}-${{ steps.screen-packs.outputs.key }}
+";
+// The full-stack A2UI test, which test-unit-screen runs after the page tests, keeps its own
+// synthetic screenshots, never device images.
+const E2E_EVIDENCE: &str = "      - name: Publish e2e screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -67,7 +79,7 @@ pub(super) const MAKE_SPLITS: [&str; 11] = [
     "NEXTEST_SHARD = $(if $(NEXTEST_PARTITION),--partition $(NEXTEST_PARTITION) --no-tests=pass)\n",
     "SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))\n",
     "test-unit: test-unit-rust test-unit-python test-unit-screen\n",
-    "test-unit-rust:\n\tcargo nextest run --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)\n\tif [ -z \"$(NEXTEST_PARTITION)\" ] || [ \"$(NEXTEST_PARTITION)\" = count:1/4 ]; then $(MAKE) test-alloc; fi\n\n",
+    "test-unit-rust:\n\tcargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)\n\tif [ -z \"$(NEXTEST_PARTITION)\" ] || [ \"$(NEXTEST_PARTITION)\" = count:1/4 ]; then $(MAKE) test-alloc; fi\n\n",
     "test-alloc:\n\tcargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate\n\n",
     "test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components\n",
     "sim-prereqs:\n\tcargo build --locked -p echo-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)\n\tsh scripts/hassmic-host.sh stage \"$${CARGO_TARGET_DIR:-target}/debug/echo-bridge\"\n",
@@ -125,7 +137,7 @@ const FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.code
 const ARMV7_FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.armv7 != 'false'\n";
 
 // Defer the short gates until `build-host-workspace` ends, whatever its result.
-pub(super) const DEFERRED: [&str; 8] = [
+pub(super) const DEFERRED: [&str; 7] = [
     "format",
     "lint-shape",
     "lint-rules",
@@ -133,10 +145,9 @@ pub(super) const DEFERRED: [&str; 8] = [
     "lint-ci-parity",
     "test-contract",
     "test-concurrency",
-    "e2e-a2ui",
 ];
 // Deferred gates that test code, which a documentation-only change skips.
-pub(super) const DEFERRED_CODE: [&str; 3] = ["test-contract", "test-concurrency", "e2e-a2ui"];
+pub(super) const DEFERRED_CODE: [&str; 2] = ["test-contract", "test-concurrency"];
 
 pub(super) fn deferral(name: &str) -> &'static str {
     if name == "build-echo" {
@@ -214,8 +225,9 @@ pub(super) fn part(id: &str) -> String {
             header(id, id, 20, None) + &setup(id, false) + CODEX + NAMESPACE + run
         }
         "test-unit-screen" => {
-            let run = "make test-unit-python test-unit-screen";
-            header(id, id, 15, None) + &setup(id, false) + SCREEN + CHROMIUM + SANDBOX + &step(id, run) + EVIDENCE
+            let run = step(id, "make test-unit-python test-unit-screen");
+            let page = [SCREEN, CHROMIUM, SANDBOX, PACKS].concat();
+            header(id, id, 20, None) + &setup(id, false) + &page + &run + EVIDENCE + E2E_EVIDENCE
         }
         "build-host-workspace" => {
             header(id, id, 10, None) + &setup("build-host", false) + &step(id, "make build-host-workspace")

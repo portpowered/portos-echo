@@ -14,7 +14,6 @@ pub const GATES: &[(&str, &str)] = &[
     ("lint-self-tests", "lint-self-tests"),
     ("test-unit", "test-unit"),
     ("test-contract", "test-contract"),
-    ("e2e-a2ui", "e2e-a2ui"),
     ("test-sim-suites", "test-sim-suites"),
     ("test-sim-host", "test-sim-host"),
     ("test-concurrency", "test-concurrency"),
@@ -35,11 +34,7 @@ fn job(name: &str, target: &str) -> String {
     if let Some(block) = shards::single(name) {
         return block;
     }
-    let timeout = if matches!(name, "lint-self-tests" | "e2e-a2ui") {
-        20
-    } else {
-        10
-    };
+    let timeout = if name == "lint-self-tests" { 20 } else { 10 };
     let setup = if name == "build-echo" {
         [shards::CHECKOUT, shards::ARMV7_DOWNLOAD].concat()
     } else {
@@ -57,11 +52,6 @@ fn job(name: &str, target: &str) -> String {
     let step = format!("      - name: {name}\n");
     if matches!(name, "format" | "lint-scripts-web") {
         block = block.replace(&step, &format!("{}{step}", shards::SCREEN));
-    }
-    if name == "e2e-a2ui" {
-        let chromium = [shards::SCREEN, shards::CHROMIUM, shards::SANDBOX].concat();
-        block = block.replace(&step, &format!("{chromium}{step}"));
-        block.push_str(shards::E2E_EVIDENCE);
     }
     if name == "build-echo" {
         block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-${{ github.sha }}\n          path: target/armv7-linux-androideabi/release/echo-bridge\n          if-no-files-found: error\n");
