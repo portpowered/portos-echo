@@ -132,17 +132,29 @@ def first(found):
 
 
 def wake_video(rows, results):
-    # reply.played is the bridge's row for the reply's audio reaching the
-    # speaker; the device trace has no reply.started.
+    # reply.played marks the end of the turn, not the reply's audio: the bridge
+    # writes it after playback finished and the turn settled. The page resumes
+    # held media when the screen leaves speaking, so its media_resumed report
+    # may land before or after reply.played. Only the Wyoming journey writes
+    # reply.started; the device's voice path has no row for the reply's start,
+    # so there the resume is checked against the pause and the turn's reply.
     paused = named(rows, "a2ui.page", report="media_paused", reason="listening")
+    started = named(rows, "reply.started")
     played = named(rows, "reply.played")
     resumed = named(rows, "a2ui.page", report="media_resumed")
-    item(results, "media paused at listening, before the reply plays",
-         paused and played and first(paused) < first(played),
-         f"paused={len(paused)} played={len(played)}")
+    reply = started or played
+    item(results, "media paused at listening, before the reply",
+         paused and reply and first(paused) < first(reply),
+         f"paused={len(paused)} started={len(started)} played={len(played)}")
     item(results, "turn completed (reply.played)", played, f"played={len(played)}")
-    item(results, "media resumed after the reply",
-         resumed and played and resumed[-1][LINE] > first(played), f"resumed={len(resumed)}")
+    item(results, "media resumed after the pause",
+         resumed and paused and resumed[-1][LINE] > first(paused),
+         f"paused={len(paused)} resumed={len(resumed)}")
+    item(results, "reply start: " + ("traced" if started else "not traced"), True)
+    if started:
+        item(results, "media resumed after the reply started",
+             resumed and resumed[-1][LINE] > first(started),
+             f"started={len(started)} resumed={len(resumed)}")
 
 
 def video_end(rows, results):

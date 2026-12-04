@@ -67,13 +67,29 @@ function config({ wyoming, codexHome, home, extra, screen }) {
     ].join("\n");
 }
 
+/**
+ * Parse the bridge's JSONL trace as read while the bridge may still be
+ * writing it. Every newline-terminated line is a complete row and must parse.
+ * The text after the last newline is a row still being written: it counts
+ * only once it parses, and a later read picks it up otherwise.
+ */
+export function parseTrace(text) {
+    const lines = text.split("\n");
+    const tail = lines.pop() ?? "";
+    const rows = lines.filter(Boolean).map((line) => JSON.parse(line));
+    if (tail) {
+        try {
+            rows.push(JSON.parse(tail));
+        } catch {
+            // Partly written; the next read sees the whole row.
+        }
+    }
+    return rows;
+}
+
 /** Read the bridge's JSONL trace. */
 export async function readTrace(path) {
-    const text = await readFile(path, "utf8").catch(() => "");
-    return text
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
+    return parseTrace(await readFile(path, "utf8").catch(() => ""));
 }
 
 /**
