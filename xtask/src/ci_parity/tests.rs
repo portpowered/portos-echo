@@ -172,13 +172,9 @@ fn make_targets_of_split_gates_equal_their_parts() {
     }
 }
 #[test]
-fn codex_provisioning_cannot_be_removed_or_made_optional() {
+fn codex_namespace_cannot_be_removed_or_made_optional() {
     let (_, workflow) = fixture();
     let block = shards::part("test-unit-rust");
-    for replacement in ["", "        run: sh scripts/codex-app-server.sh || true\n"] {
-        let changed = block.replace("        run: sh scripts/codex-app-server.sh\n", replacement);
-        assert_job_rejected(&workflow, &block, &changed, "test-unit-rust");
-    }
     let namespace = "        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
     for replacement in [String::new(), format!("{namespace}        if: false\n")] {
         assert_job_rejected(
@@ -194,47 +190,38 @@ fn codex_provisioning_cannot_be_removed_or_made_optional() {
     }
 }
 #[test]
-fn codex_credentials_are_step_scoped_and_rust_make_reuses_the_pinned_release() {
+fn rust_and_sim_jobs_use_the_embedded_codex_without_credentials() {
     let (makefile, workflow) = fixture();
     assert_eq!(evaluate(&makefile, &workflow), Ok(()));
     let block = shards::part("test-unit-rust");
-    let token = "          GH_TOKEN: ${{ github.token }}\n";
-    let provision = "      - name: Provision verified Codex\n        env:\n";
-    let make = "      - name: test-unit-rust\n        env:\n";
-    let make_env = format!("{make}{token}          ECHO_CODEX_OFFLINE: '1'\n");
-    let override_pin = "          CODEX_RELEASE: rust-v0.0.1\n";
-    let pinned_key = "key: codex-${{ runner.os }}-${{ hashFiles('codex.release') }}";
-    let without_make_token = block.replace(&format!("{make}{token}"), make);
+    let sim = shared::expected_sim_action();
+    for text in [&block, &sim] {
+        assert!(
+            !text.contains("GH_TOKEN") && !text.contains("codex-app-server"),
+            "{text}"
+        );
+    }
+    let make = "      - name: test-unit-rust\n";
+    let standalone = "      - name: Provision verified Codex\n        run: sh scripts/codex-app-server.sh\n";
     for changed in [
-        block.replace(&format!("{provision}{token}"), provision),
-        without_make_token.clone(),
-        without_make_token.replace(
+        block.replace(make, &(standalone.to_owned() + make)),
+        block.replace(
+            make,
+            &(make.to_owned() + "        env:\n          GH_TOKEN: ${{ github.token }}\n"),
+        ),
+        block.replace(
             "    steps:\n",
             "    env:\n      GH_TOKEN: ${{ github.token }}\n    steps:\n",
         ),
-        block.replace(&make_env, &make_env.replace("          ECHO_CODEX_OFFLINE: '1'\n", "")),
-        block.replace(&make_env, &format!("{make_env}{override_pin}")),
-        block.replace(
-            &format!("{provision}{token}"),
-            &format!("{provision}{token}{override_pin}"),
-        ),
-        block.replace(pinned_key, "key: codex-${{ runner.os }}"),
     ] {
         assert_job_rejected(&workflow, &block, &changed, "test-unit-rust");
     }
-
-    let sim = shared::expected_sim_action();
     let setup = include_str!("../../../.github/actions/setup/action.yml");
-    let provision = "    - name: Provision verified Codex\n      env:\n";
-    let token = "        GH_TOKEN: ${{ github.token }}\n";
-    let without_token = sim.replace(&format!("{provision}{token}"), provision);
-    for changed in [
-        without_token.clone(),
-        without_token.replace("  steps:\n", "  env:\n    GH_TOKEN: ${{ github.token }}\n  steps:\n"),
-    ] {
-        let error = shared::check_setup(&changed, setup).unwrap_err();
-        assert!(error.contains("unsupported shared simulation provisioning"), "{error}");
-    }
+    let namespace = "    - name: Enable isolated Codex network namespace\n";
+    let standalone =
+        "    - name: Provision verified Codex\n      shell: sh\n      run: sh scripts/codex-app-server.sh\n";
+    let error = shared::check_setup(&sim.replace(namespace, &(standalone.to_owned() + namespace)), setup).unwrap_err();
+    assert!(error.contains("unsupported shared simulation provisioning"), "{error}");
 }
 #[test]
 fn echo_gate_requires_exact_provisioning_build_and_publication() {
@@ -385,7 +372,6 @@ fn shared_sim_provisioning_requires_each_exact_host_step() {
         "        sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n",
         "        path: .cache/hassmic-host\n",
         "        key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n",
-        "      run: sh scripts/codex-app-server.sh\n",
         "      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n",
     ] {
         assert_eq!(sim.matches(fragment).count(), 1, "{fragment}");

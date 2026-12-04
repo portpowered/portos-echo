@@ -1,5 +1,5 @@
 name: Pinned simulation setup
-description: Shared host and verified Codex provisioning
+description: Shared host provisioning
 runs:
   using: composite
   steps:
@@ -20,21 +20,6 @@ runs:
       with:
         path: .cache/hassmic-host
         key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
-    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      id: codex-cache
-      with:
-        path: ~/.cache/portos-echo/codex
-        key: codex-${{ runner.os }}-${{ hashFiles('codex.release') }}
-    - name: Provision verified Codex
-      env:
-        GH_TOKEN: ${{ github.token }}
-      shell: sh
-      run: sh scripts/codex-app-server.sh
-    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: github.ref == 'refs/heads/main' && steps.codex-cache.outputs.cache-hit != 'true'
-      with:
-        path: ~/.cache/portos-echo/codex
-        key: ${{ steps.codex-cache.outputs.cache-primary-key }}
     - name: Enable isolated Codex network namespace
       shell: sh
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

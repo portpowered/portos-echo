@@ -265,34 +265,14 @@ jobs:
         with:
           target: ${{ startsWith(matrix.target, 'test-sim-') && 'test-sim' || matrix.target == 'test-alloc' && 'test-unit-rust' || matrix.target }}
           sim: ${{ startsWith(matrix.target, 'test-sim-') }}
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - name: Enable isolated Codex network namespace
         if: matrix.target == 'test-unit-rust'
-        id: codex-cache
-        with:
-          path: ~/.cache/portos-echo/codex
-          key: codex-${{ runner.os }}-${{ hashFiles('codex.release') }}
-      - name: Provision verified Codex and enable isolated network namespaces
-        if: matrix.target == 'test-unit-rust'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sh scripts/codex-app-server.sh
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # Only main saves the 260 MB Codex cache; other branches restore main's.
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: >-
-          matrix.target == 'test-unit-rust' && github.ref == 'refs/heads/main'
-          && steps.codex-cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.cache/portos-echo/codex
-          key: ${{ steps.codex-cache.outputs.cache-primary-key }}
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The first CI shard also calls test-alloc. Run that separate Cargo graph
       # in its own job so both cold builds get the existing 15-minute budget.
       - name: Run the existing unit selection
         if: matrix.target == 'test-unit-rust'
         env:
-          GH_TOKEN: ${{ github.token }}
-          ECHO_CODEX_OFFLINE: '1'
           NEXTEST_PARTITION: ${{ matrix.partition }}
         run: |
           cargo nextest run --workspace --all-targets --locked --features "$ECHO_CARGO_FEATURES" \

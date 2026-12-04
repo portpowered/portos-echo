@@ -68,10 +68,10 @@ class LintCodexPinTests(unittest.TestCase):
         ci = '.github/workflows/ci.yml'
         sim = '.github/actions/sim/action.yml'
         cases = (
-            (ci, '          CODEX_RELEASE: rust-v0.174.0\n', [f'{ci}:2: names a Codex release',
-                                                              f'{ci}:2: overrides the pin']),
-            (ci, '      - name: Select the newest stable Codex release\n', [f'{ci}:2: selects the newest release']),
-            (sim, '        CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n', [f'{sim}:2: overrides the pin']),
+            (ci, '          CODEX_RELEASE: rust-v0.174.0\n', [f'{ci}:1: names a Codex release',
+                                                              f'{ci}:1: overrides the pin']),
+            (ci, '      - name: Select the newest stable Codex release\n', [f'{ci}:1: selects the newest release']),
+            (sim, '        CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n', [f'{sim}:1: overrides the pin']),
             ('.github/workflows/build.yml', '      - run: CODEX_EMBED_REFRESH=1 make prepare-codex-embed\n',
              ['.github/workflows/build.yml:1: stages an unpinned embedded source']),
             ('scripts/build.sh', 'curl https://api.github.com/repos/openai/codex/releases/latest\n',

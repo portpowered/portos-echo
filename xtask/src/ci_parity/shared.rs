@@ -1,14 +1,15 @@
 use std::fs;
 
-use super::shards::{CODEX, HOST, NAMESPACE};
+use super::shards::{HOST, NAMESPACE};
 
-// The sim part jobs provision host and Codex dependencies through the shared sim action, which
-// the setup action calls when `sim` is true. Both files must hold exactly the reviewed steps.
+// The sim part jobs provision host dependencies and the Codex namespace through the shared sim
+// action, which the setup action calls when `sim` is true. Both files must hold exactly the
+// reviewed steps.
 pub(super) fn expected_sim_action() -> String {
     let mut shared = String::from(
-        "name: Pinned simulation setup\ndescription: Shared host and verified Codex provisioning\nruns:\n  using: composite\n  steps:\n",
+        "name: Pinned simulation setup\ndescription: Shared host provisioning\nruns:\n  using: composite\n  steps:\n",
     );
-    for line in [HOST, CODEX, NAMESPACE].concat().lines() {
+    for line in [HOST, NAMESPACE].concat().lines() {
         let line = &line[2..];
         if line.starts_with("      run:") {
             shared.push_str("      shell: sh\n");

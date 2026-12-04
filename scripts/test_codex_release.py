@@ -413,8 +413,8 @@ class MakeProvisionTests(LoopbackCase):
         self.assertEqual(self.server.requests, [(*route, 'primary') for route in self.cold_routes])
         return binary
 
-    def make(self, tag=TAG):
-        return self.invoke(['make', 'test-unit-rust', 'NEXTEST_PARTITION=count:2/4'],
+    def make(self, target, tag=TAG):
+        return self.invoke(['make', target, 'NEXTEST_PARTITION=count:2/4'],
                            ECHO_CODEX_OFFLINE='1', CODEX_RELEASE=tag)
 
     def test_terminal_download_failure_redacts_stderr_and_publishes_nothing(self):
@@ -430,17 +430,23 @@ class MakeProvisionTests(LoopbackCase):
         self.assertFalse((self.cache / 'current.json').exists())
         print('failed provision: attempts=5, exit=1, stderr=sanitized, published artifacts=0', flush=True)
 
-    def test_make_reuses_verified_pair_with_zero_requests_and_one_cargo_call(self):
+    def test_make_reuses_verified_pair_with_zero_requests_and_rust_tests_never_read_it(self):
         binary = self.provision()
         before = self.server.requests.copy()
-        result = self.make()
+        result = self.make('codex-app-server')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([line for line in result.stdout.splitlines() if line.startswith(str(self.cache))],
                          [str(binary)])
+        self.assertEqual(self.cargo_calls.read_text(), '')
+        # The Rust tests use the embedded app server: they run without the standalone cache.
+        (self.cache / 'current.json').unlink()
+        result = self.make('test-unit-rust')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(self.cache), result.stdout)
         self.assertEqual(self.cargo_calls.read_text().splitlines(), CARGO_ARGS)
         self.assertEqual(self.server.requests, before)
-        print(f'Make cache hit: cold HTTP requests={len(before)}, warm HTTP requests=0, same path, Cargo calls=1',
-              flush=True)
+        print(f'Make cache hit: cold HTTP requests={len(before)}, warm HTTP requests=0, same path; '
+              'test-unit-rust without the cache: Cargo calls=1', flush=True)
 
     def test_make_rejects_missing_mismatched_and_corrupt_cache_without_network(self):
         binary = self.provision()
@@ -459,7 +465,7 @@ class MakeProvisionTests(LoopbackCase):
                         path.unlink()
                     elif path is not None:
                         path.write_bytes(b'corrupt')
-                    result = self.make(tag)
+                    result = self.make('codex-app-server', tag)
                     self.assertEqual(result.returncode, 2)
                     self.assertNotIn(str(self.cache), result.stdout)
                     self.assertEqual(result.stderr.splitlines()[0], 'codex-app-server: ' + message)

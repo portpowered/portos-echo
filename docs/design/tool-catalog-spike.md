@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 20
+last modified: 2026, december, 4
 status: measured
 ---
 
@@ -41,8 +41,9 @@ declaration appears upfront and dispatches directly.
 
 ## Full replay
 
-Use a Linux checkout with the verified pin already provisioned and set
-`backend` to the authorized local backend checkout. Use a `python3` that has
+Use a Linux checkout and set `backend` to the authorized local backend
+checkout. The replay runs the embedded app server of the pinned release
+(`crates/echo-codex-embed/tests/codex_catalog.rs`); nothing is downloaded. Use a `python3` that has
 `tiktoken==0.13.0` and the `o200k_base` vocabulary already cached for
 `render`. The measured run used a Python virtual environment for this step.
 Keep the projection and request captures in private storage.
@@ -67,8 +68,8 @@ for line in table.splitlines():
 sys.stdout.buffer.write(json.dumps(tools, ensure_ascii=False, separators=(",", ":")).encode())
 ' >"$catalog"
 sha256sum "$catalog"
-ECHO_CODEX_OFFLINE=1 ECHO_LAB_TOOL_CATALOG_FILE="$catalog" ECHO_LAB_TOOL_CATALOG_CAPTURE="$capture" \
-  cargo test --locked -p echo-lab --bin echo-lab t3_session_tool_catalog -- --ignored --nocapture
+ECHO_LAB_TOOL_CATALOG_FILE="$catalog" ECHO_LAB_TOOL_CATALOG_CAPTURE="$capture" \
+  cargo test --locked -p echo-codex-embed --test codex_catalog -- --nocapture
 python3 -B crates/echo-lab/src/lab_run/sim/session/catalog_measurement/replay.py render "$capture"
 ```
 
@@ -91,7 +92,7 @@ Provider billing, hosted model choices, and device behavior remain unmeasured.
 ## Results and recommendation
 
 The full Linux replay at `548566989eaff70a599f0aa4c0b98a3edd8990d9` passed
-`t3_session_tool_catalog`. The `render` command printed these asserted selections
+`t3_session_tool_catalog`, then against the standalone app server. The `render` command printed these asserted selections
 and exact wire-token counts.
 
 ```text

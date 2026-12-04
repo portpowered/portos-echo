@@ -87,11 +87,10 @@ test-unit-screen:
 	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi
 	$(MAKE) e2e-a2ui-tests
 
+# The standalone Codex app server, for local use only: tests and the Echo use the embedded one.
 .PHONY: codex-app-server
 codex-app-server:
 	sh scripts/codex-app-server.sh
-
-test-unit-rust coverage: codex-app-server
 
 test-contract:
 	cargo test --offline --locked -p echo-contracts --lib --test contracts_wyoming --test contracts_events -- --nocapture
