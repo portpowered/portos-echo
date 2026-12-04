@@ -129,7 +129,7 @@ pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_confi
 }
 
 /// The restrictions without the tool switches: Codex's own tool defaults under
-/// the Echo's provider, search and MCP settings. The B2 parity reference.
+/// the Echo's provider and search settings. The B2 parity reference.
 pub(super) fn services_off(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
     for key in SERVICES_OFF {
         config.config_overrides.push((key.into(), "false".into()));
