@@ -6,8 +6,9 @@ use codex_app_server_client::{InProcessAppServerClient, InProcessServerEvent};
 use echo_codex::{
     codex_io::{LocalFuture, LocalTransport},
     codex_rpc::RpcError,
-    codex_supervisor::{LocalGeneration, LocalHome, LocalLauncher, SupervisorConfig},
+    codex_supervisor::{ExecEnvironment, LocalGeneration, LocalHome, LocalLauncher, SupervisorConfig},
 };
+use echo_contracts::secret::Secret;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -27,11 +28,16 @@ impl LocalLauncher for Embedded {
         let (stop, stop_rx) = oneshot::channel();
         let (ready_tx, ready) = oneshot::channel();
         let overrides = config.config_overrides.clone();
+        let exec = config.exec_environment.as_ref().map(|exec| ExecEnvironment {
+            url: exec.url.clone(),
+            bearer: Secret::new(exec.bearer.expose().clone()),
+        });
         let capacity = config.max_notifications;
         let pending = config.max_pending_requests;
         let deadline = config.request_timeout;
         let worker = tokio::spawn(async move {
-            let Ok(client) = Box::pin(startup::start(home.path(), &home.cwd(), overrides, capacity)).await else {
+            let Ok(client) = Box::pin(startup::start(home.path(), &home.cwd(), (overrides, exec), capacity)).await
+            else {
                 return Err(RpcError::Disconnected);
             };
             let (events, events_rx) = mpsc::channel(capacity);

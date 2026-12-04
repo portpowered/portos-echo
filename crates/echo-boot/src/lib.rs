@@ -19,6 +19,8 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 pub enum Role {
     Device,
     Core,
+    /// Codex's shell and file tools, served to the core over loopback (ADR 0049).
+    Exec,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,6 +38,7 @@ impl Role {
         match self {
             Self::Device => "device",
             Self::Core => "core",
+            Self::Exec => "exec",
         }
     }
 
@@ -54,6 +57,15 @@ impl Role {
                 real_gid: 3990,
                 effective_gid: 3990,
                 groups: &[3990, 3003, 1004],
+                domain: None,
+            },
+            // Android's `shell` uid (owner, 2026-12-01), in `inet` for the tools'
+            // internet and in the core's group only to reach the home it shares.
+            Self::Exec => Identity {
+                uid: 2000,
+                real_gid: 2000,
+                effective_gid: 2000,
+                groups: &[2000, 3003, 9999],
                 domain: None,
             },
         }

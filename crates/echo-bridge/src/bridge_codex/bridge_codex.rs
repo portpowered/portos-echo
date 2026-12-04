@@ -80,6 +80,8 @@ pub struct Options<'a> {
     pub speed: echo_config::DelegateSpeed,
     pub time_zone: Option<&'a str>,
     pub web_search: echo_config::WebSearch,
+    /// The exec role's workspace: Codex's shell and file tools run there. `None` keeps them off.
+    pub exec_cwd: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -187,8 +189,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
     }
 
     async fn prepare_thread(&mut self, options: &Options<'_>, tools: Vec<DynamicTool>) -> Result<(), Error> {
-        let mut params = serde_json::to_value(ThreadSettings::new(tools).with_web_search(options.web_search.as_str()))
-            .map_err(|_| Error::Decode)?;
+        let settings = ThreadSettings::new(tools).with_web_search(options.web_search.as_str());
+        let mut params =
+            serde_json::to_value(settings.with_exec_environment(options.exec_cwd)).map_err(|_| Error::Decode)?;
         params["baseInstructions"] = options.instructions.into();
         if let Some(model) = options.model {
             params["model"] = model.into();
@@ -209,6 +212,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         }
         // The downgrade note is advisory: a trace failure never fails the call.
         let _ = self.record_tier(requested, response.service_tier.as_deref());
+        if options.exec_cwd.is_some() {
+            echo_codex::use_external_sandbox(self.io, &thread)
+                .await
+                .map_err(rpc_error)?;
+        }
         self.thread = Some(thread);
         self.time_zone = options.time_zone.map(str::to_owned);
         Ok(())

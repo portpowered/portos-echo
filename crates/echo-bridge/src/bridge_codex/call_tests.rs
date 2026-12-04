@@ -26,6 +26,7 @@ pub(super) fn options() -> Options<'static> {
         speed: echo_config::DelegateSpeed::Standard,
         time_zone: None,
         web_search: echo_config::WebSearch::default(),
+        exec_cwd: None,
     }
 }
 

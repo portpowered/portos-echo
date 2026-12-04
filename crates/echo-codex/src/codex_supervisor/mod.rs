@@ -6,7 +6,7 @@ use crate::{
     codex_io::RpcIo,
     codex_rpc::{RpcError, RpcState},
 };
-pub use codex_config::{HomeMode, SupervisorConfig};
+pub use codex_config::{ExecEnvironment, HomeMode, SupervisorConfig};
 use codex_home::ReservedHome;
 pub use local::{LocalGeneration, LocalHome, LocalLauncher};
 use std::{collections::VecDeque, fmt, sync::Arc};

@@ -5,11 +5,15 @@ use std::{ffi::OsString, io::Write, process::ExitCode};
 
 #[path = "boot/mod.rs"]
 mod boot;
+#[path = "exec_role/mod.rs"]
+mod exec_role;
 #[path = "install/mod.rs"]
 mod install;
 mod screen_apk;
 
 fn main() -> ExitCode {
+    // The exec role's server re-executes this binary for its helpers.
+    echo_codex_embed::helpers(&std::env::args_os().collect::<Vec<_>>());
     let mut args = std::env::args_os();
     if args.next().is_some_and(|program| echo_device::satellite_name(&program)) {
         return device(args);
@@ -21,6 +25,7 @@ fn main() -> ExitCode {
         Some("state") => return state(args.skip(1)),
         Some("import-muse") => return import_muse(args.skip(1)),
         Some("install") => return install::dispatch(args.skip(1)),
+        Some("exec") => return exec_role::dispatch(args.skip(1)),
         #[cfg(any(target_os = "android", target_os = "linux"))]
         Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1)),
         Some("wifi") => return ExitCode::from(echo_bridge::device_wifi::usb_command(args.skip(1))),

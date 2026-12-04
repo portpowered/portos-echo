@@ -10,6 +10,7 @@ import socket
 import struct
 import sys
 import threading
+import exec_provider
 import tools_provider
 
 answers = queue.Queue()
@@ -261,6 +262,9 @@ try:
             history = [] if delegation is None else delegation.history + delegation.outputs
             if 'native_extras' in command:
                 delegation = tools_provider.NativeExtras(command['tools'], command['native_extras'])
+                continue
+            if 'exec_sandbox' in command:
+                delegation = exec_provider.ExecSandbox(command['tools'], command['exec_sandbox'])
                 continue
             if command.get('page_open'):
                 delegation = tools_provider.PageOpen(command['tools'], command['model'], command['web_search'])

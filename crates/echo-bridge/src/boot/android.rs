@@ -24,6 +24,9 @@ pub(super) struct Android {
     jobs: Jobs,
     device: Option<RoleChild>,
     core: Option<RoleChild>,
+    exec: Option<RoleChild>,
+    /// Whether the config the core last started with set `[codex.exec]`.
+    exec_wanted: bool,
     signals: Runtime,
     interrupt: Signal,
     terminate: Signal,
@@ -54,6 +57,8 @@ impl Android {
             jobs: Jobs::default(),
             device: None,
             core: None,
+            exec: None,
+            exec_wanted: false,
             signals,
             interrupt: interrupt.map_err(|_| "watch boot interrupt")?,
             terminate: terminate.map_err(|_| "watch boot termination")?,
@@ -65,6 +70,7 @@ impl Android {
         match role {
             Role::Device => &mut self.device,
             Role::Core => &mut self.core,
+            Role::Exec => &mut self.exec,
         }
     }
 }
@@ -120,6 +126,9 @@ impl HostOps for Android {
     }
 
     fn spawn(&mut self, role: Role, slot: Slot, identity: Identity) -> Result<()> {
+        if role == Role::Core {
+            self.exec_wanted = layout_io::exec_configured();
+        }
         *self.child(role) = Some(RoleChild::spawn(role, slot, identity)?);
         Ok(())
     }
@@ -212,5 +221,9 @@ impl HostOps for Android {
 
     fn write_rtc(&mut self) -> Result<()> {
         self.firewall.write_rtc(&self.signals)
+    }
+
+    fn exec_enabled(&mut self) -> bool {
+        self.exec_wanted
     }
 }

@@ -183,6 +183,7 @@ pub(in crate::bridge_voice) fn admission_options() -> ServeOptions<'static> {
             speed: echo_config::DelegateSpeed::Standard,
             time_zone: Some("Europe/Berlin"),
             web_search: echo_config::WebSearch::default(),
+            exec_cwd: None,
             instructions: "configured\n\u{8a9e} \n",
             prompt: "live\n\u{8a9e} \n",
         },

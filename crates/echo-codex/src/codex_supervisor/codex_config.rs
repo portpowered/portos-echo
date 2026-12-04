@@ -1,6 +1,7 @@
 use super::ProcessError;
 use super::codex_home::ReservedHome;
 use crate::codex_rpc::Limits;
+use echo_contracts::secret::Secret;
 use std::{path::PathBuf, time::Duration};
 
 /// Credential storage policy for the dedicated app-server home.
@@ -25,6 +26,16 @@ pub struct SupervisorConfig {
     pub max_notifications: usize,
     pub restart_limit: u32,
     pub restart_window: Duration,
+    /// The exec role's loopback exec-server, registered as the environment
+    /// [`crate::EXEC_ENVIRONMENT_ID`]. `None` keeps Codex's shell and file tools without one.
+    pub exec_environment: Option<ExecEnvironment>,
+}
+
+/// Where the core reaches the exec role and the capability token it presents.
+pub struct ExecEnvironment {
+    /// A `ws://` loopback URL.
+    pub url: String,
+    pub bearer: Secret<String>,
 }
 
 impl SupervisorConfig {
@@ -42,6 +53,7 @@ impl SupervisorConfig {
             max_notifications: limits.notifications,
             restart_limit: 2,
             restart_window: Duration::from_secs(60),
+            exec_environment: None,
         }
     }
 

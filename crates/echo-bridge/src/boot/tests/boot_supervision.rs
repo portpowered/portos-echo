@@ -255,6 +255,54 @@ fn boot_supervision_bad_layout_and_privileges_fail_closed() {
     assert_eq!(corrupt.starts.as_slice(), &[]);
 }
 
+/// The exec role (ADR 0049) follows a started core that asks for it, restarts
+/// on its own backoff without charging the binary, and stops with the core.
+#[test]
+fn boot_supervision_runs_the_exec_role_beside_the_core_only_when_asked() {
+    const EXEC: Identity = Identity {
+        uid: 2000,
+        real_gid: 2000,
+        effective_gid: 2000,
+        groups: &[2000, 3003, 9999],
+        domain: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let mut off = Fake::new(&path, 5_000);
+    off.exits = vec![(1_000, Role::Exec)];
+    supervise(&mut off).unwrap();
+    assert_eq!(off.times(Role::Exec), Vec::<u64>::new());
+
+    std::fs::remove_file(&path).unwrap();
+    let mut host = Fake::new(&path, 8_100);
+    host.exec = true;
+    host.exits = vec![(1_000, Role::Exec), (5_000, Role::Core)];
+    supervise(&mut host).unwrap();
+    assert_eq!(host.times(Role::Exec), [0, 4_000, 8_000]);
+    assert_eq!(host.times(Role::Core), [0, 8_000]);
+    assert!(
+        host.starts
+            .iter()
+            .filter(|start| start.1 == Role::Exec)
+            .all(|start| start.3 == EXEC)
+    );
+    let exec_stops: Vec<_> = host
+        .stops
+        .iter()
+        .filter(|stop| stop.1 == Role::Exec)
+        .map(|stop| (stop.0, stop.2, stop.3.as_str()))
+        .collect();
+    assert_eq!(
+        exec_stops,
+        [
+            (1_000, Stop::Exited, "exit status: 7"),
+            (5_000, Stop::Requested, "exit status: 0"),
+            (8_100, Stop::Shutdown, "exit status: 0")
+        ]
+    );
+    assert_eq!(host.tries, [(0, 0), (5_000, 1)], "only the core's exit is charged");
+}
+
 #[test]
 fn boot_supervision_receipt_requires_a_complete_bounded_line_from_this_child() {
     use std::sync::OnceLock;

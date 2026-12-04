@@ -116,6 +116,7 @@ Add each new tracked documentation page to this index in the same change.
 - [Shared Port OS client crates](adr/0046-shared-portos-rs-crates.md)
 - [B1 delegated tool lifecycle in World](adr/0047-b1-world-delegation.md)
 - [Muse link inside echo-bridge](adr/0048-muse-link-in-process.md)
+- [B2 exec role for Codex's shell and file tools](adr/0049-b2-exec-role.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 

@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use toml::de::DeValue;
 
 mod delegate_speed;
+mod exec;
 mod prompts;
 pub use delegate_speed::DelegateSpeed;
+pub use exec::CodexExec;
+pub(crate) use exec::validate as validate_exec;
 pub use prompts::{
     LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
     RUNNER_SESSION_GUIDANCE,
@@ -46,6 +49,8 @@ pub struct CodexConfig {
     pub time_zone: Option<String>,
     pub web_search: WebSearch,
     pub skills: Vec<String>,
+    /// Codex's shell and file tools through the exec role; `None` keeps them off.
+    pub exec: Option<CodexExec>,
 }
 
 /// Owner, 2026-12-04: "use the voice from chatGPT". The app server no longer
@@ -79,6 +84,15 @@ pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Res
             warnings.push(ConfigError::new(key, "deprecated and ignored"));
         }
     }
+    let mut exec = None;
+    if let Some(mut table) = fields.section("exec")? {
+        exec = Some(CodexExec {
+            listen: table.required("listen")?,
+            token_file: table.required("token_file")?,
+            workspace: table.required("workspace")?,
+        });
+        table.finish()?;
+    }
     let config = CodexConfig {
         home: fields.optional("home")?,
         ca_file: fields.optional("ca_file")?,
@@ -90,6 +104,7 @@ pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Res
         time_zone: fields.optional("time_zone")?,
         web_search: fields.optional("web_search")?.unwrap_or_default(),
         skills: fields.optional("skills")?.unwrap_or_default(),
+        exec,
     };
     fields.finish()?;
     Ok(config)

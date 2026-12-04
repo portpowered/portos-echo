@@ -132,6 +132,7 @@ async fn round_trip() {
             speed: echo_config::DelegateSpeed::Standard,
             time_zone: None,
             web_search: echo_config::WebSearch::default(),
+            exec_cwd: None,
         };
         call.start(&options, vec![], Instant::now() + Duration::from_secs(10))
             .await

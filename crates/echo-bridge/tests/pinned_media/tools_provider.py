@@ -64,6 +64,8 @@ def reserves_web_run(model):
 
 
 class Delegation:
+    switched_off = SWITCHED_OFF
+
     def __init__(self, tools, negative, exhausted=False, model="gpt-5.4", web_search="live",
                  identity=None, history=()):
         self.tools = tools
@@ -184,7 +186,7 @@ class Delegation:
         # Search follows the bridge's own setting in both directions.
         assert ('web.run' in names) == (self.web_search != 'disabled'), 'direct search mismatch: ' + json.dumps(names)
         # What the bridge switches off stays off, whatever else a release adds.
-        refused = sorted(set(names) & {'functions.' + name for name in SWITCHED_OFF})
+        refused = sorted(set(names) & {'functions.' + name for name in self.switched_off})
         assert not refused, 'a tool the bridge switches off reached the model: ' + json.dumps(refused)
         self.native_catalog = {'tools': names, 'nested': nested,
                                'extras': [name for name in names if name not in declared + ['web.run']]}
