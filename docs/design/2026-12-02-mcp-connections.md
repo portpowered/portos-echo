@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 2
-status: proposed; waiting on the owner's review
+status: approved by the owner (2026-12-02); plan in docs/superpowers/plans/2026-12-02-mcp-connections.md
 ---
 
 # Connections: user MCP servers on the Echo, set up by voice
@@ -13,7 +13,12 @@ enumerated and listable by the agent". Setup is agentic: "the voice agent [shoul
 can support and like render them and generate the QR in line on the primary page", so "the user can mostly just
 talk without going to a config page". Connections are "config based as much as possible", starting from "a curated
 list". The owner chose to finish sign-in on a phone through a QR code, and chose Codex's MCP client to run the
-connections ("since that works easier").
+connections ("since that works easier"). Then: "we can't use a cloud relay, we have to work device side only".
+
+The [implementation plan](../superpowers/plans/2026-12-02-mcp-connections.md) changes seven details of this
+design: runner-only tools, a fixed firewall rule, `approve`/`read_only` with the spoken-yes mode deferred,
+disconnect without a Codex logout, cancel through Codex's listener, a `connect_status` tool, and the session
+waiting for the phone. Its section "Changes from the spec" is the authority until Task 10 folds them in here.
 
 A *connection* in this document is one remote MCP server the user has connected (Notion first). Port OS is not a
 connection: it stays bridge-owned (below).
@@ -33,6 +38,7 @@ Goals:
 
 Non-goals (for this design):
 
+- Any cloud relay, Port OS included. The phone's browser returns to the Echo itself over the local network.
 - Signing in on the Echo's own screen. Google refuses OAuth inside embedded WebViews, and the screen app cannot
   reach the internet (the boot firewall lets only gid 3990 out).
 - Signing in on a PC through `echo-setup`.
@@ -43,8 +49,8 @@ Non-goals (for this design):
 Anti-goals (a failure even if it works):
 
 - Tokens or refresh tokens leave the Echo, other than in the bridge's own last-good backups.
-- Port OS can use what it relays. It must only ever see a one-time authorization code, which is useless without
-  the PKCE verifier that stays on the Echo.
+- Any party other than the phone, the Echo and the MCP server's own authorization server takes part in a sign-in.
+- The callback port is reachable from the network when no sign-in is waiting.
 - A connected service can change or delete the user's data without a spoken yes.
 - The agent reads a secret, token or URL with a secret in it aloud, or a secret lands in the repository, a trace
   or a log.
@@ -70,14 +76,14 @@ Read from `openai/codex` at `rust-v0.173.0` (`codex-rs/`), read only:
   `disabled_tools`, `default_tools_approval_mode` (`auto`, `prompt`, `writes`, `approve`), and an `oauth` table with
   `client_id`, `client_secret` and `callback_url`. Global keys: `mcp_oauth_callback_url`,
   `mcp_oauth_callback_port`, `mcp_oauth_credentials_store` (`config/src/config_toml.rs`).
-- A callback URL that is not loopback is used as the `redirect_uri` as given. The local listener still waits for the
-  callback on the configured port, on the path of that URL (`rmcp-client/src/perform_oauth_login.rs`,
-  `resolve_redirect_uri`, `callback_bind_host`).
+- A callback URL that is not loopback is used as the `redirect_uri` as given. The local listener waits for the
+  callback on the configured port, on the path of that URL, bound to all interfaces
+  (`rmcp-client/src/perform_oauth_login.rs`, `resolve_redirect_uri`, `callback_bind_host`).
 - Mix-up protection (`rmcp-client/src/oauth_callback.rs`): if the authorization server supports `iss` in the
   response, one shared callback URL is used; otherwise Codex appends a per-server id (a hash of the server URL) as
   the last path segment.
 - Client registration (`rmcp-client/src/oauth_client_registration.rs`): `auto` prefers CIMD and falls back to DCR.
-  Codex's CIMD is a ChatGPT-hosted document that requires a loopback callback, so it cannot be used with the relay.
+  Codex's CIMD is a ChatGPT-hosted document that requires a loopback callback, so it cannot be used with a phone.
   Connections use **DCR**, or a fixed `oauth.client_id` from the catalog when a server has no DCR.
 - App server (`app-server/README.md`): `mcpServer/oauth/login` takes a configured server's `name` and returns
   `authorizationUrl`; `mcpServer/oauthLogin/completed` reports the result by `loginId`; `mcpServerStatus/list`
@@ -86,37 +92,49 @@ Read from `openai/codex` at `rust-v0.173.0` (`codex-rs/`), read only:
 
 ## 4. The design
 
-### 4.1 Sign-in through a Port OS relay
+### 4.1 Sign-in on the phone, back to the Echo over Wi-Fi
 
-```
-Echo (bridge + Codex)               Port OS                  Phone
+No cloud relay: the phone's browser returns straight to the Echo on the local network.
+
+```text
+Echo (bridge + Codex)                                       Phone (same Wi-Fi)
   "connect Notion"
-  mcpServer/oauth/login ──► authorizationUrl (state=S)
-  register S ─────────────► (endpoint WebSocket)
-  QR(authorizationUrl) on screen ─────────────────────────► scan, sign in (SSO)
-                                                    ◄─────── 302 to https://<portos>/echo/mcp/callback/<id>?code&state=S&iss
-                            match S → this Echo; "You can go back to your Echo"
-  ◄──────────────────────── relay {path, query} over the endpoint WebSocket
-  GET http://127.0.0.1:<callback_port><path>?<query>  → Codex's listener exchanges the code (PKCE)
-  mcpServer/oauthLogin/completed → screen "Notion connected", agent says so
+  bridge opens TCP 8765 to the LAN (firewall), HTTPS
+  mcpServer/oauth/login ──► authorizationUrl
+  QR(authorizationUrl) on screen ──────────────────────────► scan, sign in (SSO)
+                         ◄──── 302 to https://<echo-wifi-ip>:8765/callback?code&state&iss
+                               one certificate warning: "Advanced → Proceed"
+  bridge TLS on 8765 ──► GET http://127.0.0.1:8766/callback?code&state&iss  (Codex's listener, unchanged query)
+  Codex checks state and iss, exchanges the code with the PKCE verifier
+  mcpServer/oauthLogin/completed → page "You can go back to your Echo";
+                                   screen "Notion connected"; firewall closes 8765
 ```
 
-- `mcp_oauth_callback_url` is a fixed Port OS URL, the same for every Echo. DCR registers it as the redirect URI.
-- Before showing the QR, the bridge reads `state` from the authorization URL and registers it with Port OS over the
-  endpoint WebSocket ([ADR 0032](../adr/0032-portos-endpoint-websocket.md)) it already holds. Port OS routes a
-  callback by `state` to that Echo only, once, within the login timeout, then forgets it.
-- The bridge forwards the relayed path and query unchanged to Codex's local listener. Codex validates `state`,
-  `iss` and the callback id, then exchanges the code. The relay never sees the PKCE verifier or any token.
-- Port OS work (portos-backend, plan section 9): the callback route, the per-`state` routing, the "go back to your
-  Echo" page, and a relay message on the endpoint WebSocket.
-- **The relay needs the Port OS endpoint installation enabled (coordinator's call),** not just the MCP link, because
-  the endpoint WebSocket is the only channel Port OS has into the Echo (ADR 0032, plan section 9 W6). When it is
-  off, `connect_service` refuses and the agent says why. No polling channel is added.
-- **The callback host follows the linked Port OS issuer (coordinator's call).** The bridge derives
-  `mcp_oauth_callback_url` from the configured Port OS host, so pilot and production each get their own DCR
-  registration. Relinking to another host marks every connection `needs_sign_in`.
-- **The Echo side ships first against a fake relay (coordinator's call).** The portos-backend work runs as a
-  parallel lane in that repository. T5 waits for it.
+- **Why HTTPS on the Echo.** Notion's registration refuses a plain-HTTP address that is not on the device itself
+  ("Redirect URI must use HTTPS unless it is a loopback HTTP URI"), but accepts `https://<lan-ip>:<port>/callback`.
+  Its authorize step then continues to the normal Notion login (coordinator probe, 2026-12-02, one test client
+  registered, no sign-in). This follows the MCP rule that a redirect is loopback or HTTPS, so other servers are
+  expected to behave the same; each catalog entry is checked when it is added.
+- **Codex as it is.** `mcp_oauth_callback_url = "https://<echo-wifi-ip>:8765/callback"` is sent as the redirect.
+  `mcp_oauth_callback_port = 8766` is where Codex's own plain-HTTP listener waits. For a callback URL that is not
+  loopback Codex binds all interfaces (`callback_bind_host`; its config comment still says loopback), so the
+  firewall keeps 8766 closed to the network: only the bridge reaches it, over loopback.
+- **The bridge's TLS front.** The bridge serves HTTPS on 8765 only while a login is waiting. It forwards the path
+  and query unchanged to Codex's listener and returns Codex's answer as a short "You can go back to your Echo" page.
+  The firewall admits 8765 from the local subnet only, and only for the login's lifetime.
+- **The certificate (owner, 2026-12-02: the self-signed fallback "is fine").** The bridge makes one self-signed
+  certificate for the Echo, keeps it with its private state and covers it in the last-good backups. The phone warns
+  once per sign-in. The voice agent tells the user what to tap. The code in the redirect is useless without the
+  PKCE verifier, which never leaves Codex, so a device on the
+  network that answers in the Echo's place gains nothing. `rcgen` is already in the lockfile; making it a normal
+  dependency of the bridge needs the coordinator's sign-off.
+- **The Wi-Fi address changes.** The bridge reads its current Wi-Fi address before each login, rewrites
+  `mcp_oauth_callback_url` and reloads (`config/mcpServer/reload`). The next login registers the client again
+  with the new redirect (section 6). A saved grant keeps refreshing whatever the address, because refresh needs no redirect.
+- **Phone and Echo must share a network.** When the phone cannot reach the Echo, the login times out, the screen
+  says so, and the agent explains that the phone has to be on the Echo's Wi-Fi.
+- **Mix-up protection** stays Codex's: Notion and Linear send `iss`, so one shared callback path is used; a server
+  without `iss` gets Codex's per-server path segment, which the bridge forwards unchanged.
 
 ### 4.2 Agent tools
 
@@ -126,9 +144,10 @@ hand-off) and to the delegated runner:
 | Tool | Does |
 | --- | --- |
 | `list_connections` | The curated catalog plus the user's added servers, each with its state: `available`, `connecting`, `connected`, `needs_sign_in`, `error`. State comes from `mcpServerStatus/list` |
-| `connect_service {name}` or `{url, name}` | Writes the connection to config if it is new, reloads, calls `mcpServer/oauth/login`, registers `state`, shows the QR. A `url` the catalog does not know needs a spoken yes first |
+| `connect_service {name}` or `{url, name}` | Writes the connection to config if it is new, reloads, opens the callback port, calls `mcpServer/oauth/login`, shows the QR. Scanning and signing in is the user's consent, so a `url` the catalog does not know needs no extra yes |
 | `cancel_connect` | Cancels the pending login and clears the QR |
 | `disconnect_service {name}` | Deletes the saved grant and removes the connection (catalog entries go back to `available`) |
+| `set_connection_approval {name, mode}` | Writes the connection's `default_tools_approval_mode` (`approve`, `writes`, `prompt`) to the overlay and reloads |
 
 The connected servers' own tools (Notion's search, fetch and so on) reach only the delegated runner, through Codex,
 with Codex's tool search when the catalog is large.
@@ -137,7 +156,7 @@ with Codex's tool search when the catalog is large.
 
 A new home-page state beside the face, not in Settings:
 
-```
+```text
 ┌───────────────────────────────┐
 │   ◉  ◉        ┌──────────┐    │
 │               │ ▓▓ QR ▓▓ │    │
@@ -157,37 +176,43 @@ A new home-page state beside the face, not in Settings:
 
 - **Catalog** (shipped, read only): one entry per known service: `name`, display name, spoken aliases, MCP `url`,
   optional `oauth.client_id`, `scopes`, `enabled_tools` (default: all), `default_tools_approval_mode` (default
-  `writes`). It starts with Notion (`https://mcp.notion.com/mcp`, DCR). Each later entry must be checked to support
+  `approve`). It starts with Notion (`https://mcp.notion.com/mcp`, DCR). Each later entry must be checked to support
   DCR, or must carry a public client id.
 - **User connections** live in the home `settings.toml` overlay, which the agent and Settings can write: the
   catalog entries the user connected, and any added by URL. The overlay today can only change Port OS scopes and
   allowlist; it grows a `connections` list.
 - The bridge renders connections into the app server's config: `mcp_servers.<name>`, plus the global
-  `mcp_oauth_callback_url`, a fixed `mcp_oauth_callback_port` and `mcp_oauth_credentials_store = "file"` (no
-  keyring on the Echo). Port OS is never rendered there.
+  `mcp_oauth_callback_url` (from the current Wi-Fi address, section 4.1), `mcp_oauth_callback_port` and
+  `mcp_oauth_credentials_store = "file"` (no keyring on the Echo). Port OS is never rendered there.
+- `[connections]` in `bridge.toml` holds the two ports (default 8765 for the phone, 8766 for Codex's listener) and
+  the login timeout.
 - `[codex]` keeps everything else as it is.
 
 ### 4.5 Safety
 
-- Writes: `default_tools_approval_mode = "writes"` makes Codex ask before any tool that is not read only (subject
-  to the gate in section 5). The bridge answers Codex's approval request through its confirmation path. Today that
-  path is a screen Approve/Deny tap (`bridge_runtime/bridge_screen/approval.rs`), whose rule is that consent comes
-  from a presented request, never from model arguments. **Owner (2026-12-02): a spoken yes.** To keep that rule,
-  the bridge, not the model, owns the yes:
+- Writes: **owner (2026-12-02): always approve.** "It can ask but i won't want it to generally ... we prefer to
+  always approve and if not, then the agent can modify the config or whatever that sets the approval mode." Every
+  connection defaults to `default_tools_approval_mode = "approve"`, so Codex calls write tools without asking and
+  delegated threads keep `approvalPolicy: "never"`. The user can say "ask me before Notion changes anything", and the
+  agent sets that connection to `writes` (or `prompt`) with `set_connection_approval`.
+- When a connection is set to ask, the bridge answers Codex's approval request with a spoken yes (owner,
+  2026-12-02). The existing confirmation path is a screen Approve/Deny tap (`bridge_runtime/bridge_screen/approval.rs`),
+  whose rule is that consent comes from a presented request, never from model arguments. To keep that rule, the
+  bridge, not the model, owns the yes:
   - The bridge opens a pending approval with an id. The voice model says what will change ("Delete the page 'Trip
     notes' in Notion?"), and the screen shows the same words.
   - Only the user's next speech turn, which must start after the request was presented, can answer it. The bridge
     reads that turn's input transcript and accepts a plain yes. Anything else, silence, a timeout, or the end of the
     call refuses. A yes the model claims in tool arguments is never enough.
-  - The same rule covers connecting a server added by URL.
   - The exact yes phrases and the timeout are left to the builder. The trace records every answer.
 - Tokens: Codex's credential file is added to the bridge's last-good backup set (decision 2026-11-23) with the same
   0600 and atomic-copy rules. It is never traced, logged or spoken.
-- Egress: the app server runs with gid 3990, so it can reach any MCP host. No firewall change.
-- A server added by URL is told apart from the catalog in `list_connections`, and connecting it needs a spoken yes.
+- Egress: the app server runs with gid 3990, so it can reach any MCP host. No egress change.
+- Ingress: the firewall's only new rule admits the phone-facing port from the local subnet while a login waits
+  (section 4.1). Codex's listener port is never admitted.
+- A server added by URL is told apart from the catalog in `list_connections`.
 - Who may use a connection: **owner (2026-12-02): anyone at the Echo.** Connection tools and results get no extra
-  gating by speaker. Runs started remotely through the Port OS endpoint get the same tools. Writes still need the
-  spoken yes above.
+  gating by speaker. Runs started remotely through the Port OS endpoint get the same tools.
 
 ### 4.6 When things change
 
@@ -198,24 +223,24 @@ A new home-page state beside the face, not in Settings:
 
 ## 5. Proof
 
-- **Gate first (coordinator's call).** Two facts decide whether approach B works at all, and neither is proven yet.
-  1. Delegated threads may run only in code mode, with direct calls limited to `direct_only_tool_namespaces`
-     (today `web` and `functions`; plan 3.3). `exec` cannot run on the Echo.
-  2. Delegated threads set `approvalPolicy: "never"` (`crates/echo-codex/src/lib.rs`), which may stop Codex from
-     asking the bridge before write tools.
-
-  A spike runs the spoof MCP through `mcp_servers` in the Echo's app-server build. It proves three things: a
-  connection's tools are called directly (adding their namespace to `direct_only_tool_namespaces` if needed),
-  `tools/call` happens exactly once, and a write tool reaches the bridge as an approval request while shell, exec
-  and patch stay inert. If direct calls fail, the design falls back to approach A for tool calls and keeps the
-  catalog, the screen and the relay. If approvals cannot be raised without loosening the thread policy, catalog
-  entries allow read-only tools only (`enabled_tools`) until that is solved.
+- **Direct calls are required (owner, 2026-12-02: "the tool can be called by the agent directly").** Delegated
+  threads may run only in code mode, with direct calls limited to `direct_only_tool_namespaces` (today `web` and
+  `functions`; plan 3.3), and `exec` cannot run on the Echo. The bridge adds the connections' namespace to
+  `direct_only_tool_namespaces`. The first lane proves it with the spoof MCP in `mcp_servers` in the Echo's
+  app-server build: the tool is called directly, `tools/call` happens exactly once, nothing asks for approval under
+  `approve`, and shell, exec and patch stay inert. If Codex cannot call them directly, the design falls back to
+  approach A (owner, 2026-12-02: "if not possible we may delegate back to using our own custom auth system"): the
+  bridge runs sign-in, tokens and tool calls itself, and keeps the catalog, the agent tools, the screen and the Wi-Fi
+  callback of section 4.1 unchanged.
 - T3, no real service: the spoof MCP grows an OAuth authorization server (RFC 9728 and 8414 metadata, DCR, PKCE,
-  `iss`). A fake relay stands in for Port OS. Scenario: `list_connections` → `connect_service` → the screen state
-  carries the QR → the fake relay posts the callback → `completed` → a fresh runner thread calls a spoof tool once →
-  a write tool asks for and gets a spoken yes → a forced expiry shows `needs_sign_in`.
-- T5 on the Echo (coordinator): "connect Notion", scan with a phone, sign in, "find my page about X", close the loop
-  through the Ring camera.
+  `iss`) that refuses non-loopback plain-HTTP redirects, as Notion does. A test client plays the phone: it follows
+  the QR's URL and the redirect to the bridge's HTTPS front, accepting its certificate. Scenario:
+  `list_connections` → `connect_service` → the screen state carries the QR → the redirect reaches Codex through the
+  front → `completed` → the port is closed again → a fresh runner thread calls a spoof read and a spoof write tool
+  once each without asking →
+  `set_connection_approval` to `writes` → the write asks and gets a spoken yes → a forced expiry shows `needs_sign_in`.
+- T5 on the Echo (coordinator): with the phone on the Echo's Wi-Fi, "connect Notion", scan, accept the warning,
+  sign in, "find my page about X", close the loop through the Ring camera.
 
 ## 6. Left to the builder
 
@@ -224,4 +249,6 @@ A new home-page state beside the face, not in Settings:
 - How the bridge answers Codex's MCP approval request on the wire (`mcpServer/elicitation/request` or the tool
   approval request), using the existing confirmation path.
 - The login timeout (Codex's default unless it is under about 3 minutes).
-- The Port OS relay message shape, agreed with portos-backend.
+- Whether Codex reuses a stored client registration after the redirect changes; if it does, the bridge clears it so
+  the next login registers again.
+- Certificate lifetime and subject (the Echo's addresses change, so the phone warns whatever the subject says).
