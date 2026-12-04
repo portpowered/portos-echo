@@ -22,9 +22,11 @@ fn t2_catalog_is_exact_with_closed_argument_schemas() {
     assert_eq!(
         catalog(),
         json!([
-            {"name":"test.echo","description":"Echo text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}},
+            {"name":"test.echo","description":"Echo text","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false},
+                "annotations":{"readOnlyHint":true}},
             {"name":"test.wait","description":"Wait for milliseconds","inputSchema":{"type":"object","properties":{"ms":{"type":"integer","minimum":0}},"required":["ms"],"additionalProperties":false}},
-            {"name":"test.requires_approval","description":"Require approval","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+            {"name":"test.requires_approval","description":"Require approval","inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+                "annotations":{"readOnlyHint":false,"destructiveHint":true}},
             {"name":"ui.show_emotion","description":"Show emotion","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}
         ])
     );
@@ -79,12 +81,19 @@ fn t2_envelope_validation_accepts_only_supported_stateless_requests() {
     assert!(!valid_envelope(
         &json!({"jsonrpc":"2.0","id":1,"method":"notifications/initialized"})
     ));
-    for params in [json!({}), json!({"cursor":"x"})] {
+    // Codex's rmcp client offers its own protocol version and capabilities.
+    let mut offered = init.clone();
+    offered["params"]["protocolVersion"] = json!("2025-06-18");
+    offered["params"]["capabilities"] = json!({"elicitation":{}});
+    offered["id"] = json!(0);
+    assert!(valid_envelope(&offered));
+    for params in [json!(null), json!({}), json!({"cursor":"x"}), json!({"_meta":{}})] {
         assert!(valid_envelope(
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
         ));
     }
-    for params in [json!(null), json!({"cursor":1}), json!({"cursor":"x","extra":0})] {
+    assert!(valid_envelope(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})));
+    for params in [json!([]), json!({"cursor":1}), json!({"cursor":"x","extra":0})] {
         assert!(!valid_envelope(
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
         ));
@@ -94,7 +103,7 @@ fn t2_envelope_validation_accepts_only_supported_stateless_requests() {
             &json!({"jsonrpc":"2.0","id":1,"method":method,"params":{}})
         ));
     }
-    for id in [json!(0), json!(-1), json!("1"), json!(null)] {
+    for id in [json!(-1), json!("1"), json!(null)] {
         let mut invalid = init.clone();
         invalid["id"] = id;
         assert!(!valid_envelope(&invalid));
