@@ -38,6 +38,23 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# echo-lab compiles the scenario and report schemas on every run, and its tests validate reports
+# again. Unoptimized, that was most of each T3 `echo-lab run` session: on hosted CI the time before
+# a run's first child call fell from about 160 to 50 ms with these optimized, and from its last
+# call to the session's end from about 680 to 240 ms. Release builds already optimize everything.
+[profile.dev.package.jsonschema]
+opt-level = 3
+[profile.dev.package.referencing]
+opt-level = 3
+[profile.dev.package.fancy-regex]
+opt-level = 3
+[profile.dev.package.regex]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
 # The prepared Codex workspace's patches are only applied at the Cargo root.
 [patch.crates-io]
 sqlx-core = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }

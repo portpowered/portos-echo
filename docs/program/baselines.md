@@ -502,10 +502,13 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #496 | A3: no standalone Codex install; catalog replay on the embedded server | 47378699651 | 64.92 |
 | #501 | A8: ARMv7 builds only `echo-bridge`, as the release dist does | 47385598027 | 61.22 |
 | #517 | Base of the halving lane: test jobs 36.85, wall 9.67 | 47425274277 | 59.72 |
+| #519 | Companion holds reference built with the shared packs | 47433190649 | see below |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
 A8 cut the ARMv7 job from 10.03 to 8.43.
+
+#519 changed the screen-pack cache key, so its own run built the packs cold (`test-unit-screen` 11.45). The rerun of that job on the saved cache took 6.62 against 7.73 at #517, with `CompanionHolds` at 11.7 s instead of 91.2 s.
 
 ## Milestones
 
