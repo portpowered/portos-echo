@@ -3,14 +3,40 @@ on:
   pull_request:
   push:
     branches: [main]
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 defaults:
   run:
     shell: sh
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Changed paths
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD) && ! printf '%s\n' "$files" | grep -qv '^docs/'; then
+            code=false
+          fi
+          printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
   warm-embedded-host:
     name: Warm embedded host build
+    needs: [changes]
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -24,6 +50,8 @@ jobs:
           warm: 'true'
   warm-embedded-armv7:
     name: Warm embedded ARMv7 build
+    needs: [changes]
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -48,14 +76,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   test-unit-rust:
-    name: test-unit-rust ${{ matrix.shard }}/4
+    name: test-unit-rust
     needs: [warm-embedded-host]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -85,7 +109,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CODEX_RELEASE: ${{ steps.codex.outputs.tag }}
           ECHO_CODEX_OFFLINE: '1'
-        run: make test-unit-rust NEXTEST_PARTITION=count:${{ matrix.shard }}/4
+        run: make test-unit-rust
   test-unit-screen:
     name: test-unit-screen
     needs: [warm-embedded-host]
@@ -130,15 +154,11 @@ jobs:
             web/screen/test-results/screenshots/**
             web/screen/test-results/summary.txt
           if-no-files-found: error
-  test-sim-scenarios-shards:
-    name: test-sim-scenarios ${{ matrix.shard }}/2
+  test-sim-scenarios:
+    name: test-sim-scenarios
     needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -149,16 +169,12 @@ jobs:
           target: test-sim-suites
           sim: 'true'
       - name: test-sim-suites
-        run: make test-sim-scenarios SCENARIO_PARTITION=${{ matrix.shard }}/2
-  test-sim-suites-parts:
-    name: ${{ matrix.part }}
+        run: make test-sim-scenarios test-sim-components
+  test-sim-bridge:
+    name: test-sim-bridge
     needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [test-sim-bridge, test-sim-components]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -188,23 +204,23 @@ jobs:
       - name: Chromium sandbox user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: test-sim-suites
-        run: make ${{ matrix.part }}
+        run: make test-sim-bridge
       - name: Publish captions e2e screenshot evidence
-        if: always() && matrix.part == 'test-sim-bridge'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: e2e-captions-evidence-${{ github.sha }}
           path: web/screen/test-results/e2e-captions/**
           if-no-files-found: error
   test-sim-host-shards:
-    name: test-sim-host ${{ matrix.shard }}/3
+    name: test-sim-host ${{ matrix.shard }}/2
     needs: [warm-embedded-host]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -215,7 +231,7 @@ jobs:
           target: test-sim-host
           sim: 'true'
       - name: test-sim-host
-        run: make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/3
+        run: make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/2
   build-host-workspace:
     name: build-host-workspace
     needs: [warm-embedded-host]
@@ -233,6 +249,8 @@ jobs:
         run: make build-host-workspace
   test-echo-install-parts:
     name: test-echo-install ${{ matrix.shard }}/2
+    needs: [changes]
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -274,6 +292,8 @@ jobs:
         run: make fmt-check
   lint-rust:
     name: lint-rust
+    needs: [changes]
+    if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -401,17 +421,17 @@ jobs:
         run: make lint-self-tests
   test-unit:
     name: test-unit
-    needs: [test-unit-rust, test-unit-screen]
+    needs: [changes, test-unit-rust, test-unit-screen]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: test-unit
-        run: test '${{ needs.test-unit-rust.result }}' = success && test '${{ needs.test-unit-screen.result }}' = success
+        run: test '${{ needs.test-unit-rust.result }}' = success && test '${{ needs.test-unit-screen.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
   test-contract:
     name: test-contract
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
+    needs: [changes, build-host-workspace]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -426,8 +446,8 @@ jobs:
         run: make test-contract
   e2e-a2ui:
     name: e2e-a2ui
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
+    needs: [changes, build-host-workspace]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -468,26 +488,26 @@ jobs:
           if-no-files-found: error
   test-sim-suites:
     name: test-sim-suites
-    needs: [test-sim-scenarios-shards, test-sim-suites-parts]
+    needs: [changes, test-sim-scenarios, test-sim-bridge]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: test-sim-suites
-        run: test '${{ needs.test-sim-scenarios-shards.result }}' = success && test '${{ needs.test-sim-suites-parts.result }}' = success
+        run: test '${{ needs.test-sim-scenarios.result }}' = success && test '${{ needs.test-sim-bridge.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
   test-sim-host:
     name: test-sim-host
-    needs: [test-sim-host-shards]
+    needs: [changes, test-sim-host-shards]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: test-sim-host
-        run: test '${{ needs.test-sim-host-shards.result }}' = success
+        run: test '${{ needs.test-sim-host-shards.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
   test-concurrency:
     name: test-concurrency
-    needs: [build-host-workspace]
-    if: ${{ !cancelled() }}
+    needs: [changes, build-host-workspace]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -502,17 +522,17 @@ jobs:
         run: make test-concurrency
   build-host:
     name: build-host
-    needs: [build-host-workspace, test-echo-install-parts]
+    needs: [changes, build-host-workspace, test-echo-install-parts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: build-host
-        run: test '${{ needs.build-host-workspace.result }}' = success && test '${{ needs.test-echo-install-parts.result }}' = success
+        run: test '${{ needs.build-host-workspace.result }}' = success && test '${{ needs.test-echo-install-parts.result }}' = success || test '${{ needs.changes.outputs.code }}' = false
   build-echo:
     name: build-echo
-    needs: [warm-embedded-armv7]
-    if: ${{ !cancelled() }}
+    needs: [changes, warm-embedded-armv7]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

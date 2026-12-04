@@ -37,36 +37,65 @@ runs:
           build-echo)
             ndk=${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}
             revision=$(sha256sum "$ndk/source.properties" | cut -d ' ' -f 1)
-            printf 'profile=embed-armv7-%s-%s\n' "$revision" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+            family="embed-armv7-$revision"
             arm_dir="$RUNNER_TEMP/echo-codex-armv7-$BUILD_INPUTS"
             printf 'arm-dir=%s\n' "$arm_dir" >> "$GITHUB_OUTPUT"
             ;;
           build-host|test-sim*|test-unit-rust|test-unit-screen|e2e-a2ui)
             # The host features change what the warm build compiles, so they key the cache too.
             features=$(make --no-print-directory -s print-features | tr -c 'A-Za-z0-9\n' '_')
-            printf 'profile=embed-host-%s-%s\n' "$features" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+            family="embed-host-$features"
+            ;;
+          lint-rust|test-contract|test-concurrency|coverage)
+            rust_group=$BUILD_TARGET
+            rust_save=true
+            ;;
+          *)
+            # The other gates only build xtask; they share one cache, which lint-shape saves.
+            rust_group=xtask
+            if [ "$BUILD_TARGET" = lint-shape ]; then rust_save=true; fi
             ;;
         esac
+        if [ -n "${family:-}" ]; then
+          printf 'family=%s\nprofile=%s-%s\n' "$family" "$family" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+        fi
+        printf 'rust-group=%s\nrust-save=%s\n' "${rust_group:-}" "${rust_save:-false}" >> "$GITHUB_OUTPUT"
         printf 'paths<<EOF\ntarget\n~/.cargo/registry\n~/.cargo/git\n%s\n%s\nEOF\n' \
           "$source" "${arm_dir:-}" >> "$GITHUB_OUTPUT"
         printf 'CARGO_INCREMENTAL=0\n' >> "$GITHUB_ENV"
     # rust-cache prunes the prepared Codex path crates under the checkout. Keep
     # the complete target and its matching sources in the two build profile caches.
+    # The warm host build only checks that its cache exists; its dependents download it.
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: steps.codex.outputs.profile != ''
+      if: inputs.warm == 'true' && inputs.target == 'build-host' && steps.codex.outputs.profile != ''
+      id: embedded-lookup
+      with:
+        path: ${{ steps.codex.outputs.paths }}
+        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
+        lookup-only: true
+    # A branch whose build inputs changed starts from main's newest build of the same
+    # family and recompiles only what changed. Main always builds from scratch, so its caches
+    # never carry stale artifacts.
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: steps.codex.outputs.profile != '' && steps.embedded-lookup.outputs.cache-hit != 'true'
       id: embedded-cache
       with:
         path: ${{ steps.codex.outputs.paths }}
         key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
+        restore-keys: ${{ github.ref != 'refs/heads/main' && format('embedded-build-v1-{0}-{1}-{2}-', runner.os, runner.arch, steps.codex.outputs.family) || '' }}
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
-      if: steps.embedded-cache.outputs.cache-hit != 'true'
+      if: steps.codex.outputs.profile == ''
       with:
         # The virtual workspace root is absent from rust-cache's package manifests.
-        key: ${{ inputs.target }}-${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
+        key: ${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
+        # One cache per group instead of one per job keeps the repository's cache under its
+        # limit, so the embedded build caches are not evicted.
+        shared-key: ${{ steps.codex.outputs.rust-group }}
         # The pinned toolchain is in the key, independent of runner image rollouts.
         add-rust-environment-hash-key: false
-        save-if: ${{ steps.codex.outputs.profile == '' && github.ref == 'refs/heads/main' }}
+        save-if: ${{ steps.codex.outputs.rust-save == 'true' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
+      if: steps.embedded-lookup.outputs.cache-hit != 'true'
       shell: sh
       run: cargo fetch --locked
     - name: Prepare the locked Android target and Codex overrides
@@ -79,7 +108,7 @@ runs:
         config=$(sh scripts/prepare-codex-embed-armv7.sh)
         printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
     - name: Compile the embedded build
-      if: inputs.warm == 'true' && (inputs.target == 'build-echo' || steps.embedded-cache.outputs.cache-hit != 'true')
+      if: inputs.warm == 'true' && (inputs.target == 'build-echo' || (steps.embedded-lookup.outputs.cache-hit != 'true' && steps.embedded-cache.outputs.cache-hit != 'true'))
       env:
         BUILD_TARGET: ${{ inputs.target }}
       shell: sh
@@ -89,8 +118,13 @@ runs:
           build-echo) make build-echo ;;
           *) exit 2 ;;
         esac
+    # Pull requests save only the host build, which their test jobs restore. The ARMv7 build
+    # has no dependents, so a pull request does not spend 1.7 GB of cache on it.
     - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-      if: inputs.warm == 'true' && steps.embedded-cache.outputs.cache-hit != 'true'
+      if: >-
+        inputs.warm == 'true' && steps.embedded-lookup.outputs.cache-hit != 'true'
+        && steps.embedded-cache.outputs.cache-hit != 'true'
+        && (inputs.target == 'build-host' || github.ref == 'refs/heads/main')
       with:
         path: ${{ steps.codex.outputs.paths }}
         key: ${{ steps.embedded-cache.outputs.cache-primary-key }}

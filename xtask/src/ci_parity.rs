@@ -21,7 +21,9 @@ pub const GATES: &[(&str, &str)] = &[
     ("build-host", "build-host"),
     ("build-echo", "build-echo"),
 ];
-const PREFIX: &str = "name: CI\non:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\ndefaults:\n  run:\n    shell: sh\njobs:\n";
+// A new push to a pull request cancels the run for its superseded head. Pushes to main each keep
+// their own group, so no main run is ever cancelled.
+const PREFIX: &str = "name: CI\non:\n  pull_request:\n  push:\n    branches: [main]\nconcurrency:\n  group: ci-${{ github.event.pull_request.number || github.sha }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\npermissions:\n  contents: read\ndefaults:\n  run:\n    shell: sh\njobs:\n";
 // Only the reviewed job grammar is accepted; aliases, matrices and conditional gates are not
 // equivalent. The split and deferred gates in `shards` are the reviewed exceptions.
 fn job(name: &str, target: &str) -> String {
@@ -61,7 +63,8 @@ fn job(name: &str, target: &str) -> String {
     }
     block
 }
-// Part jobs come first so their runners are requested before the short gates'.
+// The path filter and the warm builds come first, then the part jobs, so their runners are
+// requested before the short gates'.
 fn canonical() -> Vec<(String, String)> {
     let parts = GATES
         .iter()
@@ -71,7 +74,12 @@ fn canonical() -> Vec<(String, String)> {
     let gates = GATES
         .iter()
         .map(|(name, target)| ((*name).to_string(), job(name, target)));
-    shards::warm_builds().into_iter().chain(parts).chain(gates).collect()
+    let changes = ("changes".to_string(), shards::CHANGES.to_string());
+    std::iter::once(changes)
+        .chain(shards::warm_builds())
+        .chain(parts)
+        .chain(gates)
+        .collect()
 }
 fn make_targets(makefile: &str) -> Result<Vec<&str>, String> {
     let declarations: Vec<_> = makefile.lines().filter_map(|line| line.strip_prefix("ci:")).collect();

@@ -14,6 +14,15 @@ one place.
 
 ## Decided
 
+On 2026-12-04 the owner asked for faster CI, then directed that it optimise for less total compute (job minutes
+summed across all jobs) rather than more parallelism, with wall clock second. The coordinator's subagent
+cancels runs for superseded pull request heads and skips the code jobs when a pull request changes only `docs/`.
+It runs `test-unit-rust` as one job instead of four that each rebuilt the same tests, and runs the scenarios with the
+component suites in one job. `test-sim-host` uses two shards instead of three. The warm host build only checks
+that its cache exists. A branch whose build inputs changed restores main's newest build as a base instead of
+building from scratch. Fewer, shared lint caches keep the repository under its 10 GB cache limit, so main's
+embedded builds stop being evicted. Every required check name is unchanged.
+
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
 covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step

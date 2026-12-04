@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 4
 status: active; the program plan. It wins over the drafts in docs/design/
 ---
 
@@ -723,8 +723,10 @@ Nobody merges this repository with `--admin`: a red required check means the pul
 
 Every job calls a make target, and the make target is what an agent runs locally. `make ci` runs the same list in
 the same order. `xtask ci-parity` fails when `.github/workflows/ci.yml` and the `ci` target name different jobs.
-The four slowest gates run as parallel part jobs (nextest `--partition`, `echo-lab run --all --partition`, or one
-job per prerequisite target), and the check named after the gate fails unless every part passed. Seven short
+The four slowest gates run as parallel part jobs (nextest `--partition` or one job per prerequisite target), and
+the check named after the gate fails unless every part passed. A part job builds its tests once; a gate is split only
+where its tests take the time. A pull request that changes only `docs/` skips the code jobs, and a new push cancels
+the run for the superseded head (`docs/program/branch-protection.md`). Seven short
 gates start after `build-host-workspace`, whatever its result, so the first wave fits the free plan's 20 jobs.
 
 Required on every pull request:

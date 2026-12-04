@@ -25,3 +25,9 @@ package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)
   & not test(/^codex_operator::(idle_probe|voice_entry::(portos_freshness|trace_rotation))::/)
 '''
 test-group = 'bridge-codex-operator'
+
+# The M3 duplex cases assert real-time budgets (for example a 40 ms flush). Each one runs alone on
+# its runner, so a second process-heavy case in the same shard cannot stretch those timings.
+[[profile.ci.overrides]]
+filter = 'package(=echo-lab) & binary(=sim_host) & test(/^sim_support::duplex::m3_/)'
+threads-required = "num-test-threads"
