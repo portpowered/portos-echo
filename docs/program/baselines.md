@@ -387,11 +387,11 @@ system fallback picks the glyph forms.
 ## CJK fonts on the test hosts (2026-12-03)
 
 Checked for captions phase 7, so the CJK render rubric and the readings e2e draw real glyphs off the Echo too. No
-font package is added: Playwright's own `--with-deps` already brings CJK fonts.
+font package is added: Playwright's own dependency list already brings CJK fonts.
 
 | Fact | Value |
 | --- | --- |
-| Hosted CI (`ubuntu-latest`, Ubuntu 24.04) | Every job that runs the page provisions Chromium with `npx --offline playwright install --with-deps chromium` (`.github/workflows/ci.yml`, `xtask/src/ci_parity/shards.rs`). Playwright 1.62.1's `ubuntu24.04-x64` (and `ubuntu22.04-x64`) dependency list installs `fonts-ipafont-gothic` and `fonts-wqy-zenhei`, with `fonts-noto-color-emoji`, `fonts-unifont`, `fonts-liberation`, `fonts-freefont-ttf` and others |
+| Hosted CI (`ubuntu-latest`, Ubuntu 24.04) | Every job that runs the page provisions Chromium with `sh scripts/screen-chromium.sh` (`.github/workflows/ci.yml`, `xtask/src/ci_parity/shards.rs`), which installs every package `playwright install-deps --dry-run chromium` reports missing, from cached `.deb` files first and then APT. Playwright 1.62.1's `ubuntu24.04-x64` (and `ubuntu22.04-x64`) dependency list installs `fonts-ipafont-gothic` and `fonts-wqy-zenhei`, with `fonts-noto-color-emoji`, `fonts-unifont`, `fonts-liberation`, `fonts-freefont-ttf` and others |
 | pe-ci (Ubuntu 24.04.5) | `fonts-ipafont-gothic`, `fonts-wqy-zenhei` and `fonts-unifont` installed. `fc-list :lang=ja`: IPAGothic, IPAPGothic, WenQuanYi Zen Hei Mono, Unifont-JP; `:lang=ko` and `:lang=zh`: WenQuanYi Zen Hei, Unifont |
 | Without them | The strip's glyph check reports the line's characters missing and shows the Latin notice; the CJK render test and the readings e2e then fail by name ("no tofu", "has no font for it") rather than pass on blank boxes |
 
