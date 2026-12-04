@@ -61,8 +61,14 @@ async fn t3_codex_tool_declarations_match_default_cli_and_configured_catalog() {
     );
     assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
     let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
-    let default = default.unwrap();
+    let mut default = default.unwrap();
     let configured = configured.unwrap();
+    // The sim serves the screen, which adds show_emotion; the CLI has no screen.
+    assert_eq!(
+        without_faces(&mut default),
+        1,
+        "the served screen offers show_emotion once"
+    );
     assert_eq!(cli, default, "CLI and default model declarations differ");
     for observed in [&default, &configured] {
         assert!(declarations(observed).all(|tool| !is_wrapper(tool) && tool["defer_loading"] != true));
@@ -81,6 +87,11 @@ async fn t3_codex_tool_declarations_match_default_cli_and_configured_catalog() {
             namespace["tools"].as_array_mut().unwrap().retain(|tool| !is_mcp(tool));
         }
     }
+    assert_eq!(
+        without_faces(&mut common),
+        1,
+        "the served screen offers show_emotion once"
+    );
     assert_eq!(common, default, "configured MCP changed the default declarations");
     writeln!(
         std::io::stdout(),
@@ -124,6 +135,18 @@ fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
         .unwrap()
         .iter()
         .flat_map(|namespace| namespace["tools"].as_array().unwrap())
+}
+
+/// Drop the screen's `show_emotion` declaration; returns how many were dropped.
+fn without_faces(namespaces: &mut Value) -> usize {
+    let mut dropped = 0;
+    for namespace in namespaces.as_array_mut().unwrap() {
+        let tools = namespace["tools"].as_array_mut().unwrap();
+        let before = tools.len();
+        tools.retain(|tool| tool["name"] != "show_emotion");
+        dropped += before - tools.len();
+    }
+    dropped
 }
 
 fn is_wrapper(tool: &Value) -> bool {

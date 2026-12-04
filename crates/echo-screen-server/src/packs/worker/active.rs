@@ -292,6 +292,41 @@ mod tests {
         assert_eq!(owner.await.unwrap(), 3);
     }
 
+    // T2: the emotes of the pack a page loads are the faces the voice agent
+    // may make; a name the pack has no clip for is never drawn.
+    #[tokio::test]
+    async fn pack_watch_hands_the_active_packs_emotes_to_emote_art() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("screens");
+        write_pack(&root, "generated-rest");
+        let (worker, _senders) = watcher(&root).await;
+        let art = crate::EmoteArt {
+            core: worker.core.clone(),
+        };
+        let (host, inbox) = mpsc::channel::<crate::SettingsRequest>(1);
+        assert!(worker.files.settings.set(host.downgrade()).is_ok());
+        let owner = owner(inbox);
+        let mut state = Watch::default();
+        for _ in 0..6 {
+            worker.watch_step(&mut state).await;
+        }
+        assert!(!art.draws("happy").await);
+        std::fs::write(root.join("template/happy.webm"), "generated-emote").unwrap();
+        std::fs::write(
+            root.join("template/pack.json"),
+            r#"{"format":1,"name":"template","version":"1.0.0","character":{"rest":"rest.png",
+                "emotes":{"happy":{"webm":"happy.webm","mode":"once"}}}}"#,
+        )
+        .unwrap();
+        for _ in 0..6 {
+            worker.watch_step(&mut state).await;
+        }
+        assert!(art.draws("happy").await);
+        assert!(!art.draws("angry").await);
+        drop(host);
+        assert_eq!(owner.await.unwrap(), 2);
+    }
+
     #[test]
     fn pack_stamp_is_stable_for_absent_and_unchanged_roots_and_bounded() {
         let home = tempfile::tempdir().unwrap();

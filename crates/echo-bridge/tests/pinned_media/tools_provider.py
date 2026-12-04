@@ -46,6 +46,16 @@ class Reserved(AssertionError):
         self.name = name
 
 
+def lower_bounds(expected):
+    """The app server drops numeric bounds while lowering a bridge schema."""
+    for tool in expected:
+        if tool['name'] == 'extend_session':
+            tool['parameters']['properties']['seconds'].pop('minimum')
+        if tool['name'] == 'show_emotion':
+            for bound in ('minimum', 'maximum'):
+                tool['parameters']['properties']['duration_ms'].pop(bound)
+
+
 def reserves_web_run(model):
     """gpt-6.2-* reserve web.run and the live backend refuses a direct
     declaration of it (HTTP 400, measured with Codex 0.171.0, 2026-11-21).
@@ -107,9 +117,7 @@ class Delegation:
         # It also drops numeric minimum while lowering JSON schema to its
         # tool-schema type. Assert that measured representation exactly.
         expected[1]['parameters']['properties']['ms'].pop('minimum')
-        for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+        lower_bounds(expected)
         return self.check_tools(body, expected)
 
     def respond(self, body):
@@ -296,9 +304,7 @@ class RunnerSkills(Delegation):
         self.runner_prompt = runner_prompt(body, self.runner_prompt)
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
-        for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+        lower_bounds(expected)
         tools = self.check_tools(body, expected)
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
@@ -348,9 +354,7 @@ class EndCall(Delegation):
         self.runner_prompt = runner_prompt(body, self.runner_prompt)
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
-        for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+        lower_bounds(expected)
         tools = self.check_tools(body, expected)
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)

@@ -1,8 +1,9 @@
-//! The runner's bridge-owned tools: session control, the skill reader and
-//! the screen (design 2026-12-02-a2ui-screen.md 4.4). Every other name keeps
-//! the MCP policy host.
+//! The runner's bridge-owned tools: session control, the skill reader, faces
+//! and the screen (design 2026-12-02-a2ui-screen.md 4.4). Every other name
+//! keeps the MCP policy host.
 use super::super::session_tools::{END, EXTEND};
 use super::RunnerSkills;
+use super::emotion::{Faces, TOOL};
 use super::runner_skills::READ_SKILL;
 use crate::bridge_a2ui::A2ui;
 use crate::bridge_codex::{SessionCommand, SessionRequest};
@@ -38,6 +39,8 @@ pub(in crate::bridge_voice) struct Session<H> {
     run: tokio::sync::watch::Receiver<Option<Arc<()>>>,
     /// The screen's tools; none without a screen.
     a2ui: Option<A2ui>,
+    /// `show_emotion`; none without a served screen.
+    faces: Option<Faces>,
 }
 
 impl<H> Session<H> {
@@ -46,7 +49,7 @@ impl<H> Session<H> {
         skills: RunnerSkills,
         requests: mpsc::Sender<SessionRequest>,
         run: tokio::sync::watch::Receiver<Option<Arc<()>>>,
-        a2ui: Option<A2ui>,
+        (a2ui, faces): (Option<A2ui>, Option<Faces>),
     ) -> Self {
         Self {
             host,
@@ -54,6 +57,7 @@ impl<H> Session<H> {
             requests,
             run,
             a2ui,
+            faces,
         }
     }
 }
@@ -68,6 +72,11 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
             && let Some(result) = Box::pin(a2ui.call_tool(name, &args)).await
         {
             return Ok(result);
+        }
+        if name == TOOL
+            && let Some(faces) = &self.faces
+        {
+            return Ok(faces.call(&args).await);
         }
         // Raw arguments never leave this host; only the parsed command does.
         let command = match name {

@@ -278,4 +278,15 @@ async fn echo_ready(peer: &mut LivePeer) -> usize {
     echoed
 }
 
+/// The runner's `show_emotion`, offered after the session tools while the bridge serves the screen.
+fn show_emotion_tool() -> Value {
+    json!({"name":"show_emotion",
+        "description":"Make a face on the Echo's screen for a moment, then the face returns. Use it sparingly, when the tone calls for it, and never instead of an answer.",
+        "inputSchema":{"type":"object","properties":{
+            "name":{"type":"string","enum":["happy","sad","angry","surprised","laughing","love","confused","sleepy","wink","thinking"]},
+            "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
+                "description":"Milliseconds the face shows, 500 to 8000; default 2400."}},
+            "required":["name"],"additionalProperties":false}})
+}
+
 mod startup;

@@ -17,7 +17,7 @@ import {
     status,
 } from "./session.mjs";
 
-const companionButton = "Install Companion 0.2.2";
+const companionButton = "Install Companion 0.2.3";
 const galleryPosts = (request) =>
     new URL(request.url()).pathname === `${api}/install` &&
     request.method() === "POST";
@@ -92,7 +92,7 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     await search(page, "COMPa");
     assert.equal(await cards(page).count(), 1);
     const admission = await tap(page);
-    await status(page, "Companion 0.2.2 is active.").waitFor();
+    await status(page, "Companion 0.2.3 is active.").waitFor();
     await receipt(f, admission, {
         status: "applied",
         active: companion,
@@ -110,7 +110,7 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     assert.deepEqual(installed(value), [companion, defaultPack]);
     assert.match(
         await readFile(overlay(f), "utf8"),
-        /^screen_pack = "companion@0\.2\.2"$/m,
+        /^screen_pack = "companion@0\.2\.3"$/m,
     );
     assert.deepEqual(archiveRequests(f), [companionArchive]);
     assert.deepEqual(posts, [{ version: 1, revision: 1, id: companion }]);
@@ -119,7 +119,7 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     assert.equal(await page.evaluate(() => window.packRevision), 1);
     await button(page, "Settings").click();
     await openGallery(page);
-    await button(page, "Active Companion 0.2.2").waitFor();
+    await button(page, "Active Companion 0.2.3").waitFor();
     await status(page, "Advanced").waitFor();
     await button(page, "Load screen packs").click();
     await status(page, "Screen packs loaded").waitFor();
@@ -131,7 +131,7 @@ test("I01/I07 one tap switches the rendered and persisted pack and agrees on reo
     assert.deepEqual(archiveRequests(f), [companionArchive]);
     assert.equal(posts.length, 1);
     console.log(
-        "I01/I07 filtered=1 posts=1 archives=1 active=default@0.3.0->companion@0.2.2 persisted=true reload=1 reopened=true",
+        "I01/I07 filtered=1 posts=1 archives=1 active=default@0.3.0->companion@0.2.3 persisted=true reload=1 reopened=true",
     );
 });
 
@@ -221,7 +221,7 @@ test("I04 progress suppresses second click and the shared queue refuses a fifth 
     await openGallery(page);
     const admission = await tap(page);
     await entered.wait;
-    await status(page, "Installing Companion 0.2.2…").waitFor();
+    await status(page, "Installing Companion 0.2.3…").waitFor();
     await receipt(f, admission, {
         status: "downloading",
         active: null,
@@ -276,10 +276,10 @@ test("I05 transfer and settings failures report fixed feedback and retry", async
     assert.deepEqual(await files(f), [defaultPack]);
     await rmdir(overlay(f));
     await tap(page);
-    await status(page, "Companion 0.2.2 is active.").waitFor();
+    await status(page, "Companion 0.2.3 is active.").waitFor();
     assert.deepEqual(archiveRequests(f), Array(3).fill(companionArchive));
     console.log(
-        "I05 transfer=install_failed settings=selection_failed retained=default@0.3.0 retry=companion@0.2.2",
+        "I05 transfer=install_failed settings=selection_failed retained=default@0.3.0 retry=companion@0.2.3",
     );
 });
 
@@ -339,13 +339,13 @@ test("I08 Back stops browser polling while the admitted job and stored voice tex
     assert.equal(await playing(page, "idle.webm", companion), "idle.webm");
     await button(page, "Settings").click();
     await openGallery(page);
-    await button(page, "Active Companion 0.2.2").waitFor();
+    await button(page, "Active Companion 0.2.3").waitFor();
     await voice.waitFor();
     assert.equal(await voice.inputValue(), draft);
     assert.equal(posts.length, 1);
     assert.deepEqual(later, []);
     assert.deepEqual(archiveRequests(f), [companionArchive]);
     console.log(
-        "I08 back=true polls_after_close=0 posts=1 active=companion@0.2.2 voice_text=retained",
+        "I08 back=true polls_after_close=0 posts=1 active=companion@0.2.3 voice_text=retained",
     );
 });

@@ -54,7 +54,7 @@ class CarriedPacks(unittest.TestCase):
         self.root = Path(case.name)
         self.dist = self.root / "dist"
         self.dist.mkdir()
-        shipped = [pack(self.dist, "default", TAG[1:], 10)[0], pack(self.dist, "companion", "0.2.2", 20)[0]]
+        shipped = [pack(self.dist, "default", TAG[1:], 10)[0], pack(self.dist, "companion", "0.2.3", 20)[0]]
         (self.dist / "SHA256SUMS").write_text(
             "".join(f"{digest(path)}  {path.name}\n" for path in shipped), encoding="ascii")
         self.source = self.root / "source" / SOURCE_TAG

@@ -353,10 +353,9 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
         frames: ["fallback-frame"],
         frame_ms: 50,
     });
-    assert.equal(
-        await page.getByLabel("Animation frame").textContent(),
-        "fallback-frame",
-    );
+    // No clip: the pack's face stays on the stage, never a text face.
+    await playing(page, "idle.webm");
+    assert.doesNotMatch(await page.locator("main").innerText(), /fallback/);
     await f.update({ state: "ready", message: "Ready" });
     await playing(page, "idle.webm");
     await page.getByRole("button", { name: "Settings", exact: true }).click();

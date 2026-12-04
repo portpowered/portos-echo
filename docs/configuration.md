@@ -218,6 +218,34 @@ back to an older bridge binary.
 The encoded catalog may use up to half of the Codex RPC frame (512 KiB). The rest is available for the
 runner prompt, settings, and tool declarations. An oversized selection reports `codex.skills` at startup.
 
+### Faces
+
+When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
+`show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
+`angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy`, `wink` or `thinking`. It also takes an optional
+`duration_ms`, which defaults to 2400 and is clamped to 500–8000. The active pack's emote of that name
+plays once, and the face returns when the duration ends. The next state the call publishes, such as
+speaking, replaces the face early. There are no text faces. When the active pack has no emote of that
+name, or no page has loaded a pack yet, the screen keeps the pack's normal face. The result is then
+`{"skipped": name, "reason": "no_art"}`. While the screen is muted or a card is up, it is the same with
+`"reason": "screen_busy"`. A skip is not an error, so the call goes on.
+
+An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
+face writes one `emotion.shown` trace row carrying only `name`. Each skipped face writes one
+`emotion.skipped` row carrying only `name` and `reason`. The Live voice has no function tools at the
+pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
+the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
+place of speaking. A headless bridge offers no faces.
+
+While the runner works on a handed-off request, the screen shows the active pack's `thinking` state
+(owner, 2026-12-04). It is the existing Thinking presentation, not a separate face. The page draws it only
+once the work has lasted 400 ms, so quick work never flickers it. The pack's `enter` clip eases into it,
+its loop holds while the work runs, and its `exit` clip eases back out when the reply starts or the run
+ends. A pack without a `thinking` state keeps its idle face. While a picture, video, map or other agent
+surface is open, the screen stays as it is. A `show_emotion` face shown during the work wins, and Thinking
+comes back when it ends. Each start and end writes one `emotion.auto` trace row carrying only
+`"name": "thinking"` and `on` (`true` or `false`).
+
 ## Voice agent access and what it may do
 
 The `chatgpt` voice path and the delegated Codex runner use the **same app-server ChatGPT sign-in**, kept in

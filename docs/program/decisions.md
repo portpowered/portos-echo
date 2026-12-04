@@ -21,6 +21,38 @@ aside until it closes, and come back on every close. The captions strip, the sys
 status line stay. A `Gallery` picture is cover-fit unless the agent sends `fit: contain`. Text surfaces keep the
 badge layout ([A2UI design 4.3](../design/2026-12-02-a2ui-screen.md#43-the-page)).
 
+On 2026-12-04 the owner asked for faces as a product feature: "allow it to make faces like angry/smile/etc,
+this should technically just be another tool". The bridge now offers the delegated runner `show_emotion`.
+This retires M6's spoof-only scope.
+The coordinator's agent made the remaining choices:
+
+- **Runner only.** The pinned app server's `thread/realtime/start` takes no tools. The Live voice reaches a
+  face by handing off.
+- **Faces.** The set is happy, sad, angry, surprised, laughing, love, confused, sleepy, wink and
+  thinking. Only the active pack's emote clips draw them. The owner corrected the first draft, which fell
+  back to ASCII text faces: "the default if there is no render should just use the default face, don't
+  use text faces". A face the pack lacks is skipped as `no_art`, which is not an error, and the pack's face
+  stays.
+- **Duration.** Default 2400 ms, clamped to 500–8000 ms.
+- **When it is offered.** Only while the screen is served. On a muted screen, or while a card is up, the
+  face is skipped without an error.
+- **Results and trace.** Refusals are error results that list the names. An `emotion.shown` trace row
+  carries only the name, and an `emotion.skipped` row carries the name and the reason.
+- **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
+  place of speaking.
+- **Thinking.** The owner asked for `thinking` as a tenth face, and then said it should show on its own
+  while the Echo works: "technically thinking should be yes". Owner 2026-12-04: thinking shows
+  automatically while delegating. It is the existing Thinking state, which the pack draws with its
+  `thinking` state's enter, loop and exit clips. The page waits 400 ms before drawing it. An open agent
+  surface keeps the screen, a `show_emotion` face wins over it, and `emotion.auto` traces it on and off.
+- **Packs.** Default 0.3 has generated once-clips for every face. Companion 0.2.3 has a pose for every
+  face, made with Codex image generation at the owner's word: "generate the images via codex". Each is an
+  edit of her neutral frame, reviewed by eye.
+- **Follow-up.** The gallery packs (dots, voice-orb, meta-muse, grok-bot) and the release-numbered
+  default 0.1.x draw happy only. Their other faces are skipped, and their normal face stays, until someone
+  draws art for them. The gallery editions are carried from an earlier release and the 0.1.x pack is a
+  procedural placeholder, so new art for them needs a new edition.
+
 On 2026-12-03 the owner reported that a video on the Echo "plays 4ever". Stop requests were delegated without a
 tool call, and a time question ended the call. The coordinator's subagent decided the fix ([A2UI screen design,
 section 4.4](../design/2026-12-02-a2ui-screen.md#44-the-bridge)):

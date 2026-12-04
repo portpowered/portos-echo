@@ -72,7 +72,7 @@ try {
         generations.push(
             generate("make-companion-screenpack.sh", [
                 "--version",
-                "0.2.2",
+                "0.2.3",
                 "--out",
                 companionDir,
             ]),
@@ -88,7 +88,7 @@ try {
     }
     const companionArchive =
         stagedCompanion ??
-        join(companionDir, "companion-0.2.2.screenpack.tar.gz");
+        join(companionDir, "companion-0.2.3.screenpack.tar.gz");
     const galleryAssets = join(packRoot, "gallery");
     const gallery = spawnSync(
         "python3",

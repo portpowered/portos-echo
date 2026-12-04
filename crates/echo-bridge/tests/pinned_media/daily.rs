@@ -54,7 +54,8 @@ impl Provider {
     async fn cycle_result(&mut self, identity: &str, exhausted: bool, negative: bool) {
         let mut tools: Vec<_> = echo_spoof_mcp::catalog().as_array().unwrap().iter().enumerate()
             .map(|(i, t)| json!({"name":(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"][i]),"description":t["description"],"inputSchema":t["inputSchema"]})).collect();
-        // The configured bridge appends its two session builtins after discovery.
+        // The configured bridge appends its session builtins and, with its served
+        // screen, show_emotion after discovery.
         tools.extend(session_tools());
         self.send(json!({"tools":tools,"negative":negative,"exhausted":exhausted,"identity":identity}))
             .await;
@@ -260,7 +261,7 @@ async fn inspect(
     refused
 }
 
-fn session_tools() -> [Value; 2] {
+fn session_tools() -> [Value; 3] {
     [
         json!({"name":"extend_session",
             "description":"Extend listening for this voice session within its configured bound.",
@@ -269,6 +270,7 @@ fn session_tools() -> [Value; 2] {
         json!({"name":"end_session",
             "description":"End this voice session now, stopping any reply and work still in progress.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        crate::pinned_media::show_emotion_tool(),
     ]
 }
 
@@ -281,8 +283,8 @@ async fn success(root: &Path, provider: &mut Provider, identity: &str) -> Value 
     assert_eq!(
         snapshot["models"],
         json!([
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":0},
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":1}
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":0},
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":1}
         ])
     );
     assert_eq!(snapshot["appends"], json!([identity]));
@@ -315,7 +317,7 @@ async fn release_refused_model(provider: &mut Provider) -> Vec<Value> {
     let ingress = released["ingress"].as_array().unwrap();
     assert!(ingress.is_empty() || ingress == &[json!("refused")]);
     vec![
-        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":0});
+        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":0});
         ingress.len()
     ]
 }

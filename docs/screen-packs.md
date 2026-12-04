@@ -307,8 +307,9 @@ or unavailable packs restore the built-in presentation.
 
 Ready and Connected select `idle`; LinkCode selects `setup`. Other current
 states select the same lowercase name. Missing states use `idle`, then the rest
-still. Unknown Emotion names retain the existing frame animation. Known emotes
-play once and resume the prior state loop. State clips with `mode: once` return
+still. An Emotion name the pack has no emote for leaves the face as it was,
+with no text (owner, 2026-12-04). Known emotes play once and resume the prior
+state loop. State clips with `mode: once` return
 to rest after completion. Enter and exit clips play once. Every clip must begin
 and end at the same rest pose; loop clips must join seamlessly.
 
@@ -328,7 +329,11 @@ session closes with Ready. Speaking follows the bridge, which publishes Speaking
 while reply audio plays and Connected in the gaps. The page debounces it in one
 place: Speaking starts 100 ms after it arrives, and the mouth keeps moving
 through gaps shorter than 500 ms; a longer silence closes it once. Listening,
-Error, Approval, Muted and setup end Speaking at once.
+Error, Approval, Muted and setup end Speaking at once. Thinking, which the bridge
+publishes while the runner works, starts 400 ms after it arrives, so work that
+ends sooner never shows it (owner, 2026-12-04). A pack draws it with its
+`thinking` state: an `enter` clip that eases in from rest, a loop that holds,
+and an `exit` clip that eases back to rest.
 
 ## Lip sync
 
@@ -425,7 +430,7 @@ file and archive succeeds; failure leaves an existing output untouched. No media
 fonts or artwork are downloaded.
 
 Default 0.3.0 is a big friendly face that fills the page. Its stage is the whole
-960 × 600 page (anchor 50/50, scale 2) and its eleven silent clips are 960 × 600
+960 × 600 page (anchor 50/50, scale 2) and its nineteen silent clips are 960 × 600
 at 30 fps, one frame pixel per CSS pixel. Two round eyes, each 240 px across,
 span 65% of the width; blinks and lids squash the circle vertically and glances
 move it. Idle wanders and blinks with no mouth. Once woken (`wake`, listening,
@@ -436,6 +441,18 @@ approval and error clips draw a smaller face on the left so the card has the
 right 40% of the page. Frames are transparent outside the face; nothing covers
 the rest still, so no static eyes show behind a glance. The clock and date share
 the page's centre line along the bottom (`pack.css` centres them).
+
+Default 0.3.0 has an emote for every `show_emotion` face but `thinking` (its
+`thinking` state shows while the runner works), each played once from
+rest and back (1.2 to 2.5 s). `happy` lifts the eyes into arcs; `laughing` does
+the same with a bouncing open mouth; `love` arcs them in pink with a pulse; `sad`
+lowers them in blue under lids that slant down to the outer edge; `angry` narrows
+them in red under lids that slant down to the nose, with a tremble; `surprised`
+widens them with a round mouth; `confused` squints one eye and widens the other
+while they glance; `sleepy` droops them to dim slits; and `wink` closes the right
+eye into an arc. Other packs show a `show_emotion` face as a pack emote of the
+same name. A pack without that emote keeps its normal face, and the tool reports
+the face as skipped (`no_art`). The screen never draws a text face.
 
 Template 0.2.0 draws two glowing eyes in a
 transparent still and ten silent 640 × 400 clips at 30 fps. The 16-second idle
@@ -497,18 +514,20 @@ release downloads in tests.
 
 ## Companion pack
 
-Companion 0.2.2 is an optional cel-shaded character with poses for Echo's screen
-states and a happy emote. In Listening, she tilts her head with her mouth closed.
+Companion 0.2.3 is an optional cel-shaded character with poses for Echo's screen
+states and an emote for every `show_emotion` face but `thinking`, each a generated pose played
+once from rest and back in 1.5 s. In Listening, she tilts her head with her mouth closed.
 Beside a card (link code, approval, error) she stands left of centre from the
 clip's first frame. The idle loop is one slow breath at 10 fps and then a
 12-second hold with two blinks; while nothing changes the clip carries no
 frames, which keeps the display's idle cost low. The still state poses are
 holds too (see [A still pose is a hold](#a-still-pose-is-a-hold)); Listening,
-Speaking and the happy emote are 30 fps throughout. Her `mouth` set drives
+Speaking and the emotes are 30 fps throughout. Her `mouth` set drives
 [lip sync](#lip-sync): the neutral frame is the closed mouth, `mouth-half.png`
 and `mouth-open.png` the other two, and each vowel drawing under `scripts/packs/companion/art/` is published when it exists.
 The clock and date sit bottom right, over the character. Codex image generation
-produced an original reference sheet and edited it into the poses. The checked-in PNGs and their
+produced an original reference sheet and edited it into the poses and faces
+(`scripts/packs/companion/emotes.py` holds the face prompts and reruns them). The checked-in PNGs and their
 [generation prompts](../scripts/packs/companion/prompts.md) are the source for
 the offline video build.
 
@@ -557,7 +576,7 @@ state, so a held pose is a short clip rather than an image.
 - Companion's held clips are listed in `HELD` in
   `scripts/packs/companion/render.py`: Connecting, Thinking, Muted and the three
   card poses (setup, approval, error). A new state whose pose is still joins
-  `HELD`. Listening, Speaking and the happy emote move every frame and stay
+  `HELD`. Listening, Speaking and the emotes move every frame and stay
   30 fps; the idle loop is a breath and a hold.
 - A held clip also keeps its second frame. The page reveals a clip on the first
   frame it presents once the clip plays, and without that frame it would be
@@ -584,15 +603,15 @@ On Linux with Python 3 and ffmpeg (libvpx-vp9 and libx264 enabled):
 
 ```sh
 pack_root=$(mktemp -d)
-sh scripts/make-companion-screenpack.sh --version 0.2.2 --out "$pack_root/generated"
+sh scripts/make-companion-screenpack.sh --version 0.2.3 --out "$pack_root/generated"
 cd "$pack_root/generated"
-sha256sum --check companion-0.2.2.screenpack.tar.gz.sha256
+sha256sum --check companion-0.2.3.screenpack.tar.gz.sha256
 ```
 
 For a released build, use the HTTPS URL for
-`companion-0.2.2.screenpack.tar.gz` and that file's digest from the same
+`companion-0.2.3.screenpack.tar.gz` and that file's digest from the same
 release's `SHA256SUMS`. Enter both in **Settings > Presentation > Advanced**. After
-installation, select **companion 0.2.2**, choose **Use screen pack**, then
+installation, select **companion 0.2.3**, choose **Use screen pack**, then
 choose **Back** to see the new appearance. The release example pins the release's
 default pack. To roll back, select the installed default pack or **Disable screen packs**,
 save with **Use screen pack**, and choose **Back**.

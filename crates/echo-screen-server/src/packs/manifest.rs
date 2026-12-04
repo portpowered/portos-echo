@@ -228,6 +228,11 @@ impl Layout {
 }
 
 impl Character {
+    /// The emotes this character draws, by name.
+    pub(super) fn emotes(&self) -> impl Iterator<Item = &str> {
+        self.emotes.keys().map(String::as_str)
+    }
+
     fn validate(&self, files: &Files) -> Result<(), Error> {
         file(files, &self.rest, &["png", "webp"])?;
         for (state, clips) in &self.states {

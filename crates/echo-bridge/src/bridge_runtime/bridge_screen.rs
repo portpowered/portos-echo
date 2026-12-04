@@ -42,6 +42,11 @@ impl Screen {
         self.server.as_ref().map(|server| server.bound_addr)
     }
 
+    /// Which emotes the served screen's active pack draws; none without a screen.
+    pub(crate) fn emote_art(&self) -> Option<echo_screen_server::EmoteArt> {
+        Some(self.server.as_ref()?.emotes())
+    }
+
     /// Lips that follow reply audio onto this screen; none without a screen.
     pub(crate) fn lips(&self, config: Option<&ScreenConfig>) -> Option<Lips> {
         let delay = std::time::Duration::from_millis(config?.mouth_delay_ms.into());
@@ -112,6 +117,16 @@ impl Screen {
             a2ui_task: None,
         };
         Ok(screen)
+    }
+
+    /// A picture, video, map or other agent surface covers the face now.
+    pub(crate) fn surface_open(&self) -> bool {
+        self.a2ui.as_ref().is_some_and(A2ui::surface_open)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_a2ui(&mut self, a2ui: A2ui) {
+        self.a2ui = Some(a2ui);
     }
 
     /// The agent surface (design 4.4); none without a screen.

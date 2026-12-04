@@ -69,6 +69,20 @@ pub struct ScreenServer {
     camera: Option<Camera>,
 }
 
+/// The emotes of the active pack, as a page last loaded the catalog. Nothing
+/// is drawn before a page loads it, or while no pack is active.
+#[derive(Clone)]
+pub struct EmoteArt {
+    core: Arc<Mutex<Core>>,
+}
+
+impl EmoteArt {
+    /// Whether the active pack has a clip for this emote.
+    pub async fn draws(&self, name: &str) -> bool {
+        self.core.lock().await.pack_emotes.contains(name)
+    }
+}
+
 /// Safe completion for one configured background download. No input URL or path.
 pub struct PackInstallResult {
     pub installed: Option<String>,
@@ -145,6 +159,14 @@ impl ScreenServer {
     #[must_use]
     pub fn a2ui(&self) -> A2uiSender {
         A2uiSender::new(self.core.clone())
+    }
+
+    /// A handle that says which emotes the active pack draws.
+    #[must_use]
+    pub fn emotes(&self) -> EmoteArt {
+        EmoteArt {
+            core: self.core.clone(),
+        }
     }
 
     /// Acknowledge states admitted before this call through the existing pump.

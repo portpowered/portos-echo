@@ -26,7 +26,7 @@ LICENSE = r"[A-Za-z0-9][A-Za-z0-9.+-]*(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.
 
 
 def pack_checksums(dist, tag):
-    expected = {f"default-{tag[1:]}{ARCHIVE}", f"companion-0.2.2{ARCHIVE}"}
+    expected = {f"default-{tag[1:]}{ARCHIVE}", f"companion-0.2.3{ARCHIVE}"}
     if {path.name for path in dist.glob(f"*{ARCHIVE}")} != expected:
         raise ValueError("invalid shipped pack membership")
     checksums = {}

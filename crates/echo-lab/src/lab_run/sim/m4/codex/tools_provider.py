@@ -3,13 +3,23 @@ import json
 import struct
 from copy import deepcopy
 
-# The production bridge appends its two session builtins after MCP discovery.
+# The production bridge appends its two session builtins after MCP discovery,
+# then show_emotion: every sim world serves the screen.
 SESSION_TOOLS = [
     {'name': 'extend_session', 'description': 'Extend listening for this voice session within its configured bound.',
      'inputSchema': {'type': 'object', 'properties': {'seconds': {'type': 'integer', 'minimum': 1}},
                      'required': ['seconds'], 'additionalProperties': False}},
     {'name': 'end_session', 'description': 'End this voice session now, stopping any reply and work still in progress.',
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
+    {'name': 'show_emotion',
+     'description': "Make a face on the Echo's screen for a moment, then the face returns. "
+                    'Use it sparingly, when the tone calls for it, and never instead of an answer.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'name': {'type': 'string', 'enum': ['happy', 'sad', 'angry', 'surprised', 'laughing', 'love', 'confused',
+                                             'sleepy', 'wink', 'thinking']},
+         'duration_ms': {'type': 'integer', 'minimum': 500, 'maximum': 8000,
+                         'description': 'Milliseconds the face shows, 500 to 8000; default 2400.'}},
+                     'required': ['name'], 'additionalProperties': False}},
 ]
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]
 
@@ -19,9 +29,12 @@ def function_tools(tools):
                  # Codex closes each dynamic object schema on the wire.
                  'parameters': {**deepcopy(tool['inputSchema']), 'additionalProperties': False},
                  'strict': False} for tool in tools + SESSION_TOOLS]
-    # The same pin drops numeric minimum while lowering JSON schema to its
+    # The same pin drops numeric bounds while lowering JSON schema to its
     # tool-schema type. Assert that measured representation exactly.
-    expected[-2]['parameters']['properties']['seconds'].pop('minimum')
+    session = {tool['name']: tool['parameters']['properties'] for tool in expected[-len(SESSION_TOOLS):]}
+    session['extend_session']['seconds'].pop('minimum')
+    session['show_emotion']['duration_ms'].pop('minimum')
+    session['show_emotion']['duration_ms'].pop('maximum')
     return expected + [{'type': 'web_search', 'external_web_access': True}]
 
 
@@ -172,7 +185,7 @@ class ParityDelegation(Delegation):
             return self.respond_turn(body)
         assert not self.models, 'unexpected default model retry'
         assert not any(item.get('type') == 'function_call_output' for item in body['input'])
-        self.models.append({'tools': ['extend_session', 'end_session'], 'outputs': 0})
+        self.models.append({'tools': SESSION_NAMES, 'outputs': 0})
         item = {'type': 'message', 'id': 'msg-local', 'role': 'assistant', 'status': 'completed',
                 'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
         return response_stream('response-default', item)

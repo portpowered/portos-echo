@@ -204,10 +204,9 @@ export function mountPacks(
             const reduced = matchMedia(
                 "(prefers-reduced-motion: reduce)",
             ).matches;
+            // An emote the pack lacks leaves its face on the stage as it was.
             const handled = player?.update(state, reduced) ?? false;
             lips?.state(reduced ? "" : stateName(state));
-            const stage = host.querySelector<HTMLElement>(".pack-stage");
-            if (stage) stage.hidden = state.state === "emotion" && !handled;
             return handled;
         },
         dispose() {

@@ -44,3 +44,19 @@ builder does not use them yet.
 - happy.png: she is beaming: both eyes closed in happy upward-curved arcs, a wide open smile showing her upper teeth, cheeks lifted. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
 - setup.png: she looks welcoming: her head is turned slightly toward viewer-right and her eyes look to viewer-right, at something beside her, with a friendly small open smile. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
 - approval.png: she looks calm and attentive, waiting for an answer: her head is inclined slightly toward viewer-right, her eyes look to viewer-right, brows a little raised in a gentle question, closed-mouth encouraging smile. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+
+## The show_emotion faces
+
+Added for the agent's `show_emotion` tool (owner, 2026-12-04). happy.png above
+is the first; the other eight are edits of neutral.png with the same frame
+prompt, made by `scripts/packs/companion/emotes.py`, which holds these changes
+and runs `codex exec` with neutral.png attached. Each was reviewed by eye.
+
+- sad.png: she looks sad: inner brows raised and drawn together, eyes open, softly lowered and a little glossy, a small downturned closed-mouth frown, head lowered a touch. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- angry.png: she looks playfully angry, mock anger: brows pulled down hard toward her nose in a sharp V, eyes narrowed and glaring at the viewer, cheeks a little puffed and flushed, lips pressed in a tight pout. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- surprised.png: she looks surprised: brows raised high, eyes wide open and round with small pupils, mouth open in a small round 'o', head pulled back a touch. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- laughing.png: she is laughing: eyes squeezed shut in happy upward-curved arcs, mouth wide open in a big laugh showing her upper teeth and tongue, cheeks lifted, head tipped back slightly. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- love.png: she looks lovestruck and adoring: eyes half closed and soft with a warm gaze at the viewer, rosy blushing cheeks, a dreamy gentle closed-mouth smile, head tilted a little to viewer-right. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- confused.png: she looks confused: one brow raised high and the other lowered, eyes looking at the viewer, head tilted about 8 degrees toward viewer-left, lips closed and pushed to one side in a puzzled crooked line. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- sleepy.png: she looks sleepy: eyelids drooping heavily, almost closed, brows relaxed, head drooping a little forward and to one side, lips closed in a slack calm line. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.
+- wink.png: she winks: her eye on viewer-left is closed in a happy upward-curved arc while her eye on viewer-right stays open looking at the viewer, a cheeky closed-mouth smile. Only the head, hair and face change; the neck, collar, shoulders, arms and whole jacket stay exactly where they are.

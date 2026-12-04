@@ -20,7 +20,7 @@ from package_screen import BundleError, digest, embedded_screen, screen_bundle, 
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?"
-COMPANION_VERSION = "0.2.2"
+COMPANION_VERSION = "0.2.3"
 COMPANION_ASSET = f"companion-{COMPANION_VERSION}.screenpack.tar.gz"
 MANIFEST_LIMIT = 1024**2
 REQUIRED = {

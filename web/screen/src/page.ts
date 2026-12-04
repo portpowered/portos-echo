@@ -1,7 +1,6 @@
 import type { ScreenFrame, UiAction, UiState } from "./model";
 import { Presentation } from "./state";
 import { endpoints, Events, postAction, watchBuild } from "./transport";
-import { animate } from "./emotion";
 import { formatExpiry } from "./expiry";
 import { mountSettings } from "./settings/view";
 import { mountPacks } from "./packs/view";
@@ -37,7 +36,6 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let errorDismiss: HTMLButtonElement | undefined;
     let disposed = false;
     let cancelPending: (() => void) | undefined;
-    let stopAnimation: (() => void) | undefined;
     let clockTimer: ReturnType<typeof setTimeout> | undefined;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     let settings: ReturnType<typeof mountSettings> | undefined;
@@ -150,7 +148,6 @@ export function startPage(root: HTMLElement, href: string): () => void {
     }
     function render(frame: ScreenFrame): void {
         settings?.update(frame.state);
-        stopAnimation?.();
         cancelPending?.();
         clearTimeout(clockTimer);
         clearTimeout(expiryTimer);
@@ -190,7 +187,9 @@ export function startPage(root: HTMLElement, href: string): () => void {
             "h1",
             recovery ? "ChatGPT sign-in" : state.state.replace(/_/g, " "),
         );
-        if (!idle && !face) content.append(heading);
+        // An emote is never text: the face draws it, or nothing does.
+        if (!idle && !face && state.state !== "emotion")
+            content.append(heading);
         const details = document.createElement("div");
         details.className = "details";
         const controls = document.createElement("div");
@@ -283,40 +282,17 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 errorDismiss = button("Dismiss", { action: "dismiss" }, frame);
                 controls.append(errorDismiss);
                 break;
-            case "emotion":
-                details.append(text("p", state.name));
-                {
-                    const animation = text("p", "");
-                    animation.setAttribute("aria-label", "Animation frame");
-                    details.append(animation);
-                    stopAnimation = animate(
-                        state.frames,
-                        state.frame_ms,
-                        (value) => {
-                            animation.textContent = value;
-                        },
-                    );
-                }
-                controls.append(
-                    button("Dismiss", { action: "dismiss" }, frame),
-                );
-                break;
-        }
-        if (packs?.update(state) && !recovery) {
-            stopAnimation?.();
-            details.replaceChildren();
-            // The face plays the emote; a tap anywhere dismisses it, with no box.
-            const dismiss = controls.querySelector("button");
-            if (state.state === "emotion" && dismiss) {
-                dismiss.textContent = "";
+            case "emotion": {
+                // The pack's emote clip, else its face as it was: never a
+                // text face (owner, 2026-12-04). A tap anywhere dismisses it.
+                const dismiss = button("", { action: "dismiss" }, frame);
                 dismiss.className = "home-tap";
                 dismiss.setAttribute("aria-label", "Dismiss");
                 content.append(dismiss);
+                break;
             }
-        } else if (state.state === "emotion" && face) {
-            // An emote the pack lacks keeps the native frame animation.
-            content.insertBefore(heading, details);
         }
+        if (packs?.update(state) && !recovery) details.replaceChildren();
         a2ui?.update(state);
         if (recovery && previous !== state.state && !content.hidden) {
             heading.tabIndex = -1;
@@ -416,7 +392,6 @@ export function startPage(root: HTMLElement, href: string): () => void {
     function dispose(): void {
         if (disposed) return;
         disposed = true;
-        stopAnimation?.();
         clearTimeout(clockTimer);
         clearTimeout(expiryTimer);
         clearTimeout(failureTimer);

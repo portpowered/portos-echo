@@ -213,13 +213,19 @@ impl Presentation {
     }
 
     pub fn emotion(&self, state: UiState, deadline: Instant) -> Result<(), Error> {
+        self.show_emotion(state, deadline).map(|_| ())
+    }
+
+    /// [`Self::emotion`], saying whether the face went up: muted and overlay
+    /// screens skip it.
+    pub fn show_emotion(&self, state: UiState, deadline: Instant) -> Result<bool, Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.muted || current.overlay.is_some() {
-            return Ok(());
+            return Ok(false);
         }
         current.emotion = Some((state, deadline));
         self.emotion_changed.notify_one();
-        self.send(current.visible())
+        self.send(current.visible()).map(|()| true)
     }
 
     /// The screen owner polls this beside actions; no independent task owns it.
