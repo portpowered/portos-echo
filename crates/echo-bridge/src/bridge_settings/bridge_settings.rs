@@ -217,6 +217,9 @@ impl SettingsStore {
     }
 }
 
+/// Whether two accepted configs run the same. The overlay's `connections` list
+/// never reaches `BridgeConfig` (each call resolves it afresh), so a change to
+/// it alone asks for no restart.
 fn same_values(first: &BridgeConfig, second: &BridgeConfig) -> bool {
     first.voice.session_listen_enabled == second.voice.session_listen_enabled
         && first.voice.session_listen_seconds == second.voice.session_listen_seconds

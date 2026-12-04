@@ -101,6 +101,45 @@ fn screen_settings_store_noop_does_not_replace_or_request_restart() {
 }
 
 #[test]
+fn connections_change_needs_no_restart() {
+    let (_root, mut store) = setup();
+    assert!(store.save(&patch("[agent]\ndaily_request_cap=4")).unwrap());
+    // A bridge that cannot restart still takes a connections-only change.
+    store.restart_allowed = false;
+    let effective = store.effective().clone();
+    let add =
+        patch("[[connections]]\nname='notion'\n\n[[connections]]\nname='spoof'\nurl='http://127.0.0.1:18080/mcp'\n");
+    assert!(!store.save(&add).unwrap());
+    assert_eq!(
+        fs::read_to_string(store.home.join("settings.toml")).unwrap(),
+        "[agent]\ndaily_request_cap = 4\n\n[[connections]]\nname = \"notion\"\n\n[[connections]]\nname = \"spoof\"\nurl = \"http://127.0.0.1:18080/mcp\"\n"
+    );
+    let names: Vec<_> = store.overlay.connections().iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["notion", "spoof"]);
+    assert_eq!(store.effective(), &effective);
+    assert_eq!(
+        store.overlay.without_connections(),
+        patch("[agent]\ndaily_request_cap=4")
+    );
+    let clear = SettingsOverlay::default().with_connections(Vec::new());
+    assert!(!store.save(&clear).unwrap());
+    assert_eq!(store.overlay.connections(), []);
+    // A refused name writes nothing.
+    let before = fs::read(store.home.join("settings.toml")).unwrap();
+    let portos = SettingsOverlay::default().with_connections(vec![echo_config::SettingsConnection {
+        name: "portos".into(),
+        url: None,
+        approval: None,
+    }]);
+    let refused = store.save(&portos).unwrap_err().to_string();
+    assert_eq!(refused, "connections.name: reserved for Port OS");
+    assert_eq!(fs::read(store.home.join("settings.toml")).unwrap(), before);
+    // Anything else still needs the restart this bridge cannot make.
+    let cap = store.save(&patch("[agent]\ndaily_request_cap=5")).unwrap_err();
+    assert!(matches!(cap, SettingsError::RestartUnavailable));
+}
+
+#[test]
 fn screen_settings_store_pre_rename_failures_retain_file_mode_and_state_and_remove_temp() {
     let (_root, mut store) = setup();
     store.save(&patch("[agent]\ndaily_request_cap=4")).unwrap();

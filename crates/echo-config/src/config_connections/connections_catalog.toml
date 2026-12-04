@@ -1,0 +1,10 @@
+# Connections the user can add by name alone (plan Task 2). Each entry is a
+# public MCP server the app server reaches; Port OS is never listed here.
+# client_id is absent for servers that register clients dynamically (DCR).
+
+[[entry]]
+name = "notion"
+display_name = "Notion"
+aliases = []
+url = "https://mcp.notion.com/mcp"
+approval = "approve"
