@@ -821,7 +821,7 @@ main.settings-open {
 .screen-presentation[data-ui-state="connect"] {
     --connect-qr: min(
         100dvh - 136px,
-        100vw - 480px,
+        100vw - 540px,
         var(--connect-qr-limit, 100dvh)
     );
     --connect-column: calc(100vw - var(--connect-qr) - 168px);

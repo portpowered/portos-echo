@@ -4,8 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import qrcode from "qrcode-generator";
-import { pageFor, emit, calls } from "./browser.mjs";
-import { connectState, connectUrl, frame } from "./fixtures.mjs";
+import { pageFor, emit, calls } from "../browser.mjs";
+import { connectState, connectUrl, frame } from "../fixtures.mjs";
 
 const NOW = 1_800_000_000;
 

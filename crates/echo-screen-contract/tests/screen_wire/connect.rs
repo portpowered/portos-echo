@@ -84,8 +84,14 @@ fn connect_rejects_missing_fields() {
     }
     for (wire, field) in [
         (r#"{"state":"connect_done","connected":true,"muted":false}"#, "service"),
-        (r#"{"state":"connect_done","service":"Notion","muted":false}"#, "connected"),
-        (r#"{"state":"connect_done","service":"Notion","connected":true}"#, "muted"),
+        (
+            r#"{"state":"connect_done","service":"Notion","muted":false}"#,
+            "connected",
+        ),
+        (
+            r#"{"state":"connect_done","service":"Notion","connected":true}"#,
+            "muted",
+        ),
     ] {
         rejects::<UiState>(wire, &["missing field", field]);
     }
