@@ -108,6 +108,7 @@ async fn startup_reachable_peer_without_info_exits_without_ready() {
 // One nextest case per unittest class. Every class launches its own pinned hosts
 // through the shared bind lock; a whole file in one case took 20-28 s of the
 // 30 s slow-timeout on a loaded runner, and hit it when it lost the race.
+// The ci profile's pinned-host-suites group runs these cases one at a time.
 const STARTUP: &str = "tests/test_host_startup.py";
 const TEARDOWN: &str = "tests/test_host_teardown.py";
 const CLASSES: [(&str, &str); 5] = [
