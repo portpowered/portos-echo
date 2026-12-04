@@ -22,7 +22,6 @@ use tokio::sync::mpsc;
 mod emotion;
 #[path = "voice_tools/muse.rs"]
 mod muse;
-use emotion::Faces;
 #[path = "voice_tools/runner_skills.rs"]
 mod runner_skills;
 #[path = "voice_tools/session_host.rs"]
@@ -152,8 +151,7 @@ pub(super) struct Tools {
     own_camera: Option<crate::bridge_endpoint::OwnCamera>,
     trace: Option<Trace>,
     a2ui: Option<A2ui>,
-    /// `show_emotion`; none without a served screen.
-    faces: Option<Faces>,
+    faces: Option<emotion::Faces>,
     /// A page that draws A2UI was attached when this call started.
     screen_offered: bool,
 }
@@ -272,7 +270,7 @@ impl Tools {
         });
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
-        self.faces = Faces::offered(screen, trace);
+        self.faces = emotion::Faces::offered(screen, trace);
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
@@ -322,7 +320,7 @@ impl Tools {
         if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
             local.extend(a2ui.specs());
         }
-        local.extend(self.faces.as_ref().map(|_| Faces::spec()));
+        local.extend(self.faces.as_ref().map(|_| emotion::Faces::spec()));
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
