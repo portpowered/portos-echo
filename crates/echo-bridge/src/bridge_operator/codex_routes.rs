@@ -100,6 +100,8 @@ pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_confi
         "features.plugins",
         "features.recommended_plugins",
         "features.remote_models",
+        // Since 0.174 an API-key provider on an https base URL also probes `{base_url}/models`.
+        "features.api_key_model_discovery",
         "features.apps",
         "features.remote_control",
         "features.skill_search",
@@ -162,6 +164,7 @@ mod tests {
                 "features.plugins",
                 "features.recommended_plugins",
                 "features.remote_models",
+                "features.api_key_model_discovery",
                 "features.apps",
                 "features.remote_control",
                 "features.skill_search",

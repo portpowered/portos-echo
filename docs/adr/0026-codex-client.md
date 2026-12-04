@@ -1323,5 +1323,7 @@ selection or a `CODEX_RELEASE` override. `CODEX_RELEASE` remains for local repro
 when it is newer, rewrites the pin on `bot/codex-bump`, reconciles `Cargo.lock`, dispatches CI and the
 targeted release build, and opens or updates one pull request. Nothing merges it automatically.
 
-The pin starts at `rust-v0.173.0`. Upstream 0.174 removed the per-call voice override (openai/codex#63810);
-the account voice section above makes the bridge send no voice on any release, and the bump job proposes 0.174.
+The pin started at `rust-v0.173.0` and moved to `rust-v0.174.0` the same day. Upstream 0.174 removed the
+per-call voice override (openai/codex#63810); the account voice section above makes the bridge send no voice on
+any release. The owner agreed to turn on the repository setting that lets the job's token open its pull
+request; until then the job fails with a compare link and the coordinator opens it.
