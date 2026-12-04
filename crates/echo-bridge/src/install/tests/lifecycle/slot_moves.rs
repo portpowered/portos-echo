@@ -1,10 +1,7 @@
 //! T3: update and rollback move releases between slots by rename and
 //! rename-exchange. No release is copied, a crash at any step leaves a bootable
 //! `bin/current`, and a failed step puts every name back.
-use std::{
-    os::unix::fs::MetadataExt as _,
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
 use crate::install::transaction::lifecycle::faults;
