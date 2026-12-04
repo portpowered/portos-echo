@@ -14,6 +14,13 @@ one place.
 
 ## Decided
 
+On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
+the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
+covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step
+aside until it closes, and come back on every close. The captions strip, the system grip and band and the page's
+status line stay. A `Gallery` picture is cover-fit unless the agent sends `fit: contain`. Text surfaces keep the
+badge layout ([A2UI design 4.3](../design/2026-12-02-a2ui-screen.md#43-the-page)).
+
 On 2026-12-03 the owner reported that a video on the Echo "plays 4ever". Stop requests were delegated without a
 tool call, and a time question ended the call. The coordinator's subagent decided the fix ([A2UI screen design,
 section 4.4](../design/2026-12-02-a2ui-screen.md#44-the-bridge)):
