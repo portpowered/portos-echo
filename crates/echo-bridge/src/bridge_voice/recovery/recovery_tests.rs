@@ -85,14 +85,15 @@ fn link() -> (Observer, Retained<FakeConnector>) {
 
 #[test]
 fn backoff_doubles_from_one_second_to_the_cap_and_never_overflows() {
-    let mut backoff = Backoff::default();
-    let delays: Vec<_> = (0..10).map(|_| backoff.next().1.as_secs()).collect();
+    let mut backoff = BACKOFF;
+    let delays: Vec<_> = (0..10).map(|_| backoff.next_delay().as_secs()).collect();
     assert_eq!(delays, [1, 2, 4, 8, 16, 32, 60, 60, 60, 60]);
     for _ in 0..100 {
-        assert_eq!(backoff.next().1, DELAY_CAP);
+        assert_eq!(backoff.next_delay(), DELAY_CAP);
     }
+    assert_eq!(backoff.failures(), 110);
     backoff.reset();
-    assert_eq!(backoff.next(), (1, Duration::from_secs(1)));
+    assert_eq!((backoff.next_delay(), backoff.failures()), (Duration::from_secs(1), 1));
 }
 
 // Live (any post-startup dependency) failing N times in a row waits exactly

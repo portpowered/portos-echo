@@ -1,4 +1,5 @@
 //! The synchronous World interface shared by the controller and its services.
+mod backoff;
 mod call;
 mod delegation;
 mod device;
@@ -7,6 +8,7 @@ mod rng;
 mod session;
 mod trace;
 
+pub use backoff::Backoff;
 pub use call::*;
 pub use delegation::*;
 pub use device::{CapturePrivacy, DeviceControl, DeviceEvent, DeviceState, DeviceView, LinkState};

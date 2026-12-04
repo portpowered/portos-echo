@@ -18,6 +18,7 @@ pub(crate) mod voice;
 use crate::bridge_mcp::Grant;
 use echo_config::{BridgeConfig, McpAuth};
 use echo_contracts::endpoint::InstallRequest;
+use echo_core_api::Backoff;
 use echo_mcp_auth::{AuthError, EndpointExchange, EndpointRegistration, EndpointTokenSource, ExchangeError};
 use portos_device::{Attempts, auth_reason};
 use std::{
@@ -31,6 +32,8 @@ use transport::{REQUEST_TIMEOUT, Transport};
 
 /// Route read-back retries: Port OS discovers the paired route asynchronously.
 const DISCOVERY_DELAYS: [u64; 6] = [0, 5, 30, 120, 600, 1800];
+/// A failing exchange is sent again after 1 s, doubling to a one-minute cap.
+const EXCHANGE_BACKOFF: Backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
 
 pub(crate) const UNAVAILABLE: &str = "Port OS endpoint connection is unavailable.";
 
@@ -315,6 +318,7 @@ impl Runtime {
     ) -> Result<Option<Status>, AuthError> {
         let trace = self.transport.trace.as_ref();
         let mut failures = Attempts::default();
+        let mut backoff = EXCHANGE_BACKOFF;
         // A pending request may refer to the previous name. An accepted rename
         // follows that checkpoint rather than altering the old key's body.
         while let Some(exchange) = store.exchange(name, pairing).await? {
@@ -345,7 +349,7 @@ impl Runtime {
                 return Ok(Some(if relink { Status::Relink } else { Status::Unavailable }));
             }
             self.status.send_replace(Status::Unavailable);
-            sleep(failures.backoff()).await;
+            sleep(backoff.next_delay()).await;
         }
         self.status.send_replace(Status::Connecting);
         Ok(None)
@@ -460,14 +464,18 @@ fn endpoint_api(config: &BridgeConfig) -> Option<String> {
 
 #[cfg(test)]
 mod exchange_schedule {
-    /// A failing exchange waits 1 s, doubling to a one-minute cap for as long as it fails.
+    /// A failing exchange waits 1 s, doubling to a one-minute cap for as long
+    /// as it fails: the schedule `Attempts::backoff` gave before A7.
     #[test]
     fn exchange_retry_waits_one_second_doubling_to_a_minute() {
         let mut failures = super::Attempts::default();
+        let mut backoff = super::EXCHANGE_BACKOFF;
         let delays: Vec<_> = (0..200)
             .map(|_| {
                 failures.failed("server_error");
-                failures.backoff().as_secs()
+                let delay = backoff.next_delay();
+                assert_eq!(delay, failures.backoff());
+                delay.as_secs()
             })
             .collect();
         assert_eq!(delays[..8], [1, 2, 4, 8, 16, 32, 60, 60]);
