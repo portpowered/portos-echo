@@ -171,8 +171,18 @@ path = "crates/echo-sub-pacer"
 kind = "lib"
 
 [[crate]]
+name = "echo-sub-portos"
+path = "crates/echo-sub-portos"
+kind = "lib"
+
+[[crate]]
 name = "echo-sub-session"
 path = "crates/echo-sub-session"
+kind = "lib"
+
+[[crate]]
+name = "echo-sub-timers"
+path = "crates/echo-sub-timers"
 kind = "lib"
 
 [[crate]]

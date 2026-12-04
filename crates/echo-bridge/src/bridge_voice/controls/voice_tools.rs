@@ -84,7 +84,7 @@ impl Mcp {
         {
             return Ok(own.serve(target, payload, Some(&self.trace)).await);
         }
-        let generation = grant.scope_generation().map_err(|_| ToolError::Transport)?;
+        let generation = grant.scope_generation();
         match client.call(name, args).await {
             Err(McpError::InsufficientScope { scope }) => {
                 grant

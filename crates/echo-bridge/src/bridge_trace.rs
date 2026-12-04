@@ -100,10 +100,10 @@ fn ticker(
     Some(handle.spawn(async move {
         loop {
             tick_needed.notified().await;
-            if let Some(deadline) = world.trace_deadline() {
+            if let Some(deadline) = world.core_deadline() {
                 tokio::time::sleep_until(deadline).await;
                 let Some(writer) = writer.upgrade() else { break };
-                if world.trace_tick() {
+                if world.core_tick() {
                     writer.wake();
                 }
             }

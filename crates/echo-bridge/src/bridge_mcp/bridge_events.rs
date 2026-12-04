@@ -1,5 +1,6 @@
 //! Closed MCP lifecycle observations; no grant, endpoint or response fields.
 use super::Grant;
+use echo_core_api::{GrantFailure, PortosCommand, PortosEvent};
 use echo_mcp_auth::AuthError;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -12,8 +13,11 @@ impl Grant {
             .map_err(|_| ())
             .and_then(|mut trace| trace.record(name, None, fields).map_err(|_| ()));
         if result.is_err() {
-            self.trace_failed.store(true, Ordering::Release);
-            self.rejected.store(true, Ordering::Release);
+            // A grant whose trace failed is blocked for good.
+            self.port.send(|grant| PortosEvent::Failed {
+                grant,
+                part: GrantFailure::Trace,
+            });
             return Err(AuthError::Storage);
         }
         Ok(())
@@ -48,7 +52,7 @@ impl Grant {
     }
 
     pub(super) fn unauthorized(&self) {
-        let first = !self.rejected.swap(true, Ordering::AcqRel);
+        let first = self.port.send(|grant| PortosEvent::Unauthorized { grant }) == Some(PortosCommand::RecordRelink);
         self.reject(super::bridge_presentation::RELINK);
         if first {
             let _ = self.event("mcp.relink_required", json!({"reason":"unauthorized"}));
