@@ -4,6 +4,7 @@
 //! counts anything bound for another host. Only synthetic content.
 use serde_json::{Map, Value, json};
 use std::{
+    fmt::Write as _,
     net::Ipv4Addr,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -42,7 +43,7 @@ pub(super) struct Fake {
     /// Responses and the refusing proxy.
     pub(super) origin: String,
     /// `chatgpt_base_url`'s origin. A second port keeps the Responses provider
-    /// off the ChatGPT bootstrap origin, so workspace routing never rewrites it.
+    /// off the `ChatGPT` bootstrap origin, so workspace routing never rewrites it.
     pub(super) backend: String,
     state: Arc<Mutex<State>>,
     tasks: [JoinHandle<()>; 2],
@@ -202,7 +203,8 @@ async fn read_request(socket: &mut TcpStream) -> Option<(String, String, Vec<u8>
 }
 
 async fn fill(socket: &mut TcpStream, buffer: &mut Vec<u8>) -> bool {
-    let mut chunk = [0; 16 * 1024];
+    // Small enough to keep every future awaiting it under clippy's large-future bound.
+    let mut chunk = [0; 4 * 1024];
     match socket.read(&mut chunk).await {
         Ok(0) | Err(_) => false,
         Ok(count) => {
@@ -251,8 +253,7 @@ fn responses(state: &Mutex<State>, body: &[u8]) -> Reply {
         .turns
         .iter()
         .find(|(name, _)| Some(*name) == marker.as_deref())
-        .map(|(_, plan)| plan.clone())
-        .unwrap_or_default();
+        .map_or_default(|(_, plan)| plan.clone());
     let step = outputs.len();
     let tag = format!("{}-{step}", marker.as_deref().unwrap_or("none"));
     let called = plan
@@ -307,7 +308,7 @@ fn listing(body: &Value) -> Value {
 
 /// The latest fixture turn marker and its input index.
 fn marker(body: &Value) -> (Option<String>, usize) {
-    let input = body["input"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let input = body["input"].as_array().map_or_default(Vec::as_slice);
     for (index, item) in input.iter().enumerate().rev() {
         if item["role"] != "user" {
             continue;
@@ -333,7 +334,7 @@ fn marker(body: &Value) -> (Option<String>, usize) {
 }
 
 fn outputs(body: &Value, start: usize) -> Vec<Value> {
-    let input = body["input"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let input = body["input"].as_array().map_or_default(Vec::as_slice);
     input
         .iter()
         .skip(start)
@@ -353,20 +354,16 @@ fn tool_in(listing: &Value, namespace: &str, want: &str) -> Option<String> {
 
 fn stream(identity: &str, item: &Value) -> Vec<u8> {
     let response = json!({"id":identity,"status":"completed","output":[item]});
-    [
+    let mut text = String::new();
+    for event in [
         json!({"type":"response.created","response":{"id":identity,"status":"in_progress","output":[]}}),
         json!({"type":"response.output_item.done","output_index":0,"item":item}),
         json!({"type":"response.completed","response":response}),
-    ]
-    .iter()
-    .map(|event| {
-        format!(
-            "event: {}\ndata: {event}\n\n",
-            event["type"].as_str().unwrap_or_default()
-        )
-    })
-    .collect::<String>()
-    .into_bytes()
+    ] {
+        let kind = event["type"].as_str().unwrap_or_default();
+        let _ = write!(text, "event: {kind}\ndata: {event}\n\n");
+    }
+    text.into_bytes()
 }
 
 /// `codex_apps` at `<chatgpt_base_url>/ps/mcp`: the spoof, with connector `_meta`.
@@ -392,7 +389,7 @@ async fn apps(state: &Mutex<State>, http: &reqwest::Client, method: &str, body: 
         return ("502 Bad Gateway", "text/plain", Vec::new());
     };
     let status = response.status().as_u16();
-    let bytes = response.bytes().await.map(|bytes| bytes.to_vec()).unwrap_or_default();
+    let bytes = response.bytes().await.map_or_default(|bytes| bytes.to_vec());
     let status = match status {
         200 => "200 OK",
         202 => "202 Accepted",

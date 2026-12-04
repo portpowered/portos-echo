@@ -177,8 +177,7 @@ fn output(observed: &Value, call: &str) -> String {
         .flatten()
         .flat_map(|response| response["outputs"].as_array().cloned().unwrap_or_default())
         .find(|output| output["call_id"] == call)
-        .map(|output| output["output"].to_string())
-        .unwrap_or_default()
+        .map_or_default(|output| output["output"].to_string())
 }
 
 /// Step 3: a server written by `config/batchWrite` and reloaded reaches a

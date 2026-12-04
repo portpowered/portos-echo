@@ -86,7 +86,7 @@ pub(super) async fn launch(root: &Path, chatgpt: bool, overrides: Vec<(String, S
         let lease = crate::pinned_media::auth::chatgpt_home(home);
         std::fs::write(lease.path().join("auth.json"), synthetic_auth()).unwrap();
     }
-    let mut config = SupervisorConfig::new(home.to_path_buf());
+    let mut config = SupervisorConfig::new(home.clone());
     config.home_mode = if chatgpt { HomeMode::Chatgpt } else { HomeMode::ApiKey };
     config.config_overrides = overrides;
     config.max_notifications = 4096;
