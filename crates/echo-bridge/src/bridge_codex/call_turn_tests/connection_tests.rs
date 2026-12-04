@@ -14,10 +14,10 @@ fn config_with(home: &std::path::Path, overlay: &str) -> echo_config::BridgeConf
     echo_config::BridgeConfig::from_toml_str(&text).unwrap()
 }
 
-fn trace_call(
-    io: &mut Io,
+fn trace_call<'a>(
+    io: &'a mut Io,
     root: &std::path::Path,
-) -> Call<'_, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>> {
+) -> Call<'a, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>> {
     let mut call = Call::new(io);
     let trace = crate::bridge_trace::Trace::open(&root.join("trace"), "chatgpt").unwrap();
     let catalog = echo_delegation::codex_dispatch::Catalog::new(vec![], &[]).unwrap();

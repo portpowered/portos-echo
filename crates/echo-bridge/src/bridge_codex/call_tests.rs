@@ -1,5 +1,6 @@
 //! T1: signaling component with in-memory JSONL IO and a paused clock.
 use super::*;
+use echo_codex::ThreadSettings;
 use serde_json::Value;
 use std::io::Write;
 use std::time::Duration;
