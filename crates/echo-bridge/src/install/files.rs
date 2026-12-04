@@ -99,6 +99,41 @@ impl Files<'_> {
         self.publish_file(&target, path, ROOT, mode)
     }
 
+    /// Moves `source` to `path` without copying its bytes when both share a
+    /// filesystem, then sets its owner and mode and syncs it. Returns whether
+    /// it moved: across filesystems it copies and `source` stays in place.
+    /// `source` must be a trusted single-link file; a failure after the move
+    /// puts it back, so an error never leaves it at `path`.
+    pub(super) fn move_in(&self, source: &Path, path: &Path, owner: Owner, mode: u32) -> Result<bool> {
+        let staged = self.trusted_file(source)?;
+        let before = staged.metadata().map_err(|_| "inspect install file")?;
+        match fs::rename(source, path) {
+            Ok(()) => {
+                let moved = sync_parent(source).and_then(|()| {
+                    let file = unix::open(path, OPEN | OFlags::RDONLY, Mode::empty())
+                        .map(File::from)
+                        .map_err(|_| "open moved install file")?;
+                    let meta = file.metadata().map_err(|_| "inspect moved install file")?;
+                    if !meta.is_file() || meta.nlink() != 1 || (meta.dev(), meta.ino()) != (before.dev(), before.ino())
+                    {
+                        return Err("install file changed while moving");
+                    }
+                    self.publish_file(&file, path, owner, mode)
+                });
+                if let Err(error) = moved {
+                    rename(path, source)?;
+                    return Err(error);
+                }
+                Ok(true)
+            }
+            Err(error) if error.raw_os_error() == Some(rustix::io::Errno::XDEV.raw_os_error()) => {
+                self.copy(staged, path, owner, mode)?;
+                Ok(false)
+            }
+            Err(_) => Err("move install file"),
+        }
+    }
+
     pub(super) fn write(&self, path: &Path, bytes: &[u8], owner: Owner, mode: u32) -> Result<()> {
         let mut target = create(path)?;
         target.write_all(bytes).map_err(|_| "write install file")?;
@@ -290,6 +325,14 @@ pub(super) fn rename(from: &Path, to: &Path) -> Result<()> {
     fs::rename(from, to).map_err(|_| "rename install path")?;
     sync_parent(from)?;
     sync_parent(to)
+}
+
+/// Atomically swaps two names on one filesystem (`renameat2` with
+/// `RENAME_EXCHANGE`). Each name refers to a whole file before and after.
+pub(super) fn exchange(first: &Path, second: &Path) -> Result<()> {
+    unix::renameat_with(CWD, first, CWD, second, unix::RenameFlags::EXCHANGE).map_err(|_| "exchange install paths")?;
+    sync_parent(first)?;
+    sync_parent(second)
 }
 
 pub(super) fn remove(path: &Path) -> Result<()> {

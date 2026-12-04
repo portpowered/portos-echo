@@ -1,14 +1,15 @@
-use std::process::ExitCode;
-
 use super::super::{Action, report_install, transaction::lifecycle::Lifecycle};
 use super::*;
 use echo_boot::layout;
+use std::process::ExitCode;
 
 mod bridge_only;
 mod device_roles;
 mod native;
 mod recarry;
 mod repair;
+mod slot_moves;
+use slot_moves::{boot_links, slot_bytes};
 
 impl Lifecycle for Fake {
     fn installed_screen_signer(&self, files: &Files<'_>) -> Result<Option<[u8; 32]>> {
@@ -197,6 +198,7 @@ fn t3_a2_device_lifecycle_public_rotation_releases_park_and_honors_reboot() {
     assert_eq!(fixture.host.calls.last().map(String::as_str), Some("resume"));
     assert!(!fixture.path(format!("{START}/private/run/stop")).exists());
     seed_selection(fixture.root.path(), "current", false, 0);
+    stage_upgrade(&fixture, "0.2.1"); // the update moved the staged candidate into the slots
     let calls = fixture.host.calls.len();
     assert_eq!(
         public_action(&mut fixture, update, true),
@@ -329,6 +331,7 @@ fn t3_a2_device_lifecycle_rotation_keeps_good_fallback_and_stable_boot() {
     assert_eq!(slot_bytes(&fixture, "current"), b"0.2.1");
     Lifecycle::resume(&mut fixture.host, &files(fixture.root.path())).unwrap();
     seed_selection(fixture.root.path(), "current", false, 0);
+    stage_upgrade(&fixture, "0.2.1"); // the update moved the staged candidate into the slots
     let before = snapshot(fixture.root.path());
     assert_eq!(action(&mut fixture, update), Ok("unchanged 0.2.1".to_owned()));
     assert_eq!(snapshot(fixture.root.path()), before);
@@ -346,22 +349,6 @@ fn rollback_returns_to_the_retained_release(fixture: &mut Fixture, original: &[u
     assert_eq!(slot_bytes(fixture, "current"), original);
     assert!(!fixture.path(format!("{START}/bin/previous")).exists());
     assert_eq!(boot_links(fixture), Some("current"));
-}
-
-fn slot_bytes(fixture: &Fixture, slot: &str) -> Vec<u8> {
-    fs::read(fixture.path(format!("{START}/bin/{slot}"))).unwrap()
-}
-
-/// The release slot `bin/boot` is a second link to, when it is one.
-fn boot_links(fixture: &Fixture) -> Option<&'static str> {
-    use std::os::unix::fs::MetadataExt as _;
-    let boot = fs::metadata(fixture.path(format!("{START}/bin/boot"))).unwrap();
-    let found = ["current", "previous"].into_iter().find(|slot| {
-        fs::metadata(fixture.path(format!("{START}/bin/{slot}")))
-            .is_ok_and(|meta| meta.dev() == boot.dev() && meta.ino() == boot.ino())
-    });
-    assert_eq!(boot.nlink(), if found.is_some() { 2 } else { 1 });
-    found
 }
 
 #[test]

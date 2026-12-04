@@ -73,6 +73,13 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
     Ok(true)
 }
 
+/// The stage an update runs with the staged candidate's own installer.
+pub(super) fn staged_update(command: &str) -> Option<&str> {
+    command
+        .rsplit_once("/bin/echo-bridge' install --host update '")
+        .and_then(|(_, staged)| staged.strip_suffix('\''))
+}
+
 /// The never-ran probe and the staged binary's repair.
 fn repair(root: &Path, command: &str) -> io::Result<bool> {
     if command.starts_with("h=/system/etc/init/portos-echo.rc; ") {
@@ -107,6 +114,11 @@ fn fixture_transport(root: &Path, command: &str) -> io::Result<bool> {
 }
 
 fn capacity(root: &Path, command: &str) -> io::Result<bool> {
+    if command == "sh -s -- --device install-free" && !root.join("free-kib").is_file() {
+        io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+        writeln!(io::stdout(), "2097152")?;
+        return Ok(true);
+    }
     #[cfg(target_os = "linux")]
     if matches!(
         command,

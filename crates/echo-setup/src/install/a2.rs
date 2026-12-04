@@ -18,6 +18,9 @@ const ROOTED: &str = "id -ru && id -u";
 const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 const WAIT: Duration = Duration::from_millis(250);
 
+mod update;
+pub(super) use update::update;
+
 pub(super) async fn install(
     mut adb: Adb,
     owner: InstallPath,
@@ -267,56 +270,6 @@ async fn run_installer(adb: &Adb, stage: &str) -> Result<()> {
         return Ok(());
     }
     Err(Failure("a2_install_failed"))
-}
-
-pub(super) async fn update(
-    adb: &Adb,
-    scratch: &Scratch,
-    bundle: &OfflineBundle,
-    options: &Options,
-    key: Option<&Secret<String>>,
-    setup: (impl FnMut(&Prompt) -> Result<()>, impl FnMut() -> Result<()>),
-    cancelled: &Cancellation,
-) -> Result<String> {
-    cancelled.until(async { Ok(()) }).await?;
-    if adb.owner() != InstallPath::A2 {
-        return Err(Failure("native_update_requires_owner"));
-    }
-    require_root(adb).await?;
-    let deadline = deadline(options)?;
-    if key.is_some() {
-        let connection = crate::setup::InstalledConnection::selected(adb.clone(), deadline, None, None).await?;
-        if connection.auth_mode() != super::api_key::AuthMode::ApiKey {
-            return Err(Failure("api_key_mode_required"));
-        }
-    }
-    let stage = create_stage(adb, scratch).await?;
-    let operation = apply_update(adb, bundle, scratch, &stage).await;
-    clean_stage(adb, &stage).await.and(operation)?;
-    if key.is_some() {
-        configure_private(adb, scratch, options, key, deadline).await?;
-    }
-    resume_supervisor(adb).await?;
-    started(adb, &bundle.version, deadline).await?;
-    guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
-    Ok(bundle.version.clone())
-}
-
-async fn apply_update(adb: &Adb, bundle: &OfflineBundle, scratch: &Scratch, stage: &str) -> Result<()> {
-    let staged = format!("{stage}/bundle");
-    if bundle.native {
-        super::stage::native(adb, &bundle.root, &scratch.0, stage, None, None).await?;
-    } else {
-        adb.push(&bundle.root, &staged).await?;
-        adb.shell(&format!("chmod 755 '{staged}/bin/echo-bridge'")).await?;
-    }
-    let (success, output) = adb.script(&format!("update {staged}")).await?;
-    if success
-        && (output == format!("parked {}\n", bundle.version) || output == format!("unchanged {}\n", bundle.version))
-    {
-        return Ok(());
-    }
-    Err(Failure("a2_update_failed"))
 }
 
 pub(crate) async fn lifecycle(adb: &mut Adb, options: &Options, operation: &str) -> Result<()> {
