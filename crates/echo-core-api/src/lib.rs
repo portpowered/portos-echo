@@ -1,25 +1,24 @@
 //! The synchronous World interface shared by the controller and its services.
-mod backoff;
 mod call;
 mod delegation;
 mod device;
 mod pacer;
 mod portos;
-mod rng;
 mod session;
+mod support;
 mod timers;
 mod trace;
 
-pub use backoff::Backoff;
 pub use call::*;
 pub use delegation::*;
 pub use device::{CapturePrivacy, DeviceControl, DeviceEvent, DeviceState, DeviceView, LinkState};
 pub use pacer::*;
 pub use portos::*;
+pub use support::backoff::Backoff;
 // The clock seam is shared with every Port OS client.
 pub use portos_types::clock::{Clock, Now, PausedClock, SystemClock};
-pub use rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
 pub use session::*;
+pub use support::rng::{EntropyUnavailable, OsRng, Rng, SeededRng};
 pub use timers::{CORE_TICK, TimersView};
 pub use trace::{PendingTrace, TraceDrain, TraceFailure, TraceRow};
 
