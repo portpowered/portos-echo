@@ -44,9 +44,8 @@ fn world(negative: bool) -> World {
         json!({"session_id":"00000000-0000-4000-8000-000000000001","task_id":"t-1",
         "message":"Run the test job\nContext: null\nTask ID: t-1\nWhen you are finished, call the echo.report.result command with task_id t-1, status completed or failed, and a short summary. Do not report success any other way."}),
     ];
-    if negative {
-        world.muse.clock = Some(100);
-    } else {
+    world.muse.clock = Some(100);
+    if !negative {
         world.muse.reports.push(
             json!({"method":"link.result","id":"report-2","ok":true,"payload":{"accepted":true,"task_id":"t-1"}}),
         );
@@ -73,19 +72,18 @@ fn m7_success_and_deadline_join_exact_raw_observations() {
         assert_eq!(measured["completed_count"], usize::from(!negative));
         assert_eq!(measured["report_task_id"], if negative { "" } else { "t-1" });
         assert_eq!(measured["gadget_session_id"], "00000000-0000-4000-8000-000000000001");
-        assert_eq!(
-            measured["deadline_seconds"],
-            if negative { json!(9) } else { Value::Null }
-        );
+        assert_eq!(measured["deadline_seconds"], 9);
     }
 }
 
 #[test]
 fn m7_deadline_outside_the_admitted_window_is_rejected() {
-    for clock in [None, Some(110), Some(105), Some(90)] {
-        let mut wrong = world(true);
-        wrong.muse.clock = clock;
-        assert_eq!(observe(&wrong, true).unwrap_err(), "m7: invalid admitted deadline");
+    for negative in [false, true] {
+        for clock in [None, Some(110), Some(105), Some(90)] {
+            let mut wrong = world(negative);
+            wrong.muse.clock = clock;
+            assert_eq!(observe(&wrong, negative).unwrap_err(), "m7: invalid admitted deadline");
+        }
     }
 }
 

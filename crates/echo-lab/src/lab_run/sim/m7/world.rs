@@ -102,18 +102,20 @@ impl World {
 
     pub async fn speak(&mut self, negative: bool) -> Result<(), String> {
         self.speak_with(async |root, muse, interjection| {
-            let Some(deadline) = muse.terminal(&progress(root).await?, negative).await? else {
-                return Ok(());
-            };
-            // No report arrives: move only Muse's task clock to the admitted deadline.
+            let id = progress(root).await?;
+            let deadline = muse.admit(&id)?;
+            // Move only Muse's task clock: to the admitted deadline when no report
+            // arrives, else to one second before it so the report lands just in time.
+            // The acknowledgement's previous reading measures the admitted window.
+            let target = if negative { deadline } else { deadline.saturating_sub(1) };
             let row = interjection
-                .send(json!({"action":"muse_clock","unix_seconds":deadline}))
+                .send(json!({"action":"muse_clock","unix_seconds":target}))
                 .await;
-            if row["event"] != "bridge.muse_clock" || row["unix_seconds"] != deadline {
+            if row["event"] != "bridge.muse_clock" || row["unix_seconds"] != target {
                 return Err("m7: Muse clock acknowledgement mismatch".into());
             }
             muse.clock = Some(row["previous"].as_u64().ok_or("m7: missing Muse clock")?);
-            Ok(())
+            if negative { Ok(()) } else { muse.report(&id).await }
         })
         .await
     }

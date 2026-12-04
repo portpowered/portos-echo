@@ -175,10 +175,7 @@ async fn m7_muse_owner_imports_a_private_pairing_and_trust_roots() {
             .unwrap()
             .starts_with("-----BEGIN CERTIFICATE-----")
     );
-    assert_eq!(
-        muse.terminal("task-none", false).await,
-        Err("m7: missing durable task".into())
-    );
+    assert_eq!(muse.admit("task-none"), Err("m7: missing durable task".into()));
     muse.collect().unwrap();
     assert_eq!(muse.prompts, Vec::<Value>::new());
     muse.close();

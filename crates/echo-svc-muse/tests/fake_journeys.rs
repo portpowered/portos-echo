@@ -2,7 +2,10 @@
 //! starting from an imported SDK pairing as the operator would.
 #![cfg(target_os = "linux")]
 
-use std::{os::unix::fs::PermissionsExt as _, path::Path};
+use std::{
+    os::unix::fs::{DirBuilderExt as _, PermissionsExt as _},
+    path::{Path, PathBuf},
+};
 
 use echo_agent_api::Task;
 use echo_contracts::{ids::DelegationId, task::TaskEvent};
@@ -24,6 +27,15 @@ fn task() -> Task {
     }
 }
 
+/// A private state directory: `tempdir()` follows the umask, which CI leaves at 0755.
+#[cfg(test)]
+fn private() -> (tempfile::TempDir, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("muse");
+    std::fs::DirBuilder::new().mode(0o700).create(&directory).unwrap();
+    (root, directory)
+}
+
 #[cfg(test)]
 async fn paired(fake: &FakeMuse, directory: &Path) -> MuseLink {
     let pairing = directory.join("pairing.json");
@@ -36,8 +48,8 @@ async fn paired(fake: &FakeMuse, directory: &Path) -> MuseLink {
 #[tokio::test]
 async fn t3_imported_pairing_reports_through_the_fake() {
     let fake = FakeMuse::start().await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let link = paired(&fake, directory.path()).await;
+    let (_root, directory) = private();
+    let link = paired(&fake, &directory).await;
     let registered = fake.observed().registrations;
     assert_eq!(registered.len(), 1);
     assert_eq!(registered[0]["params"]["node_id"], NODE_ID);
@@ -70,27 +82,27 @@ async fn t3_imported_pairing_reports_through_the_fake() {
     );
     assert_eq!(link.next_event(&id).await, Ok(None));
     assert_eq!(link.stop().await, Ok(()));
-    assert!(directory.path().join("pairing.json").exists());
+    assert!(directory.join("pairing.json").exists());
 }
 
 #[tokio::test]
 async fn t3_operator_unpair_removes_the_pairing() {
     let fake = FakeMuse::start().await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let link = paired(&fake, directory.path()).await;
+    let (_root, directory) = private();
+    let link = paired(&fake, &directory).await;
     let mut status = link.subscribe();
     assert_eq!(status.borrow_and_update().0, ServiceState::Registered);
     assert_eq!(link.unpair().await, Ok(()));
     assert_eq!(link.state(), ServiceState::PairingRemoved);
-    assert!(!directory.path().join("pairing.json").exists());
+    assert!(!directory.join("pairing.json").exists());
     assert_eq!(link.submit(task()).await, Err(ServiceError::NotReady));
 }
 
 #[tokio::test]
 async fn t3_peer_unpair_removes_the_pairing() {
     let fake = FakeMuse::start().await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let link = paired(&fake, directory.path()).await;
+    let (_root, directory) = private();
+    let link = paired(&fake, &directory).await;
     let mut status = link.subscribe();
     fake.unpair().await.unwrap();
     let (state, _) = *status
@@ -98,15 +110,15 @@ async fn t3_peer_unpair_removes_the_pairing() {
         .await
         .unwrap();
     assert_eq!(state, ServiceState::PairingRemoved);
-    assert!(!directory.path().join("pairing.json").exists());
+    assert!(!directory.join("pairing.json").exists());
     assert_eq!(link.stop().await, Ok(()));
 }
 
 #[tokio::test]
 async fn t3_import_keeps_only_the_link_fields() {
     let fake = FakeMuse::start().await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let pairing = directory.path().join("pairing.json");
+    let (_root, directory) = private();
+    let pairing = directory.join("pairing.json");
     import_pairing(&pairing, &fake.upstream_pairing()).unwrap();
     let mode = std::fs::metadata(&pairing).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -135,8 +147,8 @@ async fn t3_import_keeps_only_the_link_fields() {
 #[tokio::test]
 async fn t3_import_refuses_unsafe_input_without_writing() {
     let fake = FakeMuse::start().await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let pairing = directory.path().join("pairing.json");
+    let (_root, directory) = private();
+    let pairing = directory.join("pairing.json");
     let upstream: Value = serde_json::from_slice(&fake.upstream_pairing()).unwrap();
     let mut cases = vec![b"not json".to_vec(), vec![b' '; 70_000]];
     for (field, value) in [
@@ -156,7 +168,7 @@ async fn t3_import_refuses_unsafe_input_without_writing() {
         assert_eq!(import_pairing(&pairing, &input), Err(ServiceError::UnsafePairing));
         assert!(!pairing.exists());
     }
-    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(
         import_pairing(&pairing, &fake.upstream_pairing()),
         Err(ServiceError::UnsafePairing)
@@ -167,9 +179,9 @@ async fn t3_import_refuses_unsafe_input_without_writing() {
 #[tokio::test]
 async fn t3_import_refuses_a_pairing_a_link_holds() {
     let fake = FakeMuse::start().await.unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let link = paired(&fake, directory.path()).await;
-    let pairing = directory.path().join("pairing.json");
+    let (_root, directory) = private();
+    let link = paired(&fake, &directory).await;
+    let pairing = directory.join("pairing.json");
     let before = std::fs::read(&pairing).unwrap();
     assert_eq!(
         import_pairing(&pairing, &fake.upstream_pairing()),

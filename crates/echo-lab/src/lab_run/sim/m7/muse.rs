@@ -38,7 +38,8 @@ impl Muse {
     }
 
     /// Read the one live durable task; the success case then reports through the fake.
-    pub async fn terminal(&mut self, id: &str, negative: bool) -> Result<Option<u64>, String> {
+    /// Record the one live durable task for `id` and return its absolute deadline.
+    pub fn admit(&mut self, id: &str) -> Result<u64, String> {
         let raw = std::fs::read(self.root.join("tasks.json")).map_err(|_| "m7: missing durable task")?;
         let snapshot: Value = serde_json::from_slice(&raw).map_err(|_| "m7: invalid durable task")?;
         let tasks = snapshot["tasks"]
@@ -53,16 +54,18 @@ impl Muse {
             .as_u64()
             .ok_or("m7: missing task deadline")?;
         self.admission = record.clone();
-        if negative {
-            return Ok(Some(deadline));
-        }
+        Ok(deadline)
+    }
+
+    /// Have the gadget report `id` completed through `echo.report.result`.
+    pub async fn report(&mut self, id: &str) -> Result<(), String> {
         let fake = self.fake.as_ref().ok_or("m7: missing Muse fake")?;
         let report = fake
             .report(id, "completed", REPORT)
             .await
             .map_err(|_| "m7: report was not acknowledged")?;
         self.reports.push(report);
-        Ok(None)
+        Ok(())
     }
 
     pub fn collect(&mut self) -> Result<(), String> {

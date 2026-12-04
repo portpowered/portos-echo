@@ -38,7 +38,7 @@ pub fn observe(world: &World, negative: bool) -> Result<Value, String> {
     }
     native_tool(records, run, delegation, status)?;
     ordering(records)?;
-    let (session, deadline) = gadget(world, task, negative)?;
+    let (session, deadline) = gadget(world, task)?;
     let report = report(&world.muse.reports, task, negative)?;
     let text = dialogue(world, delegation, negative)?;
     playback(world, run)?;
@@ -175,9 +175,9 @@ fn ordering(records: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-/// The fake gadget saw one prompt for the admitted task; the negative case also
-/// proves the deadline the link stored, relative to its controlled clock.
-fn gadget(world: &World, task: &str, negative: bool) -> Result<(String, Value), String> {
+/// The fake gadget saw one prompt for the admitted task, and the link stored a
+/// deadline within the run's remaining time, relative to its controlled clock.
+fn gadget(world: &World, task: &str) -> Result<(String, Value), String> {
     let prompts = &world.muse.prompts;
     if prompts.len() != 1 {
         return Err(format!("m7 gadget prompts: expected 1; observed {}", prompts.len()));
@@ -198,9 +198,6 @@ fn gadget(world: &World, task: &str, negative: bool) -> Result<(String, Value), 
         &prompts[0]["message"],
         &json!(expected),
     )?;
-    if !negative {
-        return Ok((session.into(), Value::Null));
-    }
     let deadline = record["deadline_unix_seconds"]
         .as_u64()
         .zip(world.muse.clock)

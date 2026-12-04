@@ -61,7 +61,7 @@ async fn t3_muse_backend_reports_progress_and_the_gadget_result() {
 async fn t3_muse_backend_expires_a_silent_task_and_cancels_unknown_ones() {
     let fake = FakeMuse::start().await.unwrap();
     let root = tempfile::tempdir().unwrap();
-    let muse = paired(&fake, root.path()).await;
+    let muse = paired(&fake, &root.path().join("muse")).await;
     let id = muse.submit(task(1)).await.unwrap();
     let terminal = loop {
         match muse.next_event(&id).await {
@@ -87,13 +87,13 @@ async fn t3_muse_backend_expires_a_silent_task_and_cancels_unknown_ones() {
 async fn t3_muse_backend_unpair_removes_the_pairing_and_refuses_work() {
     let fake = FakeMuse::start().await.unwrap();
     let root = tempfile::tempdir().unwrap();
-    let muse = paired(&fake, root.path()).await;
+    let muse = paired(&fake, &root.path().join("muse")).await;
     muse.unpair();
     assert!(!muse.paired());
     assert_eq!(muse.submit(task(60)).await, Err(AgentError::UnscriptedTask));
     muse.stop().await.unwrap();
     assert_eq!(muse.status().0, ServiceState::PairingRemoved);
-    assert!(!root.path().join(PAIRING).exists());
+    assert!(!root.path().join("muse").join(PAIRING).exists());
 }
 
 #[tokio::test]
