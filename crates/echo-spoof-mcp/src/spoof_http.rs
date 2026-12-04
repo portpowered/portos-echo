@@ -1,5 +1,5 @@
 //! Loopback HTTP boundary, with no browser origins or session transport.
-use crate::{CallRecord, Fault, RequestRecord, State, spoof_wire};
+use crate::{CallRecord, Fault, RequestRecord, State, spoof_oauth, spoof_wire};
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) fn router(state: Arc<State>) -> Router {
-    Router::new()
-        .route("/mcp", post(handle))
+    spoof_oauth::routes(Router::new())
+        .route("/mcp", post(handle).get(stream))
         .route("/.well-known/oauth-protected-resource", get(metadata))
         .with_state(state)
 }
@@ -23,14 +23,27 @@ async fn metadata(AxumState(state): AxumState<Arc<State>>, request: Request) -> 
     if request.headers().contains_key("origin") || request.headers().contains_key("dpop") {
         return StatusCode::FORBIDDEN.into_response();
     }
-    state
-        .validator
-        .as_ref()
-        .and_then(|validator| validator.protected_resource())
+    let oauth = state.oauth.as_ref().map(spoof_oauth::OAuth::protected_resource);
+    oauth
+        .or_else(|| {
+            state
+                .validator
+                .as_ref()
+                .and_then(|validator| validator.protected_resource())
+        })
         .map_or_else(
             || StatusCode::NOT_FOUND.into_response(),
             |value| Json(value).into_response(),
         )
+}
+
+/// No server-sent stream; with `oauth_server` an unauthenticated GET gets the
+/// discovery challenge, as an MCP client probes before signing in.
+async fn stream(AxumState(state): AxumState<Arc<State>>, request: Request) -> Response {
+    match (&state.oauth, admission(&state, &request)) {
+        (Some(oauth), Some(false)) => oauth.challenge(),
+        _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    }
 }
 
 async fn handle(AxumState(state): AxumState<Arc<State>>, request: Request) -> Response {
@@ -70,13 +83,20 @@ async fn handle_request(state: &State, request: Request) -> Response {
         return status.into_response();
     }
     if equality == Some(false) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return state.oauth.as_ref().map_or_else(
+            || StatusCode::UNAUTHORIZED.into_response(),
+            spoof_oauth::OAuth::challenge,
+        );
     }
     dispatch(state, &value, fault).await
 }
 
 fn admission(state: &State, request: &Request<Body>) -> Option<bool> {
     let header = request.headers().get("authorization").and_then(|v| v.to_str().ok());
+    if let Some(oauth) = &state.oauth {
+        let bearer = header.and_then(|value| value.strip_prefix("Bearer "));
+        return Some(bearer.is_some_and(|value| oauth.accepts(value)));
+    }
     let fixed = state
         .options
         .expected_bearer
@@ -150,7 +170,7 @@ async fn call(state: &State, value: &Value, fault: Fault) -> Response {
         Fault::Http500 => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         Fault::MalformedJsonRpc => return Json(json!({"invalid":true})).into_response(),
         Fault::Slow => spoof_wire::wait_millis(state.options.slow_ms).await,
-        Fault::None => {}
+        Fault::None | Fault::ExpireTokens => {}
     }
     if !spoof_wire::valid_args(name, args) {
         return Json(spoof_wire::invalid_args(&value["id"])).into_response();

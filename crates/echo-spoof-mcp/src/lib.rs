@@ -7,11 +7,14 @@
 //! Defaults: 128 arrivals, 16 in-flight handlers, 64 KiB request bodies.
 //! Configuration allows at most 4096 arrivals and 64 handlers; all requests have
 //! a 60-second resource deadline (503). Unsigned wire waits are not narrowed.
+mod spoof_grants;
 mod spoof_http;
+mod spoof_oauth;
 mod spoof_wire;
 use echo_contracts::secret::Secret;
 pub use spoof_wire::catalog;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
 
@@ -45,6 +48,8 @@ pub enum Fault {
     Http500,
     Slow,
     MalformedJsonRpc,
+    /// With `oauth_server`: every access and refresh token issued so far stops working.
+    ExpireTokens,
 }
 
 impl Fault {
@@ -66,6 +71,11 @@ pub struct Options {
     pub expected_bearer: Option<Secret<String>>,
     pub max_records: usize,
     pub max_in_flight: usize,
+    /// Serve discovery, registration, authorize and token endpoints, and require
+    /// one of the issued access tokens on `/mcp`.
+    pub oauth_server: bool,
+    /// `expires_in` for issued access tokens.
+    pub token_lifetime: Duration,
 }
 
 /// Scenario-owned admission policy. Implementations must never retain or log
@@ -87,6 +97,8 @@ impl Default for Options {
             expected_bearer: None,
             max_records: 128,
             max_in_flight: 16,
+            oauth_server: false,
+            token_lifetime: Duration::from_secs(3600),
         }
     }
 }
@@ -106,6 +118,7 @@ pub enum SpoofError {
 struct State {
     options: Options,
     validator: Option<Arc<dyn BearerValidator>>,
+    oauth: Option<spoof_oauth::OAuth>,
     fault: Mutex<Fault>,
     records: Mutex<Snapshot>,
     arrivals: watch::Sender<usize>,
@@ -147,8 +160,12 @@ impl Spoof {
         let addr = listener.local_addr().map_err(|_| SpoofError::Bind)?;
         let (stop, stopped) = watch::channel(false);
         let (arrivals, _) = watch::channel(0);
+        let oauth = options
+            .oauth_server
+            .then(|| spoof_oauth::OAuth::new(format!("http://{addr}"), options.token_lifetime));
         let state = Arc::new(State {
             validator,
+            oauth,
             fault: Mutex::new(options.fault),
             slots: Semaphore::new(options.max_in_flight),
             options,
@@ -192,8 +209,23 @@ impl Spoof {
     /// # Errors
     /// A poisoned fault lock returns State.
     pub fn set_fault(&self, fault: Fault) -> Result<(), SpoofError> {
+        if fault == Fault::ExpireTokens
+            && let Some(oauth) = &self.state.oauth
+        {
+            oauth.with(spoof_grants::Grants::expire).ok_or(SpoofError::State)?;
+        }
         *self.state.fault.lock().map_err(|_| SpoofError::State)? = fault;
         Ok(())
+    }
+
+    /// Every code, token and authorize `state` the OAuth server saw or issued,
+    /// for leak assertions. Empty without `oauth_server`.
+    /// # Errors
+    /// A poisoned grant lock returns State.
+    pub fn issued_secrets(&self) -> Result<Vec<Secret<String>>, SpoofError> {
+        self.state.oauth.as_ref().map_or(Ok(Vec::new()), |oauth| {
+            oauth.with(|grants| grants.issued()).ok_or(SpoofError::State)
+        })
     }
 
     /// # Errors
