@@ -99,7 +99,11 @@ pub(super) async fn launch(root: &Path, chatgpt: bool, overrides: Vec<(String, S
     } else {
         (LiveMode::ApiKey, Some(&key))
     };
-    let admitted = echo_signin::signin_codex::authenticate(supervisor.io().unwrap(), mode, key).await;
+    let io = supervisor.io().unwrap();
+    // The raw read names the transport error that admission folds away.
+    let read = call(io, "account/read", &json!({"refreshToken":false})).await;
+    assert!(read.is_ok(), "account read: {read:?}");
+    let admitted = echo_signin::signin_codex::authenticate(io, mode, key).await;
     assert!(admitted.is_ok(), "account admission: {admitted:?}");
     supervisor
 }

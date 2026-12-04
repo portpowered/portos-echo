@@ -60,7 +60,7 @@ impl Fake {
         let task = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 let (state, http) = (shared.clone(), http.clone());
-                tokio::spawn(async move { serve(socket, &state, &http).await });
+                tokio::spawn(async move { Box::pin(serve(socket, &state, &http)).await });
             }
         });
         Self { origin, state, task }

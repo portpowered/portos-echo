@@ -8,13 +8,16 @@ use super::*;
 use echo_codex::codex_supervisor::Supervisor;
 use echo_spoof_mcp::{Options, Spoof};
 use fake::{Fake, Script};
-use std::io::Write as _;
 mod fake;
 mod host;
 
 const SPOOF: &str = "mcp__spoof";
 const APPS: &str = "mcp__codex_apps__spoof_mail";
-const FORBIDDEN: [&str; 4] = ["shell", "exec", "exec_command", "apply_patch"];
+const FORBIDDEN: [&str; 3] = ["shell", "exec", "exec_command"];
+/// The pinned release declares `apply_patch` from its model catalog on every
+/// thread, today's product threads included; the read-only sandbox keeps it
+/// inert (`tools/native_extras.rs`). It must not appear anywhere else.
+const PATCH: &str = "apply_patch";
 const BOTH: [&str; 2] = ["echo", "requires_approval"];
 
 #[tokio::test]
@@ -158,6 +161,7 @@ fn assert_direct(observed: &Value, apps: bool) {
             let names = names.as_array().unwrap().iter().filter_map(Value::as_str);
             for name in names.chain([key.as_str()]) {
                 assert!(!FORBIDDEN.contains(&name), "{name} listed: {observed}");
+                assert!(name != PATCH || key == "functions", "{key}.{name} listed: {observed}");
             }
         }
     }
