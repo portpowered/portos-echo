@@ -89,6 +89,14 @@ account adapter and the `api_key` rule; its providers, resolver, kill watch and 
 its one deprecation warning and still refuses secret-shaped keys. `echo-live` stays: echo-lab's simulator uses its
 fakes outside tests. No registry package leaves `Cargo.lock`, so ADR 0043's combined-lock list is unchanged.
 
+Audit item A10 (coordinator) gives echo-setup one `bridge.toml` reader, `install/bridge_config.rs`, in place of
+the `[live]` projection in `api_key.rs` and the `[screen]` projection in `setup/connection.rs`. It parses the text
+once and each projection reads only its own table, so the results and the `setup_config_invalid` refusals are
+unchanged. It does not use echo-config's loader: that loader checks `codex.home` and `home.dir` with the host's
+`Path::is_absolute`, so an installed Android config fails on Windows, which echo-setup must support, and it
+refuses keys newer than the setup build reading an installed bridge's config. echo-setup gains no dependency.
+Its archive check stays separate from echo-screen-server's because they trust different things.
+
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
 covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step
