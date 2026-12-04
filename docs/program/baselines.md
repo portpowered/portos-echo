@@ -482,6 +482,28 @@ bytes) stays while update 4 is the previous slot. Since #477 a committed update 
 ([ADR 0041](../adr/0041-a2-rooted-install.md)), so the update after update 5 frees it and records the bytes in
 `bin/.install/retired-assets`.
 
+## CI job-minutes per pull request (2026-12-04)
+
+The CI compute lane (owner, 2026-12-04: less total compute first, wall clock second). Each row is the CI run that
+went green on the pull request's last head: the sum of every job's start-to-end time in minutes, skipped jobs
+excluded, from `gh run view --json jobs`. Pull request runs, not main pushes: since #495 a pull request never saves
+the large caches and its warm host job does nothing. Runs of the same commit differ by about 1 to 3 minutes, and
+main gained tests between rows, so a row's delta is only roughly its own effect.
+
+| Pull request | Change | CI run | Job-minutes |
+| --- | --- | --- | ---: |
+| #469 | Before the audit | 47266961502 | 100.25 |
+| #473 | Before the audit | 47292533144 | 93.80 |
+| #472 | One build per test job, docs-only skips, superseded-run cancel | 47297738152 | 79.08 |
+| #481 | C1: restore main's ARMv7 cache on pull requests; skip ARMv7 when no input changed | 47332291280 | 77.35 |
+| #484 | B1 + B5: one job per sim gate; 3 sim restart cycles | 47345077539 | 73.20 |
+| #487 | A1 + A2 + A9: screen packs built once; A2UI e2e inside `test-unit-screen` | 47358762448 | 71.55 |
+| #495 | Only main saves caches over 100 MB | 47363357485 | 61.87 |
+| #496 | A3: no standalone Codex install; catalog replay on the embedded server | 47378699651 | 64.92 |
+
+The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
+took 67.10, so A3 itself saved about 2.2.
+
 ## Milestones
 
 | Fact | Value | Measured |
@@ -505,12 +527,15 @@ when the first variable is unset or empty. An invalid explicit selection fails. 
 The bundled Opus build uses the same NDK with `ANDROID_PLATFORM=android-24`; existing Rust crypto features stay
 unchanged.
 
-`ECHO_PACKAGES` in the Makefile is the package list: echo-contracts, echo-config, echo-wyoming, echo-audio,
-echo-live, echo-chatgpt-auth, echo-agent-api, echo-agent-loop, echo-mcp-auth, echo-mcp-client,
-echo-screen-contract, echo-screen-server, echo-delegation and echo-signin, plus echo-bridge. The bridge
-manifest is present at this change's base, so the job builds and inspects its real release binary.
-echo-link joins when its manifest lands on main. Executable architecture, Android interpreter, binary
-size and upload require the matching hosted artifact evidence; configuration alone does not prove them.
+`ECHO_PACKAGES` in the Makefile is the package list. Since 2026-12-04 (A8) it is `echo-bridge` alone, built
+`--lib --bin echo-bridge`, which is what the release dist builds (`scripts/package-dist.py` runs
+`make build-echo ECHO_PACKAGES=echo-bridge`), so CI's ARMv7 features unify as the shipped binary's do. The
+earlier list (echo-contracts, echo-config, echo-wyoming, echo-audio, echo-live, echo-chatgpt-auth,
+echo-agent-api, echo-agent-loop, echo-mcp-auth, echo-mcp-client, echo-screen-contract, echo-screen-server,
+echo-delegation, echo-signin and echo-link) are all normal dependencies of echo-bridge for
+`armv7-linux-androideabi` (`cargo tree -p echo-bridge --target armv7-linux-androideabi -e normal`), so each still
+compiles for ARMv7. Executable architecture, Android interpreter, binary size and upload require the matching
+hosted artifact evidence; configuration alone does not prove them.
 
 The every-PR `build-echo` job logs the installed NDK revision and compiler versions. When echo-bridge exists,
 it checks ELF32, ARM, EABI5, `/system/bin/linker` and dynamic dependencies (rejecting OpenSSL), prints its size
