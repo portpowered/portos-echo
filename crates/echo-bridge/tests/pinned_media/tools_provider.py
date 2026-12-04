@@ -6,11 +6,12 @@ import sys
 import threading
 from copy import deepcopy
 
-# Built-in tools the bridge disables in every thread (echo-codex ThreadSettings):
-# command execution, images, planning, synchronous user input and sub-agents.
+# Built-in tools the bridge disables in a thread without the exec role
+# (echo-codex ThreadSettings): command execution and images, which run only
+# there, and planning, which Codex leaves off too. Subagents, goals and asking
+# the user keep Codex's defaults (B2).
 SWITCHED_OFF = ('shell', 'shell_command', 'local_shell', 'exec_command', 'unified_exec', 'write_stdin',
-                'view_image', 'update_plan', 'request_user_input', 'spawn_agent', 'send_message',
-                'wait_agent', 'close_agent', 'resume_agent')
+                'view_image', 'update_plan')
 
 
 def exact(connection, count):

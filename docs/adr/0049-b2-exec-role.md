@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 4
-status: accepted; the tools are on by default since B2's second pull request
+status: accepted; the tools are on by default since B2's second pull request, and the Echo declares Codex's defaults since its third
 ---
 
 # ADR 0049 B2 exec role for Codex's shell and file tools
@@ -26,8 +26,9 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 - **A role of the one binary.** `echo-bridge exec --listen ADDR --token-sha256 HEX --workspace DIR` serves Codex's
   exec-server (`codex-exec-server`, already in the lock through the embedded app server) over loopback WebSocket.
   The core registers it as the remote environment `echo` with the bearer token, and a thread with the workspace
-  selects it, turns on `features.shell_tool` and `features.unified_exec`, and runs under the external sandbox policy
-  with network enabled. `approvalPolicy` stays `never`.
+  selects it, turns on `features.shell_tool`, `features.unified_exec` and `features.view_image`, and runs under the
+  external sandbox policy with network enabled. `view_image` reads through the environment, so as the exec uid.
+  `approvalPolicy` stays `never`.
 - **Supervision.** `echo-bridge boot` starts the exec role after the core whenever the core's installed config sets
   `[codex.exec]`, restarts it on its own backoff, never charges the binary's fallback count for it, and stops it with
   the core. A failed start is logged and retried, never fatal.
@@ -63,8 +64,9 @@ as Android's `shell` uid with internet access, and on 2026-12-02 that there are 
 
 The notes tools retire once the tools pass on the Echo (B6). `echo-bridge codex tools --json` reads the
 declarations under the Echo example with the exec role registered. A T3 test compares them with Codex's own
-defaults under the same hosts and exec role: they differ only by the tools the next B2 change turns on, and
-neither declares code mode's `exec` or `wait`, the one difference from Codex on x86_64 Linux.
+defaults under the same hosts and exec role: they declare the same tools, and neither declares code mode's `exec`
+or `wait`, the one difference from Codex on x86_64 Linux. Subagents, goals and asking the user keep Codex's
+defaults; `update_plan` is off in both.
 
 An updated config carries `[codex.exec]`, which binaries before the exec role reject as an unknown key, so a
 rollback must land on a retained slot that has the exec role.

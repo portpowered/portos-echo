@@ -92,6 +92,11 @@ fn identity(item: &Value, names: &[(String, String)]) -> Option<(&'static str, S
         }
         "mcpToolCall" => Some(("mcp", item["tool"].as_str().filter(|name| valid(name))?.into())),
         "commandExecution" => Some(("command", "command".into())),
+        // Codex's own tools from the 4.1 table (B2): a patch, an image read
+        // through the exec role, and a subagent operation by its tool name.
+        "fileChange" => Some(("file", "apply_patch".into())),
+        "imageView" => Some(("image", "view_image".into())),
+        "collabAgentToolCall" => Some(("subagent", item["tool"].as_str().filter(|name| valid(name))?.into())),
         _ => None,
     }
 }
@@ -170,7 +175,13 @@ fn status(item: &Value) -> Option<&'static str> {
         Some("completed") => Some("completed"),
         Some("failed") => Some("failed"),
         Some("declined") => Some("declined"),
-        None if item["type"] == "webSearch" || item["type"] == "functionCallOutput" => Some("completed"),
+        None if matches!(
+            item["type"].as_str(),
+            Some("webSearch" | "functionCallOutput" | "imageView")
+        ) =>
+        {
+            Some("completed")
+        }
         _ => None,
     }
 }
@@ -201,6 +212,21 @@ fn payloads(fields: &mut Value, item: &Value) {
             if let Some(arguments) = item.get("arguments") {
                 fields["request"] = arguments.clone();
             }
+        }
+        // Paths and change kinds only: a patch's diff is file content.
+        Some("fileChange") => {
+            let changes = item["changes"].as_array().map_or_else(Vec::new, |changes| {
+                changes
+                    .iter()
+                    .map(|change| json!({"path":change["path"],"kind":change["kind"]["type"]}))
+                    .collect()
+            });
+            fields["request"] = json!({"changes":changes});
+        }
+        Some("imageView") => fields["request"] = json!({"path":item["path"]}),
+        Some("collabAgentToolCall") => {
+            fields["request"] = json!({"model":item["model"]});
+            fields["response"] = json!({"receiver_thread_ids":item["receiverThreadIds"]});
         }
         _ => {}
     }
@@ -268,6 +294,46 @@ mod tests {
         assert_eq!(
             serde_json::to_value(tools.counts).unwrap(),
             json!({"mcp":2,"agent":1,"command":1,"web_search":1})
+        );
+    }
+
+    #[test]
+    fn delegation_trace_codex_tools_keep_paths_and_threads_without_content() {
+        let none = BTreeSet::new();
+        let mut tools = Tools::default();
+        let patch = json!({"id":"p","type":"fileChange","status":"completed","changes":[
+            {"path":"/home/workspace/hello.txt","kind":{"type":"add"},"diff":"+synthetic content"}]});
+        let row = tools.observe("item/completed", &patch, &[], &none).unwrap().unwrap();
+        assert_eq!(
+            row,
+            json!({"item_id":"p","kind":"file","name":"apply_patch","status":"completed",
+                "request":{"changes":[{"path":"/home/workspace/hello.txt","kind":"add"}]}})
+        );
+        let image = json!({"id":"i","type":"imageView","path":"/home/workspace/pixel.png"});
+        let row = tools.observe("item/completed", &image, &[], &none).unwrap().unwrap();
+        assert_eq!(
+            row,
+            json!({"item_id":"i","kind":"image","name":"view_image","status":"completed",
+                "request":{"path":"/home/workspace/pixel.png"}})
+        );
+        let spawn = json!({"id":"s","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed",
+            "senderThreadId":"parent","receiverThreadIds":["child"],"prompt":"synthetic prompt",
+            "model":"gpt-6.1-sol","agentsStates":{}});
+        let row = tools.observe("item/completed", &spawn, &[], &none).unwrap().unwrap();
+        assert_eq!(
+            row,
+            json!({"item_id":"s","kind":"subagent","name":"spawnAgent","status":"completed",
+                "request":{"model":"gpt-6.1-sol"},"response":{"receiver_thread_ids":["child"]}})
+        );
+        let failed = json!({"id":"f","type":"fileChange","status":"failed","changes":[]});
+        let row = tools.observe("item/completed", &failed, &[], &none).unwrap().unwrap();
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["request"], json!({"changes":[]}));
+        let running = json!({"id":"r","type":"collabAgentToolCall","tool":"wait","status":"inProgress"});
+        assert!(tools.observe("item/completed", &running, &[], &none).unwrap().is_none());
+        assert_eq!(
+            serde_json::to_value(tools.counts).unwrap(),
+            json!({"file":2,"image":1,"subagent":1})
         );
     }
 

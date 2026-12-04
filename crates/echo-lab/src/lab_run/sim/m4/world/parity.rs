@@ -61,12 +61,12 @@ async fn t3_codex_tool_declarations_match_default_cli_and_configured_catalog() {
     );
     assert!(cli.status.success(), "{}", String::from_utf8_lossy(&cli.stderr));
     let mut cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
-    // The CLI reads under the Echo config, whose exec role adds the shell
-    // tools; the M4 world has no exec role (B2, ADR 0049).
+    // The CLI reads under the Echo config, whose exec role adds the shell and
+    // image tools; the M4 world has no exec role (B2, ADR 0049).
     assert_eq!(
         without_exec_role(&mut cli),
         EXEC_ROLE.len(),
-        "the CLI declares the shell tools once"
+        "the CLI declares the exec role's tools once"
     );
     let mut default = default.unwrap();
     let configured = configured.unwrap();
@@ -136,28 +136,34 @@ async fn capture(options: &Options, configured: bool) -> Result<Value, String> {
     Ok(case.snapshot["declarations"].take())
 }
 
+/// Every declared tool: a namespace contributes its tools, a top-level tool itself.
 fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
     namespaces
         .as_array()
         .unwrap()
         .iter()
-        .flat_map(|namespace| namespace["tools"].as_array().unwrap())
+        .flat_map(|tool| match tool["tools"].as_array() {
+            Some(nested) => nested.iter().collect(),
+            None => vec![tool],
+        })
 }
 
 /// Drop the screen's `show_emotion` declaration; returns how many were dropped.
 fn without_faces(namespaces: &mut Value) -> usize {
     let mut dropped = 0;
     for namespace in namespaces.as_array_mut().unwrap() {
-        let tools = namespace["tools"].as_array_mut().unwrap();
-        let before = tools.len();
-        tools.retain(|tool| tool["name"] != "show_emotion");
-        dropped += before - tools.len();
+        if let Some(tools) = namespace["tools"].as_array_mut() {
+            let before = tools.len();
+            tools.retain(|tool| tool["name"] != "show_emotion");
+            dropped += before - tools.len();
+        }
     }
     dropped
 }
 
-/// The tools the exec role's environment adds to the Echo's declarations.
-const EXEC_ROLE: [&str; 2] = ["exec_command", "write_stdin"];
+/// The tools the exec role's environment adds to the Echo's declarations:
+/// `view_image` reads through it, so it is on only with the exec role.
+const EXEC_ROLE: [&str; 3] = ["exec_command", "write_stdin", "view_image"];
 
 /// Drop the exec role's tools, top level or namespaced; returns how many.
 fn without_exec_role(declarations: &mut Value) -> usize {
