@@ -148,16 +148,13 @@ pub(super) fn resume(files: &Files<'_>) -> Result<()> {
 pub(super) fn replace(files: &Files<'_>, leaf: &str, bytes: &[u8]) -> Result<()> {
     parked(files)?;
     let dir = private(files)?;
-    let work = files.path("/data/local/echo/bin/.install");
-    let root = files.protected(&work)?;
-    let temp = ".account-write";
-    let temporary = work.join(temp);
-    files::remove(&temporary)?;
-    let result = files.write(&temporary, bytes, CORE, 0o600).and_then(|()| {
-        unix::renameat(&root, temp, &dir, leaf).map_err(|_| "replace private file")?;
-        dir.sync_all().map_err(|_| "sync private file")
-    });
-    files::remove(&temporary).and(result)
+    files.replace_private(
+        ".account-write",
+        &dir,
+        leaf,
+        bytes,
+        ("replace private file", "sync private file"),
+    )
 }
 
 pub(super) fn replace_key(files: &Files<'_>, leaf: &str, bytes: &[u8]) -> Result<()> {

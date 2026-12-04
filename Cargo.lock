@@ -5761,7 +5761,6 @@ dependencies = [
  "echo-screen-contract",
  "echo-spoof-mcp",
  "echo-svc-muse",
- "echo-wyoming",
  "jsonschema",
  "p256 0.14.0",
  "reqwest 0.12.28",
