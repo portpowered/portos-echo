@@ -18,7 +18,7 @@ pub use config_camera::CameraConfig;
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, DelegateSpeed, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE,
-    WebSearch, realtime_voices,
+    WebSearch,
 };
 pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, SettingsEndpoint};
 pub use config_maps::{MapsConfig, MapsKey, ROUTES_URL};

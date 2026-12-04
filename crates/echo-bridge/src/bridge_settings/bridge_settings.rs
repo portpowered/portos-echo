@@ -188,7 +188,6 @@ impl SettingsStore {
 fn same_values(first: &BridgeConfig, second: &BridgeConfig) -> bool {
     first.voice.session_listen_enabled == second.voice.session_listen_enabled
         && first.voice.session_listen_seconds == second.voice.session_listen_seconds
-        && first.codex_voice() == second.codex_voice()
         && first.agent.daily_request_cap == second.agent.daily_request_cap
         && first.codex.web_search == second.codex.web_search
         && first.codex_model() == second.codex_model()

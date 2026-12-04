@@ -4,7 +4,6 @@ use echo_bridge::{
     bridge_codex::{HostOptions, with_host_options},
     bridge_operator::LocalRoutes,
 };
-use echo_codex::codex_protocol::{Message, RealtimeStart};
 use echo_config::{CodexConfig, LiveMode};
 use echo_contracts::secret::Secret;
 use std::{path::Path, process::Stdio};
@@ -65,80 +64,9 @@ async fn t3_pinned_codex_media_and_role_aware_transcripts() {
     if run_isolated(module_path!(), "t3_pinned_codex_media_and_role_aware_transcripts").await {
         return;
     }
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(None, "cove")))
+    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey()))
         .await
         .unwrap();
-}
-
-#[tokio::test]
-async fn t3_pinned_codex_himari_negotiates_v3_media() {
-    if run_isolated(module_path!(), "t3_pinned_codex_himari_negotiates_v3_media").await {
-        return;
-    }
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(Some("himari"), "himari")))
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn t3_pinned_codex_refuses_alloy_before_call_or_sideband() {
-    if run_isolated(module_path!(), "t3_pinned_codex_refuses_alloy_before_call_or_sideband").await {
-        return;
-    }
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(refuse_alloy()))
-        .await
-        .unwrap();
-}
-
-async fn refuse_alloy() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = pinned_config(directory.path());
-    let (mut provider, mut input, mut output, routes) = start_provider().await;
-    let key = Secret::new("dummy-local-only".to_owned());
-    let result = with_host_options(
-        host_options(&config, &routes, &key),
-        std::future::pending(),
-        async |io| {
-            let id = io
-                .begin_request("thread/start", &json!({"ephemeral":true,"environments":[]}))
-                .unwrap();
-            let started = io.wait_reply(&id).await.unwrap();
-            let thread_id = started["thread"]["id"].as_str().unwrap();
-            let mut params = serde_json::to_value(RealtimeStart::new(thread_id, "v=0\r\n")).unwrap();
-            params["voice"] = "alloy".into();
-            let id = io.begin_request("thread/realtime/start", &params).unwrap();
-            assert_eq!(io.wait_reply(&id).await.unwrap(), json!({}));
-            loop {
-                if let Message::Notification { method, params, .. } = io.next_event().await.unwrap() {
-                    match method.as_str() {
-                        "thread/realtime/error" => {
-                            assert_eq!(params["threadId"], thread_id);
-                            assert!(
-                                params["message"]
-                                    .as_str()
-                                    .unwrap()
-                                    .contains("realtime voice `alloy` is not supported for v3; supported voices:"),
-                                "{params}"
-                            );
-                            break;
-                        }
-                        other => assert!(
-                            !matches!(other, "thread/realtime/started" | "thread/realtime/sdp"),
-                            "alloy started: {params}"
-                        ),
-                    }
-                }
-            }
-            Ok(())
-        },
-    )
-    .await;
-    assert_eq!(result, Ok(()));
-    input.write_all(b"{\"snapshot\":true}\n").await.unwrap();
-    let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
-    assert_eq!(observed, json!({"calls":[],"sidebands":0,"external":0}));
-    drop(input);
-    assert!(provider.wait().await.unwrap().success());
 }
 
 fn pinned_config(root: &Path) -> CodexConfig {
@@ -164,13 +92,13 @@ async fn start_provider() -> (Child, ChildStdin, Lines<BufReader<ChildStdout>>, 
     (provider, input, output, routes)
 }
 
-async fn journey(voice: Option<&str>, provider_voice: &str) {
+async fn journey() {
     let directory = tempfile::tempdir().unwrap();
     let config = pinned_config(directory.path());
     let (mut provider, mut input, mut output, routes) = start_provider().await;
     let (commands, receive) = mpsc::channel(2);
     let remote = remote(&mut input, &mut output, receive);
-    let client = client(&config, &routes, commands, voice);
+    let client = client(&config, &routes, commands);
     let ((), (mut remote, echoed)) = tokio::join!(client, remote);
     remote.close();
     assert!((4..=8).contains(&echoed), "remote echoed {echoed} packets");
@@ -182,22 +110,23 @@ async fn journey(voice: Option<&str>, provider_voice: &str) {
         "path":"/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",
         "model":"gpt-live-1.1-codex", "alpha":"quicksilver=v2"}], "sidebands":1,"external":0})
     );
-    call_session(&mut input, &mut output, provider_voice).await;
+    call_session(&mut input, &mut output).await;
     drop(input);
     assert!(provider.wait().await.unwrap().success());
     drop(voice::api_home(&config).unwrap());
 }
 
 /// What the pinned server put in the call session it sent the provider.
-async fn call_session(input: &mut ChildStdin, output: &mut Lines<BufReader<ChildStdout>>, provider_voice: &str) {
+async fn call_session(input: &mut ChildStdin, output: &mut Lines<BufReader<ChildStdout>>) {
     let mut ask = async |command: &str| -> Value {
         input.write_all(format!("{command}\n").as_bytes()).await.unwrap();
         serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
     };
-    assert_eq!(
-        ask(r#"{"call_voices":true}"#).await,
-        json!({"call_voices":[provider_voice]})
-    );
+    // The bridge sends no voice (owner, 2026-12-04): the account's voice
+    // applies. Which voice, if any, the pinned server names in the session it
+    // sends the provider is its own choice and changes across releases.
+    let voices = ask(r#"{"call_voices":true}"#).await;
+    assert_eq!(voices["call_voices"].as_array().map(Vec::len), Some(1), "{voices}");
     // The pinned server must hand the provider the Live prompt both as session
     // instructions and as the developer item that opens the Live history.
     assert_eq!(
@@ -209,10 +138,12 @@ async fn call_session(input: &mut ChildStdin, output: &mut Lines<BufReader<Child
     // for the bridge's start sets no turn detection, interruption or input
     // audio. Barge-in is the model's own judgment; a release that configures
     // it changes what the bridge's local cut sits on (ADR 0024, 2026-11-21).
-    assert_eq!(
-        ask(r#"{"turn_taking":true}"#).await,
-        json!({"turn_taking":{"paths":[], "audio":["output"]}})
-    );
+    // `audio.output` held only the voice: 0.173 sends it with its default
+    // voice, 0.174 and later leave the voice to the account and omit it.
+    let observed = ask(r#"{"turn_taking":true}"#).await;
+    assert_eq!(observed["turn_taking"]["paths"], json!([]), "{observed}");
+    let audio = observed["turn_taking"]["audio"].as_array().unwrap();
+    assert!(audio.iter().all(|key| key == "output"), "{observed}");
 }
 
 fn host_options<'a>(config: &'a CodexConfig, routes: &'a LocalRoutes, key: &'a Secret<String>) -> HostOptions<'a> {
@@ -226,7 +157,7 @@ fn host_options<'a>(config: &'a CodexConfig, routes: &'a LocalRoutes, key: &'a S
     }
 }
 
-async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Sender<bool>, voice: Option<&str>) {
+async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Sender<bool>) {
     let key = Secret::new("dummy-local-only".to_owned());
     let result = with_host_options(host_options(config, routes, &key), std::future::pending(), async |io| {
         let peer = Peer::create(PeerConfig {
@@ -240,7 +171,6 @@ async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Send
         let mut call = MediaCall::new(io, peer);
         call.start(
             &Options {
-                voice,
                 instructions: "Client audio bridge",
                 prompt: "Live voice prompt",
                 model: None,

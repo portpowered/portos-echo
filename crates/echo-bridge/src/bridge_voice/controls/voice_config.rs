@@ -317,7 +317,6 @@ impl Configured {
             voice: ServeOptions {
                 kill_path: Some(&self.kill_path),
                 call: bridge_codex::Options {
-                    voice: self.config.codex_voice(),
                     instructions: echo_config::RUNNER_INSTRUCTIONS,
                     prompt: echo_config::LIVE_INSTRUCTIONS,
                     model: Some(self.config.delegate_model()),

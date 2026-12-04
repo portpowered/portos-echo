@@ -421,14 +421,13 @@ mod tests {
         );
         std::fs::write(&path, &base).unwrap();
         let settings = home.join("settings.toml");
-        std::fs::write(&settings, "[voice]\nsession_listen_enabled=false\nsession_listen_seconds=42\n[codex]\nvoice='ember'\n[agent]\ndaily_request_cap=0\nmax_tool_calls=3\n").unwrap();
+        std::fs::write(&settings, "[voice]\nsession_listen_enabled=false\nsession_listen_seconds=42\n[agent]\ndaily_request_cap=0\nmax_tool_calls=3\n").unwrap();
         let loaded = configured(path.to_str().unwrap().into(), "unused-trace".into(), None, None)
             .unwrap()
             .unwrap();
         let config = loaded.config.unwrap();
         assert_eq!(config.voice.session_listen_seconds, 42);
         assert!(!config.voice.session_listen_enabled);
-        assert_eq!(config.codex_voice(), Some("ember"));
         assert_eq!(config.agent.daily_request_cap, 0);
         assert_eq!(loaded.startup.as_ref().unwrap().overlay.legacy_tool_cap(), Some(3));
         assert_eq!(loaded.delegation.unwrap().0.daily_request_cap, 0);
@@ -451,9 +450,9 @@ mod tests {
         assert!(!directory.path().join("unused-trace").exists());
     }
 
-    /// Owner, 2026-11-20: a saved `alloy` failed every wake at the v3 start.
+    /// Owner, 2026-12-04: the account's voice applies, so a saved voice is dropped.
     #[test]
-    fn settings_overlay_stored_retired_voice_starts_as_default_with_one_warning() {
+    fn settings_overlay_stored_voice_starts_without_it_with_one_warning() {
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("agent-home");
         std::fs::create_dir(&home).unwrap();
@@ -467,11 +466,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let config = loaded.config.unwrap();
-        assert_eq!(config.codex_voice(), None);
         assert_eq!(config.voice.session_listen_seconds, 42);
         assert_eq!(
             loaded.settings_warning.as_deref(),
-            Some("settings.toml: ignored codex.voice: not supported by the v3 realtime version; using default")
+            Some("settings.toml: ignored codex.voice; the ChatGPT account's voice applies")
         );
         assert_eq!(std::fs::read_to_string(home.join("settings.toml")).unwrap(), stored);
     }

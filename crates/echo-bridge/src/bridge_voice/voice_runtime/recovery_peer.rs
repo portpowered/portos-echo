@@ -101,7 +101,6 @@ impl Transport {
                 assert_eq!(request["params"], json!({"refreshToken":false}));
                 json!({"account":{"type":"chatgpt","planType":"synthetic"},"requiresOpenaiAuth":true})
             }
-            Some("thread/realtime/listVoices") => json!({"voices":{"v3":["cove","maple"]}}),
             Some("thread/start") => json!({"thread":{"id":"fixture-thread"}}),
             Some("thread/realtime/start") => {
                 assert_eq!(

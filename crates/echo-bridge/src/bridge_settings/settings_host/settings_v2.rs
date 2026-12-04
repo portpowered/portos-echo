@@ -68,7 +68,7 @@ impl SettingsHost {
         let codex = fields.codex.unwrap_or_default();
         let agent = fields.agent.unwrap_or_default();
         let voice = fields.voice.unwrap_or_default();
-        self.check_voice(codex.voice.as_deref())?;
+        Self::check_voice(codex.voice.as_deref())?;
         let delegate_speed = codex
             .requested_speed()
             .map_err(SettingsError::Prompt)?
@@ -83,7 +83,6 @@ impl SettingsHost {
         Ok(SettingsOverlay::from_leaves(
             voice.session_listen_enabled,
             voice.session_listen_seconds,
-            codex.voice,
             daily_cap,
             None,
         )

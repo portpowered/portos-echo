@@ -306,7 +306,6 @@ async fn client(
             let mut call = MediaCall::new(io, peer);
             call.start(
                 &Options {
-                    voice: None,
                     instructions: "Client audio bridge",
                     prompt: "Client audio bridge",
                     model: Some(model),

@@ -67,7 +67,6 @@ fn runtime_options<'a>(
         voice: bridge_voice::ServeOptions {
             kill_path: None,
             call: bridge_codex::Options {
-                voice: Some("maple"),
                 instructions: "synthetic fixture",
                 prompt: "synthetic fixture",
                 model: None,
@@ -283,7 +282,6 @@ impl LinkConnector for Connector<'_> {
     type Link = echo_link::fake::FakeLink;
 
     async fn connect(&self) -> Result<Self::Link, echo_link::Error> {
-        assert_eq!(self.fixture.backend.voice_catalogs.load(Ordering::SeqCst), 1);
         self.fixture.assert_owned();
         if self.fail {
             return Err(echo_link::Error::Transport);

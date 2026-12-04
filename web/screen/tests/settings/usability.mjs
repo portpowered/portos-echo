@@ -84,7 +84,6 @@ test("settings usability: at 960x600 Back shares the gear position and the field
     for (const name of [
         "Follow-up listening",
         "Follow-up window (seconds)",
-        "Live voice",
         "Daily request cap",
         "Tool calls per task",
     ]) {

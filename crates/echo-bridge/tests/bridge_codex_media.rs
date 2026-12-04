@@ -125,7 +125,6 @@ async fn round_trip() {
     let client = async {
         let mut call = MediaCall::new(&mut io, peer);
         let options = Options {
-            voice: Some("alloy"),
             instructions: "Client audio bridge",
             prompt: "Client audio bridge",
             model: None,

@@ -19,7 +19,6 @@ pub(super) fn fixture() -> (Io, Server) {
 
 pub(super) fn options() -> Options<'static> {
     Options {
-        voice: Some("alloy"),
         instructions: "Client audio bridge",
         prompt: "Live prompt",
         model: Some("fixture-model"),
@@ -76,7 +75,7 @@ pub(super) async fn start_with_prompt(server: &mut Server, prompt: &str) -> Valu
         json!({
             "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
             "version":"v3","includeStartupContext":false,"clientManagedHandoffs":false,
-            "voice":"alloy","prompt":prompt,
+            "prompt":prompt,
             "initialItems":[{"role":"developer","text":prompt}]
         })
     );
@@ -117,7 +116,7 @@ pub(super) async fn admitted_start(server: &mut Server, began: std::time::System
         json!({
             "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
             "version":"v3","includeStartupContext":false,"clientManagedHandoffs":false,
-            "voice":"alloy","prompt":live,"initialItems":[{"role":"developer","text":live}]
+            "prompt":live,"initialItems":[{"role":"developer","text":live}]
         })
     );
     notification(

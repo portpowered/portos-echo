@@ -138,8 +138,8 @@ async fn setup_stages_share_epoch_and_keep_only_completed_private_boundaries() {
     for (row, (event, elapsed_ms)) in rows.into_iter().zip(stages) {
         let mut expected = json!({"elapsed_ms": elapsed_ms, "event": event, "provider_auth_mode": "api_key"});
         if event == "call.realtime_start_sent" {
-            expected["voice"] = json!("alloy");
-            expected["voice_listed"] = json!(null);
+            // The bridge sends no voice; the signed-in account's voice speaks.
+            expected["voice_source"] = json!("account");
         }
         assert_eq!(row, expected);
     }
@@ -179,7 +179,7 @@ async fn setup_realtime(server: &mut Server) {
         json!({"threadId":"thread-1", "outputModality":"audio",
             "transport":{"type":"webrtc","sdp":"fixture-offer"}, "version":"v3",
             "includeStartupContext":false, "clientManagedHandoffs":false,
-            "voice":"alloy", "prompt":"Live prompt",
+            "prompt":"Live prompt",
             "initialItems":[{"role":"developer","text":"Live prompt"}]})
     );
     notification(

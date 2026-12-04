@@ -143,12 +143,12 @@ async fn t3_settings_service_signals_after_durable_save_and_serves_during_cleanu
         );
         boundary.await.unwrap();
         assert_eq!(
-            fixture.patch(json!({"codex":{"voice":"maple"}})).await,
+            fixture.patch(json!({"voice":{"session_listen_seconds":20}})).await,
             json!({"version":1,"restart_pending":true})
         );
         let snapshot = fixture.snapshot().await;
         assert_eq!(snapshot.settings.agent.daily_request_cap.as_str(), "71");
-        assert_eq!(snapshot.settings.codex.voice, "maple");
+        assert_eq!(snapshot.settings.voice.session_listen_seconds, 20);
         assert_eq!(snapshot.settings.agent.max_tool_calls, 4);
         release.send(()).unwrap();
     };
@@ -166,7 +166,7 @@ async fn t3_settings_service_signals_after_durable_save_and_serves_during_cleanu
     assert!(send.is_closed());
     assert_eq!(
         fixture.overlay(),
-        "[agent]\ndaily_request_cap = 71\nmax_tool_calls = 4\n\n[codex]\nvoice = \"maple\"\n"
+        "[agent]\ndaily_request_cap = 71\nmax_tool_calls = 4\n\n[voice]\nsession_listen_seconds = 20\n"
     );
     assert_eq!(fs::read(base_path).unwrap(), base);
     fixture.server.shutdown().await.unwrap();

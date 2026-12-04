@@ -129,7 +129,6 @@ async fn configured_call_options_include_context_and_preserve_policy() {
             echo_config::RUNNER_INSTRUCTIONS
         )
     );
-    assert_eq!(call.call.voice, options.voice.call.voice);
     assert_eq!(call.call.model, options.voice.call.model);
     assert_eq!(call.tools, [tool]);
     assert_eq!(call.session.idle, options.voice.session.idle);
@@ -179,7 +178,6 @@ pub(in crate::bridge_voice) fn admission_options() -> ServeOptions<'static> {
     ServeOptions {
         kill_path: None,
         call: bridge_codex::Options {
-            voice: Some("cedar"),
             model: Some("fixture-model"),
             effort: Some("low"),
             speed: echo_config::DelegateSpeed::Standard,
@@ -250,7 +248,7 @@ fn check_thread_context(params: &serde_json::Value, expected: &str) {
 }
 fn check_realtime_context(params: &serde_json::Value, expected: &str) {
     assert_eq!(params["prompt"], expected);
-    assert_eq!(params["voice"], "cedar");
+    assert_eq!(params.get("voice"), None);
     for field in ["model", "model_reasoning_effort", "time_zone"] {
         assert_eq!(params.get(field), None);
     }

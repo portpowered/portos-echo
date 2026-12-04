@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 4
 status: implementation in progress
 ---
 
@@ -526,6 +526,8 @@ still owns authentication, and device readiness still follows account admission.
 Effective Codex voice and delegated model use the existing config precedence.
 When neither voice is supplied, omit the realtime voice field so the pinned
 server chooses its default. Do not substitute a legacy voice or send null.
+(Voice superseded 2026-12-04: the field is never sent; see the account voice
+amendment at the end.)
 Preserve configured instructions, idle interval, response deadline and reply
 lead; retain the existing kill marker and caller-owned dynamic tool list.
 
@@ -1239,7 +1241,8 @@ model `gpt-6.1-sol`; see the next section.)
 and the bridge keeps that feature off, so the tool is absent. The bridge never called it and nothing
 replaces it. `end_session` is a direct bridge tool and works as before.
 
-**Voices.** After the account is admitted, the bridge asks the app server for
+**Voices.** Superseded on 2026-12-04 by the account voice amendment at the end. After the account is
+admitted, the bridge asks the app server for
 `thread/realtime/listVoices` and keeps the `v3` list, the realtime version it sends. Settings offers
 `default` plus that list and refuses to save a voice that is not on it; a call start leaves an
 unlisted configured voice out, so the app server's default speaks instead of the start failing.
@@ -1276,3 +1279,30 @@ run with live search and record `web.run` as a direct declaration.
 
 This keeps the Echo dependent on Codex code mode and on the backend's tool reservations. The debt, its exit
 plan and the trigger to act are in [technical debt](../tech-debt/README.md).
+
+## Account voice (owner, 2026-12-04)
+
+Owner: "use the voice from chatGPT". The call speaks with the voice saved in the signed-in ChatGPT account.
+
+Codex `rust-v0.174.0` (openai/codex#63810) removed `voice` from the realtime start parameters: the app server
+ignores a per-call voice, ignores `realtime.voice` in its config, and its call session names no output voice.
+The account voice is read and written through the experimental `account/voiceSettings/read` and `/write`.
+
+**Start.** `thread/realtime/start` carries no `voice` field on any release. `call.realtime_start_sent`
+records `voice_source: "account"`. The bridge no longer calls `thread/realtime/listVoices`.
+
+**Settings.** The contract keeps `codex.voice` and `allowed_voices`, which older screens read. The bridge
+reports `default` and `["default"]`, accepts `default` and refuses any other voice. The screen shows no voice
+choice. A `codex.voice` stored in `settings.toml` loads with one settings warning and the next save drops it.
+
+**Configuration.** `codex.voice` in `bridge.toml`, of any value or type, loads as a deprecation. `live.voice`
+other than `default` beside `codex.home` loads as a deprecation; it keeps its shape check and still names the
+voice for the legacy direct Live path the lab sims use. An Echo with an old configuration boots.
+
+**Not done.** The bridge never calls `account/voiceSettings/write`: that would change the owner's voice in
+every ChatGPT client. It does not call `/read` either; the voice needs no bridge display.
+
+**T3.** Fake app servers assert that the start request has no `voice` key and answer no `listVoices`, so a
+call to it fails. The pinned media journeys assert only that the provider saw one call: which voice, if any,
+the pinned server names in the call session is its own choice and changed between 0.173 and 0.174. The test
+that sent `alloy` to the pinned server is removed.

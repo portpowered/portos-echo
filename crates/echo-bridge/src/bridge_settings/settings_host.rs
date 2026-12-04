@@ -26,9 +26,12 @@ pub struct SettingsHost {
     launch_scopes: Vec<String>,
     permissions: PortosPermissions,
     muse: settings_muse::MuseSettings,
-    /// The realtime voices the running app server listed; `None` until it has.
-    voices: Option<Vec<String>>,
 }
+
+/// The only voice Settings reports or accepts. The wire still carries
+/// `codex.voice` and `allowed_voices`; the call speaks with the signed-in
+/// account's own voice (owner, 2026-12-04), so there is nothing to choose.
+const ACCOUNT_VOICE: &str = "default";
 
 impl SettingsHost {
     pub(super) fn effective(&self) -> &BridgeConfig {
@@ -67,44 +70,15 @@ impl SettingsHost {
             prompts,
             warnings,
             restart_pending: false,
-            voices: None,
         })
     }
 
-    /// Adopt the list the admitted app server reported. A later generation that
-    /// could not list keeps the last one.
-    pub(super) fn listed_voices(&mut self, voices: Option<Vec<String>>) {
-        if voices.is_some() {
-            self.voices = voices;
-        }
-    }
-
-    /// `default`, then every voice the running app server lists. Before it has
-    /// listed any, echo-config's built-in names. The saved voice is always
-    /// present, so a snapshot can show a choice a newer release dropped.
-    fn allowed_voices(&self, saved: Option<&str>) -> Vec<String> {
-        let mut names: Vec<String> = match &self.voices {
-            Some(listed) => std::iter::once("default")
-                .chain(listed.iter().map(String::as_str))
-                .map(String::from)
-                .collect(),
-            None => echo_config::realtime_voices().map(String::from).collect(),
-        };
-        if let Some(saved) = saved
-            && !names.iter().any(|name| name == saved)
-        {
-            names.push(saved.into());
-        }
-        names
-    }
-
-    /// A voice the running app server does not list would be left out of every
-    /// realtime start, so it is refused at save time once the list is known.
-    pub(super) fn check_voice(&self, voice: Option<&str>) -> Result<(), SettingsError> {
-        match (voice, &self.voices) {
-            (Some(voice), Some(listed)) if voice != "default" && !listed.iter().any(|name| name == voice) => Err(
-                SettingsError::Prompt("codex.voice: not listed by the app server; choose default or a listed voice"),
-            ),
+    /// An older screen may still send its voice; only `default`, a no-op, is accepted.
+    pub(super) fn check_voice(voice: Option<&str>) -> Result<(), SettingsError> {
+        match voice {
+            Some(voice) if voice != ACCOUNT_VOICE => Err(SettingsError::Prompt(
+                "codex.voice: the ChatGPT account's voice applies; only default is accepted",
+            )),
             _ => Ok(()),
         }
     }
@@ -269,7 +243,7 @@ impl SettingsHost {
         }
         let voice = fields.voice.unwrap_or_default();
         let agent = fields.agent.unwrap_or_default();
-        self.check_voice(fields.codex.as_ref().map(|codex| codex.voice.as_str()))?;
+        Self::check_voice(fields.codex.as_ref().map(|codex| codex.voice.as_str()))?;
         let daily_cap = agent
             .daily_request_cap
             .map(|value| value.as_str().parse::<u64>())
@@ -278,7 +252,6 @@ impl SettingsHost {
         let patch = SettingsOverlay::from_leaves(
             voice.session_listen_enabled,
             voice.session_listen_seconds,
-            fields.codex.map(|value| value.voice),
             daily_cap,
             agent.max_tool_calls,
         );
@@ -316,14 +289,14 @@ impl SettingsHost {
                     session_listen_seconds: config.voice.session_listen_seconds,
                 },
                 codex: CodexPatchV1 {
-                    voice: config.codex_voice().unwrap_or("default").into(),
+                    voice: ACCOUNT_VOICE.into(),
                 },
                 agent: AgentValuesV1 {
                     daily_request_cap,
                     max_tool_calls: self.store.overlay.legacy_tool_cap().unwrap_or(8),
                 },
             },
-            allowed_voices: self.allowed_voices(config.codex_voice()),
+            allowed_voices: vec![ACCOUNT_VOICE.into()],
             prompts: self.prompts.clone(),
             link_status,
             bridge_version: env!("CARGO_PKG_VERSION").into(),
@@ -370,9 +343,9 @@ mod tests {
     use echo_config::{AgentTools, HomeConfig, McpAuth, McpServer};
     use std::io::Write as _;
 
-    /// No Codex release is pinned: the picker is the running app server's list.
+    /// Owner, 2026-12-04: the call speaks with the ChatGPT account's voice.
     #[test]
-    fn screen_settings_voices_follow_the_running_app_server() {
+    fn screen_settings_offer_only_the_account_voice() {
         let root = tempfile::tempdir().unwrap();
         let mut base =
             BridgeConfig::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/bridge.echo.toml")).unwrap();
@@ -385,7 +358,7 @@ mod tests {
             runner: "Synthetic runner".into(),
         };
         let mut host = SettingsHost::open(base, SettingsOverlay::default(), prompts, Vec::new()).unwrap();
-        let offered = |host: &SettingsHost| host.snapshot(LinkStatusV1::Unconfigured).unwrap().allowed_voices;
+        let snapshot = |host: &SettingsHost| host.snapshot(LinkStatusV1::Unconfigured).unwrap();
         let save = |host: &mut SettingsHost, voice: &str| {
             host.save(SettingsFieldsV1 {
                 codex: Some(CodexPatchV1 { voice: voice.into() }),
@@ -393,38 +366,19 @@ mod tests {
             })
             .map_err(|error| error.to_string())
         };
-        // Before the app server has answered: the built-in names.
-        assert_eq!(offered(&host), echo_config::realtime_voices().collect::<Vec<_>>());
-        host.listed_voices(Some(
-            ["cove", "miko", "himari", "hanul", "leher"].map(String::from).to_vec(),
-        ));
-        // A generation that could not list keeps the last list.
-        host.listed_voices(None);
-        assert_eq!(offered(&host), ["default", "cove", "miko", "himari", "hanul", "leher"]);
-        for voice in ["miko", "himari", "hanul", "leher", "default"] {
-            assert_eq!(save(&mut host, voice), Ok(true), "{voice}");
+        assert_eq!(snapshot(&host).allowed_voices, ["default"]);
+        assert_eq!(snapshot(&host).settings.codex.voice, "default");
+        // An older screen's `default` is a no-op save that needs no restart.
+        assert_eq!(save(&mut host, "default"), Ok(false));
+        for voice in ["cove", "maple", "alloy"] {
+            assert_eq!(
+                save(&mut host, voice),
+                Err("codex.voice: the ChatGPT account's voice applies; only default is accepted".into()),
+                "{voice}"
+            );
         }
-        assert_eq!(save(&mut host, "himari"), Ok(true));
-        assert_eq!(
-            host.snapshot(LinkStatusV1::Unconfigured).unwrap().settings.codex.voice,
-            "himari"
-        );
-        // `maple` is a built-in name this app server does not list; `alloy` is v2-only.
-        for (voice, reason) in [
-            (
-                "maple",
-                "codex.voice: not listed by the app server; choose default or a listed voice",
-            ),
-            (
-                "alloy",
-                "codex.voice: not listed by the app server; choose default or a listed voice",
-            ),
-        ] {
-            assert_eq!(save(&mut host, voice), Err(reason.into()));
-        }
-        // A release that drops the saved voice still shows it, last.
-        host.listed_voices(Some(vec!["cove".into()]));
-        assert_eq!(offered(&host), ["default", "cove", "himari"]);
+        assert_eq!(snapshot(&host).settings.codex.voice, "default");
+        assert!(!snapshot(&host).restart_pending);
     }
 
     #[test]

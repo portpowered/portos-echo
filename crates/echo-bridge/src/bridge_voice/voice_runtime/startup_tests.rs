@@ -55,7 +55,6 @@ struct Backend {
     account_read: Notify,
     started: AtomicUsize,
     joined: AtomicUsize,
-    voice_catalogs: AtomicUsize,
     login_requests: AtomicUsize,
     complete_login: Notify,
 }
@@ -68,7 +67,6 @@ impl Backend {
             account_read: Notify::new(),
             started: AtomicUsize::new(0),
             joined: AtomicUsize::new(0),
-            voice_catalogs: AtomicUsize::new(0),
             login_requests: AtomicUsize::new(0),
             complete_login: Notify::new(),
         })

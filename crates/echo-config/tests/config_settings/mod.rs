@@ -76,24 +76,25 @@ fn screen_settings_sparse_merge_preserves_base_and_only_explicit_keys() {
     );
 }
 
+/// Owner, 2026-12-04: the account's voice applies. A `codex.voice` an earlier
+/// Settings saved, of any value or type, decodes, changes nothing and is not
+/// written back.
 #[test]
-fn screen_settings_voices_preserve_precedence_and_the_pinned_default() {
+fn screen_settings_stored_voice_is_dropped_whatever_its_value() {
     let base = BridgeConfig::from_toml_str(&MINIMAL.replace("[live]", "[live]\nvoice='cedar'")).unwrap();
-    for voice in ["default", "maple", "cove", "vale"] {
-        let settings = overlay(&format!("[codex]\nvoice='{voice}'"));
-        let config = settings.apply_to(&base).unwrap();
-        assert_eq!(config.live.voice.as_deref(), Some("cedar"));
-        assert_eq!(config.codex_voice(), (voice != "default").then_some(voice));
-    }
-    for (voice, expected) in [
-        ("'SYNTHETIC_VALUE'", "expected default or a realtime voice name"),
-        ("'alloy '", "expected default or a realtime voice name"),
-        ("''", "must be nonblank"),
-        ("'  '", "must be nonblank"),
+    for voice in [
+        "'default'",
+        "'maple'",
+        "'alloy'",
+        "'SYNTHETIC_VALUE'",
+        "''",
+        "{ nested = 1 }",
     ] {
-        let error = overlay(&format!("[codex]\nvoice={voice}")).apply_to(&base).unwrap_err();
-        assert_eq!(error.to_string(), format!("codex.voice: {expected}"));
-        assert!(!format!("{error:?}").contains("SYNTHETIC_VALUE"));
+        let settings = overlay(&format!("[agent]\ndaily_request_cap=3\n[codex]\nvoice={voice}"));
+        assert_eq!(settings, overlay("[agent]\ndaily_request_cap=3"), "{voice}");
+        let config = settings.apply_to(&base).unwrap();
+        assert_eq!((&config.codex, &config.live), (&base.codex, &base.live));
+        assert_eq!(settings.to_toml_string().unwrap(), "[agent]\ndaily_request_cap = 3\n");
     }
 }
 
@@ -191,10 +192,6 @@ const INVALID_SETTINGS: &[(&str, &str)] = &[
         "voice.session_listen_seconds: invalid type or value",
     ),
     (
-        "[codex]\nvoice={SYNTHETIC_VALUE='value'}",
-        "codex.voice: invalid type or value",
-    ),
-    (
         "[agent]\nmax_tool_calls=-1",
         "agent.max_tool_calls: invalid type or value",
     ),
@@ -243,7 +240,7 @@ fn screen_settings_effective_load_overrides_only_the_allowlist_without_writes() 
     let directory = Directory::new().unwrap();
     let (path, input) = home_config(&directory);
     let overlay_path = directory.0.join("settings.toml");
-    let text = "[agent]\nmax_tool_calls=2\ntask_deadline_seconds=5\ndaily_request_cap=9007199254740993\n[voice]\nsession_listen_enabled=false\nsession_listen_seconds=5\n[codex]\nvoice='maple'";
+    let text = "[agent]\nmax_tool_calls=2\ntask_deadline_seconds=5\ndaily_request_cap=9007199254740993\n[voice]\nsession_listen_enabled=false\nsession_listen_seconds=5";
     std::fs::write(&overlay_path, text).unwrap();
     let base = BridgeConfig::from_toml_str(&input).unwrap();
     assert_eq!(BridgeConfig::load(&path).unwrap(), base);
@@ -267,79 +264,67 @@ fn screen_settings_effective_load_overrides_only_the_allowlist_without_writes() 
     assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 2);
 }
 
-const RETIRED: [&str; 9] = [
-    "alloy", "ash", "ballad", "cedar", "coral", "echo", "sage", "shimmer", "verse",
-];
-
-/// The built-in names are what Settings offers until the running app server
-/// has listed its own. Any well-formed name saves: the app server decides.
-#[test]
-fn screen_settings_offer_the_builtin_voices_and_accept_any_listed_name() {
-    let offered: Vec<_> = echo_config::realtime_voices().collect();
-    assert_eq!(
-        offered,
-        [
-            "default", "arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale"
-        ]
-    );
-    let base = BridgeConfig::from_toml_str(MINIMAL).unwrap();
-    for voice in offered {
-        let saved = SettingsOverlay::from_leaves(None, None, Some(voice.into()), None, None);
-        let expected = (voice != "default").then_some(voice);
-        assert_eq!(saved.apply_to(&base).unwrap().codex_voice(), expected);
-    }
-    for voice in ["miko", "himari", "hanul", "leher", "marin"] {
-        let saved = SettingsOverlay::from_leaves(None, None, Some(voice.into()), None, None);
-        assert_eq!(saved.apply_to(&base).unwrap().codex_voice(), Some(voice));
-    }
-    for voice in RETIRED {
-        let saved = SettingsOverlay::from_leaves(None, None, Some(voice.into()), None, None);
-        assert_eq!(
-            saved.apply_to(&base).unwrap_err().to_string(),
-            "codex.voice: not supported by the v3 realtime version; choose default or a listed voice"
-        );
-    }
-}
+const IGNORED: &str = "ignored; the ChatGPT account's voice applies";
 
 #[test]
-fn screen_settings_stored_retired_voice_loads_as_default_with_one_warning() {
-    const REASON: &str = "not supported by the v3 realtime version; using default";
+fn screen_settings_stored_voice_loads_with_one_warning_and_is_never_applied() {
     let directory = Directory::new().unwrap();
-    let (path, input) = home_config(&directory);
+    let (path, _) = home_config(&directory);
     let overlay_path = directory.0.join("settings.toml");
-    for voice in RETIRED {
+    for voice in ["default", "maple", "alloy"] {
         let text = format!("[agent]\ndaily_request_cap=2\n[codex]\nvoice='{voice}'");
         std::fs::write(&overlay_path, &text).unwrap();
         let effective = BridgeConfig::load_effective(&path).unwrap();
-        assert_eq!(effective.config.codex_voice(), None);
         assert_eq!(effective.config.agent.daily_request_cap, 2);
-        assert_eq!(
-            effective.overlay,
-            overlay("[agent]\ndaily_request_cap=2\n[codex]\nvoice='default'")
-        );
+        assert_eq!(effective.overlay, overlay("[agent]\ndaily_request_cap=2"));
         assert_eq!(
             effective.warning.unwrap().to_string(),
-            format!("settings.toml: ignored codex.voice: {REASON}")
+            "settings.toml: ignored codex.voice; the ChatGPT account's voice applies"
         );
+        assert!(effective.deprecations.is_empty());
         assert_eq!(std::fs::read_to_string(&overlay_path).unwrap(), text);
     }
     std::fs::remove_file(&overlay_path).unwrap();
-    // The operator's own file: a named Codex voice warns, and so does the
-    // legacy fallback once the Codex client would send it.
-    for (extra, field) in [
-        ("[codex]\nvoice='alloy'", Some("codex.voice")),
-        ("[codex]\nhome='/absent/private'", Some("live.voice")),
-        ("", None),
+}
+
+/// The operator's own file still boots with the keys earlier releases read.
+/// `codex.voice` always warns; `live.voice` warns only beside a Codex home,
+/// where it was the call's fallback, and never as `default`.
+#[test]
+fn base_voice_keys_load_as_deprecations_and_never_fail_startup() {
+    let directory = Directory::new().unwrap();
+    let (path, input) = home_config(&directory);
+    for (live, extra, expected) in [
+        ("alloy", "[codex]\nvoice='alloy'", &["codex.voice"][..]),
+        ("alloy", "[codex]\nvoice=false", &["codex.voice"][..]),
+        (
+            "cove",
+            "[codex]\nhome='/absent/private'\nvoice='default'",
+            &["codex.voice", "live.voice"][..],
+        ),
+        ("alloy", "[codex]\nhome='/absent/private'", &["live.voice"][..]),
+        ("default", "[codex]\nhome='/absent/private'", &[][..]),
+        ("alloy", "", &[][..]),
     ] {
-        let text = format!("{}\n{extra}", input.replace("[live]", "[live]\nvoice='alloy'"));
+        let text = format!(
+            "{}\n{extra}",
+            input.replace("[live]", &format!("[live]\nvoice='{live}'"))
+        );
         std::fs::write(&path, &text).unwrap();
         let effective = BridgeConfig::load_effective(&path).unwrap();
-        assert_eq!(effective.config.codex_voice(), None);
-        assert_eq!(effective.base.codex_voice(), None);
-        assert_eq!(effective.config.live.voice.as_deref(), Some("alloy"));
+        assert_eq!(effective.config.live.voice.as_deref(), Some(live));
+        assert!(effective.warning.is_none());
         assert_eq!(
-            effective.warning.map(|warning| warning.to_string()),
-            field.map(|field| format!("bridge.toml: ignored {field}: {REASON}"))
+            effective
+                .deprecations
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .map(|field| format!("{field}: {IGNORED}"))
+                .collect::<Vec<_>>(),
+            "{extra}"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
