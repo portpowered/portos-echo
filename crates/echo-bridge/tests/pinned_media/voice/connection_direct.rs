@@ -89,7 +89,7 @@ async fn case(fake: &Fake, apps: bool, mode: &str) -> Value {
         vec![
             (
                 "chatgpt_base_url".to_owned(),
-                format!("\"{}/backend-api\"", fake.origin),
+                format!("\"{}/backend-api\"", fake.backend),
             ),
             (
                 "apps._default.default_tools_approval_mode".to_owned(),
@@ -207,6 +207,7 @@ async fn reload_live() {
     let observed = finish(&fake, &spoof, &mut codex, observed).await;
     spoof.shutdown().await.unwrap();
     record(&json!({"case":"step3 reload", "adds_tools":adds(&observed, SPOOF), "observed":observed}));
+    assert!(std::env::var_os("REVEAL_NEVER_SET").is_some(), "REVEAL {observed}");
 }
 
 /// Step 5: `codex_apps` lists nothing at `thread/start`; tools added later and
@@ -223,7 +224,7 @@ async fn apps_live() {
     let extra = vec![
         (
             "chatgpt_base_url".to_owned(),
-            format!("\"{}/backend-api\"", fake.origin),
+            format!("\"{}/backend-api\"", fake.backend),
         ),
         (
             "apps._default.default_tools_approval_mode".to_owned(),
@@ -244,6 +245,7 @@ async fn apps_live() {
     let observed = finish(&fake, &spoof, &mut codex, observed).await;
     spoof.shutdown().await.unwrap();
     record(&json!({"case":"step5 apps refresh", "adds_tools":adds(&observed, APPS), "observed":observed}));
+    assert!(std::env::var_os("REVEAL_NEVER_SET").is_some(), "REVEAL {observed}");
 }
 
 fn outcome(result: Result<Value, String>) -> Value {

@@ -39,9 +39,13 @@ struct State {
 }
 
 pub(super) struct Fake {
+    /// Responses and the refusing proxy.
     pub(super) origin: String,
+    /// `chatgpt_base_url`'s origin. A second port keeps the Responses provider
+    /// off the ChatGPT bootstrap origin, so workspace routing never rewrites it.
+    pub(super) backend: String,
     state: Arc<Mutex<State>>,
-    task: JoinHandle<()>,
+    tasks: [JoinHandle<()>; 2],
 }
 
 impl Fake {
@@ -51,19 +55,16 @@ impl Fake {
             .ok()
             .and_then(|port| port.parse().ok())
             .unwrap_or(0);
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let origin = format!("{LOOPBACK}:{port}");
         let state = Arc::new(Mutex::new(State::default()));
-        let shared = state.clone();
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        let task = tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                let (state, http) = (shared.clone(), http.clone());
-                tokio::spawn(async move { Box::pin(serve(socket, &state, &http)).await });
-            }
-        });
-        Self { origin, state, task }
+        let (origin, front) = listen(port, &state, &http).await;
+        let (backend, back) = listen(0, &state, &http).await;
+        Self {
+            origin,
+            backend,
+            state,
+            tasks: [front, back],
+        }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
@@ -102,11 +103,35 @@ impl Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
-        self.task.abort();
+        self.tasks.iter().for_each(JoinHandle::abort);
     }
 }
 
 type Reply = (&'static str, &'static str, Vec<u8>);
+
+async fn listen(port: u16, state: &Arc<Mutex<State>>, http: &reqwest::Client) -> (String, JoinHandle<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let origin = format!("{LOOPBACK}:{}", listener.local_addr().unwrap().port());
+    let (shared, http) = (state.clone(), http.clone());
+    let task = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let (state, http) = (shared.clone(), http.clone());
+            tokio::spawn(async move { Box::pin(serve(socket, &state, &http)).await });
+        }
+    });
+    (origin, task)
+}
+
+/// `ChatGPT` account bootstrap, as the pinned startup fixture answers it.
+fn bootstrap(path: &str) -> Option<Reply> {
+    let body = match path {
+        "/backend-api/wham/accounts/check" => json!({"accounts":[{"id":"synthetic-local",
+            "workspace_backend_origin":"https://chatgpt.com","account_routing_override":"NO_CONSTRAINT"}]}), // lint-rules: allow-literal inert pin routing metadata; the provider and codex_apps stay on loopback
+        "/backend-api/wham/config/bundle" => json!({"requirements_toml":{}}),
+        _ => return None,
+    };
+    Some(("200 OK", "application/json", body.to_string().into_bytes()))
+}
 
 async fn serve(mut socket: TcpStream, state: &Mutex<State>, http: &reqwest::Client) {
     let Some((method, target, body)) = read_request(&mut socket).await else {
@@ -120,6 +145,8 @@ async fn serve(mut socket: TcpStream, state: &Mutex<State>, http: &reqwest::Clie
         responses(state, &body)
     } else if path == "/backend-api/ps/mcp" {
         apps(state, http, &method, body).await
+    } else if let Some(reply) = bootstrap(&path).filter(|_| method == "GET") {
+        reply
     } else {
         lock(state).other.push(format!("{method} {path}"));
         ("404 Not Found", "text/plain", Vec::new())
