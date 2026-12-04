@@ -81,11 +81,13 @@ fn overlay_round_trips_connections() {
             name: "notion".into(),
             url: None,
             approval: None,
+            ..Default::default()
         },
         SettingsConnection {
             name: "docs".into(),
             url: Some(USER_URL.into()),
             approval: Some(ApprovalMode::ReadOnly),
+            ..Default::default()
         },
     ];
     assert_eq!(overlay.connections(), expected);
@@ -136,11 +138,13 @@ fn resolve_merges_catalog_and_user() {
             name: "notion".into(),
             url: None,
             approval: Some(ApprovalMode::ReadOnly),
+            ..Default::default()
         },
         SettingsConnection {
             name: "docs".into(),
             url: Some(USER_URL.into()),
             approval: None,
+            ..Default::default()
         },
     ]);
     let resolved = resolve_connections(&overlay, Some("portos_live")).unwrap();
@@ -177,6 +181,7 @@ fn resolve_defaults_approval_and_refuses_url_mixups() {
         name: "notion".into(),
         url: None,
         approval: None,
+        ..Default::default()
     }]);
     assert_eq!(
         resolve_connections(&catalog_default, None).unwrap()[0].approval,
@@ -187,6 +192,7 @@ fn resolve_defaults_approval_and_refuses_url_mixups() {
             name: name.into(),
             url: url.map(Into::into),
             approval: None,
+            ..Default::default()
         }]);
         resolve_connections(&overlay, None).unwrap_err().to_string()
     };
@@ -204,6 +210,7 @@ fn overlay_refuses_duplicates_and_the_port_os_name() {
         name: name.into(),
         url: Some("http://127.0.0.1:18080/mcp".into()),
         approval: None,
+        ..Default::default()
     };
     let twice = SettingsOverlay::default().with_connections(vec![entry("docs"), entry("docs")]);
     let duplicate = SettingsOverlay::from_toml_str(&twice.to_toml_string().unwrap()).unwrap_err();
@@ -220,4 +227,87 @@ fn overlay_refuses_duplicates_and_the_port_os_name() {
     }
     let docs = SettingsOverlay::default().with_connections(vec![entry("docs")]);
     assert_eq!(docs.apply_to(&base).unwrap(), base);
+}
+
+fn chatgpt(id: &str, display: Option<&str>) -> SettingsConnection {
+    SettingsConnection {
+        name: id.into(),
+        source: Some(EntrySource::Chatgpt),
+        display_name: display.map(Into::into),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn chatgpt_entries_round_trip_apart_from_the_device_list() {
+    let mut off = chatgpt("connector_spoof-mail", Some("Spoof Mail"));
+    off.enabled = Some(false);
+    off.approval = Some(ApprovalMode::ReadOnly);
+    let overlay = SettingsOverlay::default().with_connections(vec![
+        chatgpt("connector_gmail", Some("Gmail")),
+        off,
+        SettingsConnection {
+            name: "notion".into(),
+            source: Some(EntrySource::Device),
+            ..Default::default()
+        },
+    ]);
+    let text = overlay.to_toml_string().unwrap();
+    assert!(text.contains("source = \"chatgpt\""), "{text}");
+    let parsed = SettingsOverlay::from_toml_str(&text).unwrap();
+    assert_eq!(parsed, overlay);
+    let device: Vec<_> = resolve_connections(&parsed, None)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(device, ["notion"]);
+    assert_eq!(
+        chatgpt_apps(&parsed).unwrap(),
+        [
+            ChatGptApp {
+                id: "connector_gmail".into(),
+                display_name: "Gmail".into(),
+                enabled: true,
+                approval: ApprovalMode::Approve,
+            },
+            ChatGptApp {
+                id: "connector_spoof-mail".into(),
+                display_name: "Spoof Mail".into(),
+                enabled: false,
+                approval: ApprovalMode::ReadOnly,
+            },
+        ]
+    );
+}
+
+#[test]
+fn chatgpt_entries_refuse_bad_shapes_without_echoing_them() {
+    let refused = |entry: SettingsConnection| {
+        let overlay = SettingsOverlay::default().with_connections(vec![entry]);
+        resolve_connections(&overlay, None).unwrap_err().to_string()
+    };
+    let id = "connections.name: expected an app id of up to 128 letters, digits, underscores or hyphens";
+    assert_eq!(refused(chatgpt("bad id!", Some("Gmail"))), id);
+    assert_eq!(refused(chatgpt(&"a".repeat(129), Some("Gmail"))), id);
+    let name = "connections.display_name: expected 1 to 64 characters without control characters";
+    assert_eq!(refused(chatgpt("connector_gmail", None)), name);
+    assert_eq!(refused(chatgpt("connector_gmail", Some("Gm\nail"))), name);
+    let mut url = chatgpt("connector_gmail", Some("Gmail"));
+    url.url = Some(USER_URL.into());
+    assert_eq!(refused(url), "connections.url: chatgpt connection takes no url");
+    let device = SettingsConnection {
+        name: "notion".into(),
+        enabled: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(refused(device), "connections.source: field is for chatgpt entries only");
+    let twice = SettingsOverlay::default().with_connections(vec![
+        chatgpt("connector_gmail", Some("Gmail")),
+        chatgpt("connector_gmail", Some("Gmail")),
+    ]);
+    assert_eq!(
+        resolve_connections(&twice, None).unwrap_err().to_string(),
+        "connections.name: duplicate connection name"
+    );
 }

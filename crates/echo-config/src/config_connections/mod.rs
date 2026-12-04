@@ -1,7 +1,9 @@
 //! Connections: user MCP servers the delegated runner reaches through the app
 //! server (design 2026-12-02-mcp-connections.md, plan Task 2). The shipped
 //! catalog, the overlay's `[[connections]]` list and the base `[connections]`
-//! table. Port OS is never a connection: it stays bridge-owned.
+//! table. Port OS is never a connection: it stays bridge-owned. The same list
+//! keeps the Echo's settings for `ChatGPT` connectors (plan Task 11), keyed by
+//! app id with `source = "chatgpt"`.
 use crate::{ConfigError, SettingsOverlay, config_decode::Fields, config_validate::http_url};
 use std::{collections::BTreeSet, net::IpAddr, sync::OnceLock};
 
@@ -10,6 +12,8 @@ use std::{collections::BTreeSet, net::IpAddr, sync::OnceLock};
 pub const PHONE_PORT: u16 = 8765;
 const NAME_MAX: usize = 32;
 const URL_MAX: usize = 512;
+const APP_ID_MAX: usize = 128;
+const APP_NAME_MAX: usize = 64;
 const CATALOG: &str = include_str!("connections_catalog.toml");
 
 /// Base `[connections]`: where Codex's own OAuth listener binds and how long a
@@ -85,8 +89,19 @@ pub fn connection_catalog() -> &'static [CatalogEntry] {
     PARSED.get_or_init(|| toml::from_str::<Catalog>(CATALOG).map_or_else(|_| Vec::new(), |catalog| catalog.entry))
 }
 
+/// Which source an overlay entry belongs to; absent is the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntrySource {
+    /// A device-side MCP server. Written out, it pins a service `ChatGPT`'s
+    /// directory also has to the Echo's own sign-in.
+    Device,
+    /// A `ChatGPT` connector, keyed by its app id.
+    Chatgpt,
+}
+
 /// One overlay entry. A `url` of `None` means "from the catalog".
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsConnection {
     pub name: String,
@@ -94,6 +109,31 @@ pub struct SettingsConnection {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EntrySource>,
+    /// A `ChatGPT` connector's name as its tools carry it (Codex's `runtimeName`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// `false` turns a `ChatGPT` connector off on the Echo only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+impl SettingsConnection {
+    /// Whether the entry is a `ChatGPT` connector's.
+    #[must_use]
+    pub fn is_chatgpt(&self) -> bool {
+        self.source == Some(EntrySource::Chatgpt)
+    }
+}
+
+/// The Echo's settings for one `ChatGPT` connector: Codex's `[apps.<id>]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatGptApp {
+    pub id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub approval: ApprovalMode,
 }
 
 /// A connection ready to render into the app server's `mcp_servers`.
@@ -120,8 +160,15 @@ pub fn resolve_connections(
 ) -> Result<Vec<Connection>, ConfigError> {
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
-    for entry in overlay.connections() {
+    chatgpt_apps(overlay)?;
+    for entry in overlay.connections().iter().filter(|entry| !entry.is_chatgpt()) {
         validate_connection_name(&entry.name, portos_name)?;
+        if entry.display_name.is_some() || entry.enabled.is_some() {
+            return Err(ConfigError::new(
+                "connections.source",
+                "field is for chatgpt entries only",
+            ));
+        }
         if !seen.insert(entry.name.as_str()) {
             return Err(ConfigError::new("connections.name", "duplicate connection name"));
         }
@@ -154,6 +201,54 @@ pub fn resolve_connections(
                     source: ConnectionSource::User,
                 }
             }
+        });
+    }
+    Ok(result)
+}
+
+/// The overlay's `ChatGPT` connector entries, in order. The device list
+/// (`resolve_connections`) checks these too.
+///
+/// # Errors
+/// A bad or duplicate app id, a missing or bad display name, or a URL.
+/// Diagnostics never carry the submitted values.
+pub fn chatgpt_apps(overlay: &SettingsOverlay) -> Result<Vec<ChatGptApp>, ConfigError> {
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+    for entry in overlay.connections().iter().filter(|entry| entry.is_chatgpt()) {
+        let id_shaped = !entry.name.is_empty()
+            && entry.name.len() <= APP_ID_MAX
+            && entry
+                .name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+        if !id_shaped {
+            return Err(ConfigError::new(
+                "connections.name",
+                "expected an app id of up to 128 letters, digits, underscores or hyphens",
+            ));
+        }
+        if !seen.insert(entry.name.as_str()) {
+            return Err(ConfigError::new("connections.name", "duplicate connection name"));
+        }
+        if entry.url.is_some() {
+            return Err(ConfigError::new("connections.url", "chatgpt connection takes no url"));
+        }
+        let display_name = entry.display_name.as_deref().unwrap_or_default();
+        if display_name.trim().is_empty()
+            || display_name.chars().count() > APP_NAME_MAX
+            || display_name.chars().any(char::is_control)
+        {
+            return Err(ConfigError::new(
+                "connections.display_name",
+                "expected 1 to 64 characters without control characters",
+            ));
+        }
+        result.push(ChatGptApp {
+            id: entry.name.clone(),
+            display_name: display_name.to_owned(),
+            enabled: entry.enabled.unwrap_or(true),
+            approval: entry.approval.unwrap_or(ApprovalMode::Approve),
         });
     }
     Ok(result)

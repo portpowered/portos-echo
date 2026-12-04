@@ -21,11 +21,12 @@ fn docs(approval: Option<ApprovalMode>) -> SettingsConnection {
         name: "docs".into(),
         url: Some(DOCS.into()),
         approval,
+        ..Default::default()
     }
 }
 
 /// The owner moved into a driver, as one call's tool session holds it.
-fn driver(world: &mut World) -> (ConnectionDriver, mpsc::Sender<ConnectionRequest>) {
+pub(super) fn driver(world: &mut World) -> (ConnectionDriver, mpsc::Sender<ConnectionRequest>) {
     let (requests, receiver) = mpsc::channel(1);
     let wiring = ConnectionWiring {
         owner: world.owner.take().unwrap(),
@@ -100,7 +101,7 @@ async fn explicit_end_cancels_login_and_idle_end_waits() {
 
 /// Send one tool call through the driver's request channel, acting as the
 /// call for its app-server requests until the answer comes.
-async fn request(
+pub(super) async fn request(
     driver: &mut ConnectionDriver,
     world: &mut World,
     requests: &mpsc::Sender<ConnectionRequest>,

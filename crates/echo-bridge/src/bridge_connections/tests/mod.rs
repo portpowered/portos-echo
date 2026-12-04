@@ -1,6 +1,8 @@
 //! T3: the callback front (`front`), and the connections owner on a fake app
 //! server with the real front on ephemeral ports (`connect`, `manage`), and
-//! Port OS through the grant owner on the synthetic issuer (`portos`).
+//! Port OS through the grant owner on the synthetic issuer (`portos`), and
+//! `ChatGPT` connectors on a fake directory (`chatgpt`).
+mod chatgpt;
 mod connect;
 mod fake;
 mod front;

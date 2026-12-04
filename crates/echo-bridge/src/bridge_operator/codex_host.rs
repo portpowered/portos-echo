@@ -120,6 +120,7 @@ pub(crate) fn routed_supervisor(
         disable_embedded_hosts(&mut local);
     } else {
         embedded_restrictions(&mut local, config.web_search);
+        super::codex_routes::apps(&mut local, mode);
     }
     if let Some(exec) = &config.exec {
         exec_environment(&mut local, exec)?;

@@ -11,9 +11,14 @@
 //!
 //! `witness` hands the owner to the T3 sign-in journey (Task 9).
 //!
+//! With `ChatGPT` sign-in a service can come from the account's `ChatGPT`
+//! connectors instead (`chatgpt`, Task 11): the user links it in `ChatGPT`
+//! and the Echo keeps only its own settings for it.
+//!
 //! `plain_text` (Task 14) turns an email's HTML into the plain text the screen
 //! shows when the runner renders a connector result.
 mod callback_front;
+mod chatgpt;
 mod connect_tls;
 pub(crate) mod credentials;
 mod driver;
