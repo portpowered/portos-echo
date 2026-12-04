@@ -8,6 +8,11 @@ publish = false
 [lints]
 workspace = true
 
+# A re-export crate with no tests of its own: no unit-test or doctest harness.
+[lib]
+test = false
+doctest = false
+
 [features]
 default = []
 mock = ["portos-auth/mock", "portos-device/mock"]

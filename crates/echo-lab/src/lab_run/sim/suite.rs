@@ -62,14 +62,10 @@ fn prebuilt(name: &str) -> Result<PathBuf, String> {
     let bridge = std::env::current_exe()
         .map_err(|_| "sim: cannot locate prebuilt bridge")?
         .with_file_name(name);
+    // echo-bridge owns both the production bridge and the sim fixture bridge.
     if !bridge.is_file() {
-        let packages = if name == "echo-bridge" {
-            "-p echo-lab -p echo-bridge"
-        } else {
-            "-p echo-lab"
-        };
         return Err(format!(
-            "sim: prebuilt bridge missing at {}; run cargo build {packages} --bins --locked",
+            "sim: prebuilt bridge missing at {}; run cargo build -p echo-lab -p echo-bridge --bins --locked",
             bridge.display()
         ));
     }

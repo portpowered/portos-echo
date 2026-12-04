@@ -308,7 +308,7 @@ pub(super) async fn run(options: &Options, root: &Path, utterance: &Path) -> (Va
             state.trace_path = output.join("bridge.private.jsonl");
             state.start(options).await?;
             state.exercise(utterance).await?;
-            if std::env::var(echo_bridge::world_witness::TRACE_TICK_ENV).as_deref() == Ok("1") {
+            if std::env::var(echo_contracts::world_witness::TRACE_TICK_ENV).as_deref() == Ok("1") {
                 let elapsed_ms = state.clock["epoch_ms"]
                     .as_u64()
                     .and_then(|epoch| epoch.checked_add(LIVE_IDLE_ADVANCE_MS))

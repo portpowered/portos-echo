@@ -73,10 +73,7 @@ fn authored_cleanup(session: &Session, report: &Value, output: &std::process::Ou
 fn m5_restart_without_a_running_bridge_fails_before_launch() {
     let session = Session::new();
     scenario(&session, json!([{"mcp":{"action":"restart"}}]));
-    let output = session
-        .raw_command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
-        .output()
-        .unwrap();
+    let output = session.raw_command(super::SIM_SCRIPT.as_str()).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
@@ -147,10 +144,7 @@ fn m5_resource_controls_require_a_link_before_host_or_bridge_launch() {
         let mut scenario: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         scenario["milestone"] = json!("M5");
         std::fs::write(path, scenario.to_string()).unwrap();
-        let output = session
-            .raw_command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
-            .output()
-            .unwrap();
+        let output = session.raw_command(super::SIM_SCRIPT.as_str()).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
@@ -170,10 +164,7 @@ fn m5_resource_controls_require_a_link_before_host_or_bridge_launch() {
 fn m5_replay_without_a_running_rotated_grant_fails_before_launch() {
     let session = Session::new();
     scenario(&session, json!([{"mcp":{"action":"replay"}}]));
-    let output = session
-        .raw_command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
-        .output()
-        .unwrap();
+    let output = session.raw_command(super::SIM_SCRIPT.as_str()).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),

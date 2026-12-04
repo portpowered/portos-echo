@@ -136,7 +136,7 @@ impl Controller {
 
     pub(crate) fn publish(&self) -> Result<(), crate::Error> {
         self.witness.as_ref().map_or(Ok(()), |witness| {
-            let report = witness::Report::from_state(&self.state());
+            let report = witness::report(&self.state());
             witness.publish(&report)
         })
     }

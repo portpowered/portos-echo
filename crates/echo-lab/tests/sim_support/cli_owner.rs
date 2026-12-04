@@ -48,7 +48,7 @@ pub fn selected(root: &Path, original: &str) -> String {
         return original.into();
     }
     let target = root.join("owners").join(path.file_name().unwrap());
-    install(Path::new(env!("CARGO_BIN_EXE_echo-lab-sim-script")), &target);
+    install(Path::new(super::SIM_SCRIPT.as_str()), &target);
     let selection = target.with_extension("target");
     if !selection.exists() {
         std::fs::write(selection, original).unwrap();

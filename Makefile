@@ -141,7 +141,7 @@ test-sim-components: sim-prereqs
 	sh tests/hassmic_host_smoke.sh
 	cargo nextest run -p echo-wyoming --test wyoming_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
 	cargo nextest run -p echo-device --test satellite_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
-	cargo nextest run -p echo-lab --test sim_bridge_cli --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
+	cargo nextest run -p echo-bridge --test sim_bridge_cli --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate
 
 test-sim-host: sim-prereqs
 	cargo nextest run -p echo-lab --test sim_host --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)
@@ -176,7 +176,7 @@ coverage: hassmic-host
 	cargo +nightly-2026-11-05 llvm-cov --workspace --all-targets --locked --branch --no-report
 	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test bridge_t3 --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov $(COVERAGE_HOST_T3) --locked --branch --no-report -- --ignored --nocapture
-	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
+	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --test sim_host --locked --branch --no-report -- --ignored --nocapture --test-threads=2
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --bin echo-lab --locked --branch --no-report -- --ignored --nocapture
 	python tests/test_windows_profraw.py --writer target/llvm-cov-target/debug/echo-lab-fake-adb

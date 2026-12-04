@@ -184,7 +184,7 @@ fn single_explicit_bridge_overrides_available_sibling() {
         json!({}),
     );
     let bridge = session.0.join("override bridge");
-    std::fs::copy(env!("CARGO_BIN_EXE_echo-lab-sim-script"), &bridge).unwrap();
+    std::fs::copy(super::SIM_SCRIPT.as_str(), &bridge).unwrap();
     let mut records = super::records();
     for record in records.as_array_mut().unwrap() {
         record["run_id"] = json!("explicit-override");
@@ -227,7 +227,10 @@ fn single_missing_selected_bridge_fails_before_artifacts_or_world_start() {
         error.contains(missing.to_str().unwrap().trim_start_matches(r"\\?\")),
         "{error}"
     );
-    assert!(error.contains("cargo build -p echo-lab --bins --locked"), "{error}");
+    assert!(
+        error.contains("cargo build -p echo-lab -p echo-bridge --bins --locked"),
+        "{error}"
+    );
     for selected in ["./absent bridge", "echo-lab-sim-bridge"] {
         let output = single(&session).args(["--bridge", selected]).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
