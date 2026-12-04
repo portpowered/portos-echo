@@ -3,22 +3,22 @@
   "packs": [
     {
       "name": "dots",
-      "version": "1.4.1",
-      "sha256": "7763b056fb53c6fe6ecfc8121660b24a066c47bfcc744b5fb8cb8cdf359eaeef",
+      "version": "1.5.0",
+      "sha256": "3924bc666a8c153359417932ac5204d240025cc4ed2f5d692c5bda6ac05793d8",
       "license": "Apache-2.0",
       "source_tag": "v0.1.1"
     },
     {
       "name": "grok-bot",
-      "version": "1.2.1",
-      "sha256": "23450f5a4abb3b5395e8356550052670fa160bc2da6bd25865bfce46f22634fe",
+      "version": "1.3.0",
+      "sha256": "2a8426b82c620945fbd30eb1166c24247f3fbd309271806c9ff6df73270ba2b8",
       "license": "Apache-2.0",
       "source_tag": "v0.1.1"
     },
     {
       "name": "meta-muse",
-      "version": "1.2.1",
-      "sha256": "df3af3efc2ed92003fd0907759408c147eab2503b89a94df78002bb8bcfb4220",
+      "version": "1.3.0",
+      "sha256": "753758a92e279909232665aa7f3fcbd6eb39a12b28022577bd58d266d6be4826",
       "license": "Apache-2.0",
       "source_tag": "v0.1.1"
     },
@@ -31,8 +31,8 @@
     },
     {
       "name": "voice-orb",
-      "version": "1.3.1",
-      "sha256": "420d63670c4b893c5f81a4a5e8f6da258c6db052257a1c5f269338dc9c46db31",
+      "version": "1.4.0",
+      "sha256": "1d0bf7e99c0edb55f169eb3b2335a4f09312811c5e5fd641126ce74fb269743b",
       "license": "Apache-2.0",
       "source_tag": "v0.1.1"
     }

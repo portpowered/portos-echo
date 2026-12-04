@@ -10,7 +10,7 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 
-VERSIONS = {"dots": "1.4.1", "voice-orb": "1.3.1", "meta-muse": "1.2.1", "grok-bot": "1.2.1"}
+VERSIONS = {"dots": "1.5.0", "voice-orb": "1.4.0", "meta-muse": "1.3.0", "grok-bot": "1.3.0"}
 # clock top %, date top %, clock size, weight, color, date size and color.
 CLOCKS = {
     "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
@@ -24,24 +24,22 @@ SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i"
 
 def clip(folder, state, draw):
     held = state in CARD or state == "muted"
-    # One idle gesture over two seconds, then three seconds in the neutral pose.
+    # Idle spans one breath. Waking opens the eyes once on connection.
     idle = state == "idle"
-    frames = 18 if idle else (3 if held else 24)
+    frames = 40 if idle else (4 if state == "waking" else (3 if held else 24))
     pixels = bytearray()
     for i in range(frames):
-        phase = math.tau*(min(i, 16) % 16)/16 if idle else math.tau*i/frames
+        phase = i/(frames-1) if state == "waking" else math.tau*i/frames
         shape = SYLLABLES[i//2] if state == "speaking" else "closed"
         pixels.extend(draw(state, phase, shape).tobytes())
     for ext, codec in (("webm", ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "26"]),
                        ("mp4", ["-c:v", "libx264", "-bf", "0", "-crf", "18", "-movflags", "+faststart"])):
         timing = ["-vf", "setpts=if(eq(N\\,2)\\,79\\,N)", "-fps_mode", "vfr"] if held else []
-        if idle:
-            timing = ["-vf", r"setpts=if(eq(N\,17)\,39\,N)", "-fps_mode", "vfr"]
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
                         "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", "8", "-i", "pipe:0",
                         *timing, "-an", "-threads", "2", *codec, "-pix_fmt", "yuv420p",
                         str(folder/f"{state}.{ext}")], input=pixels, check=True)
-    return {"mode": "once" if state == "happy" else "loop", "mp4": state+".mp4", "webm": state+".webm"}
+    return {"mode": "once" if state in ("happy", "waking") else "loop", "mp4": state+".mp4", "webm": state+".webm"}
 
 
 def build(out, name, draw):
@@ -55,6 +53,7 @@ def build(out, name, draw):
         clips = {state: clip(folder, state, draw) for state in STATES}
         character = {"rest": "rest.png", "mouth": mouth, "emotes": {"happy": clips.pop("happy")},
                      "states": {state: {"clip": value} for state, value in clips.items()}}
+        character["states"]["connecting"]["enter"] = clip(folder, "waking", draw)
         clock_y, date_y, size, weight, color, date_size, date_color = CLOCKS[name]
         layout = {"safe_area": {"x": 0, "y": 0, "width": 100, "height": 100},
                   "stage": {"anchor": {"x": 50, "y": 50}, "scale": 2, "background": "#101827"},

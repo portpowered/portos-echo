@@ -148,6 +148,9 @@ section 4.4](../design/2026-12-02-a2ui-screen.md#44-the-bridge)):
 - **A video plays once.** It plays with no related videos. The surface closes 5 s after it ends, and a playing
   video holds the idle close for at most 30 minutes.
 
+On 2026-12-03 the owner requested a continuous sleeping loop and awake activity for the four voice packs.
+This supersedes the three-second hold. Preserve the Dots silhouette on the inhale and keep the space above Muse clear.
+
 On 2026-12-03 the owner requested more frequent idle motion. Start a gesture every five seconds across the four
 voice packs, with two seconds of motion and a three-second hold.
 

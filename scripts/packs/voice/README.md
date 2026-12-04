@@ -1,6 +1,6 @@
 # Voice screen packs
 
-The release gallery ships the checked-in Dots 1.4.1, Voice Orb 1.3.1, Meta Muse 1.2.1 and Grok Bot 1.2.1 archives. Each tag gets its own
+The release gallery ships the checked-in Dots 1.5.0, Voice Orb 1.4.0, Meta Muse 1.3.0 and Grok Bot 1.3.0 archives. Each tag gets its own
 download URLs and previews from those exact bytes. Keeping each edition frozen
 lets an Echo use the same pack identity across releases and encoder upgrades.
 The runtime installer uses its existing checksum list. The gallery installer
@@ -10,7 +10,14 @@ The character sits left of center on a 768 by 448 stage. The clock and date shar
 
 Dots and Grok Bot put the date above the clock. Muse uses warm ivory and Voice Orb uses pale blue, both with the date below. Format 1 supports position, color, size and weight. The page supplies the font and the localized time and date strings. Separate AM/PM, custom date styles and layered portraits are proposed in the [screen-pack plan](../../../docs/design/2026-12-02-screen-packs.md).
 
-Idle plays one two-second gesture followed by a three-second neutral hold. Dots tilts its beret, Muse breathes, Grok blinks and the orb shifts its cloud band. The PNG supplies the neutral pose and gallery preview. The characters move at 8 fps while active, and use three frames
+While the bridge is ready, each avatar breathes on a continuous five-second loop. Dots and Muse keep their
+eyes closed, Grok narrows its eyes, and the orb dims and expands. Connecting plays a half-second wake
+gesture. Listening and speech use the awake poses. A direct jump to listening shows the awake pose immediately.
+
+The [pose sheets](sheets/) show exhale, inhale, half-awake and listening. Their timing reference was the
+[desk assistant Short](https://www.youtube.com/shorts/HSPuU272384), especially the resting lids near 54 seconds
+and alert eyes near 10 seconds. Render each frame from the same master to keep the face and background stable.
+Muse breathes through the plush body alone. The PNG supplies the neutral pose and gallery preview. The characters move at 8 fps while active, and use three frames
 over ten seconds for a held pose. Setup, approval and error shift the artwork to
 the left of the native prompt. Each pack has a speaking loop and eight
 audio-driven stills. The bridge selects closed, half or open from reply amplitude
