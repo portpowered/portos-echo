@@ -179,7 +179,7 @@ fn assert_runner_snapshot(provider: &Value, context: &str, enabled: bool, mcp: O
     } else {
         assert_eq!(
             provider["models"],
-            json!([{"tools":["functions.extend_session","functions.end_session"],"outputs":0}])
+            json!([{"tools":["functions.extend_session","functions.end_session","functions.show_emotion"],"outputs":0}])
         );
         assert_eq!(provider["skill_outputs"], json!([]));
     }
@@ -329,7 +329,12 @@ pub(super) async fn read_json(output: &mut Output) -> Value {
 
 pub(super) fn voice_context(observed: &Value) -> String {
     let voice = observed["session"]["instructions"].as_str().unwrap();
-    let expected = format!("{}\n\nFixture voice.\n", echo_config::LIVE_SESSION_GUIDANCE);
+    // The bridge serves the screen, so the faces' guidance follows the voice file.
+    let expected = format!(
+        "{}\n\nFixture voice.\n\n{}\n",
+        echo_config::LIVE_SESSION_GUIDANCE,
+        echo_config::LIVE_EMOTION_GUIDANCE
+    );
     let context = voice.strip_prefix(&expected).unwrap();
     assert!(context.starts_with("[Call-start context: "));
     assert!(context.ends_with("UTC+00:00; local offset unavailable]")); // lint-rules: allow-literal UTC calendar expectation, never an endpoint
@@ -350,6 +355,7 @@ pub(super) fn declarations(enabled: bool, mcp: Option<&str>) -> Vec<Value> {
             "inputSchema":{"type":"object","properties":{"seconds":{"type":"integer","minimum":1}},"required":["seconds"],"additionalProperties":false}}),
         json!({"name":"end_session","description":"End this voice session now, stopping any reply and work still in progress.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        crate::pinned_media::show_emotion_tool(),
     ];
     if enabled {
         tools.push(json!({"name":"read_skill","description":"Read the Markdown body of an enabled owner skill.",
@@ -369,8 +375,9 @@ pub(super) fn declarations(enabled: bool, mcp: Option<&str>) -> Vec<Value> {
 pub(super) fn check_runner_prompt(observed: &Value, context: &str, enabled: bool) {
     let skills = if enabled { SKILLS } else { "" };
     let runner = format!(
-        "Fixture runner.\n\n{}\n{context}{skills}",
-        echo_config::RUNNER_SESSION_GUIDANCE
+        "Fixture runner.\n\n{}\n{context}{skills}\n\n{}",
+        echo_config::RUNNER_SESSION_GUIDANCE,
+        echo_config::RUNNER_EMOTION_GUIDANCE
     );
     assert_eq!(observed["runner_prompt"], runner);
 }

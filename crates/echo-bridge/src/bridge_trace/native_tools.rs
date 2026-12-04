@@ -112,7 +112,9 @@ fn wrapper(name: &str) -> bool {
 fn local_kind(name: &str) -> &'static str {
     match name {
         "notes_read" | "notes_write" | "notes_list" | "prompt_read" | "prompt_write" | "ask_muse" => "agent",
-        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" => "home",
+        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion" => {
+            "home"
+        }
         _ => "mcp",
     }
 }
@@ -257,12 +259,14 @@ mod tests {
             ("test_echo__c1".into(), "test.echo".into()),
             ("notes_read".into(), "notes_read".into()),
             ("end_session".into(), "end_session".into()),
+            ("show_emotion".into(), "show_emotion".into()),
         ];
         let mut tools = Tools::default();
         for (index, (name, namespace, kind, original)) in [
             ("test_echo__c1", "functions", "mcp", "test.echo"),
             ("notes_read", "functions", "agent", "notes_read"),
             ("end_session", "functions", "home", "end_session"),
+            ("show_emotion", "functions", "home", "show_emotion"),
             ("run", "web", "web_search", "web.run"),
             ("fixture_function", "fixture", "function", "fixture.fixture_function"),
         ]
@@ -292,7 +296,7 @@ mod tests {
         }
         assert_eq!(
             serde_json::to_value(tools.counts).unwrap(),
-            json!({"mcp":1,"agent":1,"home":1,"web_search":1,"function":1})
+            json!({"mcp":1,"agent":1,"home":2,"web_search":1,"function":1})
         );
     }
 }

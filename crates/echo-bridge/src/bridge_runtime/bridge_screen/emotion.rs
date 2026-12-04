@@ -1,8 +1,35 @@
-//! Only successful typed results of the spoof emotion tool can project a face.
+//! Only successful typed results of the spoof emotion tool can project a face,
+//! and the built-in faces of the voice agent's `show_emotion` tool.
 use echo_screen_contract::UiState;
 use serde_json::Value;
 use std::time::Duration;
 use tokio::time::Instant;
+
+/// The faces the voice agent may make (owner, 2026-12-04), each with its own
+/// ASCII frames: a pack without that emote, and any font, still draws it.
+pub(crate) const FACES: [(&str, &[&str]); 9] = [
+    ("happy", &["(^_^)", "(^o^)"]),
+    ("sad", &["(._.)", "(;_;)", "(T_T)"]),
+    ("angry", &["(>_<)", "(>_<#)"]),
+    ("surprised", &["(o_o)", "(O_O)", "(O_O)!"]),
+    ("laughing", &["(^o^)", "(^O^)", "(>v<)"]),
+    ("love", &["(^3^)", "(^_^)<3"]),
+    ("confused", &["(o_O)", "(O_o)", "(?_?)"]),
+    ("sleepy", &["(-_-)", "(-_-) z", "(-_-) zZ"]),
+    ("wink", &["(^_^)", "(^_~)"]),
+];
+/// How long each built-in frame shows; the page loops them until the face ends.
+pub(crate) const FRAME_MS: u64 = 400;
+
+/// The built-in face of a known name.
+pub(crate) fn face(name: &str) -> Option<UiState> {
+    let (name, frames) = FACES.iter().find(|(known, _)| *known == name)?;
+    Some(UiState::Emotion {
+        name: (*name).into(),
+        frame_ms: FRAME_MS,
+        frames: frames.iter().map(|frame| (*frame).into()).collect(),
+    })
+}
 
 pub(crate) fn decode(name: &str, content: &Value, is_error: bool) -> Option<(UiState, Instant)> {
     if name != "ui.show_emotion" || is_error {
@@ -62,5 +89,37 @@ mod tests {
         let mut empty = state;
         empty["frames"] = json!([]);
         assert_eq!(decode("ui.show_emotion", &content(&empty), false), None);
+    }
+
+    #[test]
+    fn built_in_faces_are_named_ascii_animations() {
+        let names: Vec<_> = FACES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            [
+                "happy",
+                "sad",
+                "angry",
+                "surprised",
+                "laughing",
+                "love",
+                "confused",
+                "sleepy",
+                "wink"
+            ]
+        );
+        for (name, frames) in FACES {
+            let expected = UiState::Emotion {
+                name: name.into(),
+                frame_ms: FRAME_MS,
+                frames: frames.iter().map(|frame| (*frame).into()).collect(),
+            };
+            assert_eq!(face(name), Some(expected));
+            // Frames animate, and any font draws them.
+            assert!((2..=3).contains(&frames.len()), "{name} does not animate");
+            assert!(frames.iter().all(|frame| frame.is_ascii() && !frame.is_empty()));
+        }
+        assert_eq!(face("smug"), None);
+        assert_eq!(face("Happy"), None);
     }
 }

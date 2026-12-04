@@ -5,7 +5,10 @@ use toml::de::DeValue;
 mod delegate_speed;
 mod prompts;
 pub use delegate_speed::DelegateSpeed;
-pub use prompts::{LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE};
+pub use prompts::{
+    LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
+    RUNNER_SESSION_GUIDANCE,
+};
 
 /// Hosted read-only search modes admitted by the bridge at the pinned server.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

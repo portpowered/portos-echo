@@ -425,7 +425,7 @@ file and archive succeeds; failure leaves an existing output untouched. No media
 fonts or artwork are downloaded.
 
 Default 0.3.0 is a big friendly face that fills the page. Its stage is the whole
-960 × 600 page (anchor 50/50, scale 2) and its eleven silent clips are 960 × 600
+960 × 600 page (anchor 50/50, scale 2) and its nineteen silent clips are 960 × 600
 at 30 fps, one frame pixel per CSS pixel. Two round eyes, each 240 px across,
 span 65% of the width; blinks and lids squash the circle vertically and glances
 move it. Idle wanders and blinks with no mouth. Once woken (`wake`, listening,
@@ -436,6 +436,16 @@ approval and error clips draw a smaller face on the left so the card has the
 right 40% of the page. Frames are transparent outside the face; nothing covers
 the rest still, so no static eyes show behind a glance. The clock and date share
 the page's centre line along the bottom (`pack.css` centres them).
+
+Default 0.3.0 has an emote for every `show_emotion` face, each played once from
+rest and back (1.2 to 2.5 s). `happy` lifts the eyes into arcs; `laughing` does
+the same with a bouncing open mouth; `love` arcs them in pink with a pulse; `sad`
+lowers them in blue under lids that slant down to the outer edge; `angry` narrows
+them in red under lids that slant down to the nose, with a tremble; `surprised`
+widens them with a round mouth; `confused` squints one eye and widens the other
+while they glance; `sleepy` droops them to dim slits; and `wink` closes the right
+eye into an arc. Other packs show a `show_emotion` face as a pack emote of the
+same name, else as its built-in text animation.
 
 Template 0.2.0 draws two glowing eyes in a
 transparent still and ten silent 640 × 400 clips at 30 fps. The 16-second idle

@@ -21,6 +21,26 @@ aside until it closes, and come back on every close. The captions strip, the sys
 status line stay. A `Gallery` picture is cover-fit unless the agent sends `fit: contain`. Text surfaces keep the
 badge layout ([A2UI design 4.3](../design/2026-12-02-a2ui-screen.md#43-the-page)).
 
+On 2026-12-04 the owner asked for faces as a product feature: "allow it to make faces like angry/smile/etc,
+this should technically just be another tool". The bridge now offers the delegated runner `show_emotion`.
+This retires M6's spoof-only scope.
+The coordinator's agent made the remaining choices:
+
+- **Runner only.** The pinned app server's `thread/realtime/start` takes no tools. The Live voice reaches a
+  face by handing off.
+- **Faces.** The set is happy, sad, angry, surprised, laughing, love, confused, sleepy and wink. Each has a
+  built-in ASCII text animation at 400 ms per frame.
+- **Duration.** Default 2400 ms, clamped to 500–8000 ms.
+- **When it is offered.** Only while the screen is served. On a muted screen, or while a card is up, the
+  face is skipped without an error.
+- **Results and trace.** Refusals are error results that list the names. An `emotion.shown` trace row
+  carries only the name.
+- **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
+  place of speaking.
+- **Packs.** Default 0.3 has generated once-clips for every face.
+- **Follow-up.** Companion and the gallery packs keep happy only until someone draws art for the other
+  faces.
+
 On 2026-12-03 the owner reported that a video on the Echo "plays 4ever". Stop requests were delegated without a
 tool call, and a time question ended the call. The coordinator's subagent decided the fix ([A2UI screen design,
 section 4.4](../design/2026-12-02-a2ui-screen.md#44-the-bridge)):

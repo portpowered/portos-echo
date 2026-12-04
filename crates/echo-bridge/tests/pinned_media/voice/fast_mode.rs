@@ -250,7 +250,10 @@ fn observed_request(mut observed: Value, tier: Value) -> Value {
     assert_eq!(runner["model"], "gpt-6-sol");
     assert_eq!(runner["reasoning"]["effort"], "low");
     let context = "[Call-start context: 2027-01-15 Friday 08:00:00 UTC+00:00; local offset unavailable]"; // lint-rules: allow-literal UTC calendar expectation, never an endpoint
-    assert_eq!(runner["runner_prompt"].as_str().unwrap().lines().last(), Some(context));
+    // The served screen's faces guidance follows the runner's call-start context.
+    let prompt = runner["runner_prompt"].as_str().unwrap();
+    assert!(prompt.contains(&format!("\n{context}\n\n")), "{prompt}");
+    assert_eq!(prompt.lines().last(), Some(echo_config::RUNNER_EMOTION_GUIDANCE));
     let live = &observed["provider"]["live"];
     assert_eq!(live["instructions"].as_str().unwrap().lines().last(), Some(context));
     assert_eq!(

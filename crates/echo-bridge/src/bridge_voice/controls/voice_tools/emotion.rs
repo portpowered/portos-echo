@@ -1,0 +1,135 @@
+//! The runner's `show_emotion` tool (owner, 2026-12-04): a face on the screen
+//! for a moment, then the face returns to what the call is doing. It projects
+//! the built-in `UiState::Emotion` through the presentation, like the spoof
+//! MCP's `ui.show_emotion`. The Live voice has no function tools at the pinned
+//! app server, so the voice asks the runner for a face with a hand-off.
+//! A refused call is a tool error and never ends the turn.
+use super::Tools;
+use crate::{
+    bridge_mcp::bridge_presentation::Presentation,
+    bridge_runtime::bridge_screen::{Screen, emotion},
+    bridge_trace::Trace,
+};
+use echo_agent_api::{ToolResult, ToolSpec};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::Instant;
+
+pub(crate) const TOOL: &str = "show_emotion";
+/// How long a face shows when the call names no duration.
+pub(super) const DEFAULT_MS: u64 = 2_400;
+/// A face is a moment, never a state: requests are clamped into this range.
+pub(super) const MIN_MS: u64 = 500;
+pub(super) const MAX_MS: u64 = 8_000;
+
+/// One bridge's faces: offered only where a screen is served.
+#[derive(Clone)]
+pub(in crate::bridge_voice) struct Faces {
+    presentation: Presentation,
+    trace: Trace,
+}
+
+impl Faces {
+    pub(in crate::bridge_voice) fn new(presentation: Presentation, trace: Trace) -> Self {
+        Self { presentation, trace }
+    }
+
+    /// A face needs a served screen; a headless bridge is offered none.
+    pub(super) fn offered(screen: &Screen, trace: &Trace) -> Option<Self> {
+        screen
+            .address()
+            .map(|_| Self::new(screen.presentation.clone(), trace.clone()))
+    }
+
+    pub(in crate::bridge_voice) fn spec() -> ToolSpec {
+        let names: Vec<_> = emotion::FACES.iter().map(|(name, _)| *name).collect();
+        ToolSpec {
+            name: TOOL.into(),
+            description: "Make a face on the Echo's screen for a moment, then the face returns. Use it \
+                sparingly, when the tone calls for it, and never instead of an answer."
+                .into(),
+            input_schema: json!({"type":"object","properties":{
+                    "name":{"type":"string","enum":names},
+                    "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
+                        "description":"Milliseconds the face shows, 500 to 8000; default 2400."}},
+                "required":["name"],"additionalProperties":false}),
+        }
+    }
+
+    /// Show one face. Only the name reaches the trace, as `emotion.shown`.
+    pub(in crate::bridge_voice) fn call(&self, args: &Value) -> ToolResult {
+        let (name, duration, capped) = match read(args) {
+            Ok(request) => request,
+            Err(error) => return failure(error),
+        };
+        let Some(state) = emotion::face(name) else {
+            return failure("unknown_emotion");
+        };
+        let Some(deadline) = Instant::now().checked_add(Duration::from_millis(duration)) else {
+            return failure("invalid_arguments");
+        };
+        match self.presentation.show_emotion(state, deadline) {
+            Ok(true) => (),
+            // Muted, or a card is up: not an error, so the turn does not retry it.
+            Ok(false) => {
+                return ToolResult {
+                    content: json!({ "skipped": name, "reason": "screen_busy" }),
+                    is_error: false,
+                };
+            }
+            Err(_) => return failure("screen_unavailable"),
+        }
+        let mut trace = self.trace.clone();
+        let run = trace.current_run().ok().flatten();
+        // The face is already up; a failed trace row never fails the call.
+        let _ = trace.record("emotion.shown", run.as_deref(), json!({ "name": name }));
+        ToolResult {
+            content: json!({ "shown": name, "duration_ms": duration, "capped": capped }),
+            is_error: false,
+        }
+    }
+}
+
+impl Tools {
+    /// The faces' guidance joins whatever prompts were admitted, so an owner
+    /// prompt file that predates the tool cannot leave it unused.
+    pub(super) fn append_faces(&self, runner: &mut String, voice: &mut String) {
+        if self.faces.is_some() {
+            runner.push_str("\n\n");
+            runner.push_str(echo_config::RUNNER_EMOTION_GUIDANCE);
+            voice.push_str("\n\n");
+            voice.push_str(echo_config::LIVE_EMOTION_GUIDANCE);
+        }
+    }
+
+    pub(super) fn faces(&self) -> Option<Faces> {
+        self.faces.clone()
+    }
+}
+
+/// The name, the clamped duration, and whether the duration was clamped.
+fn read(args: &Value) -> Result<(&str, u64, bool), &'static str> {
+    let object = args.as_object().ok_or("invalid_arguments")?;
+    if object.keys().any(|key| key != "name" && key != "duration_ms") {
+        return Err("invalid_arguments");
+    }
+    let name = object.get("name").and_then(Value::as_str).ok_or("invalid_arguments")?;
+    let requested = match object.get("duration_ms") {
+        None => DEFAULT_MS,
+        Some(value) => value.as_u64().ok_or("invalid_arguments")?,
+    };
+    let duration = requested.clamp(MIN_MS, MAX_MS);
+    Ok((name, duration, duration != requested))
+}
+
+fn failure(error: &str) -> ToolResult {
+    let names: Vec<_> = emotion::FACES.iter().map(|(name, _)| *name).collect();
+    ToolResult {
+        content: json!({ "error": error, "names": names }),
+        is_error: true,
+    }
+}
+
+#[cfg(test)]
+#[path = "emotion_tests.rs"]
+mod tests;

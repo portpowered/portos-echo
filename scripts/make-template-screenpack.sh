@@ -1,7 +1,9 @@
 #!/bin/sh
 # Original procedural art only. Linux host tooling; no downloads or device access.
 set -eu
-exec python3 - "$@" <<'PY'
+SCREENPACK_EMOTES=$(CDPATH='' cd -- "$(dirname -- "$0")/packs/default" && pwd)
+export SCREENPACK_EMOTES
+exec python3 -B - "$@" <<'PY'
 import argparse
 import binascii
 import concurrent.futures
@@ -21,6 +23,9 @@ import sys
 import tarfile
 import tempfile
 import zlib
+
+sys.path.insert(0, os.environ['SCREENPACK_EMOTES'])
+from emotes import EMOTES, emote_amount, emote_pose, lid  # noqa: E402
 
 
 def rectangle(frame, x, y, width, height, color):
@@ -168,7 +173,9 @@ FACE_CARD = {'half': 90, 'centers': (158, 418)}
 FACE_GLOW = ((20, 0.03), (17, 0.06), (14, 0.09), (11, 0.13), (8, 0.18), (5, 0.24), (3, 0.30), (1, 0.36))
 SESSION = ('wake', 'listening', 'thinking', 'speaking')
 CARDS = ('setup', 'approval', 'error')
-FACE_COUNTS = {'idle': 480, 'wake': 150, 'speaking': 71, 'thinking': 91, 'happy': 43}
+# The runner's show_emotion faces beyond happy (2026-12-04) live in packs/default/emotes.py.
+FACE_COUNTS = {'idle': 480, 'wake': 150, 'speaking': 71, 'thinking': 91, 'happy': 43,
+               **{name: count for name, (count, *_) in EMOTES.items()}}
 FACE_COLORS = {**EYE_COLORS, 'speaking': PALE, 'wake': PALE}
 
 
@@ -265,7 +272,32 @@ def face_pose(name, number, last):
     return width, height, dx, dy, arch
 
 
+def emote(name, number, last):
+    a = emote_amount(name, number, last)
+    if a == 0:
+        return face('idle', 0, 479)
+    color = tuple(round(p + (c - p) * a) for p, c in zip(PALE, EMOTES[name][3] or PALE))
+    eyes, mouth = emote_pose(name, number, a, FACE['half'])
+    return emote_drawn(color, eyes, mouth)
+
+
+@functools.lru_cache(maxsize=64)
+def emote_drawn(color, eyes, mouth):
+    """One emote frame; held poses repeat, so identical frames are drawn once."""
+    frame = bytearray(bytes(BACKGROUND + (0,)) * math.prod(FACE_SIZE))
+    for center, (width, height, dx, dy, arch, depth) in zip(FACE['centers'], eyes):
+        x, y = center + dx, FACE['y'] + dy
+        face_glow(frame, x, y, width, height, color, arch)
+        if depth:
+            lid(frame, FACE_SIZE[0], FACE_GLOW[0][0], x, y, width, height, depth, center < FACE_SIZE[0] // 2)
+    if mouth is not None and min(mouth) >= 2:
+        face_glow(frame, FACE_SIZE[0] // 2, FACE['mouth'][0], *mouth, color)
+    return bytes(frame)
+
+
 def face(name, number, last):
+    if name in EMOTES:
+        return emote(name, number, last)
     width, height, dx, dy, arch = face_pose(name, number, last)
     mouth = None
     if name in SESSION:
@@ -310,6 +342,7 @@ def generate_clips(pack, work, style):
     }
     if style >= 3:
         colors['wake'] = PALE
+        colors.update((name, PALE) for name in EMOTES)
     size = FACE_SIZE if style >= 3 else EYE_SIZE if style >= 2 else (640, 640)
     counts = FACE_COUNTS if style >= 3 else FRAME_COUNTS
     if style >= 3:
@@ -381,8 +414,10 @@ def generate(stage, work, version, name='template'):
             'stage': {'anchor': {'x': 50, 'y': 50}, 'scale': 1, 'background': '#101820'},
         },
         'character': {'rest': 'rest.png',
-                      'states': {name: {'clip': clip(name)} for name in names if name != 'happy'},
-                      'emotes': {'happy': clip('happy', 'once')}},
+                      'states': {name: {'clip': clip(name)} for name in names
+                                 if name != 'happy' and name not in EMOTES},
+                      'emotes': {name: clip(name, 'once') for name in names
+                                 if name == 'happy' or name in EMOTES}},
     }
     if style >= 2:
         manifest['layout']['slots'] = {

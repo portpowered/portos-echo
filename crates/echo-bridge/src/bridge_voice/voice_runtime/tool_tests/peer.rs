@@ -178,7 +178,8 @@ impl Transport {
         ) {
             expected.extend(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"]);
         }
-        expected.extend(["extend_session", "end_session"]);
+        // Every scenario serves the screen, so the runner is also offered faces.
+        expected.extend(["extend_session", "end_session", "show_emotion"]);
         if scenario == Scenario::MuseReplacement && self.peer.started.load(Ordering::SeqCst) == 1 {
             expected.push("ask_muse");
         }

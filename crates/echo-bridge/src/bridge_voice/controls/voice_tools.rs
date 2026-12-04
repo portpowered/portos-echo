@@ -18,8 +18,11 @@ use echo_screen_contract::settings_v1::LinkStatusV1;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
+#[path = "voice_tools/emotion.rs"]
+mod emotion;
 #[path = "voice_tools/muse.rs"]
 mod muse;
+use emotion::Faces;
 #[path = "voice_tools/runner_skills.rs"]
 mod runner_skills;
 #[path = "voice_tools/session_host.rs"]
@@ -149,6 +152,8 @@ pub(super) struct Tools {
     own_camera: Option<crate::bridge_endpoint::OwnCamera>,
     trace: Option<Trace>,
     a2ui: Option<A2ui>,
+    /// `show_emotion`; none without a served screen.
+    faces: Option<Faces>,
     /// A page that draws A2UI was attached when this call started.
     screen_offered: bool,
 }
@@ -174,6 +179,7 @@ impl Tools {
             own_camera: None,
             trace: None,
             a2ui: None,
+            faces: None,
             screen_offered: false,
         }
     }
@@ -184,10 +190,11 @@ impl Tools {
     }
 
     /// The call-local guidance for the bridge's own capabilities: owner skills,
-    /// Muse, the screen, and this device's own Port OS endpoint and camera while paired.
+    /// faces, Muse, the screen, and this device's own Port OS endpoint and camera while paired.
     pub(in crate::bridge_voice) fn append_guidance(&self, runner: &mut String, voice: &mut String) {
         self.skills.append_instructions(runner);
         self.skills.append_voice(voice);
+        self.append_faces(runner, voice);
         if self.muse_enabled() {
             voice.push_str("\n\nHand off an explicit request to use Muse and wait for its result.");
             runner.push_str("\n\nWhen the user asks to use Muse, call ask_muse with the request itself. Leave transcripts, credentials, and unrelated context out of the request. Relay the tool's outcome honestly.");
@@ -265,6 +272,7 @@ impl Tools {
         });
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
+        self.faces = Faces::offered(screen, trace);
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
@@ -314,6 +322,7 @@ impl Tools {
         if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
             local.extend(a2ui.specs());
         }
+        local.extend(self.faces.as_ref().map(|_| Faces::spec()));
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
@@ -388,7 +397,7 @@ pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Resul
 fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>) -> Result<Catalog, Error> {
     let mut reserved = NAMES.to_vec();
     reserved.extend(crate::bridge_a2ui::NAMES);
-    reserved.push(crate::bridge_muse::TOOL);
+    reserved.extend([crate::bridge_muse::TOOL, emotion::TOOL]);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
@@ -405,7 +414,8 @@ impl Tools {
         let (requests, receiver) = mpsc::channel(1);
         let (run_token, active) = tokio::sync::watch::channel(None);
         let host = self.host.as_ref().ok_or(Error::Unavailable)?.clone();
-        let session = Session::new(host, self.skills.clone(), requests, active, self.a2ui.clone());
+        let screen = (self.a2ui.clone(), self.faces());
+        let session = Session::new(host, self.skills.clone(), requests, active, screen);
         let wiring = SessionWiring {
             requests: receiver,
             run: run_token,

@@ -247,10 +247,11 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
     let voice = fixture.peer.parameters("thread/realtime/start");
     // The saved text and the bridge's own session guidance (after the
     // runner's text, ahead of the voice's), then exactly one call-start
-    // snapshot shared by the runner and the voice.
-    let snapshot = |sent: &Value, prefix: String| -> String {
+    // snapshot shared by the runner and the voice. The screen is served, so
+    // the faces' guidance follows the runner's snapshot and the voice's text.
+    let snapshot = |sent: &Value, prefix: String, trailer: String| -> String {
         let sent = sent.as_str().unwrap();
-        let suffix = sent.strip_prefix(&prefix).unwrap();
+        let suffix = sent.strip_prefix(&prefix).unwrap().strip_suffix(&trailer).unwrap();
         assert!(suffix.starts_with("\n[Call-start context: "));
         assert_eq!(sent.matches("[Call-start context:").count(), 1);
         suffix.to_owned()
@@ -258,10 +259,16 @@ async fn saved_prompt_call(fixture: &Fixture, observer: &Observer, path: &Path) 
     let suffix = snapshot(
         &runner["baseInstructions"],
         format!("saved runner\n\n\n{}", echo_config::RUNNER_SESSION_GUIDANCE),
+        format!("\n\n{}", echo_config::RUNNER_EMOTION_GUIDANCE),
     );
     let voice = snapshot(
         &voice["prompt"],
-        format!("{}\n\nsaved voice\nÃƒÂ¨Ã‚ÂªÃ…Â¾ \n", echo_config::LIVE_SESSION_GUIDANCE),
+        format!(
+            "{}\n\nsaved voice\nÃƒÂ¨Ã‚ÂªÃ…Â¾ \n\n\n{}",
+            echo_config::LIVE_SESSION_GUIDANCE,
+            echo_config::LIVE_EMOTION_GUIDANCE
+        ),
+        String::new(),
     );
     assert_eq!(voice, suffix);
     observer.finish(Ok(()));

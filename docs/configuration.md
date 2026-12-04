@@ -218,6 +218,24 @@ back to an older bridge binary.
 The encoded catalog may use up to half of the Codex RPC frame (512 KiB). The rest is available for the
 runner prompt, settings, and tool declarations. An oversized selection reports `codex.skills` at startup.
 
+### Faces
+
+When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
+`show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
+`angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy` or `wink`. It also takes an optional
+`duration_ms`, which defaults to 2400 and is clamped to 500–8000. The tool shows that face on the screen
+until the duration ends, then restores what the screen showed before. While the screen is muted or a card
+is up, the face is skipped. The result then says `skipped`, which is not an error, and no trace row is
+written. A pack emote with the same name plays once. Otherwise the screen animates the built-in text face,
+such as `(>_<)` for angry. The next state the call publishes, such as speaking,
+replaces the face early.
+
+An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
+face writes one `emotion.shown` trace row carrying only `name`. The Live voice has no function tools at the
+pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
+the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
+place of speaking. A headless bridge offers no faces.
+
 ## Voice agent access and what it may do
 
 The `chatgpt` voice path and the delegated Codex runner use the **same app-server ChatGPT sign-in**, kept in

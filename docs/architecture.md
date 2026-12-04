@@ -557,6 +557,11 @@ An applied `end_session` ends the run at once: the bridge drops the delegation i
 reply opened for the turn that has not spoken yet (an audible farewell plays out first) and interrupts
 the running delegated turn (best effort: a missed acknowledgement cancels the request and keeps the
 call). Only the automatic ends (no answer, idle) wait for a running turn, up to `voice.session_max_seconds`.
+When the bridge serves the screen, the runner also gets `show_emotion` (owner, 2026-12-04). It projects one
+of nine built-in faces as `UiState::Emotion` through the presentation, with a deadline. The bridge then
+appends two pieces of guidance. The voice's guidance says to delegate a face request with the user's words,
+and on its own to ask for a face rarely, when the tone calls for it. The runner's guidance says to answer a
+face-only hand-off with one call and an empty reply. See [Faces](configuration.md#faces).
 
 Configure `[home] dir` with an absolute path (no tilde or environment expansion). On the Echo use
 `/data/local/echo-bridge/home`, separate from `/data/local/echo-bridge/private`, which still holds secrets.

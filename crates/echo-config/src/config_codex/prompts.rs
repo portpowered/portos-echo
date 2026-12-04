@@ -34,6 +34,15 @@ User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!"#;
 /// The runner's half of the same guidance, appended to its admitted prompt.
 pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a command. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply."#;
 
+/// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
+/// tools, so it asks the runner for one with a hand-off; the bridge appends this
+/// to the admitted voice prompt only while it offers `show_emotion`.
+pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy or wink. When the user asks you to make a face, delegate it with the user's words. On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud.
+User: Make an angry face! You: [delegate "Make an angry face!"] Grr!"#;
+
+/// The runner's half of the faces guidance, appended to its admitted prompt.
+pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face on the Echo's screen for a moment. When a hand-off only asks for a face, such as make an angry face or show a happy face, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer.";
+
 /// Built-in delegated runner instructions for homes without a prompt file.
 pub const RUNNER_INSTRUCTIONS: &str = r"Client audio bridge
 
@@ -70,6 +79,45 @@ mod tests {
             RUNNER_SESSION_GUIDANCE
                 .contains(r#"call extend_session once with that many seconds, such as {"seconds":120}"#)
         );
+    }
+
+    #[test]
+    fn emotion_guidance_is_sparing_and_never_replaces_speech() {
+        // Owner, 2026-12-04: faces like angry or a smile, as another tool.
+        for name in [
+            "happy",
+            "sad",
+            "angry",
+            "surprised",
+            "laughing",
+            "love",
+            "confused",
+            "sleepy",
+            "wink",
+        ] {
+            assert!(LIVE_EMOTION_GUIDANCE.contains(name), "voice misses {name}");
+        }
+        for phrase in [
+            "When the user asks you to make a face, delegate it with the user's words.",
+            "only now and then, when the tone really calls for it",
+            "the user's joke, good news, or mock anger when they tease you",
+            "Never on every turn, and a face never replaces speaking: still answer out loud.",
+            r#"You: [delegate "Make an angry face!"]"#,
+        ] {
+            assert!(LIVE_EMOTION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        for phrase in [
+            "call show_emotion once with the closest name it lists, then finish with an empty reply",
+            "use it sparingly",
+            "never on every turn",
+            "A face never replaces your answer.",
+        ] {
+            assert!(RUNNER_EMOTION_GUIDANCE.contains(phrase), "runner misses {phrase:?}");
+        }
+        // The base prompts stay the owner's: a prompt file replaces them whole.
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("show_emotion") && !base.contains("Faces:"));
+        }
     }
 
     #[test]

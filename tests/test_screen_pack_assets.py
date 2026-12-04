@@ -18,6 +18,8 @@ from test_echo_install import require, SENTINEL
 ROOT = Path(__file__).resolve().parents[1]
 STATES = {'idle', 'connecting', 'listening', 'thinking', 'speaking', 'muted',
           'setup', 'approval', 'error'}
+# Default 0.3 also carries a once clip for each show_emotion face (2026-12-04).
+FACE_EMOTES = {'sad', 'angry', 'surprised', 'laughing', 'love', 'confused', 'sleepy', 'wink'}
 
 
 def pack_style(version):
@@ -56,7 +58,8 @@ def independent_template(archive, name='template'):
     style = pack_style(version)
     face = style >= (0, 3)
     states = STATES | {'wake'} if face else STATES
-    count = 2 + 2 * (len(states) + 1) + face
+    emotes = {'happy'} | (FACE_EMOTES if face else set())
+    count = 2 + 2 * (len(states) + len(emotes)) + face
     with tarfile.open(archive) as source:
         members = source.getmembers()
         require(len(members) == count and all(m.isfile() for m in members), 'template membership differs')
@@ -73,11 +76,12 @@ def independent_template(archive, name='template'):
             'stage': {'anchor': {'x': 50, 'y': 50}, 'scale': 1, 'background': '#101820'}},
             'default layout differs')
     expected = {'pack.json', 'rest.png'} | ({'pack.css'} if face else set())
-    for clip_name in sorted(states | {'happy'}):
-        clip = (manifest['character']['emotes']['happy'] if clip_name == 'happy'
+    require(set(manifest['character']['emotes']) == emotes, 'mapped emotes differ')
+    for clip_name in sorted(states | emotes):
+        clip = (manifest['character']['emotes'][clip_name] if clip_name in emotes
                 else manifest['character']['states'][clip_name]['clip'])
         require(clip == {'webm': clip_name + '.webm', 'mp4': clip_name + '.mp4',
-                         'mode': 'once' if clip_name == 'happy' else 'loop'}, 'clip mapping differs')
+                         'mode': 'once' if clip_name in emotes else 'loop'}, 'clip mapping differs')
         expected.update((clip_name + '.webm', clip_name + '.mp4'))
     require(set(files) == expected, 'unexpected template payload')
     require(sum(map(len, files.values())) <= 64 * 1024**2, 'expanded limit exceeded')
