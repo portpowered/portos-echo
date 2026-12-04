@@ -20,23 +20,38 @@ use tokio::{
 
 type Server = BufReader<DuplexStream>;
 
-struct MediaClock(tokio::task::JoinHandle<()>);
+struct MediaClock(Option<tokio::task::JoinHandle<()>>);
 impl MediaClock {
     fn start() -> Self {
+        // A threaded runtime (the exec-role probe: Codex's image preparation
+        // blocks in place) cannot pause time; its source steps sleep instead.
+        if tokio::runtime::Handle::current().runtime_flavor() != tokio::runtime::RuntimeFlavor::CurrentThread {
+            return Self(None);
+        }
         tokio::time::pause();
         // Like echo-media's tone fixture: readiness may await OS packets, so
         // disable automatic jumps; only the explicit source steps advance time.
-        Self(tokio::spawn(async {
+        Self(Some(tokio::spawn(async {
             loop {
                 tokio::task::yield_now().await;
             }
-        }))
+        })))
+    }
+
+    async fn step(&self, duration: Duration) {
+        if self.0.is_some() {
+            tokio::time::advance(duration).await;
+        } else {
+            tokio::time::sleep(duration).await;
+        }
     }
 }
 impl Drop for MediaClock {
     fn drop(&mut self) {
-        self.0.abort();
-        tokio::time::resume();
+        if let Some(task) = self.0.take() {
+            task.abort();
+            tokio::time::resume();
+        }
     }
 }
 async fn read(server: &mut Server) -> Value {
@@ -157,7 +172,7 @@ async fn audio_round_trip<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWr
     let format = echo_bridge::bridge_audio::format(16_000);
     let mut capture = CaptureAudio::new(format).unwrap();
     for _ in 0..8 {
-        tokio::time::advance(Duration::from_millis(20)).await;
+        clock.step(Duration::from_millis(20)).await;
         let bytes: Vec<_> = (0..320).flat_map(|n| waveform[n % 16].to_le_bytes()).collect();
         for chunk in bytes.chunks(146) {
             for frame in capture.process(&format, chunk).unwrap() {
