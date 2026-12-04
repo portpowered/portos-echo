@@ -175,6 +175,14 @@ impl Screen {
             .publish(self.mute.lock().map_err(|_| Error::Screen)?.project(state))
     }
 
+    /// A fresh user wake listens at once and ends a face still showing.
+    pub fn wake(&self) -> Result<(), Error> {
+        if self.muted()? {
+            return Ok(());
+        }
+        self.presentation.wake()
+    }
+
     pub async fn publish_confirmed(&self, state: UiState) -> Result<(), Error> {
         self.publish(state)?;
         self.flush().await

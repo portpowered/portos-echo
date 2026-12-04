@@ -1,4 +1,4 @@
-import { source, type Playback } from "./player";
+import { peakTime, source, type Playback } from "./player";
 
 // A clip change eases the eyes from where the old clip left them to where the
 // new one starts, while the old clip fades out above the new one.
@@ -174,7 +174,10 @@ export function mediaStage(
         settle?.();
         const own = ++generation;
         if (stopped) return;
-        if (!playback.clip || motion.matches) {
+        const emote = playback.emote;
+        // Reduced motion shows a face as its peak frame, standing still.
+        const reduced = motion.matches;
+        if (!playback.clip || (reduced && emote?.part !== "rise")) {
             rest();
             revealed();
             return;
@@ -194,6 +197,7 @@ export function mediaStage(
         video.pause();
         video.hidden = true;
         let frame: number | undefined;
+        let held: number | undefined;
         const valid = () => !stopped && generation === own;
         const reveal = () => {
             video.onseeked = null;
@@ -216,17 +220,46 @@ export function mediaStage(
         };
         // A busy page can let the hidden clip run on before its first frame
         // is delivered: start it over and show it once its start is ready.
+        let start = 0;
         const rewind = () => {
             frame = undefined;
             if (!valid()) return;
             video.onseeked = reveal;
-            video.currentTime = 0;
+            video.currentTime = start;
+        };
+        // A rising face stops on its peak frame and holds it there.
+        const hold = (at: number) => {
+            const check = () => {
+                held = undefined;
+                if (!valid()) return;
+                if (video.currentTime < at - 1 / 60) return watch();
+                video.ontimeupdate = null;
+                video.pause();
+                video.currentTime = at;
+            };
+            const watch = () => {
+                if (video.requestVideoFrameCallback)
+                    held = video.requestVideoFrameCallback(check);
+                else video.ontimeupdate = check;
+            };
+            watch();
         };
         video.onloadeddata = () => {
             if (!valid()) return;
+            const peak = emote && peakTime(emote.peak, video.duration);
+            if (reduced) {
+                video.onseeked = reveal;
+                video.currentTime = peak ?? 0;
+                return;
+            }
+            if (emote?.part === "fall") start = peak ?? 0;
             if (video.requestVideoFrameCallback)
                 frame = video.requestVideoFrameCallback(rewind);
-            else reveal();
+            else {
+                if (start) video.currentTime = start;
+                reveal();
+            }
+            if (emote?.part === "rise" && peak !== undefined) hold(peak);
             void video.play().catch(() => {
                 if (valid()) failed();
             });
@@ -244,8 +277,9 @@ export function mediaStage(
         video.load();
         cancel = () => {
             video.onloadeddata = video.onended = video.onerror = null;
-            video.onseeked = null;
+            video.onseeked = video.ontimeupdate = null;
             if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+            if (held !== undefined) video.cancelVideoFrameCallback(held);
         };
     }
     const changed = () => {

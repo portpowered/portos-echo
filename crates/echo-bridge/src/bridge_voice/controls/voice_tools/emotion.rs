@@ -1,5 +1,6 @@
 //! The runner's `show_emotion` tool (owner, 2026-12-04): a face on the screen
-//! for a moment, then the face returns to what the call is doing. It projects
+//! for its whole duration, held over speaking and thinking, then the face
+//! returns to what the call is doing. It projects
 //! `UiState::Emotion` through the presentation, like the spoof MCP's
 //! `ui.show_emotion`, and the active pack's emote clip draws it. A name the
 //! pack has no clip for is skipped: the pack's own face stays and no text
@@ -20,7 +21,7 @@ use tokio::time::Instant;
 
 pub(crate) const TOOL: &str = "show_emotion";
 /// How long a face shows when the call names no duration.
-pub(super) const DEFAULT_MS: u64 = 2_400;
+pub(super) const DEFAULT_MS: u64 = 4_000;
 /// A face is a moment, never a state: requests are clamped into this range.
 pub(super) const MIN_MS: u64 = 500;
 pub(super) const MAX_MS: u64 = 8_000;
@@ -82,7 +83,7 @@ impl Faces {
             input_schema: json!({"type":"object","properties":{
                     "name":{"type":"string","enum":names},
                     "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
-                        "description":"Milliseconds the face shows, 500 to 8000; default 2400."}},
+                        "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
                 "required":["name"],"additionalProperties":false}),
         }
     }

@@ -343,10 +343,16 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
     await loaded(page);
     assert.equal(await visible(page), "wave.webm");
     assert.equal(await page.getByLabel("Animation frame").count(), 0);
+    // The face holds while the bridge shows it, then plays back to rest.
+    await end(page);
+    assert.equal(await visible(page), "wave.webm");
+    await send(page, 7, { state: "ready", message: "" });
+    await loaded(page);
+    assert.equal(await visible(page), "wave.webm");
     await end(page);
     await loaded(page);
     assert.equal(await visible(page), "idle.webm");
-    await send(page, 7, {
+    await send(page, 8, {
         state: "emotion",
         name: "unknown",
         frames: ["frame-a", "frame-b"],

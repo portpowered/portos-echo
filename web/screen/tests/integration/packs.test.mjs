@@ -366,6 +366,14 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
         frame_ms: 50,
     });
     await playing(page, "happy.webm");
+    // The decoded face stops on its peak and holds until the next state.
+    await page.waitForFunction(
+        () =>
+            document.querySelector("video:not([hidden]):not([data-leaving])")
+                .paused,
+    );
+    assert.equal(await playing(page, "happy.webm"), "happy.webm");
+    await f.update({ state: "ready", message: "Ready" });
     await playing(page, "idle.webm");
     await f.update({
         state: "emotion",

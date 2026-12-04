@@ -235,9 +235,11 @@ runner prompt, settings, and tool declarations. An oversized selection reports `
 When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
 `show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
 `angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy`, `wink` or `thinking`. It also takes an optional
-`duration_ms`, which defaults to 2400 and is clamped to 500–8000. The active pack's emote of that name
-plays once, and the face returns when the duration ends. The next state the call publishes, such as
-speaking, replaces the face early. There are no text faces. When the active pack has no emote of that
+`duration_ms`, which defaults to 4000 and is clamped to 500–8000. The active pack's emote of that name
+plays to its peak and holds it for the whole duration, then plays back to rest. Speaking, thinking and
+the other states the call moves through wait under the face, and the latest one shows when it ends. Mute,
+OpenAI recovery, a card, an error, an approval, a setup screen or a fresh wake ends the face at once. There
+are no text faces. When the active pack has no emote of that
 name, or no page has loaded a pack yet, the screen keeps the pack's normal face. The result is then
 `{"skipped": name, "reason": "no_art"}`. While the screen is muted or a card is up, it is the same with
 `"reason": "screen_busy"`. A skip is not an error, so the call goes on.
