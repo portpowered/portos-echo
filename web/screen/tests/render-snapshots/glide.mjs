@@ -1,6 +1,8 @@
 // Idle to speaking from several points of the idle loop: sample the shown
 // eye centroid (frame centroid plus the glide's translate) on every
 // animation frame and report the largest frame-to-frame jump in CSS px.
+// A busy runner drops animation frames; the eyes keep moving through them,
+// so a step that spans several display frames counts per display frame.
 const STARTS = [1.9, 5.4, 7.7, 10.5, 12.3];
 
 function sample(page) {
@@ -12,8 +14,9 @@ function sample(page) {
                 const context = canvas.getContext("2d", {
                     willReadFrequently: true,
                 });
-                const started = performance.now();
-                function step() {
+                let started;
+                function step(now) {
+                    started ??= now;
                     const video = document.querySelector(
                         ".pack-stage video:not([hidden]):not([data-leaving])",
                     );
@@ -50,9 +53,9 @@ function sample(page) {
                             new URL(video.dataset.clip).pathname
                                 .split("/")
                                 .at(-1),
+                            now,
                         ]);
-                    if (performance.now() - started < 700)
-                        requestAnimationFrame(step);
+                    if (now - started < 700) requestAnimationFrame(step);
                     else resolve(points);
                 }
                 requestAnimationFrame(step);
@@ -72,19 +75,27 @@ export async function glideRuns(page, emit, hold) {
         const points = sample(page);
         await emit(page, { state: "speaking" });
         const trace = await points;
+        const steps = trace.slice(1).map((point, i) => point[3] - trace[i][3]);
+        const frame = steps.toSorted((a, b) => a - b)[steps.length >> 1];
         let jump = 0;
-        for (let i = 1; i < trace.length; i++)
+        let dropped = 0;
+        for (let i = 1; i < trace.length; i++) {
+            const spanned = Math.max(1, Math.round(steps[i - 1] / frame));
+            dropped += spanned - 1;
             jump = Math.max(
                 jump,
                 Math.hypot(
                     trace[i][0] - trace[i - 1][0],
                     trace[i][1] - trace[i - 1][1],
-                ),
+                ) / spanned,
             );
+        }
         runs.push({
             start,
             jump: Math.round(jump * 10) / 10,
             frames: trace.length,
+            dropped,
+            frameMs: Math.round(frame * 10) / 10,
             ended: trace.at(-1)?.[2],
         });
     }
