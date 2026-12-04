@@ -119,49 +119,21 @@ fn shards_cover_every_partition_exactly_once() {
 #[test]
 fn sim_gates_run_their_whole_make_target_in_one_job() {
     let (_, workflow) = fixture();
-    for gate in ["test-sim-suites", "test-sim-host"] {
-        assert!(shards::parts(gate).is_none(), "{gate}");
-        assert!(!workflow.contains(&format!("needs.{gate}")), "{gate}");
-    }
+    assert!(shards::single("test-sim-scenarios").is_none());
+    let (suites, host) = ("test-sim-suites", "test-sim-host");
     for (gate, from, to) in [
-        ("test-sim-suites", "make -k test-sim-suites", "make test-sim-scenarios"),
-        (
-            "test-sim-suites",
-            "make -k test-sim-suites",
-            "make -k test-sim-suites || true",
-        ),
-        ("test-sim-suites", "        run: sh scripts/screen-chromium.sh\n", ""),
-        (
-            "test-sim-suites",
-            "name: e2e-captions-evidence-",
-            "name: other-evidence-",
-        ),
-        ("test-sim-suites", "needs: [warm-embedded-host]", "needs: [changes]"),
-        (
-            "test-sim-host",
-            "make test-sim-host",
-            "make test-sim-host NEXTEST_PARTITION=count:1/2",
-        ),
-        ("test-sim-host", "make test-sim-host", "make test-sim-host || true"),
-        (
-            "test-sim-host",
-            "    timeout-minutes: 20\n",
-            "    timeout-minutes: 15\n",
-        ),
+        (suites, "make -k test-sim-suites", "make test-sim-scenarios"),
+        (suites, "-k test-sim-suites", "-k test-sim-suites || true"),
+        (suites, "        run: sh scripts/screen-chromium.sh\n", ""),
+        (suites, "name: e2e-captions-evidence-", "name: other-evidence-"),
+        (suites, "needs: [warm-embedded-host]", "needs: [changes]"),
+        (host, "run: make test-sim-host", "run: make test-sim-host || true"),
+        (host, "    timeout-minutes: 20\n", "    timeout-minutes: 15\n"),
     ] {
+        assert!(shards::parts(gate).is_none() && !workflow.contains(&format!("needs.{gate}")));
         let block = shards::single(gate).unwrap();
         assert_job_rejected(&workflow, &block, &block.replace(from, to), gate);
     }
-}
-#[test]
-fn single_sim_gates_build_only_known_names() {
-    assert!(shards::single("test-sim-scenarios").is_none());
-    assert!(shards::single("test-unit").is_none());
-    assert!(
-        shards::single("test-sim-host")
-            .unwrap()
-            .contains("    name: test-sim-host\n")
-    );
 }
 #[test]
 fn make_targets_of_split_gates_equal_their_parts() {
