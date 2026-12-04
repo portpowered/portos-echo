@@ -75,6 +75,7 @@ fn runtime_options<'a>(
                 time_zone: None,
                 web_search: echo_config::WebSearch::default(),
                 exec_cwd: None,
+                connections: None,
             },
             tools: vec![],
             session: bridge_voice::SessionOptions {

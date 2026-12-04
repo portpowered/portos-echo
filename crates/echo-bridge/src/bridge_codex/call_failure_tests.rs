@@ -374,7 +374,7 @@ async fn call_profile_fields_are_independent_and_unset_request_is_unchanged() {
                         "features.shell_tool": false, "features.unified_exec": false,
                         "tools.update_plan.enabled": false,
                         "features.code_mode.direct_only_tool_namespaces": direct(web_search),
-                        "web_search": web_search.as_str(), "mcp_servers": {}, "skills.include_instructions": false
+                        "web_search": web_search.as_str(), "skills.include_instructions": false
                     }
                 });
                 if let Some(model) = model {

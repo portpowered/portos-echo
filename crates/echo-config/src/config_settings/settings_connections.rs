@@ -1,7 +1,7 @@
 //! The overlay's `[[connections]]` list: one more allowlisted key, replaced
 //! whole by a patch that carries it.
 use super::SettingsOverlay;
-use crate::{BridgeConfig, ConfigError, McpAuth, SettingsConnection};
+use crate::{BridgeConfig, ConfigError, Connection, McpAuth, SettingsConnection};
 use std::collections::BTreeMap;
 
 impl SettingsOverlay {
@@ -38,6 +38,22 @@ impl SettingsOverlay {
             .map_err(|_| ConfigError::new("connections", "cannot encode overlay"))?;
         root.insert("connections", toml::Value::Array(values));
         Ok(())
+    }
+}
+
+impl BridgeConfig {
+    /// The connections saved in the home's `settings.toml`, read afresh so a
+    /// saved change reaches the next call without a restart. No home, or no
+    /// file, is no connections.
+    ///
+    /// # Errors
+    /// An unreadable overlay, or a list `resolve_connections` refuses.
+    pub fn saved_connections(&self) -> Result<Vec<Connection>, ConfigError> {
+        let Some(home) = &self.home else {
+            return Ok(Vec::new());
+        };
+        let (overlay, _) = super::read_overlay(&home.dir.join("settings.toml"))?;
+        crate::resolve_connections(&overlay, portos_name(self))
     }
 }
 

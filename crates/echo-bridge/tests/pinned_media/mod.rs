@@ -179,6 +179,7 @@ async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Send
                 time_zone: None,
                 web_search: echo_config::WebSearch::default(),
                 exec_cwd: None,
+                connections: None,
             },
             vec![],
             Instant::now() + Duration::from_secs(10),

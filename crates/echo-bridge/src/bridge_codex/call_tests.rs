@@ -27,6 +27,7 @@ pub(super) fn options() -> Options<'static> {
         time_zone: None,
         web_search: echo_config::WebSearch::default(),
         exec_cwd: None,
+        connections: None,
     }
 }
 

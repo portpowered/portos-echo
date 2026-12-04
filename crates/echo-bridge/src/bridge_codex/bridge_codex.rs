@@ -22,7 +22,7 @@ mod call_turn_tests;
 
 use crate::Error;
 use echo_codex::{
-    DynamicTool, ThreadSettings,
+    DynamicTool,
     codex_io::RpcIo,
     codex_protocol::{Message, RealtimeStart, RequestId, ThreadStartResult, ToolCall, ToolResult, TurnInterrupt},
     codex_rpc::RpcError,
@@ -82,6 +82,7 @@ pub struct Options<'a> {
     pub web_search: echo_config::WebSearch,
     /// The exec role's workspace: Codex's shell and file tools run there. `None` keeps them off.
     pub exec_cwd: Option<&'a str>,
+    pub connections: Option<&'a echo_config::BridgeConfig>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,7 +190,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
     }
 
     async fn prepare_thread(&mut self, options: &Options<'_>, tools: Vec<DynamicTool>) -> Result<(), Error> {
-        let settings = ThreadSettings::new(tools).with_web_search(options.web_search.as_str());
+        let settings = call_host::thread_settings(self.io, options, tools, self.tool_trace.as_mut()).await?;
         let mut params =
             serde_json::to_value(settings.with_exec_environment(options.exec_cwd)).map_err(|_| Error::Decode)?;
         params["baseInstructions"] = options.instructions.into();

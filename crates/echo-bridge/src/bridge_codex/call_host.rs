@@ -6,6 +6,8 @@ use echo_contracts::secret::Secret;
 use echo_signin::signin_codex::{self, AccountError};
 use std::path::Path;
 use tokio::time::{Instant, timeout_at};
+mod connections;
+pub(super) use connections::thread_settings;
 
 #[derive(Clone)]
 pub struct HostOptions<'a> {

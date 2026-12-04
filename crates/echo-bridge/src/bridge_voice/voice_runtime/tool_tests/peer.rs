@@ -149,6 +149,8 @@ impl Transport {
                 assert_eq!(params, &json!({"refreshToken":false}));
                 json!({"account":{"type":"chatgpt","planType":"synthetic"},"requiresOpenaiAuth":true})
             }
+            // Each call renders its connections before `thread/start`.
+            "config/batchWrite" | "config/mcpServer/reload" => json!({}),
             "thread/start" => self.thread(params),
             "thread/realtime/start" => return self.realtime(request),
             "thread/realtime/stop" => {
