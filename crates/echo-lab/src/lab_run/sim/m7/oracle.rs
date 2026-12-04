@@ -252,7 +252,7 @@ fn dialogue(world: &World, delegation: &str, negative: bool) -> Result<String, S
         equal(
             "model catalog",
             &model["tools"],
-            &json!(["extend_session", "end_session", "ask_muse"]),
+            &json!(["extend_session", "end_session", "show_emotion", "ask_muse"]),
         )?;
         equal("model output count", &model["outputs"], &json!(index))?;
     }

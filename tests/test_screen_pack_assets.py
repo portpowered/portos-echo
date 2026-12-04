@@ -13,13 +13,12 @@ import tarfile
 import tempfile
 import tomllib
 
+from screen_pack_face import EMOTE_FRAMES, face_cases
 from test_echo_install import require, SENTINEL
 
 ROOT = Path(__file__).resolve().parents[1]
 STATES = {'idle', 'connecting', 'listening', 'thinking', 'speaking', 'muted',
           'setup', 'approval', 'error'}
-# Default 0.3 also carries a once clip for each show_emotion face (2026-12-04).
-FACE_EMOTES = {'sad', 'angry', 'surprised', 'laughing', 'love', 'confused', 'sleepy', 'wink'}
 
 
 def pack_style(version):
@@ -43,7 +42,6 @@ def generate(out, version='0.1.0', name='template'):
     independent_template(out / f'{name}-{version}.screenpack.tar.gz', name)
     pack = out / f'{name}@{version}'
     if pack_style(version) >= (0, 3):
-        from screen_pack_face import face_cases
         face_cases(pack, decode)
     elif pack_style(version) == (0, 2):
         from screen_pack_eyes import eyes_cases
@@ -58,7 +56,7 @@ def independent_template(archive, name='template'):
     style = pack_style(version)
     face = style >= (0, 3)
     states = STATES | {'wake'} if face else STATES
-    emotes = {'happy'} | (FACE_EMOTES if face else set())
+    emotes = set(EMOTE_FRAMES) if face else {'happy'}  # 0.3: every show_emotion face (2026-12-04)
     count = 2 + 2 * (len(states) + len(emotes)) + face
     with tarfile.open(archive) as source:
         members = source.getmembers()
@@ -66,20 +64,18 @@ def independent_template(archive, name='template'):
         files = {m.name: source.extractfile(m).read() for m in members}
         require(len(files) == count, 'duplicate template member')
     manifest = json.loads(files['pack.json'])
-    require(manifest['format'] == 1 and manifest['name'] == name, 'template identity differs')
-    require(manifest['version'] == version, 'template version differs')
+    require((manifest['format'], manifest['name'], manifest['version']) == (1, name, version), 'template identity differs')
     require(manifest['character']['rest'] == 'rest.png', 'rest reference differs')
     require(set(manifest['character']['states']) == states, 'mapped states differ')
+    require(set(manifest['character']['emotes']) == emotes, 'mapped emotes differ')
     if style < (0, 2):
         require(manifest['layout'] == {
             'safe_area': {'x': 0, 'y': 0, 'width': 100, 'height': 100}, 'slots': {},
             'stage': {'anchor': {'x': 50, 'y': 50}, 'scale': 1, 'background': '#101820'}},
             'default layout differs')
     expected = {'pack.json', 'rest.png'} | ({'pack.css'} if face else set())
-    require(set(manifest['character']['emotes']) == emotes, 'mapped emotes differ')
     for clip_name in sorted(states | emotes):
-        clip = (manifest['character']['emotes'][clip_name] if clip_name in emotes
-                else manifest['character']['states'][clip_name]['clip'])
+        clip = manifest['character']['emotes'].get(clip_name) or manifest['character']['states'][clip_name]['clip']
         require(clip == {'webm': clip_name + '.webm', 'mp4': clip_name + '.mp4',
                          'mode': 'once' if clip_name in emotes else 'loop'}, 'clip mapping differs')
         expected.update((clip_name + '.webm', clip_name + '.mp4'))

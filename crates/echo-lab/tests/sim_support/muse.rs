@@ -78,7 +78,7 @@ fn check(case: &Value, negative: bool) {
 fn check_native(native: &Value, case: &Value) {
     assert_eq!(native["appends"], json!([case["delegation_id"]]));
     assert_eq!(native["tool_output"], case["transcript"]);
-    let catalog = json!(["extend_session", "end_session", "ask_muse"]);
+    let catalog = json!(["extend_session", "end_session", "show_emotion", "ask_muse"]);
     assert_eq!(
         native["models"],
         json!([{"outputs":0,"tools":catalog},{"outputs":1,"tools":catalog}])
