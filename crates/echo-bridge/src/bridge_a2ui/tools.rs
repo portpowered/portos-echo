@@ -2,7 +2,7 @@
 //! has no function tools, so all three are dynamic tools of the runner).
 //! `screen_render` checks a whole batch against the contract and the catalogs
 //! before anything is sent; the first error goes back so the model can fix it.
-use super::{A2ui, Reason, store::Store};
+use super::{A2ui, Reason, Seen, store::Store};
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_contract::a2ui::{
     CallRendererFunction, ECHO_CATALOG_ID, ServerMessage,
@@ -120,6 +120,7 @@ impl A2ui {
             Offer {
                 map: self.maps_offered(),
             },
+            &self.inner.seen,
         )?;
         let mut pending: Option<(&'static str, String)> = None;
         let mut last = store.open().map(|open| open.id().to_owned());
@@ -259,8 +260,10 @@ fn read_messages(args: &Value) -> Result<Vec<ServerMessage>, Refusal> {
         .collect()
 }
 
-/// Check the batch in order against the surface each message finds open.
-fn check(store: &Store, messages: &[ServerMessage], offer: Offer) -> Result<(), Refusal> {
+/// Check the batch in order against the surface each message finds open,
+/// and what each message would leave on screen (`super::validate`).
+fn check(store: &Store, messages: &[ServerMessage], offer: Offer, seen: &Seen) -> Result<(), Refusal> {
+    let mut shown = store.clone();
     let mut open = store
         .open()
         .map(|open| (open.id().to_owned(), open.catalog().map(str::to_owned)));
@@ -277,6 +280,8 @@ fn check(store: &Store, messages: &[ServerMessage], offer: Offer) -> Result<(), 
         };
         validate::check(message, surface.flatten(), offer)
             .map_err(|invalid| Refusal::new(invalid.code.as_str(), invalid.at.clone(), invalid.to_string()))?;
+        shown.apply(message);
+        super::validate::surface(shown.open(), seen)?;
         match message {
             ServerMessage::CreateSurface(create) => {
                 open = Some((create.surface_id.clone(), create.catalog_id.clone()));

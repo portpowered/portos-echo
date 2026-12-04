@@ -113,7 +113,7 @@ async fn case(fake: &Fake, apps: bool, mode: &str) -> Value {
         fake,
         &spoof,
         &mut codex,
-        json!({"turn":turn["status"], "requests":requests}),
+        json!({"turn":turn["status"], "requests":requests, "items":turn["toolItems"]}),
     )
     .await;
     spoof.shutdown().await.unwrap();
@@ -167,6 +167,18 @@ fn assert_direct(observed: &Value, apps: bool) {
     }
     assert_eq!(observed["turn"], "completed", "{observed}");
     assert_eq!(observed["external"], 0, "{observed}");
+    // The trace reads a connection call as an `mcpToolCall` item whose
+    // `mcp__{server}` is a connection namespace (Task 13).
+    let server = if apps { "codex_apps" } else { "spoof" };
+    let items = observed["items"].as_array().unwrap();
+    assert!(!items.is_empty(), "{observed}");
+    for item in items {
+        assert_eq!(
+            (&item["type"], &item["server"]),
+            (&json!("mcpToolCall"), &json!(server)),
+            "{observed}"
+        );
+    }
 }
 
 /// The text the model got back for one call, or empty if it got nothing.

@@ -17,6 +17,8 @@ struct Delegation {
 
 pub(super) struct Native {
     pub server: Option<String>,
+    /// The configured device connections' names (`is_connection_namespace`).
+    pub connections: std::collections::BTreeSet<String>,
     trace: Trace,
     seen: HashSet<String>,
     active: HashMap<String, Delegation>,
@@ -28,6 +30,7 @@ impl Native {
     pub fn new(trace: Trace) -> Self {
         Self {
             server: None,
+            connections: std::collections::BTreeSet::new(),
             trace,
             seen: HashSet::new(),
             active: HashMap::new(),
@@ -213,7 +216,7 @@ impl Native {
             if entry.turn.as_deref() != Some(turn) {
                 continue;
             }
-            if let Some(mut fields) = entry.tools.observe(method, &params["item"], names)? {
+            if let Some(mut fields) = entry.tools.observe(method, &params["item"], names, &self.connections)? {
                 fields["delegation_id"] = id.clone().into();
                 fields["thread_id"] = entry.thread.clone().into();
                 fields["turn_id"] = params["turnId"].clone();

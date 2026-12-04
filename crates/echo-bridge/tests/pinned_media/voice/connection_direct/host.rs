@@ -14,6 +14,8 @@ use std::{path::Path, time::Duration};
 
 pub(super) type Io = echo_codex::codex_supervisor::LocalIo;
 const MODEL: &str = "gpt-6.1-sol";
+/// Thread item types that carry a tool call.
+const TOOL_ITEMS: [&str; 3] = ["mcpToolCall", "dynamicToolCall", "functionCallOutput"];
 
 /// What the product's `restrictions` switch off. `features.apps` is per case.
 const OFF: [&str; 18] = [
@@ -148,16 +150,30 @@ pub(super) async fn start_thread(io: &mut Io, namespace: &str) -> String {
 }
 
 /// Run one turn to completion. Every server request is recorded by method and
-/// declined, so an unexpected approval cannot stall the turn.
+/// declined, so an unexpected approval cannot stall the turn. The returned
+/// turn carries `toolItems`: each completed tool item's shape, as the bridge's
+/// trace reads it (Task 13 keys connection rows on it).
 pub(super) async fn turn(io: &mut Io, thread: &str, marker: &str, requests: &mut Vec<String>) -> Value {
     let input = json!([{"type":"text","text":format!("Fixture turn {marker}.")}]);
     call(io, "turn/start", &json!({"threadId":thread,"input":input}))
         .await
         .unwrap();
+    let mut items = Vec::new();
     loop {
         match io.next_event().await.unwrap() {
             Message::Notification { method, params, .. } if method == "turn/completed" => {
-                return params["turn"].clone();
+                let mut turn = params["turn"].clone();
+                turn["toolItems"] = Value::Array(items);
+                return turn;
+            }
+            Message::Notification { method, params, .. } if method == "item/completed" => {
+                let item = &params["item"];
+                if TOOL_ITEMS.contains(&item["type"].as_str().unwrap_or_default()) {
+                    items.push(
+                        json!({"type":item["type"], "server":item["server"], "tool":item["tool"],
+                        "namespace":item["namespace"], "name":item["name"], "status":item["status"]}),
+                    );
+                }
             }
             Message::Request { id, method, .. } => {
                 requests.push(method);

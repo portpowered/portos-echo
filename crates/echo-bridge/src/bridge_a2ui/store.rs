@@ -47,6 +47,8 @@ impl Media {
     }
 }
 
+/// Clone a store to check a batch against what it would leave on screen.
+#[derive(Clone)]
 pub(super) struct Surface {
     header: CreateSurface,
     components: Vec<Component>,
@@ -80,6 +82,10 @@ impl Surface {
 
     pub(super) fn catalog(&self) -> Option<&str> {
         self.header.catalog_id.as_deref()
+    }
+
+    pub(super) fn components(&self) -> &[Component] {
+        &self.components
     }
 
     fn update(&mut self, update: &UpdateComponents) {
@@ -225,7 +231,7 @@ impl Surface {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Store {
     open: Option<Surface>,
 }

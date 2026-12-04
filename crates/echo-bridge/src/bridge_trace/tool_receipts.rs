@@ -55,6 +55,7 @@ pub(crate) struct ToolTrace {
     names: Vec<(String, String)>,
     native: super::native_delegation::Native,
     pending: std::collections::BTreeMap<RequestId, serde_json::Value>,
+    urls: Option<crate::bridge_a2ui::Seen>,
 }
 
 impl ToolTrace {
@@ -62,10 +63,37 @@ impl ToolTrace {
         self.native.server = server.map(str::to_owned);
     }
 
+    /// The configured device connections' names: their tools' rows keep
+    /// structure only, like every `ChatGPT` connector's (`is_connection_namespace`).
+    pub fn connections(&mut self, names: std::collections::BTreeSet<String>) {
+        self.native.connections = names;
+    }
+
+    /// Hand the URLs in this call's connection results to the screen, which
+    /// refuses them as pictures until the runner turn ends.
+    pub fn connector_urls(&mut self, urls: Option<crate::bridge_a2ui::Seen>) {
+        if let Some(urls) = &urls {
+            urls.clear();
+        }
+        self.urls = urls;
+    }
+
+    fn screen_urls(&self, method: &str, params: &serde_json::Value) {
+        let Some(urls) = &self.urls else { return };
+        if method == "turn/completed" {
+            urls.clear();
+        } else if method == "item/completed"
+            && super::native_tools::connection(&params["item"], &self.native.connections).is_some()
+        {
+            urls.record(super::native_tools::parts(&params["item"]).1);
+        }
+    }
+
     pub fn new(trace: Trace, catalog: &Catalog) -> Self {
         Self {
             native: super::native_delegation::Native::new(trace.clone()),
             pending: std::collections::BTreeMap::new(),
+            urls: None,
             trace,
             names: catalog
                 .tools()
@@ -80,6 +108,7 @@ impl ToolTrace {
     }
 
     pub fn notification(&mut self, method: &str, params: &serde_json::Value) -> Result<(), Error> {
+        self.screen_urls(method, params);
         let pending = self.pending.iter().find(|(_, request)| {
             request["threadId"] == params["threadId"]
                 && request["turnId"] == params["turnId"]
@@ -136,11 +165,17 @@ impl ToolTrace {
                 "name":name,"thread_id":call.thread_id,"turn_id":call.turn_id,"call_id":call.call_id,"request_id":id
             }),
         )?;
-        let mut payload = serde_json::Map::new();
-        payload.insert("request".into(), call.arguments.clone());
-        super::delegation_payload::prepare(&mut payload, self.trace.payloads)?;
+        // A content-free row counts the bytes the model sent; they are never written.
+        let arguments = if name == "screen_render" {
+            call.arguments.clone()
+        } else {
+            let mut payload = serde_json::Map::new();
+            payload.insert("request".into(), call.arguments.clone());
+            super::delegation_payload::prepare(&mut payload, self.trace.payloads)?;
+            payload.remove("request").unwrap_or_default()
+        };
         let params = json!({"threadId":call.thread_id,"turnId":call.turn_id,"item":{
-            "type":"dynamicToolCall","id":call.call_id,"tool":call.tool,"arguments":payload.remove("request")}});
+            "type":"dynamicToolCall","id":call.call_id,"tool":call.tool,"arguments":arguments}});
         self.native.tool("item/started", &params, &self.names, None)?;
         if self.pending.len() >= 1024 {
             return Err(Error::Trace);
