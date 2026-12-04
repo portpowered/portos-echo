@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 4
 status: accepted for the A2 boot role
 ---
 
@@ -136,7 +136,7 @@ fork's `hassmic_in` has no A2 twin: the device role serves Wyoming on its Unix s
 policy admits nothing new from Wi-Fi. The root-local adb rule, formerly the first `echo_out` rule, moves to
 the head of OUTPUT and is limited to loopback (`-o lo`, TCP/5555, any uid but 0, drop). It keeps local
 unprivileged processes, now including internet content in the WebView, off root adbd. It is the only
-OUTPUT drop the writer installs.
+OUTPUT drop the writer installs, besides its 5037 twin (amendment below).
 
 The writer treats a leftover `echo_out` as drift. The restore is `--noflush` and replaces only what it
 names, so the repair transaction for each family flushes `echo_out`, deletes each OUTPUT jump to it and
@@ -152,6 +152,21 @@ adb drop as its first rule. Only the writer insists on the open table. The da443
 table, because it requires the full `echo_out` lock ending in `-j DROP` as the first OUTPUT rule. The
 two-step rule excludes that pairing; it is documented, not supported. A T3 test runs all four writer and
 check pairings with #436 and records the da44354a rejection.
+
+## Loopback adbd 5037 amendment (2026-12-04)
+
+On the Echo, root adbd also listens on loopback TCP 5037, and `ro.adb.secure=0` means no adb key is asked.
+The 5555 drop alone left 5037 open to every uid, including the B2 exec role
+([ADR 0049](0049-b2-exec-role.md)), which could reach adbd for a root shell. The writer now heads OUTPUT
+with two root-only loopback drops, in this order:
+`-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP` and the same rule for
+`--dport 5037`, in both families. The off-device guard and the INPUT policy are unchanged; the policy already
+admits nothing new to 5037 from Wi-Fi.
+
+Overlap: 5555 stays the first OUTPUT rule, so the #436 check and the release before this one still accept
+this writer's table. This release's check also accepts the table of the release before it (the 5555 drop
+first, no 5037 drop), so a rollback that pairs this check with that writer keeps the product roles up. Only
+the writer insists on both drops, and repairs a table without the 5037 drop on its next tick.
 
 The risk is a Fire OS update that undoes the root. Alexa takeover disables the OTA packages
 `com.amazon.device.software.ota` and `com.amazon.device.software.ota.override`; that is the guard against

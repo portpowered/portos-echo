@@ -15,6 +15,8 @@ const RESTORE4: &str = "iptables-restore -w --noflush";
 const RESTORE6: &str = "ip6tables-restore -w --noflush";
 const STOCK_RULE: &str = "-A stock_net -o wlan0 -j RETURN";
 const LOCAL_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP\n";
+/// adbd's loopback listener: root-only like 5555, and second in OUTPUT.
+const SERVER_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5037 -m owner ! --uid-owner 0 -j DROP\n";
 const ADB_GUARD: &str = "-A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP";
 
 #[test]
@@ -75,6 +77,49 @@ fn boot_firewall_replaces_the_legacy_egress_chain_left_by_an_earlier_boot() {
     assert_eq!(host.logs, ["firewall ready"]);
 }
 
+/// T3: the release before the 5037 drop wrote only the 5555 drop. Across a
+/// rollback this check admits that table without writing; this writer adds
+/// the 5037 drop second in OUTPUT.
+#[test]
+fn boot_firewall_check_admits_the_table_before_5037_and_the_writer_adds_the_drop() {
+    let previous = |golden: &str| {
+        let listing = golden.replace(SERVER_ADB, "");
+        assert_ne!(listing, golden);
+        listing
+    };
+    let mut done = Vec::new();
+    for mode in [Mode::Run, Mode::Firewall] {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("selection.json");
+        let mut host = Fake::new(&journal, 100);
+        let fixture = FilterFixture::new(dir.path());
+        fixture.write("iptables", &previous(GOLDEN4));
+        fixture.write("ip6tables", &previous(GOLDEN6));
+        host.firewall = Some(fixture);
+
+        execute(mode, &mut host).unwrap();
+
+        let fixture = host.firewall.take().unwrap();
+        done.push((host.times(Role::Device), fixture.restores()));
+        if matches!(mode, Mode::Firewall) {
+            assert_eq!(canonical(&fixture.read("iptables")), canonical(GOLDEN4));
+            assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
+            assert_t3(&fixture.read("iptables"));
+            assert_t3(&fixture.read("ip6tables"));
+        }
+    }
+    assert_eq!(
+        done,
+        [
+            (vec![0_u64], Vec::<String>::new()),
+            (
+                Vec::<u64>::new(),
+                vec![format!("0 {RESTORE4}"), format!("0 {RESTORE6}")]
+            )
+        ]
+    );
+}
+
 /// The listing an earlier boot's egress lock left: `echo_out` first in OUTPUT,
 /// admitting only loopback, the LAN, DNS and gid 3990.
 fn legacy(golden: &str, lan: &[&str], dns: Option<&str>) -> String {
@@ -93,7 +138,7 @@ fn legacy(golden: &str, lan: &[&str], dns: Option<&str>) -> String {
         }
     }
     chain.push_str("-A echo_out -m owner --gid-owner 3990 -j RETURN\n-A echo_out -j DROP\n");
-    let listing = golden.replace(LOCAL_ADB, &chain);
+    let listing = golden.replace(&format!("{LOCAL_ADB}{SERVER_ADB}"), &chain);
     assert_ne!(listing, golden);
     listing
 }
@@ -109,7 +154,14 @@ fn assert_t3(listing: &str) {
         .filter(|l| l.starts_with("-A OUTPUT ") && l.ends_with("-j DROP"))
         .copied()
         .collect();
-    assert_eq!(output_drops, [LOCAL_ADB.trim_end()]);
+    assert_eq!(output_drops, [LOCAL_ADB.trim_end(), SERVER_ADB.trim_end()]);
+    let output_head: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("-A OUTPUT "))
+        .take(2)
+        .copied()
+        .collect();
+    assert_eq!(output_head, output_drops, "the adb drops head OUTPUT");
     assert!(lines.contains(&"-A OUTPUT -o wlan0 -j ACCEPT"), "{listing}");
     assert!(lines.contains(&"-P INPUT DROP"), "{listing}");
     assert!(lines.contains(&ADB_GUARD), "{listing}");
@@ -145,7 +197,7 @@ fn boot_firewall_repairs_stock_flush_and_head_drift_on_five_second_ticks() {
             format!("10000 {RESTORE4}")
         ]
     );
-    let expected = GOLDEN4.replace(LOCAL_ADB, &format!("{LOCAL_ADB}-A OUTPUT -j stock_net\n"));
+    let expected = GOLDEN4.replace(SERVER_ADB, &format!("{SERVER_ADB}-A OUTPUT -j stock_net\n"));
     let expected = format!("{expected}-N stock_net\n{STOCK_RULE}\n");
     assert_eq!(canonical(&fixture.read("iptables")), canonical(&expected));
     assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
