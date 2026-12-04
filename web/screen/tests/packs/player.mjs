@@ -165,6 +165,7 @@ test("pack player: an open session shows listening whenever she is not speaking"
     assert.equal(shown(), "listening.webm");
     // Second turn, with a delegated task in it.
     player.update({ state: "thinking" });
+    advance(THINK_START_MS);
     assert.equal(shown(), "thinking.webm");
     player.update({ state: "speaking" });
     advance(SPEAK_START_MS);
