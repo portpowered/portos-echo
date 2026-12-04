@@ -227,8 +227,9 @@ test-echo-screen-install:
 check-echo-screen: build-echo-screen test-echo-screen-jvm test-echo-screen-url test-echo-screen-install
 	python tests/verify_echo_screen_apk.py
 
-# echo-bridge and echo-link join when their manifests land on main; recheck at final rebase.
-ECHO_PACKAGES := echo-contracts echo-config echo-wyoming echo-audio echo-live echo-chatgpt-auth echo-agent-api echo-agent-loop echo-mcp-auth echo-mcp-client echo-screen-contract echo-screen-server echo-delegation echo-signin $(foreach crate,echo-bridge echo-link,$(if $(wildcard crates/$(crate)/Cargo.toml),$(crate)))
+# Only the shipped binary, as the release dist builds it (scripts/package-dist.py), so CI's ARMv7
+# features unify the same way. Every other ARMv7 crate is one of echo-bridge's dependencies.
+ECHO_PACKAGES := echo-bridge
 
 .PHONY: build-echo
 build-echo:
