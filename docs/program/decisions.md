@@ -14,6 +14,14 @@ one place.
 
 ## Decided
 
+On 2026-12-04 the owner reported that in a mixed Chinese and English call the captions showed
+the Chinese as pinyin rather than Chinese characters. The captions are the agent's own words,
+its Live transcript, which Codex and the bridge pass through unchanged; realtime v3 sends no
+transcription model, language or prompt, and Codex exposes none in config or
+`thread/realtime/start`. So the bridge's own voice guidance, which joins every admitted voice
+prompt, now asks the voice to write each language in its own script and never in pinyin. It is
+the same for every user; nothing in Codex is patched.
+
 On 2026-12-04 the owner, on the Echo with dots 1.6.0, said: "i'm not seeing the angry face drawn at all,
 basically the way we render it has to work more consistently to be like a long duration or something?" Two
 causes. The bridge dropped a `show_emotion` face on the next activity change, so speaking or thinking replaced it

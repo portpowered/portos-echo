@@ -29,11 +29,17 @@ Delegation policy: Talk with the user yourself for small talk, opinions, explana
 /// helper agent is delegated word for word too (device, 2026-12-04): the base
 /// prompt keeps arithmetic with the voice, and a paraphrased hand-off loses
 /// the user's explicit request that Codex needs before it spawns a sub-agent.
+/// Last, each language keeps its own script (owner, 2026-12-04): the Live
+/// transcript is the caption text, and realtime v3 offers no transcription
+/// language or prompt, so a mixed Chinese and English reply came out in pinyin.
 pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words, even arithmetic or anything else you could answer yourself.
 User: How far away is the Moon? You: About 384,000 kilometres. User: Hold on for two minutes. You: [delegate "Hold on for two minutes."] Sure, I'll wait.
 User: What's twelve times four? You: Forty-eight. User: End the call now. You: [delegate "End the call now."] Okay, ending the call. Goodbye!
 User: Use a helper agent to work out seventeen times twenty-three. You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment.
-User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!"#;
+User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!
+
+Your words are also written down as text, shown on the screen and passed to the background agent. Write each language in its own script, even one word inside an English sentence: Chinese in Chinese characters, never pinyin; Japanese in kana and kanji; Korean in hangul. Never romanize them or swap in an English translation.
+User: 我今天想吃 dumplings. You: 好啊, 饺子 sounds great!"#;
 
 /// The runner's half of the same guidance, appended to its admitted prompt.
 /// Below `ultra` effort Codex spawns sub-agents only on the user's explicit
@@ -142,7 +148,11 @@ mod tests {
         let delegate = at(LIVE_SESSION_GUIDANCE, "first delegate");
         assert!(at(LIVE_SESSION_GUIDANCE, "Speak only after the delegation") > delegate);
         assert!(!LIVE_SESSION_GUIDANCE.contains("farewell"));
-        for example in LIVE_SESSION_GUIDANCE.lines().skip(1) {
+        for example in LIVE_SESSION_GUIDANCE
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+        {
             let (before, after) = example.split_once("You: [delegate").unwrap();
             assert!(!before.to_lowercase().contains("bye") && after.contains(']'));
         }
@@ -153,6 +163,30 @@ mod tests {
                 r#"A quiet "mm-hm" while the user is still talking is not a reply"#
             ) > delegate
         );
+    }
+
+    #[test]
+    fn live_session_guidance_writes_each_language_in_its_own_script() {
+        // Owner, 2026-12-04: in a mixed Chinese and English call the captions
+        // showed the Chinese as pinyin. Codex passes the Live transcript through
+        // unchanged and v3 has no transcription settings, so only the voice's
+        // own prompt can ask for Chinese characters. It must reach owner prompt
+        // files too, so it is the bridge's guidance, not the base prompt's.
+        for phrase in [
+            "Write each language in its own script, even one word inside an English sentence",
+            "Chinese in Chinese characters, never pinyin",
+            "Japanese in kana and kanji",
+            "Korean in hangul",
+            "Never romanize them or swap in an English translation.",
+            "User: 我今天想吃 dumplings. You: 好啊, 饺子 sounds great!",
+        ] {
+            assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        // It follows the delegate-first rules and their examples.
+        assert!(at(LIVE_SESSION_GUIDANCE, "Write each language") > at(LIVE_SESSION_GUIDANCE, "Bye for now!"));
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("pinyin"));
+        }
     }
 
     #[test]
