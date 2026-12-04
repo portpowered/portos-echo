@@ -3,3 +3,33 @@ paths = [".cache/codex-embed/os-info"]
 
 [alias]
 xtask = "run --locked --quiet --package xtask --"
+
+# The shipped ARMv7 echo-bridge, built only by release dists (scripts/package-dist.py builds with
+# ECHO_CARGO_PROFILE=dist). Every per-PR CI build keeps the plain release profile. Fat LTO with one codegen unit
+# and size optimisation shrinks the embedded-Codex bridge from 214 MB to 76 MB (docs/program/baselines.md).
+# It lives here rather than in Cargo.toml: trybuild copies the workspace [profile] tables into its test projects
+# and writes their integers back as serde_json arbitrary-precision maps, which Cargo rejects.
+# panic stays "unwind": the bridge recovers from panicked delegation and Codex tasks.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"
+
+# The real-time audio path keeps full speed: resampling, Opus and frame conversion run on every 20 ms frame.
+[profile.dist.package.echo-audio]
+opt-level = 3
+
+[profile.dist.package.echo-media]
+opt-level = 3
+
+[profile.dist.package.rubato]
+opt-level = 3
+
+[profile.dist.package.opus]
+opt-level = 3
+
+# libopus is C; its CMake build type follows this level (3: Release, "s": MinSizeRel).
+[profile.dist.package.opusic-sys]
+opt-level = 3

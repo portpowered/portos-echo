@@ -117,12 +117,14 @@ Use an operator keystore via `ECHO_SCREEN_KEYSTORE` for a stable update identity
 The bridge output is `target/armv7-linux-androideabi/release/echo-bridge` (or under `CARGO_TARGET_DIR`).
 The APK is `target/echo-screen/echo-screen.apk`.
 
-`make dist DIST_VERSION=X.Y.Z` builds the release assets cold, in a temporary directory it deletes afterwards. To
-reuse build outputs between dists, set `DIST_CACHE_DIR` (`scripts/package-dist.py build --cache-dir DIR`) to an
-absolute directory outside the checkout and your home, such as `/var/cache/echo-release`. It keeps the Cargo home,
-the bridge and installer target directories and the ARMv7 Codex overrides at fixed paths, and one dist at a time
-holds it. Cargo rebuilds by source modification times, so a wrapper that cleans the checkout before a dist must
-keep the prepared Codex source in `.cache` as well as `target`: `git clean -qfdx -e target -e .cache`. Without it,
+`make dist DIST_VERSION=X.Y.Z` builds the release assets cold, in a temporary directory it deletes afterwards. It
+builds `echo-bridge` with the `dist` profile in `.cargo/config.toml`: fat LTO, size optimisation (the real-time audio
+crates keep `opt-level = 3`) and stripped symbols; `make build-echo` and CI keep `release`. To reuse build outputs
+between dists, set `DIST_CACHE_DIR` (`scripts/package-dist.py build --cache-dir DIR`) to an absolute directory
+outside the checkout and your home, such as `/var/cache/echo-release`. It keeps the Cargo home, the bridge and
+installer target directories and the ARMv7 Codex overrides at fixed paths, and one dist at a time holds it. Cargo
+rebuilds by source modification times, so a wrapper that cleans the checkout before a dist must keep the prepared
+Codex source in `.cache` as well as `target`: `git clean -qfdx -e target -e .cache`. Without it,
 `make prepare-codex-embed` fetches and prepares Codex again and every Codex crate recompiles.
 
 During an operator-started A1 T5 window, the coordinator can run `sh a1-override.sh install /data/local/tmp/echo-bridge`
