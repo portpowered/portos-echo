@@ -62,7 +62,7 @@ pub(crate) struct Layout {
 }
 
 /// Keys the bridge owns inside the private directory and inside a set.
-const RESERVED: [&str; 7] = [
+const RESERVED: [&str; 8] = [
     "bridge.toml",
     "launch.sh",
     "codex-home",
@@ -70,6 +70,7 @@ const RESERVED: [&str; 7] = [
     "last-good",
     "snapshots",
     "bridge.run.lock",
+    "connect-tls",
 ];
 
 impl Layout {
@@ -200,4 +201,17 @@ pub(crate) fn chatgpt_shaped(bytes: &[u8]) -> bool {
         .as_str()
         .is_some_and(|mode| mode.to_ascii_lowercase().contains("api"));
     value.is_object() && !api_mode && value["OPENAI_API_KEY"].is_null()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connect_tls_is_a_key_the_bridge_owns() {
+        let private = Path::new("/private");
+        let tls = private.join("connect-tls/cert.pem");
+        assert_eq!(key(private, &tls, "fallback"), "fallback");
+        assert_eq!(key(private, &private.join("pairing.txt"), "fallback"), "pairing.txt");
+    }
 }

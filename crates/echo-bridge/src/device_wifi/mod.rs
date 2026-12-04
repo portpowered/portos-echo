@@ -14,7 +14,14 @@ pub use usb::usb_command;
 
 use echo_core_api::{Clock, SystemClock};
 use serde_json::Value;
-use std::{io, os::unix::fs::FileTypeExt, path::Path, sync::Mutex, time::Duration};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr},
+    os::unix::fs::FileTypeExt,
+    path::Path,
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use wire::{Error, Operation, Reading, Request};
 
@@ -28,6 +35,26 @@ pub(crate) fn screen_socket(local_provider: bool) -> Option<std::path::PathBuf> 
         return std::env::var_os("ECHO_LAB_WIFI_SOCKET").map(Into::into);
     }
     None
+}
+
+/// The Echo's own IPv4 address on its network: the source address the kernel picks for a route out.
+/// A UDP `connect` to TEST-NET-1 only selects that route; no packet is sent. Loopback and unspecified
+/// addresses are refused, so a phone is never sent to an address it cannot reach.
+#[expect(dead_code, reason = "the connections owner (MCP connections Task 7) calls it")]
+pub(crate) fn wifi_ipv4() -> Result<Ipv4Addr, crate::Error> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|_| crate::Error::Unavailable)?;
+    socket
+        .connect((Ipv4Addr::new(192, 0, 2, 1), 9))
+        .map_err(|_| crate::Error::Unavailable)?;
+    usable_ipv4(socket.local_addr().map_err(|_| crate::Error::Unavailable)?.ip())
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "only wifi_ipv4 uses it"))]
+fn usable_ipv4(address: IpAddr) -> Result<Ipv4Addr, crate::Error> {
+    match address {
+        IpAddr::V4(address) if !address.is_loopback() && !address.is_unspecified() => Ok(address),
+        _ => Err(crate::Error::Unavailable),
+    }
 }
 
 /// Wi-Fi operations and monotonic transport deadline for the device role.
@@ -152,5 +179,25 @@ fn valid_status(fields: serde_json::Map<String, Value>, target: Option<&str>) ->
             None => ssid.as_ref().map_or(!reachable, |name| wire::valid_ssid(name)),
         },
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn wifi_address_refuses_loopback_unspecified_and_ipv6() {
+        for refused in [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 7)),
+        ] {
+            assert_eq!(usable_ipv4(refused), Err(crate::Error::Unavailable), "{refused}");
+        }
+        let lan = Ipv4Addr::new(192, 0, 2, 7);
+        assert_eq!(usable_ipv4(IpAddr::V4(lan)), Ok(lan));
     }
 }
