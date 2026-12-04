@@ -81,23 +81,6 @@ fn t2_envelope_validation_accepts_only_supported_stateless_requests() {
     assert!(!valid_envelope(
         &json!({"jsonrpc":"2.0","id":1,"method":"notifications/initialized"})
     ));
-    // Codex's rmcp client offers its own protocol version and capabilities.
-    let mut offered = init.clone();
-    offered["params"]["protocolVersion"] = json!("2025-06-18");
-    offered["params"]["capabilities"] = json!({"elicitation":{}});
-    offered["id"] = json!(0);
-    assert!(valid_envelope(&offered));
-    for params in [json!(null), json!({}), json!({"cursor":"x"}), json!({"_meta":{}})] {
-        assert!(valid_envelope(
-            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
-        ));
-    }
-    assert!(valid_envelope(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})));
-    for params in [json!([]), json!({"cursor":1}), json!({"cursor":"x","extra":0})] {
-        assert!(!valid_envelope(
-            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
-        ));
-    }
     for method in ["tools/call", "unknown"] {
         assert!(!valid_envelope(
             &json!({"jsonrpc":"2.0","id":1,"method":method,"params":{}})
@@ -111,4 +94,23 @@ fn t2_envelope_validation_accepts_only_supported_stateless_requests() {
     let mut invalid = init;
     invalid["jsonrpc"] = json!("1.0");
     assert!(!valid_envelope(&invalid));
+}
+
+#[test]
+fn t2_envelope_validation_accepts_a_real_clients_offer_and_list_params() {
+    // Codex's rmcp client starts ids at 0 and offers its own version and capabilities.
+    let offered = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18",
+        "capabilities":{"elicitation":{}},"clientInfo":{"name":"client","version":"1"}}});
+    assert!(valid_envelope(&offered));
+    for params in [json!(null), json!({}), json!({"cursor":"x"}), json!({"_meta":{}})] {
+        assert!(valid_envelope(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
+        ));
+    }
+    assert!(valid_envelope(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})));
+    for params in [json!([]), json!({"cursor":1}), json!({"cursor":"x","extra":0})] {
+        assert!(!valid_envelope(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":params})
+        ));
+    }
 }

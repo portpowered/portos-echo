@@ -79,7 +79,9 @@ pub(super) fn overrides(
 
 /// Start one embedded generation and admit its account. `ChatGPT` mode uses the
 /// harness's synthetic store; API-key mode logs in with the local dummy key.
-pub(super) async fn launch(home: &Path, chatgpt: bool, overrides: Vec<(String, String)>) -> Supervisor {
+pub(super) async fn launch(root: &Path, chatgpt: bool, overrides: Vec<(String, String)>) -> Supervisor {
+    // The API-key home is a sibling of the base, so both live under the temp root.
+    let home = &root.join("home");
     if chatgpt {
         let lease = crate::pinned_media::auth::chatgpt_home(home);
         std::fs::write(lease.path().join("auth.json"), synthetic_auth()).unwrap();
