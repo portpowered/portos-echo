@@ -184,7 +184,8 @@ async fn pinned_host_class(script: &str, class: &str) {
     // the class got, and every run shows how long each test took.
     while let Some(line) = lines.next_line().await.unwrap() {
         let shown = diagnostics::safe(line.as_bytes());
-        eprintln!("[{:6.2}s] {shown}", started.elapsed().as_secs_f64());
+        let elapsed = started.elapsed().as_secs_f64();
+        writeln!(std::io::stderr(), "[{elapsed:6.2}s] {shown}").unwrap();
         transcript.extend_from_slice(line.as_bytes());
         transcript.push(b'\n');
     }
