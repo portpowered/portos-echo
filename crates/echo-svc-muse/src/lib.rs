@@ -1,10 +1,12 @@
 //! The direct Muse gadget connection and its local service boundary.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "android"))]
 
 mod api;
 mod chat;
 mod clock;
 mod control;
+#[cfg(feature = "fake")]
+pub mod fake;
 mod link;
 mod noise;
 mod pairing;
@@ -16,7 +18,14 @@ mod wire;
 #[path = "../tests/support/mod.rs"]
 mod support;
 
-use std::{future::Future, path::Path, sync::Arc};
+use std::{
+    future::Future,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use echo_agent_api::Task;
 use echo_contracts::{ids::TaskId, task::TaskEvent};
@@ -54,6 +63,12 @@ pub enum ServiceError {
     Storage,
 }
 
+pub use clock::ControlledClock;
+pub use pairing::import_pairing;
+
+/// The link state with the redacted error that ended the last attempt, if any.
+pub type Status = (ServiceState, Option<ServiceError>);
+
 pub trait MuseService {
     fn state(&self) -> ServiceState;
     fn submit(&self, task: Task) -> impl Future<Output = Result<TaskId, ServiceError>> + Send + '_;
@@ -67,9 +82,10 @@ pub trait MuseService {
 
 /// Owns a single pairing and its registered link until stopped or dropped.
 pub struct MuseLink {
-    state: watch::Receiver<(ServiceState, Option<ServiceError>)>,
+    state: watch::Receiver<Status>,
     endpoint: watch::Receiver<Option<mpsc::Sender<chat::Command>>>,
     stop: watch::Sender<bool>,
+    forget: Arc<AtomicBool>,
     worker: Mutex<Option<JoinHandle<()>>>,
     tasks: Arc<tasks::Tasks>,
 }
@@ -81,10 +97,33 @@ impl MuseLink {
     /// Returns an admission error before starting any network work if a private file or the roots are unsafe.
     /// Returns `NotReady` when called outside a Tokio runtime.
     pub fn start(pairing_path: &Path, task_path: &Path, ca_pem: &[u8]) -> Result<Self, ServiceError> {
+        Self::start_on(pairing_path, task_path, ca_pem, clock::EpochClock)
+    }
+
+    /// As [`MuseLink::start`], with task deadlines and token rotation on `clock`.
+    /// Only guarded simulations use this; the bridge never controls time on a device.
+    ///
+    /// # Errors
+    /// The same admission errors as [`MuseLink::start`].
+    pub fn start_controlled(
+        pairing_path: &Path,
+        task_path: &Path,
+        ca_pem: &[u8],
+        clock: ControlledClock,
+    ) -> Result<Self, ServiceError> {
+        Self::start_on(pairing_path, task_path, ca_pem, clock)
+    }
+
+    fn start_on(
+        pairing_path: &Path,
+        task_path: &Path,
+        ca_pem: &[u8],
+        clock: impl clock::Clock,
+    ) -> Result<Self, ServiceError> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| ServiceError::NotReady)?;
         let pairing = pairing::Pairing::open(pairing_path)?;
         let connector = api::Network::new(trust::client_config(ca_pem)?)?;
-        let tasks = tasks::Tasks::open(task_path, clock::EpochClock, link::OsRandom::new())?;
+        let tasks = tasks::Tasks::open(task_path, clock, link::OsRandom::new())?;
         Ok(Self::spawn(&runtime, pairing, connector, tasks))
     }
 
@@ -107,6 +146,8 @@ impl MuseLink {
         let (state_sink, state) = watch::channel((ServiceState::Connecting, None));
         let (endpoint_sink, endpoint) = watch::channel(None);
         let (stop, stop_requested) = watch::channel(false);
+        let forget = Arc::new(AtomicBool::new(false));
+        let worker_forget = Arc::clone(&forget);
         let tasks = Arc::new(tasks);
         let worker_tasks = Arc::clone(&tasks);
         let worker = runtime.spawn(async move {
@@ -123,6 +164,10 @@ impl MuseLink {
             endpoint_sink.send_replace(None);
             let status = match result {
                 Ok(ServiceState::PairingRemoved) => (ServiceState::PairingRemoved, pairing.remove().err()),
+                // An operator unpair removes the pairing only after the link is released.
+                Ok(ServiceState::Stopped) if worker_forget.load(Ordering::Acquire) => {
+                    (ServiceState::PairingRemoved, pairing.remove().err())
+                }
                 Ok(status) => (status, None),
                 Err(error) => (ServiceState::Disconnected, Some(error)),
             };
@@ -133,6 +178,7 @@ impl MuseLink {
             state,
             endpoint,
             stop,
+            forget,
             worker: Mutex::new(Some(worker)),
             tasks,
         }
@@ -143,6 +189,29 @@ impl MuseLink {
             return None;
         }
         self.endpoint.borrow().clone()
+    }
+
+    /// Follow the link state, for status display and tracing.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<Status> {
+        self.state.clone()
+    }
+
+    /// Stop the link, then remove the private pairing, as `link.unpaired` does.
+    /// Pending tasks keep their deadlines and fail honestly.
+    ///
+    /// # Errors
+    /// Returns `Storage` if the pairing cannot be removed.
+    pub async fn unpair(&self) -> Result<(), ServiceError> {
+        self.request_unpair();
+        self.stop().await
+    }
+
+    /// Ask the link to stop and then remove its pairing, without waiting.
+    /// `subscribe` reports `PairingRemoved` once the pairing is gone.
+    pub fn request_unpair(&self) {
+        self.forget.store(true, Ordering::Release);
+        self.stop.send_replace(true);
     }
 
     /// Wait for the VM to acknowledge this instance's registration attempt.
@@ -160,6 +229,13 @@ impl MuseLink {
         } else {
             Err(error.unwrap_or(ServiceError::NotReady))
         }
+    }
+}
+
+/// A dropped link stops its worker instead of leaving it connected.
+impl Drop for MuseLink {
+    fn drop(&mut self) {
+        self.stop.send_replace(true);
     }
 }
 

@@ -82,7 +82,6 @@ Echo Show (stock firmware + hassmic)            echo-bridge (Rust, operator's PC
 | `codex app-server` (OpenAI Codex, pinned release, Apache-2.0) | Beside the bridge, its child process over `stdio://` | The ChatGPT sign-in (`$CODEX_HOME/auth.json`) | Sign-in and refresh, Live call creation, the sideband control channel, delegated Codex turns with only the bridge's tools (section 3.3) |
 | `echo-lab` | The operator's workstation and CI | Bench session leases (never committed) | Runs scenario files with the `sim`, `cloud` or `device` driver and writes reports |
 | `echo-spoof-mcp` | CI and the bench | Nothing secret | Deterministic MCP server: `test.echo`, `test.wait`, `test.requires_approval`, `ui.show_emotion` |
-| `echo-muse-bridge` | A Linux host beside the Muse gadget service | Its own Muse SDK token | Submits tasks to Muse and receives results through one gadget command (section 7) |
 
 **Trust boundary.** Wyoming is plaintext and unauthenticated. hassmic's firewall admits inbound TCP 16384–32767
 from the LAN, which includes Wyoming's 16700, so anyone on the LAN who connects gets the microphone stream of a
@@ -418,7 +417,7 @@ Coordinator device runs use Linux pe-ci with the existing T5 safeguards.
   `echo-contracts`, `echo-config`, `echo-wyoming`, `echo-audio`,
   `echo-live`, `echo-chatgpt-auth`, `echo-agent-api`, `echo-agent-loop`, `echo-agent-muse`, `echo-mcp-auth`,
   `echo-mcp-client`, `echo-screen-contract`, `echo-bridge`, `echo-screen-server`, `echo-delegation`, `echo-signin`,
-  `echo-lab`, `echo-spoof-mcp`, `echo-muse-bridge` and `xtask`. The screen page lives in `web/screen/`; the
+  `echo-lab`, `echo-spoof-mcp`, `echo-svc-muse` and `xtask`. The screen page lives in `web/screen/`; the
   `echo-screen` app's shape waits for spike S3. `echo-screen-server` (the screen page and its `UiState`/`UiAction`
   stream), `echo-delegation` (the agent turn) and `echo-signin` (the operator commands and credential modes) are
   libraries that `echo-bridge` hosts; the binary only wires them together.

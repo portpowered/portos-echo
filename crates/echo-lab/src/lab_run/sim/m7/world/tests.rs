@@ -1,13 +1,12 @@
-//! T3 lifecycle through prebuilt production binaries and pinned host.
+//! T3 lifecycle through the prebuilt production bridge, the in-process Muse fake and pinned host.
 use super::super::super::process::owners::Completion;
 #[cfg(unix)]
 use super::super::super::process::owners::Host;
 use super::*;
 
-// M7 runs Unix Muse services (muse::prebuilt refuses other platforms), so its T3 world tests
-// and their helpers exist only on Unix.
+// M7's bridge and Muse link are Linux-only, so its T3 world tests and their helpers exist only on Unix.
 #[cfg(unix)]
-fn binaries() -> PathBuf {
+fn bridge() -> PathBuf {
     // Cargo places tests under <profile>/deps or <profile>/build/<crate>/<hash>/out.
     // Follow the executable so llvm-cov's separate target uses its own artifacts.
     let executable = std::env::current_exe().unwrap();
@@ -17,29 +16,23 @@ fn binaries() -> PathBuf {
         .and_then(Path::parent)
         .unwrap()
         .to_owned();
-    for name in [
-        "echo-bridge",
-        "echo-muse-daemon",
-        "echo-muse-report",
-        "echo-muse-fake-gadget",
-    ] {
-        assert!(
-            directory.join(name).is_file(),
-            "missing prebuilt {name} in {}",
-            directory.display()
-        );
-    }
-    directory
+    let bridge = directory.join("echo-bridge");
+    assert!(
+        bridge.is_file(),
+        "missing prebuilt echo-bridge in {}",
+        directory.display()
+    );
+    bridge
 }
 
 #[cfg(unix)]
 async fn start(world: &mut World, root: &Path, bridge: &Path, host: &Host) -> Result<(), String> {
-    world.start(host.python(), bridge, root, false, &binaries()).await
+    world.start(host.python(), bridge, root, false).await
 }
 
 async fn close(world: &mut World) -> Result<(), String> {
     let mut owned = std::mem::take(world);
-    let mut completion = Completion::new("M7 daemon/helper/bridge/relay/provider/spoof/host", async move {
+    let mut completion = Completion::new("M7 Muse/bridge/relay/provider/spoof/host", async move {
         let result = owned.close().await;
         (owned, result)
     });
@@ -51,8 +44,8 @@ async fn close(world: &mut World) -> Result<(), String> {
 
 #[cfg(unix)]
 #[tokio::test]
-#[ignore = "T3 requires Linux, openssl, pinned hassmic-host and prebuilt bridge/Muse binaries"]
-async fn m7_partial_startup_reaps_daemon_helper_host_and_all_listeners() {
+#[ignore = "T3 requires Linux, pinned hassmic-host and the prebuilt bridge"]
+async fn m7_partial_startup_reaps_host_and_all_listeners() {
     let parent = tempfile::tempdir().unwrap();
     let root = parent.path().join("world");
     let host_owner = Host::new();
@@ -61,10 +54,9 @@ async fn m7_partial_startup_reaps_daemon_helper_host_and_all_listeners() {
         start(&mut world, &root, &root.join("missing-bridge"), &host_owner).await,
         Err("launch: cannot spawn owned process".into())
     );
-    let daemon = world.muse.daemon.as_mut().unwrap().observe_collection();
+    assert!(root.join("muse").join(super::super::muse::PAIRING).is_file());
     let host = world.host.as_mut().unwrap().observe_collection();
     assert_eq!(close(&mut world).await, Ok(()));
-    assert!(daemon.try_recv().unwrap().success());
     assert!(host.try_recv().unwrap().success());
     assert!(!root.exists());
     host_owner.assert_closed();
@@ -72,22 +64,19 @@ async fn m7_partial_startup_reaps_daemon_helper_host_and_all_listeners() {
 
 #[cfg(unix)]
 #[tokio::test]
-#[ignore = "T3 requires Linux, openssl, pinned hassmic-host and prebuilt bridge/Muse binaries"]
+#[ignore = "T3 requires Linux, pinned hassmic-host and the prebuilt bridge"]
 async fn m7_cancel_pending_task_joins_all_owners_and_removes_private_world() {
     let parent = tempfile::tempdir().unwrap();
     let root = parent.path().join("world");
     let cancel = parent.path().join("cancel");
     let host_owner = Host::new();
     let mut world = World::default();
-    start(&mut world, &root, &binaries().join("echo-bridge"), &host_owner)
-        .await
-        .unwrap();
-    let daemon = world.muse.daemon.as_mut().unwrap().observe_collection();
+    start(&mut world, &root, &bridge(), &host_owner).await.unwrap();
     let bridge = world.bridge.as_mut().unwrap().observe_collection();
     let host = world.host.as_mut().unwrap().observe_collection();
     // Cancel after a genuine submitted task has emitted Progress, before report.
     let mut task = None;
-    let journey = world.speak_with(async |root, _muse| {
+    let journey = world.speak_with(async |root, _muse, _interjection| {
         task = Some(progress(root).await?);
         std::fs::write(&cancel, "cancel").unwrap();
         std::future::pending::<Result<(), String>>().await
@@ -104,13 +93,13 @@ async fn m7_cancel_pending_task_joins_all_owners_and_removes_private_world() {
     let mut failures = Vec::new();
     world.close_bridge(&mut failures).await;
     assert_eq!(failures, Vec::<String>::new());
-    assert_cancelled_muse_task(&mut world, &task.unwrap()).await;
+    assert_cancelled_muse_task(&mut world, &task.unwrap());
     assert_eq!(
         world.control(json!({"action":"playback"})).await.unwrap()["pcm_bytes"],
         0
     );
     assert_eq!(close(&mut world).await, Ok(()));
-    for collected in [daemon, bridge, host] {
+    for collected in [bridge, host] {
         assert!(collected.try_recv().unwrap().success());
     }
     assert!(!root.exists());
@@ -127,20 +116,25 @@ async fn m7_cancel_pending_task_joins_all_owners_and_removes_private_world() {
     assert_eq!(close(&mut world).await, Ok(()));
 }
 
+/// The stopped bridge left the abandoned task cancelled in its durable store.
+/// The advisory prompt is best effort, so it is checked only when it arrived.
 #[cfg(unix)]
-async fn assert_cancelled_muse_task(world: &mut World, id: &str) {
-    let response = world.muse.report(id).await.unwrap();
-    assert_eq!(response["exit"], 1);
-    assert_eq!(response["stdout"], "");
-    assert!(response["stderr"].as_str().unwrap().contains("cancelled task_id"));
+fn assert_cancelled_muse_task(world: &mut World, id: &str) {
+    let raw = std::fs::read(world.muse.root.join("tasks.json")).unwrap();
+    let snapshot: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(snapshot["tasks"][0]["task_id"], id);
+    assert_eq!(snapshot["tasks"][0]["state"], "cancelled");
     world.muse.collect().unwrap();
-    let calls = &world.muse.calls;
-    assert_eq!(calls.len(), 2);
-    assert_eq!(calls[0]["argv"][2], calls[1]["argv"][2]);
-    assert_eq!(
-        calls[1]["argv"][5],
-        format!("Cancel task {id}. Do not call echo.report.result for it.")
-    );
+    let prompts = &world.muse.prompts;
+    assert_eq!(prompts[0]["task_id"], id);
+    if let Some(advisory) = prompts.get(1) {
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(advisory["session_id"], prompts[0]["session_id"]);
+        assert_eq!(
+            advisory["message"],
+            format!("Cancel task {id}. Do not call echo.report.result for it.")
+        );
+    }
 }
 
 #[tokio::test]
@@ -165,31 +159,25 @@ async fn m7_private_cleanup_failure_is_propagated() {
 }
 
 #[tokio::test]
-async fn m7_missing_daemon_owner_is_cleanup_failure() {
+async fn m7_muse_owner_imports_a_private_pairing_and_trust_roots() {
+    let parent = tempfile::tempdir().unwrap();
     let mut muse = super::super::muse::Muse::default();
-    muse.url = "https://127.0.0.1:12345".into();
-    assert_eq!(
-        muse.close().await,
-        Err("m7: missing daemon owner during cleanup".into())
+    muse.start(parent.path()).await.unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&muse.root).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+    assert!(muse.root.join(super::super::muse::PAIRING).is_file());
+    assert!(
+        std::fs::read_to_string(&muse.roots)
+            .unwrap()
+            .starts_with("-----BEGIN CERTIFICATE-----")
     );
-}
-
-#[tokio::test]
-#[ignore = "T3 starts a local child process"]
-async fn m7_daemon_collection_failure_is_propagated() {
-    let mut command = tokio::process::Command::new("python3");
-    command.args([
-        "-c",
-        "import json,socket,threading,sys; listener=socket.socket(); listener.bind((sys.argv[1],0)); listener.listen(); print(json.dumps({'port':listener.getsockname()[1]}),flush=True); threading.Event().wait()",
-        "127.0.0.1",
-    ]);
-    let mut muse = super::super::muse::Muse::default();
-    muse.daemon = Some(super::super::super::process::Process::start(&mut command).unwrap());
-    let ready = muse.daemon.as_mut().unwrap().line().await.unwrap();
-    let daemon = muse.daemon.as_mut().unwrap().observe_collection();
-    let origin = "https://127.0.0.1";
-    muse.url = format!("{origin}:{}", ready["port"]);
-    assert_eq!(muse.close().await, Err("cleanup: owned child exited nonzero".into()));
-    assert!(!daemon.try_recv().unwrap().success());
-    assert_eq!(muse.close().await, Ok(()));
+    assert_eq!(muse.admit("task-none"), Err("m7: missing durable task".into()));
+    muse.collect().unwrap();
+    assert_eq!(muse.prompts, Vec::<Value>::new());
+    muse.close();
+    assert_eq!(muse.collect(), Err("m7: missing Muse fake".into()));
 }

@@ -1,48 +1,40 @@
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
-
-// Public, self-signed DER fixture. The catalog only parses it and never dials.
-const CERTIFICATE: &str = "MIIBkDCCATegAwIBAgIUJxLu8jX9XP/JTQUR/UI7n3goxWwwCgYIKoZIzj0EAwIwHjEcMBoGA1UEAwwTc3ludGhldGljLW11c2UtdGVzdDAeFw0yNjExMjEwMjEwMjRaFw0yNjExMjIwMjEwMjRaMB4xHDAaBgNVBAMME3N5bnRoZXRpYy1tdXNlLXRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQMEC+oNl6lzdJccqQNin474Is0YkYlW+7j8zfeOXNIChXUG0v3lx/SAUQjEmfa2lzyk0NsTN2MglbngBB1ccvLo1MwUTAdBgNVHQ4EFgQU6kLVpgRF3+67GuzWXe9yV+VPLIEwHwYDVR0jBBgwFoAU6kLVpgRF3+67GuzWXe9yV+VPLIEwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiB8RC8dr6A1Dk0BpgqgWuSJtwYR61+WVI6Khf9LNrpk2AIgHwrch7210xblYW7iiURHZBfqhtwhRr3+CEy41FjWt3A=";
-
-fn private(path: &std::path::Path, bytes: &[u8]) {
-    std::fs::write(path, bytes).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
-}
+use crate::bridge_muse::{Muse, PAIRING};
+use echo_svc_muse::{fake::FakeMuse, import_pairing};
 
 #[tokio::test]
-async fn muse_tool_advertised_once_only_with_usable_connection_files() {
+async fn muse_tool_advertised_once_only_while_paired() {
     let root = tempfile::tempdir().unwrap();
     let text = include_str!("../../../../../../examples/bridge.example.toml");
     let mut config = BridgeConfig::from_toml_str(text).unwrap();
     config.mcp.server.clear();
-    let ca = root.path().join("synthetic.der");
-    let credential = root.path().join("synthetic-credential");
     let mut trace = Trace::open(&root.path().join("trace"), "api_key").unwrap();
     let mut screen = Screen::bind(None).await.unwrap();
-    let connection = echo_config::MuseConfig {
-        url: "https://127.0.0.1:1".into(),
-        ca_file: ca.clone(),
-        credential_file: credential.clone(),
-    };
-    private(&ca, &STANDARD.decode(CERTIFICATE).unwrap());
-    private(&credential, &[b'x'; 32]);
-    assert_catalog(&config, &screen, &mut trace, false).await;
-    config.muse = Some(connection);
-    assert_catalog(&config, &screen, &mut trace, true).await;
-    private(&ca, b"invalid certificate");
-    assert_catalog(&config, &screen, &mut trace, false).await;
-    private(&ca, &STANDARD.decode(CERTIFICATE).unwrap());
-    std::fs::remove_file(credential).unwrap();
-    assert_catalog(&config, &screen, &mut trace, false).await;
+    assert_catalog(&config, None, &screen, &mut trace, false).await;
+
+    let fake = FakeMuse::start().await.unwrap();
+    let directory = root.path().join("muse");
+    let unpaired = Arc::new(Muse::start(&directory, Some(fake.roots_pem()), None));
+    assert_catalog(&config, Some(unpaired.clone()), &screen, &mut trace, false).await;
+    unpaired.stop().await.unwrap();
+
+    import_pairing(&directory.join(PAIRING), &fake.upstream_pairing()).unwrap();
+    let muse = Arc::new(Muse::start(&directory, Some(fake.roots_pem()), None));
+    assert_catalog(&config, Some(muse.clone()), &screen, &mut trace, true).await;
+    muse.unpair();
+    assert_catalog(&config, Some(muse.clone()), &screen, &mut trace, false).await;
+    muse.stop().await.unwrap();
     screen.close().await.unwrap();
 }
 
-async fn assert_catalog(config: &BridgeConfig, screen: &Screen, trace: &mut Trace, enabled: bool) {
-    let mut tools = Tools::new(config, Arc::new(|| 0)).with_muse(config, true);
+async fn assert_catalog(
+    config: &BridgeConfig,
+    muse: Option<Arc<Muse>>,
+    screen: &Screen,
+    trace: &mut Trace,
+    enabled: bool,
+) {
+    let mut tools = Tools::new(config, Arc::new(|| 0)).with_muse(muse);
     tools.open(config, screen, trace, None).await.unwrap();
     let catalog = tools.catalog().await.unwrap();
     let names = catalog

@@ -218,12 +218,12 @@ fn decode_envelope(data: &[u8], payload_tag: u32) -> Result<Frame> {
     decode_frame(payload)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 pub(crate) fn decode_request(data: &[u8]) -> Result<Frame> {
     decode_envelope(data, 2)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 pub(crate) fn encode_response(frame: &Frame) -> Vec<u8> {
     let mut envelope = Writer::default();
     envelope.message(1, &encode_frame(frame));

@@ -12,7 +12,7 @@ pub(crate) struct InvalidWire;
 
 type Result<T> = std::result::Result<T, InvalidWire>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fake"))]
 pub(super) use daemon::{Response, decode_request, encode_response};
 
 #[cfg(test)]

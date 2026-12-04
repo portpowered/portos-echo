@@ -1,62 +1,62 @@
-//! Offline Muse connection configuration. Paths are literal and never opened here.
-use crate::{BridgeConfig, ConfigError, config_decode::Fields, config_validate::http_url};
+//! Offline Muse configuration. Paths are literal and never opened here.
+use crate::{BridgeConfig, ConfigError, config_decode::Fields};
 use std::path::PathBuf;
 
-/// The authenticated Muse service origin and separately provisioned local files.
+/// Where the in-process Muse link keeps its private pairing and task state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MuseConfig {
-    pub url: String,
-    pub ca_file: PathBuf,
-    pub credential_file: PathBuf,
+    /// A private directory for `pairing.json` and `tasks.json`; the bridge creates it.
+    pub state_dir: PathBuf,
+    /// PEM roots that replace the system roots for Muse; tests and private deployments only.
+    pub ca_file: Option<PathBuf>,
 }
 
-pub(super) fn decode(value: toml::de::DeValue<'_>) -> Result<MuseConfig, ConfigError> {
+/// The daemon-era keys. They load with one warning each and do nothing.
+const RETIRED: [&str; 2] = ["url", "credential_file"];
+
+pub(crate) const RETIRED_MESSAGE: &str = "retired and ignored; pair with echo-bridge import-muse";
+
+/// Muse is on only when the section names its state directory.
+pub(super) fn decode(
+    value: Option<toml::de::DeValue<'_>>,
+    warnings: &mut Vec<ConfigError>,
+) -> Result<Option<MuseConfig>, ConfigError> {
+    let Some(value) = value else { return Ok(None) };
     let mut fields = Fields::new(value, "muse")?;
-    let result = MuseConfig {
-        url: fields.required("url")?,
-        ca_file: fields.required("ca_file")?,
-        credential_file: fields.required("credential_file")?,
-    };
+    // Literal keys keep the docs lint's config coverage able to read them.
+    let retired: [Option<toml::Value>; 2] = [
+        fields.compatibility_value("url")?,
+        fields.compatibility_value("credential_file")?,
+    ];
+    for (key, present) in RETIRED.into_iter().zip(retired) {
+        if present.is_some() {
+            warnings.push(ConfigError::new(format!("muse.{key}"), RETIRED_MESSAGE));
+        }
+    }
+    let state_dir: Option<PathBuf> = fields.optional("state_dir")?;
+    let ca_file = fields.optional("ca_file")?;
     fields.finish()?;
-    Ok(result)
+    let Some(state_dir) = state_dir else {
+        warnings.push(ConfigError::new("muse.state_dir", "missing; Muse stays off"));
+        return Ok(None);
+    };
+    Ok(Some(MuseConfig { state_dir, ca_file }))
 }
 
 pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     let Some(muse) = &config.muse else {
         return Ok(());
     };
-    if !https_origin(&muse.url) {
-        return Err(ConfigError::new(
-            "muse.url",
-            "expected HTTPS origin without inline credentials",
-        ));
+    // Device paths are POSIX paths whatever host validates them.
+    if !muse.state_dir.to_str().is_some_and(|path| path.starts_with('/')) {
+        return Err(ConfigError::new("muse.state_dir", "expected absolute path"));
     }
-    for (field, path) in [("ca_file", &muse.ca_file), ("credential_file", &muse.credential_file)] {
-        if path.as_os_str().to_str().is_none_or(|value| value.trim().is_empty()) {
-            return Err(ConfigError::new(format!("muse.{field}"), "expected nonempty path"));
-        }
+    if muse
+        .ca_file
+        .as_ref()
+        .is_some_and(|path| path.to_str().is_none_or(|value| value.trim().is_empty()))
+    {
+        return Err(ConfigError::new("muse.ca_file", "expected nonempty path"));
     }
     Ok(())
-}
-
-fn https_origin(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    if !http_url(url) || rest.contains(['?', '#']) {
-        return false;
-    }
-    let authority = rest.strip_suffix('/').unwrap_or(rest);
-    if authority.contains('/') {
-        return false;
-    }
-    let port = if authority.starts_with('[') {
-        authority.split_once(']').map_or("", |(_, suffix)| suffix)
-    } else {
-        authority.find(':').map_or("", |offset| &authority[offset..])
-    };
-    port.is_empty()
-        || port
-            .strip_prefix(':')
-            .is_some_and(|p| p.parse::<u16>().is_ok_and(|p| p != 0))
 }

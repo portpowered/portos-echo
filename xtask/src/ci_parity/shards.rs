@@ -70,7 +70,7 @@ pub(super) const MAKE_SPLITS: [&str; 11] = [
     "test-unit-rust:\n\tcargo nextest run --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)\n\tif [ -z \"$(NEXTEST_PARTITION)\" ] || [ \"$(NEXTEST_PARTITION)\" = count:1/4 ]; then $(MAKE) test-alloc; fi\n\n",
     "test-alloc:\n\tcargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate\n\n",
     "test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components\n",
-    "sim-prereqs:\n\tcargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)\n\tsh scripts/hassmic-host.sh stage \"$${CARGO_TARGET_DIR:-target}/debug/echo-bridge\"\n",
+    "sim-prereqs:\n\tcargo build --locked -p echo-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)\n\tsh scripts/hassmic-host.sh stage \"$${CARGO_TARGET_DIR:-target}/debug/echo-bridge\"\n",
     "test-sim-scenarios: sim-prereqs\n\t\"$${CARGO_TARGET_DIR:-target}/debug/echo-lab\" validate\n\t\"$${CARGO_TARGET_DIR:-target}/debug/echo-lab\" run --all --driver sim $(SCENARIO_SHARD)\n\n",
     "test-sim-host: sim-prereqs\n\tcargo nextest run -p echo-lab --test sim_host --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)\n\tcargo nextest run -p echo-lab --bin echo-lab --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)\n\n",
     "build-host: build-host-workspace test-echo-install\n",

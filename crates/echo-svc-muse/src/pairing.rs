@@ -92,27 +92,7 @@ impl Pairing {
     }
 
     fn from_record(record: Record, directory: File, name: PathBuf, lease: File) -> Result<Self, ServiceError> {
-        if record.version != 1
-            || record.node_id.expose().trim().is_empty()
-            || !valid_token(record.access_token.expose())
-            || refresh_value(record.refresh_token.expose()).is_none()
-        {
-            return Err(ServiceError::UnsafePairing);
-        }
-        let static_bytes = STANDARD
-            .decode(record.noise_static_key.expose())
-            .ok()
-            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-            .ok_or(ServiceError::UnsafePairing)?;
-        let mut noise_url = parse_url(
-            &format!("wss://{}", record.noise_host.as_deref().unwrap_or("hatch.metaaivm.com")),
-            "wss",
-        )?;
-        if noise_url.path() != "/" {
-            return Err(ServiceError::UnsafePairing);
-        }
-        noise_url.set_path("/v1/noise");
-        let api_url = parse_url(record.api_url_v2.as_deref().unwrap_or("https://api.muse.ai"), "https")?;
+        let (noise_url, api_url, static_bytes) = record.check()?;
         Ok(Self {
             noise_url,
             api_url,
@@ -157,29 +137,7 @@ impl Pairing {
     }
 
     fn persist(&self, record: &Record) -> Result<(), ServiceError> {
-        let bytes = serde_json::to_vec(record).map_err(|_| ServiceError::Storage)?;
-        if bytes.len() as u64 > FILE_BYTES {
-            return Err(ServiceError::Storage);
-        }
-        let mut suffix = [0; 16];
-        SystemRandom::new()
-            .fill(&mut suffix)
-            .map_err(|_| ServiceError::Storage)?;
-        let staging = format!(".muse-pairing-{}", hex::encode(suffix));
-        let flags = private_flags() | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
-        let mode = Mode::RUSR | Mode::WUSR;
-        let mut file = File::from(openat(&self.directory, &staging, flags, mode).map_err(|_| ServiceError::Storage)?);
-        let result = (|| {
-            fchmod(&file, mode).map_err(|_| ServiceError::Storage)?;
-            file.write_all(&bytes).map_err(|_| ServiceError::Storage)?;
-            file.sync_all().map_err(|_| ServiceError::Storage)?;
-            renameat(&self.directory, &staging, &self.directory, &self.name).map_err(|_| ServiceError::Storage)
-        })();
-        if result.is_err() {
-            let _ = unlinkat(&self.directory, staging, AtFlags::empty());
-        }
-        result?;
-        self.directory.sync_all().map_err(|_| ServiceError::Storage)
+        persist(&self.directory, &self.name, record)
     }
 
     pub(super) fn remove(&self) -> Result<(), ServiceError> {
@@ -188,6 +146,130 @@ impl Pairing {
             Err(_) => Err(ServiceError::Storage),
         }
     }
+}
+
+impl Record {
+    fn check(&self) -> Result<(Url, Url, [u8; 32]), ServiceError> {
+        if self.version != 1
+            || self.node_id.expose().trim().is_empty()
+            || !valid_token(self.access_token.expose())
+            || refresh_value(self.refresh_token.expose()).is_none()
+        {
+            return Err(ServiceError::UnsafePairing);
+        }
+        let static_bytes = STANDARD
+            .decode(self.noise_static_key.expose())
+            .ok()
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+            .ok_or(ServiceError::UnsafePairing)?;
+        let mut noise_url = parse_url(
+            &format!("wss://{}", self.noise_host.as_deref().unwrap_or("hatch.metaaivm.com")),
+            "wss",
+        )?;
+        if noise_url.path() != "/" {
+            return Err(ServiceError::UnsafePairing);
+        }
+        noise_url.set_path("/v1/noise");
+        let api_url = parse_url(self.api_url_v2.as_deref().unwrap_or("https://api.muse.ai"), "https")?;
+        Ok((noise_url, api_url, static_bytes))
+    }
+}
+
+/// The fields of the SDK service's own `pairing.json` that a v1 record keeps.
+/// Everything else, such as the SDK token hint, is dropped.
+#[derive(Deserialize)]
+struct Upstream {
+    node_id: Secret<String>,
+    access_token: Secret<String>,
+    refresh_token: Secret<String>,
+    #[serde(default)]
+    access_token_saved_at: f64,
+    #[serde(default)]
+    noise_host: Option<String>,
+    #[serde(default)]
+    api_url_v2: Option<String>,
+}
+
+/// Convert the SDK service's `pairing.json` into this crate's private v1
+/// record at `path`, with a fresh Noise static key. The SDK token is never
+/// read. Refuses a pairing that a running link holds, and never echoes a field.
+///
+/// # Errors
+/// `UnsafePairing` for unusable input, an unsafe directory or a held pairing;
+/// `Storage` if the record cannot be committed.
+pub fn import_pairing(path: &Path, upstream: &[u8]) -> Result<(), ServiceError> {
+    if upstream.len() as u64 > FILE_BYTES {
+        return Err(ServiceError::UnsafePairing);
+    }
+    let upstream: Upstream = serde_json::from_slice(upstream).map_err(|_| ServiceError::UnsafePairing)?;
+    let saved_at = upstream.access_token_saved_at;
+    if !node_id(upstream.node_id.expose()) || !saved_at.is_finite() || saved_at < 0.0 {
+        return Err(ServiceError::UnsafePairing);
+    }
+    let mut key = [0; 32];
+    SystemRandom::new().fill(&mut key).map_err(|_| ServiceError::Storage)?;
+    let present = |value: Option<String>| value.filter(|value| !value.is_empty());
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a finite, nonnegative time.time() value in whole seconds"
+    )]
+    let saved_at = saved_at as u64;
+    let record = Record {
+        version: 1,
+        node_id: upstream.node_id,
+        noise_host: present(upstream.noise_host),
+        api_url_v2: present(upstream.api_url_v2),
+        access_token: upstream.access_token,
+        refresh_token: upstream.refresh_token,
+        access_token_saved_at: saved_at,
+        noise_static_key: Secret::new(STANDARD.encode(key)),
+    };
+    record.check()?;
+    let name = PathBuf::from(path.file_name().ok_or(ServiceError::UnsafePairing)?);
+    let directory = open_directory(path.parent().ok_or(ServiceError::UnsafePairing)?)?;
+    let metadata = directory.metadata().map_err(|_| ServiceError::UnsafePairing)?;
+    if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
+        return Err(ServiceError::UnsafePairing);
+    }
+    let _lease = lock(&directory, &name)?;
+    persist(&directory, &name, &record)
+}
+
+/// The SDK's node id: a lowercase prefix, a dash and six hex digits.
+fn node_id(value: &str) -> bool {
+    value.rsplit_once('-').is_some_and(|(prefix, suffix)| {
+        !prefix.is_empty()
+            && prefix.bytes().all(|byte| byte.is_ascii_lowercase())
+            && suffix.len() == 6
+            && suffix.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn persist(directory: &File, name: &Path, record: &Record) -> Result<(), ServiceError> {
+    let bytes = serde_json::to_vec(record).map_err(|_| ServiceError::Storage)?;
+    if bytes.len() as u64 > FILE_BYTES {
+        return Err(ServiceError::Storage);
+    }
+    let mut suffix = [0; 16];
+    SystemRandom::new()
+        .fill(&mut suffix)
+        .map_err(|_| ServiceError::Storage)?;
+    let staging = format!(".muse-pairing-{}", hex::encode(suffix));
+    let flags = private_flags() | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
+    let mode = Mode::RUSR | Mode::WUSR;
+    let mut file = File::from(openat(directory, &staging, flags, mode).map_err(|_| ServiceError::Storage)?);
+    let result = (|| {
+        fchmod(&file, mode).map_err(|_| ServiceError::Storage)?;
+        file.write_all(&bytes).map_err(|_| ServiceError::Storage)?;
+        file.sync_all().map_err(|_| ServiceError::Storage)?;
+        renameat(directory, &staging, directory, name).map_err(|_| ServiceError::Storage)
+    })();
+    if result.is_err() {
+        let _ = unlinkat(directory, staging, AtFlags::empty());
+    }
+    result?;
+    directory.sync_all().map_err(|_| ServiceError::Storage)
 }
 
 fn serialize_secret<S: Serializer>(secret: &Secret<String>, serializer: S) -> Result<S::Ok, S::Error> {

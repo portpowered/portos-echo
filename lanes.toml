@@ -116,11 +116,6 @@ path = "crates/echo-signin"
 kind = "lib"
 
 [[crate]]
-name = "echo-muse-bridge"
-path = "crates/echo-muse-bridge"
-kind = "lib"
-
-[[crate]]
 name = "echo-svc-muse"
 path = "crates/echo-svc-muse"
 kind = "lib"

@@ -143,10 +143,9 @@ impl SettingsService {
         self.host.muse_access()
     }
 
-    pub(crate) fn with_local_muse(mut self, local: bool) -> Self {
-        if local {
-            self.host.restrict_muse_to_loopback();
-        }
+    /// This generation's Muse link, for status, probe and unpair.
+    pub(crate) fn with_muse(mut self, muse: Option<std::sync::Arc<crate::bridge_muse::Muse>>) -> Self {
+        self.host.attach_muse(muse);
         self
     }
 

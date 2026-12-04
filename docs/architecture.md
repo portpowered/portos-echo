@@ -691,12 +691,12 @@ An alternative delegated-task backend, selected explicitly instead of client/Cod
 
 #### How it works — Optional Muse profile
 
-[bridge_muse](../crates/echo-bridge/src/bridge_muse/bridge_muse.rs) uses the retained bridge runtime.
-The Unix [Muse service](../crates/echo-muse-bridge/src/service/mod.rs) admits authenticated HTTPS task
-operations, owns a leased durable store and invokes `musegadget send-user-msg`. A private Unix callback
-handler accepts the correlated `echo.report.result` command. Late/duplicate reports cannot grant consent.
+[bridge_muse](../crates/echo-bridge/src/bridge_muse/bridge_muse.rs) owns one in-process
+[Muse link](../crates/echo-svc-muse/src/lib.rs) per runtime generation. The link holds the imported pairing,
+registers `echo.report.result` with the Muse agent, sends each task as a correlated chat and keeps a durable task
+store with absolute deadlines. Late/duplicate reports cannot grant consent.
 See [plan section 7](program/plan.md#7-muse-a-wrapper-around-the-gadget-sdk) and
-[ADR 0022](adr/0022-muse-service.md). It is not part of the default Codex sequence diagrams below.
+[ADR 0048](adr/0048-muse-link-in-process.md). It is not part of the default Codex sequence diagrams below.
 
 #### Language — Optional Muse profile
 
@@ -1420,8 +1420,7 @@ in a crate do not imply the configured voice owner calls them.
 | echo-mcp-auth | [Port OS device grant and rotating store](../crates/echo-mcp-auth/src/lib.rs), [0010](adr/0010-mcp-auth.md) | Bridge host | contracts, core-api |
 | echo-mcp-client | [Stateless MCP ToolHost](../crates/echo-mcp-client/src/lib.rs), [0014](adr/0014-mcp-http.md) | Bridge host | agent-api, config, contracts |
 | echo-media | [Frame-based WebRTC/Opus peer](../crates/echo-media/src/lib.rs), [0027](adr/0027-echo-media.md) | Bridge host | None |
-| echo-muse-bridge | [Optional task core, Unix daemon/report binaries](../crates/echo-muse-bridge/src/lib.rs), [0020](adr/0020-muse-core.md), [0022](adr/0022-muse-service.md) | Separate Linux gadget host; optional | agent-api, contracts |
-| echo-svc-muse | [Direct Muse gadget protocol](../crates/echo-svc-muse/src/lib.rs), [0035](adr/0035-muse-direct-protocol.md) | Linux component library | agent-api, contracts |
+| echo-svc-muse | [Direct Muse gadget protocol](../crates/echo-svc-muse/src/lib.rs), [0035](adr/0035-muse-direct-protocol.md), [0048](adr/0048-muse-link-in-process.md) | Bridge library (Linux); optional | agent-api, contracts |
 | echo-ruby | [Caption readings from built-in dictionaries](../crates/echo-ruby/src/lib.rs), [0045](adr/0045-echo-ruby-readings.md) | Bridge caption task (phase 6); offline, no runtime | screen-contract |
 | echo-screen-contract | [UiState, ScreenFrame and UiAction](../crates/echo-screen-contract/src/lib.rs), [0004](adr/0004-screen-contract.md) | Bridge data boundary; schema consumed by page | None |
 | echo-screen-server | [Loopback HTTP/SSE and actions](../crates/echo-screen-server/src/lib.rs), [0016](adr/0016-screen-server.md) | Within bridge process | contracts, screen-contract |

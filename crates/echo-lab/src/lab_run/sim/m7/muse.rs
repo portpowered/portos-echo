@@ -1,81 +1,45 @@
-//! Own generated trust, real daemon and private callback helper until reaped.
-use super::super::process::Process;
+//! Own the loopback Muse fake and the bridge's private Muse state until closed.
+use echo_svc_muse::{fake::FakeMuse, import_pairing};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+pub const PAIRING: &str = "pairing.json";
+const REPORT: &str = "Muse test job completed";
+
 #[derive(Default)]
 pub struct Muse {
-    pub daemon: Option<Process>,
-    helper: Option<Process>,
+    fake: Option<FakeMuse>,
     pub root: PathBuf,
-    pub url: String,
-    pub calls: Vec<Value>,
+    pub roots: PathBuf,
+    pub prompts: Vec<Value>,
     pub reports: Vec<Value>,
     pub admission: Value,
-}
-
-pub fn prebuilt() -> Result<PathBuf, String> {
-    let directory = std::env::current_exe()
-        .map_err(|_| "m7: cannot locate artifacts")?
-        .parent()
-        .ok_or("m7: missing artifact directory")?
-        .to_owned();
-    for name in ["echo-muse-daemon", "echo-muse-report", "echo-muse-fake-gadget"] {
-        if !directory.join(name).is_file() {
-            return Err(format!(
-                "m7: missing prebuilt {name}; run cargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins"
-            ));
-        }
-    }
-    Ok(directory)
+    /// The Muse clock before the deadline control, as the bridge acknowledged it.
+    pub clock: Option<u64>,
 }
 
 impl Muse {
-    pub async fn start(&mut self, python: &str, root: &Path, binaries: &Path) -> Result<(), String> {
-        self.root = root.into();
-        std::fs::create_dir(root).map_err(|_| "m7: cannot own Muse directory")?;
+    /// Start the fake, then import its pairing into the bridge's private state directory.
+    pub async fn start(&mut self, root: &Path) -> Result<(), String> {
+        let fake = FakeMuse::start().await.map_err(|_| "m7: Muse fake startup failed")?;
+        self.root = root.join("muse");
+        self.roots = root.join("muse-roots.pem");
+        std::fs::create_dir(&self.root).map_err(|_| "m7: cannot own Muse directory")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let private = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
+            let private = std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700));
             private.map_err(|_| "m7: private directory permissions")?;
         }
-        self.helper = Some(Process::start(
-            tokio::process::Command::new(python)
-                .arg("-c")
-                .arg(include_str!("fixture.py"))
-                .arg(root)
-                .arg(binaries),
-        )?);
-        self.helper
-            .as_mut()
-            .ok_or("m7: missing helper")?
-            .expect("m7.prepared")
-            .await?;
-        self.daemon = Some(Process::start(
-            tokio::process::Command::new(binaries.join("echo-muse-daemon"))
-                .args(["--config"])
-                .arg(root.join("daemon.json"))
-                .arg("--control-stdin"),
-        )?);
-        let ready = self.daemon.as_mut().ok_or("m7: missing daemon")?.line().await?;
-        if ready["ready"] != true {
-            return Err("m7: daemon did not become ready".into());
-        }
-        let address: std::net::SocketAddr = ready["listen"]
-            .as_str()
-            .ok_or("m7: missing address")?
-            .parse()
-            .map_err(|_| "m7: invalid address")?;
-        if address.ip() != std::net::Ipv4Addr::LOCALHOST || address.port() == 0 {
-            return Err("m7: daemon must bind loopback".into());
-        }
-        let origin = "https://127.0.0.1";
-        self.url = format!("{origin}:{}", address.port());
+        import_pairing(&self.root.join(PAIRING), &fake.upstream_pairing()).map_err(|_| "m7: pairing import failed")?;
+        std::fs::write(&self.roots, fake.roots_pem()).map_err(|_| "m7: cannot write Muse roots")?;
+        self.fake = Some(fake);
         Ok(())
     }
 
-    pub async fn terminal(&mut self, id: &str, negative: bool) -> Result<(), String> {
+    /// Read the one live durable task; the success case then reports through the fake.
+    /// Record the one live durable task for `id` and return its absolute deadline.
+    pub fn admit(&mut self, id: &str) -> Result<u64, String> {
         let raw = std::fs::read(self.root.join("tasks.json")).map_err(|_| "m7: missing durable task")?;
         let snapshot: Value = serde_json::from_slice(&raw).map_err(|_| "m7: invalid durable task")?;
         let tasks = snapshot["tasks"]
@@ -90,54 +54,32 @@ impl Muse {
             .as_u64()
             .ok_or("m7: missing task deadline")?;
         self.admission = record.clone();
-        if negative {
-            let daemon = self.daemon.as_mut().ok_or("m7: missing daemon")?;
-            daemon
-                .send(&json!({"operation":"set_time","unix_seconds":deadline}))
-                .await?;
-            if daemon.line().await? != json!({"clock_unix_seconds":deadline}) {
-                return Err("m7: deadline clock acknowledgement mismatch".into());
-            }
-        } else {
-            let report = self.report(id).await?;
-            self.reports.push(report);
-        }
-        Ok(())
+        Ok(deadline)
     }
 
-    pub async fn report(&mut self, id: &str) -> Result<Value, String> {
-        let helper = self.helper.as_mut().ok_or("m7: missing helper")?;
-        helper.send(&json!({"task_id":id})).await?;
-        helper.expect("m7.report").await
+    /// Have the gadget report `id` completed through `echo.report.result`.
+    pub async fn report(&mut self, id: &str) -> Result<(), String> {
+        let fake = self.fake.as_ref().ok_or("m7: missing Muse fake")?;
+        let report = fake
+            .report(id, "completed", REPORT)
+            .await
+            .map_err(|_| "m7: report was not acknowledged")?;
+        self.reports.push(report);
+        Ok(())
     }
 
     pub fn collect(&mut self) -> Result<(), String> {
-        let raw = std::fs::read_to_string(self.root.join("calls.jsonl")).map_err(|_| "m7: missing gadget calls")?;
-        self.calls = raw
-            .lines()
-            .map(|line| serde_json::from_str(line).map_err(|_| "m7: invalid gadget call".into()))
-            .collect::<Result<_, String>>()?;
+        let fake = self.fake.as_ref().ok_or("m7: missing Muse fake")?;
+        self.prompts = fake
+            .observed()
+            .prompts
+            .into_iter()
+            .map(|prompt| json!({"session_id":prompt.session_id,"task_id":prompt.task_id,"message":prompt.message}))
+            .collect();
         Ok(())
     }
 
-    pub async fn close(&mut self) -> Result<(), String> {
-        let mut failures = vec![];
-        if self.daemon.is_none() && !self.url.is_empty() {
-            failures.push("m7: missing daemon owner during cleanup".into());
-        } else {
-            self.url.clear();
-        }
-        for process in [&mut self.daemon, &mut self.helper] {
-            if let Some(mut child) = process.take()
-                && let Err(error) = child.close().await
-            {
-                failures.push(error);
-            }
-        }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures.join("; "))
-        }
+    pub fn close(&mut self) {
+        self.fake = None;
     }
 }

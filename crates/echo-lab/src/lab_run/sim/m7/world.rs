@@ -1,7 +1,7 @@
 //! One fresh production Muse journey, using the shared finite Wyoming observer.
 use super::super::{
     m4::{
-        codex::{self, provider::Provider},
+        codex::{self, Interjection, provider::Provider},
         screen::Screen,
         wire::Relay,
         world::{self, fixture},
@@ -40,17 +40,10 @@ pub struct World {
 mod tests;
 
 impl World {
-    pub async fn start(
-        &mut self,
-        python: &str,
-        bridge: &Path,
-        root: &Path,
-        negative: bool,
-        binaries: &Path,
-    ) -> Result<(), String> {
+    pub async fn start(&mut self, python: &str, bridge: &Path, root: &Path, negative: bool) -> Result<(), String> {
         std::fs::create_dir(root).map_err(|_| "m7: cannot own private world")?;
         self.root = root.into();
-        self.muse.start(python, &root.join("muse"), binaries).await?;
+        self.muse.start(root).await?;
         self.host = Some(Process::start(process::host(python).arg("--finite"))?);
         let ready = self.host.as_mut().ok_or("m7: missing host")?.expect("host.ready");
         let address = process::admit_host(&mut vec![], ready, process::readiness_deadline(), process::connect).await?;
@@ -73,6 +66,7 @@ impl World {
             .ok_or("m7: missing bridge")?
             .expect("bridge.ready")
             .await?;
+        registered(root).await?;
         self.control(json!({"action":"registered"})).await.map(|_| ())
     }
 
@@ -92,10 +86,9 @@ impl World {
         std::fs::write(
             path,
             format!(
-                "{config}\n[trace]\npayloads = false\n[muse]\nurl = '{}'\nca_file = '{}'\ncredential_file = '{}'\n",
-                self.muse.url,
-                self.muse.root.join("server.der").display(),
-                self.muse.root.join("muse-credential").display()
+                "{config}\n[trace]\npayloads = false\n[muse]\nstate_dir = '{}'\nca_file = '{}'\n",
+                self.muse.root.display(),
+                self.muse.roots.display()
             ),
         )
         .map_err(|_| "m7: cannot write selected configuration".into())
@@ -108,13 +101,28 @@ impl World {
     }
 
     pub async fn speak(&mut self, negative: bool) -> Result<(), String> {
-        self.speak_with(async |root, muse| muse.terminal(&progress(root).await?, negative).await)
-            .await
+        self.speak_with(async |root, muse, interjection| {
+            let id = progress(root).await?;
+            let deadline = muse.admit(&id)?;
+            // Move only Muse's task clock: to the admitted deadline when no report
+            // arrives, else to one second before it so the report lands just in time.
+            // The acknowledgement's previous reading measures the admitted window.
+            let target = if negative { deadline } else { deadline.saturating_sub(1) };
+            let row = interjection
+                .send(json!({"action":"muse_clock","unix_seconds":target}))
+                .await;
+            if row["event"] != "bridge.muse_clock" || row["unix_seconds"] != target {
+                return Err("m7: Muse clock acknowledgement mismatch".into());
+            }
+            muse.clock = Some(row["previous"].as_u64().ok_or("m7: missing Muse clock")?);
+            if negative { Ok(()) } else { muse.report(&id).await }
+        })
+        .await
     }
 
     async fn speak_with(
         &mut self,
-        task: impl AsyncFnOnce(&Path, &mut Muse) -> Result<(), String>,
+        task: impl AsyncFnOnce(&Path, &mut Muse, &Interjection) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut screen = Screen::connect(&self.root).await?;
         self.ui_states.push(screen.expect("ready").await?);
@@ -124,10 +132,11 @@ impl World {
         let relay = self.relay.as_ref().ok_or("m7: missing relay")?;
         let (connected, ready) = tokio::sync::oneshot::channel();
         let mut clock = Value::Null;
+        let interjection = Interjection::default();
         let (completion, speaking, ()) = tokio::try_join!(
-            codex::settle(bridge, provider, relay, ready, &mut clock),
+            codex::settle_with(bridge, provider, relay, ready, &mut clock, &interjection),
             observe_screen(&mut screen, &mut self.ui_states, connected),
-            task(&self.root, &mut self.muse),
+            task(&self.root, &mut self.muse, &interjection),
         )?;
         self.completion = completion;
         self.speaking = Some(speaking);
@@ -145,9 +154,7 @@ impl World {
         }
         self.close_bridge(&mut failures).await;
         self.close_peers(&mut failures).await;
-        if let Err(error) = self.muse.close().await {
-            failures.push(error);
-        }
+        self.muse.close();
         if let Some(mut host) = self.host.take()
             && let Err(error) = host.close().await
         {
@@ -229,17 +236,32 @@ async fn observe_screen(
 }
 
 async fn progress(root: &Path) -> Result<String, String> {
+    let record = traced(root, |e| e["event"] == "muse.progress").await?;
+    record["task_id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or("m7: missing progress ID".into())
+}
+
+/// The bridge speaks only once its Muse link has registered with the fake.
+async fn registered(root: &Path) -> Result<(), String> {
+    let record = traced(root, |e| e["event"] == "muse.link" && e["state"] != "connecting").await?;
+    if record["state"] == "registered" {
+        Ok(())
+    } else {
+        Err(format!("m7: Muse link did not register: {}", record["reason"]))
+    }
+}
+
+async fn traced(root: &Path, wanted: impl Fn(&Value) -> bool) -> Result<Value, String> {
     let mut checks = tokio::time::interval(std::time::Duration::from_millis(5));
     loop {
         checks.tick().await;
         let raw = std::fs::read(root.join("trace")).map_err(|_| "m7: missing trace")?;
         let mut trace = Trace::default();
         trace.append(&raw)?;
-        if let Some(record) = trace.records.iter().find(|e| e["event"] == "muse.progress") {
-            return record["task_id"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or("m7: missing progress ID".into());
+        if let Some(record) = trace.records.iter().find(|e| wanted(e)) {
+            return Ok(record.clone());
         }
     }
 }

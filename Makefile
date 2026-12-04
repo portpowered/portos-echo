@@ -113,7 +113,7 @@ test-sim: test-sim-suites test-sim-host
 
 .PHONY: sim-prereqs
 sim-prereqs:
-	cargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
+	cargo build --locked -p echo-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
 	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
 
 # CI runs `make -k test-sim-suites`, all three parts, in one job after one shared setup.

@@ -19,6 +19,7 @@ fn main() -> ExitCode {
         Some("device") => return device(args.skip(1)),
         Some("boot") => return boot::dispatch(args.skip(1)),
         Some("state") => return state(args.skip(1)),
+        Some("import-muse") => return import_muse(args.skip(1)),
         Some("install") => return install::dispatch(args.skip(1)),
         #[cfg(any(target_os = "android", target_os = "linux"))]
         Some("__boot-launch") if cfg!(target_os = "android") => return boot::launch(args.skip(1)),
@@ -121,6 +122,18 @@ fn state(args: impl Iterator<Item = OsString>) -> ExitCode {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| Error::Input)
         .and_then(|args| bridge_state::parse(&args));
+    match command {
+        Ok(command) => outcome(command.execute(&mut std::io::stdout())),
+        Err(error) => input_error(&error),
+    }
+}
+
+fn import_muse(args: impl Iterator<Item = OsString>) -> ExitCode {
+    let command = args
+        .map(OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Error::Input)
+        .and_then(|args| bridge_operator::ImportMuse::parse(&args));
     match command {
         Ok(command) => outcome(command.execute(&mut std::io::stdout())),
         Err(error) => input_error(&error),

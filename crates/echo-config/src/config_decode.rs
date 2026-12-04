@@ -126,11 +126,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
             .unwrap_or_default(),
         clock: crate::config_clock::decode(root.table.remove("clock").map(Spanned::into_inner))?,
         agent: agent(root.node("agent")?, &mut warnings)?,
-        muse: root
-            .table
-            .remove("muse")
-            .map(|v| crate::config_muse::decode(v.into_inner()))
-            .transpose()?,
+        muse: crate::config_muse::decode(root.table.remove("muse").map(Spanned::into_inner), &mut warnings)?,
         mcp: mcp(root.node("mcp")?)?,
         portos_endpoint: root
             .table

@@ -105,13 +105,8 @@ impl SettingsHost {
         self.muse.access.clone()
     }
 
-    pub(super) fn restrict_muse_to_loopback(&mut self) {
-        self.muse.local = true;
-    }
-
-    #[cfg(test)]
-    pub(super) fn fail_next_overlay_directory_sync(&mut self) {
-        self.store.fail_next_directory_sync = true;
+    pub(super) fn attach_muse(&mut self, muse: Option<std::sync::Arc<crate::bridge_muse::Muse>>) {
+        self.muse.link = muse;
     }
 
     /// Call only inside `SettingsRequest::commit`; no detached work or retries.
@@ -232,12 +227,6 @@ impl SettingsHost {
         // writing settings, requesting exec or clearing durability uncertainty.
         if overlay.manages_portos() {
             self.permissions.narrow(&effective);
-        }
-        if effective.muse != self.store.effective.muse {
-            self.muse.observation = None;
-            if effective.muse.is_none() {
-                self.muse.access.withdraw();
-            }
         }
         self.store.overlay = overlay;
         self.store.effective = effective;

@@ -10,13 +10,7 @@ fn muse_configured_selects_codex() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("bridge.toml");
     let config = include_str!("../../../examples/bridge.example.toml").replace("echo.example.invalid", "127.0.0.1");
-    std::fs::write(
-        &path,
-        format!(
-            "{config}\n[muse]\nurl='https://127.0.0.1:7448'\nca_file='absent/ca.der'\ncredential_file='absent/muse'\n"
-        ),
-    )
-    .unwrap();
+    std::fs::write(&path, format!("{config}\n[muse]\nstate_dir='/absent/muse'\n")).unwrap();
     let args = vec![
         "--config".into(),
         path.to_string_lossy().into_owned(),

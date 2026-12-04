@@ -43,6 +43,7 @@ echo-ruby = { version = "0.1.0", path = "../echo-ruby" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
 echo-signin = { version = "0.1.0", path = "../echo-signin" }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse" }
 echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -73,6 +74,7 @@ echo-link = { version = "0.1.0", path = "../echo-link", features = ["fake"] }
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth", features = ["mock"] }
 echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
 echo-live = { version = "0.1.0", path = "../echo-live", features = ["fake"] }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
 tokio = { version = "1", features = ["test-util", "process"] }
 
 # The bridge is the only shipped binary. These fixtures drive the bridge's private World witness

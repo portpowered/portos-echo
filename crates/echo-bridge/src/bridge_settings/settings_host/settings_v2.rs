@@ -60,7 +60,7 @@ impl SettingsHost {
         }
         let muse = fields.muse.take();
         let patch = self.patch_v2(fields)?;
-        self.restart_pending |= self.persist_muse(patch, muse)?;
+        self.restart_pending |= self.persist_muse(&patch, muse)?;
         Ok(self.saved_v2())
     }
 
