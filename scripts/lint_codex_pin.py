@@ -26,6 +26,8 @@ CONSUMERS = {
     '.github/workflows/ci.yml': ('sh scripts/codex-app-server.sh',),
     '.github/workflows/echo-setup.yml': ('scripts/codex_release.py embed .',),
     '.github/workflows/codex-bump.yml': ('scripts/codex_bump.py check .', 'scripts/codex_bump.py write .'),
+    # The release bundle takes the embedded source's commit, LICENSE and NOTICE from `codex_release.py embed`.
+    'scripts/package_codex.py': ('scripts/codex_release.py"), "embed"',),
 }
 TAG = re.compile(r'rust-v\d+\.\d+\.\d+')
 # What a workflow, action or build script must never contain.
