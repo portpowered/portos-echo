@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 4
-status: device-side part approved by the owner (2026-12-02); ChatGPT-connector source, Port OS QR, on-screen results and the look check proposed 2026-12-04 at the owner's request, pending the owner's review; plan in docs/superpowers/plans/2026-12-02-mcp-connections.md
+status: approved by the owner (device-side part 2026-12-02; ChatGPT-connector source, Port OS QR, on-screen results and the look check 2026-12-04); plan in docs/superpowers/plans/2026-12-02-mcp-connections.md
 ---
 
 # Connections: MCP servers on the Echo, set up by voice
@@ -79,7 +79,7 @@ Anti-goals (a failure even if it works):
 | A | The bridge owns it all: a generic OAuth module beside `echo-mcp-auth`, a server registry, a multi-server `echo-mcp-client` | One policy, trace and allowlist path. But it is new OAuth code of ours, and `echo-mcp-client` needs `Mcp-Session-Id` support first | Fallback if B fails its gate |
 | B | **Codex's MCP client runs each device-side server** (`mcp_servers` in the app server's config; `mcpServer/oauth/login`; Codex stores and refreshes tokens) | Reuses Codex's OAuth, DCR, refresh, sessions, tool search and approvals. Needs DCR or a public client id, an HTTPS callback on the Echo, and the phone on the Echo's Wi-Fi. Gmail is out of reach: Google has no DCR and Gmail scopes need Google's restricted-scope review | **Chosen by the owner** (2026-12-02); second source |
 | C | The bridge signs in, then hands Codex a fixed bearer token | Simple, but Codex reads the token at start, so each refresh means restarting the app server | Not chosen |
-| D | **ChatGPT connectors through Codex's built-in `codex_apps` server** (`features.apps`): the user links a connector in ChatGPT on the phone; the Echo's Codex, signed in to the same ChatGPT account, calls its tools | No callback, certificate, Wi-Fi rule or DCR. Gmail, Google Calendar, Drive, Notion and the rest of ChatGPT's directory work. Tokens live at OpenAI, not on the Echo; needs ChatGPT sign-in (not API-key mode); linking happens in ChatGPT | **First source** (owner, 2026-12-04: "Yes, revise design"), pending the owner's review |
+| D | **ChatGPT connectors through Codex's built-in `codex_apps` server** (`features.apps`): the user links a connector in ChatGPT on the phone; the Echo's Codex, signed in to the same ChatGPT account, calls its tools | No callback, certificate, Wi-Fi rule or DCR. Gmail, Google Calendar, Drive, Notion and the rest of ChatGPT's directory work. Tokens live at OpenAI, not on the Echo; needs ChatGPT sign-in (not API-key mode); linking happens in ChatGPT | **First source** (owner, 2026-12-04: "Yes, revise design"; approved: "i think its fine") |
 
 D and B sit behind the same agent tools. D is tried first for any service in ChatGPT's directory; B covers services
 ChatGPT does not offer and any MCP URL the user names. Port OS stays bridge-owned (section 4.1).

@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 4
-status: proposed; device-side Tasks 1-10 accepted 2026-12-02, Tasks 11-15 added 2026-12-04 pending the owner's review
+status: approved by the owner (Tasks 1-10 on 2026-12-02; Tasks 11-15 on 2026-12-04)
 ---
 
 # Connections (user MCP servers) Implementation Plan
@@ -729,7 +729,7 @@ This task lands before Task 11 offers any connector to a runner (change 9).
 
 **Files:**
 
-- Modify: `docs/design/2026-12-02-mcp-connections.md` (status `approved` once the owner has reviewed it; fold in
+- Modify: `docs/design/2026-12-02-mcp-connections.md` (fold in
   "Changes from the spec" 1–9), `docs/configuration.md` (`[connections]`, the overlay's `[[connections]]` and the
   `[apps]` keys the bridge writes), `docs/architecture.md` (`bridge_connections` and its three sources),
   `docs/program/plan.md` section 3.3 (connection namespaces, including `mcp__codex_apps__*`, are direct-only
