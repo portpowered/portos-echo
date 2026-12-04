@@ -7,6 +7,11 @@ status: provisional; local Responses component, real provider acceptance pending
 
 # 0013: Bridge-side Responses agent loop
 
+## Deleted (A5, 2026-12-04)
+
+The `echo-agent-loop` crate was deleted with the legacy direct Live owner. The
+Codex app server is the only agent loop. The rest of this ADR is the record.
+
 ## Canonical cutover status (2026-11-17)
 
 Codex app-server supersedes the canonical bridge implementation of this path.

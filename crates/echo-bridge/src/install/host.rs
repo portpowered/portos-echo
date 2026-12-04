@@ -42,7 +42,7 @@ const ROOT: &str = layout::ROOT;
 const BOOT: &str = "/data/local/echo/bin/boot";
 const CONFIG: &str = "/data/local/echo/private/bridge.toml";
 /// A sign-in child must outlive the code it shows: the `ChatGPT` device code
-/// lasts 15 minutes (`echo-chatgpt-auth` device flow). Stopping it sooner
+/// lasts 15 minutes (the Codex app server's device flow). Stopping it sooner
 /// leaves the user with a dead code.
 const SIGNIN_LIMIT: Duration = Duration::from_mins(20);
 /// The Port OS link code lives for the server's `expires_in` (1800 s in the

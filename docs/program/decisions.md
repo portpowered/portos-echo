@@ -81,6 +81,14 @@ checked). The installer leaves both tables alone. echo-lab sets its lab variable
 which still reads them, and the Wi-Fi fixture variables stay. The bad-marker behaviour of the first pull request
 stands. The third pull request removes the old crates.
 
+The third A5 pull request deletes `echo-agent-loop` and `echo-chatgpt-auth`, with their `lanes.toml`
+registrations, coverage floors, the nightly mutants note and the `echo-core-api` layering list entries.
+`echo-delegation` keeps only the Codex dynamic-tool dispatcher. `echo-signin` keeps `OperatorCommand`, the Codex
+account adapter and the `api_key` rule; its providers, resolver, kill watch and old sign-in commands go.
+`echo-config` drops `ChatGptAuthConfig` but keeps the table's field names, so `[chatgpt_auth]` still loads with
+its one deprecation warning and still refuses secret-shaped keys. `echo-live` stays: echo-lab's simulator uses its
+fakes outside tests. No registry package leaves `Cargo.lock`, so ADR 0043's combined-lock list is unchanged.
+
 On 2026-12-04 the owner, watching a gallery on the Echo, asked that the picture take the entire screen and that
 the time and the other overlays hide while it shows. A surface whose root is a `Gallery`, `WebVideo` or `Map` now
 covers the whole page with no frame; the face, the clock, the date, every other pack overlay and the gear step

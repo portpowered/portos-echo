@@ -117,10 +117,8 @@ const RULES: &[Rule] = &[
             "tokio-tungstenite",
             "echo-sub-*",
             "echo-svc-*",
-            "echo-agent-loop",
             "echo-bridge",
             "echo-camera",
-            "echo-chatgpt-auth",
             "echo-codex",
             "echo-delegation",
             "echo-device",
@@ -333,7 +331,7 @@ mod tests {
             Ok(vec![])
         );
         for source in ["echo-audio", "echo-wyoming", "echo-live"] {
-            for target in ["echo-mcp-client", "echo-agent-loop"] {
+            for target in ["echo-mcp-client", "echo-agent-runner"] {
                 assert_eq!(
                     check(&graph(source, &[(target, json!(null))])),
                     Ok(vec![diagnostic(source, target, 1)])
@@ -345,12 +343,12 @@ mod tests {
     #[test]
     fn r3_agent_api_is_the_only_agent_dependency() {
         assert_eq!(
-            check(&graph("echo-agent-loop", &[("echo-agent-api", json!(null))])),
+            check(&graph("echo-agent-runner", &[("echo-agent-api", json!(null))])),
             Ok(vec![])
         );
         assert_eq!(
-            check(&graph("echo-agent-loop", &[("echo-agent-muse", json!(null))])),
-            Ok(vec![diagnostic("echo-agent-loop", "echo-agent-muse", 2)])
+            check(&graph("echo-agent-runner", &[("echo-agent-muse", json!(null))])),
+            Ok(vec![diagnostic("echo-agent-runner", "echo-agent-muse", 2)])
         );
     }
 

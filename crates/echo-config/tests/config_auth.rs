@@ -1,4 +1,4 @@
-use echo_config::{BridgeConfig, ChatGptAuthConfig};
+use echo_config::BridgeConfig;
 const MINIMAL: &str = "[echo]\nhost='local'\n[live]\ncredential_file='missing'\n[agent]\n[mcp]\n[screen]\npairing_token_file='missing'\n[audit]\nlog_dir='missing'\n";
 
 #[test]
@@ -119,37 +119,6 @@ fn mcp_link_rejects_invalid_fields_without_echoing_values() {
     }
 }
 
-#[test]
-fn auth_defaults_are_offline() {
-    let d = ChatGptAuthConfig::default();
-    assert_eq!(d.client_id, "app_EMoamEEZ73f0CkXaXp7hrann");
-    assert_eq!(d.scopes, "openid profile email offline_access");
-    assert_eq!(d.issuer, "https://auth.openai.com"); // lint-rules: allow-literal inert defaults assertion
-    let expected = [
-        "",
-        "/api/accounts/deviceauth/usercode",
-        "/api/accounts/deviceauth/token",
-        "/oauth/token",
-        "/oauth/authorize",
-        "/codex/device",
-        "/deviceauth/callback",
-    ];
-    let values = [
-        &d.issuer,
-        &d.usercode_endpoint,
-        &d.device_token_endpoint,
-        &d.token_endpoint,
-        &d.authorization_endpoint,
-        &d.verification_url,
-        &d.device_redirect_uri,
-    ];
-    for (value, suffix) in values.iter().zip(expected) {
-        assert_eq!(**value, format!("{}{suffix}", d.issuer));
-    }
-    assert_eq!(d.browser_redirect_uri, "http://localhost:1455/auth/callback");
-    assert_eq!(d.validate().map_err(|error| error.to_string()), Ok(()));
-}
-
 /// An installed or last-good config from before the update carries both `[live]` and `[chatgpt_auth]`;
 /// it still loads with the one deprecation warning, and every `[live]` key keeps its value.
 #[test]
@@ -213,47 +182,6 @@ unexpected='VALUE'
             .unwrap_err()
             .to_string(),
             expected
-        );
-    }
-}
-
-#[test]
-fn auth_endpoint_and_redirect_boundaries_keep_safe_diagnostics() {
-    let mut config = ChatGptAuthConfig {
-        token_endpoint: "http://127.0.0.1/token".into(),
-        ..ChatGptAuthConfig::default()
-    };
-    assert_eq!(config.validate().map_err(|error| error.to_string()), Ok(()));
-    for endpoint in [
-        "invalid",
-        "ftp://127.0.0.1/token",
-        "https://127.0.0.1/token?secret=hidden",
-    ] {
-        // lint-rules: allow-literal rejected endpoint inputs, never requested
-        config.token_endpoint = endpoint.into();
-        assert_eq!(
-            config.validate().unwrap_err().to_string(),
-            "chatgpt_auth.token_endpoint: expected HTTPS or literal loopback HTTP URL"
-        );
-    }
-    config = ChatGptAuthConfig::default();
-    config.client_id = "mock\u{7f}client".into();
-    assert_eq!(
-        config.validate().unwrap_err().to_string(),
-        "chatgpt_auth.client_id: expected nonempty text"
-    );
-    config = ChatGptAuthConfig::default();
-    for redirect in [
-        "invalid",
-        "https://127.0.0.1/auth/callback",
-        "http://127.0.0.1/auth/callback?next=/auth/callback",
-        "http://127.0.0.1/auth/callback#fragment/auth/callback",
-    ] {
-        // lint-rules: allow-literal rejected redirect inputs, never requested
-        config.browser_redirect_uri = redirect.into();
-        assert_eq!(
-            config.validate().unwrap_err().to_string(),
-            "chatgpt_auth.browser_redirect_uri: expected loopback HTTP /auth/callback"
         );
     }
 }

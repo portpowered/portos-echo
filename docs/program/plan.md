@@ -138,8 +138,8 @@ Consequences:
   gets one-time tokens (`docs/program/decisions.md`).
 - **The Codex app server runs in the product** (owner decision 2026-11-16, superseding "No Codex runs in the
   product"). The drafts' app-server backend and its ARMv7 build are back, as section 3.3 and phase W2d (section 12)
-  describe. `echo-agent-loop`, our own Live call path in `echo-live` and the sign-in in `echo-chatgpt-auth` retire
-  once the cutover passes M2 and M4 with `--driver sim`.
+  describe. `echo-agent-loop`, our own Live call path and the sign-in in `echo-chatgpt-auth` were deleted after
+  the cutover (A5, 2026-12-04); `echo-live` stays only for echo-lab's simulator fakes.
 - **No code of ours runs as root on the Echo.** The screen client is an ordinary app; hassmic is upstream's.
 - **One persistent session per wake word.** With `-D` the run and its capture stay open after each reply is Played,
   listening for `voice.session_listen_seconds` (default 15 s); speech in that window continues the same run. The run
@@ -245,7 +245,7 @@ need, since the Echo's disk is small.
 Since 2026-11-16 (owner) the Codex app server performs sections 4.2 and 4.3 itself: it signs in, stores and
 refreshes the credential, and creates the call (section 3.3). What follows stays as the record of what that path
 does on the wire, which is what our contract tests and the fake Live server check; `echo-chatgpt-auth`'s own sign-in
-retires after the cutover. The model on the `chatgpt` path is `gpt-live-1.1-codex` at the pinned release, not
+was deleted after the cutover (A5). The model on the `chatgpt` path is `gpt-live-1.1-codex` at the pinned release, not
 `gpt-live-1-codex` as OpenClaw named it.
 
 The operator sets up GPT-Live access (owner, 2026-11-15). The bridge is the only component that ever holds the
@@ -413,13 +413,13 @@ Coordinator device runs use Linux pe-ci with the existing T5 safeguards.
   standalone app server, so the configuration names it with `codex.launch = "standalone"` and gives it a
   certificate bundle with `codex.ca_file`.
 - **Crates** (declared in `lanes.toml`, section 10). W2d adds `echo-codex` (the app server's client and supervisor)
-  and `echo-media` (the WebRTC/Opus media peer) and retires `echo-agent-loop` and `echo-live`'s call path. Today:
+  and `echo-media` (the WebRTC/Opus media peer); A5 deleted `echo-agent-loop` and `echo-chatgpt-auth`. Today:
   `echo-contracts`, `echo-config`, `echo-wyoming`, `echo-audio`,
-  `echo-live`, `echo-chatgpt-auth`, `echo-agent-api`, `echo-agent-loop`, `echo-agent-muse`, `echo-mcp-auth`,
+  `echo-live`, `echo-agent-api`, `echo-agent-muse`, `echo-mcp-auth`,
   `echo-mcp-client`, `echo-screen-contract`, `echo-bridge`, `echo-screen-server`, `echo-delegation`, `echo-signin`,
   `echo-lab`, `echo-spoof-mcp`, `echo-svc-muse` and `xtask`. The screen page lives in `web/screen/`; the
   `echo-screen` app's shape waits for spike S3. `echo-screen-server` (the screen page and its `UiState`/`UiAction`
-  stream), `echo-delegation` (the agent turn) and `echo-signin` (the operator commands and credential modes) are
+  stream), `echo-delegation` (Codex tool dispatch) and `echo-signin` (the operator commands and credential modes) are
   libraries that `echo-bridge` hosts; the binary only wires them together.
 
 ### Screen packs
@@ -754,7 +754,7 @@ these floors. `make coverage` still checks them when run by hand. The floors are
 | Scope | Line | Branch |
 | --- | --- | --- |
 | Whole workspace | 80% | 70% |
-| `echo-mcp-auth`, `echo-mcp-client`, `echo-agent-loop`, `echo-wyoming`, `echo-bridge` | 90% | 85% |
+| `echo-mcp-auth`, `echo-mcp-client`, `echo-wyoming`, `echo-bridge` | 90% | 85% |
 | `echo-contracts`, `echo-config`, `echo-screen-contract` | 95% | 90% |
 | Lines a pull request changes | 85% | — |
 
@@ -771,7 +771,7 @@ Nightly and on label, never on the pull request path:
 | Job | Trigger | What fails it |
 | --- | --- | --- |
 | `test-cloud` (T4) | Nightly, or the `cloud` label | A scenario under `--driver cloud` against GPT-Live and the Port OS pilot |
-| `mutants` | Nightly | `cargo-mutants` score below 70% on `echo-mcp-auth` and `echo-agent-loop` |
+| `mutants` | Nightly | `cargo-mutants` score below 70% on `echo-mcp-auth` |
 | `deps-fresh` | Weekly | `cargo-deny` against the latest advisory database |
 | `hassmic-upstream` | Weekly | `test-sim` against echo-dot-assist's latest `main`, so an upstream change shows before we move the pin |
 

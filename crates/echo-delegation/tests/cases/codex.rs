@@ -1,5 +1,5 @@
 //! T3 adapter/MCP boundary; real-pin turn orchestration is proved separately by M4.
-use super::journey::Token;
+use crate::Token;
 use echo_agent_api::ToolHost;
 use echo_codex::codex_protocol::ToolCall;
 use echo_config::{McpAuth, McpServer};
