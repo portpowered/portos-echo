@@ -110,15 +110,11 @@ impl ThreadSettings {
     }
 
     /// Codex's own default for every tool switch this crate sets, keeping only
-    /// the search mode, its direct namespaces and the empty MCP table: the
-    /// reference the B2 parity oracle compares the Echo's declarations with.
+    /// the search mode and its direct namespaces: the reference the B2 parity
+    /// oracle compares the Echo's declarations with.
     #[must_use]
     pub fn with_codex_defaults(mut self) -> Self {
-        const KEEP: [&str; 3] = [
-            "web_search",
-            "features.code_mode.direct_only_tool_namespaces",
-            "mcp_servers",
-        ];
+        const KEEP: [&str; 2] = ["web_search", "features.code_mode.direct_only_tool_namespaces"];
         if let Some(config) = self.config.as_object_mut() {
             config.retain(|key, _| KEEP.contains(&key.as_str()));
         }
@@ -288,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_defaults_drop_every_switch_but_search_and_mcp() -> Result<(), serde_json::Error> {
+    fn codex_defaults_drop_every_switch_but_search() -> Result<(), serde_json::Error> {
         let echo = ThreadSettings::new(vec![]).with_web_search("disabled");
         let stock = serde_json::to_value(echo.with_exec_environment(Some("/w")).with_codex_defaults())?;
         assert_eq!(
@@ -296,7 +292,6 @@ mod tests {
             json!({
                 "web_search": "disabled",
                 "features.code_mode.direct_only_tool_namespaces": ["functions"],
-                "mcp_servers": {},
             })
         );
         assert_eq!(stock["environments"], json!([{"environmentId": "echo", "cwd": "/w"}]));
