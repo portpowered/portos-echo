@@ -251,25 +251,33 @@ fn persist(directory: &File, name: &Path, record: &Record) -> Result<(), Service
     if bytes.len() as u64 > FILE_BYTES {
         return Err(ServiceError::Storage);
     }
+    replace(directory, ".muse-pairing-", name, &bytes)?;
+    directory.sync_all().map_err(|_| ServiceError::Storage)
+}
+
+/// The crate's one atomic replace: `bytes` go to an owner-only (0600) staging
+/// file named `prefix` plus random hex in `directory`, are synced, then renamed
+/// over `name`. A failure removes the staging file. The caller syncs
+/// `directory` and decides what a failed sync means.
+pub(super) fn replace(directory: &File, prefix: &str, name: &Path, bytes: &[u8]) -> Result<(), ServiceError> {
     let mut suffix = [0; 16];
     SystemRandom::new()
         .fill(&mut suffix)
         .map_err(|_| ServiceError::Storage)?;
-    let staging = format!(".muse-pairing-{}", hex::encode(suffix));
+    let staging = format!("{prefix}{}", hex::encode(suffix));
     let flags = private_flags() | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
     let mode = Mode::RUSR | Mode::WUSR;
     let mut file = File::from(openat(directory, &staging, flags, mode).map_err(|_| ServiceError::Storage)?);
     let result = (|| {
         fchmod(&file, mode).map_err(|_| ServiceError::Storage)?;
-        file.write_all(&bytes).map_err(|_| ServiceError::Storage)?;
+        file.write_all(bytes).map_err(|_| ServiceError::Storage)?;
         file.sync_all().map_err(|_| ServiceError::Storage)?;
         renameat(directory, &staging, directory, name).map_err(|_| ServiceError::Storage)
     })();
     if result.is_err() {
         let _ = unlinkat(directory, staging, AtFlags::empty());
     }
-    result?;
-    directory.sync_all().map_err(|_| ServiceError::Storage)
+    result
 }
 
 fn serialize_secret<S: Serializer>(secret: &Secret<String>, serializer: S) -> Result<S::Ok, S::Error> {

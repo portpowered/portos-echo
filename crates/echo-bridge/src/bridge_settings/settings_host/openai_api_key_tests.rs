@@ -91,7 +91,7 @@ fn openai_api_key_save_replaces_privately_and_keeps_the_previous_key() {
                 .unwrap()
                 .file_name()
                 .to_string_lossy()
-                .starts_with(".screen-save")
+                .ends_with(&format!(".tmp-{}", std::process::id()))
         })
         .count();
     assert_eq!(temporary, 0);

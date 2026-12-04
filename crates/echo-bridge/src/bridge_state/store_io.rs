@@ -180,8 +180,34 @@ pub(crate) fn directory(path: &Path) -> io::Result<()> {
     crate::bridge_private::directory(path)
 }
 
+/// A step of [`write_atomic_staged`]. A caller that also syncs the directory
+/// reports [`Stage::DirectorySync`] itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Create,
+    Write,
+    FileSync,
+    Rename,
+    DirectorySync,
+}
+
 /// Write a temp file beside `path` with `mode`, flush it, then rename it into place.
+/// This is echo-bridge's one path-based atomic write; `bridge_notes::notes_files::replace`
+/// is the one for a directory held open by descriptor.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    write_atomic_staged(path, bytes, mode, |_| Ok(())).map(drop)
+}
+
+/// [`write_atomic`], running `check` before each step so a test can fail any
+/// one of them. Returns the renamed file, still open, for a caller that syncs
+/// the directory next. A failure removes the temp file; a temp name that
+/// already exists fails with `AlreadyExists` and is removed too.
+pub(crate) fn write_atomic_staged(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    mut check: impl FnMut(Stage) -> io::Result<()>,
+) -> io::Result<fs::File> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -189,12 +215,16 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> io::Result<(
     directory(parent)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
     let temp = parent.join(format!(".{name}.tmp-{}", std::process::id()));
+    check(Stage::Create)?;
     let result = (|| {
         let mut file = crate::bridge_private::file(fs::OpenOptions::new().write(true).create_new(true)).open(&temp)?;
         file.set_permissions(fs::Permissions::from_mode(mode))?;
+        check(Stage::Write)?;
         file.write_all(bytes)?;
+        check(Stage::FileSync)?;
         file.sync_all()?;
-        fs::rename(&temp, path)
+        check(Stage::Rename)?;
+        fs::rename(&temp, path).map(|()| file)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);

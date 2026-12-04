@@ -134,6 +134,30 @@ impl Files<'_> {
         }
     }
 
+    /// The installer's one atomic replace of a `CORE` 0600 file in a directory
+    /// it holds open: writes `temp` under the protected install work
+    /// directory, renames it to `leaf` in `target`, then syncs `target`. The
+    /// temp is removed whether or not the rename happened. `failed` names the
+    /// rename and the sync error.
+    pub(super) fn replace_private(
+        &self,
+        temp: &str,
+        target: &File,
+        leaf: &str,
+        bytes: &[u8],
+        failed: (&'static str, &'static str),
+    ) -> Result<()> {
+        let work = self.path("/data/local/echo/bin/.install");
+        let root = self.protected(&work)?;
+        let temporary = work.join(temp);
+        remove(&temporary)?;
+        let result = self.write(&temporary, bytes, CORE, 0o600).and_then(|()| {
+            unix::renameat(&root, temp, target, leaf).map_err(|_| failed.0)?;
+            target.sync_all().map_err(|_| failed.1)
+        });
+        remove(&temporary).and(result)
+    }
+
     pub(super) fn write(&self, path: &Path, bytes: &[u8], owner: Owner, mode: u32) -> Result<()> {
         let mut target = create(path)?;
         target.write_all(bytes).map_err(|_| "write install file")?;

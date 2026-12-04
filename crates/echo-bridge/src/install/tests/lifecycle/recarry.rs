@@ -88,8 +88,9 @@ fn t3_a2_device_ensure_signin_recarries_newer_fork_credentials_and_drops_last_go
     assert_eq!(stops, [0, 1]);
     assert_eq!(read(&fixture, &format!("{A2}/{AUTH}")), Some(fresh_auth.clone()));
     assert_eq!(read(&fixture, &format!("{A2}/{GRANT}")), Some(grant(9)));
-    let mode = fs::metadata(fixture.path(format!("{A2}/{AUTH}"))).unwrap().mode() & 0o7777;
-    assert_eq!(mode, 0o600);
+    let carried = fs::metadata(fixture.path(format!("{A2}/{AUTH}"))).unwrap();
+    assert_eq!(carried.mode() & 0o7777, 0o600);
+    OWNERS.with(|owners| assert_eq!(owners.lock().unwrap()[&carried.ino()], (9999, 9999)));
     // No last-good set can bring the dead chain back; operator snapshots stay.
     for set in ["last-good/current", GENERATION] {
         for path in [AUTH, GRANT] {
@@ -153,4 +154,41 @@ fn t3_a2_device_ensure_signin_fails_when_the_fork_restarts_during_the_carry() {
     let result = recarry::run(&files, &receipt, &a2, || Ok(1));
 
     assert_eq!(result, Err("fork restarted during credential carry"));
+}
+
+/// The carry above and `config-write`/`api-key-write` share this replace: a
+/// fresh `CORE` 0600 inode, and no temp left under the install work directory
+/// whether or not the rename lands.
+#[test]
+fn t3_a2_device_private_replace_lands_an_owner_only_core_inode_and_clears_its_temp() {
+    let mut fixture = Fixture::new(false);
+    assert_eq!(fixture.call(false), Ok("installed"));
+    let files = files(fixture.root.path());
+    let target = files::open_dir(&fixture.path(A2)).unwrap();
+    let temp = fixture.path("data/local/echo/bin/.install/.account-write");
+    let failed = ("replace private file", "sync private file");
+    let path = fixture.path(format!("{A2}/{}", layout::CONFIG));
+    fixture.write(&format!("{A2}/{}", layout::CONFIG), b"previous");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let before = fs::metadata(&path).unwrap().ino();
+
+    assert_eq!(
+        files.replace_private(".account-write", &target, layout::CONFIG, b"replaced", failed),
+        Ok(())
+    );
+    let replaced = fs::metadata(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"replaced");
+    assert_eq!(replaced.mode() & 0o7777, 0o600);
+    assert_ne!(replaced.ino(), before);
+    OWNERS.with(|owners| assert_eq!(owners.lock().unwrap()[&replaced.ino()], (9999, 9999)));
+    assert!(!temp.exists());
+
+    // A rename that cannot land reports it, keeps the target, and still clears the temp.
+    fs::create_dir_all(fixture.path(format!("{A2}/blocked/child"))).unwrap();
+    assert_eq!(
+        files.replace_private(".account-write", &target, "blocked", b"lost", failed),
+        Err("replace private file")
+    );
+    assert!(fixture.path(format!("{A2}/blocked/child")).is_dir());
+    assert!(!temp.exists());
 }

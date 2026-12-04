@@ -20,7 +20,7 @@ mod command;
 mod layout;
 pub(crate) mod portos;
 mod restore;
-mod store_io;
+pub(crate) mod store_io;
 #[cfg(test)]
 mod tests;
 

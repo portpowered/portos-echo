@@ -270,6 +270,16 @@ fn screen_settings_store_replacements_are_owner_only_and_do_not_follow_destinati
 }
 
 #[test]
+fn screen_settings_atomic_replace_refuses_a_missing_directory_without_creating_it() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing");
+    let result = settings_atomic::replace(&missing, "voice.md", b"x", |_| Ok(()));
+    assert!(matches!(result, Err(SettingsError::Persistence)));
+    assert!(!missing.exists());
+    assert_eq!(files(root.path()), Vec::<String>::new());
+}
+
+#[test]
 fn screen_settings_store_shared_owner_serializes_sparse_concurrent_saves() {
     let (_root, store) = setup();
     let shared = std::sync::Mutex::new(store);
