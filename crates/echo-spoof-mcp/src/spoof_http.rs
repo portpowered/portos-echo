@@ -63,6 +63,10 @@ async fn handle_request(state: &State, request: Request) -> Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     let equality = admission(state, &request);
+    // A client probing for sign-in may send any body; the challenge comes first.
+    if let (Some(oauth), Some(false)) = (&state.oauth, equality) {
+        return oauth.challenge();
+    }
     let session_header = request.headers().contains_key("mcp-session-id");
     let dpop_header = request.headers().contains_key("dpop");
     let fault = match select_fault(state, &request) {
@@ -83,10 +87,7 @@ async fn handle_request(state: &State, request: Request) -> Response {
         return status.into_response();
     }
     if equality == Some(false) {
-        return state.oauth.as_ref().map_or_else(
-            || StatusCode::UNAUTHORIZED.into_response(),
-            spoof_oauth::OAuth::challenge,
-        );
+        return StatusCode::UNAUTHORIZED.into_response();
     }
     dispatch(state, &value, fault).await
 }

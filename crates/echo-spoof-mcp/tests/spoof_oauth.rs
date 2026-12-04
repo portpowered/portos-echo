@@ -8,7 +8,7 @@ use std::time::Duration;
 
 const VERIFIER: &str = "synthetic-verifier-0123456789-abcdefghijklmnopqrstuvwxyz";
 const STATE: &str = "synthetic-state-42";
-const PHONE: &str = "https://echo.test:8765/callback";
+const PHONE: &str = "https://echo.test:8765/callback"; // lint-rules: allow-literal redirect the spoof only echoes back, never contacted
 
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
@@ -131,7 +131,8 @@ async fn tools_list(spoof: &Spoof, bearer: Option<&str>) -> reqwest::Response {
 #[tokio::test]
 async fn register_refuses_plain_http_lan_redirect() {
     let (spoof, origin) = oauth_spoof().await;
-    for redirect in ["http://echo.test:8765/callback", "http://127.0.0.1.echo.test/callback"] {
+    let refused = ["http://echo.test:8765/callback", "http://127.0.0.1.echo.test/callback"]; // lint-rules: allow-literal refused redirects, never contacted
+    for redirect in refused {
         let response = register(&origin, redirect).await;
         assert_eq!(response.status(), 400, "{redirect}");
         let body: Value = response.json().await.unwrap();

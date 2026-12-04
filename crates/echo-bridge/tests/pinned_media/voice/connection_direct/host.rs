@@ -12,7 +12,7 @@ use echo_contracts::secret::Secret;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
-pub(super) type Io = echo_codex::codex_supervisor::LocalIo;
+pub(crate) type Io = echo_codex::codex_supervisor::LocalIo;
 const MODEL: &str = "gpt-6.1-sol";
 /// Thread item types that carry a tool call.
 const TOOL_ITEMS: [&str; 3] = ["mcpToolCall", "dynamicToolCall", "functionCallOutput"];
@@ -36,13 +36,13 @@ const OFF: [&str; 14] = [
     "features.enable_request_compression",
 ];
 
-pub(super) fn namespaces(namespace: &str) -> Value {
+pub(crate) fn namespaces(namespace: &str) -> Value {
     json!(["web", "functions", namespace])
 }
 
 /// Launch overrides. There is no `mcp_servers` key: a launch-layer table would
 /// mask what `config/batchWrite` adds to `config.toml`.
-pub(super) fn overrides(
+pub(crate) fn overrides(
     origin: &str,
     apps: bool,
     namespace: &str,
@@ -77,7 +77,7 @@ pub(super) fn overrides(
 
 /// Start one embedded generation and admit its account. `ChatGPT` mode uses the
 /// harness's synthetic store; API-key mode logs in with the local dummy key.
-pub(super) async fn launch(root: &Path, chatgpt: bool, overrides: Vec<(String, String)>) -> Supervisor {
+pub(crate) async fn launch(root: &Path, chatgpt: bool, overrides: Vec<(String, String)>) -> Supervisor {
     // The API-key home is a sibling of the base, so both live under the temp root.
     let home = &root.join("home");
     if chatgpt {
@@ -117,7 +117,7 @@ fn synthetic_auth() -> Vec<u8> {
     .unwrap()
 }
 
-pub(super) async fn call(io: &mut Io, method: &str, params: &Value) -> Result<Value, String> {
+pub(crate) async fn call(io: &mut Io, method: &str, params: &Value) -> Result<Value, String> {
     let id = io
         .begin_request(method, params)
         .map_err(|error| format!("{method}: {error:?}"))?;
@@ -125,7 +125,7 @@ pub(super) async fn call(io: &mut Io, method: &str, params: &Value) -> Result<Va
 }
 
 /// `ThreadSettings` without `mcp_servers`, with the case's namespace direct.
-pub(super) async fn start_thread(io: &mut Io, namespace: &str) -> String {
+pub(crate) async fn start_thread(io: &mut Io, namespace: &str) -> String {
     let params = json!({"model":MODEL,"ephemeral":true,"approvalPolicy":"never","sandbox":"read-only",
     "environments":[],"dynamicTools":[],"config":{
         "features.view_image": false,
@@ -144,7 +144,7 @@ pub(super) async fn start_thread(io: &mut Io, namespace: &str) -> String {
 /// declined, so an unexpected approval cannot stall the turn. The returned
 /// turn carries `toolItems`: each completed tool item's shape, as the bridge's
 /// trace reads it (Task 13 keys connection rows on it).
-pub(super) async fn turn(io: &mut Io, thread: &str, marker: &str, requests: &mut Vec<String>) -> Value {
+pub(crate) async fn turn(io: &mut Io, thread: &str, marker: &str, requests: &mut Vec<String>) -> Value {
     let input = json!([{"type":"text","text":format!("Fixture turn {marker}.")}]);
     call(io, "turn/start", &json!({"threadId":thread,"input":input}))
         .await

@@ -33,6 +33,8 @@ mod bridge_world;
 #[doc(hidden)]
 pub mod device_wifi;
 #[doc(hidden)]
+pub use bridge_connections::witness as connections_witness;
+#[doc(hidden)]
 pub use bridge_world::witness as world_witness;
 
 /// Fixed diagnostics never contain input, credentials, audio or provider bodies.

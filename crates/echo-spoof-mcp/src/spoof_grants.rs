@@ -187,8 +187,8 @@ mod tests {
     #[test]
     fn loopback_rule_and_encoding() {
         assert!(redirect_permitted("http://[::1]:9/cb"));
-        assert!(!redirect_permitted("http://127.0.0.1@echo.test/cb"));
-        assert!(!redirect_permitted("http://localhost.echo.test/cb"));
+        assert!(!redirect_permitted("http://127.0.0.1@echo.test/cb")); // lint-rules: allow-literal redirect string only parsed, never contacted
+        assert!(!redirect_permitted("http://localhost.echo.test/cb")); // lint-rules: allow-literal redirect string only parsed, never contacted
         assert!(!redirect_permitted("ftp://127.0.0.1/cb"));
         assert_eq!(encode("http://127.0.0.1:9"), "http%3A%2F%2F127.0.0.1%3A9");
     }
