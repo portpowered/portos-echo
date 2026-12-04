@@ -476,8 +476,11 @@ bytes each.
 
 `echo-setup update` now refuses with `insufficient_device_space` unless `/data` has S plus the bundle's CA, `MANIFEST`
 and example config, plus the 64 MiB margin free: about 283 MB for a main build. The release that leaves both slots
-is freed after the receipt commits: the first update frees update 3 (≈ 29 MB). `bin/codex-app-server` (≈ 159 MB) stays
-while update 4 is the previous slot; removing it once no slot needs it is a follow-up.
+is freed after the receipt commits: the first update frees update 3 (≈ 29 MB). `bin/codex-app-server` (159,199,640
+bytes) stays while update 4 is the previous slot. Since #477 a committed update or rollback removes it once
+`bin/current`, `bin/previous` and `bin/boot` all carry a bridge-only marker
+([ADR 0041](../adr/0041-a2-rooted-install.md)), so the update after update 5 frees it and records the bytes in
+`bin/.install/retired-assets`.
 
 ## Milestones
 
