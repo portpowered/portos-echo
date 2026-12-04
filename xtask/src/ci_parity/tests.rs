@@ -59,7 +59,7 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
     for (gate, parts) in shards::SPLIT {
         let block = job(gate, gate);
         for part in parts {
-            let needs = format!("needs: [{}]", parts.join(", "));
+            let needs = format!("needs: [changes, {}]", parts.join(", "));
             let fewer = parts
                 .iter()
                 .filter(|p| *p != part)
@@ -68,7 +68,7 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
                 .join(", ");
             let check = format!("test '${{{{ needs.{part}.result }}}}' = success");
             for changed in [
-                block.replace(&needs, &format!("needs: [{fewer}]")),
+                block.replace(&needs, &format!("needs: [changes, {fewer}]")),
                 block.replace(&check, "true"),
             ] {
                 assert_job_rejected(&workflow, &block, &changed, gate);
@@ -80,6 +80,8 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
             ("    if: always()\n", "    if: success()\n"),
             ("= success", "!= failure"),
             ("= success", "= success || true"),
+            ("needs: [changes, ", "needs: ["),
+            ("outputs.code }}' = false", "outputs.code }}' != true"),
         ] {
             assert_job_rejected(&workflow, &block, &block.replace(from, to), gate);
         }
@@ -89,30 +91,27 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
 fn shards_cover_every_partition_exactly_once() {
     let (_, workflow) = fixture();
     for (part, from, to) in [
-        ("test-unit-rust", "shard: [1, 2, 3, 4]", "shard: [1, 2, 3]"),
         (
             "test-unit-rust",
-            "count:${{ matrix.shard }}/4",
-            "count:${{ matrix.shard }}/5",
+            "run: make test-unit-rust\n",
+            "run: make test-unit-rust NEXTEST_PARTITION=count:1/2\n",
         ),
-        ("test-unit-rust", "      fail-fast: false\n", ""),
-        ("test-sim-host-shards", "shard: [1, 2, 3]", "shard: [1, 2]"),
+        ("test-sim-host-shards", "shard: [1, 2]", "shard: [1]"),
         (
             "test-sim-host-shards",
-            "count:${{ matrix.shard }}/3",
-            "hash:${{ matrix.shard }}/3",
+            "count:${{ matrix.shard }}/2",
+            "hash:${{ matrix.shard }}/2",
         ),
-        ("test-sim-suites-parts", ", test-sim-components]", "]"),
-        ("test-sim-scenarios-shards", "shard: [1, 2]", "shard: [1]"),
+        ("test-sim-host-shards", "      fail-fast: false\n", ""),
         (
-            "test-sim-scenarios-shards",
-            "SCENARIO_PARTITION=${{ matrix.shard }}/2",
-            "SCENARIO_PARTITION=${{ matrix.shard }}/3",
+            "test-sim-scenarios",
+            "make test-sim-scenarios test-sim-components",
+            "make test-sim-scenarios",
         ),
         (
-            "test-sim-suites-parts",
-            "make ${{ matrix.part }}",
-            "make ${{ matrix.part }} || true",
+            "test-sim-bridge",
+            "make test-sim-bridge",
+            "make test-sim-bridge || true",
         ),
         (
             "test-unit-screen",
@@ -187,11 +186,7 @@ fn codex_provisioning_cannot_be_removed_or_made_optional() {
             "test-unit-rust",
         );
     }
-    for part in [
-        "test-sim-scenarios-shards",
-        "test-sim-suites-parts",
-        "test-sim-host-shards",
-    ] {
+    for part in ["test-sim-scenarios", "test-sim-bridge", "test-sim-host-shards"] {
         let block = shards::part(part);
         assert_job_rejected(&workflow, &block, &block.replace("          sim: 'true'\n", ""), part);
     }
@@ -247,7 +242,7 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         echo.replace("    name: build-echo", "    if: false\n    name: build-echo"),
         echo.replace("run: make build-echo", "run: make build-echo || true"),
         echo.replace("armv7-linux-androideabi", "aarch64-linux-android"),
-        echo.replace("    needs: [warm-embedded-armv7]\n", ""),
+        echo.replace("    needs: [changes, warm-embedded-armv7]\n", ""),
         echo.replace("prepared-echo-bridge-armv7-${{ github.sha }}", "stale-echo-bridge"),
         echo.replace("          if-no-files-found: error\n", ""),
         echo.replace("crates/echo-bridge/Cargo.toml", "crates/other/Cargo.toml"),
@@ -418,13 +413,15 @@ fn deferred_gates_still_run_after_any_result_of_their_anchor() {
     let (_, workflow) = fixture();
     for name in shards::DEFERRED {
         let block = job(name, GATES.iter().find(|(gate, _)| *gate == name).unwrap().1);
+        let needs = block.lines().find(|line| line.starts_with("    needs: ")).unwrap();
+        let condition = block.lines().find(|line| line.starts_with("    if: ")).unwrap();
         for (from, to) in [
-            ("    if: ${{ !cancelled() }}\n", ""),
-            ("${{ !cancelled() }}", "success()"),
-            ("[build-host-workspace]", "[test-unit]"),
-            ("    needs: [build-host-workspace]\n", ""),
+            (format!("{condition}\n"), String::new()),
+            ("!cancelled()".into(), "success()".into()),
+            ("build-host-workspace]".into(), "test-unit]".into()),
+            (format!("{needs}\n"), String::new()),
         ] {
-            assert_job_rejected(&workflow, &block, &block.replace(from, to), name);
+            assert_job_rejected(&workflow, &block, &block.replace(&from, &to), name);
         }
     }
     let lint = job("lint-rust", "lint-rust");
@@ -433,4 +430,51 @@ fn deferred_gates_still_run_after_any_result_of_their_anchor() {
         "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n    runs-on:",
     );
     assert_job_rejected(&workflow, &lint, &deferred, "lint-rust");
+}
+fn gate_job(name: &str) -> String {
+    job(name, GATES.iter().find(|(gate, _)| *gate == name).unwrap().1)
+}
+#[test]
+fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
+    let (makefile, workflow) = fixture();
+    for (from, to) in [
+        ("grep -qv '^docs/'", "grep -qv '^'"),
+        ("[ \"$EVENT\" = pull_request ] && ", ""),
+        ("code=true\n", "code=false\n"),
+    ] {
+        let changed = shards::CHANGES.replace(from, to);
+        assert_job_rejected(&workflow, shards::CHANGES, &changed, "changes");
+    }
+    let skip = "needs.changes.outputs.code != 'false'";
+    let mut code_jobs: Vec<_> = shards::warm_builds().into_iter().map(|(_, block)| block).collect();
+    code_jobs.push(shards::part("test-echo-install-parts"));
+    for name in shards::DEFERRED_CODE.iter().chain(&["lint-rust", "build-echo"]) {
+        code_jobs.push(gate_job(name));
+    }
+    for block in &code_jobs {
+        assert!(block.contains(skip), "{block}");
+        assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
+    }
+    for name in [
+        "format",
+        "lint-docs",
+        "lint-deps",
+        "lint-rules",
+        "lint-shape",
+        "lint-ci-parity",
+    ] {
+        assert!(!gate_job(name).contains("changes"), "{name} always runs");
+    }
+    for (from, to) in [
+        (
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+            "  cancel-in-progress: true\n",
+        ),
+        (
+            "ci-${{ github.event.pull_request.number || github.sha }}",
+            "ci-${{ github.ref }}",
+        ),
+    ] {
+        assert_failure(&makefile, &workflow.replace(from, to), "unsupported workflow header");
+    }
 }

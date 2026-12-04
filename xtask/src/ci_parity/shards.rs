@@ -31,7 +31,7 @@ pub(super) const E2E_EVIDENCE: &str = "      - name: Publish e2e screenshot evid
 // The captions full-stack test drives the built page in Chromium inside test-sim-bridge and keeps
 // its synthetic screenshots, never device images.
 const CAPTIONS_EVIDENCE: &str = "      - name: Publish captions e2e screenshot evidence
-        if: always() && matrix.part == 'test-sim-bridge'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: e2e-captions-evidence-${{ github.sha }}
@@ -78,13 +78,38 @@ pub(super) const MAKE_SPLITS: [&str; 11] = [
 // Split gates and their part job ids, in workflow order.
 pub(super) const SPLIT: [(&str, &[&str]); 4] = [
     ("test-unit", &["test-unit-rust", "test-unit-screen"]),
-    (
-        "test-sim-suites",
-        &["test-sim-scenarios-shards", "test-sim-suites-parts"],
-    ),
+    ("test-sim-suites", &["test-sim-scenarios", "test-sim-bridge"]),
     ("test-sim-host", &["test-sim-host-shards"]),
     ("build-host", &["build-host-workspace", "test-echo-install-parts"]),
 ];
+
+// A pull request that changes only `docs/` skips the Rust, simulation and Echo jobs. A skipped job
+// reports as passing, and each split gate passes when its parts were skipped for that reason. A
+// failed `changes` job leaves `code` empty: the code jobs are then skipped or fail, and so do the
+// split gates. Pushes to main always run everything.
+pub(super) const CHANGES: &str = "  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Changed paths
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ \"$EVENT\" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD) && ! printf '%s\\n' \"$files\" | grep -qv '^docs/'; then
+            code=false
+          fi
+          printf 'code=%s\\n' \"$code\" >> \"$GITHUB_OUTPUT\"
+";
+const FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.code != 'false'\n";
 
 // Defer the short gates until `build-host-workspace` ends, whatever its result.
 pub(super) const DEFERRED: [&str; 8] = [
@@ -97,10 +122,16 @@ pub(super) const DEFERRED: [&str; 8] = [
     "test-concurrency",
     "e2e-a2ui",
 ];
+// Deferred gates that test code, which a documentation-only change skips.
+pub(super) const DEFERRED_CODE: [&str; 3] = ["test-contract", "test-concurrency", "e2e-a2ui"];
 
 pub(super) fn deferral(name: &str) -> &'static str {
     if name == "build-echo" {
-        "    needs: [warm-embedded-armv7]\n    if: ${{ !cancelled() }}\n"
+        "    needs: [changes, warm-embedded-armv7]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n"
+    } else if name == "lint-rust" {
+        FILTERED
+    } else if DEFERRED_CODE.contains(&name) {
+        "    needs: [changes, build-host-workspace]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n"
     } else if DEFERRED.contains(&name) {
         "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n"
     } else {
@@ -132,17 +163,18 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
     let strategy = matrix.map_or_else(String::new, |(key, values)| {
         format!("    strategy:\n      fail-fast: false\n      matrix:\n        {key}: [{values}]\n")
     });
-    let warm_host = match id {
+    let needs = match id {
         "test-unit-rust"
         | "test-unit-screen"
-        | "test-sim-scenarios-shards"
-        | "test-sim-suites-parts"
+        | "test-sim-scenarios"
+        | "test-sim-bridge"
         | "test-sim-host-shards"
         | "build-host-workspace" => "    needs: [warm-embedded-host]\n",
+        "warm-embedded-host" | "warm-embedded-armv7" | "test-echo-install-parts" => FILTERED,
         _ => "",
     };
     format!(
-        "  {id}:\n    name: {name}\n{warm_host}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n{strategy}    steps:\n"
+        "  {id}:\n    name: {name}\n{needs}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n{strategy}    steps:\n"
     )
 }
 
@@ -162,34 +194,33 @@ fn sharded(id: &str, label: &str, count: u32, timeout: u32) -> String {
     header(id, &name, timeout, Some(("shard", &values.join(", "))))
 }
 
-// One canonical part job per id; every partition from 1 to N appears exactly once.
+// One canonical part job per id; every partition from 1 to N appears exactly once. A job builds its
+// test binaries once, so a gate is split only where its tests, not its build, take the time.
 pub(super) fn part(id: &str) -> String {
     match id {
         "test-unit-rust" => {
-            let run = "      - name: test-unit-rust\n        env:\n          GH_TOKEN: ${{ github.token }}\n          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n          ECHO_CODEX_OFFLINE: '1'\n        run: make test-unit-rust NEXTEST_PARTITION=count:${{ matrix.shard }}/4\n";
-            sharded(id, id, 4, 15) + &setup(id, false) + CODEX + NAMESPACE + run
+            let run = "      - name: test-unit-rust\n        env:\n          GH_TOKEN: ${{ github.token }}\n          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n          ECHO_CODEX_OFFLINE: '1'\n        run: make test-unit-rust\n";
+            header(id, id, 20, None) + &setup(id, false) + CODEX + NAMESPACE + run
         }
         "test-unit-screen" => {
             let run = "make test-unit-python test-unit-screen";
             header(id, id, 15, None) + &setup(id, false) + SCREEN + CHROMIUM + SANDBOX + &step(id, run) + EVIDENCE
         }
-        "test-sim-scenarios-shards" => {
-            let run = "make test-sim-scenarios SCENARIO_PARTITION=${{ matrix.shard }}/2";
-            sharded(id, "test-sim-scenarios", 2, 15) + &setup("test-sim-suites", true) + &step("test-sim-suites", run)
+        "test-sim-scenarios" => {
+            let run = "make test-sim-scenarios test-sim-components";
+            header(id, id, 15, None) + &setup("test-sim-suites", true) + &step("test-sim-suites", run)
         }
-        "test-sim-suites-parts" => {
-            let parts = "test-sim-bridge, test-sim-components";
-            let block = header(id, "${{ matrix.part }}", 15, Some(("part", parts)));
+        "test-sim-bridge" => {
             let page = [SCREEN, CHROMIUM, SANDBOX].concat();
-            block
+            header(id, id, 15, None)
                 + &setup("test-sim-suites", true)
                 + &page
-                + &step("test-sim-suites", "make ${{ matrix.part }}")
+                + &step("test-sim-suites", "make test-sim-bridge")
                 + CAPTIONS_EVIDENCE
         }
         "test-sim-host-shards" => {
-            let run = "make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/3";
-            sharded(id, "test-sim-host", 3, 15) + &setup("test-sim-host", true) + &step("test-sim-host", run)
+            let run = "make test-sim-host NEXTEST_PARTITION=count:${{ matrix.shard }}/2";
+            sharded(id, "test-sim-host", 2, 15) + &setup("test-sim-host", true) + &step("test-sim-host", run)
         }
         "build-host-workspace" => {
             header(id, id, 10, None) + &setup("build-host", false) + &step(id, "make build-host-workspace")
@@ -202,15 +233,19 @@ pub(super) fn part(id: &str) -> String {
     }
 }
 
-// The required check: it fails unless every part job succeeded.
+// The required check: it fails unless every part job succeeded, or the change touched only `docs/`.
 pub(super) fn gate(name: &str, parts: &[&str]) -> String {
     let needs = parts.join(", ");
     let checks: Vec<_> = parts
         .iter()
         .map(|part| format!("test '${{{{ needs.{part}.result }}}}' = success"))
         .collect();
+    let run = format!(
+        "{} || test '${{{{ needs.changes.outputs.code }}}}' = false",
+        checks.join(" && ")
+    );
     format!(
-        "  {name}:\n    name: {name}\n    needs: [{needs}]\n    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n{}",
-        step(name, &checks.join(" && "))
+        "  {name}:\n    name: {name}\n    needs: [changes, {needs}]\n    if: always()\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n{}",
+        step(name, &run)
     )
 }

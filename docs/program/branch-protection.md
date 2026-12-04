@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 20
+last modified: 2026, december, 4
 status: owner action requested after the CI pull request merges
 ---
 
@@ -36,13 +36,20 @@ This document requests settings; it does not apply them.
 Each required check in `.github/workflows/ci.yml` has one corresponding Make target.
 `make ci` executes all 16 targets in the same order, enforced by `cargo xtask ci-parity`.
 Four slow gates (`test-unit`, `test-sim-suites`, `test-sim-host`, `build-host`) run as parallel
-part jobs, which split their Make target into prerequisite targets or nextest and scenario
-partitions; the job named after the gate passes only when every part passed. The part jobs
-(`test-unit-rust K/4`, `test-unit-screen`, `test-sim-scenarios K/2`, `test-sim-bridge`,
-`test-sim-components`, `test-sim-host K/3`, `build-host-workspace`, `test-echo-install K/2`)
-are not required checks themselves. The free plan runs at most 20 jobs at once, so seven short
-gates (`format`, `lint-shape`, `lint-rules`, `lint-scripts-web`, `lint-ci-parity`, `test-contract`,
-`test-concurrency`) start when `build-host-workspace` ends, whatever its result.
+part jobs, which split their Make target into prerequisite targets or nextest partitions; the job
+named after the gate passes only when every part passed. The part jobs (`test-unit-rust`,
+`test-unit-screen`, `test-sim-scenarios` (scenarios and components), `test-sim-bridge`,
+`test-sim-host K/2`, `build-host-workspace`, `test-echo-install K/2`) are not required checks
+themselves. Each part job builds its test binaries once, so a gate is split only where its tests,
+not its build, take the time (owner, 2026-12-04: least total compute first). The free plan runs at
+most 20 jobs at once, so seven short gates (`format`, `lint-shape`, `lint-rules`,
+`lint-scripts-web`, `lint-ci-parity`, `test-contract`, `test-concurrency`) start when
+`build-host-workspace` ends, whatever its result.
+A new push to a pull request cancels the run for its superseded head. A pull request that
+changes only files under `docs/` skips the Rust, simulation and Echo jobs: a skipped job reports
+as passing, and each split gate passes when a `changes` job found only documentation. The
+documentation, rule, shape, dependency, format and parity gates always run. Pushes to `main`
+always run every job.
 `make lint` also runs parity and both existing lint self-tests.
 Local execution needs the tools pinned in `.github/actions/setup/action.yml`, GNU Make,
 POSIX sh, Python 3.12, Node 24 and the stable compiler in `rust-toolchain.toml`.
