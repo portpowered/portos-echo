@@ -9,6 +9,7 @@ import { captionEvents } from "./captions/captions";
 import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
 import { a2uiEvents, mountA2ui } from "./a2ui/surface";
+import { renderConnect, renderConnectDone } from "./connect";
 
 function text(tag: string, value: string): HTMLElement {
     const node = document.createElement(tag);
@@ -38,6 +39,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let cancelPending: (() => void) | undefined;
     let clockTimer: ReturnType<typeof setTimeout> | undefined;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopConnect: (() => void) | undefined;
     let settings: ReturnType<typeof mountSettings> | undefined;
     let packs: ReturnType<typeof mountPacks> | undefined;
     let captions: ReturnType<typeof mountCaptions> | undefined;
@@ -152,6 +154,8 @@ export function startPage(root: HTMLElement, href: string): () => void {
         clearTimeout(clockTimer);
         clearTimeout(expiryTimer);
         expiryTimer = undefined;
+        stopConnect?.();
+        stopConnect = undefined;
         const state = frame.state;
         const recovery =
             state.state === "open_ai_relink" ||
@@ -187,8 +191,13 @@ export function startPage(root: HTMLElement, href: string): () => void {
             "h1",
             recovery ? "ChatGPT sign-in" : state.state.replace(/_/g, " "),
         );
-        // An emote is never text: the face draws it, or nothing does.
-        if (!idle && !face && state.state !== "emotion")
+        // An emote is never text: the face draws it, or nothing does. A
+        // connection's sign-in titles itself.
+        if (
+            !idle &&
+            !face &&
+            !["emotion", "connect", "connect_done"].includes(state.state)
+        )
             content.append(heading);
         const details = document.createElement("div");
         details.className = "details";
@@ -282,6 +291,22 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 errorDismiss = button("Dismiss", { action: "dismiss" }, frame);
                 controls.append(errorDismiss);
                 break;
+            case "connect": {
+                const attempt_id = state.attempt_id;
+                stopConnect = renderConnect(
+                    content,
+                    state,
+                    button(
+                        "Cancel",
+                        { action: "cancel_connect", attempt_id },
+                        frame,
+                    ),
+                );
+                break;
+            }
+            case "connect_done":
+                renderConnectDone(content, state);
+                break;
             case "emotion": {
                 // The pack's emote clip, else its face as it was: never a
                 // text face (owner, 2026-12-04). A tap anywhere dismisses it.
@@ -348,12 +373,16 @@ export function startPage(root: HTMLElement, href: string): () => void {
     });
     function offline(): void {
         chrome.wait();
-        if (presentation.current?.state.state === "open_ai_signin") {
+        // A sign-in code is never left up without the bridge behind it.
+        const shown = presentation.current?.state.state;
+        if (shown === "open_ai_signin" || shown === "connect") {
             presentation.clear();
             cancelPending?.();
             clearTimeout(expiryTimer);
+            stopConnect?.();
             content.querySelector(".details")?.replaceChildren();
             content.querySelector(".controls")?.replaceChildren();
+            content.querySelector(".connect-qr")?.remove();
         }
     }
     function visibility(): void {
@@ -395,6 +424,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         clearTimeout(clockTimer);
         clearTimeout(expiryTimer);
         clearTimeout(failureTimer);
+        stopConnect?.();
         settings?.dispose();
         packs?.dispose();
         captions?.dispose();
