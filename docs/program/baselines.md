@@ -504,6 +504,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #517 | Base of the halving lane: test jobs 36.85, wall 9.67 | 47425274277 | 59.72 |
 | #519 | Companion holds reference built with the shared packs | 47433190649 | see below |
 | #521 | Dev builds optimize `jsonschema` and its regex crates | 47441780948 | 77.82, cold |
+| #528 | Companion draw cost counted from the clips and under a fake clock | 47446931662 | 57.95 |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
@@ -516,6 +517,10 @@ instead of 91.2 s.
 The change in #521 moved `.cargo/config.toml`, which keys the build cache, so its run compiled cold (test jobs
 51.40, wall 15.90). Its tests, without the compile: the `test-unit-rust` nextest step took 257.9 s against 323.5 s
 at #517, and echo-lab's 103 `run_cli` tests summed 341 s instead of 469 s.
+
+The run of #528 was warm: test jobs 36.13. `test-unit-screen` took 7.22 against 7.73 at #517, with the three
+real-time Companion cost tests (42.8 s) replaced by frame counts from the clips and a 0.9 s fake-clock page test.
+Its wall clock, 22.78, was mostly runners queued behind other pull requests.
 
 ## Milestones
 
