@@ -43,7 +43,7 @@ checking across every package.
 
 | Reviewed Git source | Locked packages | Commit | Consuming edge |
 | --- | --- | --- | --- |
-| [Helix Nucleo](https://github.com/helix-editor/nucleo.git) | `nucleo 0.5.0`, `nucleo-matcher 0.3.1` | `4253de9faabb4e5c6d81d946a5e35a90f87347ee` | Codex file search, first coordinator ruling |
+| [Helix Nucleo](https://github.com/helix-editor/nucleo) | `nucleo 0.5.0`, `nucleo-matcher 0.3.1` | `4253de9faabb4e5c6d81d946a5e35a90f87347ee` | Codex file search, first coordinator ruling |
 | [MCP Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) | `rmcp 3.6.0`, `rmcp-macros 3.6.0` | `b11a40d889e022087d7f2b8cd23aa28e19ceaf5b` | Codex app-server protocol and MCP client |
 | [SQLx](https://github.com/transact-rs/sqlx) | `sqlx-core 0.9.0`, `sqlx-sqlite 0.9.0` | `10462fa4414c6c7f1ed1d39bb31678e3b726878c` | Codex SQLite state |
 | [Tokio Tungstenite](https://github.com/openai-oss-forks/tokio-tungstenite) | `tokio-tungstenite 0.28.0` | `7a920470d62138955446b64220c7609e46ad770e` | Codex realtime and app-server transports |

@@ -43,12 +43,12 @@ If setup is interrupted or a code expires, run the same installer with `install`
 
 [athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
 
-**See it working:** [demo video on YouTube](https://youtube.com/shorts/Dgh7j3M_-kc).
+**See it working:** [demo video on YouTube](https://www.youtube.com/shorts/Dgh7j3M_-kc).
 
 ## Screenshots
 
 Captured from the Echo's own screen. For the assistant in motion, watch the
-[demo video](https://youtube.com/shorts/Dgh7j3M_-kc).
+[demo video](https://www.youtube.com/shorts/Dgh7j3M_-kc).
 
 <!-- markdownlint-disable MD033 -->
 <table>
@@ -82,7 +82,7 @@ Captured from the Echo's own screen. For the assistant in motion, watch the
 ### 1. Root your Echo and install hassmic
 
 The fork-managed route remains available with a verified format 1 release. Follow the
-[echo-dot-assist fork's README](https://github.com/portpowered/echo-dot-assist#readme) and the
+[echo-dot-assist fork's README](https://github.com/portpowered/echo-dot-assist) and the
 [Athena device guide][athena] to unlock and root, then use the fork's `scripts/setup.sh athena` to install
 `hassmic`. Skip integration with Home Assistant.
 

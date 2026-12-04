@@ -526,6 +526,6 @@ The prepared Codex source was `rust-v0.173.0` at
 | Stripped `armv7-linux-androideabi` release `echo-bridge` with `codex-embed` | 211,129,876 bytes |
 
 The [hosted build](https://github.com/portpowered/portos-echo/actions/runs/46933108759/job/143647277402) published
-[`echo-bridge-codex-embed-armv7-c6f474c283b4d0398c9476a9bb354ffc70f2f402`](https://github.com/portpowered/portos-echo/actions/runs/46933108759/artifacts/15635817554).
+[`echo-bridge-codex-embed-armv7-c6f474c283b4d0398c9476a9bb354ffc70f2f402`](https://github.com/portpowered/portos-echo/actions/runs/46933108759).
 The downloaded artifact contained one ELF32 ARM EABI5 executable with interpreter `/system/bin/linker`.
 Its byte count matched the hosted build summary after NDK stripping.

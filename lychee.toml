@@ -1,4 +1,15 @@
-max_retries = 0
+# Two retries absorb transient 5xx answers (GitHub rate limiting has returned 503 for whole runs of blob links).
+max_retries = 2
+retry_wait_time = 2
 timeout = 20
 include_fragments = "full"
 cache = false
+
+exclude = [
+  # xdaforums.com answers automated clients with 403 Forbidden; the thread exists for browsers.
+  '^https://xdaforums\.com/',
+  # Amazon retail storefronts answer automated clients with 503; the product pages exist for browsers.
+  '^https://www\.amazon\.[a-z.]+/',
+  # Actions artifacts expire after the retention period and then 404; link the run (actions/runs/<id>) instead.
+  '^https://github\.com/[^/]+/[^/]+/actions/runs/[0-9]+/artifacts/',
+]
