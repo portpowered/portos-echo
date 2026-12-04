@@ -1,4 +1,4 @@
-use std::{io::Write, net::IpAddr, process::Stdio, time::Duration};
+use std::{io::Write, net::IpAddr, path::Path, process::Stdio, time::Duration};
 
 use echo_boot::{
     ChildStatus, ClockStatus, Digest, Family, HostOps, Identity, Log, Result, Role, Selection, Slot, Stop,
@@ -10,7 +10,7 @@ use tokio::{
 };
 
 use super::{
-    firewall_io::{FirewallIo, WifiProbe},
+    firewall_io::{self, FirewallIo, WifiProbe},
     jobs::Jobs,
     launcher,
     layout_io::{self, Layout},
@@ -64,6 +64,64 @@ impl Android {
             terminate: terminate.map_err(|_| "watch boot termination")?,
             shutdown: false,
         })
+    }
+
+    /// Hands the firewall to the writer of `bin/current` while that is another
+    /// release than this process (ADR 0039, writer follows current). Init
+    /// starts the writer from `bin/boot`, which after an update is the
+    /// retained release, one behind `bin/current`.
+    /// Returns `true` on shutdown. `false` means this process writes instead:
+    /// `bin/current` is this release or fails the slot checks, or its writer
+    /// ended, as a crashing release's writer does.
+    pub(super) fn follow_current_firewall(&mut self) -> bool {
+        let Ok((program, current)) = layout_io::candidate(Slot::Current) else {
+            return false;
+        };
+        if !firewall_io::other_release(&current, Path::new("/proc/self/exe")) {
+            return false;
+        }
+        drop(current);
+        self.run_writer(&program)
+    }
+
+    /// Runs `program boot firewall` until it ends or this process is asked to
+    /// shut down. The child takes the writer lock itself; this process holds
+    /// nothing while it runs.
+    pub(super) fn run_writer(&mut self, program: &Path) -> bool {
+        let mut command = launcher::program(program);
+        command.args(["boot", "firewall"]).stdin(Stdio::null());
+        let mut command = tokio::process::Command::from(command);
+        command.kill_on_drop(true);
+        let spawned = {
+            let _runtime = self.signals.enter();
+            command.spawn()
+        };
+        let Ok(mut child) = spawned else {
+            let _ = writeln!(
+                std::io::stderr(),
+                "echo-bridge boot: current firewall writer did not start"
+            );
+            return false;
+        };
+        let ended = self.signals.block_on(async {
+            tokio::select! {
+                biased;
+                _ = self.interrupt.recv() => None,
+                _ = self.terminate.recv() => None,
+                status = child.wait() => Some(status),
+            }
+        });
+        let Some(status) = ended else {
+            self.shutdown = true;
+            let _ = self.signals.block_on(child.kill());
+            return true;
+        };
+        let status = status.map_or_else(|_| "unknown".to_owned(), |status| status.to_string());
+        let _ = writeln!(
+            std::io::stderr(),
+            "echo-bridge boot: current firewall writer ended ({status}); boot writer takes over"
+        );
+        false
     }
 
     fn child(&mut self, role: Role) -> &mut Option<RoleChild> {
@@ -225,5 +283,88 @@ impl HostOps for Android {
 
     fn exec_enabled(&mut self) -> bool {
         self.exec_wanted
+    }
+}
+
+/// T3: the firewall service hands the writer to `bin/current`, and takes it
+/// back when that writer ends.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+
+    use echo_boot::HostOps as _;
+
+    use super::{Android, firewall_io};
+
+    fn script(dir: &Path, body: &str) -> std::path::PathBuf {
+        let path = dir.join("current");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn t3_firewall_follows_another_release_and_not_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let boot = dir.path().join("boot");
+        fs::write(&boot, b"release A").unwrap();
+        fs::hard_link(&boot, dir.path().join("previous")).unwrap();
+        fs::write(dir.path().join("current"), b"release B").unwrap();
+        let open = |name: &str| fs::File::open(dir.path().join(name)).unwrap();
+        assert!(firewall_io::other_release(&open("current"), &boot));
+        assert!(!firewall_io::other_release(&open("previous"), &boot));
+        assert!(!firewall_io::other_release(
+            &open("current"),
+            &dir.path().join("missing")
+        ));
+    }
+
+    #[test]
+    fn t3_firewall_runs_the_current_writer_with_boot_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("args");
+        let body = format!("echo \"$* PATH=$PATH HOME=$HOME\" > '{}'", out.display());
+        let mut host = Android::open(false).unwrap();
+        assert!(!host.run_writer(&script(dir.path(), &body)));
+        assert!(!host.shutdown());
+        assert_eq!(
+            fs::read_to_string(out).unwrap(),
+            "boot firewall PATH=/system/bin:/system/xbin:/vendor/bin HOME=\n"
+        );
+    }
+
+    #[test]
+    fn t3_firewall_takes_over_when_the_current_writer_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = Android::open(false).unwrap();
+        assert!(!host.run_writer(&script(dir.path(), "exit 3")));
+        assert!(!host.run_writer(&dir.path().join("missing")));
+        assert!(!host.shutdown());
+    }
+
+    #[test]
+    fn t3_firewall_shutdown_stops_the_current_writer() {
+        use rustix::process::{Signal, getpid, kill_process};
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        // Boot's PATH names Android directories, so the host tools go by path.
+        let body = format!(
+            "echo $$ > '{0}.new' && /bin/mv '{0}.new' '{0}' && exec /bin/sleep 30",
+            pid_file.display()
+        );
+        let program = script(dir.path(), &body);
+        let mut host = Android::open(false).unwrap();
+        let watcher = pid_file.clone();
+        let signaller = std::thread::spawn(move || {
+            while !watcher.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            kill_process(getpid(), Signal::TERM).unwrap();
+        });
+        assert!(host.run_writer(&program));
+        signaller.join().unwrap();
+        assert!(host.shutdown());
+        let child = fs::read_to_string(pid_file).unwrap();
+        assert!(!Path::new("/proc").join(child.trim()).exists());
     }
 }

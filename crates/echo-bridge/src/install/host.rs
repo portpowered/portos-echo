@@ -23,7 +23,7 @@ use super::{
     Action, android,
     files::{self, Files},
     payload, transaction,
-    transaction::lifecycle::Lifecycle,
+    transaction::lifecycle::{Lifecycle, SUPERVISOR_SERVICE},
 };
 
 #[path = "host/egress.rs"]
@@ -148,6 +148,14 @@ impl Lifecycle for android::Android {
 
     fn restore_boot_effects(&mut self, _files: &Files<'_>) -> Result<()> {
         self.restore_alexa()
+    }
+
+    fn restart_service(&mut self, name: &'static str) -> Result<()> {
+        // Holding the boot lock keeps init's supervisor out until resume.
+        if self.supervisor.is_some() && name == SUPERVISOR_SERVICE {
+            return Ok(());
+        }
+        self.restart(name)
     }
 }
 

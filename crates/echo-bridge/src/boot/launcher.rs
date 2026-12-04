@@ -34,13 +34,19 @@ pub(super) fn require_root() -> Result<()> {
 }
 
 pub(super) fn command(action: &str) -> Command {
-    let mut command = Command::new("/proc/self/exe");
+    let mut command = program(Path::new("/proc/self/exe"));
+    command.args(["__boot-launch", action, &std::process::id().to_string()]);
+    command
+}
+
+/// `program` with boot's fixed Android environment and nothing inherited.
+pub(super) fn program(program: &Path) -> Command {
+    let mut command = Command::new(program);
     command
         .env_clear()
         .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
         .env("ANDROID_ROOT", "/system")
-        .env("ANDROID_DATA", "/data")
-        .args(["__boot-launch", action, &std::process::id().to_string()]);
+        .env("ANDROID_DATA", "/data");
     command
 }
 

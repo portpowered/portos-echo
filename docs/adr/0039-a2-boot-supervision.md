@@ -174,6 +174,34 @@ it. The T5 egress check ([design section 6.4](../design/2026-12-02-a2ui-screen.m
 confirms no Amazon update host is contacted. If one is, the answer is a drop for that one uid, not the old
 lock.
 
+## Writer follows current amendment (2026-12-04)
+
+Init starts the firewall writer once per boot, from `bin/boot`, and an update re-links `bin/boot` to the
+retained release ([ADR 0041](0041-a2-rooted-install.md)), so `bin/boot` trails `bin/current` by one release.
+The 5037 drop therefore reached the Echo only after a second update and a manual
+`setprop ctl.restart portos_echo_fw`; until then the writer ran a file an earlier update had freed.
+
+`boot firewall` now hands the writer to `bin/current` whenever that passes the slot checks and is another file
+than the running executable. It runs `bin/current boot firewall` as a child and waits; the child takes the
+writer lock as before. When the child ends for any reason other than this process's own shutdown, as a writer
+that crashes does, this process takes the lock and writes with its own rules, the retained release's, until it
+is restarted. The init hook is unchanged.
+
+After a committed update or rollback the installer restarts each A2 service init reports running, while the
+supervisor is still parked: `portos_echo_fw` first, then `portos_echo`, each with `ctl.restart`. The writer
+then hands over to the new `bin/current`, and the supervisor runs the release `bin/boot` now links, so the
+check before the roles start is the retained release's. Writer and check are adjacent releases, the pairing
+the two-step rule above already requires, and never a supervisor left from an older boot. A failed or
+unknown restart keeps the processes that were running; the rotation stays committed. An installer that holds
+the boot lock because no supervisor was running does not restart the supervisor.
+
+What this keeps: the supervisor that judges an update is still the release that already ran. What it changes:
+a new release's writer runs before that release has proved itself. A writer that ends hands back as above. A
+writer that hangs, or installs a table the retained check rejects, holds the roles down until a rollback, which
+restarts the writer from the restored release. The two-step rule and its T3 pairings guard against shipping
+the second. The hand-over is code in `bin/boot`, so it starts once this release is `bin/boot`, after the next
+update. Until then the installer's restart runs the retained release's writer: a fresh process, but its rules.
+
 ## Deferred
 
 - The bounded first-start wait replaces the fork's indefinite wait for a

@@ -204,6 +204,9 @@ fn rotate(
         layout::CURRENT
     };
     let _ = files::link_boot(&p.bin, boot);
+    // The rules of the release now in `bin/current` take force without a
+    // reboot. A failure keeps the running services; the rotation committed.
+    let _ = super::restart_boot_services(ops);
     // Only a committed rotation frees a retired asset, and only when no
     // release left in `bin` needs it. A failure or crash here keeps the asset,
     // which the next rotation frees; the rotation itself already succeeded.
