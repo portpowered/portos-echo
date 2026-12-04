@@ -266,6 +266,7 @@ mod tests {
             apps(&mut config, mode);
             let observed: std::collections::BTreeMap<_, _> = config.config_overrides.iter().cloned().collect();
             assert_eq!(observed.len(), config.config_overrides.len(), "one value per key");
+            assert_eq!(observed.get("features.plugins").map(String::as_str), Some("false"));
             (
                 observed.get("features.apps").cloned(),
                 observed.get("apps._default.default_tools_approval_mode").cloned(),

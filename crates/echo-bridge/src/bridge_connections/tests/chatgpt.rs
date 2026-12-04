@@ -1,12 +1,8 @@
 //! T3: `ChatGPT` connectors on a fake directory: which source a name takes,
 //! linking through the screen's QR code until `app/list` says linked, the
 //! timeout, turning one off on the Echo, approval and the spoken list.
-use super::super::{
-    driver::ConnectionDriver,
-    tools::{ConnectionSource, ConnectionTool},
-};
-use super::fake::{DOCS, THREAD, World, chatgpt_world, edit, pump, world};
-use super::manage::driver;
+use super::super::tools::{ConnectionSource, ConnectionTool};
+use super::fake::{DOCS, THREAD, World, chatgpt_world, edit, world};
 use echo_config::{ApprovalMode, EntrySource, SettingsConnection};
 use echo_screen_contract::UiState;
 use serde_json::{Value, json};
@@ -30,11 +26,18 @@ fn saved_app(id: &str, name: &str) -> SettingsConnection {
     }
 }
 
-fn idle(driver: &ConnectionDriver) -> bool {
-    !driver.waiting()
+/// Let the paused clock reach the owner's next due time (a check or the
+/// deadline) and run what the driver would run then. Returns whether a
+/// link still waits.
+async fn tick(world: &mut World) -> bool {
+    let due = world.owner().deadline().expect("nothing is due");
+    tokio::time::sleep_until(due).await;
+    let owner = world.owner.as_mut().unwrap();
+    owner.expire(&mut world.app).await;
+    owner.waiting()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn name_resolves_portos_then_chatgpt_then_device() {
     let mut world = chatgpt_world(None, LOGIN).await;
     let owner = world.owner();
@@ -45,6 +48,7 @@ async fn name_resolves_portos_then_chatgpt_then_device() {
     // A saved device entry pins its service to the device.
     world.save_list(vec![SettingsConnection {
         name: "notion".into(),
+        source: Some(EntrySource::Device),
         ..Default::default()
     }]);
     assert_eq!(world.owner().source("Notion", None), ConnectionSource::Device);
@@ -61,7 +65,7 @@ async fn name_resolves_portos_then_chatgpt_then_device() {
     assert_eq!(world.app.seen[0].params["forceRefetch"], true);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn chatgpt_source_absent_in_api_key_mode() {
     let mut world = world(None, LOGIN).await;
     world.app.directory = vec![listed("connector_gmail", "Gmail", true)];
@@ -79,16 +83,8 @@ async fn chatgpt_source_absent_in_api_key_mode() {
     assert_eq!(edit(&world.app.last("config/batchWrite").params, "apps"), None);
 }
 
-#[tokio::test]
-async fn connect_chatgpt_shows_install_url_and_polls_until_linked() {
-    let mut world = chatgpt_world(None, LOGIN).await;
-    world.app.directory = vec![
-        listed("connector_gmail", "Gmail", false),
-        listed("connector_drive", "Google Drive", false),
-    ];
-    world.app.links = Some(("connector_gmail".into(), 3));
-    world.app.installed =
-        vec![json!({"id": "connector_gmail", "runtimeName": "Gmail", "enabled": true, "callable": true})];
+/// Connect Gmail, not linked yet: the install link is on screen only.
+async fn connect_gmail(world: &mut World) {
     let result = world.call(ConnectionTool::Connect, json!({"name": "gmail"})).await;
     assert!(!result.is_error);
     let text = World::text(&result);
@@ -111,13 +107,27 @@ async fn connect_chatgpt_shows_install_url_and_polls_until_linked() {
         (&rows[0]["name"], &rows[0]["source"]),
         (&json!("connector_gmail"), &json!("chatgpt"))
     );
+}
 
-    let (mut driver, _requests) = driver(&mut world);
-    assert!(driver.waiting());
-    pump(&mut driver, &mut world.app, idle).await;
+#[tokio::test(start_paused = true)]
+async fn connect_chatgpt_shows_install_url_and_polls_until_linked() {
+    let mut world = chatgpt_world(None, LOGIN).await;
+    world.app.directory = vec![
+        listed("connector_gmail", "Gmail", false),
+        listed("connector_drive", "Google Drive", false),
+    ];
+    world.app.links = Some(("connector_gmail".into(), 4));
+    world.app.installed =
+        vec![json!({"id": "connector_gmail", "runtimeName": "Gmail", "enabled": true, "callable": true})];
+    connect_gmail(&mut world).await;
+    // Linked at the third check.
+    assert!(tick(&mut world).await);
+    assert!(tick(&mut world).await);
+    assert!(!tick(&mut world).await);
     assert_eq!(
         world.app.methods(),
         [
+            "app/list",
             "app/list",
             "app/list",
             "app/list",
@@ -153,16 +163,18 @@ async fn connect_chatgpt_shows_install_url_and_polls_until_linked() {
     assert!(!world.trace_text().contains(INSTALL));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn connect_chatgpt_times_out_with_same_account_hint() {
-    let mut world = chatgpt_world(None, Duration::from_millis(150)).await;
+    // Checks every 100 ms: at 100 and 200, then the deadline at 300.
+    let mut world = chatgpt_world(None, Duration::from_millis(300)).await;
     world.app.directory = vec![listed("connector_gmail", "Gmail", false)];
     world.call(ConnectionTool::Connect, json!({"name": "Gmail"})).await;
-    let (mut driver, _requests) = driver(&mut world);
-    pump(&mut driver, &mut world.app, idle).await;
+    assert!(tick(&mut world).await);
+    assert!(tick(&mut world).await);
+    assert!(!tick(&mut world).await);
     let methods = world.app.methods();
     assert!(
-        methods.iter().filter(|method| **method == "app/list").count() >= 2,
+        methods.iter().filter(|method| **method == "app/list").count() == 3,
         "{methods:?}"
     );
     assert!(!methods.contains(&"config/batchWrite"), "{methods:?}");
@@ -177,10 +189,10 @@ async fn connect_chatgpt_times_out_with_same_account_hint() {
         (&rows[0]["reason"], &rows[0]["source"]),
         (&json!("timeout"), &json!("chatgpt"))
     );
-    assert_eq!(world.saved(), []);
+    assert_eq!(world.saved(), Vec::<SettingsConnection>::new());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn disconnect_chatgpt_disables_and_says_unlink_in_chatgpt() {
     let mut world = chatgpt_world(None, LOGIN).await;
     world.save_list(vec![saved_app("connector_gmail", "Gmail")]);
@@ -216,7 +228,7 @@ async fn disconnect_chatgpt_disables_and_says_unlink_in_chatgpt() {
     assert!(world.app.methods().contains(&"app/installed"));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn list_trims_directory_for_speech() {
     let mut world = chatgpt_world(None, LOGIN).await;
     let mut directory = vec![
@@ -224,7 +236,7 @@ async fn list_trims_directory_for_speech() {
         listed("connector_drive", "Google Drive", false),
         listed("connector_spoof", "Spoof Mail", true),
     ];
-    directory.extend((0..5).map(|index| listed(&format!("connector_{index}"), &format!("Other {index}"), false)));
+    directory.extend((0..197).map(|index| listed(&format!("connector_{index}"), &format!("Other {index}"), false)));
     world.app.directory = directory;
     let mut off = saved_app("connector_spoof", "Spoof Mail");
     off.enabled = Some(false);
@@ -246,7 +258,7 @@ async fn list_trims_directory_for_speech() {
     );
     let text = World::text(&result);
     assert!(
-        text.contains("Gmail through ChatGPT connected") && text.ends_with("ChatGPT has 5 more connectors."),
+        text.contains("Gmail through ChatGPT connected") && text.ends_with("ChatGPT has 197 more connectors."),
         "{text}"
     );
     assert!(!text.contains("https://"));

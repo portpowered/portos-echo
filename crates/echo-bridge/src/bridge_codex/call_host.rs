@@ -8,7 +8,7 @@ use std::path::Path;
 use tokio::time::{Instant, timeout_at};
 mod connections;
 pub(super) use connections::thread_settings;
-pub(crate) use connections::{CURATED_APPS, config_edits, server_entry};
+pub(crate) use connections::{CURATED_APPS, config_edits};
 
 #[derive(Clone)]
 pub struct HostOptions<'a> {

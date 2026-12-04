@@ -42,11 +42,12 @@ impl Connections {
     pub(super) fn saved_chatgpt(&self, spoken: &str) -> Option<ChatGptApp> {
         let apps = self.base.saved_chatgpt_apps().unwrap_or_default();
         let name = normal(spoken);
-        let at = |matches: &dyn Fn(&ChatGptApp) -> bool| apps.iter().position(matches);
-        at(&|app| app.display_name.to_lowercase() == name)
-            .or_else(|| at(&|app| app_namespace(&app.display_name) == app_namespace(spoken)))
-            .or_else(|| at(&|app| app.id == spoken.trim()))
-            .map(|index| apps[index].clone())
+        let slug = app_namespace(spoken);
+        apps.iter()
+            .find(|app| app.display_name.to_lowercase() == name)
+            .or_else(|| apps.iter().find(|app| app_namespace(&app.display_name) == slug))
+            .or_else(|| apps.iter().find(|app| app.id == spoken.trim()))
+            .cloned()
     }
 
     /// Link a `ChatGPT` connector, or turn a linked one back on here. A name
@@ -71,24 +72,34 @@ impl Connections {
         let (id, display) = (entry.id.clone(), entry.name.clone());
         if entry.accessible {
             let was_off = !entry.enabled || self.saved_chatgpt(&id).is_some_and(|saved| !saved.enabled);
-            if self.save_chatgpt(&id, &display, None).is_err() || self.render(app, None).await.is_err() {
-                return refused(format!("{display} could not be saved."));
-            }
-            refresh(app, &id).await;
-            self.record(
-                "connection.connect",
-                json!({"name": id, "source": "chatgpt", "linked": true}),
-            );
-            self.saved_to_last_good();
-            return said(if was_off {
-                format!("{display} is on again.")
-            } else {
-                format!("{display} is already connected through ChatGPT.")
-            });
+            return Box::pin(self.keep_linked(app, &id, &display, was_off)).await;
         }
         let Some(url) = entry.install_url.clone().filter(|url| url.starts_with("https://")) else {
             return refused(format!("ChatGPT gives no link for {display}."));
         };
+        Box::pin(self.begin_link(app, id, display, url)).await
+    }
+
+    /// A connector the account already has: keep it, on, here.
+    async fn keep_linked(&mut self, app: &mut impl AppServer, id: &str, display: &str, was_off: bool) -> ToolResult {
+        if self.save_chatgpt(id, display, None).is_err() || self.render(app, None).await.is_err() {
+            return refused(format!("{display} could not be saved."));
+        }
+        refresh(app, id).await;
+        self.record(
+            "connection.connect",
+            json!({"name": id, "source": "chatgpt", "linked": true}),
+        );
+        self.saved_to_last_good();
+        said(if was_off {
+            format!("{display} is on again.")
+        } else {
+            format!("{display} is already connected through ChatGPT.")
+        })
+    }
+
+    /// Show the connector's install link and wait for the account to have it.
+    async fn begin_link(&mut self, app: &mut impl AppServer, id: String, display: String, url: String) -> ToolResult {
         let replaced = self.abandon(app, "replaced").await.is_some();
         let Ok(expires) = crate::bridge_time::now().duration_since(UNIX_EPOCH) else {
             if replaced {

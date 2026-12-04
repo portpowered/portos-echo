@@ -127,7 +127,7 @@ async fn request<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     io.wait_reply(&request).await.map_err(crate::bridge_codex::rpc_error)
 }
 
-pub(crate) fn server_entry(connection: &Connection) -> McpServerEntry {
+fn server_entry(connection: &Connection) -> McpServerEntry {
     McpServerEntry {
         name: connection.name.clone(),
         url: connection.url.clone(),

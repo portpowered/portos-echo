@@ -160,7 +160,7 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
     world_in(LiveMode::ApiKey, address, timeout).await
 }
 
-/// The same owner signed in with `ChatGPT`, checking links every 20 ms.
+/// The same owner signed in with `ChatGPT`, checking links every 100 ms.
 pub(super) async fn chatgpt_world(address: Option<&'static str>, timeout: Duration) -> World {
     world_in(LiveMode::Chatgpt, address, timeout).await
 }
@@ -187,7 +187,7 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
         phone_port,
         codex_port,
         timeout,
-        poll: Duration::from_millis(20),
+        poll: Duration::from_millis(100),
         address: Arc::new(move || address.map(String::from).ok_or(Error::Unavailable)),
     };
     let saves = Arc::new(AtomicU32::new(0));
