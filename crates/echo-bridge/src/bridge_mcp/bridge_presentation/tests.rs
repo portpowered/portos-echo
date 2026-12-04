@@ -391,6 +391,45 @@ async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_i
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_connect_qr_and_its_outcome_cover_a_face_at_once_and_end_it() {
+    let qr = UiState::Connect {
+        attempt_id: "connect-1".into(),
+        service: "Notion".into(),
+        authorization_url: "http://127.0.0.1:1/authorize".into(),
+        expires_at_unix: 1800,
+        muted: false,
+    };
+    let done = UiState::ConnectDone {
+        service: "Notion".into(),
+        connected: true,
+        muted: false,
+    };
+    for (cover, until) in [(qr, None), (done, Some(later(3_000)))] {
+        let (send, mut receive) = mpsc::channel(8);
+        let screen = Presentation::new(Some(send));
+        screen.publish(UiState::Speaking).unwrap();
+        assert!(screen.show_emotion(emotion(), later(4_000)).unwrap());
+        screen.connect(Some(cover.clone()), until).unwrap();
+        let shown: Vec<_> = std::iter::from_fn(|| receive.try_recv().ok()).collect();
+        assert_eq!(shown, [UiState::Speaking, emotion(), cover.clone()], "covers at once");
+        assert_eq!(*screen.faces().borrow(), Face::Hidden);
+        // While it covers, no face and no turn activity draws over it.
+        assert!(!screen.show_emotion(emotion(), later(4_000)).unwrap(), "{cover:?}");
+        screen.thinking().unwrap();
+        assert!(receive.try_recv().is_err(), "{cover:?}");
+        // Once it is gone, the face never comes back.
+        if until.is_some() {
+            tokio::time::advance(std::time::Duration::from_millis(3_000)).await;
+            screen.expire_emotion().unwrap();
+        } else {
+            screen.connect(None, None).unwrap();
+        }
+        assert_eq!(receive.try_recv().unwrap(), UiState::Thinking, "{cover:?}");
+        assert!(receive.try_recv().is_err(), "{cover:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_fresh_wake_ends_the_face_and_listens_at_once() {
     let (send, mut receive) = mpsc::channel(8);
     let screen = Presentation::new(Some(send));

@@ -190,7 +190,11 @@ impl Presentation {
             return Ok(());
         }
         current.activity = Activity::State(UiState::Thinking);
-        if current.openai.is_none() && current.overlay.is_none() && current.emotion.is_none() {
+        if current.openai.is_none()
+            && current.connect.is_none()
+            && current.overlay.is_none()
+            && current.emotion.is_none()
+        {
             self.send(UiState::Thinking)?;
         }
         Ok(())
@@ -229,7 +233,7 @@ impl Presentation {
         if until.is_some() {
             self.emotion_changed.notify_one();
         }
-        self.send(current.visible())
+        self.show(&mut current)
     }
 
     /// The screen's cancel; only the attempt on screen is passed on.

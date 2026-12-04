@@ -111,7 +111,7 @@ async fn request(
     loop {
         tokio::select! {
             result = &mut answer => return result.unwrap(),
-            outgoing = tokio::time::timeout(Duration::from_secs(5), driver.next()) => match outgoing.unwrap() {
+            outgoing = driver.next() => match outgoing {
                 Outgoing::Request { method, params } => {
                     let reply = world.app.request(&method, params).await;
                     driver.reply(reply);
@@ -130,11 +130,11 @@ async fn cancel_action_from_screen_cancels() {
         unreachable!("no QR code on screen");
     };
     let (mut driver, _requests) = driver(&mut world);
-    // A stale attempt's cancel is ignored.
+    // A stale attempt's cancel never reaches the driver.
+    let cancels = world.presentation.connect_cancels();
     world.presentation.cancel_connect("connect-0-stale").unwrap();
-    let idle = |driver: &ConnectionDriver| !driver.waiting();
-    let pumped = tokio::time::timeout(Duration::from_millis(200), pump(&mut driver, &mut world.app, idle));
-    assert!(pumped.await.is_err());
+    assert!(!cancels.has_changed().unwrap());
+    assert!(driver.waiting());
     assert!(world.codex_quiet());
     world.presentation.cancel_connect(&attempt_id).unwrap();
     pump(&mut driver, &mut world.app, |driver| !driver.waiting()).await;

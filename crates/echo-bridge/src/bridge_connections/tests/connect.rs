@@ -139,14 +139,18 @@ async fn connect_success_saves_last_good() {
 
 #[tokio::test]
 async fn connect_timeout_cancels_through_codex_listener() {
-    let mut world = world(Some(ADDRESS), Duration::from_millis(200)).await;
+    let mut world = world(Some(ADDRESS), Duration::from_secs(30)).await;
     let result = connect(&mut world, json!({"name": "notion"})).await;
     assert!(World::text(&result).contains("1 minute."));
+    // The clock stands still only between the two checks: the cancel below
+    // is real loopback IO with its own deadlines.
+    tokio::time::pause();
     let owner = world.owner.as_mut().unwrap();
     // Before its deadline nothing ends.
     owner.expire(&mut world.app).await;
     assert!(world.owner().waiting());
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::resume();
     let owner = world.owner.as_mut().unwrap();
     owner.expire(&mut world.app).await;
     assert_eq!(world.codex_line().await, denial());

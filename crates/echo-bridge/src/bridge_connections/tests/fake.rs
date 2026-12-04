@@ -237,10 +237,7 @@ impl World {
 
     /// The next request line the Codex listener got.
     pub(super) async fn codex_line(&mut self) -> String {
-        tokio::time::timeout(Duration::from_secs(5), self.codex.recv())
-            .await
-            .unwrap()
-            .unwrap()
+        self.codex.recv().await.unwrap()
     }
 
     pub(super) fn codex_quiet(&mut self) -> bool {
@@ -263,19 +260,17 @@ pub(super) fn denial() -> String {
 }
 
 /// Act as the call for the driver until `done` holds: start each request on
-/// the fake app server and hand its reply back. The driver's work may finish
-/// with nothing more to send, so `done` is checked between short polls too.
+/// the fake app server and hand its reply back. `done` is checked after every
+/// step, so work that finishes with nothing more to send is seen too.
 pub(super) async fn pump(driver: &mut ConnectionDriver, app: &mut FakeApp, done: impl Fn(&ConnectionDriver) -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while !done(driver) {
-        assert!(tokio::time::Instant::now() < deadline, "the driver never got there");
-        match tokio::time::timeout(Duration::from_millis(20), driver.next()).await {
-            Ok(Outgoing::Request { method, params }) => {
+        match driver.step().await {
+            Some(Outgoing::Request { method, params }) => {
                 let reply = app.request(&method, params).await;
                 driver.reply(reply);
             }
-            Ok(Outgoing::Login(name)) => app.await_login(name.as_deref()),
-            Err(_) => (),
+            Some(Outgoing::Login(name)) => app.await_login(name.as_deref()),
+            None => (),
         }
     }
 }

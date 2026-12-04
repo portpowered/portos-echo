@@ -140,51 +140,60 @@ impl ConnectionDriver {
     /// Cancellation safe: the work is retained across dropped polls.
     pub(crate) async fn next(&mut self) -> Outgoing {
         loop {
-            if self.work.is_none()
-                && let Some((name, success)) = self.completed.pop_front()
-            {
-                self.start(|mut owner, mut app| async move {
-                    owner.login_completed(&mut app, &name, success).await;
-                    owner
-                });
-                continue;
-            }
-            let idle = self.work.is_none();
-            let deadline = self.owner.as_ref().and_then(Connections::deadline);
-            tokio::select! {
-                biased;
-                sent = self.outgoing.recv() => match sent {
-                    Some(Sent::Request { method, params, reply }) => {
-                        self.in_flight = Some(reply);
-                        return Outgoing::Request { method, params };
-                    }
-                    Some(Sent::Login(name)) => return Outgoing::Login(name),
-                    None => std::future::pending().await,
-                },
-                owner = finished(&mut self.work) => {
-                    self.work = None;
-                    self.owner = Some(owner);
-                },
-                request = received(&mut self.requests), if idle => match request {
-                    Some(request) => self.start(|mut owner, mut app| async move {
-                        owner.handle(&mut app, request).await;
-                        owner
-                    }),
-                    None => self.requests = None,
-                },
-                () = until(deadline), if idle => self.start(|mut owner, mut app| async move {
-                    owner.expire(&mut app).await;
-                    owner
-                }),
-                cancel = cancelled(&mut self.cancels), if idle => match cancel {
-                    Some(id) => self.start(|mut owner, mut app| async move {
-                        owner.cancel_from_screen(&mut app, &id).await;
-                        owner
-                    }),
-                    None => self.cancels = None,
-                },
+            if let Some(outgoing) = self.step().await {
+                return outgoing;
             }
         }
+    }
+
+    /// One turn of [`Self::next`]: `None` when work started or finished
+    /// instead of something for the call.
+    pub(super) async fn step(&mut self) -> Option<Outgoing> {
+        if self.work.is_none()
+            && let Some((name, success)) = self.completed.pop_front()
+        {
+            self.start(|mut owner, mut app| async move {
+                owner.login_completed(&mut app, &name, success).await;
+                owner
+            });
+            return None;
+        }
+        let idle = self.work.is_none();
+        let deadline = self.owner.as_ref().and_then(Connections::deadline);
+        tokio::select! {
+            biased;
+            sent = self.outgoing.recv() => match sent {
+                Some(Sent::Request { method, params, reply }) => {
+                    self.in_flight = Some(reply);
+                    return Some(Outgoing::Request { method, params });
+                }
+                Some(Sent::Login(name)) => return Some(Outgoing::Login(name)),
+                None => std::future::pending().await,
+            },
+            owner = finished(&mut self.work) => {
+                self.work = None;
+                self.owner = Some(owner);
+            },
+            request = received(&mut self.requests), if idle => match request {
+                Some(request) => self.start(|mut owner, mut app| async move {
+                    owner.handle(&mut app, request).await;
+                    owner
+                }),
+                None => self.requests = None,
+            },
+            () = until(deadline), if idle => self.start(|mut owner, mut app| async move {
+                owner.expire(&mut app).await;
+                owner
+            }),
+            cancel = cancelled(&mut self.cancels), if idle => match cancel {
+                Some(id) => self.start(|mut owner, mut app| async move {
+                    owner.cancel_from_screen(&mut app, &id).await;
+                    owner
+                }),
+                None => self.cancels = None,
+            },
+        }
+        None
     }
 
     /// The call is ending: finish the running work without its IO, then end
