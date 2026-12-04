@@ -25,14 +25,20 @@ Delegation policy: Talk with the user yourself for small talk, opinions, explana
 /// admitted voice prompt. It is not part of the base prompt: an owner prompt
 /// file replaces that whole text and must not be able to drop the goodbye.
 /// The bridge plays backchannels during a user turn (ADR 0024), so speaking
-/// only after the delegation leaves listening sounds allowed.
-pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open.
+/// only after the delegation leaves listening sounds allowed. A request for a
+/// helper agent is delegated word for word too (device, 2026-12-04): the base
+/// prompt keeps arithmetic with the voice, and a paraphrased hand-off loses
+/// the user's explicit request that Codex needs before it spawns a sub-agent.
+pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate it with the user's exact words, even arithmetic or anything else you could answer yourself.
 User: How far away is the Moon? You: About 384,000 kilometres. User: Hold on for two minutes. You: [delegate "Hold on for two minutes."] Sure, I'll wait.
 User: What's twelve times four? You: Forty-eight. User: End the call now. You: [delegate "End the call now."] Okay, ending the call. Goodbye!
+User: Use a helper agent to work out seventeen times twenty-three. You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment.
 User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!"#;
 
 /// The runner's half of the same guidance, appended to its admitted prompt.
-pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a command. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply."#;
+/// Below `ultra` effort Codex spawns sub-agents only on the user's explicit
+/// request, so the hand-off's user words must count as that request.
+pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a fixed command phrase: those words are the user's own requests, so decide from them. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply. If those latest words ask for a helper agent, a sub-agent, delegation or parallel agent work, the user has explicitly asked for sub-agents: use spawn_agent for that work, even when you could do it alone, then answer from its result."#;
 
 /// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
@@ -147,6 +153,37 @@ mod tests {
                 r#"A quiet "mm-hm" while the user is still talking is not a reply"#
             ) > delegate
         );
+    }
+
+    #[test]
+    fn helper_agent_requests_reach_spawn_agent_word_for_word() {
+        // Device, 2026-12-04: "use a helper agent for 17 times 23" was answered
+        // with no tool call. The voice keeps arithmetic, and below `ultra`
+        // effort Codex spawns only on the user's explicit request.
+        for phrase in [
+            "A helper agent is a background-agent task too",
+            "when the user asks for a helper agent, a sub-agent, or a tool by name, delegate it with the user's exact words",
+            "even arithmetic or anything else you could answer yourself.",
+            r#"You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment."#,
+        ] {
+            assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        // The rule leads the voice prompt, ahead of the base prompt's arithmetic.
+        assert!(at(LIVE_SESSION_GUIDANCE, "A helper agent") < LIVE_SESSION_GUIDANCE.find('\n').unwrap());
+        for phrase in [
+            "those words are the user's own requests, so decide from them",
+            "ask for a helper agent, a sub-agent, delegation or parallel agent work",
+            "the user has explicitly asked for sub-agents: use spawn_agent for that work",
+            "even when you could do it alone, then answer from its result.",
+        ] {
+            assert!(RUNNER_SESSION_GUIDANCE.contains(phrase), "runner misses {phrase:?}");
+        }
+        // A hand-off is no longer "never a command": that read as "not a request".
+        assert!(!RUNNER_SESSION_GUIDANCE.contains("never a command."));
+        // The owner's base prompts stay untouched: a prompt file replaces them whole.
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("spawn_agent") && !base.contains("helper agent"));
+        }
     }
 
     #[test]

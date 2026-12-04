@@ -168,6 +168,12 @@ async fn remote(
             && voice.contains("first delegate it to the background agent")
             && voice.contains(r#"A quiet "mm-hm" while the user is still talking is not a reply"#)
     );
+    // A helper-agent request joins either owner file too: word for word from
+    // the voice, and as the explicit request Codex needs before spawn_agent.
+    assert!(
+        runner.contains("the user has explicitly asked for sub-agents: use spawn_agent for that work")
+            && voice.contains("A helper agent is a background-agent task too")
+    );
     let advertised: Vec<_> = catalog.as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
     assert_eq!(advertised.iter().filter(|name| **name == "end_session").count(), 1);
     for method in ["thread/start", "thread/realtime/start", "thread/realtime/stop"] {
