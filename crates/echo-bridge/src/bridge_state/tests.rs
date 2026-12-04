@@ -17,6 +17,9 @@ use std::{
 const CHATGPT_AUTH: &[u8] = b"{\"auth_mode\":\"chatgpt\",\"tokens\":{\"access_token\":\"synthetic-unit-session\"}}\n";
 const API_AUTH: &[u8] = b"{\"auth_mode\":\"api_key\",\"OPENAI_API_KEY\":\"synthetic-unit-key\"}\n";
 const GRANT: &[u8] = b"{\"version\":1,\"grant\":{\"access_token\":\"synthetic-unit-grant\"}}\n";
+const MCP_CREDENTIALS: &[u8] = b"{\"spoof\":{\"access_token\":\"synthetic-unit-mcp\"}}\n";
+const TLS_CERT: &[u8] = b"synthetic unit certificate\n";
+const TLS_KEY: &[u8] = b"synthetic unit key\n";
 
 struct Install {
     _root: tempfile::TempDir,
@@ -63,6 +66,20 @@ impl Install {
         Layout::new(&self.config(), &BridgeConfig::load(self.config()).unwrap())
     }
 
+    /// The token store and the TLS pair as a first connect leaves them, owner-only.
+    fn connect(&self) {
+        let credentials = self.private.join("codex-home/.credentials.json");
+        fs::write(&credentials, MCP_CREDENTIALS).unwrap();
+        let tls = self.private.join("connect-tls");
+        fs::create_dir_all(&tls).unwrap();
+        fs::write(tls.join("cert.pem"), TLS_CERT).unwrap();
+        fs::write(tls.join("key.pem"), TLS_KEY).unwrap();
+        for file in [&credentials, &tls.join("cert.pem"), &tls.join("key.pem")] {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::set_permissions(&tls, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     fn run(&self, words: &[&str]) -> Result<String, Error> {
         let mut args: Vec<String> = words.iter().map(ToString::to_string).collect();
         args.insert(1, "--config".into());
@@ -95,9 +112,11 @@ fn layout_keys_follow_the_private_directory_and_the_mode() {
             ("portos_grant", "portos"),
             ("chatgpt_auth", "codex-home/auth.json"),
             ("codex_installation", "codex-home/installation_id"),
+            ("mcp_credentials", "codex-home/.credentials.json"),
             ("live_credential", "live.json"),
             ("settings", "home/settings.toml"),
             ("prompts", "home/prompts"),
+            ("connect_tls", "connect-tls"),
         ]
     );
     let chatgpt = Install::new("chatgpt");
@@ -277,4 +296,90 @@ fn state_arguments_are_checked_before_anything_is_read() {
         install.run(&["restore", "--last-good"]),
         Err(Error::State("state: no such set"))
     );
+}
+
+#[test]
+fn layout_lists_mcp_credentials_and_connect_tls() {
+    let install = Install::new("chatgpt");
+    let layout = install.layout();
+    let credentials = layout.entry(Item::McpCredentials).unwrap();
+    assert_eq!(credentials.key, "codex-home/.credentials.json");
+    assert_eq!(credentials.live, install.private.join("codex-home/.credentials.json"));
+    assert!(!Item::McpCredentials.directory());
+    assert_eq!(Item::McpCredentials.live_mode(), 0o600);
+    let tls = layout.entry(Item::ConnectTls).unwrap();
+    assert_eq!(tls.key, "connect-tls");
+    assert_eq!(tls.live, install.private.join("connect-tls"));
+    assert!(Item::ConnectTls.directory());
+    assert_eq!(Item::ConnectTls.live_mode(), 0o600);
+
+    let mut config = BridgeConfig::load(install.config()).unwrap();
+    config.codex.home = None;
+    let without_home = Layout::new(&install.config(), &config);
+    assert!(without_home.entry(Item::McpCredentials).is_none());
+    assert!(without_home.entry(Item::ConnectTls).is_some());
+}
+
+#[test]
+fn snapshot_and_restore_round_trip_connection_state() {
+    let install = Install::new("chatgpt");
+    install.connect();
+    let snapshot = install.run(&["snapshot", "--tag", "connected"]).unwrap();
+    assert!(
+        snapshot.starts_with("snapshot connected: ")
+            && snapshot.contains(",mcp_credentials,")
+            && snapshot.ends_with(",connect_tls\n"),
+        "{snapshot}"
+    );
+    let set = install.private.join("snapshots/connected");
+    assert_eq!(mode(&set.join("codex-home/.credentials.json")), 0o600);
+    assert_eq!(mode(&set.join("connect-tls")), 0o700);
+    assert_eq!(mode(&set.join("connect-tls/key.pem")), 0o600);
+    let listed = install.run(&["list"]).unwrap();
+    assert!(!listed.contains("synthetic"), "{listed}");
+
+    let credentials = install.private.join("codex-home/.credentials.json");
+    let tls = install.private.join("connect-tls");
+    fs::write(&credentials, b"{}").unwrap();
+    fs::remove_dir_all(&tls).unwrap();
+    let restored = install.run(&["restore", "--tag", "connected"]).unwrap();
+    assert!(
+        restored.contains(" mcp_credentials ") && restored.ends_with(" connect_tls\n"),
+        "{restored}"
+    );
+    assert!(!restored.contains("synthetic"), "{restored}");
+    assert!(
+        fs::read(&credentials).unwrap() == MCP_CREDENTIALS,
+        "token store differs"
+    );
+    assert!(
+        fs::read(tls.join("cert.pem")).unwrap() == TLS_CERT,
+        "certificate differs"
+    );
+    assert!(fs::read(tls.join("key.pem")).unwrap() == TLS_KEY, "key differs");
+    assert_eq!(mode(&credentials), 0o600);
+    assert_eq!(mode(&tls), 0o700);
+    assert_eq!(mode(&tls.join("cert.pem")), 0o600);
+    assert_eq!(mode(&tls.join("key.pem")), 0o600);
+}
+
+#[test]
+fn missing_credentials_file_is_not_an_error() {
+    let install = Install::new("chatgpt");
+    let layout = install.layout();
+    for item in [Item::McpCredentials, Item::ConnectTls] {
+        assert!(store_io::read_live(layout.entry(item).unwrap()).unwrap().is_none());
+    }
+    let snapshot = install.run(&["snapshot", "--tag", "unconnected"]).unwrap();
+    assert!(
+        !snapshot.contains("mcp_credentials") && !snapshot.contains("connect_tls"),
+        "{snapshot}"
+    );
+    let restored = install.run(&["restore", "--tag", "unconnected"]).unwrap();
+    assert!(
+        !restored.contains("mcp_credentials") && !restored.contains("connect_tls"),
+        "{restored}"
+    );
+    assert!(!install.private.join("codex-home/.credentials.json").exists());
+    assert!(!install.private.join("connect-tls").exists());
 }
