@@ -1,8 +1,7 @@
-use std::process::ExitCode;
-
 use super::super::{Action, report_install, transaction::lifecycle::Lifecycle};
 use super::*;
 use echo_boot::layout;
+use std::process::ExitCode;
 
 mod bridge_only;
 mod device_roles;
@@ -198,6 +197,7 @@ fn t3_a2_device_lifecycle_public_rotation_releases_park_and_honors_reboot() {
     assert_eq!(fixture.host.calls.last().map(String::as_str), Some("resume"));
     assert!(!fixture.path(format!("{START}/private/run/stop")).exists());
     seed_selection(fixture.root.path(), "current", false, 0);
+    stage_upgrade(&fixture, "0.2.1"); // the update moved the staged candidate into the slots
     let calls = fixture.host.calls.len();
     assert_eq!(
         public_action(&mut fixture, update, true),
