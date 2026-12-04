@@ -3,8 +3,8 @@
   "packs": [
     {
       "name": "dots",
-      "version": "1.5.0",
-      "sha256": "3924bc666a8c153359417932ac5204d240025cc4ed2f5d692c5bda6ac05793d8",
+      "version": "1.6.0",
+      "sha256": "fa54c9dfc4f1a20ace59736df623f89d80fc823034bde3748a40fc9b5259476f",
       "license": "Apache-2.0",
       "source_tag": "v0.1.1"
     },

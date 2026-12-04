@@ -78,6 +78,7 @@ test-unit-python:
 	python -B tests/test_companion_holds.py
 	python -B tests/test_screen_pack_css.py
 	python -B tests/test_screenpacks_carry.py
+	python -B tests/test_dots_faces.py
 	python -B -m unittest discover -v -s scripts -p test_codex_release.py
 	python -B -m unittest discover -v -s scripts -p test_package_cache.py
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
