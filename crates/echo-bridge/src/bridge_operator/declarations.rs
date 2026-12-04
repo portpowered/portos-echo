@@ -95,10 +95,26 @@ mod tests {
     /// default under the same hosts and exec role, short of the pending tools.
     /// Neither declares code mode's `exec` or `wait`: the Echo has no code-mode
     /// host, the one difference from Codex on `x86_64` Linux.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_echo_declares_codex_defaults_short_of_the_pending_tools() -> Result<(), Error> {
-        let echo = names(&declarations(Switches::Echo).await?);
-        let codex = names(&declarations(Switches::CodexDefaults).await?);
+    #[test]
+    fn the_echo_declares_codex_defaults_short_of_the_pending_tools() -> Result<(), Error> {
+        // As the CLI reads them, on one thread, with a large stack:
+        // embedded Codex startup overflows a test thread's in debug builds.
+        let read = |switches| {
+            std::thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|_| Error::Unavailable)?;
+                    runtime.block_on(Box::pin(declarations(switches)))
+                })
+                .map_err(|_| Error::Unavailable)?
+                .join()
+                .map_err(|_| Error::Unavailable)?
+        };
+        let echo = names(&read(Switches::Echo)?);
+        let codex = names(&read(Switches::CodexDefaults)?);
         let missing: Vec<_> = codex.difference(&echo).map(String::as_str).collect();
         let extra: Vec<_> = echo.difference(&codex).map(String::as_str).collect();
         assert_eq!(
