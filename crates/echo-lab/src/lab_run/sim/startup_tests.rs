@@ -165,10 +165,10 @@ fn run_budget_adds_one_allowance_per_declared_restart_cycle() {
             .join(name);
         crate::lab_validate::load(path.to_str().unwrap()).unwrap()
     };
-    // M1 declares 10 bridge and 10 hassmic-host restart cycles; M3 none.
+    // M1 declares 10 bridge and 10 hassmic-host restart cycles, of which sim runs 3 each; M3 none.
     let m1 = scenario("m1-hassmic-bridge.yaml");
     let m3 = scenario("m3-full-duplex.yaml");
-    assert_eq!(super::run_budget(&[m1]), std::time::Duration::from_secs(320));
+    assert_eq!(super::run_budget(&[m1]), std::time::Duration::from_secs(180));
     assert_eq!(super::run_budget(&[m3]), std::time::Duration::from_secs(120));
     assert_eq!(super::run_budget(&[]), std::time::Duration::from_secs(120));
 }

@@ -3,6 +3,15 @@ use super::super::{process, world::World};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// The most cycles one `restart` step runs under `--driver sim`. A scenario declares the count the
+/// device driver runs in full at T5 (M1: 10 per process); owner decision 2026-12-04 (B5).
+pub const SIM_CYCLES: u64 = 3;
+
+/// The cycles the sim driver runs for a step that declares `declared`.
+pub fn sim_cycles(declared: u64) -> u64 {
+    declared.min(SIM_CYCLES)
+}
+
 async fn identity(world: &mut World) -> Result<u64, String> {
     let host = world.host.as_mut().ok_or("restart: missing host")?;
     host.send(&json!({"action":"identity"})).await?;

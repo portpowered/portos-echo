@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 18
+last modified: 2026, december, 4
 status: active; every change follows these rules
 ---
 
@@ -66,6 +66,8 @@ check exists, the coordinator checks it by hand.
   simulator devices and a test principal. T5 is the operator-run hardware bench (plan section 8.1).
 - **One scenario, many drivers.** A milestone's scenario file is the same for `sim`, `cloud` and `device`; only the
   driver changes.
+  Owner exception (2026-12-04, B5): `--driver sim` runs at most 3 cycles of a `restart` step; `device` runs the
+  declared count (M1: 10) (`decisions.md`).
 - **Component T3 tests may run without echo-lab.** A crate's own socket or process tests (a fake peer, a mock
   OAuth server, the pinned `hassmic-host`) live in the crate and run under `make test-unit` or `make test-sim`. Each
   is named or documented as T3, uses only 127.0.0.1 and local processes, waits on readiness rather than fixed sleeps,
