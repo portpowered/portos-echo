@@ -18,7 +18,7 @@ SESSION_TOOLS = [
          'name': {'type': 'string', 'enum': ['happy', 'sad', 'angry', 'surprised', 'laughing', 'love', 'confused',
                                              'sleepy', 'wink', 'thinking']},
          'duration_ms': {'type': 'integer', 'minimum': 500, 'maximum': 8000,
-                         'description': 'Milliseconds the face shows, 500 to 8000; default 2400.'}},
+                         'description': 'Milliseconds the face shows, 500 to 8000; default 4000.'}},
                      'required': ['name'], 'additionalProperties': False}},
 ]
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]

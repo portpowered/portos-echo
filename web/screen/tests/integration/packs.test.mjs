@@ -496,7 +496,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
     const frames = await page.evaluate(() => window.screenFrames);
     assert.deepEqual(
         frames.map((frame) => frame.seq),
-        Array.from({ length: 8 }, (_, i) => i + 1),
+        Array.from({ length: 9 }, (_, i) => i + 1),
     );
     console.log(
         `F25 production: ${sources.join(" -> ")}; happy once -> idle; unknown -> frames; MP4 decoded; reloads=5; restart_requests=0; checksum refused; same page/server alive`,

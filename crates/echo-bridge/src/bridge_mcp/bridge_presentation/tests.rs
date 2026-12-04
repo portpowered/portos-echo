@@ -328,6 +328,9 @@ async fn a_face_holds_through_ordinary_activity_and_reveals_the_latest_at_its_de
     assert!(receive.try_recv().is_err());
 }
 
+/// Puts something that outranks a face on the screen.
+type Cover = fn(&Presentation, UiState) -> Result<(), Error>;
+
 #[tokio::test(start_paused = true)]
 async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_it() {
     let approval = UiState::Approval {
@@ -352,7 +355,6 @@ async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_i
         expires_at_unix: 1800,
         muted: false,
     };
-    type Cover = fn(&Presentation, UiState) -> Result<(), Error>;
     let cases: [(UiState, Cover); 5] = [
         (error, |screen, state| screen.publish(state)),
         (link.clone(), |screen, state| screen.publish(state)),
