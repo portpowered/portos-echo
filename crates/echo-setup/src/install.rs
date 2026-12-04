@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod a2;
 pub mod api_key;
+pub(crate) mod bridge_config;
 mod disk_preflight;
 mod policy;
 mod reclaim;
@@ -346,7 +347,7 @@ fn local_inputs(options: &Options) -> Result<Option<Secret<String>>> {
     let key = api_key::read(path)?;
     if let Some(config) = &options.config {
         let raw = fs::read_to_string(config).map_err(|_| Failure("config_unreadable"))?;
-        if api_key::project(&raw)?.0 != api_key::AuthMode::ApiKey {
+        if bridge_config::BridgeConfig::parse(&raw)?.live()?.0 != api_key::AuthMode::ApiKey {
             return Err(Failure("api_key_config_mode_chatgpt"));
         }
     }
