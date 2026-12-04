@@ -105,6 +105,7 @@ impl Screen {
             echo_screen_server::serve_with_wifi(bind, Secret::new(token.into()), input, settings, camera, wifi)
                 .await
                 .map_err(|_| Error::Screen)?;
+        server.set_clock(config.clock).await;
         let a2ui = A2ui::new(server.a2ui(), config.surface_idle_seconds);
         let screen = Self {
             mute: Arc::default(),

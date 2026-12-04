@@ -37,7 +37,11 @@ fn connect_round_trips() -> Result<(), Box<dyn Error>> {
     for (state, wire) in cases {
         round_trip(&state, wire)?;
         round_trip(
-            &ScreenFrame { seq: 7, state },
+            &ScreenFrame {
+                seq: 7,
+                state,
+                hide_clock: false,
+            },
             &format!(r#"{{"seq":7,"state":{wire}}}"#),
         )?;
     }

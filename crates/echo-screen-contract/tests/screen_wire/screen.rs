@@ -1,20 +1,22 @@
 use super::*;
 
 #[test]
-fn settings_v2_screen_captions_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
+fn settings_v2_screen_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     use echo_screen_contract::settings_v2::{
         CaptionReadingsV2 as Readings, ScreenPatchV2, ScreenValuesV2, SettingsPatchV2,
     };
     use serde_json::{Value, from_value, json, to_value};
 
     let body = |screen| json!({"version":2,"settings":{"screen":screen}});
-    for (screen, captions, readings) in [
-        (json!({"captions":false}), Some(false), None),
-        (json!({"caption_readings":"off"}), None, Some(Readings::Off)),
+    for (screen, captions, readings, clock) in [
+        (json!({"captions":false}), Some(false), None, None),
+        (json!({"caption_readings":"off"}), None, Some(Readings::Off), None),
+        (json!({"clock":false}), None, None, Some(false)),
         (
-            json!({"captions":true,"caption_readings":"auto"}),
+            json!({"captions":true,"caption_readings":"auto","clock":true}),
             Some(true),
             Some(Readings::Auto),
+            Some(true),
         ),
     ] {
         let wire = body(screen.clone());
@@ -25,6 +27,7 @@ fn settings_v2_screen_captions_patch_is_sparse_and_strict() -> Result<(), Box<dy
             Some(ScreenPatchV2 {
                 captions,
                 caption_readings: readings,
+                clock,
             })
         );
         assert_eq!(to_value(patch)?, wire);
@@ -38,14 +41,20 @@ fn settings_v2_screen_captions_patch_is_sparse_and_strict() -> Result<(), Box<dy
         json!({"caption_readings":"on"}),
         json!({"caption_readings":"Auto"}),
         json!({"caption_linger_ms":2500}),
+        json!({"clock":Value::Null}),
+        json!({"clock":"off"}),
     ] {
         assert!(from_value::<SettingsPatchV2>(body(screen)).is_err());
     }
+    let values = |clock| ScreenValuesV2 {
+        captions: true,
+        caption_readings: Readings::Auto,
+        clock,
+    };
     round_trip(
-        &ScreenValuesV2 {
-            captions: true,
-            caption_readings: Readings::Auto,
-        },
-        r#"{"captions":true,"caption_readings":"auto"}"#,
-    )
+        &values(false),
+        r#"{"captions":true,"caption_readings":"auto","clock":false}"#,
+    )?;
+    assert!(from_value::<ScreenValuesV2>(json!({"captions":true,"caption_readings":"auto"})).is_err());
+    Ok(())
 }

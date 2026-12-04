@@ -87,8 +87,37 @@ fn all_states_and_nested_frames() -> Result<(), Box<dyn Error>> {
     for (state, wire) in states().into_iter().chain(payload_states()) {
         round_trip(&state, wire)?;
         let frame_wire = format!(r#"{{"seq":7,"state":{wire}}}"#);
-        round_trip(&ScreenFrame { seq: 7, state }, &frame_wire)?;
+        round_trip(
+            &ScreenFrame {
+                seq: 7,
+                state,
+                hide_clock: false,
+            },
+            &frame_wire,
+        )?;
     }
+    Ok(())
+}
+
+/// Settings turned the clock off: the frame says so; otherwise the field is
+/// absent, so a frame from before the setting reads as shown.
+#[test]
+fn a_frame_hides_the_clock_only_when_settings_say_so() -> Result<(), Box<dyn Error>> {
+    let frame = |hide_clock| ScreenFrame {
+        seq: 7,
+        state: UiState::Connected,
+        hide_clock,
+    };
+    round_trip(
+        &frame(true),
+        r#"{"seq":7,"state":{"state":"connected"},"hide_clock":true}"#,
+    )?;
+    round_trip(&frame(false), r#"{"seq":7,"state":{"state":"connected"}}"#)?;
+    assert_eq!(
+        serde_json::from_str::<ScreenFrame>(r#"{"seq":7,"state":{"state":"connected"},"hide_clock":false}"#)?,
+        frame(false)
+    );
+    assert!(serde_json::from_str::<ScreenFrame>(r#"{"seq":7,"state":{"state":"connected"},"hide_clock":1}"#).is_err());
     Ok(())
 }
 
@@ -157,6 +186,7 @@ fn text_and_integer_boundaries() -> Result<(), Box<dyn Error>> {
             }
             preserved(&ScreenFrame {
                 seq: n,
+                hide_clock: false,
                 state: UiState::Muted,
             })?;
         }

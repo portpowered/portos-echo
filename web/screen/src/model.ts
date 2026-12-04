@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 0b5aba7c511d8efb5a86474c8cc05c01a5f6fe6c2a90634d445966822ef7c124
+// Schema SHA-256: 025dc9fda8b8beb3c693424dc626d183a51082f0ac148206597b6ddab26ecdc3
 export type UiState =
     | { state: "ready"; message: string }
     | { state: "connecting" }
@@ -66,7 +66,7 @@ export type UiAction =
     | { action: "cancel_open_ai_signin"; attempt_id: string }
     | { action: "renew_open_ai_signin"; attempt_id: string }
     | { action: "cancel_connect"; attempt_id: string };
-export type ScreenFrame = { seq: bigint; state: UiState };
+export type ScreenFrame = { seq: bigint; state: UiState; hide_clock?: boolean };
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
 export type CaptionEvent = {
     sent_ms: bigint;
@@ -213,7 +213,12 @@ export const models = {
         ],
     },
     ScreenFrame: {
-        fields: { seq: { type: "u64" }, state: { ref: "UiState" } },
+        fields: {
+            seq: { type: "u64" },
+            state: { ref: "UiState" },
+            hide_clock: { type: "boolean" },
+        },
+        optional: ["hide_clock"],
     },
     MouthBatch: {
         fields: {

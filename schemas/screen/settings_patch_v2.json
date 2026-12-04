@@ -204,6 +204,10 @@
         },
         "captions": {
           "type": "boolean"
+        },
+        "clock": {
+          "description": "Show the clock and the date; applies at once, with no restart.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

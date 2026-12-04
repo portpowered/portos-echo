@@ -21,6 +21,7 @@ fn pack_config(home: &tempfile::TempDir, packs: Vec<echo_config::ScreenPackDownl
             caption_readings: echo_config::CaptionReadings::Auto,
             caption_linger_ms: 2500,
             surface_idle_seconds: 300,
+            clock: true,
         },
         ..base
     }

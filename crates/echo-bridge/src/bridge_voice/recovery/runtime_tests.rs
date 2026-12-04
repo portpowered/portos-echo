@@ -197,6 +197,7 @@ async fn screen(directory: &Path) -> Screen {
         caption_readings: echo_config::CaptionReadings::Auto,
         caption_linger_ms: 2500,
         surface_idle_seconds: 300,
+        clock: true,
     }))
     .await
     .unwrap()

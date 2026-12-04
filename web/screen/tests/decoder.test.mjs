@@ -106,3 +106,19 @@ test("an optional field decodes when present, is left out when absent and keeps 
         ),
     );
 });
+test("a frame hides the clock only when Settings turned it off", () => {
+    const state = '{"state":"ready","message":"Ready"}';
+    assert.equal(decodeFrame(frame(1, state)).hide_clock, undefined);
+    assert.equal(
+        decodeFrame(`{"seq":1,"state":${state},"hide_clock":true}`).hide_clock,
+        true,
+    );
+    assert.equal(
+        decodeFrame(`{"seq":1,"state":${state},"hide_clock":false}`).hide_clock,
+        false,
+    );
+    for (const value of ["null", '"yes"', "1"])
+        assert.throws(() =>
+            decodeFrame(`{"seq":1,"state":${state},"hide_clock":${value}}`),
+        );
+});

@@ -21,7 +21,11 @@ async function patches(page) {
 test("settings V2 caption toggles send only the changed screen leaves", async (t) => {
     const page = await open(
         t,
-        withCaptions({ captions: true, caption_readings: "auto" }),
+        withCaptions({
+            captions: true,
+            caption_readings: "auto",
+            clock: true,
+        }),
         200,
         { context: { viewport: { width: 960, height: 600 } } },
     );
@@ -64,7 +68,11 @@ test("settings V2 caption toggles send only the changed screen leaves", async (t
 test("settings V2 shows saved caption values and keeps an edit after a failed save", async (t) => {
     const page = await open(
         t,
-        withCaptions({ captions: false, caption_readings: "off" }),
+        withCaptions({
+            captions: false,
+            caption_readings: "off",
+            clock: true,
+        }),
     );
     await section(page, "Captions").tap();
     const shown = page.getByRole("checkbox", { name: "Show captions" });
@@ -87,10 +95,17 @@ test("settings V2 omits captions without a screen value and refuses invalid ones
     await section(page, "OpenAI").waitFor();
     assert.equal(await section(page, "Captions").count(), 0);
     for (const screen of [
-        { captions: "true", caption_readings: "auto" },
-        { captions: true, caption_readings: "on" },
-        { captions: true },
-        { captions: true, caption_readings: "auto", caption_linger_ms: 1 },
+        { captions: "true", caption_readings: "auto", clock: true },
+        { captions: true, caption_readings: "on", clock: true },
+        { captions: true, clock: true },
+        { captions: true, caption_readings: "auto" },
+        { captions: true, caption_readings: "auto", clock: "true" },
+        {
+            captions: true,
+            caption_readings: "auto",
+            clock: true,
+            caption_linger_ms: 1,
+        },
     ]) {
         const page = await open(t, withCaptions(screen));
         assert.equal(

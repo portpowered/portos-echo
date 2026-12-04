@@ -138,6 +138,12 @@ kept clear of them and takes their space; the gear stays shown and kept clear. T
 they come back at once, with the current time, when the surface closes or a covering state steps it aside. The
 e2e rubric expects a text surface to hide exactly the clock and the date.
 
+On 2026-12-04 the owner asked: "we should enable a setting btw for hiding the clock/time as when we're doing
+recordings its easier to not have it on there". Settings has a Clock section with "Show clock and date", on by
+default, saved as `screen.clock` in `settings.toml`. Off, the pack's clock and date and the page's own clock
+never show, in any state. A save needs no restart: the screen server marks each `ScreenFrame` with `hide_clock`
+and republishes the current one at once ([configuration](../configuration.md#configuration-reference)).
+
 On 2026-12-04 the owner asked for faces as a product feature: "allow it to make faces like angry/smile/etc,
 this should technically just be another tool". The bridge now offers the delegated runner `show_emotion`.
 This retires M6's spoof-only scope.

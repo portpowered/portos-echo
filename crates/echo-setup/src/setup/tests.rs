@@ -118,6 +118,7 @@ fn refuses_control_codes_url_credentials_queries_redirect_origins_and_prompt_tra
     ] {
         let frame = ScreenFrame {
             seq: 1,
+            hide_clock: false,
             state: UiState::Ready {
                 message: message.into(),
             },
@@ -132,6 +133,7 @@ fn refuses_control_codes_url_credentials_queries_redirect_origins_and_prompt_tra
 fn project(state: Value) -> Result<Option<super::Prompt>> {
     let frame = ScreenFrame {
         seq: 1,
+        hide_clock: false,
         state: serde_json::from_value(state).map_err(|_| Failure("fixture"))?,
     };
     prompt::project(frame, Provider::Portos, 100)

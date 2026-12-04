@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*_v{1,2}.json by tools/screen-schema.mjs.
-// Schema SHA-256: 631fd113636f0380b5c1dac84e404fca8c5a1b36457469ea31cb7dc78f7c2d94
+// Schema SHA-256: 4a88fceba47df9f637aa4a371a796fdf493b18f55b4a2344a40a5c6f00f3ee68
 export type AgentValuesV1 = {
     daily_request_cap: DailyCapV1;
     max_tool_calls: number;
@@ -127,6 +127,7 @@ export type PortosToolV2 =
 export type ScreenValuesV2 = {
     captions: boolean;
     caption_readings: CaptionReadingsV2;
+    clock: boolean;
 };
 export type SettingsValuesV2 = {
     voice: VoiceValuesV1;
@@ -176,6 +177,7 @@ export type PortosPermissionsPatchV2 = {
 export type ScreenPatchV2 = {
     caption_readings?: CaptionReadingsV2;
     captions?: boolean;
+    clock?: boolean;
 };
 export type SettingsFieldsV2 = {
     agent?: AgentPatchV2;

@@ -25,7 +25,11 @@ fn openai_recovery_messages_round_trip() -> Result<(), Box<dyn Error>> {
     ] {
         round_trip(&state, wire)?;
         round_trip(
-            &ScreenFrame { seq: 7, state },
+            &ScreenFrame {
+                seq: 7,
+                state,
+                hide_clock: false,
+            },
             &format!(r#"{{"seq":7,"state":{wire}}}"#),
         )?;
     }

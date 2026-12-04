@@ -55,6 +55,7 @@ fn committed_example_loads_with_all_expected_values() {
             caption_readings: echo_config::CaptionReadings::Auto,
             caption_linger_ms: 2500,
             surface_idle_seconds: 300,
+            clock: true,
         },
         audit: AuditConfig {
             log_dir: "logs/audit".into(),
