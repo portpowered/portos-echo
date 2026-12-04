@@ -196,6 +196,7 @@ export function mediaStage(
         let frame: number | undefined;
         const valid = () => !stopped && generation === own;
         const reveal = () => {
+            video.onseeked = null;
             if (!valid()) return;
             const previous = front !== -1 && front !== index;
             video.hidden = false;
@@ -212,19 +213,23 @@ export function mediaStage(
             front = index;
             shownPath = path;
             revealed();
-            // A clip plays only once it is in view, so a busy page can delay
-            // it but never show it from partway through.
-            void video.play().catch(() => {
-                if (valid()) failed();
-            });
+        };
+        // A busy page can let the hidden clip run on before its first frame
+        // is delivered: start it over and show it once its start is ready.
+        const rewind = () => {
+            frame = undefined;
+            if (!valid()) return;
+            video.onseeked = reveal;
+            video.currentTime = 0;
         };
         video.onloadeddata = () => {
             if (!valid()) return;
-            if (video.requestVideoFrameCallback) {
-                frame = video.requestVideoFrameCallback(reveal);
-                // A paused clip presents its first frame only on a seek.
-                video.currentTime = 0;
-            } else reveal();
+            if (video.requestVideoFrameCallback)
+                frame = video.requestVideoFrameCallback(rewind);
+            else reveal();
+            void video.play().catch(() => {
+                if (valid()) failed();
+            });
         };
         video.onended = () => {
             if (valid()) ended(playback.ticket);
@@ -239,6 +244,7 @@ export function mediaStage(
         video.load();
         cancel = () => {
             video.onloadeddata = video.onended = video.onerror = null;
+            video.onseeked = null;
             if (frame !== undefined) video.cancelVideoFrameCallback(frame);
         };
     }
