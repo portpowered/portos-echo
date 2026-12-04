@@ -26,6 +26,8 @@ pub struct SettingsHost {
     launch_scopes: Vec<String>,
     permissions: PortosPermissions,
     muse: settings_muse::MuseSettings,
+    /// Boot removed a stored `codex.voice`; traced once by the service.
+    voice_removed: bool,
 }
 
 /// The only voice Settings reports or accepts. The wire still carries
@@ -59,7 +61,9 @@ impl SettingsHost {
     ) -> Result<Self, SettingsError> {
         PromptKind::Voice.validate(&prompts.voice)?;
         PromptKind::Runner.validate(&prompts.runner)?;
-        let store = SettingsStore::open(base, overlay)?;
+        let mut store = SettingsStore::open(base, overlay)?;
+        // A failed removal keeps the file; the next boot tries again.
+        let voice_removed = store.drop_stored_voice().unwrap_or(false);
         let launch_scopes = store.effective().mcp.scopes.clone();
         let permissions = PortosPermissions::new(store.effective(), store.overlay.manages_portos());
         Ok(Self {
@@ -70,7 +74,13 @@ impl SettingsHost {
             prompts,
             warnings,
             restart_pending: false,
+            voice_removed,
         })
+    }
+
+    /// Whether boot removed a stored `codex.voice`, reported only once.
+    pub(super) fn take_voice_removed(&mut self) -> bool {
+        std::mem::take(&mut self.voice_removed)
     }
 
     /// An older screen may still send its voice; only `default`, a no-op, is accepted.

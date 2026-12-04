@@ -375,3 +375,51 @@ fn screen_pack_activation_confirms_its_own_replacement_after_sync_failure() {
     assert!(!store.uncertain);
     assert_eq!(files(&store.home), ["settings.toml"]);
 }
+
+/// Owner, 2026-12-04: boot removes a stored `codex.voice` once, keeps every
+/// other key, drops an emptied `[codex]`, and leaves what the loader refuses.
+#[test]
+fn stored_voice_is_removed_once_and_every_other_key_stays() {
+    let (root, mut store) = setup();
+    let path = store.home.join("settings.toml");
+    assert!(!store.drop_stored_voice().unwrap());
+    let table = |text: &str| text.parse::<toml::Table>().unwrap();
+    for (stored, kept) in [
+        (
+            "[voice]\nsession_listen_seconds=42\n[codex]\nvoice='alloy'\n",
+            "[voice]\nsession_listen_seconds=42\n",
+        ),
+        (
+            "codex.voice='alloy'\ncodex.delegate_model='synthetic'\n",
+            "[codex]\ndelegate_model='synthetic'\n",
+        ),
+        (
+            "codex = { voice = 'alloy' }\n[agent]\ndaily_request_cap=3\n",
+            "[agent]\ndaily_request_cap=3\n",
+        ),
+    ] {
+        fs::write(&path, stored).unwrap();
+        assert!(store.drop_stored_voice().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(table(&text), table(kept));
+        #[cfg(unix)]
+        assert_eq!(mode(&path), 0o600);
+        assert!(!store.drop_stored_voice().unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+    fs::write(&path, "codex.voice = \n").unwrap();
+    assert!(!store.drop_stored_voice().unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "codex.voice = \n");
+    #[cfg(unix)]
+    {
+        let other = root.path().join("untouched");
+        fs::write(&other, "codex.voice = 'alloy'\n").unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(!store.drop_stored_voice().unwrap());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "codex.voice = 'alloy'\n");
+    }
+    let _ = root;
+    assert!(!store.uncertain);
+    assert_eq!(files(&store.home), ["settings.toml"]);
+}

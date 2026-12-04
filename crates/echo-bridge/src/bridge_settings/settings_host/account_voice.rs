@@ -203,7 +203,7 @@ impl AccountVoice {
             if state.taken {
                 return false;
             }
-            taken = state.job.clone();
+            taken.clone_from(&state.job);
             state.taken = taken.is_some();
             state.taken
         });
@@ -358,16 +358,16 @@ pub(crate) async fn prepare(
 pub(crate) fn admit(
     operation: SettingsOperation,
     picked: Option<Result<(), &'static str>>,
-) -> Result<SettingsOperation, SettingsReply> {
+) -> Result<SettingsOperation, Box<SettingsReply>> {
     match (operation, picked) {
-        (SettingsOperation::Save(_), Some(Err(message))) => Err(SettingsReply::Invalid(SettingsErrorV1 {
+        (SettingsOperation::Save(_), Some(Err(message))) => Err(Box::new(SettingsReply::Invalid(SettingsErrorV1 {
             version: SettingsVersionV1,
             message: message.into(),
-        })),
-        (_, Some(Err(message))) => Err(SettingsReply::InvalidV2(SettingsErrorV2 {
+        }))),
+        (_, Some(Err(message))) => Err(Box::new(SettingsReply::InvalidV2(SettingsErrorV2 {
             version: SettingsVersionV2,
             message: message.into(),
-        })),
+        }))),
         (SettingsOperation::Save(mut patch), Some(Ok(()))) => {
             if let Some(codex) = &mut patch.settings.codex {
                 codex.voice = UNAVAILABLE.into();

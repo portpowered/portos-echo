@@ -151,6 +151,12 @@ impl SettingsService {
     }
 
     pub(crate) fn with_trace(mut self, trace: crate::bridge_trace::Trace) -> Self {
+        if self.host.take_voice_removed() {
+            // No value: the removed voice is the account owner's choice.
+            let _ = trace
+                .clone()
+                .record("settings.voice_removed", None, serde_json::json!({}));
+        }
         self.trace = Some(trace);
         self
     }
@@ -238,7 +244,7 @@ impl SettingsService {
                                 request.commit(|operation| {
                                     let operation = match account_operation(account.as_ref(), &host, operation, picked) {
                                         Ok(operation) => operation,
-                                        Err(reply) => return reply,
+                                        Err(reply) => return *reply,
                                     };
                                     let current = current_grant();
                                     let view = view.for_owner(grant.as_ref(), current.as_ref());
@@ -288,10 +294,10 @@ fn account_operation(
     host: &SettingsHost,
     operation: SettingsOperation,
     picked: Option<Result<(), &'static str>>,
-) -> Result<SettingsOperation, SettingsReply> {
+) -> Result<SettingsOperation, Box<SettingsReply>> {
     let operation = match (account, operation) {
-        (Some(account), SettingsOperation::OpenAiSnapshot) => return Err(account.snapshot(host.api_key())),
-        (Some(account), SettingsOperation::OpenAiOperation(request)) => return Err(account.start(request)),
+        (Some(account), SettingsOperation::OpenAiSnapshot) => return Err(Box::new(account.snapshot(host.api_key()))),
+        (Some(account), SettingsOperation::OpenAiOperation(request)) => return Err(Box::new(account.start(request))),
         (_, operation) => operation,
     };
     account_voice::admit(operation, picked)

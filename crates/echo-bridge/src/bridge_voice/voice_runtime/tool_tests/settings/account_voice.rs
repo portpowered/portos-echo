@@ -1,6 +1,7 @@
 //! T3: the `ChatGPT` account's voice through real Settings HTTP and a fake app
 //! server. Owner, 2026-12-04: boot and a stored `codex.voice` never write the
-//! account voice; one explicit Settings pick writes it exactly once.
+//! account voice; one explicit Settings pick writes it exactly once. Boot
+//! removes the stored `codex.voice` from settings.toml.
 use super::*;
 
 const READ: &str = "account/voiceSettings/read";
@@ -11,7 +12,7 @@ async fn t3_account_voice_is_written_only_by_an_explicit_settings_pick() {
     let fixture = Fixture::new(Scenario::StoredVoice);
     let mut startup = settings_startup(&fixture, None);
     let raw = "[codex]\nvoice = 'himari'\n[voice]\nsession_listen_enabled = false\n";
-    let home = &startup.base.home.as_ref().unwrap().dir;
+    let home = startup.base.home.as_ref().unwrap().dir.clone();
     std::fs::write(home.join("settings.toml"), raw).unwrap();
     startup.overlay = echo_config::SettingsOverlay::from_toml_str(raw).unwrap();
     startup.config = startup.overlay.apply_to(&startup.base).unwrap();
@@ -49,12 +50,24 @@ async fn t3_account_voice_is_written_only_by_an_explicit_settings_pick() {
     .unwrap();
     assert!(!result.unwrap().restart_requested);
     assert_eq!(voice_requests(&fixture), [1, 1]);
+    // Boot removed the stored voice once, kept the rest and traced no value.
+    let settings = std::fs::read_to_string(home.join("settings.toml")).unwrap();
+    let table = |text: &str| text.parse::<toml::Table>().unwrap();
+    assert_eq!(
+        table(&settings),
+        table(
+            "[voice]
+session_listen_enabled = false
+"
+        )
+    );
     assert_eq!(fixture.peer.parameters(WRITE), json!({"voice":"maple"}));
     // The call itself still sends no voice: the account's voice applies.
     assert_eq!(fixture.peer.parameters("thread/realtime/start").get("voice"), None);
     let event = |name: &str| events(&path, name);
     assert_eq!(event("voice_settings.read"), [json!({"outcome":"ok","listed":2})]);
     assert_eq!(event("voice_settings.write"), [json!({"outcome":"ok","voice":"maple"})]);
+    assert_eq!(event("settings.voice_removed"), [json!({})]);
     assert_eq!(event("call.realtime_start_sent")[0]["voice_source"], "account");
     fixture.released(1);
 }

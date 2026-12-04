@@ -49,8 +49,8 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
 - Voice and OpenAI use `voice.session_listen_enabled`, `voice.session_listen_seconds`,
   `codex.web_search`, `codex.delegate_model`, `codex.delegate_effort` and `codex.delegate_speed`
   (a stored legacy `codex.delegate_fast` still loads; the next save writes `delegate_speed`).
-  A `codex.voice` an earlier release saved still loads, is ignored with one settings warning, and is not
-  written back by the next save.
+  A `codex.voice` an earlier release saved still loads and is ignored with one settings warning; the bridge
+  then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
 - Agent settings include `agent.daily_request_cap`
   and the `notes` and `prompts` groups in `home.agent_tools`. An empty group list disables both groups.
@@ -551,7 +551,11 @@ warnings:
 - `live.voice` other than `default` beside `codex.home`:
   `live.voice: ignored; the ChatGPT account's voice applies`.
 - `codex.voice` in `settings.toml`: `settings.toml: ignored codex.voice; the ChatGPT account's voice applies`.
-  The next Settings save drops it from the file.
+  The loader never writes. At that boot the Settings host removes `codex.voice` from `settings.toml` with the
+  same atomic, owner-only replacement as a Settings save, keeps every other setting (formatting and comments
+  are not kept) and drops a `[codex]` table it leaves empty. The next boot neither warns nor writes. A
+  `settings.toml` the loader refuses, or a symlink, is left as it is. Removing the stored value never writes
+  the account's voice. `live.voice` in `bridge.toml` is not touched; the legacy direct Live path still reads it.
 
 The Settings wire carries the account's voice in `codex.voice` and its choices in `allowed_voices`; the
 current voice is always among them. While the voice cannot be read (signed out, API-key mode, or the app server
@@ -572,6 +576,8 @@ In `private/bridge.trace`, `call.realtime_start_sent` records `voice_source` as 
 left the bridge named no voice. `voice_settings.read` records `outcome` (`ok` with the `listed` count, or
 `failed` with a `reason` of `refused`, `timeout`, `unavailable` or `malformed`); `voice_settings.write` records
 `outcome`, the chosen `voice` name and, when it failed, the `reason`. Neither records an account id or token.
+`settings.voice_removed` records, once and with no value, that boot removed a stored `codex.voice` from
+`settings.toml`.
 
 ## Private trace files
 
