@@ -4,8 +4,13 @@
 // fails the gate instead of skipping it.
 
 pub(super) const CHECKOUT: &str = "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n";
-pub(super) const SCREEN: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: |\n            ~/.npm\n            ~/.cache/ms-playwright\n          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}\n      - name: Provision locked screen npm cache\n        run: npm --prefix web/screen ci --offline=false\n";
-pub(super) const CHROMIUM: &str = "      - name: Provision pinned screen Chromium\n        run: cd web/screen && npx --offline playwright install --with-deps chromium\n";
+pub(super) const SCREEN: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: |\n            ~/.npm\n          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}\n      - name: Provision locked screen npm cache\n        run: npm --prefix web/screen ci --offline=false\n";
+// Only the jobs that run the page cache the browser and the .deb files of its host packages, so a
+// job that never installs Chromium cannot save an entry without it. An older entry still restores
+// when the lockfile changes. The script installs cached packages with dpkg, fetches only what is
+// still missing with bounded retries, and the step's own timeout keeps a stalled mirror from
+// using up the job's budget.
+pub(super) const CHROMIUM: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: |\n            ~/.cache/ms-playwright\n            .cache/screen-apt\n          key: screen-chromium-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}\n          restore-keys: screen-chromium-${{ runner.os }}-\n      - name: Provision pinned screen Chromium\n        timeout-minutes: 6\n        run: sh scripts/screen-chromium.sh\n";
 // The host packages' .deb files are cached and installed with dpkg, skipping the apt lists and
 // the mirrors, which sometimes crawl at about 50 kB/s. A missing or partial cache falls back to
 // apt, whose -f also repairs anything a partial dpkg install left unconfigured.
