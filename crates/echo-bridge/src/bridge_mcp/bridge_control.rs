@@ -269,6 +269,7 @@ mod tests {
             .overlay(Some(UiState::LinkCode {
                 user_code: "STALE".into(),
                 verification_uri: "http://127.0.0.1/stale".into(),
+                verification_uri_complete: None,
                 expires_at_unix: 1,
             }))
             .unwrap();

@@ -35,8 +35,10 @@ impl Offer {
         }))
     }
 
+    /// The owner for one call; `portos` is the call's Port OS grant owner.
     fn wiring(
         &self,
+        portos: Option<Arc<crate::bridge_mcp::Grant>>,
     ) -> (
         mpsc::Sender<crate::bridge_connections::ConnectionRequest>,
         ConnectionWiring,
@@ -51,7 +53,8 @@ impl Offer {
             private,
             Arc::new(crate::bridge_state::connection),
         )
-        .with_screen(Some(self.presentation.clone()), Some(self.trace.clone()));
+        .with_screen(Some(self.presentation.clone()), Some(self.trace.clone()))
+        .with_portos(portos);
         let (sender, requests) = mpsc::channel(1);
         let wiring = ConnectionWiring {
             owner,
@@ -73,7 +76,7 @@ impl Tools {
         let session = Session::new(host, self.skills.clone(), requests, active, screen);
         let (session, connections) = match &self.connections {
             Some(offer) => {
-                let (sender, wiring) = offer.wiring();
+                let (sender, wiring) = offer.wiring(self.grant());
                 (session.with_connections(sender), Some(wiring))
             }
             None => (session, None),

@@ -41,6 +41,7 @@ pub(super) fn project(frame: ScreenFrame, provider: Provider, now: u64) -> Resul
                 user_code,
                 verification_uri,
                 expires_at_unix,
+                ..
             },
         ) => {
             if expires_at_unix <= now {

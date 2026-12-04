@@ -12,10 +12,13 @@ use super::{
     owner::{AppServer, Attempt, Connections, normal, portos_name},
     tools::{ConnectionSource, refused, said},
 };
-use crate::Error;
+use crate::{
+    Error,
+    bridge_mcp::bridge_operations::{Operation, StartError},
+};
 use echo_agent_api::ToolResult;
 use echo_config::{SettingsConnection, connection_catalog, validate_connection_name, validate_connection_url};
-use echo_screen_contract::UiState;
+use echo_screen_contract::{UiState, settings_v1::LinkStatusV1};
 use serde_json::json;
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -47,7 +50,34 @@ impl Connections {
                 "Connecting a service through ChatGPT is not available yet. A service with its own MCP server can \
                  be connected by its address.",
             ),
-            ConnectionSource::PortOs => refused("Connecting Port OS by voice is not available yet."),
+            ConnectionSource::PortOs => self.connect_portos(app).await,
+        }
+    }
+
+    /// Port OS signs in through its own grant owner, as Settings' link does:
+    /// the screen shows its code and QR code, and the owner admits the grant.
+    async fn connect_portos(&mut self, app: &mut impl AppServer) -> ToolResult {
+        let Some(grant) = self.portos.clone() else {
+            return refused("Port OS is not set up on this Echo.");
+        };
+        if grant.link_status() == LinkStatusV1::Linked {
+            return said("Port OS is already connected.");
+        }
+        match grant.start_screen_operation(Operation::Link) {
+            Ok(()) => {
+                // Port OS's code replaces a phone sign-in still waiting.
+                if self.abandon(app, "replaced").await.is_some() {
+                    self.show(None, None);
+                }
+                let name = portos_name(&self.base).unwrap_or("portos").to_owned();
+                self.record("connection.connect", json!({"name": name, "source": "portos"}));
+                said(
+                    "The Port OS code is on the Echo's screen. Scan its QR code with a phone, or open the address \
+                     shown and type the code, then approve the Echo in Port OS.",
+                )
+            }
+            Err(StartError::Busy) => said("Port OS is already linking or unlinking. Try again when that finishes."),
+            Err(StartError::Closed) => refused("Linking Port OS could not start."),
         }
     }
 

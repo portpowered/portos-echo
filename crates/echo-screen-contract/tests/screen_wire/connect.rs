@@ -115,3 +115,43 @@ fn cancel_connect_action_round_trips() -> Result<(), Box<dyn Error>> {
         r#"{"action":"cancel_connect","attempt_id":"attempt-1"}"#,
     )
 }
+
+/// The Port OS link code carries the issuer's complete address only when the
+/// issuer sent one; without it the wire is exactly what it was.
+#[test]
+fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn Error>> {
+    let link = |complete: Option<&str>| UiState::LinkCode {
+        user_code: "DEMO-CODE".into(),
+        verification_uri: "https://example.invalid/verify".into(), // lint-rules: allow-literal wire serialization fixture
+        verification_uri_complete: complete.map(String::from),
+        expires_at_unix: 1_700_000_000,
+    };
+    round_trip(
+        &link(None),
+        r#"{"state":"link_code","user_code":"DEMO-CODE","verification_uri":"https://example.invalid/verify","expires_at_unix":1700000000}"#, // lint-rules: allow-literal wire serialization fixture
+    )?;
+    round_trip(
+        &link(Some("https://example.invalid/verify?user_code=DEMO-CODE")), // lint-rules: allow-literal wire serialization fixture
+        r#"{"state":"link_code","user_code":"DEMO-CODE","verification_uri":"https://example.invalid/verify","verification_uri_complete":"https://example.invalid/verify?user_code=DEMO-CODE","expires_at_unix":1700000000}"#, // lint-rules: allow-literal wire serialization fixture
+    )?;
+    // Text and integer boundaries, with and without the complete address.
+    for text in ["", "\u{e9}cho \u{1f308} \"quoted\"\nline"] {
+        for (n, complete) in [(0, None), (u64::MAX, Some(String::from(text)))] {
+            preserved(&UiState::LinkCode {
+                user_code: text.into(),
+                verification_uri: text.into(),
+                verification_uri_complete: complete,
+                expires_at_unix: n,
+            })?;
+        }
+    }
+    rejects::<UiState>(
+        r#"{"state":"link_code","user_code":"x","verification_uri":"x","verification_uri_complete":1,"expires_at_unix":1}"#,
+        &["invalid type"],
+    );
+    rejects::<UiState>(
+        r#"{"state":"link_code","user_code":"x","verification_uri_complete":"x","expires_at_unix":1}"#,
+        &["missing field", "verification_uri"],
+    );
+    Ok(())
+}

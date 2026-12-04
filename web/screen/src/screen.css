@@ -893,3 +893,34 @@ main.settings-open {
     text-overflow: ellipsis;
     overflow: hidden;
 }
+/* The Port OS link code's QR: beside the words on the plain page, under
+   them in a pack's narrower card. */
+.link-qr {
+    width: min(100%, 200px);
+    margin-top: 8px;
+}
+.screen-presentation[data-ui-state="link_code"]:not(.screen-pack) > .details {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) 200px;
+    grid-template-rows: auto auto 1fr;
+    column-gap: 32px;
+    align-items: start;
+}
+.screen-presentation[data-ui-state="link_code"]:not(.screen-pack)
+    > .details
+    > p {
+    grid-column: 1;
+    margin-block: 0 24px;
+}
+.screen-presentation[data-ui-state="link_code"]:not(.screen-pack) .link-qr {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    width: 200px;
+    margin-top: 0;
+}
+.link-qr svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+}

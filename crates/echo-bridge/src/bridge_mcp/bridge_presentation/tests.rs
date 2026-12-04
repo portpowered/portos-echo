@@ -192,6 +192,7 @@ fn mcp_prompts_and_actions_preserve_the_mute_screen_until_unmuted() {
     let prompt = UiState::LinkCode {
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
+        verification_uri_complete: None,
         expires_at_unix: 1800,
     };
     screen.muted(true).unwrap();
@@ -227,6 +228,7 @@ fn mcp_link_prompt_restores_run_state_and_rejection_survives_activity() {
     let prompt = UiState::LinkCode {
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
+        verification_uri_complete: None,
         expires_at_unix: 1800,
     };
     screen.overlay(Some(prompt.clone())).unwrap();
@@ -346,6 +348,7 @@ async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_i
     let link = UiState::LinkCode {
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
+        verification_uri_complete: None,
         expires_at_unix: 1800,
     };
     let signin = UiState::OpenAiSignin {

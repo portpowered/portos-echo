@@ -80,3 +80,29 @@ test("strings, escaped punctuation, ignored metadata and safe prototype keys", (
         100,
     ]);
 });
+test("an optional field decodes when present, is left out when absent and keeps its type", () => {
+    const base =
+        '{"state":"link_code","user_code":"DEMO-CODE","verification_uri":"https://example.invalid/verify","expires_at_unix":1';
+    assert.deepEqual(decodeState(`${base}}`), {
+        state: "link_code",
+        user_code: "DEMO-CODE",
+        verification_uri: "https://example.invalid/verify",
+        expires_at_unix: 1n,
+    });
+    const complete = "https://example.invalid/verify?user_code=DEMO-CODE";
+    assert.equal(
+        decodeState(`${base},"verification_uri_complete":"${complete}"}`)
+            .verification_uri_complete,
+        complete,
+    );
+    for (const value of ["1", "null", "[]"])
+        assert.throws(() =>
+            decodeState(`${base},"verification_uri_complete":${value}}`),
+        );
+    // Required fields stay required.
+    assert.throws(() =>
+        decodeState(
+            '{"state":"link_code","user_code":"x","expires_at_unix":1,"verification_uri_complete":"x"}',
+        ),
+    );
+});

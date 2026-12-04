@@ -9,7 +9,7 @@ import { captionEvents } from "./captions/captions";
 import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
 import { a2uiEvents, mountA2ui } from "./a2ui/surface";
-import { renderConnect, renderConnectDone } from "./connect";
+import { linkQr, renderConnect, renderConnectDone } from "./connect";
 
 function text(tag: string, value: string): HTMLElement {
     const node = document.createElement(tag);
@@ -129,13 +129,16 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const code = text("p", state.user_code);
         const uri = text("p", state.verification_uri);
         if (state.state === "open_ai_signin") code.className = "openai-code";
-        details.append(code, uri, expiry);
+        const qr = state.state === "link_code" ? linkQr(state) : undefined;
+        details.append(code, uri, expiry, ...(qr ? [qr] : []));
         function refresh(): void {
             const { label, refreshInMs } = formatExpiry(
                 state.expires_at_unix,
                 "countdown",
             );
             expiry.textContent = label;
+            // A stale code is never left to scan.
+            if (label === "Expired") qr?.remove();
             if (label === "Expired" && onExpired) {
                 code.remove();
                 uri.remove();
