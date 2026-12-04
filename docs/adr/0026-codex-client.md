@@ -1325,5 +1325,6 @@ targeted release build, and opens or updates one pull request. Nothing merges it
 
 The pin is `rust-v0.173.0`. Upstream 0.174 removed the per-call voice override (openai/codex#63810): `voice`
 left `ThreadRealtimeStartParams`, `realtime.voice` in config is ignored, and the voice follows the ChatGPT
-account's saved setting. The 0.174 bump therefore fails the `pinned_media` voice tests and stays unmerged until
-the owner answers the voice question in [decisions](../program/decisions.md).
+account's saved setting. The owner decided on 2026-12-04 to "use the voice from chatGPT" (see
+[decisions](../program/decisions.md)): `codex.voice` is dropped and the bridge never writes the account's voice.
+The 0.174 bump fails the `pinned_media` voice tests and stays unmerged until that bridge change has merged.
