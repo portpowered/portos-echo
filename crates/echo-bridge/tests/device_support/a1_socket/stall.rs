@@ -1,8 +1,12 @@
 //! T3: the device role over its Unix socket while the client stops reading
-//! for 4 s in the middle of a 60 s reply. The capture thread sends microphone
+//! for 4 s in the middle of a reply. The capture thread sends microphone
 //! audio under the core lock, so a send blocked on the small Unix buffer used
 //! to stop the reader too: the reply audio and the cut waited behind it, and
 //! after 5 s the send timed out and the device dropped the link.
+//!
+//! The stall is the only long wait: it is timed on the clock, so slow pacing
+//! cannot stretch it toward the 5 s give-up, and the reply around it is only
+//! as long as the checks need.
 use super::*;
 use echo_contracts::wyoming::{Header, encode};
 use std::sync::{
@@ -15,11 +19,16 @@ use tokio::{
     time::Instant,
 };
 
-/// 60 s of 24 kHz reply in 20 ms chunks, offered at four times real time.
-const CHUNKS: u32 = 3000;
+/// 24 kHz reply in 20 ms chunks, offered at four times real time.
 const SPACING: Duration = Duration::from_millis(5);
-/// The client stops reading from this chunk on, for about 4 s.
-const STALL: std::ops::Range<u32> = 600..1250;
+/// The client stops reading after this many chunks.
+const BEFORE: u32 = 100;
+/// How long the client stops reading: past the 250 ms grace and the socket buffer, so the device
+/// drops microphone audio for seconds, and short of its 5 s give-up.
+const STALL: Duration = Duration::from_secs(4);
+/// Chunks offered once the client reads again, so microphone audio from
+/// 500 ms after the stall shows its lag.
+const AFTER: u32 = 200;
 
 fn frame(kind: &str, data: Option<Value>, payload: Vec<u8>) -> Vec<u8> {
     encode(&Event {
@@ -52,6 +61,7 @@ impl Seen {
 }
 
 struct Pushed {
+    offered: u32,
     written: u32,
     blocked: Duration,
     stalled: i64,
@@ -107,28 +117,35 @@ async fn reply(writer: &mut WriteHalf<UnixStream>, paused: &AtomicBool, start: I
         .await
         .unwrap();
     let mut pushed = Pushed {
+        offered: 0,
         written: 0,
         blocked: Duration::ZERO,
         stalled: 0,
         resumed: 0,
     };
-    for index in 0..CHUNKS {
-        if index == STALL.start {
+    let mut resume_at = None;
+    let mut left = None;
+    while left != Some(0) {
+        if pushed.offered == BEFORE {
             paused.store(true, Ordering::SeqCst);
             pushed.stalled = millis(start);
+            resume_at = Some(Instant::now() + STALL);
         }
-        if index == STALL.end {
+        if resume_at.take_if(|at| *at <= Instant::now()).is_some() {
             paused.store(false, Ordering::SeqCst);
             pushed.resumed = millis(start);
+            left = Some(AFTER);
         }
         let began = Instant::now();
         let chunk = frame("audio-chunk", Some(format.clone()), vec![0; 960]);
         let sent = timeout(Duration::from_secs(10), writer.write_all(&chunk)).await;
         pushed.blocked = pushed.blocked.max(began.elapsed());
+        pushed.offered += 1;
         if !matches!(sent, Ok(Ok(()))) {
             break;
         }
         pushed.written += 1;
+        left = left.map(|count| count - 1);
         tokio::time::sleep(SPACING).await;
     }
     pushed
@@ -155,6 +172,17 @@ fn lateness(seen: &Seen, resumed: i64) -> (usize, i64) {
     (late, lag)
 }
 
+/// Waits until the client has read `kind` after `after`, or for `LIMIT`; the
+/// caller's assertions judge what arrived.
+async fn arrival(seen: &Mutex<Seen>, kind: &str, after: i64) {
+    let _ = timeout(LIMIT, async {
+        while seen.lock().unwrap().first(kind, after).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
 fn dropped_span(logs: &[String]) -> Option<i64> {
     let line = logs
         .iter()
@@ -174,11 +202,31 @@ async fn exercise(setup: &Fixture, satellite: &fixture::Satellite) -> (Pushed, A
     // The cut: the client talks over the reply, the device stops and acknowledges.
     let cut = millis(start);
     let _ = writer.write_all(&frame("hassmic-flush", None, vec![])).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    arrival(&seen, "played", cut).await;
     let _ = writer.write_all(&frame("ping", None, vec![])).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    arrival(&seen, "pong", cut).await;
+    // The client leaves: both halves close before the device is stopped.
     read.abort();
+    let _ = read.await;
+    drop(writer);
     (pushed, seen, cut)
+}
+
+/// The device log up to the client leaving, so stopping it cannot overtake
+/// the disconnect.
+async fn until_left(satellite: &mut fixture::Satellite) -> Vec<String> {
+    let mut lines = Vec::new();
+    let _ = timeout(LIMIT, async {
+        while let Ok(Some(line)) = satellite.logs.next_line().await {
+            let left = line.contains("client disconnected");
+            lines.push(line);
+            if left {
+                break;
+            }
+        }
+    })
+    .await;
+    lines
 }
 
 #[tokio::test]
@@ -188,9 +236,10 @@ async fn t3_a1_unix_reader_stall_keeps_reply_cut_and_link() {
         let setup = Fixture::new();
         let mut satellite = setup.start().await;
         let (pushed, seen, cut) = exercise(&setup, &satellite).await;
+        let mut logs = until_left(&mut satellite).await;
         satellite.signal("-TERM").await;
         let exit = timeout(LIMIT, satellite.child.wait()).await.unwrap().unwrap();
-        let logs = satellite.rest().await;
+        logs.extend(satellite.rest().await);
         let seen = seen.lock().unwrap();
         let (late, lag) = lateness(&seen, pushed.resumed);
         let played = seen.first("played", cut).map(|at| at - cut);
@@ -205,7 +254,7 @@ async fn t3_a1_unix_reader_stall_keeps_reply_cut_and_link() {
             dropped_span(&logs),
         )
         .unwrap();
-        assert_eq!(pushed.written, CHUNKS, "the device reads the whole reply: {logs:?}");
+        assert_eq!(pushed.written, pushed.offered, "the device reads the whole reply: {logs:?}");
         assert!(pushed.blocked < Duration::from_secs(1), "reply writes wait {:?}", pushed.blocked);
         assert!(late <= 20, "{late} microphone chunks delivered over 1 s late");
         assert!(lag <= 250, "microphone audio {lag} ms late after the stall");
