@@ -296,11 +296,11 @@ mod tests {
 
     use super::{Android, firewall_io};
 
-    fn script(dir: &Path, body: &str) -> std::path::PathBuf {
+    fn script(dir: &Path, body: &str) -> std::io::Result<std::path::PathBuf> {
         let path = dir.join("current");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        Ok(path)
     }
 
     #[test]
@@ -325,7 +325,7 @@ mod tests {
         let out = dir.path().join("args");
         let body = format!("echo \"$* PATH=$PATH HOME=$HOME\" > '{}'", out.display());
         let mut host = Android::open(false).unwrap();
-        assert!(!host.run_writer(&script(dir.path(), &body)));
+        assert!(!host.run_writer(&script(dir.path(), &body).unwrap()));
         assert!(!host.shutdown());
         assert_eq!(
             fs::read_to_string(out).unwrap(),
@@ -337,7 +337,7 @@ mod tests {
     fn t3_firewall_takes_over_when_the_current_writer_fails() {
         let dir = tempfile::tempdir().unwrap();
         let mut host = Android::open(false).unwrap();
-        assert!(!host.run_writer(&script(dir.path(), "exit 3")));
+        assert!(!host.run_writer(&script(dir.path(), "exit 3").unwrap()));
         assert!(!host.run_writer(&dir.path().join("missing")));
         assert!(!host.shutdown());
     }
@@ -352,7 +352,7 @@ mod tests {
             "echo $$ > '{0}.new' && /bin/mv '{0}.new' '{0}' && exec /bin/sleep 30",
             pid_file.display()
         );
-        let program = script(dir.path(), &body);
+        let program = script(dir.path(), &body).unwrap();
         let mut host = Android::open(false).unwrap();
         let watcher = pid_file.clone();
         let signaller = std::thread::spawn(move || {
