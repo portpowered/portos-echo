@@ -32,9 +32,7 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     });
     await page.locator('[data-ui-state="ready"]').waitFor();
     await wake(bridge);
-    const calls = () =>
-        bridge.codex.sent.filter((method) => method === "item/tool/call")
-            .length;
+    const calls = () => bridge.codex.called().length;
     assert.deepEqual(await render(bridge, gallery()), {
         success: true,
         value: { surface_id: "pandas" },
