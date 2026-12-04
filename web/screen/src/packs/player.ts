@@ -10,10 +10,21 @@ export interface StateClip {
     enter?: Clip;
     exit?: Clip;
 }
+// An emote leaves rest, peaks and returns. `peak` is the second of the clip
+// the face holds while it shows; without one the face holds the midpoint.
+export interface Emote extends Clip {
+    peak?: number;
+}
 export interface Character {
     rest: string;
     states?: Record<string, StateClip>;
-    emotes?: Record<string, Clip>;
+    emotes?: Record<string, Emote>;
+}
+// A face plays in two parts: `rise` from rest to the peak, which the stage
+// holds, and `fall` from the peak back to rest.
+export interface EmotePart {
+    part: "rise" | "fall";
+    peak: number | undefined;
 }
 export interface Playback {
     clip: Clip | undefined;
@@ -21,6 +32,7 @@ export interface Playback {
     ticket: number;
     // Clips to fetch ahead, so a later state change never waits for one.
     warm?: Clip[];
+    emote?: EmotePart;
 }
 export type Schedule = (run: () => void, ms: number) => () => void;
 
@@ -58,6 +70,16 @@ export function stateName(state: UiState): string {
     }
 }
 
+// The second a face holds: its peak inside the clip, else the midpoint.
+// Unknown until the clip's duration is.
+export function peakTime(
+    peak: number | undefined,
+    duration: number,
+): number | undefined {
+    if (!Number.isFinite(duration)) return undefined;
+    return Math.min(Math.max(peak ?? duration / 2, 0), duration);
+}
+
 const timer: Schedule = (run, ms) => {
     const id = setTimeout(run, ms);
     return () => clearTimeout(id);
@@ -71,7 +93,8 @@ export class Player {
     private entered = false;
     private ticket = 0;
     private completion: (() => void) | undefined;
-    private emote = false;
+    private emote:
+        { name: string; clip: Emote; part: EmotePart["part"] } | undefined;
     private pending: (() => void) | undefined;
     private warmed = false;
 
@@ -86,25 +109,37 @@ export class Player {
         return this.shown;
     }
 
+    // A face holds its peak for as long as the bridge shows it, then plays
+    // back to rest and settles into the state that replaced it.
     update(state: UiState, immediate = false): boolean {
         if (state.state === "emotion") {
             const clip = own(this.character.emotes, state.name);
             if (!clip) return false;
+            // A repeated frame keeps holding; it never restarts from rest.
+            if (this.emote?.name === state.name && this.emote.part === "rise")
+                return true;
             this.cancel();
-            this.emote = true;
-            this.play(clip, () => {
-                this.emote = false;
-                this.shown = "";
-                this.settle(true);
-            });
+            this.emote = { name: state.name, clip, part: "rise" };
+            this.part(clip, "rise");
             return true;
         }
         this.state = stateName(state);
         const cut = immediate || urgent.includes(this.state);
-        if (!this.emote || cut) {
-            this.emote = false;
-            this.settle(immediate);
+        if (this.emote && !cut) {
+            if (this.emote.part === "rise") {
+                this.emote.part = "fall";
+                this.part(this.emote.clip, "fall", () => {
+                    this.emote = undefined;
+                    this.shown = "";
+                    this.settle(true);
+                });
+            }
+            return false;
         }
+        // A face cut short leaves no state's clips on the stage.
+        if (this.emote) this.shown = "";
+        this.emote = undefined;
+        this.settle(immediate);
         return false;
     }
 
@@ -197,9 +232,22 @@ export class Player {
         ];
     }
 
-    private play(clip: Clip | undefined, completion?: () => void): void {
+    private part(
+        clip: Emote,
+        part: EmotePart["part"],
+        completion?: () => void,
+    ): void {
+        this.play(clip, completion, { part, peak: clip.peak });
+    }
+
+    private play(
+        clip: Clip | undefined,
+        completion?: () => void,
+        emote?: EmotePart,
+    ): void {
         this.completion = completion;
         const playback: Playback = { clip, ticket: ++this.ticket };
+        if (emote) playback.emote = emote;
         if (!this.warmed) playback.warm = this.all();
         this.warmed = true;
         this.show(playback);

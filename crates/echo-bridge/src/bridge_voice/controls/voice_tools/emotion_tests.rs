@@ -81,7 +81,7 @@ fn t3_show_emotion_spec_lists_every_face_and_bounds_the_duration() {
                 "name":{"type":"string","enum":["happy","sad","angry","surprised","laughing","love",
                     "confused","sleepy","wink","thinking"]},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
-                    "description":"Milliseconds the face shows, 500 to 8000; default 2400."}},
+                    "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
             "required":["name"],"additionalProperties":false})
     );
 }
@@ -93,10 +93,10 @@ async fn t3_show_emotion_projects_the_named_face_until_its_deadline() {
     assert!(!result.is_error);
     assert_eq!(
         result.content,
-        json!({"shown":"angry","duration_ms":2400,"capped":false})
+        json!({"shown":"angry","duration_ms":4000,"capped":false})
     );
     assert_eq!(world.states.try_recv().unwrap(), angry());
-    tokio::time::advance(Duration::from_millis(2399)).await;
+    tokio::time::advance(Duration::from_millis(3999)).await;
     world.presentation.expire_emotion().unwrap();
     assert!(world.states.try_recv().is_err());
     tokio::time::advance(Duration::from_millis(1)).await;

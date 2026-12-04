@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 03
+last modified: 2026, december, 4
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
@@ -122,7 +122,13 @@ and `character`. Unknown fields are refused. A character requires a PNG/WebP
 `mode` (`loop` or `once`) and at least one role-matching `webm`/`mp4` file.
 All references must resolve to normalized relative files in the same pack.
 Future `wake`, `dnd`, `timer` and `call` states validate but have no contract state
-yet. Emote names have 1–128 characters.
+yet. Emote names have 1–128 characters. An emote clip may carry an optional `peak`: the second of the
+clip its face holds, a number of at least 0. Only emotes take it; a state, `enter` or `exit` clip with a
+`peak` is refused. A peak past the clip's end holds the last frame.
+
+```json
+"emotes": {"angry": {"webm": "face-angry.webm", "mode": "once", "peak": 0.9}}
+```
 
 A character may carry a `mouth` set for [lip sync](#lip-sync): PNG/WebP stills
 `closed`, `half` and `open`, all three required, and any of the optional vowel
@@ -308,8 +314,14 @@ or unavailable packs restore the built-in presentation.
 Ready and Connected select `idle`; LinkCode selects `setup`. Other current
 states select the same lowercase name. Missing states use `idle`, then the rest
 still. An Emotion name the pack has no emote for leaves the face as it was,
-with no text (owner, 2026-12-04). Known emotes play once and resume the prior
-state loop. State clips with `mode: once` return
+with no text (owner, 2026-12-04). A known emote plays from rest to its peak
+and holds that frame while the bridge shows the face: `peak` when the pack
+names one, else the clip's midpoint. A repeated Emotion frame keeps holding.
+When the face ends, the rest of the clip plays back to rest and the page
+settles into the state that replaced it. Listening, Error, Approval, Muted and
+setup cut it at once. Reduced motion shows the peak frame still (owner,
+2026-12-04: "not seeing the angry face drawn at all"). State clips with
+`mode: once` return
 to rest after completion. Enter and exit clips play once. Every clip must begin
 and end at the same rest pose; loop clips must join seamlessly.
 

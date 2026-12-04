@@ -143,7 +143,7 @@ impl<'a> View<'a> {
                 crate::bridge_state::ready(self.trace, self.health.mcp_grant().as_deref());
                 crate::bridge_runtime::publish("bridge.ready", None)
             }
-            ServeNotice::Listening => self.begin(),
+            ServeNotice::Listening => self.begin(true),
             ServeNotice::Unanswered { reason } => {
                 let run = self.run.take();
                 self.trace
@@ -186,7 +186,8 @@ impl<'a> View<'a> {
             .record(if enabled { "kill.enabled" } else { "kill.cleared" }, None, json!({}))
     }
 
-    fn begin(&mut self) -> Result<(), Error> {
+    /// A fresh wake ends a face; the next turn of an open call leaves it be.
+    fn begin(&mut self, wake: bool) -> Result<(), Error> {
         self.thinking_off()?;
         self.mouth = MouthActivity::AwaitingReady;
         self.sequence = self.sequence.checked_add(1).ok_or(Error::Unavailable)?;
@@ -205,6 +206,9 @@ impl<'a> View<'a> {
         self.health
             .state
             .send_modify(|state| state.live = if self.connected { "connected" } else { "connecting" });
+        if wake {
+            return self.screen.wake();
+        }
         self.screen.publish(UiState::Listening)
     }
 
@@ -224,7 +228,7 @@ impl<'a> View<'a> {
                 // Initial Listening preceded negotiation. Reused calls need
                 // their own Listening, without a second Connected publication.
                 if self.run.is_none() {
-                    self.begin()?;
+                    self.begin(false)?;
                 }
                 Ok(())
             }

@@ -316,10 +316,11 @@ async function playPresentations(f) {
         frame_ms: 50,
     });
     await playing(f.page, "happy.webm", id);
-    await playing(f.page, "idle.webm", id);
+    // The face holds until the next state, then plays back to idle.
     await f.update(presentations[0][0]);
+    await playing(f.page, "idle.webm", id);
     console.log(
-        `B2 viewport=960x600 overlap=0 ${paths.join(" ")} ready_tap=transparent+focus+primary happy=once->idle long_approval=scroll+keyboard`,
+        `B2 viewport=960x600 overlap=0 ${paths.join(" ")} ready_tap=transparent+focus+primary happy=held->idle long_approval=scroll+keyboard`,
     );
 }
 

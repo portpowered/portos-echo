@@ -297,3 +297,111 @@ async fn emotion_expiry_cannot_overwrite_a_later_mute_or_relink() {
         assert_eq!(receive.recv().await.unwrap(), expected);
     }
 }
+
+fn later(ms: u64) -> Instant {
+    Instant::now() + std::time::Duration::from_millis(ms)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_face_holds_through_ordinary_activity_and_reveals_the_latest_at_its_deadline() {
+    let (send, mut receive) = mpsc::channel(16);
+    let screen = Presentation::new(Some(send));
+    screen.publish(UiState::Listening).unwrap();
+    assert!(screen.show_emotion(emotion(), later(4_000)).unwrap());
+    assert_eq!(receive.try_recv().unwrap(), UiState::Listening);
+    assert_eq!(receive.try_recv().unwrap(), emotion());
+    // The turn moves on under the face; none of it reaches the screen yet.
+    screen.thinking().unwrap();
+    screen.publish(UiState::Speaking).unwrap();
+    screen.publish(UiState::Connected).unwrap();
+    screen.ready().unwrap();
+    screen.publish(UiState::Listening).unwrap();
+    screen.publish(UiState::Speaking).unwrap();
+    tokio::time::advance(std::time::Duration::from_millis(3_999)).await;
+    screen.expire_emotion().unwrap();
+    assert!(receive.try_recv().is_err());
+    screen.refresh().unwrap();
+    assert_eq!(receive.try_recv().unwrap(), emotion());
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    screen.expire_emotion().unwrap();
+    assert_eq!(receive.try_recv().unwrap(), UiState::Speaking);
+    assert!(receive.try_recv().is_err());
+}
+
+/// Puts something that outranks a face on the screen.
+type Cover = fn(&Presentation, UiState) -> Result<(), Error>;
+
+#[tokio::test(start_paused = true)]
+async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_it() {
+    let approval = UiState::Approval {
+        id: "one".into(),
+        prompt: "Approve?".into(),
+        accept_label: "Allow".into(),
+        deny_label: "Deny".into(),
+    };
+    let error = UiState::Error {
+        message: "Failed".into(),
+        relink: false,
+    };
+    let link = UiState::LinkCode {
+        user_code: "TEST-CODE".into(),
+        verification_uri: "http://127.0.0.1:1/approve".into(),
+        expires_at_unix: 1800,
+    };
+    let signin = UiState::OpenAiSignin {
+        attempt_id: "attempt".into(),
+        user_code: "TEST-CODE".into(),
+        verification_uri: "http://127.0.0.1:1/signin".into(),
+        expires_at_unix: 1800,
+        muted: false,
+    };
+    let cases: [(UiState, Cover); 5] = [
+        (error, |screen, state| screen.publish(state)),
+        (link.clone(), |screen, state| screen.publish(state)),
+        (approval, |screen, state| screen.approval(state)),
+        (link, |screen, state| screen.overlay(Some(state))),
+        (signin, |screen, state| screen.openai(Some(state))),
+    ];
+    for (cover, apply) in cases {
+        let (send, mut receive) = mpsc::channel(8);
+        let screen = Presentation::new(Some(send));
+        screen.publish(UiState::Speaking).unwrap();
+        assert!(screen.show_emotion(emotion(), later(4_000)).unwrap());
+        apply(&screen, cover.clone()).unwrap();
+        assert_eq!(receive.try_recv().unwrap(), UiState::Speaking);
+        assert_eq!(receive.try_recv().unwrap(), emotion());
+        assert_eq!(receive.try_recv().unwrap(), cover, "covers at once");
+        // While it covers, no face goes up; once it is gone, none comes back.
+        assert!(!screen.show_emotion(emotion(), later(4_000)).unwrap(), "{cover:?}");
+        screen.publish(UiState::Speaking).unwrap();
+        screen.overlay(None).unwrap();
+        screen.openai(None).unwrap();
+        screen.refresh().unwrap();
+        let shown: Vec<_> = std::iter::from_fn(|| receive.try_recv().ok()).collect();
+        assert_eq!(shown.last(), Some(&UiState::Speaking), "{cover:?}");
+        assert!(!shown.contains(&emotion()), "{cover:?}");
+    }
+    let (send, mut receive) = mpsc::channel(8);
+    let screen = Presentation::new(Some(send));
+    assert!(screen.show_emotion(emotion(), later(4_000)).unwrap());
+    screen.muted(true).unwrap();
+    screen.muted(false).unwrap();
+    let shown: Vec<_> = std::iter::from_fn(|| receive.try_recv().ok()).collect();
+    assert_eq!(shown, [emotion(), UiState::Muted, live_ready()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fresh_wake_ends_the_face_and_listens_at_once() {
+    let (send, mut receive) = mpsc::channel(8);
+    let screen = Presentation::new(Some(send));
+    screen.ready().unwrap();
+    assert!(screen.show_emotion(emotion(), later(4_000)).unwrap());
+    screen.wake().unwrap();
+    let shown: Vec<_> = std::iter::from_fn(|| receive.try_recv().ok()).collect();
+    assert_eq!(shown, [live_ready(), emotion(), UiState::Listening]);
+    screen.publish(UiState::Speaking).unwrap();
+    tokio::time::advance(std::time::Duration::from_millis(4_000)).await;
+    screen.expire_emotion().unwrap();
+    assert_eq!(receive.try_recv().unwrap(), UiState::Speaking);
+    assert!(receive.try_recv().is_err());
+}

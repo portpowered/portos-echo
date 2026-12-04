@@ -14,6 +14,18 @@ one place.
 
 ## Decided
 
+On 2026-12-04 the owner, on the Echo with dots 1.6.0, said: "i'm not seeing the angry face drawn at all,
+basically the way we render it has to work more consistently to be like a long duration or something?" Two
+causes. The bridge dropped a `show_emotion` face on the next activity change, so speaking or thinking replaced it
+within about a second. The page also played the emote clip once, rest to peak to rest, and went back to the
+state, so the peak was up for a fraction of a second. The coordinator's subagent changed both. A face now holds
+for its whole `duration_ms`, which defaults to 4000 ms instead of 2400 (clamp unchanged, 500–8000).
+Speaking, thinking, listening in an open call and ready wait under it, and the latest one shows at the deadline.
+OpenAI recovery, mute, cards, error, approval and setup states cover it at once and end it, and so does a fresh
+wake. The page plays the emote to its peak, holds that frame while the bridge shows the face, then plays the rest
+of the clip and settles into the next state. A pack may name the peak with an optional emote `peak` in seconds;
+without one the page holds the clip's midpoint. Reduced motion shows the peak frame without motion.
+
 On 2026-12-04 the owner asked for short animated faces that play from the default position, to "work with
 the codex chatgpt to make it work better", "primarily with the dots faces", and for "some type of idling
 animation as well". Dots 1.6.0 draws all ten
@@ -123,7 +135,8 @@ The coordinator's agent made the remaining choices:
   back to ASCII text faces: "the default if there is no render should just use the default face, don't
   use text faces". A face the pack lacks is skipped as `no_art`, which is not an error, and the pack's face
   stays.
-- **Duration.** Default 2400 ms, clamped to 500–8000 ms.
+- **Duration.** Default 2400 ms, clamped to 500–8000 ms. Superseded the same day: the default is 4000 ms
+  and a face holds over speaking and thinking for its whole duration (first paragraph above).
 - **When it is offered.** Only while the screen is served. On a muted screen, or while a card is up, the
   face is skipped without an error.
 - **Results and trace.** Refusals are error results that list the names. An `emotion.shown` trace row

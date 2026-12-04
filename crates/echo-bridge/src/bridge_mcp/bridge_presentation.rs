@@ -1,4 +1,6 @@
 //! A grant prompt overlays activity, then restores the latest run state.
+//! A `show_emotion` face holds over ordinary activity until its deadline;
+//! what outranks it ends it (owner, 2026-12-04: "not seeing the angry face").
 use crate::Error;
 use echo_screen_contract::UiState;
 use std::sync::{Arc, Mutex};
@@ -69,13 +71,20 @@ impl Projection {
             Some(UiState::Muted)
         } else if let Some(overlay) = &self.overlay {
             Some(overlay.clone())
+        } else if Face::of(&self.run_state()) != Face::Shown {
+            // Error, approval and setup activity outrank a face.
+            None
         } else {
             self.emotion.as_ref().map(|(emotion, _)| emotion.clone())
         }
     }
 
     fn visible(&self) -> UiState {
-        self.covering().unwrap_or_else(|| match &self.activity {
+        self.covering().unwrap_or_else(|| self.run_state())
+    }
+
+    fn run_state(&self) -> UiState {
+        match &self.activity {
             Activity::State(state) => state.clone(),
             Activity::Ready => self
                 .settings_warning
@@ -84,7 +93,12 @@ impl Projection {
                     message: message.clone(),
                     relink: false,
                 }),
-        })
+        }
+    }
+
+    /// Whether the screen draws the shown face now.
+    fn face_shown(&self) -> bool {
+        self.emotion.is_some() && matches!(self.covering(), Some(UiState::Emotion { .. }))
     }
 }
 
@@ -136,11 +150,24 @@ impl Presentation {
         Ok(())
     }
 
+    /// Ordinary activity waits under a shown face and is revealed when the
+    /// face ends; activity that outranks the face ends it at once.
     fn publish_activity(&self, activity: Activity) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        let held = current.face_shown();
         current.activity = activity;
+        if held && current.face_shown() {
+            return Ok(());
+        }
+        self.show(&mut current)
+    }
+
+    /// A fresh wake: the face ends and the screen listens at once.
+    pub fn wake(&self) -> Result<(), Error> {
+        let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        current.activity = Activity::State(UiState::Listening);
         current.emotion = None;
-        self.send(current.visible())
+        self.show(&mut current)
     }
 
     pub fn thinking(&self) -> Result<(), Error> {
@@ -168,8 +195,7 @@ impl Presentation {
     pub fn overlay(&self, state: Option<UiState>) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         current.overlay = state;
-        current.emotion = None;
-        self.send(current.visible())
+        self.show(&mut current)
     }
 
     pub(crate) fn openai(&self, state: Option<UiState>) -> Result<(), Error> {
@@ -178,8 +204,7 @@ impl Presentation {
             return Ok(());
         }
         current.openai = state;
-        current.emotion = None;
-        self.send(current.visible())
+        self.show(&mut current)
     }
 
     pub(crate) fn clear_approval(&self, id: &str) -> Result<(), Error> {
@@ -197,33 +222,32 @@ impl Presentation {
             return Err(Error::Screen);
         }
         current.overlay = Some(state);
-        current.emotion = None;
-        self.send(current.visible())
+        self.show(&mut current)
     }
 
     pub fn muted(&self, muted: bool) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         current.muted = muted;
-        current.emotion = None;
         if !muted {
             // Muting ends the run; restore idle before exposing activity again.
             current.activity = Activity::State(live_ready());
         }
-        self.send(current.visible())
+        self.show(&mut current)
     }
 
     pub fn emotion(&self, state: UiState, deadline: Instant) -> Result<(), Error> {
         self.show_emotion(state, deadline).map(|_| ())
     }
 
-    /// [`Self::emotion`], saying whether the face went up: muted and overlay
-    /// screens skip it.
+    /// [`Self::emotion`], saying whether the face went up: a screen that
+    /// something outranking a face covers skips it.
     pub fn show_emotion(&self, state: UiState, deadline: Instant) -> Result<bool, Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
-        if current.muted || current.overlay.is_some() {
+        current.emotion = Some((state, deadline));
+        if !current.face_shown() {
+            current.emotion = None;
             return Ok(false);
         }
-        current.emotion = Some((state, deadline));
         self.emotion_changed.notify_one();
         self.send(current.visible()).map(|()| true)
     }
@@ -278,6 +302,15 @@ impl Presentation {
     /// What the screen last showed, as far as the face goes.
     pub(crate) fn faces(&self) -> watch::Receiver<Face> {
         self.face.subscribe()
+    }
+
+    /// Sends what the screen shows now. A face something covers has ended:
+    /// it never comes back when the covering goes.
+    fn show(&self, current: &mut Projection) -> Result<(), Error> {
+        if !current.face_shown() {
+            current.emotion = None;
+        }
+        self.send(current.visible())
     }
 
     fn send(&self, state: UiState) -> Result<(), Error> {
