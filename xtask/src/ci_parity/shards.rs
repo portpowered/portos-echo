@@ -88,12 +88,17 @@ pub(super) const SPLIT: [(&str, &[&str]); 4] = [
 // reports as passing, and each split gate passes when its parts were skipped for that reason. A
 // failed `changes` job leaves `code` empty: the code jobs are then skipped or fail, and so do the
 // split gates. Pushes to main always run everything.
+// A pull request whose files all match `ARMV7_FREE` also skips the ARMv7 build and `build-echo`.
+// The pattern names only paths that no input of the ARMv7 echo-bridge lives under: documentation,
+// the coordinator's factory, the Android screen app, release metadata, the page's browser tests,
+// root Markdown, and the Python and shell tests. Any other path, the workflow included, builds it.
 pub(super) const CHANGES: &str = "  changes:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      armv7: ${{ steps.filter.outputs.armv7 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -103,14 +108,22 @@ pub(super) const CHANGES: &str = "  changes:
         id: filter
         env:
           EVENT: ${{ github.event_name }}
+          ARMV7_FREE: '^(docs|factory|apps|release|web/screen/tests)/|^tests/[^/]*\\.(py|sh)$|^scripts/test_[^/]*\\.py$|^[^/]*\\.md$'
         run: |
           code=true
-          if [ \"$EVENT\" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD) && ! printf '%s\\n' \"$files\" | grep -qv '^docs/'; then
-            code=false
+          armv7=true
+          if [ \"$EVENT\" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD); then
+            if ! printf '%s\\n' \"$files\" | grep -qv '^docs/'; then
+              code=false
+            fi
+            if ! printf '%s\\n' \"$files\" | grep -Eqv \"$ARMV7_FREE\"; then
+              armv7=false
+            fi
           fi
-          printf 'code=%s\\n' \"$code\" >> \"$GITHUB_OUTPUT\"
+          printf 'code=%s\\narmv7=%s\\n' \"$code\" \"$armv7\" >> \"$GITHUB_OUTPUT\"
 ";
 const FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.code != 'false'\n";
+const ARMV7_FILTERED: &str = "    needs: [changes]\n    if: needs.changes.outputs.armv7 != 'false'\n";
 
 // Defer the short gates until `build-host-workspace` ends, whatever its result.
 pub(super) const DEFERRED: [&str; 8] = [
@@ -128,7 +141,7 @@ pub(super) const DEFERRED_CODE: [&str; 3] = ["test-contract", "test-concurrency"
 
 pub(super) fn deferral(name: &str) -> &'static str {
     if name == "build-echo" {
-        "    needs: [changes, warm-embedded-armv7]\n    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}\n"
+        "    needs: [changes, warm-embedded-armv7]\n    if: ${{ !cancelled() && needs.changes.outputs.armv7 != 'false' }}\n"
     } else if name == "lint-rust" {
         FILTERED
     } else if DEFERRED_CODE.contains(&name) {
@@ -171,7 +184,8 @@ fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> S
         | "test-sim-bridge"
         | "test-sim-host-shards"
         | "build-host-workspace" => "    needs: [warm-embedded-host]\n",
-        "warm-embedded-host" | "warm-embedded-armv7" | "test-echo-install-parts" => FILTERED,
+        "warm-embedded-host" | "test-echo-install-parts" => FILTERED,
+        "warm-embedded-armv7" => ARMV7_FILTERED,
         _ => "",
     };
     format!(

@@ -263,6 +263,7 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
     for (from, to) in [
         ("        rustup target add armv7-linux-androideabi\n", ""),
         ("scripts/prepare-codex-embed-armv7.sh", "scripts/other.sh"),
+        ("        export ECHO_CODEX_ARMV7_WORK_DIR\n", ""),
     ] {
         let error = shared::check_setup(&sim, &setup.replace(from, to)).unwrap_err();
         assert!(error.contains("unsupported shared Android provisioning"), "{error}");
@@ -443,19 +444,31 @@ fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
         ("grep -qv '^docs/'", "grep -qv '^'"),
         ("[ \"$EVENT\" = pull_request ] && ", ""),
         ("code=true\n", "code=false\n"),
+        ("armv7=true\n", "armv7=false\n"),
+        ("|^[^/]*\\.md$", "|\\.rs$"),
+        ("      armv7: ${{ steps.filter.outputs.armv7 }}\n", ""),
     ] {
         let changed = shards::CHANGES.replace(from, to);
         assert_job_rejected(&workflow, shards::CHANGES, &changed, "changes");
     }
     let skip = "needs.changes.outputs.code != 'false'";
-    let mut code_jobs: Vec<_> = shards::warm_builds().into_iter().map(|(_, block)| block).collect();
-    code_jobs.push(shards::part("test-echo-install-parts"));
-    for name in shards::DEFERRED_CODE.iter().chain(&["lint-rust", "build-echo"]) {
+    let [host, armv7] = shards::warm_builds().map(|(_, block)| block);
+    let mut code_jobs = vec![host, shards::part("test-echo-install-parts")];
+    for name in shards::DEFERRED_CODE.iter().chain(&["lint-rust"]) {
         code_jobs.push(gate_job(name));
     }
     for block in &code_jobs {
         assert!(block.contains(skip), "{block}");
         assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
+    }
+    // The ARMv7 build and its gate skip on their own, narrower filter.
+    let armv7_skip = "needs.changes.outputs.armv7 != 'false'";
+    for block in [armv7, gate_job("build-echo")] {
+        assert!(block.contains(armv7_skip) && !block.contains(skip), "{block}");
+        for weaker in ["true", skip] {
+            let changed = workflow.replace(&block, &block.replace(armv7_skip, weaker));
+            assert!(evaluate(&makefile, &changed).is_err());
+        }
     }
     for name in [
         "format",

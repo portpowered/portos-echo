@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      armv7: ${{ steps.filter.outputs.armv7 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -28,12 +29,19 @@ jobs:
         id: filter
         env:
           EVENT: ${{ github.event_name }}
+          ARMV7_FREE: '^(docs|factory|apps|release|web/screen/tests)/|^tests/[^/]*\.(py|sh)$|^scripts/test_[^/]*\.py$|^[^/]*\.md$'
         run: |
           code=true
-          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD) && ! printf '%s\n' "$files" | grep -qv '^docs/'; then
-            code=false
+          armv7=true
+          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD); then
+            if ! printf '%s\n' "$files" | grep -qv '^docs/'; then
+              code=false
+            fi
+            if ! printf '%s\n' "$files" | grep -Eqv "$ARMV7_FREE"; then
+              armv7=false
+            fi
           fi
-          printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+          printf 'code=%s\narmv7=%s\n' "$code" "$armv7" >> "$GITHUB_OUTPUT"
   warm-embedded-host:
     name: Warm embedded host build
     needs: [changes]
@@ -52,7 +60,7 @@ jobs:
   warm-embedded-armv7:
     name: Warm embedded ARMv7 build
     needs: [changes]
-    if: needs.changes.outputs.code != 'false'
+    if: needs.changes.outputs.armv7 != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -526,7 +534,7 @@ jobs:
   build-echo:
     name: build-echo
     needs: [changes, warm-embedded-armv7]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.armv7 != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

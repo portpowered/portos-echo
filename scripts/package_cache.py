@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tomllib
 
 from package_screen import BundleError
@@ -105,3 +106,18 @@ def dist_dirs(cache_dir, work, root, home):
         refresh_codex_source(cache, root)
         yield DistDirs(cache / "cargo-home", cache / "bridge-target", cache / "setup-target",
                        reuse_armv7(cache, root))
+
+
+def main(arguments):
+    """CI's ARMv7 build: print the fixed override directory under a cache, emptied unless its inputs match.
+
+    Run from the checkout. The CI cache restores the directory and its stamp together."""
+    if len(arguments) != 2 or arguments[0] != "armv7-dir":
+        raise SystemExit("usage: package_cache.py armv7-dir <cache directory>")
+    cache = Path(arguments[1])
+    cache.mkdir(parents=True, exist_ok=True)
+    print(reuse_armv7(cache, Path.cwd()))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
