@@ -159,7 +159,8 @@ impl Journey {
             UiState::Connect { authorization_url, .. } => Some(authorization_url.clone()),
             _ => None,
         });
-        let url = url.unwrap_or_else(|| panic!("no connect frame: {screens:?}"));
+        assert!(url.is_some(), "no connect frame: {screens:?}");
+        let url = url.unwrap();
         assert!(url.starts_with(&authorize), "{url}");
         url
     }
