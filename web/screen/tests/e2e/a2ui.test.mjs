@@ -61,12 +61,14 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
     // Without agent tools the runner's model gets its own two session tools,
     // the three screen tools (design 4.4, amended for step 5) and read_skill
     // for the built-in echo-screen skill (step 6); no Maps key, no maps_route.
+    // show_emotion follows the screen tools while the screen is served.
     assert.deepEqual(bridge.codex.tools(), [
         "extend_session",
         "end_session",
         "screen_render",
         "screen_close",
         "screen_control",
+        "show_emotion",
         "read_skill",
     ]);
     bridge.codex.speak("Hello.");
