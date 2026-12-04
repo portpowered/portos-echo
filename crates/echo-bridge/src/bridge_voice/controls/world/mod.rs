@@ -1,4 +1,5 @@
-//! The session controller composes the ordered device, session, pacer, call and trace World.
+//! The session controller composes the ordered device, session, pacer, call, delegation, tools
+//! and trace World.
 use echo_core_api::{
     Broken, Clock, Command, Commands, DeviceControl, DeviceEvent, DeviceState, DeviceView, EntropyUnavailable, Event,
     Now, OsRng, PendingTrace, Rng, SeededRng, TraceDrain, TraceFailure, World,
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::time::Instant;
 
 mod call;
+mod delegation;
 mod pacer;
 mod session;
 mod slots;
@@ -17,6 +19,7 @@ mod tools;
 mod voice_reducers;
 pub mod witness;
 pub(crate) use call::CallPort;
+pub(crate) use delegation::{BudgetPort, DelegationPort, EffectLease, current};
 pub(crate) use pacer::{PacerPort, scope};
 pub(crate) use session::{SessionPort, close_call, open_call};
 use slots::Slots;
@@ -80,6 +83,18 @@ impl Controller {
         Self::with_pacer(None, echo_sub_pacer::State::new(false))
     }
 
+    /// A fresh World on the fixed epoch and seed, as a witness run has.
+    #[cfg(test)]
+    fn seeded(seed: u64) -> Arc<Self> {
+        let world = Self::with_witness(None);
+        {
+            let mut state = world.state();
+            state.world.clock.fixed_epoch = true;
+            state.world.rng = SessionRng::Seeded(SeededRng::new(seed));
+        }
+        world
+    }
+
     fn with_witness(witness: Option<Witness>) -> Arc<Self> {
         Self::with_pacer(witness, echo_sub_pacer::State::default())
     }
@@ -95,6 +110,8 @@ impl Controller {
                         playback: pacer,
                         session: echo_sub_session::State::new(start.into_std()),
                         call: echo_sub_call::State::default(),
+                        delegation: echo_sub_delegation::State::default(),
+                        tools: echo_sub_tools::State::default(),
                     },
                     trace: echo_sub_trace::State::default(),
                     clock: BridgeClock {

@@ -5592,9 +5592,11 @@ dependencies = [
  "echo-signin",
  "echo-spoof-mcp",
  "echo-sub-call",
+ "echo-sub-delegation",
  "echo-sub-device",
  "echo-sub-pacer",
  "echo-sub-session",
+ "echo-sub-tools",
  "echo-sub-trace",
  "echo-svc-trace",
  "echo-wyoming",
@@ -5939,6 +5941,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "echo-sub-delegation"
+version = "0.1.0"
+dependencies = [
+ "echo-core-api",
+]
+
+[[package]]
 name = "echo-sub-device"
 version = "0.1.0"
 dependencies = [
@@ -5955,6 +5964,13 @@ dependencies = [
 
 [[package]]
 name = "echo-sub-session"
+version = "0.1.0"
+dependencies = [
+ "echo-core-api",
+]
+
+[[package]]
+name = "echo-sub-tools"
 version = "0.1.0"
 dependencies = [
  "echo-core-api",
