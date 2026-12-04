@@ -181,8 +181,11 @@ server instead of our own GPT-Live client, and build it for armv7 too. Reuse is 
 encode the undocumented parts (endpoints, headers, the V3 events, the sideband's reconnects). Expose only what we
 need, since the Echo's disk is small.
 
-- **Release.** No release is pinned (owner, 2026-11-21). A build takes the newest stable `rust-v*` release of
-  `openai/codex`, never older than the floor in `codex.release`; `CODEX_RELEASE` names another one. Codex is
+- **Release.** `codex.release` pins one release of `openai/codex` (owner, 2026-12-04, "Pin with auto-bump",
+  superseding the 2026-11-21 no-pin rule for Codex): its tag, tag commit and published app-server digests.
+  Every build, test and CI job reads it through `scripts/codex_release.py`, and `make lint-rules` checks that the
+  Codex packages in `Cargo.lock` agree. `.github/workflows/codex-bump.yml` proposes each newer stable release as
+  one pull request on `bot/codex-bump`; a person merges it. A local `CODEX_RELEASE` reproduces another one. Codex is
   Apache-2.0 with a NOTICE that any redistributed build or adapted file keeps. The Linux host uses the published
   `x86_64-unknown-linux-musl` binary, checked against the SHA-256 digest GitHub publishes for it by
   `scripts/codex-app-server.sh`; the Echo uses our own armv7 build of the same release's tag commit. Below, "the

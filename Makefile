@@ -28,7 +28,7 @@ lint-deps:
 	for target in $(ECHO_DENY_TARGETS); do cargo deny --offline --locked --target "$$target" $(ECHO_FEATURE_ARGS) check || exit "$$?"; done
 
 lint-rules:
-	cargo xtask lint-rules && python scripts/lint_secrets.py
+	cargo xtask lint-rules && python scripts/lint_secrets.py && python scripts/lint_codex_pin.py
 
 lint-scripts-web:
 	sh scripts/lint-scripts-web.sh
@@ -49,6 +49,8 @@ lint-self-tests:
 	python scripts/e2e/test_a2ui_t5_check.py
 	python scripts/test_coverage_profiles.py
 	python scripts/test_build_echo.py
+	python -B scripts/test_lint_codex_pin.py
+	python -B scripts/test_codex_bump.py
 	sh scripts/sync-portos-tokens.sh --check
 
 # NEXTEST_PARTITION=count:K/N runs one shard of a nextest invocation below; the shards together run

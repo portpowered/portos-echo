@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 1
+last modified: 2026, december, 4
 status: current main overview; W4 deployment and in-progress changes are labelled
 ---
 
@@ -365,10 +365,11 @@ starts a fresh child after a backoff (sequence (i)); it does not replay the fail
 
 #### Language — Codex app server
 
-Rust, upstream `openai/codex`. No release is pinned: a build takes the newest stable `rust-v*` release, never
-older than the floor in [codex.release](../codex.release), and verifies it against GitHub's published digests. The
-PC uses that verified vendor binary; the [ARM build](adr/0028-codex-armv7.md) carries authorized build fixes for the
-W4 target. Where this document says "the pin", read "the app server release in use".
+Rust, upstream `openai/codex`. [codex.release](../codex.release) pins the release (owner, 2026-12-04): its tag,
+tag commit and the digests GitHub publishes, which every build and test checks. A scheduled job proposes each newer
+stable release as a pull request that moves the pin. The PC uses that verified vendor binary; the
+[ARM build](adr/0028-codex-armv7.md) carries authorized build fixes for the W4 target. Where this document says
+"the pin", read "the release `codex.release` names".
 
 #### Responsibilities — Codex app server
 

@@ -26,6 +26,11 @@ The [research brief](../spikes/codex-app-server.md) describes an older main;
 the selected release wins. The Android
 helper selects Rust 1.100.0 and NDK 27.3.13750724, API 24.
 
+**Pinned again (owner, 2026-12-04).** [codex.release](../../codex.release) now names
+the exact release, its commit and its published digests, and the build takes that
+release. `.github/workflows/codex-bump.yml` proposes newer releases as a pull
+request. The no-pin wording above is history.
+
 ## Source preparation
 
 A release cannot be patched with fixed line numbers when the release is not

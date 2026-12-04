@@ -95,26 +95,85 @@ class DownloadPolicyTests(unittest.TestCase):
                 self.assertTrue(request.get_header('Authorization') == header, 'unexpected bearer scope or precedence')
 
 
+def pin_text(tag='rust-v0.173.0', commit=COMMIT, minimum='0.172.0', digests=('1' * 64, '2' * 64)):
+    names = codex_release.host_asset_names()
+    assets = ''.join(f'"{name}" = "{value}"\n' for name, value in zip(names, digests))
+    return (f'repo = "https://github.com/openai/codex"\ntag = "{tag}"\ncommit = "{commit}"\n'
+            f'minimum = "{minimum}"\n\n[assets]\n{assets}')
+
+
+class PinnedReleaseTests(unittest.TestCase):
+    """codex.release is the only source of the release; GitHub must agree with it."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / 'codex.release').write_text(pin_text())
+        names = codex_release.host_asset_names()
+        self.release = {'tag': 'rust-v0.173.0', 'version': '0.173.0', 'commit': COMMIT,
+                        'assets': {names[0]: '1' * 64, names[1]: '2' * 64, 'other.tar.gz': '3' * 64}}
+        environment = {key: value for key, value in os.environ.items() if key != 'CODEX_RELEASE'}
+        self.enterContext(mock.patch.dict(os.environ, environment, clear=True))
+
+    def test_resolve_takes_the_pin_and_checks_commit_and_digests(self):
+        names = codex_release.host_asset_names()
+        with mock.patch.object(codex_release, 'published_release', return_value=self.release) as published:
+            self.assertEqual(codex_release.resolve(self.root), self.release)
+            published.assert_called_once_with('rust-v0.173.0')
+            for changed in ({'commit': 'b' * 40}, {'assets': {**self.release['assets'], names[1]: '4' * 64}},
+                            {'assets': {names[0]: '1' * 64}}):
+                published.return_value = {**self.release, **changed}
+                with self.subTest(changed=sorted(changed)), \
+                        self.assertRaisesRegex(ValueError, 'differs from codex.release'):
+                    codex_release.resolve(self.root)
+
+    def test_local_override_is_checked_against_the_floor_only(self):
+        other = {**self.release, 'tag': 'rust-v0.172.0', 'version': '0.172.0', 'commit': 'c' * 40, 'assets': {}}
+        with mock.patch.object(codex_release, 'published_release', return_value=other) as published:
+            with mock.patch.dict(os.environ, CODEX_RELEASE='rust-v0.172.0'):
+                self.assertEqual(codex_release.resolve(self.root), other)
+            published.assert_called_once_with('rust-v0.172.0')
+            for requested, message in (('rust-v0.171.0', 'older than the minimum'), ('latest', 'stable rust-v')):
+                with self.subTest(requested=requested), mock.patch.dict(os.environ, CODEX_RELEASE=requested), \
+                        self.assertRaisesRegex(ValueError, message):
+                    codex_release.resolve(self.root)
+            published.assert_called_once()
+
+    def test_invalid_pins_are_refused_before_any_request(self):
+        for text in (pin_text(tag='latest'), pin_text(tag='rust-v0.171.0'), pin_text(commit='main'),
+                     pin_text(digests=('1' * 64,)), pin_text(digests=('1' * 64, 'sha256:' + '2' * 64)),
+                     pin_text().replace('tag = "rust-v0.173.0"\n', ''),
+                     pin_text().replace('https://github.com/openai/codex', 'https://example.invalid/codex')):
+            (self.root / 'codex.release').write_text(text)
+            with self.subTest(text=text), mock.patch.object(codex_release, 'api') as api, \
+                    self.assertRaisesRegex(ValueError, 'codex.release'):
+                codex_release.resolve(self.root)
+            api.assert_not_called()
+
+    def test_repository_pin_is_valid_and_names_its_commit(self):
+        pin = codex_release.pinned(ROOT)
+        self.assertRegex(pin['tag'], r'^rust-v\d+\.\d+\.\d+$')
+        self.assertEqual(pin['tag'], 'rust-v' + pin['version'])
+        self.assertRegex(pin['commit'], r'^[0-9a-f]{40}$')
+        self.assertEqual(sorted(pin['assets']), sorted(codex_release.host_asset_names()))
+
+
 class EmbeddedReleaseTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        (self.root / 'codex.release').write_text('repo = "https://github.com/openai/codex"\nminimum = "0.172.0"\n')
+        (self.root / 'codex.release').write_text(pin_text())
         self.codex = self.root / 'third_party/codex'
         self.codex.mkdir(parents=True)
-        self.record = self.codex / 'embedded-source.toml'
-        self.record.write_text(f'tag = "rust-v0.173.0"\ncommit = "{COMMIT}"\n')
 
-    def test_restore_uses_checked_in_identity_and_refresh_uses_newest_stable(self):
-        candidate = {'tag': 'rust-v0.174.0', 'version': '0.174.0', 'commit': 'b' * 40}
-        with mock.patch.dict(os.environ, CODEX_RELEASE='rust-v0.172.0'), \
-                mock.patch.object(codex_release, 'resolve', return_value=candidate) as resolve:
-            self.assertEqual(codex_release.embedded_release(self.root, False),
+    def test_embedded_source_is_the_pin_whatever_the_environment_says(self):
+        with mock.patch.dict(os.environ, CODEX_RELEASE='rust-v0.172.0', CODEX_EMBED_REFRESH='1'), \
+                mock.patch.object(codex_release, 'api') as api:
+            self.assertEqual(codex_release.embedded_release(self.root),
                              {'tag': 'rust-v0.173.0', 'version': '0.173.0', 'commit': COMMIT})
-            resolve.assert_not_called()
-            self.assertEqual(codex_release.embedded_release(self.root, True), candidate)
-            resolve.assert_called_once_with(self.root, requested='')
+        api.assert_not_called()
 
     def test_stage_publishes_prepared_source_and_keeps_it_on_failed_refresh(self):
         codex = self.codex / 'prepare_source.py'
@@ -144,7 +203,7 @@ class EmbeddedReleaseTests(unittest.TestCase):
                 f'checksum = "{checksum}"\n'
             )
 
-        review = codex_release.embedded_release(self.root, False)
+        review = codex_release.embedded_release(self.root)
         with mock.patch.object(codex_release, 'fetch_embedded_source', side_effect=fetch) as fetch_source, \
                 mock.patch.object(codex_release, 'fetch', side_effect=lambda _, path: path.write_bytes(contents)) as download:
             source = codex_release.stage_embedded_release(self.root, review)
