@@ -10,10 +10,12 @@ pub(super) enum Ending {
 }
 
 impl Ending {
+    /// Only Idle needs the second wake on the held call. Kill would repeat that
+    /// same second reply with the same checks before its own kill-only checks.
     pub(super) fn runs(self) -> usize {
         match self {
-            Self::Eof => 1,
-            Self::Idle | Self::Kill => 2,
+            Self::Eof | Self::Kill => 1,
+            Self::Idle => 2,
         }
     }
 }
@@ -26,7 +28,7 @@ async fn t3_pinned_voice_reuses_one_call_for_two_played_replies_then_expires() {
 }
 
 #[tokio::test]
-async fn t3_pinned_voice_operator_kill_stops_reused_call_before_eof() {
+async fn t3_pinned_voice_operator_kill_stops_held_call_before_eof() {
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise(Ending::Kill)))
         .await
         .unwrap();
