@@ -23,8 +23,6 @@ CONSUMERS = {
     'Makefile': ('scripts/codex_release.py embed .', 'sh scripts/codex-app-server.sh'),
     # The embedded build cache must be keyed on the pin, or a bump restores the old release's build.
     '.github/actions/setup/action.yml': ('make prepare-codex-embed', "'codex.release'"),
-    '.github/actions/sim/action.yml': ('sh scripts/codex-app-server.sh',),
-    '.github/workflows/ci.yml': ('sh scripts/codex-app-server.sh',),
     '.github/workflows/echo-setup.yml': ('scripts/codex_release.py embed .',),
     '.github/workflows/codex-bump.yml': ('scripts/codex_bump.py check .', 'scripts/codex_bump.py write .'),
     # The release bundle takes the embedded source's commit, LICENSE and NOTICE from `codex_release.py embed`.

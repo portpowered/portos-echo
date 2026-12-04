@@ -19,9 +19,7 @@ pub(super) const CHROMIUM: &str = "      - uses: actions/cache/restore@0057852bf
 // Both entries are small (under 100 MB), so pull requests save them too: the hassmic key hashes
 // crates/**, which most pull requests change, so main's entry rarely fits a branch.
 pub(super) const HOST: &str = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/apt-archives\n          key: sim-apt-${{ runner.os }}-v1\n      - name: Host build dependencies\n        run: |\n          mkdir -p .cache/apt-archives/partial\n          if ! { sudo dpkg -i .cache/apt-archives/*.deb && dpkg -s libopus-dev zlib1g-dev >/dev/null; }; then\n            sudo apt-get update\n            sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n          fi\n          sudo chown -R \"$(id -u):$(id -g)\" .cache/apt-archives\n      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n        with:\n          path: .cache/hassmic-host\n          key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n";
-// Codex comes from the release codex.release pins. The pin keys the cache, and no step overrides it.
-// Only main saves the cache (about 260 MB); other branches restore main's entry.
-pub(super) const CODEX: &str = "      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830\n        id: codex-cache\n        with:\n          path: ~/.cache/portos-echo/codex\n          key: codex-${{ runner.os }}-${{ hashFiles('codex.release') }}\n      - name: Provision verified Codex\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: sh scripts/codex-app-server.sh\n      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830\n        if: github.ref == 'refs/heads/main' && steps.codex-cache.outputs.cache-hit != 'true'\n        with:\n          path: ~/.cache/portos-echo/codex\n          key: ${{ steps.codex-cache.outputs.cache-primary-key }}\n";
+// The embedded Codex app server runs its sandbox in an unprivileged user namespace.
 pub(super) const NAMESPACE: &str = "      - name: Enable isolated Codex network namespace\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
 pub(super) const SANDBOX: &str = "      - name: Chromium sandbox user namespaces\n        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
 const EVIDENCE: &str = "      - name: Publish screen screenshot evidence\n        if: always()\n        id: screen-evidence\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: screen-evidence-${{ github.sha }}\n          path: |\n            web/screen/test-results/screenshots/**\n            web/screen/test-results/summary.txt\n          if-no-files-found: error\n";
@@ -224,10 +222,7 @@ fn sharded(id: &str, label: &str, count: u32, timeout: u32) -> String {
 // test binaries once, so a gate is split only where its tests, not its build, take the time.
 pub(super) fn part(id: &str) -> String {
     match id {
-        "test-unit-rust" => {
-            let run = "      - name: test-unit-rust\n        env:\n          GH_TOKEN: ${{ github.token }}\n          ECHO_CODEX_OFFLINE: '1'\n        run: make test-unit-rust\n";
-            header(id, id, 20, None) + &setup(id, false) + CODEX + NAMESPACE + run
-        }
+        "test-unit-rust" => header(id, id, 20, None) + &setup(id, false) + NAMESPACE + &step(id, "make test-unit-rust"),
         "test-unit-screen" => {
             let run = step(id, "make test-unit-python test-unit-screen");
             let page = [SCREEN, CHROMIUM, SANDBOX, PACKS].concat();

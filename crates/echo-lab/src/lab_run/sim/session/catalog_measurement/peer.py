@@ -78,7 +78,10 @@ class Turn:
         if self.variant == 'deferred':
             # This pin registers search after applying direct-only overrides.
             # Code-mode-only then filters it out even with excluded Port OS namespaces.
-            assert not search and ('functions', 'exec') in list(custom_tools(catalog)), 'native search exposure changed'
+            # The embedded build has no code-mode host, so no `exec` replaces it either.
+            shape = [(tool.get('type'), tool.get('name')) for tool in catalog]
+            assert not search and ('functions', 'exec') not in list(custom_tools(catalog)), (
+                f'native search exposure changed: {shape} {list(custom_tools(catalog))} {visible}')
             assert not visible, 'deferred tool leaked upfront'
             self.diagnostic = 'client tool_search hidden by code-mode-only'
             self.answer = 'The simulated tool is unavailable.'

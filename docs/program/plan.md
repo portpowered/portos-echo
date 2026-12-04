@@ -185,10 +185,10 @@ need, since the Echo's disk is small.
   Every build, test and CI job reads it through `scripts/codex_release.py`, and `make lint-rules` checks that the
   Codex packages in `Cargo.lock` agree. `.github/workflows/codex-bump.yml` proposes each newer stable release as
   one pull request on `bot/codex-bump`; a person merges it. A local `CODEX_RELEASE` reproduces another one. Codex is
-  Apache-2.0 with a NOTICE that any redistributed build or adapted file keeps. The Linux host uses the published
-  `x86_64-unknown-linux-musl` binary, checked against the SHA-256 digest GitHub publishes for it by
-  `scripts/codex-app-server.sh`; the Echo uses our own armv7 build of the same release's tag commit. Below, "the
-  pin" means the app server release in use.
+  Apache-2.0 with a NOTICE that any redistributed build or adapted file keeps. Tests on the Linux host run the
+  embedded app server; `scripts/codex-app-server.sh` still fetches the published `x86_64-unknown-linux-musl`
+  binary, checked against the SHA-256 digest GitHub publishes for it, for local use only. The Echo uses our own
+  armv7 build of the same release's tag commit. Below, "the pin" means the app server release in use.
 - **Process.** `codex app-server --listen stdio://`, a child of the bridge with its own `CODEX_HOME` outside the
   repository. Messages are newline-delimited JSON-RPC without a `"jsonrpc"` field. The bridge sends `initialize`
   with `capabilities.experimentalApi: true` (every realtime method is experimental and is refused without it),
