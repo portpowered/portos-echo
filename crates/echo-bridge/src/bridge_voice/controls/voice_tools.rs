@@ -456,7 +456,7 @@ where
                 };
                 let trace = tools.trace.as_ref().ok_or(Error::Unavailable)?.clone();
                 call.trace_setup(trace.clone())?;
-                call.trace_tools(trace, &catalog, tools.server.as_deref());
+                call.trace_tools(trace, &catalog, tools.server.as_deref(), tools.a2ui.as_ref().map(A2ui::seen));
                 let run = tokio::select! {
                     biased;
                     () = cancelled.as_mut() => return Err(Error::Control),

@@ -10,10 +10,12 @@ mod route;
 mod skill;
 mod store;
 mod tools;
+mod validate;
 
 pub(crate) use route::{Action, CallInbox};
 pub(crate) use skill::ScreenSkill;
 pub(crate) use tools::NAMES;
+pub(crate) use validate::Seen;
 
 use crate::bridge_trace::Trace;
 use echo_screen_contract::a2ui::{ClientMessage, DeleteSurface, ServerMessage};
@@ -46,6 +48,8 @@ struct Inner {
     routes: Mutex<route::Routes>,
     /// Google Maps, while a key is configured: `Map` and `maps_route` are offered.
     maps: Mutex<Option<Arc<maps::Maps>>>,
+    /// URLs from connection results this runner turn: never shown as pictures.
+    seen: Seen,
 }
 
 /// Why a surface closed (`a2ui.surface {reason}`).
@@ -92,6 +96,7 @@ impl A2ui {
                 changed: Notify::new(),
                 routes: Mutex::new(route::Routes::default()),
                 maps: Mutex::new(None),
+                seen: Seen::default(),
             }),
         }
     }
@@ -99,6 +104,12 @@ impl A2ui {
     /// Trace from now on.
     pub(crate) fn attach_trace(&self, trace: Trace) {
         *self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner) = Some(trace);
+    }
+
+    /// The URLs this runner turn's connection results held; the call's tool
+    /// observer fills it and `screen_render` refuses them as pictures.
+    pub(crate) fn seen(&self) -> Seen {
+        self.inner.seen.clone()
     }
 
     /// `a2ui.catalog`: this call is offered the screen tools. A headless

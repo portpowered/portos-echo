@@ -1,6 +1,10 @@
-//! Payload rules apply only to the authored delegation vocabulary.
+//! Payload rules apply only to the authored delegation vocabulary. A
+//! connection's tool and `screen_render` leave content-free rows whatever
+//! `trace.payloads` says: their arguments and results can hold a connected
+//! service's content (mail, pages, calendars), so only byte counts remain.
 use crate::Error;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 pub(super) const FIELDS: [&str; 4] = ["task", "request", "response", "answer"];
 pub(super) const CAP: usize = 65536;
@@ -12,7 +16,40 @@ pub(super) fn event(event: &str) -> bool {
     )
 }
 
+/// True for a connection's tool namespace: every `ChatGPT` connector
+/// (`mcp__codex_apps__<runtimeName>`, and `mcp__codex_apps` for an item that
+/// names only its server) and each configured device connection's
+/// `mcp__<name>`. `configured` holds the device connections' names; it stays
+/// empty until they can be configured. Bridge-owned Port OS is never one.
+pub(crate) fn is_connection_namespace(ns: &str, configured: &BTreeSet<String>) -> bool {
+    if ns == "mcp__codex_apps" || ns.starts_with("mcp__codex_apps__") {
+        return true;
+    }
+    ns.strip_prefix("mcp__")
+        .is_some_and(|name| name != "portos" && configured.contains(name))
+}
+
+/// Make `fields` a content-free row: the namespace, when there is one, and
+/// the byte counts of the arguments and the result. `prepare` drops every
+/// payload field such a row still carries.
+pub(super) fn content_free(fields: &mut Value, namespace: Option<&str>, arguments: &Value, result: &Value) {
+    fields["content_free"] = true.into();
+    if let Some(namespace) = namespace {
+        fields["namespace"] = namespace.into();
+    }
+    fields["arguments_bytes"] = byte_count(arguments).into();
+    fields["result_bytes"] = byte_count(result).into();
+}
+
+fn byte_count(value: &Value) -> usize {
+    if value.is_null() {
+        return 0;
+    }
+    serde_json::to_vec(value).map_or(0, |bytes| bytes.len())
+}
+
 pub(super) fn prepare(fields: &mut Map<String, Value>, enabled: bool) -> Result<(), Error> {
+    let enabled = enabled && fields.get("content_free") != Some(&Value::Bool(true));
     let mut payloads = Vec::new();
     for key in FIELDS {
         if let Some(mut value) = fields.remove(key)

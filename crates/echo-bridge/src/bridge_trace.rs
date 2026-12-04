@@ -263,6 +263,8 @@ impl Trace {
 }
 
 #[cfg(test)]
+mod connection_tests;
+#[cfg(test)]
 mod rotation_tests;
 
 #[cfg(test)]
