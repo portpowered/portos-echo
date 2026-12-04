@@ -15,6 +15,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+from package_cache import dist_dirs
 from package_codex import codex_inputs
 from package_screen import BundleError, digest, embedded_screen, screen_bundle, screen_proof
 
@@ -368,12 +369,12 @@ def license_inputs(env):
     return result
 
 
-def build_environment(work):
+def build_environment(work, cargo_home=None):
     # Native dependencies embed source paths and literal compiler flags.
     # Keep their sources outside user directories; OpenSSL Configure rejects
     # bare response-file arguments before the compiler can expand them.
-    cargo_home = work / "cargo-home"
-    cargo_home.mkdir(mode=0o700)
+    cargo_home = cargo_home or work / "cargo-home"
+    cargo_home.mkdir(mode=0o700, exist_ok=True)
     env = dict(os.environ, CARGO_HOME=str(cargo_home))
     flags = [flag for flag in env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f") if flag]
     flags += ["--remap-path-prefix=" + str(Path.home()) + "=/build/user",
@@ -382,8 +383,7 @@ def build_environment(work):
     return env
 
 
-def build_installers(work, release, env):
-    target = work / "setup-target"
+def build_installers(target, release, env):
     setup_env = dict(env, ECHO_SETUP_RELEASE_VERSION=release, CARGO_TARGET_DIR=str(target),
                      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="x86_64-w64-mingw32-gcc")
     artifacts = []
@@ -415,18 +415,20 @@ def build(args):
         raise BundleError("output directory must not exist; preserve or remove prior assets explicitly")
     out.parent.mkdir(parents=True, exist_ok=True)
     # One owned stage makes publication atomic; build failures expose no new dist assets.
-    # Native source and build paths must stay outside a user's TMPDIR/home.
-    with tempfile.TemporaryDirectory(prefix="echo-release-", dir="/tmp") as work, tempfile.TemporaryDirectory(prefix=".echo-dist-", dir=out.parent) as stage:
+    # Native source and build paths must stay outside a user's TMPDIR/home; so must a --cache-dir.
+    with (tempfile.TemporaryDirectory(prefix="echo-release-", dir="/tmp") as work,
+          tempfile.TemporaryDirectory(prefix=".echo-dist-", dir=out.parent) as stage,
+          dist_dirs(args.cache_dir, Path(work), ROOT, Path.home()) as dirs):
         work = Path(work)
         stage = Path(stage)
-        env = build_environment(work)
-        installers = build_installers(work, args.version, env)
+        env = build_environment(work, dirs.cargo_home)
+        installers = build_installers(dirs.setup_target, args.version, env)
         screen_bundle(env)
         javascript = (ROOT / "web/screen/dist/screen.js").read_bytes()
         for name, pack_version in (("default", args.version), ("companion", COMPANION_VERSION)):
             archive = stage_screen_pack(stage, work, name, pack_version, env)
             exclude_screen_pack(name, screen_pack_payload(archive, name, pack_version), (javascript,))
-        # build-echo deliberately builds offline. Provision this fresh cache,
+        # build-echo deliberately builds offline. Provision this dist's cache,
         # rather than relying on CI setup's separate default Cargo home.
         subprocess.run(["cargo", "+1.100.0", "fetch", "--locked"], cwd=ROOT, env=env, check=True)
         if "ECHO_SCREEN_APK" in env:
@@ -439,8 +441,8 @@ def build(args):
         # build the bridge and its Codex workspace under the work directory too.
         # Strip symbols as the retired Codex build did: they would otherwise double the /data stage.
         arm_config = subprocess.check_output(["sh", "scripts/prepare-codex-embed-armv7.sh"], cwd=ROOT, text=True,
-                                             env={**env, "ECHO_CODEX_ARMV7_WORK_DIR": str(work / "codex-embed")}).strip()
-        target = work / "bridge-target"
+                                             env={**env, "ECHO_CODEX_ARMV7_WORK_DIR": str(dirs.codex_armv7)}).strip()
+        target = dirs.bridge_target
         subprocess.run(["make", "build-echo", "ECHO_PACKAGES=echo-bridge"], cwd=ROOT, check=True,
                        env={**env, "ECHO_SCREEN_APK": str(apk), "ECHO_CODEX_EMBED_ARMV7_CONFIG": arm_config,
                             "CARGO_TARGET_DIR": str(target), "CARGO_PROFILE_RELEASE_STRIP": "symbols"})
@@ -462,6 +464,7 @@ def main():
     builder = commands.add_parser("build")
     builder.add_argument("--version", required=True)
     builder.add_argument("--out", type=Path, default=ROOT / "dist")
+    builder.add_argument("--cache-dir", type=Path, help="keep Cargo home and build directories here between dists")
     verifier = commands.add_parser("verify")
     verifier.add_argument("archive", type=Path)
     verifier.add_argument("--checksums", required=True, type=Path)
