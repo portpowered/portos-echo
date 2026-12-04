@@ -1,10 +1,12 @@
 """Build the generated screen packs the screen tests share, once per source hash and encoder.
 
 The packs land in .cache/screen-packs/<key>/, laid out as 0.1.0/ (template), 0.2.0/ (template),
-0.3.0/ (default) and companion/, each as its generator writes it. The key hashes this script, the
-generators and their sources, the generators' Python and zlib, and `ffmpeg -version`, so a cached
-set is reused only while every input that shapes its bytes is unchanged. CI caches the directory
-by that key.
+0.3.0/ (default) and companion/, each as its generator writes it, and companion-continuous/: the
+Companion's held clips encoded again as the 30 fps clips they replace, which
+tests/test_companion_holds.py compares them with. The key hashes this script, the generators and
+their sources, that test, the generators' Python and zlib, and `ffmpeg -version`, so a cached set
+is reused only while every input that shapes its bytes is unchanged. CI caches the directory by
+that key.
 
   python3 -B scripts/screen_fixture_packs.py          print the directory, building it if missing
   python3 -B scripts/screen_fixture_packs.py --key    print the key only
@@ -22,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache" / "screen-packs"
 SOURCES = ("scripts/screen_fixture_packs.py", "scripts/make-template-screenpack.sh",
            "scripts/make-companion-screenpack.sh", "scripts/packs/default",
-           "scripts/packs/companion")
+           "scripts/packs/companion", "tests/test_companion_holds.py")
 # Directory name, generator, arguments.
 PACKS = (
     ("0.1.0", "make-template-screenpack.sh", ("--version", "0.1.0", "--name", "template")),
@@ -30,6 +32,8 @@ PACKS = (
     ("0.3.0", "make-template-screenpack.sh", ("--version", "0.3.0", "--name", "default")),
     ("companion", "make-companion-screenpack.sh", ("--version", "0.2.3")),
 )
+# The 30 fps reference clips, encoded by the holds test from the Companion generator's frames.
+CONTINUOUS = "companion-continuous"
 COMPLETE = ".complete"
 
 
@@ -60,6 +64,9 @@ def build(stage):
     children = [(name, subprocess.Popen(["sh", f"scripts/{script}", *args, "--out",
                                          str(stage / name)], cwd=ROOT, stdout=sys.stderr))
                 for name, script, args in PACKS]
+    children.append((CONTINUOUS, subprocess.Popen(
+        ["python3", "-B", "tests/test_companion_holds.py", "--continuous",
+         str(stage / CONTINUOUS)], cwd=ROOT, stdout=sys.stderr)))
     failed = [name for name, child in children if child.wait() != 0]
     if failed:
         raise SystemExit(f"screen fixture packs: generation failed: {' '.join(failed)}")

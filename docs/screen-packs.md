@@ -589,7 +589,10 @@ state, so a held pose is a short clip rather than an image.
 
 `tests/test_companion_holds.py` (`CompanionHolds`, run by
 `make test-unit-python`) encodes every held clip both ways from the same
-frames and decodes both at 30 fps: each VP9 frame of the held clip equals the
+frames and decodes both at 30 fps. The 30 fps encodes are built once beside the
+shared packs (`scripts/screen_fixture_packs.py`, `companion-continuous/`, keyed
+by the same sources plus the test itself), or by the test when
+`SCREEN_COMPANION_FIXTURE` stages the held pack: each VP9 frame of the held clip equals the
 30 fps clip's frame of that time, each H.264 frame is within 1 mean level of it,
 and a held clip codes at most 23 frames. `CompanionPack` checks that every clip
 lasts its full length in both codecs. The screen integration tests `T3
