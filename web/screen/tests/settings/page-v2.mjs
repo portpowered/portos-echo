@@ -155,11 +155,19 @@ test("settings V2 displays configured options and submits only changed requested
             value,
         );
     }
-    for (const label of ["Follow-up listening", "notes", "prompts"])
+    for (const label of ["Follow-up listening", "prompts"])
         assert.equal(
             await page.getByLabel(label, { exact: true }).isChecked(),
             true,
         );
+    // "notes" is a no-op since the notes tools retired (B6): not offered.
+    assert.deepEqual(
+        await page
+            .getByRole("group", { name: "Local agent tools" })
+            .locator("label")
+            .allTextContents(),
+        ["prompts"],
+    );
     await openai.press("Enter");
     await portos.tap();
     await pixelSnapshot(page, "settings-v2-portos-960x480");

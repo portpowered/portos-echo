@@ -2,8 +2,8 @@
 //!
 //! Codex's file tools see only `home/workspace`, so the launcher, still root,
 //! copies `home/notes` to `workspace/notes` the first time the target is
-//! absent. The original stays in place for the notes tools until they retire
-//! (B6). Only directories and singly linked regular files the core owns are
+//! absent; since the notes tools retired (B6), `install --update` copies too.
+//! The original stays in place. Only directories and singly linked regular files the core owns are
 //! copied, within the notes tools' own bounds; links and anything else are
 //! skipped. The copy is staged under a reserved name and renamed into place,
 //! so an interrupted copy starts over at the next launch.

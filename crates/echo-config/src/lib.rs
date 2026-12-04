@@ -178,6 +178,9 @@ pub struct HomeConfig {
 /// Independently selected bridge-local tool groups. A missing home remains inert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentTools {
+    /// No-op since the notes tools retired (B6): still parsed, saved and shown
+    /// to the screen contract so installed configs keep loading, but it selects
+    /// no tools. Codex's file tools edit `home/workspace/notes` instead.
     pub notes: bool,
     pub prompts: bool,
 }

@@ -61,6 +61,23 @@ pub(crate) fn prepare(root: &Path, owners: Owners) -> Result<Vec<String>> {
     .to_vec())
 }
 
+/// Copy `home/notes` into the exec workspace from `install --update` (B6). The
+/// notes tools retired, and the boot supervisor still runs the previous
+/// release, whose launcher would copy only at its next start. Nothing to do
+/// without notes; `home/notes` stays in place.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) fn adopt_notes(root: &Path, owners: Owners) -> Result<()> {
+    let home = directory(&root.join(layout::HOME))?;
+    match statat(&home, "notes", AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => (),
+        Err(Errno::NOENT) => return Ok(()),
+        Err(_) => return Err("inspect home notes"),
+    }
+    open_workspace(&home, owners)?;
+    copy_notes(&home, owners);
+    Ok(())
+}
+
 /// A failed copy is reported and retried at the next launch; it never keeps
 /// the tools off.
 fn copy_notes(home: &OwnedFd, owners: Owners) {

@@ -36,7 +36,7 @@ this is not a dedicated per-agent sandbox. The screen app receives public state 
 | `private/last-good/` | Last-known-good copies of the boot state (0700, files 0600) the bridge writes after each ready; `current/` plus two dated generations. See [last-known-good state](#last-known-good-state-and-snapshots). |
 | `private/snapshots/` | Operator snapshots from `echo-bridge state snapshot`, same modes and layout. |
 | `private/bridge.run.lock` | Held by a running bridge; `state restore` refuses while it is held. |
-| `home/notes/` | Optional local notes exposed through the bridge's scoped home tools; keep credentials out. |
+| `home/notes/` | Household notes from before B6; kept in place and copied once into `home/workspace/notes/`, where Codex's file tools edit them. Keep credentials out. |
 | `home/skills/` | Optional owner skills exposed to the delegated runner through its `read_skill` tool. |
 
 For a manual host placement, nominate equivalent paths outside the repository and preserve the same private modes.
@@ -53,7 +53,8 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
   then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
 - Agent settings include `agent.daily_request_cap`
-  and the `notes` and `prompts` groups in `home.agent_tools`. An empty group list disables both groups.
+  and the `prompts` group in `home.agent_tools`. `notes` is still accepted but selects nothing since the notes
+  tools retired (B6). An empty group list disables the prompt tools.
 - Port OS permissions use `mcp.scopes` and the `allow_tools` list under `[[mcp.server]]`, bound to the configured
   Port OS server by its `name`. An empty tool list disables all Port OS tools.
 - Port OS endpoint Settings stores `portos_endpoint.enabled` and `portos_endpoint.device_name`.
@@ -377,7 +378,7 @@ guide behavior; allowlists and caps enforce the available effect surface.
 
 For each MCP server, `allow_tools` names exact permitted tools; an empty list exposes none. Discovered tools
 are filtered before exposure. The bridge executes effects, not the remote voice service. Local home tool groups
-are controlled separately by `home.agent_tools`; notes/prompts access does not grant arbitrary host filesystem
+are controlled separately by `home.agent_tools`; prompts access does not grant arbitrary host filesystem
 or shell access. Disable groups you do not need.
 
 The screen supports approve/deny for supported tool approval requests; denial/cancellation does not authorize
@@ -421,7 +422,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `wake_earcon` | Wake sound; boolean, default true. | restart / no |
 | `home` | Optional agent-home table; absent disables home-backed settings/tools/prompts. | restart / no |
 | `home.dir` | Required when home present; nonempty absolute directory path. | restart / no |
-| `home.agent_tools` | Default true (notes and prompts); false or [] disables, or array containing unique `notes` and/or `prompts`. | boundary / yes |
+| `home.agent_tools` | Default true (prompts); false or [] disables, or array containing unique `notes` and/or `prompts`. `notes` selects nothing since B6. | boundary / yes |
 | `echo` | Required Wyoming table. | restart / no |
 | `echo.host` | Required string host; use literal loopback on device. No additional hostname validation in decoder. | restart / no |
 | `echo.wyoming_port` | Port integer 1–65535, default 16700. | restart / no |

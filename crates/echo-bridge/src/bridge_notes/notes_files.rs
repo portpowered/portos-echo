@@ -1,4 +1,4 @@
-//! Safe descriptor-relative Linux IO, reused by all notes operations.
+//! Safe descriptor-relative Linux IO for the agent home's prompts and skills.
 use rustix::{
     fd::{AsFd, OwnedFd},
     fs::{self, AtFlags, FileType, Mode, OFlags, Stat},
@@ -20,6 +20,8 @@ const DIRECTORY: OFlags = OFlags::RDONLY
 /// list still opens. `O_DIRECTORY` keeps a raced-in link refused (`ENOTDIR`).
 const ANCHOR: OFlags = OFlags::PATH.union(DIRECTORY);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+/// The largest staged file recovery removes; prompts stage at most 32768 bytes.
+const STAGED_BYTES: u64 = 65_536;
 
 pub(super) fn error(error: Errno) -> &'static str {
     match error {
@@ -30,13 +32,9 @@ pub(super) fn error(error: Errno) -> &'static str {
 }
 
 /// Walk even home ancestors without following a link. Never create anything
-/// until a validated write needs it; reads/list of missing notes stay inert.
+/// until a validated write needs it; reads of a missing directory stay inert.
 /// The home and its ancestors are anchors; only `child` is opened for reading,
 /// because listing and fsync need a real descriptor.
-pub(super) fn root(home: &Path, create: bool) -> Result<Option<OwnedFd>> {
-    root_named(home, "notes", create)
-}
-
 pub(crate) fn root_named(home: &Path, child: &str, create: bool) -> Result<Option<OwnedFd>> {
     if !home.is_absolute() {
         return Err("io");
@@ -96,10 +94,6 @@ pub(crate) fn existing(fd: &impl AsFd, name: &str) -> Result<Option<Stat>> {
     }
 }
 
-pub(crate) fn read(fd: &impl AsFd, name: &str) -> Result<String> {
-    String::from_utf8(read_limited(fd, name, super::NOTE_BYTES)?).map_err(|_| "io")
-}
-
 pub(crate) fn read_limited(fd: &impl AsFd, name: &str, limit: u64) -> Result<Vec<u8>> {
     existing(fd, name)?.ok_or("not_found")?;
     let file = fs::openat(
@@ -142,7 +136,7 @@ pub(crate) fn recover_staging(fd: &impl AsFd, name: &str) -> Result<bool> {
     }
     let stat = fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW).map_err(error)?;
     let owner = fs::fstat(fd).map_err(error)?.st_uid;
-    if regular(&stat)? > super::NOTE_BYTES || stat.st_uid != owner || stat.st_mode & 0o7777 != 0o600 {
+    if regular(&stat)? > STAGED_BYTES || stat.st_uid != owner || stat.st_mode & 0o7777 != 0o600 {
         return Err("io");
     }
     fs::unlinkat(fd, name, AtFlags::empty()).map_err(error)?;

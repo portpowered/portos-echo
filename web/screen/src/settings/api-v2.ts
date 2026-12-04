@@ -164,6 +164,9 @@ function options(value: unknown, choices: readonly string[]) {
 export const searchModes = ["live", "cached", "disabled"] as const;
 export const speeds = ["standard", "fast", "ultrafast"] as const;
 export const groups = ["notes", "prompts"] as const;
+// "notes" stays in the contract as a no-op since the notes tools retired (B6),
+// so Settings offers only the prompt tools.
+export const shownGroups = ["prompts"] as const;
 export const readingModes = ["auto", "off"] as const;
 
 function decodeV2(value: unknown): SnapshotV2 {
