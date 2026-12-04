@@ -29,6 +29,13 @@ def emit(value):
         print(json.dumps(value), flush=True)
 
 
+def external(handler):
+    # Name each refused request so a failing snapshot says what left the boundary.
+    observed['external'] += 1
+    observed.setdefault('external_requests', []).append(
+        f"{handler.command} {handler.headers.get('Host', '')} {handler.path.split('?')[0]}")
+
+
 def frame(connection, value):
     data = json.dumps(value).encode()
     header = bytes([129, len(data)]) if len(data) < 126 else bytes([129, 126]) + struct.pack('!H', len(data))
@@ -52,7 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_CONNECT(self):
-        observed['external'] += 1
+        external(self)
         self.respond(403, b'{}')
 
     def do_POST(self):
@@ -63,7 +70,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         body = json.loads(raw)
         if not self.path.startswith('/backend-api/codex/realtime/calls?'):
-            observed['external'] += 1
+            external(self)
             self.respond(403, b'{}')
             return
         if wifi_radio:
@@ -96,7 +103,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path != '/v1/live/rtc_local':
-            observed['external'] += 1
+            external(self)
             self.respond(403, b'{}')
             return
         observed['sidebands'] += 1
