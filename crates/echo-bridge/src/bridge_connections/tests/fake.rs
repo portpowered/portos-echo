@@ -84,6 +84,20 @@ impl AppServer for FakeApp {
 }
 
 impl FakeApp {
+    fn new(home: PathBuf, codex_home: PathBuf, phone_port: u16) -> Self {
+        Self {
+            seen: Vec::new(),
+            logins: Vec::new(),
+            statuses: Vec::new(),
+            directory: Vec::new(),
+            links: None,
+            installed: Vec::new(),
+            home,
+            codex_home,
+            phone_port,
+        }
+    }
+
     pub(super) fn methods(&self) -> Vec<&str> {
         self.seen.iter().map(|seen| seen.method.as_str()).collect()
     }
@@ -205,20 +219,9 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
     let trace = Trace::open(&root.path().join("trace"), label).unwrap();
     let owner = Connections::new(config, options, root.path().to_path_buf(), save)
         .with_screen(Some(presentation.clone()), Some(trace));
-    let app = FakeApp {
-        seen: Vec::new(),
-        logins: Vec::new(),
-        statuses: Vec::new(),
-        directory: Vec::new(),
-        links: None,
-        installed: Vec::new(),
-        home,
-        codex_home: codex_home.clone(),
-        phone_port,
-    };
     World {
         owner: Some(owner),
-        app,
+        app: FakeApp::new(home, codex_home.clone(), phone_port),
         presentation,
         screen,
         codex,

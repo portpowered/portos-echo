@@ -51,13 +51,14 @@ CONNECTION_NAME = {'type': 'string', 'description': "The service's name, as the 
 CONNECTION_EMPTY = {'type': 'object', 'properties': {}, 'additionalProperties': False}
 CONNECTION_TOOLS = [
     {'name': 'list_connections',
-     'description': 'List the services the Echo can connect to and those already connected, each with its source and '
-                    'state (available, connecting, connected, needs_sign_in or error).',
+     'description': 'List the services the Echo can connect to and those already connected, each with its source '
+                    '(catalog, user or chatgpt) and state (available, connecting, connected, off, needs_sign_in or '
+                    'error).',
      'inputSchema': CONNECTION_EMPTY},
     {'name': 'connect_service',
      'description': "Connect a service so its tools reach you. Shows a QR code on the Echo's screen for the user to "
-                    'scan with a phone on the same Wi-Fi and sign in there. Give url only for a service\'s MCP server '
-                    'address that the user names.',
+                    'scan with a phone: a ChatGPT connector is linked there in ChatGPT, any other service signs in on '
+                    "the same Wi-Fi. Give url only for a service's MCP server address that the user names.",
      'inputSchema': {'type': 'object', 'properties': {'name': CONNECTION_NAME, 'url': {'type': 'string'}},
                      'required': ['name'], 'additionalProperties': False}},
     {'name': 'connect_status',
@@ -67,7 +68,8 @@ CONNECTION_TOOLS = [
      'description': 'Cancel the sign-in that is waiting and clear its QR code.',
      'inputSchema': CONNECTION_EMPTY},
     {'name': 'disconnect_service',
-     'description': 'Disconnect a service: remove it and forget its sign-in.',
+     'description': 'Disconnect a service: remove it and forget its sign-in. A ChatGPT connector is turned off on '
+                    'the Echo and stays linked in ChatGPT.',
      'inputSchema': {'type': 'object', 'properties': {'name': CONNECTION_NAME}, 'required': ['name'],
                      'additionalProperties': False}},
     {'name': 'set_connection_approval',
