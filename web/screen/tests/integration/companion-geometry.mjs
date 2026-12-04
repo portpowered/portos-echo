@@ -877,7 +877,7 @@ export async function checkIdleCost({ page }) {
 //     frames shown per second,
 //       error                         30.0      0.0        2
 //       approval                      29.8      0.0        2
-//       link code                     29.3      1.2        2
+//       link code                     29.3      1.2        4
 //       muted                         27.8      0.0        2
 //     main-thread task ms per second,
 //       error                         14.6      3.1
@@ -892,6 +892,9 @@ export async function checkIdleCost({ page }) {
 // window; the others loop every ten seconds. The main-thread budgets are the
 // idle loop's.
 const stillBudget = { ...idleBudget, frames: 2 };
+// Its two-second loop's replays measure up to 2.3 a second on loaded hosted
+// runners; a 30 fps clip is still far above 4.
+const linkCodeBudget = { ...stillBudget, frames: 4 };
 // From the state change to her new pose on the stage, link code entry
 // included; a clip revealed on its last frame takes 2 to 10 seconds.
 const revealBudget = 1500;
@@ -904,7 +907,7 @@ const stills = {
         frame: presentations.find(({ clip }) => clip === "approval").frame,
         clip: "approval",
     },
-    link_code: { frame: link.frame, clip: "setup" },
+    link_code: { frame: link.frame, clip: "setup", budget: linkCodeBudget },
     muted: { frame: { state: "muted" }, clip: "muted" },
 };
 
@@ -912,7 +915,7 @@ export const checkStillCost =
     (...names) =>
     async ({ page, update }) => {
         for (const name of names) {
-            const { frame, clip } = stills[name];
+            const { frame, clip, budget = stillBudget } = stills[name];
             const asked = performance.now();
             await update(frame);
             await playing(page, `${clip}.webm`, id);
@@ -938,6 +941,6 @@ export const checkStillCost =
                 { selector: activeVideo, name: `/${id}/${clip}.webm` },
                 { timeout: 3000 },
             );
-            checkBudget(name, measured, stillBudget);
+            checkBudget(name, measured, budget);
         }
     };
