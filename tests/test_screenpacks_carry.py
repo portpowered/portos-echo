@@ -169,7 +169,7 @@ class CarriedPacks(unittest.TestCase):
         self.assertIn("source release is the release being built", carry.stderr)
 
     def test_voice_idle_editions(self):
-        """Each pinned voice pack has a moving gesture and a long encoded hold."""
+        """Each pinned voice pack has a continuous five-second breath and a one-shot wake."""
         voices = ROOT / "scripts/packs/voice"
         names = {"dots", "grok-bot", "meta-muse", "voice-orb"}
         rows = [row for row in load_carried(LIST) if row["name"] in names]
@@ -181,6 +181,10 @@ class CarriedPacks(unittest.TestCase):
                 character = json.load(pack.extractfile("pack.json"))["character"]
                 clip = character["states"]["idle"]["clip"]
                 self.assertEqual(clip["mode"], "loop")
+                wake = character["states"]["connecting"]["enter"]
+                self.assertEqual(wake["mode"], "once")
+                for codec in ("mp4", "webm"):
+                    self.assertIn(wake[codec], pack.getnames())
                 for extension in ("mp4", "webm"):
                     with self.subTest(name=row["name"], codec=extension):
                         data = pack.extractfile(clip[extension]).read()
@@ -189,14 +193,14 @@ class CarriedPacks(unittest.TestCase):
                             "frame=best_effort_timestamp_time", "-of", "json", "pipe:0",
                         ], input=data)
                         times = [float(f["best_effort_timestamp_time"]) for f in json.loads(info)["frames"]]
-                        self.assertEqual(times, [i / 8 for i in range(17)] + [11.875])
+                        self.assertEqual(times, [i / 8 for i in range(40)])
                         motion = subprocess.check_output([
                             "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=192:112",
                             "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-",
                         ], input=data)
                         size = 192 * 112
                         rest = motion[:size]
-                        peak = motion[8*size:9*size]
+                        peak = motion[20*size:21*size]
                         final = motion[-size:]
                         self.assertGreater(sum(abs(a-b) > 8 for a, b in zip(rest, peak)), 12)
                         self.assertLess(sum(abs(a-b) for a, b in zip(rest, final)) / size, 1)
