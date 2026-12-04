@@ -41,10 +41,10 @@ test("B01/B02 paired release gallery loads and filters exact cards", async (t) =
     assert.equal(await cards(page).count(), 1);
     assert.equal(
         await cards(page).getByRole("heading").textContent(),
-        "Companion 0.2.2",
+        "Companion 0.2.3",
     );
     assert.equal(await cards(page).getByText("Apache-2.0", exact).count(), 1);
-    const preview = page.getByRole("img", { name: "Companion 0.2.2 preview" });
+    const preview = page.getByRole("img", { name: "Companion 0.2.3 preview" });
     await preview.scrollIntoViewIfNeeded();
     assert.equal(
         await preview.evaluate(async (img) => {
@@ -135,7 +135,7 @@ test("B05 a failed preview leaves the card and its action available", async (t) 
     await status(page, "1 screen pack").waitFor();
     await cards(page).scrollIntoViewIfNeeded();
     await status(page, "Preview unavailable").waitFor();
-    await button(page, "Install Companion 0.2.2").waitFor();
+    await button(page, "Install Companion 0.2.3").waitFor();
     await status(page, "Advanced").press("Enter");
     await page.getByLabel("Pack HTTPS URL", exact).waitFor();
     console.log("B05 preview=unavailable filtered=1 advanced_action=visible");
@@ -143,7 +143,7 @@ test("B05 a failed preview leaves the card and its action available", async (t) 
 
 test("B06 pairing and Origin are checked before any gallery fetch", async (t) => {
     const { page, peer, origin } = await session(t);
-    for (const path of [api, `${api}/preview/companion@0.2.2`]) {
+    for (const path of [api, `${api}/preview/companion@0.2.3`]) {
         const url = (pairing) => `${origin}${path}?token=${pairing}&revision=1`;
         const wrongPair = await fetch(url("unpaired"));
         const wrongOrigin = await fetch(url(token), {

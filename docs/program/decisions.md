@@ -39,9 +39,13 @@ The coordinator's agent made the remaining choices:
   carries only the name, and an `emotion.skipped` row carries the name and the reason.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
-- **Packs.** Default 0.3 has generated once-clips for every face.
-- **Follow-up.** Companion and the gallery packs draw happy only. Their other faces are skipped, and their
-  normal face stays, until someone draws art for them.
+- **Packs.** Default 0.3 has generated once-clips for every face. Companion 0.2.3 has a pose for every
+  face, made with Codex image generation at the owner's word: "generate the images via codex". Each is an
+  edit of her neutral frame, reviewed by eye.
+- **Follow-up.** The gallery packs (dots, voice-orb, meta-muse, grok-bot) and the release-numbered
+  default 0.1.x draw happy only. Their other faces are skipped, and their normal face stays, until someone
+  draws art for them. The gallery editions are carried from an earlier release and the 0.1.x pack is a
+  procedural placeholder, so new art for them needs a new edition.
 
 On 2026-12-03 the owner reported that a video on the Echo "plays 4ever". Stop requests were delegated without a
 tool call, and a time question ended the call. The coordinator's subagent decided the fix ([A2UI screen design,

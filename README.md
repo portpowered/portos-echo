@@ -113,7 +113,7 @@ The [advanced quickstart](docs/quickstart.md) documents the fork's configuration
 | `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | Native host installers |
 | `install.sh`, `install.ps1` | Bootstraps that verify and run the matching installer |
 | `echo-<version>-armv7.tar.gz` | The bridge with the embedded screen APK, Codex app server, CA bundle and examples |
-| `default-<version>.screenpack.tar.gz`, `companion-0.2.2.screenpack.tar.gz` | Character packs |
+| `default-<version>.screenpack.tar.gz`, `companion-0.2.3.screenpack.tar.gz` | Character packs |
 | `SHA256SUMS` | Release digests |
 
 Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Use
@@ -156,7 +156,7 @@ release. These packs are published as GitHub release assets:
 | Pack | Asset (in [v0.1.0](https://github.com/portpowered/portos-echo/releases/tag/v0.1.0)) | SHA-256 |
 | --- | --- | --- |
 | default 0.1.0 | `default-0.1.0.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
-| companion 0.2.2 | `companion-0.2.2.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
+| companion 0.2.3 | `companion-0.2.3.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
 | orange-kitten 0.1.0 | `orange-kitten-0.1.0.screenpack.tar.gz` | `6707445a222aec37f222018e9bd94819a596c893dd51bc9882c7af874384a7b2` |
 | junco-bird 0.1.0 | `junco-bird-0.1.0.screenpack.tar.gz` | `2e750126cabacc7cc0c790d48694848d1cf94b21a30878f1db3f2bc072ff73f5` |
 

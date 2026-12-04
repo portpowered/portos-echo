@@ -72,7 +72,7 @@ def verify(stage, dist, tag, repository, carried=(), carried_dir=None):
     index = json.loads((stage / "screenpacks.json").read_bytes())
     check_schema(json.loads(SCHEMA.read_bytes()), index)
     base = f"https://github.com/{repository}/releases/download/{tag}/"
-    expected = {"default": tag[1:], "companion": "0.2.2"}
+    expected = {"default": tag[1:], "companion": "0.2.3"}
     licenses = dict.fromkeys(expected, "Apache-2.0")
     sources = dict.fromkeys(expected, dist)
     gallery = {"screenpacks.json"}
@@ -217,9 +217,9 @@ def main():
             ReleaseIndex.fixture = args.fixture
         else:
             builder("make-template-screenpack.sh", root / "default", "0.3.0", "--name", "default")
-            builder("make-companion-screenpack.sh", root / "companion", "0.2.2")
+            builder("make-companion-screenpack.sh", root / "companion", "0.2.3")
             ReleaseIndex.fixture = (root / "default" / f"default-0.3.0{SUFFIX}",
-                                    root / "companion" / f"companion-0.2.2{SUFFIX}")
+                                    root / "companion" / f"companion-0.2.3{SUFFIX}")
         ReleaseIndex.browse_assets = args.browse_assets
         return int(not unittest.main(argv=[sys.argv[0]], exit=False).result.wasSuccessful())
 

@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 
 from mouth import stills
-from render import BACKGROUND, FRAMES, WARMTH, render
+from render import BACKGROUND, EMOTES, FRAMES, WARMTH, render
 
 MIB = 1024 ** 2
 DIAGNOSTIC = "screenpack: generation failed; output was not published"
@@ -25,7 +25,7 @@ def clip(name, mode):
 
 def manifest(version, mouth):
     states = {role: {"clip": clip(role, "loop")}
-              for role in FRAMES if role not in ("happy", "setup-enter")}
+              for role in FRAMES if role not in (*EMOTES, "setup-enter")}
     states["setup"]["enter"] = clip("setup-enter", "once")
     return {
         "format": 1,
@@ -50,7 +50,7 @@ def manifest(version, mouth):
         "character": {
             "rest": "rest.png",
             "states": states,
-            "emotes": {"happy": clip("happy", "once")},
+            "emotes": {face: clip(face, "once") for face in EMOTES},
             # While she speaks, the still for what her voice is doing covers
             # the speaking clip.
             "mouth": mouth,

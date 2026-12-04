@@ -21,9 +21,9 @@ sys.path.insert(0, str(ROOT / "scripts/packs/companion"))
 import render  # noqa: E402
 
 ROLES = ("idle", "connecting", "listening", "thinking", "speaking", "muted",
-         "setup", "approval", "error", "happy")
-ARCHIVE = "companion-0.2.2.screenpack.tar.gz"
-SUCCESS = "screenpack: companion=0.2.2 generated=PASS checksum=PASS\n"
+         "setup", "approval", "error", *render.EMOTES)
+ARCHIVE = "companion-0.2.3.screenpack.tar.gz"
+SUCCESS = "screenpack: companion=0.2.3 generated=PASS checksum=PASS\n"
 FAILURE = "screenpack: generation failed; output was not published\n"
 WIDTH, HEIGHT = 768, 720
 FRAME_BYTES = WIDTH * HEIGHT * 4
@@ -40,7 +40,7 @@ DISTINCT = 0.4
 
 def invoke(out, *, env=None):
     return subprocess.run(["sh", "scripts/make-companion-screenpack.sh",
-                           "--version", "0.2.2", "--out", str(out)],
+                           "--version", "0.2.3", "--out", str(out)],
                           cwd=ROOT, capture_output=True, text=True, env=env)
 
 
@@ -173,20 +173,20 @@ class CompanionPack(unittest.TestCase):
                 if member.name.endswith((".mp4", ".webm")):
                     self.assertLessEqual(member.size, 8 * 1024 ** 2)
                 self.assertEqual((self.extracted / member.name).read_bytes(),
-                                 (self.first / "companion@0.2.2" / member.name).read_bytes())
+                                 (self.first / "companion@0.2.3" / member.name).read_bytes())
         manifest = json.loads((self.extracted / "pack.json").read_bytes())
         self.assertEqual((manifest["format"], manifest["name"], manifest["version"]),
-                         (1, "companion", "0.2.2"))
+                         (1, "companion", "0.2.3"))
         character = manifest["character"]
         self.assertEqual(character["rest"], "rest.png")
         states = {
             role: {"clip": {"mode": "loop", "webm": f"{role}.webm", "mp4": f"{role}.mp4"}}
-            for role in ROLES if role != "happy"}
+            for role in ROLES if role not in render.EMOTES}
         states["setup"]["enter"] = {
             "mode": "once", "webm": "setup-enter.webm", "mp4": "setup-enter.mp4"}
         self.assertEqual(character["states"], states)
         self.assertEqual(character["emotes"], {
-            "happy": {"mode": "once", "webm": "happy.webm", "mp4": "happy.mp4"}})
+            face: {"mode": "once", "webm": f"{face}.webm", "mp4": f"{face}.mp4"} for face in render.EMOTES})
         # The lip-sync stills: the neutral frame is the closed mouth, and each
         # still is a whole frame of the clips' size.
         self.assertEqual(character["mouth"], {
@@ -196,7 +196,7 @@ class CompanionPack(unittest.TestCase):
             still = (self.extracted / f"mouth-{shape}.png").read_bytes()
             self.assertEqual(still[:24], rest[:24], shape)
             self.assertNotEqual(still, rest, shape)
-        print(f"PACK identity=companion@0.2.2 files={len(expected)} sha256={checksum} "
+        print(f"PACK identity=companion@0.2.3 files={len(expected)} sha256={checksum} "
               f"archive_bytes={self.archive.stat().st_size} repeat=identical", flush=True)
 
     def test_release_allows_only_approved_stylesheet(self):
@@ -207,7 +207,7 @@ class CompanionPack(unittest.TestCase):
         layout = json.loads((self.extracted / "pack.json").read_bytes())["layout"]
         stylesheet = "companion-clock.css"
         self.assertEqual(layout["css"], stylesheet)
-        files = package.screen_pack_payload(self.archive, "companion", "0.2.2")
+        files = package.screen_pack_payload(self.archive, "companion", "0.2.3")
         self.assertEqual(files[stylesheet], (self.extracted / stylesheet).read_bytes())
 
         altered = self.root / "extra-css" / ARCHIVE
@@ -219,7 +219,7 @@ class CompanionPack(unittest.TestCase):
             extra.size = len(files[stylesheet])
             target.addfile(extra, io.BytesIO(files[stylesheet]))
         with self.assertRaisesRegex(package.BundleError, "^invalid companion members$"):
-            package.screen_pack_payload(altered, "companion", "0.2.2")
+            package.screen_pack_payload(altered, "companion", "0.2.3")
         print("RELEASE-CSS companion-clock.css=ACCEPTED other.css=REFUSED", flush=True)
 
     def test_occupied_and_failed_encoder(self):

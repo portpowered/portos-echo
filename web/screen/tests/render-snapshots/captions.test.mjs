@@ -272,10 +272,10 @@ test("render: captions over the speaking face, a long sentence, a corner clock a
     // The Companion: clock and date bottom right, and a mouth that must stay
     // in sight for lip sync.
     const staged = process.env.SCREEN_COMPANION_FIXTURE;
-    assert.ok(staged, "suite owner must prepare companion@0.2.2");
-    const companion = join(staged, "companion@0.2.2");
+    assert.ok(staged, "suite owner must prepare companion@0.2.3");
+    const companion = join(staged, "companion@0.2.3");
     const her = await speaking(t, {
-        id: "companion@0.2.2",
+        id: "companion@0.2.3",
         dir: companion,
         manifest: JSON.parse(
             await readFile(join(companion, "pack.json"), "utf8"),

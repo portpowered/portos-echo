@@ -509,18 +509,20 @@ release downloads in tests.
 
 ## Companion pack
 
-Companion 0.2.2 is an optional cel-shaded character with poses for Echo's screen
-states and a happy emote. In Listening, she tilts her head with her mouth closed.
+Companion 0.2.3 is an optional cel-shaded character with poses for Echo's screen
+states and an emote for every `show_emotion` face, each a generated pose played
+once from rest and back in 1.5 s. In Listening, she tilts her head with her mouth closed.
 Beside a card (link code, approval, error) she stands left of centre from the
 clip's first frame. The idle loop is one slow breath at 10 fps and then a
 12-second hold with two blinks; while nothing changes the clip carries no
 frames, which keeps the display's idle cost low. The still state poses are
 holds too (see [A still pose is a hold](#a-still-pose-is-a-hold)); Listening,
-Speaking and the happy emote are 30 fps throughout. Her `mouth` set drives
+Speaking and the emotes are 30 fps throughout. Her `mouth` set drives
 [lip sync](#lip-sync): the neutral frame is the closed mouth, `mouth-half.png`
 and `mouth-open.png` the other two, and each vowel drawing under `scripts/packs/companion/art/` is published when it exists.
 The clock and date sit bottom right, over the character. Codex image generation
-produced an original reference sheet and edited it into the poses. The checked-in PNGs and their
+produced an original reference sheet and edited it into the poses and faces
+(`scripts/packs/companion/emotes.py` holds the face prompts and reruns them). The checked-in PNGs and their
 [generation prompts](../scripts/packs/companion/prompts.md) are the source for
 the offline video build.
 
@@ -569,7 +571,7 @@ state, so a held pose is a short clip rather than an image.
 - Companion's held clips are listed in `HELD` in
   `scripts/packs/companion/render.py`: Connecting, Thinking, Muted and the three
   card poses (setup, approval, error). A new state whose pose is still joins
-  `HELD`. Listening, Speaking and the happy emote move every frame and stay
+  `HELD`. Listening, Speaking and the emotes move every frame and stay
   30 fps; the idle loop is a breath and a hold.
 - A held clip also keeps its second frame. The page reveals a clip on the first
   frame it presents once the clip plays, and without that frame it would be
@@ -596,15 +598,15 @@ On Linux with Python 3 and ffmpeg (libvpx-vp9 and libx264 enabled):
 
 ```sh
 pack_root=$(mktemp -d)
-sh scripts/make-companion-screenpack.sh --version 0.2.2 --out "$pack_root/generated"
+sh scripts/make-companion-screenpack.sh --version 0.2.3 --out "$pack_root/generated"
 cd "$pack_root/generated"
-sha256sum --check companion-0.2.2.screenpack.tar.gz.sha256
+sha256sum --check companion-0.2.3.screenpack.tar.gz.sha256
 ```
 
 For a released build, use the HTTPS URL for
-`companion-0.2.2.screenpack.tar.gz` and that file's digest from the same
+`companion-0.2.3.screenpack.tar.gz` and that file's digest from the same
 release's `SHA256SUMS`. Enter both in **Settings > Presentation > Advanced**. After
-installation, select **companion 0.2.2**, choose **Use screen pack**, then
+installation, select **companion 0.2.3**, choose **Use screen pack**, then
 choose **Back** to see the new appearance. The release example pins the release's
 default pack. To roll back, select the installed default pack or **Disable screen packs**,
 save with **Use screen pack**, and choose **Back**.
