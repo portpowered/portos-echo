@@ -17,44 +17,41 @@ fn nominate(session: &Session, endpoint: &str, setup: Value) -> PathBuf {
 
 #[test]
 fn t3_device_t5_spoof_setup_uses_nominated_endpoint_and_joins_listener() {
-    for real in [false, true] {
-        let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = reserved.local_addr().unwrap();
-        let session = prepare(&json!({"spoof_probe":true}));
-        let path = nominate(
-            &session,
-            &format!("http://{address}/mcp"), // lint-rules: allow-literal runtime address reserved on Ipv4Addr::LOCALHOST
-            json!({"mcp":"spoof","backend":"client"}),
-        );
-        let original = fs::read_to_string(session.0.join("bridge.toml")).unwrap();
-        drop(reserved);
-        let output = voice::budget_command(&session, real, &path).output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let response: Value =
-            serde_json::from_slice(&fs::read(session.0.join("spoof-response.json")).unwrap()).unwrap();
-        assert_eq!(response["result"]["content"][0]["text"], "synthetic setup witness");
-        assert_eq!(response["result"]["isError"], false);
-        let rows = observations(&session);
-        let observed: Vec<_> = rows.iter().filter(|row| row["event"] == "device.spoof").collect();
-        assert_eq!(observed.len(), 1);
-        assert_eq!(observed[0]["test_echo_calls"], 1);
-        assert_eq!(observed[0]["negative_injected"], false);
-        assert!(TcpStream::connect(address).is_err());
-        assert_eq!(session.report()["result"], "pass");
-        assert_eq!(fs::read_to_string(session.0.join("bridge.toml")).unwrap(), original);
-        assert!(!session.0.join("artifacts/configured.private").exists());
-        let launch: Value = serde_json::from_slice(&fs::read(session.0.join("launch.json")).unwrap()).unwrap();
-        let received = echo_config::BridgeConfig::from_toml_str(launch["config"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            received.mcp,
-            echo_config::BridgeConfig::from_toml_str(&original).unwrap().mcp
-        );
-    }
+    let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = reserved.local_addr().unwrap();
+    let session = prepare(&json!({"spoof_probe":true}));
+    let path = nominate(
+        &session,
+        &format!("http://{address}/mcp"), // lint-rules: allow-literal runtime address reserved on Ipv4Addr::LOCALHOST
+        json!({"mcp":"spoof","backend":"client"}),
+    );
+    let original = fs::read_to_string(session.0.join("bridge.toml")).unwrap();
+    drop(reserved);
+    let output = voice::budget_command(&session, &path).output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&fs::read(session.0.join("spoof-response.json")).unwrap()).unwrap();
+    assert_eq!(response["result"]["content"][0]["text"], "synthetic setup witness");
+    assert_eq!(response["result"]["isError"], false);
+    let rows = observations(&session);
+    let observed: Vec<_> = rows.iter().filter(|row| row["event"] == "device.spoof").collect();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0]["test_echo_calls"], 1);
+    assert_eq!(observed[0]["negative_injected"], false);
+    assert!(TcpStream::connect(address).is_err());
+    assert_eq!(session.report()["result"], "pass");
+    assert_eq!(fs::read_to_string(session.0.join("bridge.toml")).unwrap(), original);
+    assert!(!session.0.join("artifacts/configured.private").exists());
+    let launch: Value = serde_json::from_slice(&fs::read(session.0.join("launch.json")).unwrap()).unwrap();
+    let received = echo_config::BridgeConfig::from_toml_str(launch["config"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        received.mcp,
+        echo_config::BridgeConfig::from_toml_str(&original).unwrap().mcp
+    );
 }
 
 #[test]
@@ -67,7 +64,7 @@ fn t3_device_t5_spoof_bind_failure_preserves_foreign_listener_and_starts_no_brid
         &format!("http://{address}/mcp"), // lint-rules: allow-literal runtime address reserved on Ipv4Addr::LOCALHOST
         json!({"mcp":"spoof"}),
     );
-    let output = voice::budget_command(&session, true, &path).output().unwrap();
+    let output = voice::budget_command(&session, &path).output().unwrap();
     failed(
         &output,
         "device: unmet prerequisite: nominated spoof MCP endpoint unavailable",
@@ -95,7 +92,7 @@ fn t3_device_t5_spoof_cleanup_retains_failed_screen_and_late_error_verdicts() {
             json!({"mcp":"spoof"}),
         );
         drop(reserved);
-        let output = voice::budget_command(&session, true, &path).output().unwrap();
+        let output = voice::budget_command(&session, &path).output().unwrap();
         failed(
             &output,
             if fixture["late_error"] == true {
@@ -138,7 +135,7 @@ fn t3_device_t5_spoof_setup_refuses_unsupported_values_and_endpoints_before_effe
     ] {
         let session = prepare(&json!({}));
         let path = nominate(&session, endpoint, setup);
-        let output = voice::budget_command(&session, true, &path).output().unwrap();
+        let output = voice::budget_command(&session, &path).output().unwrap();
         failed(&output, error);
         assert_eq!(session.operations(), Vec::<String>::new());
         assert!(!session.0.join("artifacts").exists());

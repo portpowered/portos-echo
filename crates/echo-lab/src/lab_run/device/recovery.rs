@@ -166,7 +166,7 @@ impl runtime::Runtime {
         std::fs::remove_file(&self.trace_path).map_err(|_| "device: cannot rotate private trace")?;
         self.rotate_trace()?;
         self.startup = Some(super::runtime::Startup::new("bridge_spawn"));
-        self.launch(bridge, &artifacts.root).await
+        self.launch(bridge).await
     }
 
     async fn reconnected(&mut self, offset: usize) -> Result<(), String> {

@@ -13,8 +13,8 @@ pub(super) fn with_budgets(session: &Session, budgets: Value) -> PathBuf {
     path
 }
 
-pub(super) fn budget_command(session: &Session, real: bool, path: &Path) -> Command {
-    let original = command(session, real);
+pub(super) fn budget_command(session: &Session, path: &Path) -> Command {
+    let original = command(session);
     let args: Vec<_> = original.get_args().map(std::borrow::ToOwned::to_owned).collect();
     let mut command = session.command();
     command.arg("run").arg(path).args(&args[2..]);
@@ -23,17 +23,18 @@ pub(super) fn budget_command(session: &Session, real: bool, path: &Path) -> Comm
 
 #[test]
 fn t3_device_t5_voice_budget_copy_preserves_real_paths_and_operator_file() {
-    for real in [false, true] {
+    // Every configured run is real Live (A5); the overlay must hold with and without a Codex home.
+    for with_home in [false, true] {
         let session = prepare(&json!({}));
         let path = session.0.join("bridge.toml");
         let mut contents = fs::read_to_string(&path).unwrap();
-        if real {
+        if with_home {
             let home = serde_json::to_string(&session.0.join("protected/home").to_string_lossy()).unwrap();
             write!(contents, "\n[codex]\nhome = {home}\n").unwrap();
         }
         fs::write(&path, &contents).unwrap();
         let scenario = with_budgets(&session, json!({"session_listen_seconds":3,"session_max_seconds":30}));
-        let output = budget_command(&session, real, &scenario).output().unwrap();
+        let output = budget_command(&session, &scenario).output().unwrap();
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -44,9 +45,7 @@ fn t3_device_t5_voice_budget_copy_preserves_real_paths_and_operator_file() {
         let config = echo_config::BridgeConfig::from_toml_str(launch["config"].as_str().unwrap()).unwrap();
         assert_eq!(config.voice.session_listen_seconds, 3);
         assert_eq!(config.voice.session_max_seconds, 30);
-        if real {
-            assert_real_launch(&session, &launch, &contents, &config);
-        }
+        assert_real_launch(&session, &launch, &contents, &config);
         assert_eq!(fs::read_to_string(path).unwrap(), contents);
         assert!(!session.0.join("protected").exists());
         assert!(!session.0.join("artifacts/configured.private").exists());
@@ -95,7 +94,7 @@ fn t3_device_t5_invalid_voice_budgets_refuse_before_effects() {
     ] {
         let session = prepare(&json!({}));
         let path = with_budgets(&session, budgets);
-        let output = budget_command(&session, true, &path).output().unwrap();
+        let output = budget_command(&session, &path).output().unwrap();
         assert_eq!(
             output.status.code(),
             Some(1),

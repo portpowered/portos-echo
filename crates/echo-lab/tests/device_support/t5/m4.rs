@@ -75,9 +75,9 @@ fn capture(socket: &mut TcpStream, missing: bool) {
         .unwrap();
 }
 
-fn m4_command(session: &Session, real: bool) -> Command {
+fn m4_command(session: &Session) -> Command {
     let path = scenario().parent().unwrap().join("m4-spoof-tool.yaml");
-    let mut command = voice::budget_command(session, real, &path);
+    let mut command = voice::budget_command(session, &path);
     // Synthetic Port consumes authored text without making a speech service call.
     command.args(["--speech-endpoint", "http://127.0.0.1:1", "--speech-model", "synthetic"]);
     command
@@ -85,48 +85,46 @@ fn m4_command(session: &Session, real: bool) -> Command {
 
 #[test]
 fn t3_device_t5_m4_authored_scenario_measures_reply_and_skips_negative() {
-    for real in [false, true] {
-        let (session, peer, address) = prepare_m4(json!({}));
-        let original = fs::read(session.0.join("bridge.toml")).unwrap();
-        let output = m4_command(&session, real).output().unwrap();
-        peer.join().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(session.report()["result"], "pass");
-        assert_eq!(session.report()["checks"]["device_m4_latency"], true);
-        assert_eq!(fs::read(session.0.join("bridge.toml")).unwrap(), original);
-        let rows = observations(&session);
-        let budget = rows.iter().find(|row| row["event"] == "device.budget").unwrap();
-        assert_eq!(budget["limit"], 1500.0);
-        assert!(budget["measured"].as_f64().unwrap() <= 1500.0);
-        assert_eq!(budget["unit"], "ms");
-        let negatives: Vec<_> = rows.iter().filter(|row| row["event"] == "device.negative").collect();
-        assert_eq!(negatives.len(), 1);
-        assert_eq!(negatives[0]["disposition"], "not run at T5 (T3/T4 cover it)");
-        assert_eq!(
-            rows.iter()
-                .filter(|row| row["event"] == "device.ui" && row["state"]["state"] == "speaking")
-                .count(),
-            1
-        );
-        assert_cleanup(&session, address);
-        let play = session
-            .ledger()
-            .into_iter()
-            .find(|row| row["operation"] == "play")
-            .unwrap();
-        assert!(
-            play["args"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|arg| arg == "Computer, call the test tool and tell me its result")
-        );
-    }
+    let (session, peer, address) = prepare_m4(json!({}));
+    let original = fs::read(session.0.join("bridge.toml")).unwrap();
+    let output = m4_command(&session).output().unwrap();
+    peer.join().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(session.report()["result"], "pass");
+    assert_eq!(session.report()["checks"]["device_m4_latency"], true);
+    assert_eq!(fs::read(session.0.join("bridge.toml")).unwrap(), original);
+    let rows = observations(&session);
+    let budget = rows.iter().find(|row| row["event"] == "device.budget").unwrap();
+    assert_eq!(budget["limit"], 1500.0);
+    assert!(budget["measured"].as_f64().unwrap() <= 1500.0);
+    assert_eq!(budget["unit"], "ms");
+    let negatives: Vec<_> = rows.iter().filter(|row| row["event"] == "device.negative").collect();
+    assert_eq!(negatives.len(), 1);
+    assert_eq!(negatives[0]["disposition"], "not run at T5 (T3/T4 cover it)");
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["event"] == "device.ui" && row["state"]["state"] == "speaking")
+            .count(),
+        1
+    );
+    assert_cleanup(&session, address);
+    let play = session
+        .ledger()
+        .into_iter()
+        .find(|row| row["operation"] == "play")
+        .unwrap();
+    assert!(
+        play["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "Computer, call the test tool and tell me its result")
+    );
 }
 
 fn assert_cleanup(session: &Session, address: std::net::SocketAddr) {
@@ -151,7 +149,7 @@ fn assert_cleanup(session: &Session, address: std::net::SocketAddr) {
 fn t3_device_t5_m4_requires_explicit_speech_before_effects() {
     let session = prepare(&json!({}));
     let path = scenario().parent().unwrap().join("m4-spoof-tool.yaml");
-    let output = voice::budget_command(&session, false, &path).output().unwrap();
+    let output = voice::budget_command(&session, &path).output().unwrap();
     failed(
         &output,
         "device: M4 utterance requires --wake-clip or --speech-endpoint and --speech-model",
@@ -174,7 +172,7 @@ fn t3_device_t5_m4_missing_endpoint_over_budget_and_late_tool_fail_closed() {
         (json!({"late_tool":true}), "expected 1 occurrences, observed 2"),
     ] {
         let (session, peer, address) = prepare_m4(fixture);
-        let output = m4_command(&session, false).output().unwrap();
+        let output = m4_command(&session).output().unwrap();
         peer.join().unwrap();
         failed(&output, error);
         if error.ends_with("observed ") {
