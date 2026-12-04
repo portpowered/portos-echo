@@ -207,7 +207,6 @@ async fn reload_live() {
     let observed = finish(&fake, &spoof, &mut codex, observed).await;
     spoof.shutdown().await.unwrap();
     record(&json!({"case":"step3 reload", "adds_tools":adds(&observed, SPOOF), "observed":observed}));
-    assert!(std::env::var_os("REVEAL_NEVER_SET").is_some(), "REVEAL {observed}");
 }
 
 /// Step 5: `codex_apps` lists nothing at `thread/start`; tools added later and
@@ -245,7 +244,6 @@ async fn apps_live() {
     let observed = finish(&fake, &spoof, &mut codex, observed).await;
     spoof.shutdown().await.unwrap();
     record(&json!({"case":"step5 apps refresh", "adds_tools":adds(&observed, APPS), "observed":observed}));
-    assert!(std::env::var_os("REVEAL_NEVER_SET").is_some(), "REVEAL {observed}");
 }
 
 fn outcome(result: Result<Value, String>) -> Value {
