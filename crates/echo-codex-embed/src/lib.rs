@@ -2,11 +2,13 @@
 #![cfg(all(feature = "embedded", any(target_os = "linux", target_os = "android")))]
 
 mod declarations;
+mod exec_server;
 mod generation;
 mod startup;
 mod transport;
 
 pub use declarations::tool_declarations;
+pub use exec_server::{ExecServeError, helpers, serve};
 pub use generation::Embedded;
 
 /// Write the selected Codex release's license and complete NOTICE.

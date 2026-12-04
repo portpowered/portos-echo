@@ -1,7 +1,8 @@
 //! Runtime admission is separate from offline configuration parsing.
 use crate::Error;
-use echo_codex::codex_supervisor::{HomeMode, ProcessError, Supervisor, SupervisorConfig};
-use echo_config::{CodexConfig, LiveMode};
+use echo_codex::codex_supervisor::{ExecEnvironment, HomeMode, ProcessError, Supervisor, SupervisorConfig};
+use echo_config::{CodexConfig, CodexExec, LiveMode};
+use echo_contracts::secret::Secret;
 use std::path::{Path, PathBuf};
 use tokio::time::{Instant, timeout_at};
 #[cfg(all(test, target_os = "linux"))]
@@ -91,6 +92,9 @@ pub(crate) fn routed_supervisor(
     } else {
         embedded_restrictions(&mut local, config.web_search);
     }
+    if let Some(exec) = &config.exec {
+        exec_environment(&mut local, exec)?;
+    }
     Supervisor::new_local(local, echo_codex_embed::Embedded).map_err(process_error)
 }
 
@@ -103,6 +107,25 @@ fn disable_embedded_hosts(config: &mut SupervisorConfig) {
     for feature in ["features.code_mode_host", "features.network_proxy.enabled"] {
         config.config_overrides.push((feature.into(), "false".into()));
     }
+}
+
+/// Hand the shell and file tools to the exec role: the core registers its
+/// loopback exec-server and stops switching the two tool features off. Threads
+/// still select the environment themselves (ADR 0049).
+fn exec_environment(config: &mut SupervisorConfig, exec: &CodexExec) -> Result<(), Error> {
+    let token = std::fs::read_to_string(&exec.token_file).map_err(|_| Error::CodexExecToken)?;
+    let token = token.trim();
+    if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(Error::CodexExecToken);
+    }
+    config
+        .config_overrides
+        .retain(|(key, _)| !matches!(key.as_str(), "features.shell_tool" | "features.unified_exec"));
+    config.exec_environment = Some(ExecEnvironment {
+        url: format!("ws://{}", exec.listen),
+        bearer: Secret::new(token.to_owned()),
+    });
+    Ok(())
 }
 
 fn supervisor_config(home: PathBuf, mode: LiveMode, credential_source: Option<&Path>) -> SupervisorConfig {
@@ -148,5 +171,49 @@ mod tests {
         }
         assert_eq!(Error::CodexCaFile.to_string(), "codex.ca_file: unavailable");
         assert!(!home.exists());
+    }
+
+    #[test]
+    fn exec_environment_needs_the_token_and_lifts_only_the_shell_switches() {
+        let root = tempfile::tempdir().unwrap();
+        let exec = CodexExec {
+            listen: "127.0.0.1:16910".parse().unwrap(),
+            token_file: root.path().join("exec-token.txt"),
+            workspace: root.path().join("workspace"),
+        };
+        let shell = |config: &SupervisorConfig| {
+            let mut keys: Vec<_> = config
+                .config_overrides
+                .iter()
+                .filter(|(key, _)| key.starts_with("features.shell_tool") || key.starts_with("features.unified_exec"))
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect();
+            keys.sort();
+            keys
+        };
+        let mut config = supervisor_config(root.path().join("home"), LiveMode::Chatgpt, None);
+        embedded_restrictions(&mut config, echo_config::WebSearch::default());
+        assert_eq!(
+            shell(&config),
+            ["features.shell_tool=false", "features.unified_exec=false"]
+        );
+        let before = config.config_overrides.len();
+        for token in [None, Some("short"), Some(&*"g".repeat(64))] {
+            if let Some(token) = token {
+                std::fs::write(&exec.token_file, token).unwrap();
+            }
+            assert_eq!(exec_environment(&mut config, &exec), Err(Error::CodexExecToken));
+            assert_eq!(config.config_overrides.len(), before);
+            assert!(config.exec_environment.is_none());
+        }
+        let token = "ab".repeat(32);
+        std::fs::write(&exec.token_file, format!("{token}\n")).unwrap();
+        exec_environment(&mut config, &exec).unwrap();
+        assert_eq!(shell(&config), Vec::<String>::new());
+        assert_eq!(config.config_overrides.len(), before - 2);
+        let environment = config.exec_environment.unwrap();
+        assert_eq!(environment.url, "ws://127.0.0.1:16910");
+        assert_eq!(environment.bearer.expose(), &token);
+        assert_eq!(Error::CodexExecToken.to_string(), "codex.exec.token_file: unavailable");
     }
 }

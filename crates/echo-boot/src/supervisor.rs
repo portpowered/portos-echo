@@ -114,6 +114,10 @@ pub trait HostOps {
     /// # Errors
     /// The Android RTC command failed.
     fn write_rtc(&mut self) -> Result<()>;
+    /// Whether the core last started asks for the exec role (`[codex.exec]`).
+    fn exec_enabled(&mut self) -> bool {
+        false
+    }
 }
 
 /// Runs one supervisor, including reconciliation of a previously interrupted attempt.
@@ -132,6 +136,7 @@ pub fn supervise(host: &mut impl HostOps) -> Result<()> {
 struct Supervisor {
     device: Lifecycle,
     core: Lifecycle,
+    exec: Lifecycle,
     selection: Option<Selection>,
     parked: bool,
     firewall_retry_at: Duration,
@@ -184,6 +189,8 @@ impl Supervisor {
                 if self.services.tick(host, slot) {
                     self.start_due(host, Role::Core)?;
                 }
+                self.observe(host, Role::Exec)?;
+                self.exec_due(host)?;
             }
             host.sleep(POLL);
         }
@@ -244,6 +251,7 @@ impl Supervisor {
         self.switch_if_needed(host)?;
         self.device = Lifecycle::default();
         self.core = Lifecycle::default();
+        self.exec = Lifecycle::default();
         self.parked = false;
         Ok(())
     }
@@ -256,7 +264,30 @@ impl Supervisor {
         match role {
             Role::Device => &mut self.device,
             Role::Core => &mut self.core,
+            Role::Exec => &mut self.exec,
         }
+    }
+
+    /// The exec role runs only beside a started core that asks for it. Its tools
+    /// are optional, so a failed start is retried with backoff, never fatal.
+    fn exec_due(&mut self, host: &mut impl HostOps) -> Result<()> {
+        if self.core.started.is_none() || !host.exec_enabled() {
+            return self.finish(host, Role::Exec, Stop::Requested);
+        }
+        let now = host.now();
+        if self.exec.started.is_some() || now < self.exec.restart_at {
+            return Ok(());
+        }
+        let slot = self.selection()?.slot();
+        host.log(Log::Start(Role::Exec, slot));
+        match host.spawn(Role::Exec, slot, Role::Exec.identity()) {
+            Ok(()) => self.exec.start(now),
+            Err(error) => {
+                host.log(Log::Exit(Role::Exec, Stop::Shutdown, error));
+                self.exec.retry(now, Duration::ZERO);
+            }
+        }
+        Ok(())
     }
 
     fn start_due(&mut self, host: &mut impl HostOps, role: Role) -> Result<()> {
@@ -353,8 +384,8 @@ impl Supervisor {
     }
 
     fn stop_all(&mut self, host: &mut impl HostOps, why: Stop) -> Result<()> {
-        let [core, device] = [Role::Core, Role::Device].map(|role| self.finish(host, role, why));
-        core.and(device)
+        let [exec, core, device] = [Role::Exec, Role::Core, Role::Device].map(|role| self.finish(host, role, why));
+        exec.and(core).and(device)
     }
 
     fn finish(&mut self, host: &mut impl HostOps, role: Role, why: Stop) -> Result<()> {

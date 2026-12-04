@@ -51,6 +51,8 @@ pub enum Error {
     CodexCaFile,
     #[error("use signin with the configured Codex home")]
     CodexImport,
+    #[error("codex.exec.token_file: unavailable")]
+    CodexExecToken,
     #[error("authorization")]
     Authorization,
     #[error("audio")]

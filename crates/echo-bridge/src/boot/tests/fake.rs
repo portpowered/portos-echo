@@ -44,9 +44,11 @@ pub(super) struct Fake<'a> {
     pub clock_starts: Vec<u64>,
     pub clock_stops: Vec<u64>,
     pub synchronize: Option<Box<dyn FnMut(u64) + 'a>>,
+    /// Whether the started core asks for the exec role.
+    pub exec: bool,
     jobs: Jobs,
     active_clock: Option<u64>,
-    children: [Option<FakeChild>; 2],
+    children: [Option<FakeChild>; 3],
 }
 
 struct FakeChild {
@@ -84,9 +86,10 @@ impl<'a> Fake<'a> {
             clock_starts: vec![],
             clock_stops: vec![],
             synchronize: None,
+            exec: false,
             jobs: Jobs::default(),
             active_clock: None,
-            children: [None, None],
+            children: [None, None, None],
         }
     }
 
@@ -106,7 +109,12 @@ impl<'a> Fake<'a> {
     }
 
     fn child(&mut self, role: Role) -> &mut Option<FakeChild> {
-        &mut self.children[usize::from(role == Role::Core)]
+        let index = match role {
+            Role::Device => 0,
+            Role::Core => 1,
+            Role::Exec => 2,
+        };
+        &mut self.children[index]
     }
 }
 
@@ -190,7 +198,7 @@ impl HostOps for Fake<'_> {
         if let Some(sync) = self.synchronize.as_mut() {
             sync(next);
         }
-        for role in [Role::Core, Role::Device] {
+        for role in [Role::Core, Role::Device, Role::Exec] {
             let exit = self
                 .exits
                 .iter()
@@ -409,5 +417,9 @@ impl HostOps for Fake<'_> {
     fn write_rtc(&mut self) -> Result<()> {
         let device = self.services.as_ref().ok_or("missing fake Android services")?;
         device.commands.write_rtc(&device.runtime)
+    }
+
+    fn exec_enabled(&mut self) -> bool {
+        self.exec
     }
 }

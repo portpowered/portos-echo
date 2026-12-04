@@ -513,6 +513,10 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `codex.delegate_fast` | Legacy boolean read when `delegate_speed` is absent: true is `fast`, false is `standard`. Both set to different tiers: `codex.delegate_speed: conflicts with codex.delegate_fast; remove delegate_fast`. Settings no longer writes it. | boundary / yes |
 | `codex.time_zone` | Default unset; IANA-name syntax (nonempty slash components using ASCII letters/digits/underscore/plus/minus). Not a lookup validating that zone exists. | restart / no |
 | `codex.skills` | Default []; ordered list of distinct owner skill names under `home.dir/skills`. Nonempty requires the configured Codex client runner and agent home. | restart / no |
+| `codex.exec` | Default unset: Codex's shell and file tools stay off. Set, the delegated thread runs them in the `echo-bridge exec` role ([ADR 0049](adr/0049-b2-exec-role.md)), as the `shell` uid inside the workspace, under the external sandbox policy with network on. Requires `codex.home` and `[home]`. All three keys below are required. | restart / no |
+| `codex.exec.listen` | Loopback address with a nonzero port the exec role serves and the core connects to. | restart / no |
+| `codex.exec.token_file` | Absolute path of the 64-hex capability token the core presents. On the Echo exactly `<root>/private/exec-token.txt`; boot creates it (0600) when missing. The exec role sees only its SHA-256. | restart / no |
+| `codex.exec.workspace` | Absolute working directory for the tools. On the Echo exactly `<root>/home/workspace`; boot creates it 0700 for the exec uid and sets the home to 0710. An update's handback leaves it behind. | restart / no |
 
 Codex runs inside the bridge. For one release, existing string values for `codex.launch` and
 `codex.binary` still load and each present key emits one deprecation warning. Remove those keys

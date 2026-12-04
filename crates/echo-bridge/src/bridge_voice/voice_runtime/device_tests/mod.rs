@@ -74,6 +74,7 @@ fn runtime_options<'a>(
                 speed: echo_config::DelegateSpeed::Standard,
                 time_zone: None,
                 web_search: echo_config::WebSearch::default(),
+                exec_cwd: None,
             },
             tools: vec![],
             session: bridge_voice::SessionOptions {

@@ -67,6 +67,7 @@ impl<'o> super::ServeOptions<'o> {
                 speed: self.call.speed,
                 time_zone: self.call.time_zone,
                 web_search: self.call.web_search,
+                exec_cwd: self.call.exec_cwd,
             },
             tools: self.tools.clone(),
             deadline,

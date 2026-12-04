@@ -236,7 +236,7 @@ fn seed_pairing(files: &Files<'_>, private: &Path) -> Result<()> {
 
 pub(super) fn prepare_home(files: &Files<'_>, work: &Path, target: &Path) -> Result<()> {
     if files::exists(target)? {
-        return check_private_dir(files, target).map(|_| ());
+        return check_home_dir(files, target).map(|_| ());
     }
     let prepared = work.join(layout::HOME);
     match legacy_dir(files, layout::HOME)? {
@@ -259,10 +259,23 @@ pub(super) fn legacy_dir(files: &Files<'_>, name: &str) -> Result<Option<File>> 
 }
 
 pub(super) fn check_private_dir(files: &Files<'_>, path: &Path) -> Result<File> {
+    check_core_dir(files, path, &[0o700])
+}
+
+/// The home may also be 0710: the exec role, in the core's group, traverses it
+/// to the workspace it owns (ADR 0049).
+pub(super) fn check_home_dir(files: &Files<'_>, path: &Path) -> Result<File> {
+    check_core_dir(files, path, &[0o700, 0o710])
+}
+
+fn check_core_dir(files: &Files<'_>, path: &Path, modes: &[u32]) -> Result<File> {
     let dir = files::open_dir(path)?;
     let meta = dir.metadata().map_err(|_| "inspect private data")?;
     let expected_uid = if files.root_uid == 0 { CORE.0 } else { files.root_uid };
-    if meta.uid() != expected_uid || (files.root_uid == 0 && meta.gid() != CORE.1) || files::mode(&meta) != 0o700 {
+    if meta.uid() != expected_uid
+        || (files.root_uid == 0 && meta.gid() != CORE.1)
+        || !modes.contains(&files::mode(&meta))
+    {
         return Err("unsafe private data directory");
     }
     Ok(dir)
@@ -282,7 +295,7 @@ pub(super) fn validate_retained_private(files: &Files<'_>, target: &Path) -> Res
 }
 
 pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result<()> {
-    check_private_dir(files, target).map(|_| ())
+    check_home_dir(files, target).map(|_| ())
 }
 
 #[path = "payload/private_carry.rs"]

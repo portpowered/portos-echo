@@ -176,12 +176,18 @@ pub(super) fn prepare(files: &Files<'_>, work: &Path, target: &Path) -> Result<(
     }
     files.protected(&legacy_root)?;
     for name in DATA {
-        let source = payload::check_private_dir(files, &files.path(layout::ROOT).join(name))?;
+        let path = files.path(layout::ROOT).join(name);
         let destination = target.join(name);
         if name == layout::PRIVATE {
+            let source = payload::check_private_dir(files, &path)?;
             copy_private(files, &source, &destination, target)?;
         } else {
-            files::copy_tree(files, &source, &destination, CORE, 0o700, 32)?;
+            // The exec role's workspace is tool output the fork never had: any
+            // depth, links and other owners. It stays behind (ADR 0049).
+            let source = payload::check_home_dir(files, &path)?;
+            files::copy_tree_filtered(files, &source, &destination, CORE, 0o700, 32, |name, _| {
+                name == Path::new("workspace")
+            })?;
         }
     }
     if expected != signatures(files, scope)? {

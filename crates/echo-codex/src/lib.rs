@@ -72,6 +72,45 @@ impl ThreadSettings {
         self.config["features.code_mode.direct_only_tool_namespaces"] = direct_namespaces(mode).into();
         self
     }
+
+    /// With a workspace, select the exec role's environment and turn on Codex's
+    /// shell and file tools, which run there as the exec uid (B2, ADR 0049).
+    #[must_use]
+    pub fn with_exec_environment(mut self, cwd: Option<&str>) -> Self {
+        let Some(cwd) = cwd else {
+            return self;
+        };
+        self.environments = vec![json!({"environmentId": EXEC_ENVIRONMENT_ID, "cwd": cwd})];
+        self.config["features.shell_tool"] = true.into();
+        self.config["features.unified_exec"] = true.into();
+        self
+    }
+}
+
+/// The id the exec role's environment is registered under in the core.
+pub const EXEC_ENVIRONMENT_ID: &str = "echo";
+
+/// Put a thread on the exec environment under the external sandbox policy
+/// before its first turn.
+///
+/// # Errors
+/// Returns the app server's refusal or a transport failure.
+pub async fn use_external_sandbox<R, W>(io: &mut codex_io::RpcIo<R, W>, thread: &str) -> Result<(), codex_rpc::RpcError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let params = json!({"threadId": thread, "sandboxPolicy": external_sandbox_policy()});
+    let request = io.begin_request("thread/settings/update", &params)?;
+    io.wait_reply(&request).await.map(drop)
+}
+
+/// The sandbox policy a thread with the exec environment runs under: the exec
+/// role's uid and resource limits contain the tools, not Codex's own sandbox,
+/// which the Echo cannot apply. The tools get internet (owner, 2026-12-01).
+#[must_use]
+pub fn external_sandbox_policy() -> Value {
+    json!({"type": "externalSandbox", "networkAccess": "enabled"})
 }
 
 const DIRECT_WITH_SEARCH: [&str; 2] = ["web", "functions"];
@@ -152,6 +191,30 @@ mod tests {
         };
         let configured = serde_json::to_value(ThreadSettings::new(vec![tool.clone()]))?;
         assert_eq!(configured["dynamicTools"], json!([tool]));
+        Ok(())
+    }
+
+    #[test]
+    fn exec_environment_selects_one_environment_and_only_the_shell_switches() -> Result<(), serde_json::Error> {
+        let plain = serde_json::to_value(ThreadSettings::new(vec![]))?;
+        let off = serde_json::to_value(ThreadSettings::new(vec![]).with_exec_environment(None))?;
+        assert_eq!(off, plain);
+        let exec = serde_json::to_value(ThreadSettings::new(vec![]).with_exec_environment(Some("/home/workspace")))?;
+        assert_eq!(
+            exec["environments"],
+            json!([{"environmentId": "echo", "cwd": "/home/workspace"}])
+        );
+        let mut expected = plain.clone();
+        expected["environments"] = exec["environments"].clone();
+        expected["config"]["features.shell_tool"] = true.into();
+        expected["config"]["features.unified_exec"] = true.into();
+        assert_eq!(exec, expected);
+        assert_eq!(exec["sandbox"], "read-only");
+        assert_eq!(exec["approvalPolicy"], "never");
+        assert_eq!(
+            external_sandbox_policy(),
+            json!({"type": "externalSandbox", "networkAccess": "enabled"})
+        );
         Ok(())
     }
 }

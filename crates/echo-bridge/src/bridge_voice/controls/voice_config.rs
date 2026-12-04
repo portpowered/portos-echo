@@ -324,6 +324,7 @@ impl Configured {
                     speed: self.config.codex.delegate_speed,
                     time_zone: self.config.codex.time_zone.as_deref(),
                     web_search: self.config.codex.web_search,
+                    exec_cwd: self.config.codex.exec.as_ref().and_then(|exec| exec.workspace.to_str()),
                 },
                 tools,
                 session: SessionOptions {

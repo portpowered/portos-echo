@@ -11,6 +11,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+mod exec_sandbox;
 mod native_extras;
 mod reserved_search;
 struct NoToken;
@@ -313,6 +314,7 @@ async fn client(
                     speed: echo_config::DelegateSpeed::Standard,
                     time_zone: None,
                     web_search: config.web_search,
+                    exec_cwd: config.exec.as_ref().and_then(|exec| exec.workspace.to_str()),
                 },
                 catalog.tools().to_vec(),
                 Instant::now() + Duration::from_secs(10),

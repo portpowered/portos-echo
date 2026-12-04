@@ -18,9 +18,12 @@ pub async fn tool_declarations(
     settings: ThreadSettings,
     model: &str,
 ) -> Result<Vec<Value>, RpcError> {
-    let client = timeout(DEADLINE, Box::pin(crate::startup::start(home, home, overrides, 16)))
-        .await
-        .map_err(|_| RpcError::Disconnected)??;
+    let client = timeout(
+        DEADLINE,
+        Box::pin(crate::startup::start(home, home, (overrides, None), 16)),
+    )
+    .await
+    .map_err(|_| RpcError::Disconnected)??;
     let result = timeout(DEADLINE, declarations(&client, settings, model))
         .await
         .map_err(|_| RpcError::Disconnected);
