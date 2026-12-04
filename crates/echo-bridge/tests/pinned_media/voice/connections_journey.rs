@@ -4,8 +4,10 @@
 //! plays the phone; the fake Responses (Task 1's) scripts the runner.
 //!
 //! The catalog is static, so the spoof is connected by its address; before
-//! that the list shows only catalog entries as `available`. Tokens live 20 s:
-//! under Codex's 30 s refresh skew, so an expired refresh shows at once.
+//! that the list shows only catalog entries as `available`. Tokens claim 20 s,
+//! under Codex's 30 s refresh skew, so every MCP request refreshes first: the
+//! expiry in step 7 is reached by the next turn, not by waiting. No sleeps,
+//! polls or wall-clock budgets; nextest's slow-timeout guards a hang.
 use super::connection_direct::{
     fake::{Fake, Script},
     host,
@@ -23,14 +25,20 @@ const ADDRESS: &str = "echo.test";
 const BACK: &str = "You can go back to your Echo.";
 const WRITE: &str = "test.requires_approval";
 
+/// Codex keeps MCP OAuth tokens in `$CODEX_HOME/.credentials.json` (falling
+/// back to `~/.codex`), not in the home the app server is configured with. The
+/// child gets `CODEX_HOME` set to the journey's own Codex home, so no token
+/// reaches the runner's real home and the owner finds them where it looks.
 #[tokio::test]
 async fn t3_pinned_connections_journey() {
-    if run_isolated(module_path!(), "t3_pinned_connections_journey").await {
+    let parent = tempfile::tempdir().unwrap();
+    let home = parent.path().join("home");
+    let env = [("CODEX_HOME", home.as_os_str())];
+    if run_isolated_with(module_path!(), "t3_pinned_connections_journey", &env).await {
         return;
     }
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey()))
-        .await
-        .unwrap();
+    let home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).unwrap();
+    Box::pin(journey(home.parent().unwrap())).await;
 }
 
 struct Journey {
@@ -43,11 +51,11 @@ struct Journey {
     phone_port: u16,
     /// Every tool result's content, as the runner would hear it.
     said: Vec<String>,
-    root: tempfile::TempDir,
+    root: std::path::PathBuf,
 }
 
-async fn journey() {
-    let mut journey = Journey::start().await;
+async fn journey(root: &Path) {
+    let mut journey = Journey::start(root).await;
     journey.lists_catalog_only().await;
     let url = journey.connect().await;
     journey.phone_signs_in(&url).await;
@@ -61,13 +69,14 @@ async fn journey() {
 }
 
 impl Journey {
-    async fn start() -> Self {
+    async fn start(root: &Path) -> Self {
         let fake = Fake::start().await;
         fake.script(Script {
             namespace: SPOOF.to_owned(),
             turns: vec![
                 ("one", vec!["echo", "requires_approval"]),
                 ("two", vec!["requires_approval"]),
+                ("three", vec!["echo"]),
             ],
         });
         let spoof = Spoof::start(Options {
@@ -77,20 +86,19 @@ impl Journey {
         })
         .await
         .unwrap();
-        let root = tempfile::tempdir().unwrap();
         // ChatGPT mode keeps the app server in the base home the owner is given.
         let backend = (
             "chatgpt_base_url".to_owned(),
             format!("\"{}/backend-api\"", fake.backend),
         );
         let overrides = host::overrides(&fake.origin, false, SPOOF, vec![backend]);
-        let mut codex = host::launch(root.path(), true, overrides).await;
+        let mut codex = host::launch(root, true, overrides).await;
         let voice = host::start_thread(codex.io().unwrap(), SPOOF).await;
         let phone_port = free_port();
         let owner = Owner::new(Setup {
-            config: config(root.path()),
-            private: root.path().join("private"),
-            trace: root.path().join("trace"),
+            config: config(root),
+            private: root.join("private"),
+            trace: root.join("trace"),
             phone_port,
             codex_port: free_port(),
             timeout: Duration::from_secs(60),
@@ -105,7 +113,7 @@ impl Journey {
             voice,
             phone_port,
             said: Vec::new(),
-            root,
+            root: root.to_owned(),
         }
     }
 
@@ -162,7 +170,6 @@ impl Journey {
             .no_proxy()
             .resolve(ADDRESS, SocketAddr::from((Ipv4Addr::LOCALHOST, self.phone_port)))
             .danger_accept_invalid_certs(true)
-            .timeout(Duration::from_secs(10))
             .build()
             .unwrap();
         let page = phone.get(url).send().await.unwrap();
@@ -202,21 +209,21 @@ impl Journey {
         assert_eq!(self.calls(), ["test.echo", WRITE]);
     }
 
-    /// Step 7: after the server drops every token, the list says sign in again.
-    /// The first list may spend the refused refresh; a few polls bound it.
+    /// Step 7: after the server drops every token, the next runner turn's
+    /// refresh is refused and Codex retires the stored refresh token; the
+    /// turn's completion is the barrier, so one list must say sign in again.
     async fn expiry_needs_sign_in(&mut self) {
         self.spoof.set_fault(Fault::ExpireTokens).unwrap();
-        let mut seen = Vec::new();
-        for _ in 0..25 {
-            let state = self.states().await.into_iter().find(|(name, _)| name == "spoof");
-            let state = state.map(|(_, state)| state).unwrap_or_default();
-            if state == "needs_sign_in" {
-                return;
-            }
-            seen.push(state);
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        panic!("spoof never needed sign-in: {seen:?}");
+        let requests = self.turn("three").await;
+        assert!(requests.is_empty(), "{requests:?}");
+        assert_eq!(self.calls(), ["test.echo", WRITE], "an expired token reached a tool");
+        let states = self.states().await;
+        let spoof = states.iter().find(|(name, _)| name == "spoof");
+        assert_eq!(
+            spoof.map(|(_, state)| state.as_str()),
+            Some("needs_sign_in"),
+            "{states:?}"
+        );
     }
 
     /// Step 8.
@@ -238,7 +245,7 @@ impl Journey {
 
     /// Step 9: no code, token or `state` in the trace or in what the runner heard.
     fn no_secret_leaks(&self) {
-        let trace = std::fs::read_to_string(self.root.path().join("trace")).unwrap();
+        let trace = std::fs::read_to_string(self.root.join("trace")).unwrap();
         assert!(trace.contains("connection.login"), "{trace}");
         let heard = self.said.join("\n");
         let secrets = self.spoof.issued_secrets().unwrap();
@@ -273,7 +280,7 @@ impl Journey {
     }
 
     fn codex_home(&self) -> std::path::PathBuf {
-        self.root.path().join("home")
+        self.root.join("home")
     }
 }
 
