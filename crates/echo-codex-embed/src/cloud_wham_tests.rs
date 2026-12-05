@@ -212,11 +212,20 @@ fn assert_requests(requests: &[Seen], access: &str) {
         task,
     ];
     assert_eq!(targets, expected);
+    let access = access.to_ascii_lowercase();
     for request in requests {
-        let bearer = format!("authorization: bearer {}", access.to_ascii_lowercase());
-        assert!(request.head.contains(&bearer), "{}", request.target);
-        let account = format!("chatgpt-account-id: {ACCOUNT}");
-        assert!(request.head.contains(&account), "{}", request.target);
+        let mut auth: Vec<String> = request
+            .head
+            .lines()
+            .filter(|line| line.starts_with("authorization:") || line.starts_with("chatgpt-account-id:"))
+            .map(|line| line.replace(&access, "<access>"))
+            .collect();
+        auth.sort();
+        let expected = [
+            "authorization: bearer <access>".to_owned(),
+            format!("chatgpt-account-id: {ACCOUNT}"),
+        ];
+        assert_eq!(auth, expected, "{}", request.target);
     }
     let body: Value = serde_json::from_str(&requests[1].body).unwrap();
     let new_task = json!({"environment_id": "env-1", "branch": "main", "run_environment_in_qa_mode": false});

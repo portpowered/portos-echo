@@ -52,14 +52,17 @@ impl CloudError {
 }
 
 /// The status in upstream's `"<METHOD> <url> failed: <status> ..."` errors.
+/// Wrapped errors (`"list_tasks failed: GET u failed: 404 ..."`) name it after a later marker.
 fn status_in(text: &str) -> Option<u16> {
-    let (_, rest) = text.split_once(" failed: ")?;
-    let digits = rest.get(..3)?;
-    digits
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| digits.parse().ok())
-        .flatten()
+    const MARKER: &str = " failed: ";
+    text.match_indices(MARKER).find_map(|(at, _)| {
+        let digits = text.get(at + MARKER.len()..at + MARKER.len() + 3)?;
+        digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| digits.parse().ok())
+            .flatten()
+    })
 }
 
 /// One Codex Cloud environment the signed-in workspace can run tasks in.
