@@ -507,6 +507,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #528 | Companion draw cost counted from the clips and under a fake clock | 47446931662 | 57.95 |
 | #532 | `test-sim-suites` runs its bridge and component parts side by side | 47453664946 | 54.73 |
 | #535 | Three flaky tests fixed at their cause | 47458743922 | 60.97 |
+| #536 | The bridge's 20 s idle CPU window retired | 47460616277 | 59.93 |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
@@ -530,6 +531,9 @@ scenario then missed its real-time budgets (run 47450485387), so the scenarios r
 
 The run of #535 changed no test's length; its test jobs summed 36.43 against 33.12 at #532 on the same work, which
 shows the run-to-run spread of these jobs (`test-unit-rust` 7.82 against 6.40).
+
+The run of #536 removed a 20 s test from the bridge part of `test-sim-suites`, which runs beside the component part
+since #532, so the step took 349 s against 360 s. Test jobs summed 35.52.
 
 ## Milestones
 
