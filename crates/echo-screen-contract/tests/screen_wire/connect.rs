@@ -36,14 +36,7 @@ fn connect_round_trips() -> Result<(), Box<dyn Error>> {
     ];
     for (state, wire) in cases {
         round_trip(&state, wire)?;
-        round_trip(
-            &ScreenFrame {
-                seq: 7,
-                state,
-                hide_clock: false,
-            },
-            &format!(r#"{{"seq":7,"state":{wire}}}"#),
-        )?;
+        round_trip(&screen::shown(7, state), &format!(r#"{{"seq":7,"state":{wire}}}"#))?;
     }
     for expires_at_unix in [0, u64::MAX] {
         preserved(&UiState::Connect {

@@ -1,5 +1,14 @@
 use super::*;
 
+/// A frame with the clock shown, as every frame was before the setting.
+pub(crate) fn shown(seq: u64, state: UiState) -> ScreenFrame {
+    ScreenFrame {
+        seq,
+        state,
+        hide_clock: false,
+    }
+}
+
 #[test]
 fn settings_v2_screen_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     use echo_screen_contract::settings_v2::{
@@ -56,5 +65,27 @@ fn settings_v2_screen_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>>
         r#"{"captions":true,"caption_readings":"auto","clock":false}"#,
     )?;
     assert!(from_value::<ScreenValuesV2>(json!({"captions":true,"caption_readings":"auto"})).is_err());
+    Ok(())
+}
+
+/// Settings turned the clock off: the frame says so; otherwise the field is
+/// absent, so a frame from before the setting reads as shown.
+#[test]
+fn a_frame_hides_the_clock_only_when_settings_say_so() -> Result<(), Box<dyn Error>> {
+    let frame = |hide_clock| ScreenFrame {
+        seq: 7,
+        state: UiState::Connected,
+        hide_clock,
+    };
+    round_trip(
+        &frame(true),
+        r#"{"seq":7,"state":{"state":"connected"},"hide_clock":true}"#,
+    )?;
+    round_trip(&frame(false), r#"{"seq":7,"state":{"state":"connected"}}"#)?;
+    assert_eq!(
+        serde_json::from_str::<ScreenFrame>(r#"{"seq":7,"state":{"state":"connected"},"hide_clock":false}"#)?,
+        frame(false)
+    );
+    assert!(serde_json::from_str::<ScreenFrame>(r#"{"seq":7,"state":{"state":"connected"},"hide_clock":1}"#).is_err());
     Ok(())
 }

@@ -24,14 +24,7 @@ fn openai_recovery_messages_round_trip() -> Result<(), Box<dyn Error>> {
         (signin, signin_wire),
     ] {
         round_trip(&state, wire)?;
-        round_trip(
-            &ScreenFrame {
-                seq: 7,
-                state,
-                hide_clock: false,
-            },
-            &format!(r#"{{"seq":7,"state":{wire}}}"#),
-        )?;
+        round_trip(&screen::shown(7, state), &format!(r#"{{"seq":7,"state":{wire}}}"#))?;
     }
     round_trip(
         &UiAction::CancelOpenAiSignin {
