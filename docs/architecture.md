@@ -384,9 +384,10 @@ stable release as a pull request that moves the pin. The PC uses that verified v
 #### Responsibilities — Codex app server
 
 - Own ChatGPT sign-in storage/refresh, authenticated call creation, sideband and delegated model execution.
-- Expose only bridge-supplied dynamic tools on ephemeral, read-only threads; built-in execution tools,
-  environments and app-server MCP configuration are disabled by our thread/home settings. Provider-backed read-only
-  web search is the sole exception, selected by `[codex] web_search`.
+- Expose only bridge-supplied dynamic tools on ephemeral, read-only threads; built-in execution tools and
+  environments are disabled by our thread/home settings. Provider-backed read-only web search, selected by
+  `[codex] web_search`, and the user's [connections](#connections) are the exceptions: the bridge writes the
+  connections into the app server's `mcp_servers` and `apps` config, and Codex's MCP client runs them.
 - It does not capture the Echo mic, play its speaker or hold the Port OS grant. Its media peer is in the bridge.
 
 #### Configuration — Codex app server
@@ -398,10 +399,14 @@ is not exposed. Conventional models receive one hosted `web_search` declaration.
 including `gpt-6.1-sol`, receive the pin's standalone `web.run` extension instead, using the authenticated
 provider search API. Neither form adds local fetch, process, browser or file authority.
 The complete bridge dynamic catalog remains unchanged; native direct tools are exactly that catalog.
-Every other built-in effect stays disabled and `mcp_servers` stays `{}`.
+Every other built-in effect stays disabled. `mcp_servers` holds only the saved device connections, and `apps` only
+the Echo's ChatGPT connector settings ([connections](#connections)); the launch no longer pins `mcp_servers = {}`,
+because that layer would mask what `config/batchWrite` writes.
 Thread settings and local overrides set `features.code_mode.direct_only_tool_namespaces=["web","functions"]`
 while search is on and `["functions"]` when it is disabled, so the bridge's own tools and `web.run` are direct
-declarations. gpt-6.2-* models reserve `web.run` and refuse a direct declaration with HTTP 400, which failed
+declarations. Each call's thread then appends its connection namespaces (`mcp__<name>` and
+`mcp__codex_apps__<runtimeName>`), which are direct-only too. gpt-6.2-* models reserve `web.run` and refuse a
+direct declaration with HTTP 400, which failed
 every delegated turn on the Echo with `rust-v0.171.0`; the bridge's default delegated model is therefore
 `gpt-6.1-sol`, which accepts it and searches (decision 2026-11-21). Every catalog model is code-mode-only, and
 `exec` needs `codex-code-mode-host`, which the Echo does not have: a tool that is only an `exec` callable
@@ -682,7 +687,9 @@ individual device drivers are not established by this workspace.
 
 - Port OS owns remote authorization enforcement, device catalog and control effects.
 - The bridge owns its grant, local allowlist, consent policy and result correlation.
-- The cloud model and app server do not receive the Port OS grant or open MCP connections.
+- The cloud model and app server do not receive the Port OS grant or open Port OS MCP connections. Port OS is
+  never written to the app server's `mcp_servers`; "connect Port OS" starts this grant owner's own link
+  ([connections](#connections)).
 
 #### Where it runs — Port OS MCP and OAuth
 
@@ -692,6 +699,67 @@ Cloud Port OS services and connected devices today and in W4; local clients/stor
 
 It gives the assistant one authorized home-control API instead of per-device credentials and drivers in
 the voice stack. The separate issuer permits unlinking the home without replacing OpenAI sign-in.
+
+### Connections
+
+#### What it is — Connections
+
+The services the delegated runner reaches besides the bridge's own tools: Gmail, Notion, Port OS and others,
+connected by voice with a QR code on the home screen and the last step on a phone. The
+[connections design](design/2026-12-02-mcp-connections.md) is the source; configuration is in
+[configuration](configuration.md#connections).
+
+#### How it works — Connections
+
+[`bridge_connections`](../crates/echo-bridge/src/bridge_connections/mod.rs) owns them. Six runner dynamic tools
+(`list_connections`, `connect_service`, `connect_status`, `cancel_connect`, `disconnect_service`,
+`set_connection_approval`; [tools.rs](../crates/echo-bridge/src/bridge_connections/tools.rs)) reach a per-call
+`Connections` owner ([owner.rs](../crates/echo-bridge/src/bridge_connections/owner.rs)) through the call's tool
+session, because only the call owns the app server's IO. The owner keeps the saved list in the home overlay's
+`[[connections]]`, renders it into the app server's config (`config/batchWrite`, then
+`config/mcpServer/reload`), and holds at most one connect waiting for the phone. Each tool routes by source:
+
+| Source | Code | Connect | Tokens |
+| --- | --- | --- | --- |
+| `ChatGpt` | [chatgpt.rs](../crates/echo-bridge/src/bridge_connections/chatgpt.rs) | With ChatGPT sign-in only (`features.apps`). `app/list {forceRefetch}` finds the connector; the screen's QR is its `installUrl`; the phone links it in ChatGPT, signed in to the Echo's account; the owner checks `app/list` every 5 s until `isAccessible`, saves `apps.<id>` and refreshes the call with `app/installed {threadId, forceRefresh}`. Disconnect only sets `enabled = false` on the Echo | OpenAI |
+| `Device` | [login.rs](../crates/echo-bridge/src/bridge_connections/login.rs), [callback_front.rs](../crates/echo-bridge/src/bridge_connections/callback_front.rs) | Writes `mcp_servers.<name>` with `mcp_oauth_callback_url = https://<wifi-ipv4>:8765/callback`, opens the TLS front on 8765, calls `mcpServer/oauth/login` and shows the `authorizationUrl` as a QR. The phone returns to the front, which forwards `GET /callback` unchanged to Codex's listener on `127.0.0.1:8766`; `mcpServer/oauthLogin/completed` closes the front. Cancel and timeout send `error=access_denied` with the login's `state` to that listener | `<codex.home>/.credentials.json`, removed per server by [credentials.rs](../crates/echo-bridge/src/bridge_connections/credentials.rs) on disconnect |
+| `PortOs` | [login.rs](../crates/echo-bridge/src/bridge_connections/login.rs) | Starts the [Port OS grant owner](#port-os-mcp-and-oauth)'s device-code link, as Settings does; `link_code` shows a QR beside the code. Already linked: says so and does nothing | Port OS grant store |
+
+A spoken name resolves to Port OS, then a saved device entry or a URL (device), then ChatGPT's directory with
+ChatGPT sign-in, then the device catalog. Success is spoken through `thread/realtime/appendText` ("Notion is
+connected."), and the automatic idle end waits while a connect is pending. At each call's start
+[call_host/connections.rs](../crates/echo-bridge/src/bridge_codex/call_host/connections.rs) renders the list before
+`thread/start` and declares every catalog and saved device name's `mcp__<name>`, and the curated, saved and
+installed connectors' `mcp__codex_apps__<runtimeName>`, as direct-only namespaces. A connect during the call needs
+only a reload or a refresh; a ChatGPT connector outside the declared set gets its tools from the next call.
+
+#### Language — Connections
+
+Rust in echo-bridge, echo-codex (`codex_connections`: config edits and namespaces) and echo-config (catalog and
+overlay validation); TypeScript for the screen's QR (`web/screen/src/connect.ts`, `qrcode-generator`).
+
+#### Responsibilities — Connections
+
+- The bridge owns the list, the source choice, the screen state, the callback front and its self-signed pair
+  (`<private>/connect-tls/`), and token removal on disconnect. Codex owns OAuth, DCR, token refresh and the MCP
+  sessions; ChatGPT owns its connectors' links and tokens.
+- Tool text and trace rows carry names and states, never an install link, an authorization URL, its `state`, a
+  code or a token.
+- A connection's tool calls and `screen_render` leave content-free `delegation.tool` rows whatever
+  `trace.payloads` says ([delegation_payload.rs](../crates/echo-bridge/src/bridge_trace/delegation_payload.rs)),
+  and `screen_render` refuses an image URL that came back in a connection result this runner turn.
+- The last-good backup keeps `codex-home/.credentials.json` (`mcp_credentials`) and `connect-tls`
+  (`connect_tls`).
+
+#### Where it runs — Connections
+
+In the bridge process with embedded Codex, on the Echo or the PC. The phone reaches the Echo only on port 8765 while
+a device sign-in waits; the boot firewall admits that port on `wlan0`, and nothing listens there otherwise.
+
+#### Why we need it — Connections
+
+The owner wants services connected by voice, with no config page or PC. Reusing Codex's MCP client and ChatGPT's
+connectors avoids OAuth code of ours and a relay; Port OS keeps its own bridge-owned grant and policy.
 
 ### Optional Muse profile
 
