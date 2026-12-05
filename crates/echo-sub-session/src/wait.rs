@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 /// Leave enough time for a resolved delegated turn's answer to start.
 pub const HANDBACK_GRACE: Duration = Duration::from_secs(20);
 
+/// Leave enough time for the voice to react to a hand-back with nothing in it,
+/// once it has already spoken.
+pub const QUIET_HANDBACK_GRACE: Duration = Duration::from_secs(5);
+
 impl Run {
     pub(crate) fn next_deadline(&self, idle: Option<Instant>, knobs: SessionKnobs) -> Option<(Instant, SessionTimer)> {
         if self.closing() {
