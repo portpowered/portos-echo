@@ -123,9 +123,12 @@ sim-prereqs:
 	cargo build --locked -p echo-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
 	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
 
-# CI runs `make -k test-sim-suites`, all three parts, in one job after one shared setup.
+# CI runs `make -k test-sim-suites`, all three parts, in one job after one shared setup. The scenarios run
+# alone: the M3 driver holds real-time reply and barge-in budgets that a busy runner misses. The bridge and
+# component parts then run side by side. Every part runs even when another fails, and a failure fails the target.
 .PHONY: test-sim-scenarios test-sim-bridge test-sim-components
-test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components
+test-sim-suites:
+	status=0; $(MAKE) test-sim-scenarios || status=1; $(MAKE) -j2 test-sim-bridge test-sim-components || status=1; exit $$status
 
 test-sim-scenarios: sim-prereqs
 	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" validate
