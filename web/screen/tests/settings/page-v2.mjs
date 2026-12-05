@@ -221,9 +221,10 @@ test("settings V2 displays configured options and submits only changed requested
             },
         ],
     );
-    // Back stays the corner control (--corner-* tokens) while saving.
+    // Back stays the corner control (--corner-* tokens) while saving, in
+    // the right-edge column 12 px from the edge.
     assert.deepEqual(await back.boundingBox(), {
-        x: 864,
+        x: 876,
         y: 12,
         width: 72,
         height: 72,

@@ -72,6 +72,7 @@ status: active; documentation index
 - [Agent-driven screen content with A2UI](design/2026-12-02-a2ui-screen.md)
 - [Connections: MCP servers on the Echo, set up by voice](design/2026-12-02-mcp-connections.md)
 - [The look rubric for new screens](design/look-rubric.md)
+- [The A2UI render checklist](design/a2ui-render-checklist.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
 
 ## Checking documentation

@@ -65,7 +65,7 @@ aloud as well; the screen adds to the voice, it never replaces it.
 `createSurface.metadata.extensions.echo_placement` says where the surface sits:
 
 - `\"side\"`: short things, such as a weather card, the top three emails, a few events or a
-  to-do list. The card takes the right-side slot and the face stays full size on the left.
+  to-do list. The card takes the right-side slot, over the face, which stays as it is.
   Up to five compact rows fit.
 - `\"full\"`: long lists, tables, an email's body, a page, or when the user asks to see
   everything. The face shrinks to a badge in the corner.
@@ -164,8 +164,8 @@ event's time and title.
 ### Top items
 
 A short list on the side: three to five tiles, each a `Card` with an icon, a bold title
-that ends in "…" when it is too long, and one quieter line such as the sender, the time or
-the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
+(up to two lines with three tiles or fewer, one in a longer list, then "…"), and one
+quieter line such as the sender, the time or the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
 short, a subject or an event's name; no body text and no previews.
 
 The screen has no icon font, so a named `Icon` draws as a word: use an `svgPath`. Mail is

@@ -39,9 +39,14 @@ export async function holdFace(page) {
     });
 }
 
-/** CSS-px boxes of the screen's fixed parts, keyed by name. */
+/** CSS-px boxes of the screen's fixed parts, keyed by name, with the face
+ *  where its glide to or from the badge ends. */
 export function layout(page) {
     return page.evaluate(() => {
+        for (const animation of document
+            .querySelector(".pack-stage")
+            ?.getAnimations() ?? [])
+            if (animation.id === "surface-face") animation.finish();
         const box = (selector) => {
             const node = document.querySelector(selector);
             if (!node || !node.getClientRects().length) return null;
