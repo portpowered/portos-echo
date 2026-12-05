@@ -12,7 +12,6 @@ use crate::cloud::{
     CloudEnvironment, CloudError, CloudFuture, CloudTaskDetail, CloudTaskRow, CloudTasks, CreatedCloudTask, DiffCounts,
     task_url,
 };
-use codex_api::AuthProvider as _;
 use codex_app_server_client::legacy_core::config::{Config, ConfigBuilder};
 use codex_backend_client::{Client as Backend, TaskListItem};
 use codex_cloud_tasks_client::{AttemptStatus, CloudBackend, HttpClient, TaskId, TaskStatus};
