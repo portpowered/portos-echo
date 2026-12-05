@@ -264,6 +264,9 @@ captions work.
 On 2026-12-02 the owner accepted the [cloud-worker plan](../design/2026-12-02-cloud-workers.md) as the
 current direction. Prefer direct signed-in dispatch, check each remote worker's MCP access, report after
 voice session end, and investigate Grok WebRTC independently. Provider and device witnesses remain pending.
+On 2026-12-05 the owner narrowed it to dispatch: the voice agent starts, lists and reads Codex Cloud tasks,
+and the bridge keeps no job store. Completion announcements (“dynamic wake”), MCP inventory and Grok
+workers are separate later tracks.
 
 On 2026-12-02 the owner requested a single plan for skill-driven local pack installation and
 selection using general agent file access, optional download digests, and device-sized assets.
