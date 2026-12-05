@@ -4,13 +4,16 @@
 // A createSurface's `metadata.extensions.echo_placement` (contract
 // `a2ui::page::Placement`) asks for "side", "full" or "auto" (the default).
 // On the side, the surface takes the pack's right-side card slot, the one a
-// link code or an approval uses, from under the gear down to the captions
-// band, and the face stays full size on its left. On the whole screen the
-// face shrinks to a badge in the top-left corner and the surface takes the
-// rest below the badge and the gear. A side or auto surface whose content
-// does not fit the slot moves to the whole screen: nothing is ever cut off.
-// A surface whose root is a Gallery, WebVideo or Map is the whole screen
-// whatever it asks (surface.css).
+// link code or an approval uses: from the gear's row down to the captions
+// band (or to the bottom when captions are off), ending a GAP left of the
+// right-edge column that holds the gear and, under it, the card's close
+// button. The card lies over the face's stage: the face stays exactly where,
+// and as large as, it is with no card. On the whole screen the face shrinks
+// to a badge in the top-left corner and the surface takes the rest below the
+// badge and the gear. A side or auto surface whose content does not fit the
+// slot moves to the whole screen: nothing is ever cut off. A surface whose
+// root is a Gallery, WebVideo or Map is the whole screen whatever it asks
+// (surface.css).
 
 export interface Rect {
     x: number;
@@ -41,21 +44,24 @@ export interface PlacedDetail {
 /** The face badge: top left, the stage's 16:10 shape at 15%. */
 export const BADGE: Rect = { x: 12, y: 12, width: 144, height: 90 };
 export const GAP = 12;
-/** A side card ends at most this far above the bottom: inside its 12 px
- *  padding and 2 px border its words end at the captions band, the bottom
- *  120 px (surface.css). */
-const BAND = 106;
+/** With captions on, a side card ends at most this far above the bottom:
+ *  inside its 12 px padding and 2 px border its words end exactly at the
+ *  captions band, the bottom 120 px (design 4.3 and its T5 rubric). With
+ *  captions off it ends GAP above the bottom. */
+export const BAND = 106;
 /** The side slot's left edge, as a share of the pack's area, when the pack
  *  names no card slot beside its stage, and the furthest right it starts
- *  when the pack's card slot is further right: the slot is at least the
- *  right 40%, 372 px of the Echo's 960. A card slot at 70% would leave 276 px,
- *  too narrow for a tile (dots 1.6.0 on the Echo, 2026-12-05). */
+ *  when the pack's card slot is further right. A card slot at 70% would
+ *  leave too narrow a card (dots 1.6.0 on the Echo, 2026-12-05). */
 export const SIDE_LEFT = 60;
 /** A narrower side slot is no slot: the surface takes the whole screen. */
 export const SIDE_MIN = 280;
 /** Each part enters this long after the one above it, over ENTER ms. */
 export const STAGGER = 70;
 export const ENTER = 240;
+/** A part that stays glides, one that goes fades and folds, and the card's
+ *  height follows its content, over MOVE ms, ease-out. */
+export const MOVE = 240;
 
 /** A box of the page in CSS px, or none while it is not shown. */
 export function measure(node: Element | null): Rect | undefined {
@@ -100,41 +106,42 @@ export function place(
 }
 
 /**
- * The side slot in a `width` x `height` viewport: from `left` to the right
- * edge, under the gear and above the captions band; none when it is too
+ * The side slot in a `height`-tall viewport: from `left` to a GAP short of
+ * the right-edge `column` (the gear's box; the close button sits under the
+ * gear in it), from a GAP under the gear's row down to the captions band, or
+ * to a GAP above the bottom while `captions` are off; none when it is too
  * narrow to hold a card. A side card is as tall as its content, up to the
  * slot's height.
  */
 export function side(
-    width: number,
     height: number,
     left: number,
-    gear: Rect | undefined,
+    column: Rect,
+    captions: boolean,
 ): Rect | undefined {
-    const top = (gear ? gear.y + gear.height : BADGE.y) + GAP;
+    const top = column.y + column.height + GAP;
+    const bottom = height - (captions ? BAND : GAP);
     const slot = {
         x: Math.round(left),
         y: Math.round(top),
-        width: Math.round(width - GAP - left),
-        height: Math.max(0, Math.round(height - BAND - top)),
+        width: Math.round(column.x - GAP - left),
+        height: Math.max(0, Math.round(bottom - top)),
     };
     return slot.width >= SIDE_MIN ? slot : undefined;
 }
 
-/**
- * The face beside a side surface: the stage's own box, as large as fits left
- * of the slot and never larger than it was, centred in that room.
- */
-export function beside(stage: Rect, slot: Rect): Rect {
-    const room = slot.x - 2 * GAP;
-    const scale = Math.min(1, room / stage.width);
-    const width = stage.width * scale;
-    const height = stage.height * scale;
+/** The right-edge column of the gear and the close button, from the page's
+ *  corner tokens (screen.css), so a side card leaves it even with no gear. */
+export function column(width: number): Rect {
+    const style = getComputedStyle(document.documentElement);
+    const px = (name: string) =>
+        Number.parseFloat(style.getPropertyValue(name)) || 0;
+    const size = px("--corner-size");
     return {
-        x: Math.round(GAP + (room - width) / 2),
-        y: Math.round(stage.y + (stage.height - height) / 2),
-        width: Math.round(width),
-        height: Math.round(height),
+        x: width - px("--corner-edge") - size,
+        y: px("--corner-top"),
+        width: size,
+        height: size,
     };
 }
 
@@ -206,6 +213,130 @@ export function reveal(
     return entered;
 }
 
+/** How the open surface looked just before an update: where it was, its
+ *  card's box, each part's box, and a still copy of each part, drawn in its
+ *  place if the update removes it (the renderer empties a removed part). */
+export interface Before {
+    placed: string | undefined;
+    card: Rect;
+    rects: Map<Element, Rect>;
+    copies: Map<Element, HTMLElement>;
+}
+
+/** `node`'s computed styles, worn by `copy`. */
+function wear(copy: HTMLElement | SVGElement, node: Element): void {
+    const style = getComputedStyle(node);
+    for (const name of style)
+        copy.style.setProperty(name, style.getPropertyValue(name));
+}
+
+/** A still copy of `node`: plain elements wearing its computed styles, so no
+ *  component draws it again. A picture or a drawing is copied as it is,
+ *  wearing its own styles too. */
+function still(node: Element): HTMLElement {
+    const copy = document.createElement("div");
+    wear(copy, node);
+    for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) copy.append(child.cloneNode());
+        else if (
+            child instanceof HTMLImageElement ||
+            child instanceof SVGElement
+        ) {
+            const drawn = child.cloneNode(true) as HTMLElement | SVGElement;
+            wear(drawn, child);
+            copy.append(drawn);
+        } else if (child instanceof Element) copy.append(still(child));
+    }
+    return copy;
+}
+
+/** The surface as it looks now, before an update; none while it is not
+ *  shown. */
+export function capture(node: HTMLElement, view: Element): Before | undefined {
+    const card = measure(node);
+    if (!card) return undefined;
+    const rects = new Map<Element, Rect>();
+    const copies = new Map<Element, HTMLElement>();
+    for (const part of parts(view)) {
+        const rect = measure(part);
+        if (!rect) continue;
+        rects.set(part, rect);
+        copies.set(part, still(part));
+    }
+    return { placed: node.dataset.placed, card, rects, copies };
+}
+
+const GLIDE = { duration: MOVE, easing: "ease-out" } as const;
+
+/**
+ * After an update, change smoothly from `before` (owner 2026-12-05): a part
+ * the update removed fades and folds away in its old place before it leaves,
+ * a part that stayed glides from its old place to its new one (FLIP), and
+ * the side card's height follows its content. A surface that moved between
+ * the side and the whole screen fades in where it now is instead. New parts
+ * enter by `reveal`. Returns the card's own animation, which the next
+ * placement cancels before it measures. Nothing moves with `still`.
+ */
+export function glide(
+    node: HTMLElement,
+    view: Element,
+    before: Before,
+    stillness: boolean,
+): Animation | undefined {
+    if (stillness) return undefined;
+    const card = measure(node);
+    if (!card) return undefined;
+    if (before.placed !== node.dataset.placed)
+        return node.animate({ opacity: [0, 1] }, GLIDE);
+    const now = new Set(parts(view));
+    for (const [part, rect] of before.rects) {
+        if (now.has(part)) {
+            const at = measure(part);
+            const dx = rect.x - (at?.x ?? rect.x);
+            const dy = rect.y - (at?.y ?? rect.y);
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+            for (const box of boxes(part))
+                box.animate(
+                    {
+                        transform: [`translate(${dx}px, ${dy}px)`, "none"],
+                    },
+                    GLIDE,
+                );
+            continue;
+        }
+        const copy = before.copies.get(part);
+        if (!copy) continue;
+        copy.classList.add("surface-leaving");
+        copy.setAttribute("aria-hidden", "true");
+        copy.inert = true;
+        Object.assign(copy.style, {
+            position: "absolute",
+            margin: "0",
+            left: `${rect.x - card.x - node.clientLeft}px`,
+            top: `${rect.y - card.y - node.clientTop}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+            overflow: "hidden",
+            pointerEvents: "none",
+            transform: "none",
+            animation: "none",
+        });
+        node.append(copy);
+        const leaving = copy.animate(
+            { opacity: [1, 0], height: [`${rect.height}px`, "0px"] },
+            { ...GLIDE, fill: "forwards" },
+        );
+        const gone = () => copy.remove();
+        leaving.finished.then(gone, gone);
+    }
+    if (node.dataset.placed !== "side") return undefined;
+    if (Math.abs(before.card.height - card.height) < 1) return undefined;
+    return node.animate(
+        { height: [`${before.card.height}px`, `${card.height}px`] },
+        GLIDE,
+    );
+}
+
 /** True when the surface's content needs more room than its box gives. */
 export function overflows(view: HTMLElement): boolean {
     return (
@@ -238,11 +369,12 @@ const MEDIA_ROOT =
 const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
 const gear = () => measure(document.querySelector(".corner-control"));
 
-/** Lays out the open surface over the page's presentation `host`. */
-export function placer(host: HTMLElement) {
-    // The side slot: the pack's card slot beside its stage (layout.ts gives
-    // its left edge as --pack-side-x) or the right 40%, whichever is wider;
-    // none without a pack face to sit beside.
+/** Lays out the open surface over the page's presentation `host`; `captions`
+ *  says whether the captions strip is on, so the side slot keeps its band. */
+export function placer(host: HTMLElement, captions: () => boolean) {
+    // The side slot: from the pack's card slot beside its stage (layout.ts
+    // gives its left edge as --pack-side-x) or SIDE_LEFT, whichever is
+    // further left; none without a pack face to lie over.
     function slot(): Found {
         const area = measure(host);
         if (!area) return { miss: { slot_miss: "no_area" } };
@@ -260,22 +392,16 @@ export function placer(host: HTMLElement) {
             (Math.min(Number.isFinite(share) ? share : SIDE_LEFT, SIDE_LEFT) /
                 100) *
                 area.width;
-        const rect = side(window.innerWidth, window.innerHeight, left, gear());
+        const rect = side(
+            window.innerHeight,
+            left,
+            column(window.innerWidth),
+            captions(),
+        );
         if (rect) return { rect };
         return {
             miss: { slot_miss: "narrow", ...size, left: Math.round(left) },
         };
-    }
-    // The face beside the slot, from the stage's own box with no surface:
-    // the classes come off and back on before anything is drawn.
-    function face(rect: Rect): void {
-        const stage = host.querySelector(".pack-stage");
-        host.classList.remove("surface-side", "surface-open");
-        const natural = measure(stage);
-        host.classList.add("surface-side", "surface-open");
-        if (!natural) return;
-        for (const [key, value] of Object.entries(beside(natural, rect)))
-            host.style.setProperty(`--side-face-${key}`, `${value}px`);
     }
     /** Size and place `open` where it is now; a covered one is not shown. */
     function apply(open: Placing, covered: boolean): void {
@@ -283,7 +409,6 @@ export function placer(host: HTMLElement) {
             open.placed === "side" && !covered ? slot().rect : undefined;
         host.classList.toggle("surface-side", !!sided);
         open.node.dataset.placed = sided ? "side" : "full";
-        if (sided) face(sided);
         const rect =
             sided ?? place(window.innerWidth, window.innerHeight, gear());
         const style = open.node.style;

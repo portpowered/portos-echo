@@ -40,7 +40,7 @@ async function open(t, changes = {}) {
 async function corner(page) {
     const [top, right, size] = await page.evaluate(() => {
         const style = getComputedStyle(document.documentElement);
-        return ["--corner-top", "--corner-right", "--corner-size"].map((name) =>
+        return ["--corner-top", "--corner-edge", "--corner-size"].map((name) =>
             parseFloat(style.getPropertyValue(name)),
         );
     });
@@ -53,7 +53,8 @@ test("settings usability: at 960x600 Back shares the gear position and the field
         .getByRole("button", { name: "Back", exact: true })
         .boundingBox();
     const expected = await corner(page);
-    assert.deepEqual(expected, { x: 864, y: 12, width: 72, height: 72 });
+    // The right-edge column (owner 2026-12-05): 12 px from the edge.
+    assert.deepEqual(expected, { x: 876, y: 12, width: 72, height: 72 });
     // Gear and Back are one control toggling: the same box within 1 px.
     for (const box of [gear, back])
         for (const key of ["x", "y", "width", "height"])
@@ -102,7 +103,8 @@ test("settings usability: at 960x600 Back shares the gear position and the field
                 text.y + text.height / 2 < box.y + box.height,
             name,
         );
-        // Every row's control (a stepper's + button) ends on Back's right edge.
+        // Every row's control (a stepper's + button) ends on the page's
+        // 24..936 column, inside Back's right-edge column.
         const end = await row(page, name)
             .locator(":scope > :last-child")
             .boundingBox();

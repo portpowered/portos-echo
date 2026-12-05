@@ -319,7 +319,7 @@ async function chooseDefault(page, section, catalog) {
 
 // Settings at 960x600 is one column: text starts on the title's left edge and
 // every right-side control, each section's save button included, ends on
-// Back's right edge.
+// the page's 936 column, inside Back's right-edge column.
 for (const [state, portos, label, action] of [
     ["linked", "linked", "Linked", "Remove Port OS link"],
     ["unlinked", "unconfigured", "Unconfigured", "Link Port OS"],

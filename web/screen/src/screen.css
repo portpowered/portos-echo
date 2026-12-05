@@ -1,7 +1,11 @@
 :root {
-    /* The corner control: the gear on the home screen, Back in Settings. */
+    /* The corner control: the gear on the home screen, Back in Settings. It
+       sits in the right-edge column, --corner-edge from the edge; an open side
+       card's close button sits under it in the same column (owner 2026-12-05).
+       --corner-right is the page's own side margin. */
     --corner-top: 12px;
     --corner-right: 24px;
+    --corner-edge: 12px;
     --corner-size: 72px;
     --corner-icon: 40px;
     --corner-gap: 16px;
@@ -189,12 +193,13 @@ button:disabled {
     visibility: hidden;
 }
 /* The gear and Back share one corner: a plain icon with no box, border or
-   fill, floating over any presentation without taking layout space. Quiet at
-   rest, fully visible while focused or pressed, with the focus ring. */
+   fill, floating over any presentation without taking layout space, in the
+   right-edge column. Quiet at rest, fully visible while focused or pressed,
+   with the focus ring. */
 .corner-control {
     position: fixed;
     top: var(--corner-top);
-    right: var(--corner-right);
+    right: var(--corner-edge);
     z-index: 2;
     display: flex;
     align-items: center;

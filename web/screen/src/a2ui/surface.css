@@ -1,10 +1,11 @@
 /* The open A2UI surface (design 2026-12-02-a2ui-screen.md, section 4.3).
    The page sets its rectangle (place.ts). On the side (owner 2026-12-05) it
-   takes the pack's right-side card slot and the face stays full size on the
-   left; on the whole screen the face shrinks to a badge in the top-left
-   corner. A picture, video or map takes the whole screen instead (the last
-   rules). The pack's colours arrive as the A2UI custom
-   properties on .pack-surface; text is at least 20 px, titles 28 px. */
+   takes the pack's right-side card slot over the face, which stays where and
+   as large as it is, and its close button sits outside it, under the gear;
+   on the whole screen the face shrinks to a badge in the top-left corner. A
+   picture, video or map takes the whole screen instead (the last rules). The
+   pack's colours arrive as the A2UI custom properties on .pack-surface; text
+   is at least 20 px, titles 28 px. */
 .pack-surface {
     --a2ui-color-background: #101827;
     --a2ui-color-on-background: #eef3ff;
@@ -136,26 +137,20 @@
 .surface-over-clock > :is(.pack-clock, .pack-date, .home-clock) {
     visibility: hidden !important;
 }
-/* Beside a side surface the face keeps its size, moved left of the slot and
-   made smaller only when it would not fit there (place.ts). A side surface
-   hides the clock and the date only when it meets them, as a native card
-   does (layout.ts). */
-.surface-side .pack-stage {
-    position: fixed !important;
-    left: var(--side-face-x) !important;
-    top: var(--side-face-y) !important;
-    width: var(--side-face-width) !important;
-    height: var(--side-face-height) !important;
-    transform: none !important;
-}
-/* A side card: a short list of tiles. Each Card is a tile with the pack's
+/* A side card lies over the stage and leaves the face alone: the face stays
+   exactly where, and as large as, it is with no card, under the card
+   (owner 2026-12-05). A side card hides the clock and the date only when it
+   meets them, as a native card does (layout.ts).
+
+   A side card: a short list of tiles. Each Card is a tile with the pack's
    surface fill, a rounded edge and even spacing. The card is as tall as its
    tiles, up to the slot (place.ts), so five still fit the Echo's slot above
    the captions band and three leave no empty space under them. A tile's
    lines sit close (1.2) and are cut sideways only, so no descender is
    clipped; with three tiles or fewer a title takes up to two lines, in a
-   longer list one (owner follow-up 2026-12-05). The first part keeps clear
-   of the close button. */
+   longer list one (owner follow-up 2026-12-05). The close button is outside
+   the card, so nothing inside keeps clear of it: a picture spans the card's
+   width, with no empty column beside it. */
 .pack-surface[data-placed="side"] {
     --a2ui-card-margin: 0;
     --a2ui-card-padding: 4px 14px;
@@ -168,7 +163,7 @@
     --a2ui-row-gap: 12px;
     --a2ui-icon-size: 32px;
     --a2ui-icon-color: var(--a2ui-text-caption-color);
-    padding: 8px 12px 12px 16px;
+    padding: 12px;
 }
 /* The slot itself ends above the captions band (place.ts), so a side card
    keeps no margin under its words. */
@@ -210,22 +205,15 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.pack-surface[data-placed="side"] > a2ui-surface > * > :first-child,
-.pack-surface[data-placed="side"]
-    > a2ui-surface
-    > *
-    > a2ui-basic-text:first-child
-    > * {
-    margin-inline-end: 52px;
-}
-/* On the side the close button is a little smaller, so it stays beside the
-   title, above the first tile. */
+/* On the side the close button is outside the card (owner 2026-12-05): in
+   the right-edge column, centred under the gear, level with the card's top,
+   so it never covers the card's content. The card ends a GAP short of the
+   column (place.ts). It keeps the whole-screen button's 52 px. Fixed, it
+   leaves the card's clip; it is still the card's, hidden with it. */
 .pack-surface[data-placed="side"] > .surface-close {
-    top: 6px;
-    right: 6px;
-    width: 44px;
-    height: 44px;
-    font-size: 28px;
+    position: fixed;
+    top: calc(var(--corner-top) + var(--corner-size) + 12px);
+    right: calc(var(--corner-edge) + (var(--corner-size) - 52px) / 2);
 }
 /* A picture, a video or a map takes the whole screen (owner request
    2026-12-04). While one of our catalog's full-bleed components is the open

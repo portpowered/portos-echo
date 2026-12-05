@@ -16,6 +16,7 @@ import { injectBasicCatalogStyles } from "@a2ui/web_core/catalogs/basic/v1";
 import "@a2ui/lit";
 import type { A2uiSurface } from "@a2ui/lit";
 import type { UiState } from "../model";
+import { settingsUrl } from "../settings/api";
 import type { StreamEvents } from "../transport";
 import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
@@ -23,9 +24,12 @@ import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
 import {
     asked,
+    capture,
+    glide,
     measure,
     placer,
     reveal,
+    type Before,
     type Placed,
     type Placing,
 } from "./place";
@@ -38,8 +42,8 @@ const VERSION = "1.0";
 export const RENDER_FAILED = "RENDER_FAILED";
 export const EMBED_REFUSED = "EMBED_REFUSED";
 /** States that show a native card: the surface steps aside. A face (an
- *  emote) does not cover it (owner 2026-12-05): beside a side surface the face
- *  shows at full size, above a whole-screen one in its badge. */
+ *  emote) does not cover it (owner 2026-12-05): under a side surface the face
+ *  shows as it is, above a whole-screen one in its badge. */
 const COVERED = new Set([
     "link_code",
     "approval",
@@ -72,6 +76,33 @@ export function a2uiActions(actions: string): string {
     const url = new URL(actions);
     url.pathname = "/a2ui/actions";
     return url.href;
+}
+
+/** How long a surface waits to hear whether captions are on before it is
+ *  placed as if they were. */
+const CAPTIONS_WAIT_MS = 1000;
+
+/**
+ * Whether the agent's speech captions are on: the bridge's Settings
+ * (`screen.captions`, settings v2). On unless the bridge says off with no
+ * restart pending, so a change not yet applied, an older bridge, a refused
+ * read or a slow one keep the side card above the captions band.
+ */
+export async function captionsOn(actions: string): Promise<boolean> {
+    try {
+        const response = await fetch(settingsUrl(actions, "", 2));
+        if (response.status !== 200) return true;
+        const body = (await response.json()) as {
+            restart_pending?: unknown;
+            settings?: { screen?: { captions?: unknown } };
+        };
+        return (
+            body.restart_pending !== false ||
+            body.settings?.screen?.captions !== false
+        );
+    } catch {
+        return true;
+    }
 }
 
 /** `/a2ui/settings` beside it: the page's Maps key, for a paired page only. */
@@ -152,6 +183,8 @@ interface Open extends Placing {
     reported?: Placed;
     /** Parts already on screen: they never enter again. */
     seen: WeakSet<Element>;
+    /** The card's height following its content, while it runs. */
+    resize?: Animation | undefined;
 }
 
 export function mountA2ui(
@@ -204,15 +237,34 @@ export function mountA2ui(
                 deleteSurface: { surfaceId },
             });
     }
-    const layout = placer(host);
+    // Whether the captions strip is on, read once a surface first opens and
+    // again after the stream reopens (a bridge restart applies the setting).
+    let captions = true;
+    let heard: Promise<void> | undefined;
+    function hear(): Promise<void> {
+        heard ??= Promise.race([
+            captionsOn(actions),
+            new Promise<boolean>((done) =>
+                setTimeout(done, CAPTIONS_WAIT_MS, true),
+            ),
+        ]).then((on) => {
+            captions = on;
+        });
+        return heard;
+    }
+    const layout = placer(host, () => captions);
     function relayout(): void {
         if (open) layout.apply(open, COVERED.has(state));
     }
     // Place the open surface, tell the bridge where it went when that
-    // changed, and bring in its new parts. A covered surface waits.
-    function arrange(): void {
+    // changed, and bring in its new parts; after an update, change smoothly
+    // from how it looked `before`. A covered surface waits. The card's own
+    // height animation stops first, so the placement measures its content.
+    function arrange(before?: Before): void {
         const current = open;
         if (!current || COVERED.has(state)) return;
+        current.resize?.cancel();
+        current.resize = undefined;
         current.placed = layout.decide(current);
         relayout();
         current.node.classList.remove("surface-measuring");
@@ -226,7 +278,10 @@ export function mountA2ui(
                 surface_h: Math.round(box?.height ?? 0),
             });
         }
-        reveal(current.view, current.seen, matchMedia(REDUCED).matches);
+        const still = matchMedia(REDUCED).matches;
+        reveal(current.view, current.seen, still);
+        if (before)
+            current.resize = glide(current.node, current.view, before, still);
     }
     // The surface wears the pack's colours: its stage background and its
     // clock's text colour. A page with no pack keeps the screen's own. The
@@ -263,7 +318,7 @@ export function mountA2ui(
         });
         drop(surfaceId);
     }
-    async function check(): Promise<void> {
+    async function check(before?: Before): Promise<void> {
         const current = open;
         if (!current) return;
         try {
@@ -272,7 +327,7 @@ export function mountA2ui(
             fail(current.id, error);
             return;
         }
-        if (open === current) arrange();
+        if (open === current) arrange(before);
     }
     // What our catalog's elements tell the page: a gallery move, a video
     // playing or ended, an embed its owner refused, a Map with no key.
@@ -365,7 +420,7 @@ export function mountA2ui(
         };
         host.append(node);
         shown();
-        void settle(node).then(
+        void Promise.all([settle(node), hear()]).then(
             () => {
                 if (open?.id !== id) return;
                 arrange();
@@ -397,11 +452,20 @@ export function mountA2ui(
         // A surface the page already let go (closed, or failed to draw) is
         // gone here; the bridge's delete for it is not an error.
         if (removal && !processor.getSurface(String(removal.surfaceId))) return;
+        // An update to the open surface changes smoothly from how it looks.
+        const before =
+            open &&
+            !COVERED.has(state) &&
+            (message.updateDataModel || message.updateComponents)
+                ? capture(open.node, open.view)
+                : undefined;
         processor.processMessages(message as never);
-        void check();
+        void check(before);
     }
-    // A reopened stream replays the open surface; start from none.
+    // A reopened stream replays the open surface; start from none, and ask
+    // again whether captions are on.
     function reopened(): void {
+        heard = undefined;
         for (const id of [...processor.getSurfaces().keys()]) drop(id);
     }
     // Media pauses while the user speaks and resumes when the turn is over:
@@ -474,7 +538,8 @@ export function mountA2ui(
     }
     stream.addEventListener(EVENT, received as EventListener);
     stream.addEventListener("open", reopened);
-    window.addEventListener("resize", arrange);
+    const resized = () => arrange();
+    window.addEventListener("resize", resized);
     return {
         update(next: UiState): void {
             if (next.state !== state) media(next.state, state);
@@ -488,7 +553,7 @@ export function mountA2ui(
             disposed = true;
             stream.removeEventListener(EVENT, received as EventListener);
             stream.removeEventListener("open", reopened);
-            window.removeEventListener("resize", arrange);
+            window.removeEventListener("resize", resized);
             created.unsubscribe();
             deleted.unsubscribe();
             processor.dispose();
