@@ -5,6 +5,8 @@ use std::io::Write as _;
 mod config;
 #[cfg(target_os = "linux")]
 mod connection_direct;
+#[cfg(target_os = "linux")]
+mod connections_journey;
 mod end_call;
 #[cfg(target_os = "linux")]
 mod fast_mode;

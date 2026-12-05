@@ -34,7 +34,6 @@ pub(crate) fn remove_server_tokens(codex_home: &Path, name: &str) -> Result<u32,
 }
 
 /// Whether `name` has any stored entry.
-#[cfg(test)]
 pub(crate) fn has_server_tokens(codex_home: &Path, name: &str) -> bool {
     let Ok(Some(bytes)) = read(&codex_home.join(FILE)) else {
         return false;

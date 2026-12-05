@@ -8,8 +8,8 @@ use super::*;
 use echo_codex::codex_supervisor::Supervisor;
 use echo_spoof_mcp::{Options, Spoof};
 use fake::{Fake, Script};
-mod fake;
-mod host;
+pub(super) mod fake;
+pub(super) mod host;
 
 const SPOOF: &str = "mcp__spoof";
 const APPS: &str = "mcp__codex_apps__spoof_mail";

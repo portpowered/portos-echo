@@ -23,9 +23,9 @@ const BODY_LIMIT: usize = 8 * 1024 * 1024;
 
 /// The tools one turn calls in order, by name suffix within the case's namespace.
 #[derive(Clone, Default)]
-pub(super) struct Script {
-    pub(super) namespace: String,
-    pub(super) turns: Vec<(&'static str, Vec<&'static str>)>,
+pub(crate) struct Script {
+    pub(crate) namespace: String,
+    pub(crate) turns: Vec<(&'static str, Vec<&'static str>)>,
 }
 
 #[derive(Default)]
@@ -39,19 +39,19 @@ struct State {
     serve_apps: bool,
 }
 
-pub(super) struct Fake {
+pub(crate) struct Fake {
     /// Responses and the refusing proxy.
-    pub(super) origin: String,
+    pub(crate) origin: String,
     /// `chatgpt_base_url`'s origin. A second port keeps the Responses provider
     /// off the `ChatGPT` bootstrap origin, so workspace routing never rewrites it.
-    pub(super) backend: String,
+    pub(crate) backend: String,
     state: Arc<Mutex<State>>,
     tasks: [JoinHandle<()>; 2],
 }
 
 impl Fake {
     /// Bind the isolated probe's proxy port, so external traffic lands here too.
-    pub(super) async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let port = std::env::var("ECHO_PINNED_MEDIA_PORT")
             .ok()
             .and_then(|port| port.parse().ok())
@@ -72,24 +72,24 @@ impl Fake {
         f(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    pub(super) fn script(&self, script: Script) {
+    pub(crate) fn script(&self, script: Script) {
         self.with(|state| state.script = script);
     }
 
     /// Front `ps/mcp` for this spoof; `serve` false lists no tools.
-    pub(super) fn apps(&self, spoof: &str, serve: bool) {
+    pub(crate) fn apps(&self, spoof: &str, serve: bool) {
         self.with(|state| {
             state.spoof = Some(spoof.to_owned());
             state.serve_apps = serve;
         });
     }
 
-    pub(super) fn serve_apps(&self, serve: bool) {
+    pub(crate) fn serve_apps(&self, serve: bool) {
         self.with(|state| state.serve_apps = serve);
     }
 
     /// Everything observed since the last take.
-    pub(super) fn take(&self) -> Value {
+    pub(crate) fn take(&self) -> Value {
         self.with(|state| {
             let observed = json!({"responses":state.responses, "apps_mcp":state.apps,
                 "other":state.other, "external":state.external});

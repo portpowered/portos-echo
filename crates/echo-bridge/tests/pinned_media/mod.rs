@@ -22,6 +22,11 @@ const PROBE_ORIGIN: &str = "http://127.0.0.1:18480";
 /// Launch each embedded provider witness with a private network and a
 /// launch-time proxy, without mutating the test runner's process environment.
 async fn run_isolated(module: &str, name: &str) -> bool {
+    run_isolated_with(module, name, &[]).await
+}
+
+/// `run_isolated` with extra environment for the isolated child only.
+async fn run_isolated_with(module: &str, name: &str, env: &[(&str, &std::ffi::OsStr)]) -> bool {
     let namespace = std::fs::read_link("/proc/self/ns/net").unwrap();
     if let Some(parent) = std::env::var_os("ECHO_PINNED_MEDIA_PARENT_NETNS") {
         assert_ne!(namespace.as_os_str(), parent);
@@ -47,6 +52,7 @@ async fn run_isolated(module: &str, name: &str) -> bool {
         .env("ECHO_PINNED_MEDIA_PARENT_NETNS", namespace)
         .env("ECHO_PINNED_MEDIA_PORT", "18480")
         .env("RUST_MIN_STACK", "16777216")
+        .envs(env.iter().copied())
         .kill_on_drop(true);
     voice::configure_provider_environment(&mut probe, PROBE_ORIGIN);
     let result = probe.output().await.unwrap();

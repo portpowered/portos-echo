@@ -9,6 +9,8 @@
 //! the callback to Codex's plain loopback listener; the owner opens and closes
 //! it around each login. `credentials` removes a server's stored tokens.
 //!
+//! `witness` hands the owner to the T3 sign-in journey (Task 9).
+//!
 //! `plain_text` (Task 14) turns an email's HTML into the plain text the screen
 //! shows when the runner renders a connector result.
 mod callback_front;
@@ -25,6 +27,8 @@ mod plain_text;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
+#[doc(hidden)]
+pub mod witness;
 
 pub(crate) use driver::{ConnectionDriver, ConnectionWiring, Outgoing};
 pub(crate) use owner::{Connections, ConnectionsOptions};
