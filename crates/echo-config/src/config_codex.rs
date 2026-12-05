@@ -51,6 +51,8 @@ pub struct CodexConfig {
     pub skills: Vec<String>,
     /// Codex's shell and file tools through the exec role; `None` keeps them off.
     pub exec: Option<CodexExec>,
+    /// The Codex Cloud voice tools (design 2026-12-02-cloud-workers.md); off by default.
+    pub cloud_tasks: bool,
 }
 
 /// Owner, 2026-12-04: "use the voice from chatGPT". The app server no longer
@@ -112,6 +114,7 @@ pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Res
         web_search: fields.optional("web_search")?.unwrap_or_default(),
         skills: fields.optional("skills")?.unwrap_or_default(),
         exec,
+        cloud_tasks: fields.optional("cloud_tasks")?.unwrap_or_default(),
     };
     fields.finish()?;
     Ok(config)
@@ -243,6 +246,23 @@ mod tests {
                 .codex
                 .web_search,
             WebSearch::Live
+        );
+    }
+
+    #[test]
+    fn cloud_tasks_default_off_and_take_only_a_boolean() {
+        let load = |fields: &str| {
+            BridgeConfig::from_toml_str(&format!(
+                "{EXAMPLE}
+[codex]
+{fields}"
+            ))
+        };
+        assert!(!load("").unwrap().codex.cloud_tasks);
+        assert!(load("cloud_tasks = true").unwrap().codex.cloud_tasks);
+        assert_eq!(
+            load("cloud_tasks = 'yes'").unwrap_err().to_string(),
+            "codex.cloud_tasks: invalid type or value"
         );
     }
 

@@ -1,12 +1,18 @@
 //! In-process Codex app-server adapter for Echo.
 #![cfg(all(feature = "embedded", any(target_os = "linux", target_os = "android")))]
 
+mod cloud;
+mod cloud_wham;
 mod declarations;
 mod exec_server;
 mod generation;
 mod startup;
 mod transport;
 
+pub use cloud::{
+    CloudEnvironment, CloudError, CloudFuture, CloudTaskDetail, CloudTaskRow, CloudTasks, CreatedCloudTask, DiffCounts,
+};
+pub use cloud_wham::Wham;
 pub use declarations::tool_declarations;
 pub use exec_server::{ExecServeError, helpers, serve};
 pub use generation::Embedded;
