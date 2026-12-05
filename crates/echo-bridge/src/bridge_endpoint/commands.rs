@@ -3,8 +3,9 @@
 //!
 //! A frame's `header.id` is the command id; every command is answered by one
 //! report whose `requestId` is that id. A speaker command's ack carries the
-//! resulting `speaker` state, or an `error` instead, and no other reply.
-use super::snapshot::Camera;
+//! resulting `speaker` state, or an `error` instead, and no other reply. A
+//! screen command (`generative-ui`, `expression`) is answered by `super::screen`.
+use super::{screen::ScreenCommands, snapshot::Camera};
 use crate::bridge_trace::Trace;
 use echo_contracts::endpoint::{EndSession, FrameHeader, Reply, Report, StartSession};
 use portos_device::Command;
@@ -29,6 +30,7 @@ pub(super) enum Prepared<T> {
 pub(super) async fn reply<T>(
     command: Command,
     camera: &Camera,
+    screen: &ScreenCommands,
     trace: Option<&Trace>,
     prepare: impl Fn(Report) -> T,
 ) -> Prepared<T> {
@@ -70,7 +72,10 @@ pub(super) async fn reply<T>(
             }
         }
         _ => {
-            let reply = correlate(&header, body, received, lease).await;
+            let reply = match ScreenCommands::name(&header) {
+                Some(command) => screen.reply(command, body).await,
+                None => correlate(&header, body, received, lease).await,
+            };
             audit(trace, name, reply.code(), received);
             Prepared::Reply(prepare(Report::reply(&header.id, reply)))
         }
@@ -107,7 +112,7 @@ fn audit_name(header: &FrameHeader) -> &str {
         (Some("assistant-session"), "start-session" | "end-session")
         | (Some("speaker"), "set-volume" | "adjust-volume" | "set-mute")
         | (Some("snapshot"), "get-snapshot") => &header.name,
-        _ => "unsupported",
+        _ => ScreenCommands::name(header).unwrap_or("unsupported"),
     }
 }
 

@@ -5,6 +5,7 @@ mod uplink;
 
 use super::{
     Status, commands, note,
+    screen::ScreenCommands,
     snapshot::Camera,
     voice::{Ended as SessionEnded, Voice},
 };
@@ -31,6 +32,8 @@ pub(super) const REPORT_REFRESH: Duration = Duration::from_secs(600);
 pub(super) struct Transport {
     link: Gateway,
     pub(super) camera: Camera,
+    /// The screen's generative-ui and expression owners.
+    pub(super) screen: ScreenCommands,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
     /// Bumped when route discovery finds this device's route.
     routes: watch::Sender<()>,
@@ -43,6 +46,7 @@ impl Transport {
         Some(Self {
             link: Gateway::new(gateway, api, loopback, ca_pem)?,
             camera: Camera::default(),
+            screen: ScreenCommands::default(),
             trace: None,
             routes: watch::channel(()).0,
         })
@@ -100,6 +104,8 @@ impl Served<'_> {
     /// OS could not route yet is sent again with the next change or route.
     /// It runs only inside one live gateway connection: Port OS marks the
     /// device by its socket, so no state report goes out while disconnected.
+    /// After each routed full report the screen's registration follows in a
+    /// report of its own, so a refused registration never costs the state.
     async fn report_state(&self, outbox: &Outbox<'_>) {
         let voice = Voice::current().unwrap_or_default();
         let mut states = voice.subscribe();
@@ -109,12 +115,16 @@ impl Served<'_> {
         loop {
             let report = states.borrow_and_update().report();
             if sent.as_ref() != Some(&report) {
+                let full = sent.is_none();
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
                 let delivery = outbox
                     .deliver(self.report(stamped), Instant::now() + REPLY_WINDOW)
                     .await;
                 sent = (delivery != Delivery::Unrouted).then_some(report);
+                if full && sent.is_some() {
+                    self.register(outbox).await;
+                }
                 reported = Instant::now();
             }
             // Reports address the deviceId, so a quiet connection still
@@ -125,6 +135,18 @@ impl Served<'_> {
                 () = tokio::time::sleep_until(reported + REPORT_REFRESH) => sent = None,
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+}
+
+impl Served<'_> {
+    /// Declare the screen's interfaces; a headless bridge declares none.
+    async fn register(&self, outbox: &Outbox<'_>) {
+        if let Some(mut registration) = self.transport.screen.registration() {
+            registration.sampled_at_ms = wall_ms();
+            outbox
+                .deliver(self.report(registration), Instant::now() + REPLY_WINDOW)
+                .await;
         }
     }
 }
@@ -160,7 +182,14 @@ impl CommandHandler for Served<'_> {
         Box::pin(async move {
             let deadline = command.deadline;
             let trace = self.transport.trace.as_ref();
-            let body = commands::reply(command, &self.transport.camera, trace, |report| self.report(report)).await;
+            let body = commands::reply(
+                command,
+                &self.transport.camera,
+                &self.transport.screen,
+                trace,
+                |report| self.report(report),
+            )
+            .await;
             self.transport.send_reply(outbox, body, deadline).await;
         })
     }

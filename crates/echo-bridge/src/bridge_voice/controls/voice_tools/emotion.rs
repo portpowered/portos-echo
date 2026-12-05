@@ -28,7 +28,7 @@ pub(super) const MAX_MS: u64 = 8_000;
 
 /// Which emotes the screen can draw.
 #[derive(Clone)]
-pub(in crate::bridge_voice) enum Art {
+pub(crate) enum Art {
     /// The served screen's active pack, as its page last loaded it.
     Pack(EmoteArt),
     /// A fixed set, for tests without a page.
@@ -52,14 +52,14 @@ impl Art {
 
 /// One bridge's faces: offered only where a screen is served.
 #[derive(Clone)]
-pub(in crate::bridge_voice) struct Faces {
+pub(crate) struct Faces {
     presentation: Presentation,
     trace: Trace,
     art: Art,
 }
 
 impl Faces {
-    pub(in crate::bridge_voice) fn new(presentation: Presentation, trace: Trace, art: Art) -> Self {
+    pub(crate) fn new(presentation: Presentation, trace: Trace, art: Art) -> Self {
         Self {
             presentation,
             trace,
@@ -68,7 +68,7 @@ impl Faces {
     }
 
     /// A face needs a served screen; a headless bridge is offered none.
-    pub(super) fn offered(screen: &Screen, trace: &Trace) -> Option<Self> {
+    pub(crate) fn offered(screen: &Screen, trace: &Trace) -> Option<Self> {
         let art = Art::Pack(screen.emote_art()?);
         Some(Self::new(screen.presentation.clone(), trace.clone(), art))
     }
@@ -91,7 +91,7 @@ impl Faces {
     /// Show one face. The name reaches the trace as `emotion.shown`, with the
     /// duration shown and the one asked for (null when the call named none),
     /// or with the reason as `emotion.skipped` when no face goes up.
-    pub(in crate::bridge_voice) async fn call(&self, args: &Value) -> ToolResult {
+    pub(crate) async fn call(&self, args: &Value) -> ToolResult {
         let (name, requested, duration) = match read(args) {
             Ok(request) => request,
             Err(error) => return failure(error),

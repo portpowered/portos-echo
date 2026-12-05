@@ -54,6 +54,9 @@ pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatc
     voice_tools::session_catalog(Vec::new(), &[])
 }
 pub(crate) use voice_tools::normalize_skill_arguments;
+pub(crate) use voice_tools::Faces;
+#[cfg(test)]
+pub(crate) use voice_tools::Art;
 #[cfg(test)]
 mod voice_tests;
 

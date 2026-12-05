@@ -11,6 +11,7 @@ pub use portos_types::endpoint::{
     MAX_SNAPSHOT_BYTES, REPORT_STATE, RoutePage, RouteRecord, SnapshotFormat, SnapshotReply, VERSION,
 };
 
+pub mod screen;
 mod session;
 pub use session::{EndSession, EndSessionReply, EndedReason, SessionEnded, StartSession, StartSessionReply};
 
@@ -72,6 +73,12 @@ pub struct Report {
     pub reply: Option<Reply>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_ended: Option<SessionEnded>,
+    /// The screen's generative-ui registration; sent in its own report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generative_ui: Option<screen::GenerativeUiRegistration>,
+    /// The faces the screen's expression interface shows; sent with `generative_ui`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression: Option<screen::ExpressionRegistration>,
 }
 
 impl Report {
@@ -122,6 +129,10 @@ pub enum Reply {
     Snapshot(SnapshotReply),
     StartSession(StartSessionReply),
     EndSession(EndSessionReply),
+    /// A screen command carried out (`generative-ui`, `expression`).
+    Ack(screen::Ack),
+    /// `generative-ui/get-surface`'s answer.
+    GetSurfaceResponse(screen::GetSurfaceResponse),
     Error(ErrorReply),
 }
 

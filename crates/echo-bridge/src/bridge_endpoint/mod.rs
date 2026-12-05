@@ -8,6 +8,9 @@ mod snapshot;
 pub(crate) use snapshot::OwnCamera;
 #[cfg(test)]
 pub(crate) use snapshot::own_tests;
+#[path = "screen/commands.rs"]
+mod screen;
+pub(crate) use screen::ScreenCommands;
 #[path = "speaker/control.rs"]
 mod speaker;
 #[cfg(test)]
@@ -113,6 +116,11 @@ impl Runtime {
     #[cfg(target_os = "android")]
     pub(crate) fn bind_camera(&mut self, exchange: echo_screen_server::Camera, id: String) {
         self.transport.camera.source = Some(Arc::new(snapshot::NativeCamera::new(exchange, id)));
+    }
+
+    /// Answer the screen's generative-ui and expression commands with these owners.
+    pub(crate) fn bind_screen(&mut self, screen: ScreenCommands) {
+        self.transport.screen = screen;
     }
 
     /// The endpoint runtime for this configuration, or the fixed reason it has none.

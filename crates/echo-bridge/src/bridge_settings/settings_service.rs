@@ -81,6 +81,20 @@ impl SettingsService {
         }
     }
 
+    /// The endpoint answers the screen's generative-ui and expression commands
+    /// through the same A2UI surface and faces the voice agent uses.
+    pub(crate) fn with_screen_commands(
+        mut self,
+        screen: &crate::bridge_runtime::bridge_screen::Screen,
+        trace: &crate::bridge_trace::Trace,
+    ) -> Self {
+        if let Some((runtime, _)) = self.endpoint.as_mut() {
+            let faces = crate::bridge_voice::Faces::offered(screen, trace);
+            runtime.bind_screen(bridge_endpoint::ScreenCommands::new(screen.a2ui(), faces));
+        }
+        self
+    }
+
     /// Retain the original base and accepted overlay from a single startup read.
     /// Prompt texts must be the already admitted runtime cache, not a second read.
     ///
