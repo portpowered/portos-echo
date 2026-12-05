@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: active; decision log. Newest first within each list
 ---
 
@@ -279,6 +279,7 @@ stay the same.
 
 | Date | Decision | By | Where it applies |
 | --- | --- | --- | --- |
+| 2026-12-05 | **A service the user names picks the connector.** On the Echo (ChatGPT sign-in, Gmail and Microsoft Outlook Email both declared), "Check my Outlook. How many unread emails do I have?" called `gmail.list_labels`, while "Use Microsoft Outlook, not Gmail" called `microsoft_outlook_email.list_messages`. The voice's guidance asked for the user's exact words only for waiting, ending and helper agents, and the runner had no rule for choosing among mail connectors; with payloads off the trace cannot show which side dropped "Outlook", so both are fixed. The bridge's session guidance, not the base prompts, carries the rule, so homes seeded with an older `voice.md` get it and no seed refresh is needed: the voice delegates a sentence naming an app or service in the user's exact words; the runner uses only the named service's tools, says it is not connected instead of answering from another one, and names the service it chose when none was named. Each ChatGPT call's start also traces `call.apps_declared` with the declared connector namespaces, names only. | Coordinator | `echo_config::LIVE_SESSION_GUIDANCE`, `RUNNER_SESSION_GUIDANCE`, `call_host/connections.rs`, `docs/configuration.md` |
 | 2026-12-04 | **A type-level probe replaces the trybuild compiler negatives for `Secret`.** Halving lane, under the smallest-test rule: trybuild compiled a separate project for 13.4 s to show that `Secret<String>` has no `Debug` or `Display`. `tests/contracts_secret.rs` now asks the compiler the same question with an inherent-const probe, with a plain `String` as its control, and runs in milliseconds. trybuild leaves echo-contracts' dev-dependencies; ADR 0006 is amended. | Owner, via coordinator | `crates/echo-contracts/`, `docs/adr/0006-echo-contracts.md` |
 | 2026-12-04 | **A pending entry clip that the state moves past is checked on the pack page under a fake clock.** Halving lane, under the smallest-test rule: the integration test "T3 Companion drops a pending entry clip when the state moves on" (14.0 s of real playback) is replaced by the pack-page test "a pending entry clip is dropped when the state moves on". It holds the entry clip's fetch, moves the state on, and checks that the entry clip is never shown and the new state's clip is. | Owner, via coordinator | `web/screen/tests/packs/page.mjs`, `web/screen/tests/integration/` |
 | 2026-12-04 | **The bridge's 20 s idle CPU check retires.** Halving lane, under the smallest-test rule: `voice_entry::idle_cpu` measured the Codex-owner bridge's CPU over 20 s of real time with screen packs installed. The pack watcher that it guarded counts its scans in the T2 test `packs::worker::active::tests::pack_watch_scans_only_when_the_pack_tree_changes`, and pack serving stays covered by `echo-screen-server`'s `packs/serving.rs` and `bridge_screen/tests.rs`. This supersedes the A5 paragraph's move of "idle CPU with installed screen packs" to the Codex owner. | Owner, via coordinator | `crates/echo-bridge/tests/codex_operator/` |

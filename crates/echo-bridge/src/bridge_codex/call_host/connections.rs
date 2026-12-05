@@ -47,6 +47,9 @@ pub(in crate::bridge_codex) async fn thread_settings<R: AsyncRead + Unpin, W: As
         .collect();
     if let Some(trace) = trace {
         trace.connections(names.clone());
+        if !apps.is_empty() {
+            trace.note("call.apps_declared", apps_row(&apps));
+        }
     }
     Ok(settings
         .with_connections(&names.into_iter().collect::<Vec<_>>())
@@ -75,6 +78,27 @@ fn declared_apps(saved: &[ChatGptApp], installed: &Value) -> Vec<String> {
     );
     names.extend(installed);
     names
+}
+
+/// Most app namespaces one `call.apps_declared` row lists, inside the trace's
+/// 4096-byte row limit; `count` keeps the total.
+const TRACED_APPS: usize = 64;
+
+/// The `ChatGPT` connector namespaces a call declares, names only, as the
+/// runner's tool rows spell them (`microsoft_outlook_email`), deduplicated in
+/// declaration order. A wrong-service call is then diagnosed from the trace.
+fn apps_row(apps: &[String]) -> Value {
+    let mut namespaces: Vec<String> = Vec::new();
+    for name in apps {
+        let namespace = echo_codex::codex_connections::app_namespace(name);
+        let short = namespace.trim_start_matches("mcp__codex_apps__").to_owned();
+        if !namespaces.contains(&short) {
+            namespaces.push(short);
+        }
+    }
+    let count = namespaces.len();
+    namespaces.truncate(TRACED_APPS);
+    json!({"apps": namespaces, "count": count})
 }
 
 /// The `config/batchWrite` params for the saved connections and, with

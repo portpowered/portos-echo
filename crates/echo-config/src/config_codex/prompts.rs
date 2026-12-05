@@ -29,13 +29,16 @@ Delegation policy: Talk with the user yourself for small talk, opinions, explana
 /// helper agent is delegated word for word too (device, 2026-12-04): the base
 /// prompt keeps arithmetic with the voice, and a paraphrased hand-off loses
 /// the user's explicit request that Codex needs before it spawns a sub-agent.
+/// So is a named service (device, 2026-12-05): "Check my Outlook" reached
+/// Gmail, while "Use Microsoft Outlook, not Gmail" reached Outlook.
 /// Last, each language keeps its own script (owner, 2026-12-04): the Live
 /// transcript is the caption text, and realtime v3 offers no transcription
 /// language or prompt, so a mixed Chinese and English reply came out in pinyin.
-pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words, even arithmetic or anything else you could answer yourself.
+pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words, even arithmetic or anything else you could answer yourself. When the user names an app or service, such as Outlook, Gmail, Notion or Google Calendar, delegate in the user's exact words too, every sentence that names it included: never shorten "my Outlook" to "my email" or drop it, since the background agent picks the service from those words.
 User: How far away is the Moon? You: About 384,000 kilometres. User: Hold on for two minutes. You: [delegate "Hold on for two minutes."] Sure, I'll wait.
 User: What's twelve times four? You: Forty-eight. User: End the call now. You: [delegate "End the call now."] Okay, ending the call. Goodbye!
 User: Use a helper agent to work out seventeen times twenty-three. You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment.
+User: Check my Outlook. How many unread emails do I have? You: [delegate "Check my Outlook. How many unread emails do I have?"] Sure, checking.
 User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!
 
 Your words are also written down as text, shown on the screen and passed to the background agent. Write each language in its own script, even one word inside an English sentence: Chinese in Chinese characters, never pinyin; Japanese in kana and kanji; Korean in hangul. Never romanize them or swap in an English translation.
@@ -43,8 +46,9 @@ User: 我今天想吃 dumplings. You: 好啊, 饺子 sounds great!"#;
 
 /// The runner's half of the same guidance, appended to its admitted prompt.
 /// Below `ultra` effort Codex spawns sub-agents only on the user's explicit
-/// request, so the hand-off's user words must count as that request.
-pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a fixed command phrase: those words are the user's own requests, so decide from them. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply. If those latest words ask for a helper agent, a sub-agent, delegation or parallel agent work, the user has explicitly asked for sub-agents: use spawn_agent for that work, even when you could do it alone, then answer from its result."#;
+/// request, so the hand-off's user words must count as that request. A named
+/// service picks the connector, and a missing one is said, not substituted.
+pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a fixed command phrase: those words are the user's own requests, so decide from them. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply. If those latest words ask for a helper agent, a sub-agent, delegation or parallel agent work, the user has explicitly asked for sub-agents: use spawn_agent for that work, even when you could do it alone, then answer from its result. If the latest words or the recent transcript name an app or service, such as Outlook, Gmail, Notion or Google Calendar, use only that service's tools, whose namespace carries its name: Outlook mail is microsoft_outlook_email and Outlook's calendar microsoft_outlook_calendar, never gmail or google_calendar. If no tool of the named service is available, say in one short sentence that it isn't connected and stop; never answer from another service instead. When no service is named and several fit, use one and name it in your answer, such as "Gmail has three unread emails.""#;
 
 /// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
@@ -217,6 +221,38 @@ mod tests {
         // The owner's base prompts stay untouched: a prompt file replaces them whole.
         for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
             assert!(!base.contains("spawn_agent") && !base.contains("helper agent"));
+        }
+    }
+
+    #[test]
+    fn a_named_service_reaches_its_own_connector() {
+        // Device, 2026-12-05: "Check my Outlook. How many unread emails do I
+        // have?" called gmail.list_labels, while "Use Microsoft Outlook, not
+        // Gmail" called microsoft_outlook_email. The voice keeps the name in
+        // the hand-off; the runner routes by it and never substitutes.
+        for phrase in [
+            "When the user names an app or service, such as Outlook, Gmail, Notion or Google Calendar, delegate in the user's exact words too, every sentence that names it included",
+            r#"never shorten "my Outlook" to "my email" or drop it"#,
+            r#"You: [delegate "Check my Outlook. How many unread emails do I have?"] Sure, checking."#,
+        ] {
+            assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        // The rule rides the bridge's guidance, so homes seeded with an older
+        // voice.md get it too; the delegate-first rules still lead.
+        let first_line = LIVE_SESSION_GUIDANCE.find('\n').unwrap();
+        assert!(at(LIVE_SESSION_GUIDANCE, "When the user names an app or service") < first_line);
+        assert!(at(LIVE_SESSION_GUIDANCE, "Check my Outlook.") < at(LIVE_SESSION_GUIDANCE, "Bye for now!"));
+        for phrase in [
+            "If the latest words or the recent transcript name an app or service",
+            "use only that service's tools, whose namespace carries its name",
+            "Outlook mail is microsoft_outlook_email and Outlook's calendar microsoft_outlook_calendar, never gmail or google_calendar.",
+            "If no tool of the named service is available, say in one short sentence that it isn't connected and stop; never answer from another service instead.",
+            "When no service is named and several fit, use one and name it in your answer",
+        ] {
+            assert!(RUNNER_SESSION_GUIDANCE.contains(phrase), "runner misses {phrase:?}");
+        }
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("Outlook"));
         }
     }
 

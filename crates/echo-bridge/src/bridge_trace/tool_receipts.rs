@@ -69,6 +69,11 @@ impl ToolTrace {
         self.native.connections = names;
     }
 
+    /// A call-start row outside any run. A failed write never fails the call.
+    pub fn note(&mut self, event: &str, fields: serde_json::Value) {
+        let _ = self.trace.record(event, None, fields);
+    }
+
     #[cfg(test)]
     pub(crate) fn connection_names(&self) -> &std::collections::BTreeSet<String> {
         &self.native.connections
