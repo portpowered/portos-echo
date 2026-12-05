@@ -10,8 +10,8 @@ import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
 
 export const ECHO = "urn:portos:echo:a2ui:catalog:v1";
 
-export async function open(t, { key } = {}) {
-    const page = await packPage(t);
+export async function open(t, { key, pack } = {}) {
+    const page = await packPage(t, pack);
     await page.evaluate((key) => {
         window.posts = [];
         window.settingsReads = 0;

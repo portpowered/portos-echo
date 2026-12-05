@@ -50,8 +50,10 @@ impl A2ui {
                 description: "Show content on the Echo's 960x600 touch screen as A2UI 1.0 server messages \
                     (createSurface, updateComponents, updateDataModel, deleteSurface, callRendererFunction), \
                     applied in order. One surface at a time: a new createSurface replaces the open one. \
-                    The screen has no keyboard and never opens links. Read the echo-screen skill with \
-                    read_skill before the first render. Returns the surface id, or the first validation \
+                    The screen has no keyboard and never opens links. A createSurface's \
+                    metadata.extensions.echo_placement puts it in the side slot beside the face (\"side\"), \
+                    on the whole screen (\"full\") or on the side while it fits (\"auto\", the default). \
+                    Read the echo-screen skill with read_skill before the first render. Returns the surface id, or the first validation \
                     error to fix."
                     .into(),
                 input_schema: json!({"type":"object","properties":{"messages":{"type":"array",

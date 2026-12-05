@@ -170,6 +170,11 @@ impl A2ui {
         if let Some(catalog) = surface.catalog() {
             row["catalog_id"] = json!(catalog);
         }
+        // What was asked for; the page's `a2ui.page {report: "placed"}` row
+        // says where it went.
+        if op == "created" {
+            row["placement"] = json!(surface.placement().as_str());
+        }
         self.trace("a2ui.surface", row);
     }
 

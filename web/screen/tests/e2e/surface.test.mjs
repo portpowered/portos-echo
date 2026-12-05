@@ -131,6 +131,7 @@ test("four pictures from a loopback server; closed by voice, then by touch", asy
         components: { Column: 1, Image: 4, Row: 1, Text: 1 },
         catalog_id:
             "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        placement: "full",
     });
     assert.deepEqual(
         rows(trace, "a2ui.sent")

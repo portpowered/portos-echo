@@ -5,7 +5,7 @@ use super::basic::IconName;
 use super::component::{Catalog, Component, Kind};
 use super::echo::{FUNCTIONS as ECHO_FUNCTIONS, GALLERY_MAX_IMAGES};
 use super::messages::ServerMessage;
-use super::page::PREFIX as PAGE_PREFIX;
+use super::page::{PLACEMENT, PREFIX as PAGE_PREFIX, Placement};
 use super::values::{Action, Dynamic, DynamicString};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -161,6 +161,9 @@ pub fn check(message: &ServerMessage, surface_catalog: Option<&str>, offer: Offe
     match message {
         ServerMessage::CreateSurface(create) => {
             let default = default_catalog(create.catalog_id.as_deref())?;
+            if let Err(detail) = Placement::of(create) {
+                return refuse(Code::Value, PLACEMENT, detail);
+            }
             components(create.components.as_deref().unwrap_or_default(), default, offer)?;
         }
         ServerMessage::UpdateComponents(update) => {

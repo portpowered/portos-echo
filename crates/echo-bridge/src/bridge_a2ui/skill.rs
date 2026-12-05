@@ -28,7 +28,7 @@ in this call), call screen_control first: close for stop, close it, turn it off,
 pause; play for play, go on or resume. Do not call end_session or extend_session for those words. Only when \
 screen_control answers no_surface do they mean the call, as above. A question, such as what time is it, is \
 never a request to end the call: answer it, whatever the screen shows. After screen_control, finish with an \
-empty reply: the voice has already acknowledged it.";
+empty reply: the voice has already acknowledged it. When your answer is a short list of about five items or fewer, such as emails, events, tasks or results, also show it on the screen without being asked: a side list card, as the echo-screen skill's Top items recipe draws it. A longer list, or show me all, goes full screen.";
 
 /// The voice's half: delegate screen commands without a goodbye.
 pub(super) const VOICE_RULE: &str = "While the screen shows something, such as a video, pictures or a map, stop, \
@@ -57,8 +57,43 @@ One surface is shown at a time: a new `createSurface` replaces the open one, and
 returns when it closes or sits idle. Live captions cover the bottom strip of the screen, so
 keep the bottom free of anything the user must read.
 
-Show something only when it helps: pictures, a video, a short list or a card. Say the
-answer aloud as well; the screen adds to the voice, it never replaces it.
+Show something when it helps: pictures, a video, a short list or a card. Say the answer
+aloud as well; the screen adds to the voice, it never replaces it.
+
+## Where a surface goes
+
+`createSurface.metadata.extensions.echo_placement` says where the surface sits:
+
+- `\"side\"`: short things, such as a weather card, the top three emails, a few events or a
+  to-do list. The card takes the right-side slot and the face stays full size on the left.
+  Up to five compact rows fit.
+- `\"full\"`: long lists, tables, an email's body, a page, or when the user asks to see
+  everything. The face shrinks to a badge in the corner.
+- `\"auto\"`, or no `echo_placement`: the side while the content fits there, else the whole
+  screen.
+
+The screen never cuts a side card off: one that does not fit moves to the whole screen. A
+Gallery or WebVideo always takes the whole screen. The face may change while a card is
+up (`show_emotion`); the card stays.
+
+## Short lists go on the screen too
+
+When the spoken answer is a short list of about five items or fewer (emails, events, tasks,
+results), also render it as a side list card with the Top items recipe below, even when the
+user did not ask for the screen. Say the answer aloud as well. A longer list, or \"show me
+all\", goes full screen.
+
+## Frame first
+
+For a lookup that takes a while, such as a connected service's mail, calendar or notes,
+first render the card's frame: its title as a short loading line and no items yet. When the
+data arrives, fill the same surface with `updateDataModel` and the same `surfaceId`, never a
+new `createSurface`, which would draw the card again. Parts already on screen stay where
+they are; only the new ones slide in. With the Top items recipe, the frame is the recipe
+with `\"title\": \"Checking your email…\"` and `\"items\": []`; the fill is one
+`updateDataModel` with `\"path\": \"/\"` and the whole data model: the real title and the
+items. Every component of a surface must be reachable from `root`, so keep the frame's
+components as the recipe has them.
 
 ## Catalogs
 
@@ -126,7 +161,44 @@ event's time and title.
 - A long surface scrolls by touch, and `screen_control` `scroll_down` and `scroll_up` move it
   one screen when the user asks.
 
+### Top items
+
+A short list on the side: three to five tiles, each a `Card` with an icon, a bold title
+that ends in "…" when it is too long, and one quieter line such as the sender, the time or
+the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
+short, a subject or an event's name; no body text and no previews.
+
+The screen has no icon font, so a named `Icon` draws as a word: use an `svgPath`. Mail is
+the path below; for events use
+`M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-1V1h-2zm3 18H5V8h14v11z`
+and for tasks or results
+`M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-8 8z`.
+
+```json
+[{"version":"1.0","createSurface":{"surfaceId":"top",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "metadata":{"extensions":{"echo_placement":"side"}},
+  "dataModel":{"title":"Top emails",
+    "items":[{"title":"Haircut booking","detail":"Salon · 9:41 AM"},
+      {"title":"Yoga lessons","detail":"Studio · Yesterday"},
+      {"title":"Gym membership","detail":"Front desk · Mon"}]},
+  "components":[
+    {"id":"root","component":"Column","children":["title","items"]},
+    {"id":"title","component":"Text","variant":"h3","text":{"@path":"/title"}},
+    {"id":"items","component":"List","children":{"path":"/items","componentId":"tile"}},
+    {"id":"tile","component":"Card","child":"tileRow"},
+    {"id":"tileRow","component":"Row","align":"center","children":["tileIcon","tileText"]},
+    {"id":"tileIcon","component":"Icon","name":{"svgPath":"M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"}},
+    {"id":"tileText","component":"Column","weight":1,"children":["tileTop","tileBottom"]},
+    {"id":"tileTop","component":"Row","children":["tileTitle"]},
+    {"id":"tileTitle","component":"Text","variant":"strong","weight":1,"text":{"@path":"title"}},
+    {"id":"tileBottom","component":"Row","children":["tileDetail"]},
+    {"id":"tileDetail","component":"Text","variant":"caption","weight":1,"text":{"@path":"detail"}}]}}]
+```
+
 ### Email list
+
+The whole mailbox, on the whole screen.
 
 Unread emails go in `unread`, newest first, then the rest in `read`. `title` names the
 mailbox and `summary` counts them ("3 unread", "No new email"). Leave the snippet out:
@@ -135,6 +207,7 @@ the user asks for one email to read it.
 ```json
 [{"version":"1.0","createSurface":{"surfaceId":"mail",
   "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "metadata":{"extensions":{"echo_placement":"full"}},
   "dataModel":{"title":"Inbox","summary":"1 unread",
     "unread":[{"from":"Sam Rivera","time":"9:41 AM","subject":"Lunch on Friday?"}],
     "read":[{"from":"Garden club","time":"Mon","subject":"Spring planting notes"}]},
@@ -168,6 +241,7 @@ The body is the plain text the bridge gives for the email, one entry per paragra
 ```json
 [{"version":"1.0","createSurface":{"surfaceId":"email",
   "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "metadata":{"extensions":{"echo_placement":"full"}},
   "dataModel":{"subject":"Lunch on Friday?","from":"Sam Rivera","time":"9:41 AM",
     "paragraphs":[{"text":"Are you free for lunch on Friday?"},{"text":"Sam"}]},
   "components":[
@@ -192,6 +266,7 @@ are `h1`, second-level headings `h2`, and third-level headings `strong`. A parag
 ```json
 [{"version":"1.0","createSurface":{"surfaceId":"page",
   "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "metadata":{"extensions":{"echo_placement":"full"}},
   "components":[
     {"id":"root","component":"Column","children":["b1","b2","b3","b4","b5"]},
     {"id":"b1","component":"Text","variant":"h1","text":"Trip plan"},
@@ -214,6 +289,7 @@ event's title. `summary` counts the events ("4 events", "Nothing planned").
 ```json
 [{"version":"1.0","createSurface":{"surfaceId":"agenda",
   "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "metadata":{"extensions":{"echo_placement":"full"}},
   "dataModel":{"title":"Thursday 3 December","summary":"1 event",
     "events":[{"time":"9:00 AM","title":"Team sync","detail":"30 min · Room 2"}]},
   "components":[
@@ -246,7 +322,8 @@ A Google map. Call `maps_route` first for directions: it returns `route`, `summa
  \"markers\":[{\"position\":{\"lat\":52.52,\"lng\":13.40},\"label\":\"Start\"}]}
 ```
 
-For a place without a route, give `center`, `zoom` (1 to 20) and a marker.
+For a place without a route, give `center`, `zoom` (1 to 20) and a marker. A map always takes
+the whole screen.
 ";
 
 impl A2ui {

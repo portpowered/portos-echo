@@ -11,10 +11,7 @@ import {
     type OutboundMessageListener,
     type SurfaceModel,
 } from "@a2ui/web_core";
-import {
-    basicCatalog,
-    injectBasicCatalogStyles,
-} from "@a2ui/web_core/catalogs/basic/v1";
+import { injectBasicCatalogStyles } from "@a2ui/web_core/catalogs/basic/v1";
 // Defines the `a2ui-surface` element.
 import "@a2ui/lit";
 import type { A2uiSurface } from "@a2ui/lit";
@@ -24,8 +21,15 @@ import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
-import { measure, place } from "./place";
-import { echoTextComponents } from "./text";
+import {
+    asked,
+    measure,
+    placer,
+    reveal,
+    type Placed,
+    type Placing,
+} from "./place";
+import { screenCatalog } from "./text";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 
 export const EVENT = "a2ui";
@@ -33,18 +37,20 @@ const VERSION = "1.0";
 /** Error codes the page sends besides A2UI's own (contract `a2ui::page`). */
 export const RENDER_FAILED = "RENDER_FAILED";
 export const EMBED_REFUSED = "EMBED_REFUSED";
-/** States that show a native card or the emote: the surface steps aside. */
+/** States that show a native card: the surface steps aside. A face (an
+ *  emote) does not cover it (owner 2026-12-05): beside a side surface the face
+ *  shows at full size, above a whole-screen one in its badge. */
 const COVERED = new Set([
     "link_code",
     "approval",
     "error",
-    "emotion",
     "open_ai_relink",
     "open_ai_signin",
     "connect",
     "connect_done",
 ]);
 const IDLE = new Set(["ready", "connected"]);
+const REDUCED = "(prefers-reduced-motion: reduce)";
 const GALLERY_TAG = "echo-gallery";
 /** Voice paging (`screen_control` `scroll_down` and `scroll_up`). */
 const SCROLLS: Record<string, number> = {
@@ -73,18 +79,6 @@ export function a2uiSettings(actions: string): string {
     const url = new URL(actions);
     url.pathname = "/a2ui/settings";
     return url.href;
-}
-
-/** The basic catalog without `openUrl`, the screen has no browser, and with
- *  the Echo's Text variants (`./text`). */
-export function screenCatalog() {
-    const functions = [...basicCatalog.functions]
-        .filter(([name]) => name !== "openUrl")
-        .map(([, implementation]) => implementation);
-    return basicCatalog.copyWith({
-        functions,
-        components: echoTextComponents(),
-    });
 }
 
 type Outbound = Parameters<OutboundMessageListener>[0];
@@ -152,9 +146,12 @@ async function settle(node: Node): Promise<void> {
     for (const child of [...node.childNodes]) await settle(child);
 }
 
-interface Open {
+interface Open extends Placing {
     id: string;
-    node: HTMLElement;
+    /** Where the bridge last heard it was. */
+    reported?: Placed;
+    /** Parts already on screen: they never enter again. */
+    seen: WeakSet<Element>;
 }
 
 export function mountA2ui(
@@ -207,18 +204,29 @@ export function mountA2ui(
                 deleteSurface: { surfaceId },
             });
     }
+    const layout = placer(host);
     function relayout(): void {
-        if (!open) return;
-        const rect = place(
-            window.innerWidth,
-            window.innerHeight,
-            measure(document.querySelector(".corner-control")),
-        );
-        const style = open.node.style;
-        style.left = `${rect.x}px`;
-        style.top = `${rect.y}px`;
-        style.width = `${rect.width}px`;
-        style.height = `${rect.height}px`;
+        if (open) layout.apply(open, COVERED.has(state));
+    }
+    // Place the open surface, tell the bridge where it went when that
+    // changed, and bring in its new parts. A covered surface waits.
+    function arrange(): void {
+        const current = open;
+        if (!current || COVERED.has(state)) return;
+        current.placed = layout.decide(current);
+        relayout();
+        current.node.classList.remove("surface-measuring");
+        if (current.placed !== current.reported) {
+            current.reported = current.placed;
+            const box = measure(current.node);
+            report("echo.placed", current.id, {
+                placement: current.placed,
+                ...current.missed,
+                surface_w: Math.round(box?.width ?? 0),
+                surface_h: Math.round(box?.height ?? 0),
+            });
+        }
+        reveal(current.view, current.seen, matchMedia(REDUCED).matches);
     }
     // The surface wears the pack's colours: its stage background and its
     // clock's text colour. A page with no pack keeps the screen's own. The
@@ -239,6 +247,8 @@ export function mountA2ui(
         const covered = COVERED.has(state);
         host.classList.toggle("surface-open", !!open && !covered);
         if (open) open.node.hidden = covered;
+        if (!open || covered)
+            host.classList.remove("surface-side", "surface-over-clock");
         relayout();
     }
     function fail(surfaceId: string, error: unknown): void {
@@ -260,7 +270,9 @@ export function mountA2ui(
             await settle(current.node);
         } catch (error) {
             fail(current.id, error);
+            return;
         }
+        if (open === current) arrange();
     }
     // What our catalog's elements tell the page: a gallery move, a video
     // playing or ended, an embed its owner refused, a Map with no key.
@@ -307,7 +319,9 @@ export function mountA2ui(
         if (open) drop(open.id);
         const id = surface.id;
         const node = document.createElement("section");
-        node.className = "pack-surface";
+        // Hidden until it is placed: a side card that does not fit never
+        // shows cut off before it moves.
+        node.className = "pack-surface surface-measuring";
         node.dataset.packPersistent = "";
         node.dataset.surfaceId = id;
         node.setAttribute("aria-label", "Agent content");
@@ -340,12 +354,22 @@ export function mountA2ui(
         listen(node, id);
         node.append(view, close);
         theme(node);
-        open = { id, node };
+        const wants = asked(surface.metadata);
+        open = {
+            id,
+            node,
+            view,
+            asked: wants,
+            placed: wants === "full" ? "full" : "side",
+            seen: new WeakSet(),
+        };
         host.append(node);
         shown();
         void settle(node).then(
             () => {
-                if (open?.id === id) report("echo.rendered", id);
+                if (open?.id !== id) return;
+                arrange();
+                report("echo.rendered", id);
             },
             (error: unknown) => fail(id, error),
         );
@@ -450,19 +474,21 @@ export function mountA2ui(
     }
     stream.addEventListener(EVENT, received as EventListener);
     stream.addEventListener("open", reopened);
-    window.addEventListener("resize", relayout);
+    window.addEventListener("resize", arrange);
     return {
         update(next: UiState): void {
             if (next.state !== state) media(next.state, state);
+            const covered = COVERED.has(state);
             state = next.state;
             shown();
+            if (covered && !COVERED.has(state)) arrange();
         },
         relayout,
         dispose(): void {
             disposed = true;
             stream.removeEventListener(EVENT, received as EventListener);
             stream.removeEventListener("open", reopened);
-            window.removeEventListener("resize", relayout);
+            window.removeEventListener("resize", arrange);
             created.unsubscribe();
             deleted.unsubscribe();
             processor.dispose();
