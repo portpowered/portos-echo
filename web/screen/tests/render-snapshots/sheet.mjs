@@ -123,13 +123,14 @@ async function difference(current, reference) {
     }
 }
 
-// Compare a sheet with its committed reference; UPDATE_RENDER_SNAPSHOTS=1
-// rewrites the reference instead.
-export async function matchReference(name, current) {
+// Compare a sheet with its committed reference, in `references/` or its
+// `folder` there (a suite with many sheets keeps them together);
+// UPDATE_RENDER_SNAPSHOTS=1 rewrites the reference instead.
+export async function matchReference(name, current, folder = "") {
     await writeOut(`${name}-sheet.png`, current);
-    const path = new URL(`references/${name}.png`, import.meta.url);
+    const path = new URL(`references/${folder}${name}.png`, import.meta.url);
     if (process.env.UPDATE_RENDER_SNAPSHOTS === "1") {
-        await mkdir(new URL("references/", import.meta.url), {
+        await mkdir(new URL(`references/${folder}`, import.meta.url), {
             recursive: true,
         });
         await writeFile(path, current);

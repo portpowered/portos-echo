@@ -14,6 +14,12 @@ const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 /** The surface's box, the shown picture's box and fit, and the pack's parts. */
 const measure = (page) =>
     page.evaluate(() => {
+        // Where the face rests: its glide to and from the badge, finished
+        // (./side.mjs checks the glide).
+        for (const animation of document
+            .querySelector(".pack-stage")
+            ?.getAnimations() ?? [])
+            if (animation.id === "surface-face") animation.finish();
         const box = (node) => {
             if (!node) return null;
             const { x, y, width, height } = node.getBoundingClientRect();

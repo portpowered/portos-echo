@@ -59,3 +59,21 @@ async fn the_created_row_names_the_placement_asked_and_the_page_report_where_it_
         .retain(|key, _| expected.get(key).is_some());
     assert_eq!(row, expected);
 }
+
+/// `echo.rendered` traces what the surface is made of, structure only: a type
+/// name or tree that could carry a value is dropped.
+#[tokio::test]
+async fn the_rendered_row_traces_the_shape_and_no_values() {
+    let world = world(300).await;
+    world.render(card(Some("side"))).await;
+    let shape = json!({"types":{"Text":1,"Noodle bar":1},"tree":"Text","images":0,"picture_rows":0});
+    world.a2ui.received(action("echo.rendered", "card", &shape)).await;
+    let row = world.rows("a2ui.page").last().unwrap().clone();
+    assert_eq!(
+        [&row["report"], &row["types"], &row["tree"], &row["picture_rows"]],
+        [&json!("rendered"), &json!({"Text":1}), &json!("Text"), &json!(0)]
+    );
+    let valued = json!({"tree":"Text(Noodle bar: 5 min walk)"});
+    world.a2ui.received(action("echo.rendered", "card", &valued)).await;
+    assert_eq!(world.rows("a2ui.page").last().unwrap().get("tree"), None);
+}

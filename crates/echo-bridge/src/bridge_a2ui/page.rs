@@ -4,7 +4,7 @@
 use super::{A2ui, Reason};
 use echo_screen_contract::a2ui::{
     ActionReport, ClientMessage, RendererError,
-    page::{EMBED_REFUSED, MediaState, PageReport, PlacedAt, RENDER_FAILED},
+    page::{EMBED_REFUSED, MediaState, PageReport, PlacedAt, RENDER_FAILED, Shape},
 };
 use serde_json::json;
 use tokio::time::Instant;
@@ -29,8 +29,8 @@ impl A2ui {
             .surface(id)
             .and_then(|open| open.component(&action.source_component_id));
         match report {
-            PageReport::Rendered => {
-                self.page_row("rendered", id, component, None);
+            PageReport::Rendered(shape) => {
+                self.rendered_row(id, component, shape);
                 let looping = store
                     .open_mut()
                     .filter(|open| open.id() == id)
@@ -114,6 +114,16 @@ impl A2ui {
         if let Some(reason) = reason {
             row["reason"] = json!(reason);
         }
+        self.trace("a2ui.page", row);
+    }
+
+    /// `a2ui.page` for a drawn surface: what it is made of, structure only
+    /// (types, the type tree, pictures and picture rows), never a value.
+    fn rendered_row(&self, id: &str, component: Option<&str>, shape: Shape) {
+        let mut row = serde_json::to_value(shape.clean()).unwrap_or_default();
+        row["report"] = json!("rendered");
+        row["surface_id"] = json!(id);
+        row["component"] = json!(component);
         self.trace("a2ui.page", row);
     }
 

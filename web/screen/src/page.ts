@@ -8,7 +8,8 @@ import { mouthEvents } from "./packs/mouth";
 import { captionEvents } from "./captions/captions";
 import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
-import { a2uiEvents, mountA2ui } from "./a2ui/surface";
+import { mountA2ui } from "./a2ui/surface";
+import { a2uiEvents } from "./a2ui/wire";
 import { linkQr, renderConnect, renderConnectDone } from "./connect";
 
 function text(tag: string, value: string): HTMLElement {
