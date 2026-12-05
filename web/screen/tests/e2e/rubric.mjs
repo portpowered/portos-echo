@@ -337,11 +337,16 @@ export async function assertRubric(page, name, { texts = true } = {}) {
     }
     assert.deepEqual(numbers.overlaps, [], `${name}: the surface overlaps`);
     // A picture, video or map is the whole screen and every fixed part steps
-    // aside (owner 2026-12-04); a text surface hides nothing.
+    // aside; a text surface hides the clock and the date (owner 2026-12-04).
     if (numbers.full) {
         assert.deepEqual(numbers.surface, numbers.viewport, `${name}: full`);
         assert.deepEqual(numbers.hidden, ["badge", "clock", "date", "gear"]);
-    } else assert.deepEqual(numbers.hidden, [], `${name}: nothing hidden`);
+    } else
+        assert.deepEqual(
+            numbers.hidden,
+            ["clock", "date"],
+            `${name}: clock and date hidden`,
+        );
     assert.ok(numbers.closeInside, `${name}: the close control is inside`);
     assert.deepEqual(numbers.theme, numbers.pack, `${name}: the pack's theme`);
     assert.equal(numbers.errors, 0, `${name}: an error element shows`);

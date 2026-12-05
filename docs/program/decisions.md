@@ -131,6 +131,13 @@ aside until it closes, and come back on every close. The captions strip, the sys
 status line stay. A `Gallery` picture is cover-fit unless the agent sends `fit: contain`. Text surfaces keep the
 badge layout ([A2UI design 4.3](../design/2026-12-02-a2ui-screen.md#43-the-page)).
 
+On 2026-12-04 the owner, reading text on the Echo, said: "when i render out the text recently on the screen, it
+shows the time/calendar on the bottom still, we shouldn't do that". While any surface is open, the clock and the
+date now hide: the pack's on every pack, and the page's own clock when no pack is active. The surface is no longer
+kept clear of them and takes their space; the gear stays shown and kept clear. They keep ticking while hidden, so
+they come back at once, with the current time, when the surface closes or a covering state steps it aside. The
+e2e rubric expects a text surface to hide exactly the clock and the date.
+
 On 2026-12-04 the owner asked for faces as a product feature: "allow it to make faces like angry/smile/etc,
 this should technically just be another tool". The bridge now offers the delegated runner `show_emotion`.
 This retires M6's spoof-only scope.

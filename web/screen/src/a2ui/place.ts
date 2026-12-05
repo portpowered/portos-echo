@@ -1,7 +1,8 @@
 // Where an open surface goes (design 2026-12-02-a2ui-screen.md, section 4.3).
 // The pack's face shrinks to a badge in the top-left corner; the surface
-// takes the rest of the screen below the badge and the gear, and stops short
-// of the pack's clock and date, whichever edge they sit on. A surface whose
+// takes the rest of the screen below the badge and the gear. The clock and
+// the date are hidden while a surface is open (owner 2026-12-04), so the
+// surface takes their space too (surface.css). A surface whose
 // root is a Gallery, WebVideo or Map ignores this rectangle: it is the whole
 // screen (surface.css).
 
@@ -25,26 +26,17 @@ export function measure(node: Element | null): Rect | undefined {
 }
 
 /**
- * The surface's rectangle in a `width` x `height` viewport, clear of the badge,
- * the gear and each fixed box in `keepClear` (the clock and the date). A box in
- * the lower half moves the bottom edge up; one in the upper half moves the top
- * edge down.
+ * The surface's rectangle in a `width` x `height` viewport, clear of the badge
+ * and the gear.
  */
 export function place(
     width: number,
     height: number,
     gear: Rect | undefined,
-    keepClear: (Rect | undefined)[],
 ): Rect {
-    let top =
+    const top =
         Math.max(BADGE.y + BADGE.height, gear ? gear.y + gear.height : 0) + GAP;
-    let bottom = height - GAP;
-    for (const box of keepClear) {
-        if (!box) continue;
-        if (box.y + box.height / 2 > height / 2)
-            bottom = Math.min(bottom, box.y - GAP);
-        else top = Math.max(top, box.y + box.height + GAP);
-    }
+    const bottom = height - GAP;
     return {
         x: GAP,
         y: Math.round(top),

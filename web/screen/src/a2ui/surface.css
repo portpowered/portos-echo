@@ -87,6 +87,14 @@
     border-radius: 12px;
     z-index: 3 !important;
 }
+/* While a surface is open the clock and the date step aside (owner
+   2026-12-04): the pack's and the page's own, on every pack. They keep their
+   boxes and keep ticking, so they are back at once, with the current time,
+   when the surface closes or a covering state steps it aside. The surface
+   takes their space (place.ts); the gear stays. */
+.surface-open > :is(.pack-clock, .pack-date, .home-clock) {
+    visibility: hidden !important;
+}
 /* A picture, a video or a map takes the whole screen (owner request
    2026-12-04). While one of our catalog's full-bleed components is the open
    surface's root, the surface covers the page edge to edge, over the page's
