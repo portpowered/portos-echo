@@ -9,6 +9,7 @@ import {
 } from "../../dist/lib/packs/mouth.js";
 import { decodeMouth } from "../../dist/lib/decoder.js";
 import {
+    end,
     hiddenSource,
     loaded,
     manifest,
@@ -526,6 +527,58 @@ test("pack page: a face asked for while she speaks shows with its first frame, n
     await tick(page, UNCOVER_MAX_MS);
     assert.equal((await mouth(page)).lips, false);
     assert.equal(await visible(page), "face-angry.webm");
+});
+
+// Device, 2026-12-05: the turn's frames in the bridge's order. The bridge
+// holds everything under a shown face and sends nothing more until its
+// deadline: the face stays on the stage at 2 s and 6 s, through the reply's
+// lip sync, and gives way only to the state the deadline reveals.
+test("pack page: a face asked for 8 s mid-turn holds through the reply until its deadline frame", async (t) => {
+    const page = await packPage(t, dots);
+    await page.locator(".screen-pack").waitFor();
+    await send(page, 1, { state: "listening" });
+    await loaded(page);
+    await send(page, 2, { state: "thinking" });
+    await tick(page, 400);
+    await loaded(page);
+    await send(page, 3, { state: "speaking" });
+    await tick(page, 100);
+    await loaded(page);
+    await lipSync(page, run(90, "none", 20));
+    await tick(page, 20);
+    await send(page, 4, { state: "thinking" });
+    await tick(page, 500);
+    await loaded(page);
+    assert.equal(await visible(page), "thinking.webm");
+    await send(page, 5, {
+        state: "emotion",
+        name: "angry",
+        frames: ["(>_<)"],
+        frame_ms: 80,
+    });
+    await loaded(page);
+    assert.equal(await visible(page), "face-angry.webm");
+    // The work ends and the reply speaks under the face: lip sync arrives,
+    // but the bridge sends no frame until the deadline.
+    await lipSync(page, run(90, "a", 20));
+    for (const ms of [2000, 4000]) {
+        await tick(page, ms);
+        assert.equal(await visible(page), "face-angry.webm");
+        assert.deepEqual(await mouth(page), {
+            lips: false,
+            stills: 4,
+            shown: null,
+        });
+    }
+    await tick(page, 2000);
+    // 8 s: the turn has ended, so the deadline reveals ready. The face plays
+    // back to rest, then the idle clip shows.
+    await send(page, 6, { state: "ready", message: "Echo Live ready" });
+    await loaded(page);
+    assert.equal(await visible(page), "face-angry.webm");
+    await end(page);
+    await loaded(page);
+    assert.equal(await visible(page), "idle.webm");
 });
 
 test("pack page: a mouth set whose still cannot be decoded leaves the speaking clip", async (t) => {

@@ -120,11 +120,14 @@ mod tests {
             "the user's joke, good news, or mock anger when they tease you",
             "Never on every turn, and a face never replaces speaking: still answer out loud.",
             r#"You: [delegate "Make an angry face!"]"#,
+            r#"Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."]"#,
         ] {
             assert!(LIVE_EMOTION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
         }
         for phrase in [
             "call show_emotion once with the closest name it lists, then finish with an empty reply",
+            // Device, 2026-12-05: a face asked for 8 s showed for the 4 s default.
+            "When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000.",
             "use it sparingly",
             "never on every turn",
             "A face never replaces your answer.",
