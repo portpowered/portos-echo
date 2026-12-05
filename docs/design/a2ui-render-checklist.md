@@ -38,10 +38,13 @@ snapshots check by numbers. The tests named after each check assert it; the rest
     whole screen, and back on close, never jumping. *(side.mjs, with the paused clock)*
 11. **Native controls.** A date or a time reads as words or "Pick a date" / "Pick a time", never "mm/dd/yyyy" or
     "--:-- --"; audio shows its own play button, seek bar and time, not the browser's small controls. *(side.mjs)*
-12. **Pictures in a list.** A picture appears only where the surface has an `Image`. Beside words it is a fixed
-    thumbnail (96 px by default), centred on its row; in a card's Column it is the card's header, 180 px tall on the
-    side and 220 px on the whole screen. One that fails keeps its empty box, an item without one has no box and no
-    gap, a pick with a picture runs across the card, and three pictured rows fit the side card. *(images.mjs)*
+12. **Pictures in a list.** A picture appears only where the surface has an `Image`. Beside words it is a 16:9
+    thumbnail, 208 x 117 px, at the row's start, a 22 px title of up to two lines and a one-line caption beside it; in
+    a card's Column it is the card's header, 180 px tall on the side and 220 px on the whole screen. One that fails
+    keeps its empty box, an item without one has no box and no gap, and a pick with a picture runs across the card.
+    A side list with pictures runs from under the gear to above the clock when it is shown, or to the bottom when it
+    is hidden; six picks stay on the side and scroll inside it, the title row fixed, the last pick reachable, and its
+    foot fades while more is below. *(images.mjs)*
 
 ## Components
 
@@ -74,6 +77,7 @@ test's references.
 | Map | n/a | |
 | List with thumbnails | | |
 | Picks with pictures | | |
+| Six picks with pictures | | |
 | Templated list with pictures | | |
 
 ## Recipes

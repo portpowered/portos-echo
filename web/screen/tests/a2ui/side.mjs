@@ -836,7 +836,9 @@ test("a2ui side: with no slot the card takes the whole screen, never nothing, an
 // and once they rest every part lies inside the card's content box (or is
 // cut by an ellipsis inside it), nothing but the title meets the close
 // button, and every control is at least 44 px each way (a tick box or a
-// radio through its label). Gallery, WebVideo and Map take the whole screen.
+// radio through its label). A list with pictures scrolls inside its card
+// instead (images.mjs), so its parts need only lie within the card's width.
+// Gallery, WebVideo and Map take the whole screen.
 // One page shows each in turn, as screen_render replaces a surface.
 test("a2ui side: every catalog component fits the side card, clear of the close button, with 44 px controls", async (t) => {
     const page = await sidePage(t, SIDE_PACK, 960, true, "maps-key");
@@ -863,7 +865,8 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                 ),
             id,
         );
-        const seen = await page.evaluate(() => {
+        const scrolls = LIST_FIXTURES.includes(name);
+        const seen = await page.evaluate((scrolls) => {
             const surface = document.querySelector(".pack-surface");
             const entering = surface.getAnimations({ subtree: true }).length;
             for (const animation of document.getAnimations())
@@ -911,9 +914,10 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                 if (
                     !clipped &&
                     (at[0] < content[0] - 1 ||
-                        at[1] < content[1] - 1 ||
                         at[0] + at[2] > content[2] + 1 ||
-                        at[1] + at[3] > content[3] + 1)
+                        (!scrolls &&
+                            (at[1] < content[1] - 1 ||
+                                at[1] + at[3] > content[3] + 1)))
                 )
                     outside.push(label);
                 const leaf =
@@ -951,7 +955,7 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                 // "mm/dd/yyyy".
                 words: view.innerText,
             };
-        });
+        }, scrolls);
         if (MEDIA_COMPONENTS.includes(name)) {
             assert.equal(seen.placed, "full", name);
             continue;
@@ -970,7 +974,7 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                 placed: "side",
                 left: 432,
                 width: 516,
-                fits: true,
+                fits: scrolls ? seen.fits : true,
                 outside: [],
                 covered: [],
                 small: [],

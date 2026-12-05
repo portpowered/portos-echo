@@ -204,7 +204,8 @@
 }
 /* Four or five tiles sit a little closer, so five still fit the slot above
    the captions band under the header row: 348 of its 398 px on the Echo. */
-.pack-surface[data-placed="side"] .a2ui-list:has(> :nth-child(4)) {
+.pack-surface[data-placed="side"]:not([data-pictures])
+    .a2ui-list:has(> :nth-child(4)) {
     --a2ui-list-gap: 4px;
     --a2ui-card-padding: 2px 14px;
 }
@@ -307,10 +308,10 @@
 /* Pictures in a list (owner 2026-12-05), on the side and the whole screen
    alike, explicit or from a template: only where the surface has an Image
    whose url resolves; a row without one keeps no box and no gap. An Image
-   beside words (in a Row, a Button or a list item of its own) is a thumbnail
-   by its variant (owner: bigger pictures): 96 px square by default and for
-   smallFeature, 120 px for a larger feature, an avatar a 72 px circle, an
-   icon 32 px. An Image in a Column of a Card or a list item is the card's
+   beside words (in a Row, a Button or a list item of its own) is a wide
+   16:9 thumbnail at the row's start, 208 x 117 px, as in a video site's "Up
+   next" list (owner 2026-12-05); an avatar is a 72 px circle and an icon
+   32 px. An Image in a Column of a Card or a list item is the card's
    header: across it, 180 px tall on the side and 220 px on the whole
    screen, its top corners rounded. Each is a fixed box
    in a placeholder fill, the picture cropped into it, so nothing moves when
@@ -327,8 +328,8 @@
     display: block;
     flex: none;
     box-sizing: border-box;
-    width: var(--echo-image-width, 96px);
-    height: var(--echo-image-height, 96px);
+    width: var(--echo-image-width, 208px);
+    height: var(--echo-image-height, 117px);
     min-height: 0;
     border-radius: var(--echo-image-radius, 10px);
     overflow: hidden;
@@ -354,23 +355,6 @@
     a2ui-basic-column
     > a2ui-image {
     --echo-image-height: 220px;
-}
-.pack-surface
-    > a2ui-surface
-    :is(a2ui-basic-row, .a2ui-button, .a2ui-list-item-none, .a2ui-list > li)
-    > a2ui-image:has(
-        > :is(
-            .a2ui-image-mediumFeature,
-            .a2ui-image-largeFeature,
-            .a2ui-image-header
-        )
-    ) {
-    --echo-image-width: 120px;
-    --echo-image-height: 120px;
-}
-.pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-smallFeature) {
-    --echo-image-width: 96px;
-    --echo-image-height: 96px;
 }
 .pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-avatar) {
     --echo-image-width: 72px;
@@ -406,12 +390,14 @@
 .pack-surface > a2ui-surface img.a2ui-image[data-broken] {
     visibility: hidden;
 }
-/* A thumbnail's row: the picture and its words centred, the words beside it
-   in up to two lines each, the row at least 44 px tall. A pick (a Button
-   with a picture) runs across the card, its words at the start. */
+/* A thumbnail's row: the picture at the start, its words beside it from the
+   top: the first a 22 px title in up to two lines, the rest a quieter
+   caption on one line. A pick (a Button with a picture) runs across the
+   card, its words at the start. */
 .pack-surface > a2ui-surface a2ui-basic-row:has(> a2ui-image) {
+    --a2ui-column-gap: 2px;
     flex-wrap: nowrap;
-    align-items: center;
+    align-items: flex-start;
     min-height: 44px;
 }
 .pack-surface
@@ -424,6 +410,11 @@
 .pack-surface
     > a2ui-surface
     a2ui-basic-row:has(> a2ui-image)
+    > a2ui-basic-text
+    > .a2ui-text,
+.pack-surface
+    > a2ui-surface
+    a2ui-basic-row:has(> a2ui-image)
     > a2ui-basic-column
     > a2ui-basic-text
     > .a2ui-text {
@@ -431,7 +422,54 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
+    white-space: normal;
+    font-size: 22px;
     line-height: 1.2;
+}
+.pack-surface
+    > a2ui-surface
+    a2ui-basic-row:has(> a2ui-image)
+    > a2ui-basic-column
+    > a2ui-basic-text:not(:first-child)
+    > .a2ui-text {
+    -webkit-line-clamp: 1;
+    font-size: 20px;
+    font-weight: 400;
+    color: color-mix(
+        in oklab,
+        var(--a2ui-color-on-background) 62%,
+        var(--a2ui-color-background)
+    );
+}
+/* A side card that holds a list with pictures (place.ts) takes the right
+   column's whole height and scrolls inside, by touch and wheel; its rows sit
+   8 px apart, its title row stays put, and while more lies below its foot
+   fades out. Captions lie over its foot (owner 2026-12-05). */
+.pack-surface[data-pictures] {
+    --a2ui-list-gap: 8px;
+    --a2ui-column-gap: 8px;
+}
+.pack-surface[data-pictures] > a2ui-surface {
+    /* The title row's layer stays under the close button. */
+    isolation: isolate;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+}
+.pack-surface[data-pictures]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-basic-text:first-child
+    > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--a2ui-color-background);
+}
+.pack-surface[data-more] > a2ui-surface {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+:root:has(.pack-surface[data-pictures]:not([hidden])) .caption-strip {
+    z-index: 4;
 }
 .pack-surface > a2ui-surface a2ui-basic-button:has(a2ui-image) {
     display: block;

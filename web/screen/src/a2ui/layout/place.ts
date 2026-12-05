@@ -11,7 +11,9 @@
 // size and slides left into the free space beside the card (face.ts). On the whole screen the face shrinks to a
 // badge in the top-left corner and the surface takes the rest below the
 // badge and the gear. A side or auto surface whose content does not fit the
-// slot moves to the whole screen: nothing is ever cut off. A surface whose
+// slot moves to the whole screen: nothing is ever cut off. A side card that
+// holds a list with pictures (owner 2026-12-05, "Up next") is the exception:
+// it takes the right column's whole height and scrolls inside. A surface whose
 // root is a Gallery, WebVideo or Map is the whole screen whatever it asks
 // (surface.css).
 
@@ -174,6 +176,20 @@ const MEDIA_ROOT =
 /** The clocks a side surface hides only when it meets them, as a native card
  *  does (packs/layout.ts). */
 const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
+/** A picture beside words: two or more make a list with pictures. */
+const PICTURED = "a2ui-basic-row > a2ui-image > img[src]";
+/** True when `view` holds a list with pictures. */
+const pictured = (view: HTMLElement) =>
+    view.querySelectorAll(PICTURED).length >= 2;
+/** Marks a card with more below its bottom edge, so it fades there. */
+function more(node: HTMLElement, view: HTMLElement): void {
+    node.toggleAttribute(
+        "data-more",
+        node.hasAttribute("data-pictures") &&
+            view.scrollTop + view.clientHeight < view.scrollHeight - 1,
+    );
+}
+const watched = new WeakSet<HTMLElement>();
 const gear = () => measure(document.querySelector(".corner-control"));
 
 /** Lays out the open surface over the page's presentation `host`; `captions`
@@ -202,35 +218,66 @@ export function placer(host: HTMLElement, captions: () => boolean) {
             miss: { slot_miss: "narrow", ...size, left: Math.round(left) },
         };
     }
+    /** A list with pictures runs from the side slot's top down to a GAP
+     *  above a shown clock or date under it, or above the bottom without
+     *  one. Captions may lie over its foot (owner 2026-12-05). */
+    function reach(slot: Rect): Rect {
+        let bottom = window.innerHeight - GAP;
+        for (const node of host.querySelectorAll(CLOCKS)) {
+            const clock = measure(node);
+            if (
+                clock &&
+                clock.y > slot.y &&
+                clock.x < slot.x + slot.width &&
+                slot.x < clock.x + clock.width
+            )
+                bottom = Math.min(bottom, clock.y - GAP);
+        }
+        return { ...slot, height: Math.max(0, Math.round(bottom - slot.y)) };
+    }
     /** Size and place `open` where it is now; a covered one is not shown. */
     function apply(open: Placing, covered: boolean): void {
         const sided =
             open.placed === "side" && !covered ? slot().rect : undefined;
+        const tall = !!sided && pictured(open.view);
+        open.node.toggleAttribute("data-pictures", tall);
         host.classList.toggle("surface-side", !!sided);
         const area = sided && measure(host);
         if (sided && area) slide(host, area, sided.x);
         else slide(host);
         open.node.dataset.placed = sided ? "side" : "full";
-        const rect =
-            sided ??
-            place(window.innerWidth, window.innerHeight, gear(), captions());
+        const rect = sided
+            ? tall
+                ? reach(sided)
+                : sided
+            : place(window.innerWidth, window.innerHeight, gear(), captions());
         const style = open.node.style;
         style.left = `${rect.x}px`;
         style.top = `${rect.y}px`;
         style.width = `${rect.width}px`;
-        // A side card is as tall as its content, up to the slot; a
-        // whole-screen surface takes its whole rectangle.
-        style.height = sided ? "" : `${rect.height}px`;
-        style.maxHeight = sided ? `${rect.height}px` : "";
+        // A side card is as tall as its content, up to the slot; a list with
+        // pictures and a whole-screen surface take their whole rectangle.
+        const fitted = !!sided && !tall;
+        style.height = fitted ? "" : `${rect.height}px`;
+        style.maxHeight = fitted ? `${rect.height}px` : "";
         const card = (sided && measure(open.node)) || rect;
         const clocks = [...host.querySelectorAll(CLOCKS)].map(measure);
         host.classList.toggle(
             "surface-over-clock",
             !!sided && clocks.some((clock) => !!clock && meets(clock, card)),
         );
+        const { node, view } = open;
+        if (!watched.has(view)) {
+            watched.add(view);
+            view.addEventListener("scroll", () => more(node, view), {
+                passive: true,
+            });
+        }
+        more(node, view);
     }
     /** Where `open` goes now. A side surface that overflows the slot moves
-     *  to the whole screen, and stays there; one with no slot takes the
+     *  to the whole screen, and stays there, unless it is a list with
+     *  pictures, which scrolls in its card; one with no slot takes the
      *  whole screen too (`apply`), never nothing. */
     function decide(open: Placing): Placed {
         open.missed = undefined;
@@ -244,7 +291,8 @@ export function placer(host: HTMLElement, captions: () => boolean) {
         }
         open.placed = "side";
         apply(open, false);
-        return overflows(open.view) ? "overflow" : "side";
+        const scrolls = open.node.hasAttribute("data-pictures");
+        return overflows(open.view) && !scrolls ? "overflow" : "side";
     }
     return { apply, decide };
 }

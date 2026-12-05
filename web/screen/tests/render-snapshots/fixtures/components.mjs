@@ -242,27 +242,48 @@ const thumbRow = (id, place) => [
     text(`${id}n`, place.name, "strong"),
     text(`${id}d`, place.detail, "caption"),
 ];
-const LISTS = {
-    "List with thumbnails": [
-        { id: "a", component: "List", children: ["r0", "r1", "r2"] },
-        ...PLACES.slice(0, 3).flatMap((place, i) => thumbRow(`r${i}`, place)),
-    ],
-    "Picks with pictures": PLACES.slice(0, 3).flatMap((place, i) => [
+/** Six picks with pictures, one that fails: more than the side card shows. */
+export const SIX = [
+    ...PLACES.slice(0, 3),
+    {
+        name: "Curry house",
+        detail: "Curries · 14 min walk",
+        image: pic("#8a5cc9"),
+    },
+    { name: "Bakery", detail: "Bread · 15 min walk", image: pic("#c9b23a") },
+    {
+        name: "Dumpling shop",
+        detail: "Dumplings · 18 min walk",
+        image: pic("#3ac98a"),
+    },
+];
+/** Picks: Buttons, each a Row of a picture beside a name and a detail. */
+const picks = (places) =>
+    places.flatMap((place, i) => [
         {
             id: `p${i}`,
             component: "Button",
             child: `p${i}r`,
             action: event(`pick${i}`),
         },
-        { id: `p${i}r`, component: "Row", children: [`p${i}i`, `p${i}t`] },
+        { id: `p${i}r`, component: "Row", children: [`p${i}i`, `p${i}c`] },
         {
             id: `p${i}i`,
             component: "Image",
             url: place.image,
             description: place.name,
         },
-        text(`p${i}t`, place.name),
-    ]),
+        { id: `p${i}c`, component: "Column", children: [`p${i}n`, `p${i}d`] },
+        text(`p${i}n`, place.name, "strong"),
+        text(`p${i}d`, place.detail, "caption"),
+    ]);
+const LISTS = {
+    "List with thumbnails": [
+        { id: "a", component: "List", children: ["r0", "r1", "r2"] },
+        ...PLACES.slice(0, 3).flatMap((place, i) => thumbRow(`r${i}`, place)),
+    ],
+    "Picks with pictures": picks(PLACES.slice(0, 3)),
+    "Six picks with pictures": picks(SIX),
     "Templated list with pictures": [
         {
             id: "a",

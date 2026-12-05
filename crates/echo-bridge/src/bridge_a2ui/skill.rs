@@ -135,7 +135,8 @@ thumbnails smaller than about 600 px. Four to eight pictures are usually enough.
 
 Put an `Image` on a list's items only when the user asks for pictures or the results you
 already have carry real image URLs (such as web.run `image_query`); never invent a URL, and
-leave the picture out of an item that has none. Beside words an `Image` is a small thumbnail:
+leave the picture out of an item that has none. Beside words an `Image` is a 16:9 thumbnail. A
+side list with pictures fills the right side and scrolls, so keep it on the side however long:
 
 ```json
 [{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"picks\",
