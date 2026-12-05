@@ -340,7 +340,8 @@ for (const [state, portos, label, action] of [
         await row.getByText(label, { exact: true }).waitFor();
         await pixelSnapshot(page, "settings-portos-" + state);
         const edges = await columnEdges(page);
-        assert.deepEqual(edges.column, { left: 24, right: 936 });
+        // Back sits in the right-edge column, 12 px from the edge (948).
+        assert.deepEqual(edges.column, { left: 24, right: 948 });
         const off = (list, edge) =>
             list.filter(([, x]) => Math.abs(x - edge) > 1);
         assert.deepEqual(off(edges.lefts, 24), [], "left edges");

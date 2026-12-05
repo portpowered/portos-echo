@@ -53,7 +53,7 @@ export const BAND = 106;
 /** An A2UI side card's left edge, as a share of the presentation's width
  *  (owner 2026-12-05): 432 px of the Echo's 960, so the card is 516 px wide
  *  and lies over part of the face, above it. A native card (a link code, an
- *  approval) keeps the pack's own card slot (layout.ts). */
+ *  approval) keeps the pack's own card slot (packs/layout.ts). */
 export const SIDE_START = 45;
 /** A narrower side slot is no slot: the surface takes the whole screen. */
 export const SIDE_MIN = 280;
@@ -170,7 +170,7 @@ interface Found {
 const MEDIA_ROOT =
     ":scope > a2ui-surface > :is(echo-gallery, echo-web-video, echo-map)";
 /** The clocks a side surface hides only when it meets them, as a native card
- *  does (layout.ts). */
+ *  does (packs/layout.ts). */
 const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
 const gear = () => measure(document.querySelector(".corner-control"));
 

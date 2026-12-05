@@ -20,8 +20,14 @@ import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
-import { capture, glide, reveal, type Before } from "./motion";
-import { asked, measure, placer, type Placed, type Placing } from "./place";
+import { capture, glide, reveal, type Before } from "./layout/motion";
+import {
+    asked,
+    measure,
+    placer,
+    type Placed,
+    type Placing,
+} from "./layout/place";
 import { screenCatalog } from "./text";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 import {
