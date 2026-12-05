@@ -21,7 +21,14 @@ import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
-import { asked, placer, reveal, type Placed, type Placing } from "./place";
+import {
+    asked,
+    measure,
+    placer,
+    reveal,
+    type Placed,
+    type Placing,
+} from "./place";
 import { screenCatalog } from "./text";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 
@@ -211,7 +218,13 @@ export function mountA2ui(
         current.node.classList.remove("surface-measuring");
         if (current.placed !== current.reported) {
             current.reported = current.placed;
-            report("echo.placed", current.id, { placement: current.placed });
+            const box = measure(current.node);
+            report("echo.placed", current.id, {
+                placement: current.placed,
+                ...current.missed,
+                surface_w: Math.round(box?.width ?? 0),
+                surface_h: Math.round(box?.height ?? 0),
+            });
         }
         reveal(current.view, current.seen, matchMedia(REDUCED).matches);
     }

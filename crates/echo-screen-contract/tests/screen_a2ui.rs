@@ -1,6 +1,6 @@
 //! T1: A2UI 1.0 envelopes, both catalogs and the send-time checks, with no transport.
 use echo_screen_contract::a2ui::page::{
-    GalleryMoved, Media, MediaReason, MediaState, PageReport, Placed, PlacedAt, Placement,
+    GalleryMoved, Media, MediaReason, MediaState, PageReport, Placed, PlacedAt, Placement, SlotMiss,
 };
 use echo_screen_contract::a2ui::validate::{self, Code, Offer};
 use echo_screen_contract::a2ui::{self, ClientMessage, Component, ServerMessage, component::NAMES};
@@ -328,6 +328,7 @@ fn placement_rides_in_create_surface_metadata() {
     };
     let placed = PageReport::Placed(PlacedAt {
         placement: Placed::Overflow,
+        ..PlacedAt::default()
     });
     assert_eq!(read(&json!({"placement": "overflow"})), Some(Ok(placed.clone())));
     assert_eq!(placed.name(), "echo.placed");
@@ -339,4 +340,28 @@ fn placement_rides_in_create_surface_metadata() {
             .unwrap_or_default()
     );
     assert!(matches!(read(&json!({"placement": "left"})), Some(Err(_))));
+}
+
+/// `no_slot` says why, with what the page measured, in CSS px (the Echo
+/// placed nothing on the side, 2026-12-05); an unknown reason is refused.
+#[test]
+fn placed_says_why_there_was_no_slot() {
+    let read = |context: &Value| match report("echo.placed", context) {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    };
+    let missed = json!({"placement": "no_slot", "slot_miss": "narrow", "area_w": 960,
+        "area_h": 600, "left": 672, "surface_w": 936, "surface_h": 400});
+    let Some(Ok(PageReport::Placed(at))) = read(&missed) else {
+        unreachable!("a placed report");
+    };
+    assert_eq!(
+        (at.placement, at.slot_miss.map(SlotMiss::as_str), at.left, at.surface_h),
+        (Placed::NoSlot, Some("narrow"), Some(672), Some(400))
+    );
+    assert_eq!(Value::Object(PageReport::Placed(at).context()), missed);
+    assert!(matches!(
+        read(&json!({"placement": "no_slot", "slot_miss": "tiny"})),
+        Some(Err(_))
+    ));
 }

@@ -63,16 +63,17 @@ impl Placement {
 }
 
 /// Where the page put a surface (`echo.placed`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Placed {
     /// In the side slot, the face full size beside it.
     Side,
     /// The whole screen: asked for, or a `Gallery`, `WebVideo` or `Map`.
+    #[default]
     Full,
     /// Asked for the side, moved to the whole screen: it overflowed the slot.
     Overflow,
-    /// Asked for the side, but no pack face is shown to sit beside.
+    /// Asked for the side, but there is no slot (`SlotMiss`): the whole screen.
     NoSlot,
 }
 
@@ -88,10 +89,48 @@ impl Placed {
     }
 }
 
+/// Why a side surface found no slot (`no_slot`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotMiss {
+    /// The presentation had no box to measure.
+    NoArea,
+    /// No pack face was shown to sit beside.
+    NoStage,
+    /// The slot was narrower than a card.
+    Narrow,
+}
+
+impl SlotMiss {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoArea => "no_area",
+            Self::NoStage => "no_stage",
+            Self::Narrow => "narrow",
+        }
+    }
+}
+
+/// Where the page put a surface and, for the trace only, what it measured: with
+/// `no_slot`, why and the presentation area and slot's left edge in CSS px;
+/// always, the box the surface was given (0 when it has none).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedAt {
     pub placement: Placed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_miss: Option<SlotMiss>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_w: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_h: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_w: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_h: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -46,4 +46,16 @@ async fn the_created_row_names_the_placement_asked_and_the_page_report_where_it_
         [&placed["report"], &placed["surface_id"], &placed["placement"]],
         [&json!("placed"), &json!("card"), &json!("overflow")]
     );
+    // No slot carries why and what the page measured, sizes in CSS px.
+    let missed = json!({"placement":"no_slot","slot_miss":"narrow","area_w":960,"area_h":600,
+        "left":672,"surface_w":936,"surface_h":400});
+    world.a2ui.received(action("echo.placed", "card", &missed)).await;
+    let mut row = world.rows("a2ui.page").last().unwrap().clone();
+    let mut expected = missed;
+    expected["report"] = json!("placed");
+    expected["surface_id"] = json!("card");
+    row.as_object_mut()
+        .unwrap()
+        .retain(|key, _| expected.get(key).is_some());
+    assert_eq!(row, expected);
 }

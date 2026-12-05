@@ -4,7 +4,7 @@
 use super::{A2ui, Reason};
 use echo_screen_contract::a2ui::{
     ActionReport, ClientMessage, RendererError,
-    page::{EMBED_REFUSED, MediaState, PageReport, Placed, RENDER_FAILED},
+    page::{EMBED_REFUSED, MediaState, PageReport, PlacedAt, RENDER_FAILED},
 };
 use serde_json::json;
 use tokio::time::Instant;
@@ -71,7 +71,7 @@ impl A2ui {
                 }
                 self.inner.changed.notify_one();
             }
-            PageReport::Placed(placed) => self.placed_row(id, placed.placement),
+            PageReport::Placed(placed) => self.placed_row(id, placed),
             // A scroll by touch counts as a touch for the idle close.
             PageReport::Scroll => {
                 self.action_row(&action.name, id, "bridge");
@@ -117,12 +117,13 @@ impl A2ui {
         self.trace("a2ui.page", row);
     }
 
-    /// `a2ui.page` for where the page put a surface: content-free, for the trace only.
-    fn placed_row(&self, id: &str, placed: Placed) {
-        self.trace(
-            "a2ui.page",
-            json!({ "report": "placed", "surface_id": id, "placement": placed.as_str() }),
-        );
+    /// `a2ui.page` for where the page put a surface and what it measured (why
+    /// there was no slot, sizes in CSS px): content-free, for the trace only.
+    fn placed_row(&self, id: &str, placed: PlacedAt) {
+        let mut row = serde_json::to_value(placed).unwrap_or_default();
+        row["report"] = json!("placed");
+        row["surface_id"] = json!(id);
+        self.trace("a2ui.page", row);
     }
 
     /// `a2ui.action`: the action's name, its surface and where it went.

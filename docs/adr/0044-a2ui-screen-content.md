@@ -44,7 +44,8 @@ not change.
   (`index`). The bridge handles them and never passes them to a model; an agent-authored action may not use the
   prefix. The page's own error codes are `EMBED_REFUSED` and `RENDER_FAILED`. Amended 2026-12-05 (owner): a
   `createSurface` may ask where it sits with `metadata.extensions.echo_placement` (`side`, `full` or `auto`,
-  checked at send time), and the page answers with `echo.placed` (`side`, `full`, `overflow` or `no_slot`).
+  checked at send time), and the page answers with `echo.placed` (`side`, `full`, `overflow` or `no_slot`, with what it
+  measured for the trace).
 - **Schemas.** The published A2UI 1.0 JSON schemas are the wire's schema. The crate does not generate its own
   schema snapshots for these types; the page validates with `@a2ui/web_core`, which carries the same schemas.
 

@@ -23,6 +23,20 @@ export interface Rect {
 export type Placement = "side" | "full" | "auto";
 export type Placed = "side" | "full" | "overflow" | "no_slot";
 export const PLACEMENT = "echo_placement";
+/** Why a side surface found no slot: the presentation had no box, no pack
+ *  face was shown, or the slot was too narrow. */
+export type SlotMiss = "no_area" | "no_stage" | "narrow";
+/** What `echo.placed` says besides the placement, for the trace: with
+ *  `no_slot`, why and what the page measured; always, the box the surface
+ *  was given (0 when it has none), so a placed surface nobody can see shows. */
+export interface PlacedDetail {
+    slot_miss?: SlotMiss;
+    area_w?: number;
+    area_h?: number;
+    left?: number;
+    surface_w?: number;
+    surface_h?: number;
+}
 
 /** The face badge: top left, the stage's 16:10 shape at 15%. */
 export const BADGE: Rect = { x: 12, y: 12, width: 144, height: 90 };
@@ -31,7 +45,10 @@ export const GAP = 12;
  *  captions band (surface.css). */
 const BAND = 86;
 /** The side slot's left edge, as a share of the pack's area, when the pack
- *  names no card slot beside its stage: the right 40%. */
+ *  names no card slot beside its stage, and the furthest right it starts
+ *  when the pack's card slot is further right: the slot is at least the
+ *  right 40%, 372 px of the Echo's 960. A card slot at 70% would leave 276 px,
+ *  too narrow for a tile (dots 1.6.0 on the Echo, 2026-12-05). */
 export const SIDE_LEFT = 60;
 /** A narrower side slot is no slot: the surface takes the whole screen. */
 export const SIDE_MIN = 280;
@@ -201,6 +218,14 @@ export interface Placing {
     view: HTMLElement;
     asked: Placement;
     placed: Placed;
+    /** Why the last decision found no slot, and what it measured. */
+    missed?: PlacedDetail | undefined;
+}
+
+/** The side slot, or why there is none and what was measured. */
+interface Found {
+    rect?: Rect;
+    miss?: PlacedDetail;
 }
 
 /** Our catalog's whole-screen roots (surface.css). */
@@ -214,21 +239,30 @@ const gear = () => measure(document.querySelector(".corner-control"));
 /** Lays out the open surface over the page's presentation `host`. */
 export function placer(host: HTMLElement) {
     // The side slot: the pack's card slot beside its stage (layout.ts gives
-    // its left edge as --pack-side-x), or the right 40%; none without a
-    // pack face to sit beside.
-    function slot(): Rect | undefined {
+    // its left edge as --pack-side-x) or the right 40%, whichever is wider;
+    // none without a pack face to sit beside.
+    function slot(): Found {
         const area = measure(host);
-        if (!area || !host.querySelector(".pack-stage")) return undefined;
+        if (!area) return { miss: { slot_miss: "no_area" } };
+        const size = {
+            area_w: Math.round(area.width),
+            area_h: Math.round(area.height),
+        };
+        if (!host.querySelector(".pack-stage"))
+            return { miss: { slot_miss: "no_stage", ...size } };
         const share = Number.parseFloat(
             host.style.getPropertyValue("--pack-side-x"),
         );
-        const left = Number.isFinite(share) ? share : SIDE_LEFT;
-        return side(
-            window.innerWidth,
-            window.innerHeight,
-            area.x + (left / 100) * area.width,
-            gear(),
-        );
+        const left =
+            area.x +
+            (Math.min(Number.isFinite(share) ? share : SIDE_LEFT, SIDE_LEFT) /
+                100) *
+                area.width;
+        const rect = side(window.innerWidth, window.innerHeight, left, gear());
+        if (rect) return { rect };
+        return {
+            miss: { slot_miss: "narrow", ...size, left: Math.round(left) },
+        };
     }
     // The face beside the slot, from the stage's own box with no surface:
     // the classes come off and back on before anything is drawn.
@@ -243,7 +277,8 @@ export function placer(host: HTMLElement) {
     }
     /** Size and place `open` where it is now; a covered one is not shown. */
     function apply(open: Placing, covered: boolean): void {
-        const sided = open.placed === "side" && !covered ? slot() : undefined;
+        const sided =
+            open.placed === "side" && !covered ? slot().rect : undefined;
         host.classList.toggle("surface-side", !!sided);
         open.node.dataset.placed = sided ? "side" : "full";
         if (sided) face(sided);
@@ -261,12 +296,18 @@ export function placer(host: HTMLElement) {
         );
     }
     /** Where `open` goes now. A side surface that overflows the slot moves
-     *  to the whole screen, and stays there. */
+     *  to the whole screen, and stays there; one with no slot takes the
+     *  whole screen too (`apply`), never nothing. */
     function decide(open: Placing): Placed {
+        open.missed = undefined;
         if (open.node.querySelector(MEDIA_ROOT) || open.asked === "full")
             return "full";
         if (open.placed === "overflow") return "overflow";
-        if (!slot()) return "no_slot";
+        const found = slot();
+        if (!found.rect) {
+            open.missed = found.miss;
+            return "no_slot";
+        }
         open.placed = "side";
         apply(open, false);
         return overflows(open.view) ? "overflow" : "side";

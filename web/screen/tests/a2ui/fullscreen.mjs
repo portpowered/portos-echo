@@ -191,12 +191,14 @@ test("a2ui fullscreen: covering states and the bridge's close restore the pack; 
         [closed.stage, closed.clock, closed.date],
         [face.stage, face.clock, face.date],
     );
-    // A text card keeps the badge layout: the face as the badge; the clock
-    // and the date hide while it is open (owner 2026-12-04, ./clock.mjs).
+    // A whole-screen text card keeps the badge layout: the face as the
+    // badge; the clock and the date hide while it is open (owner 2026-12-04,
+    // ./clock.mjs). A side card is ./side.mjs.
     await a2ui(page, {
         createSurface: {
             surfaceId: "card",
             catalogId: BASIC,
+            metadata: { extensions: { echo_placement: "full" } },
             components: [{ id: "root", component: "Text", text: "Hello" }],
         },
     });

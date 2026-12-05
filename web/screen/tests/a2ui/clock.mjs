@@ -12,6 +12,9 @@ const note = {
     createSurface: {
         surfaceId: "note",
         catalogId: BASIC,
+        // The whole screen; a side card hides them only when it meets them
+        // (./side.mjs).
+        metadata: { extensions: { echo_placement: "full" } },
         components: [{ id: "root", component: "Text", text: "A short note" }],
     },
 };

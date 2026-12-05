@@ -11,7 +11,6 @@ import { readFileSync } from "node:fs";
 import { manifest, send } from "../packs/page.mjs";
 import { a2ui, open, until } from "./catalog.mjs";
 
-const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 // The pack layout of the generated default pack: a full-page stage and the
 // card slots in the right 40%, the clock and date centred at the bottom.
 const SIDE_PACK = {
@@ -73,9 +72,9 @@ function top(items, placement) {
     return message;
 }
 
-async function sidePage(t) {
-    const page = await open(t, { pack: SIDE_PACK });
-    await page.setViewportSize({ width: 960, height: 600 });
+async function sidePage(t, pack = SIDE_PACK, width = 960) {
+    const page = await open(t, { pack });
+    await page.setViewportSize({ width, height: 600 });
     // The Echo's settings gear, top right, which a side surface stays under.
     await page.evaluate(() => {
         const gear = document.createElement("button");
@@ -95,6 +94,10 @@ const reports = (page, name) =>
                 .map((m) => m.action.context),
         name,
     );
+
+/** The placements reported, without what the page measured. */
+const placements = async (page) =>
+    (await reports(page, "echo.placed")).map((report) => report.placement);
 
 async function rendered(page, count = 1) {
     await until(
@@ -151,7 +154,7 @@ test("a2ui side: the Top items recipe sits in the side slot beside the full-size
     await a2ui(page, top(ITEMS.slice(0, 3)));
     await rendered(page);
     assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "side" },
+        { placement: "side", surface_w: 372, surface_h: 418 },
     ]);
     const shown = await look(page);
     assert.equal(shown.placed, "side");
@@ -188,9 +191,7 @@ test("a2ui side: five tiles still fit the side slot at 960x600, a long title end
     items[0].title = "Quarterly planning notes for the whole neighbourhood";
     await a2ui(page, top(items));
     await rendered(page);
-    assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "side" },
-    ]);
+    assert.deepEqual(await placements(page), ["side"]);
     const shown = await look(page);
     assert.equal(shown.tiles.length, 5);
     assert.equal(shown.fits, true);
@@ -247,9 +248,7 @@ test("a2ui side: frame first, the fill brings in only the new parts", async (t) 
     assert.equal(shown.placed, "side");
     assert.equal(await page.locator(".pack-surface").count(), 1);
     assert.equal((await reports(page, "echo.rendered")).length, 1);
-    assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "side" },
-    ]);
+    assert.deepEqual(await placements(page), ["side"]);
 });
 
 test("a2ui side: content that overflows the slot moves to the whole screen", async (t) => {
@@ -260,9 +259,7 @@ test("a2ui side: content that overflows the slot moves to the whole screen", asy
     }));
     await a2ui(page, top(many, null));
     await rendered(page);
-    assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "overflow" },
-    ]);
+    assert.deepEqual(await placements(page), ["overflow"]);
     const shown = await look(page);
     assert.equal(shown.placed, "full");
     assert.equal(shown.side, false);
@@ -314,26 +311,67 @@ test("a2ui side: with reduced motion the parts appear at once", async (t) => {
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
 });
 
-test("a2ui side: full stays whole-screen, and with no side slot side does too", async (t) => {
+test("a2ui side: full stays whole-screen", async (t) => {
     const page = await sidePage(t);
     await a2ui(page, top(ITEMS.slice(0, 3), "full"));
     await rendered(page);
+    assert.deepEqual(await placements(page), ["full"]);
+});
+
+// The Echo's dots pack names its card slots at 70%: 276 px of the 960, too
+// narrow for a card (no_slot on the device, 2026-12-05). The side slot is at
+// least the right 40%, and the face makes room.
+const SLOT_AT_70 = {
+    ...SIDE_PACK,
+    layout: {
+        ...SIDE_PACK.layout,
+        slots: Object.fromEntries(
+            Object.entries(SIDE_PACK.layout.slots).map(([name, slot]) => [
+                name,
+                name === "clock" || name === "date" ? slot : { ...slot, x: 70 },
+            ]),
+        ),
+    },
+};
+
+test("a2ui side: a pack card slot at 70% still gives the side the right 40%", async (t) => {
+    const page = await sidePage(t, SLOT_AT_70);
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    assert.deepEqual(await placements(page), ["side"]);
+    const shown = await look(page);
+    assert.deepEqual(shown.surface, [576, 96, 372, 418]);
+    assert.ok(shown.stage[0] + shown.stage[2] <= 576 - 12);
+});
+
+test("a2ui side: with no slot the card takes the whole screen, never nothing, and says why", async (t) => {
+    // 600 px wide: the right 40% is 228 px, narrower than a card.
+    const page = await sidePage(t, SIDE_PACK, 600);
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    const shown = await look(page);
     assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "full" },
-    ]);
-    // The sample pack's only slot right of its stage is a sliver: no slot.
-    const narrow = await open(t);
-    await narrow.locator(".pack-stage").waitFor();
-    await a2ui(narrow, {
-        createSurface: {
-            surfaceId: "note",
-            catalogId: BASIC,
-            metadata: { extensions: { echo_placement: "side" } },
-            components: [{ id: "root", component: "Text", text: "A note" }],
+        {
+            placement: "no_slot",
+            slot_miss: "narrow",
+            area_w: 600,
+            area_h: 600,
+            left: 360,
+            surface_w: shown.surface[2],
+            surface_h: shown.surface[3],
         },
-    });
-    await rendered(narrow);
-    assert.deepEqual(await reports(narrow, "echo.placed"), [
-        { placement: "no_slot" },
     ]);
+    assert.equal(shown.placed, "full");
+    assert.equal(shown.hidden, false);
+    assert.deepEqual(shown.surface.slice(0, 3), [12, 114, 576]);
+    assert.ok(shown.surface[3] > 0);
+    assert.deepEqual(shown.stage, [12, 12, 144, 90]);
+    assert.equal(
+        await page.evaluate(
+            () =>
+                getComputedStyle(document.querySelector(".pack-surface"))
+                    .visibility,
+        ),
+        "visible",
+    );
 });
