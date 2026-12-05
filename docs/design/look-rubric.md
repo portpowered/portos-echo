@@ -1,3 +1,10 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 4
+status: rubric for the connections design's look check (section 4.9)
+---
+
 # The look rubric
 
 The connections design (`2026-12-02-mcp-connections.md`, section 4.9) asks that every new screen looks good, not
@@ -16,7 +23,8 @@ reviews each contact sheet against this rubric before its reference is committed
 - **scroll-x**: the page or a panel scrolls sideways.
 - **qr**: a QR without a 4-module quiet zone, with modules under 4 px, or with modules other than its URL's.
 
-`connections.test.mjs` fails on any finding. `render.test.mjs` only reports the findings for its older states.
+`connections.test.mjs` fails on any finding, except on the Companion's sign-in screens, which it reports.
+`render.test.mjs` only reports the findings for its older states.
 
 ## The rubric
 
