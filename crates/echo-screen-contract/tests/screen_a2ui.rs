@@ -384,7 +384,7 @@ fn rendered_reports_the_shape_and_cleans_it() {
         sent.as_object().cloned().unwrap_or_default()
     );
     assert_eq!(shape.clone().clean(), shape);
-    let dirty: Shape = serde_json::from_value(json!({"types": {"Text": 1, "https://x": 1, "lowercase": 1},
+    let dirty: Shape = serde_json::from_value(json!({"types": {"Text": 1, "Noodle bar": 1, "lowercase": 1},
         "tree": "Text(Noodle bar: 5 min)"}))
     .unwrap_or_else(|error| unreachable!("fixture: {error}"));
     let clean = dirty.clean();
