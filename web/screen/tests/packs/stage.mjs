@@ -131,21 +131,20 @@ test("pack page: a held face loops around its peak while the other clip is unloa
         { event: "revealed", ...speaking },
         { event: "failed", reason: "play", detail: "Error", ...speaking },
     ]);
-    // The reveals and the hold say what paints at the face's centre, then
+    // The hold and the failure say what paints at the face's centre, then
     // every picture in the document; on the hold, the thinking clip's
-    // element has let go of its clip.
+    // element has let go of its clip. A reveal says nothing more.
     const layers = (await all(page)).filter(({ event }) => event === "layers");
     assert.deepEqual(
         layers.map(({ clip, probe }) => `${probe} ${clip}`),
         [
-            "point thinking.webm",
-            "media thinking.webm",
-            ...Array(3).fill(["point wave.webm", "media wave.webm"]).flat(),
+            "point wave.webm",
+            "media wave.webm",
             "point speaking.webm",
             "media speaking.webm",
         ],
     );
-    const [point, pictures] = layers.slice(4, 6);
+    const [point, pictures] = layers;
     assert.ok(
         point.layers.some(
             ({ tag, file, display }) =>
@@ -174,4 +173,39 @@ test("pack page: a held face loops around its peak while the other clip is unloa
         url.pathname + url.search,
         "/_screen/stage?token=synthetic-screen-pair",
     );
+});
+
+// Device, 2026-12-05: idle.webm was revealed again, in a new element, with
+// two layers rows, on every replay of its loop, every 5.3 s.
+test("pack page: a minute of the idle loop traces one reveal and keeps its two elements", async (t) => {
+    const page = await packPage(t);
+    await page.locator(".screen-pack").waitFor();
+    await page.evaluate(() => {
+        window.clipDuration = 5.3;
+    });
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await loaded(page);
+    // The first replay fills the stage's other element.
+    await page.clock.runFor(5300);
+    await end(page);
+    await loaded(page);
+    await page.evaluate(() => {
+        for (const video of document.querySelectorAll(".pack-stage video"))
+            video.dataset.mark = "";
+    });
+    for (let played = 2 * 5300; played <= 60_000; played += 5300) {
+        await page.clock.runFor(5300);
+        await end(page);
+        await loaded(page);
+        assert.equal(await visible(page), "idle.webm");
+    }
+    assert.equal(await page.locator(".pack-stage video[data-mark]").count(), 2);
+    assert.deepEqual(await all(page), [
+        {
+            event: "revealed",
+            clip: "idle.webm",
+            frame: "ready",
+            showing: "idle",
+        },
+    ]);
 });

@@ -186,12 +186,14 @@ export function mediaStage(
         loaded.delete(video);
     }
 
-    // Each clip plays in a new element. On the device a face clip reported
+    // A new clip plays in a new element. On the device a face clip reported
     // as shown and playing while the screen kept the idle clip's frame
-    // (2026-12-05): an element never carries one clip's picture into the next.
-    function renew(index: number): HTMLVideoElement {
+    // (2026-12-05): an element never carries one clip's picture into the
+    // next. A loop's replay keeps the element that last played it.
+    function renew(index: number, path: string): HTMLVideoElement {
         const old = videos[index]!;
         loops.get(old)?.();
+        if (loaded.get(old) === path) return old;
         unload(old);
         const video = clipElement();
         old.replaceWith(video);
@@ -274,8 +276,7 @@ export function mediaStage(
             return;
         }
         const index = front === 0 ? 1 : 0;
-        const video = renew(index);
-        const vp9 = !!video.canPlayType('video/webm; codecs="vp9"');
+        const vp9 = !!videos[index]!.canPlayType('video/webm; codecs="vp9"');
         const path = source(playback.clip, vp9);
         for (const clip of playback.warm ?? []) {
             const ahead = source(clip, vp9);
@@ -286,6 +287,7 @@ export function mediaStage(
             failed();
             return;
         }
+        const video = renew(index, path);
         const part = emote ? { part: emote.part } : {};
         if (emote) report({ event: "requested", clip: path, ...part });
         video.pause();
@@ -297,6 +299,8 @@ export function mediaStage(
             video.onseeked = null;
             if (!valid()) return;
             const previous = front !== -1 && front !== index;
+            // A loop's replay is the clip already in view: it is not traced.
+            const replay = shownPath === path && !emote;
             // A held face cuts: a fall starts on the very frame it held.
             const posed = !pose.hidden;
             video.hidden = false;
@@ -315,7 +319,10 @@ export function mediaStage(
             front = index;
             shownPath = path;
             revealed();
-            report({ event: "revealed", clip: path, ...part });
+            if (!replay) report({ event: "revealed", clip: path, ...part });
+        };
+        // What paints over the face, when it holds or its clip fails.
+        const layers = () => {
             for (const found of paints(stage, canvas, video))
                 report({ event: "layers", clip: path, ...found });
         };
@@ -362,8 +369,7 @@ export function mediaStage(
                         face: look(video),
                         other: look(other),
                     });
-                    for (const found of paints(stage, canvas, video))
-                        report({ event: "layers", clip: path, ...found });
+                    layers();
                 }
                 if (reached && video.currentTime >= to)
                     video.currentTime = from;
@@ -412,6 +418,7 @@ export function mediaStage(
                     reason: "play",
                     ...(detail ? { detail } : {}),
                 });
+                layers();
                 failed();
             });
         };
@@ -427,6 +434,7 @@ export function mediaStage(
                 reason: "error",
                 ...(code ? { detail: `${code}` } : {}),
             });
+            layers();
             failed();
         };
         // The clip's own URL names it, whichever copy of its bytes plays.
