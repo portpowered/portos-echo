@@ -4,6 +4,8 @@ compile_error!("echo-bridge requires its codex-embed feature");
 
 mod bridge_a2ui;
 pub mod bridge_audio;
+#[path = "bridge_cloud/bridge_cloud.rs"]
+mod bridge_cloud;
 #[path = "bridge_codex/bridge_codex.rs"]
 pub mod bridge_codex;
 mod bridge_connections;

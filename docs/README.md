@@ -121,6 +121,7 @@ Add each new tracked documentation page to this index in the same change.
 - [B2 exec role for Codex's shell and file tools](adr/0049-b2-exec-role.md)
 - [B2 Port OS and timers in World; the core tick](adr/0050-b2-world-portos-timers.md)
 - [QR codes on the screen page with qrcode-generator](adr/0051-screen-qr-generator.md)
+- [Codex Cloud tasks through codex-cloud-tasks-client](adr/0052-codex-cloud-tasks-client.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 
