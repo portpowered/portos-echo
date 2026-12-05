@@ -408,10 +408,18 @@ def publish_embedded_link(link, active, source):
     os.replace(link, active)
 
 
+def preparation_digest(helper):
+    """The helper and the patch files beside it: a change to either prepares a new source."""
+    inputs = hashlib.sha256()
+    for path in (helper, *sorted((helper.parent / 'patches').glob('*.patch'))):
+        inputs.update(path.name.encode() + b'\0' + path.read_bytes() + b'\0')
+    return inputs.hexdigest()
+
+
 def stage_embedded_release(root, release):
     cache = root / '.cache'
     helper = root / 'third_party/codex/prepare_source.py'
-    source = cache / f"codex-embed-{release['commit']}-{digest(helper)}"
+    source = cache / f"codex-embed-{release['commit']}-{preparation_digest(helper)}"
     active = cache / 'codex-embed'
     cache.mkdir(exist_ok=True)
     managed = active.is_symlink() or (os.name == 'nt' and active.is_junction())

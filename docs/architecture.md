@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: current main overview; W4 deployment and in-progress changes are labelled
 ---
 
@@ -396,7 +396,7 @@ stable release as a pull request that moves the pin. The PC uses that verified v
 selects `"live"`. Live search allows external web access; cached search sets provider
 `external_web_access` to false in both search forms; disabled omits search. The pin's `indexed` value
 is not exposed. Conventional models receive one hosted `web_search` declaration. Responses Lite models,
-including `gpt-6.1-sol`, receive the pin's standalone `web.run` extension instead, using the authenticated
+including `gpt-6.2-sol`, receive the pin's standalone `web.run` extension instead, using the authenticated
 provider search API. Neither form adds local fetch, process, browser or file authority.
 The complete bridge dynamic catalog remains unchanged; native direct tools are exactly that catalog.
 Every other built-in effect stays disabled. `mcp_servers` holds only the saved device connections, and `apps` only
@@ -405,10 +405,11 @@ because that layer would mask what `config/batchWrite` writes.
 Thread settings and local overrides set `features.code_mode.direct_only_tool_namespaces=["web","functions"]`
 while search is on and `["functions"]` when it is disabled, so the bridge's own tools and `web.run` are direct
 declarations. Each call's thread then appends its connection namespaces (`mcp__<name>` and
-`mcp__codex_apps__<runtimeName>`), which are direct-only too. gpt-6.2-* models reserve `web.run` and refuse a
-direct declaration with HTTP 400, which failed
-every delegated turn on the Echo with `rust-v0.171.0`; the bridge's default delegated model is therefore
-`gpt-6.1-sol`, which accepts it and searches (decision 2026-11-21). Every catalog model is code-mode-only, and
+`mcp__codex_apps__<runtimeName>`), which are direct-only too. The catalog lists `literature_search_query` for
+gpt-6.2-sol, and the backend refuses a direct `web.run` that declares it with HTTP 400 "web.run is reserved".
+The embedded Codex source (`third_party/codex/patches/0004`) leaves that field out when `web` is a direct-only
+namespace, so the bridge's default delegated model is `gpt-6.2-sol` at the ultrafast tier (owner, 2026-12-05;
+it was `gpt-6.1-sol` from 2026-11-21). Every catalog model is code-mode-only, and
 `exec` needs `codex-code-mode-host`, which the Echo does not have: a tool that is only an `exec` callable
 cannot be called there. The local-fake provider opts into `supports_standalone_web_search` to reproduce
 production support.

@@ -3,15 +3,16 @@ use crate::ConfigError;
 
 /// How fast the delegated Codex thread is served. Faster tiers cost more and
 /// need a model whose catalog lists them; the app server silently serves a
-/// tier it cannot honour as standard.
+/// tier it cannot honour as standard. Unset, it is Ultrafast for the default
+/// delegated model (owner, 2026-12-05); an explicit value always wins.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DelegateSpeed {
-    #[default]
     Standard,
     /// Priority processing.
     Fast,
-    /// Needs a model that lists the tier, such as `gpt-6-astra` or `gpt-6.1-sol`.
+    /// The catalog lists this tier for `gpt-6.2-sol` only.
+    #[default]
     Ultrafast,
 }
 
