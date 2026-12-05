@@ -104,9 +104,10 @@ export class Player {
         private schedule: Schedule = timer,
     ) {}
 
-    // The pack state whose clips are on the stage.
+    // The pack state whose clips are on the stage: "emotion" while a face
+    // rises, holds or falls, whatever state waits under it.
     get showing(): string {
-        return this.shown;
+        return this.emote ? "emotion" : this.shown;
     }
 
     // A face holds its peak for as long as the bridge shows it, then plays
