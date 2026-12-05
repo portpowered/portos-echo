@@ -78,8 +78,13 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
         node.style.left = `${value.x}%`;
         node.style.top = `${value.y}%`;
         if (value.color) node.style.color = value.color;
+        // A card's words stay body text: 20 px at least (connections
+        // design 4.9), whatever scale the pack gives them.
         if (value.font_scale)
-            node.style.fontSize = `${28 * value.font_scale}px`;
+            node.style.fontSize = `${Math.max(
+                28 * value.font_scale,
+                (nativeCardStates as readonly string[]).includes(name) ? 20 : 0,
+            )}px`;
         return value;
     }
     // A slot right of the stage is beside it. Over a full-page stage, a card
@@ -165,8 +170,11 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
             placeFeedback(
                 idle && besideStage(feedbackSlot) ? feedbackSlot : undefined,
             );
-            const heading = host.querySelector<HTMLElement>("h1");
-            const details = host.querySelector<HTMLElement>(".details");
+            // The page's own heading and card: never a heading or a box
+            // inside an open A2UI surface.
+            const heading = host.querySelector<HTMLElement>(":scope > h1");
+            const details =
+                host.querySelector<HTMLElement>(":scope > .details");
             if (heading) {
                 const status = slot(heading, "status");
                 heading.dataset.packSlot = "";
@@ -182,7 +190,9 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
                 const anchor = slot(details, state as NativeCardState);
                 details.dataset.packSlot = "";
                 // Native buttons stay with their prompt inside one scrollable card.
-                const controls = host.querySelector<HTMLElement>(".controls");
+                const controls = host.querySelector<HTMLElement>(
+                    ":scope > .controls, :scope > .details > .controls",
+                );
                 if (controls) details.append(controls);
                 if (besideStage(anchor, true)) {
                     fitSideSlot(details, anchor);

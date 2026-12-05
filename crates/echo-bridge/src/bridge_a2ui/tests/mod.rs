@@ -495,4 +495,5 @@ async fn a_refused_embed_reaches_only_the_running_call() {
     );
 }
 
+mod recipes;
 mod scroll;
