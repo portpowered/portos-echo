@@ -715,7 +715,8 @@ main.settings-open {
     z-index: -1;
 }
 .pack-stage img,
-.pack-stage video {
+.pack-stage video,
+.pack-stage canvas {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -731,6 +732,7 @@ main.settings-open {
     visibility: visible;
 }
 .pack-stage[data-lips] > video,
+.pack-stage[data-lips] > canvas,
 .pack-stage[data-lips] > img:not(.pack-mouth) {
     visibility: hidden;
 }

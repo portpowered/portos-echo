@@ -166,7 +166,11 @@ The coordinator's agent made the remaining choices:
   asked for 8 s on the device ended early and the row could not say what the call asked for.
   Since then the page also reports its pack stage as content-free `screen.stage` rows (requested, revealed,
   held, failed, with the clip name): on the device the face then held for 8 s in the trace, but the camera
-  saw the idle face, and nothing said what the stage did.
+  saw the idle face, and nothing said what the stage did. The rows then showed the face requested,
+  revealed and held at 875 ms while the camera still saw idle.webm's frame, and a canvas holding the
+  angry frame was covered the same way. Playing clips do show, so a held face now plays on, looping
+  150 ms either side of its peak, and the clip it replaced lets go of its media. The `held` row says
+  how it holds.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
 - **Thinking.** The owner asked for `thinking` as a tenth face, and then said it should show on its own

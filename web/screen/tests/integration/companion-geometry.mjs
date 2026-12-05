@@ -62,7 +62,8 @@ export async function visibleCharacterBoxes(page, rows) {
 
 function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
     const host = stage.closest(".screen-pack");
-    const videos = [...stage.querySelectorAll("video")];
+    // Each clip plays in a new element, in the slot of the one before last.
+    let videos = [...stage.querySelectorAll("video")];
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const visible = (video) => !video.hidden && video.readyState >= 2;
@@ -207,7 +208,11 @@ function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
     const { promise: done, resolve, reject } = Promise.withResolvers();
     // Keep a rejected observer handled even if a test fails before it reads done.
     void done.catch(() => {});
-    const mutations = new MutationObserver(() => videos.forEach(record));
+    const mutations = new MutationObserver(() => {
+        videos = [...stage.querySelectorAll("video")];
+        for (const video of videos) if (!callbacks.has(video)) follow(video);
+        videos.forEach(record);
+    });
     const deadline = setTimeout(() => {
         stop();
         reject(
@@ -267,17 +272,20 @@ function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
         );
     }
 
-    mutations.observe(stage, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["hidden", "data-leaving"],
-    });
-    for (const video of videos) {
+    function follow(video) {
         video.addEventListener("loadstart", () => frames.delete(video), {
             signal: listeners.signal,
         });
         watch(video);
     }
+
+    mutations.observe(stage, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["hidden", "data-leaving"],
+    });
+    videos.forEach(follow);
     return { done };
 }
 

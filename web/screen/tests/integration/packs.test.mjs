@@ -366,12 +366,22 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
         frame_ms: 50,
     });
     await playing(page, "happy.webm");
-    // The decoded face stops on its peak and holds until the next state.
-    await page.waitForFunction(
-        () =>
-            document.querySelector("video:not([hidden]):not([data-leaving])")
-                .paused,
-    );
+    // The decoded face plays on around its peak and holds until the next
+    // state; the clip shown before it lets go of its media.
+    await page.waitForFunction(() => {
+        const face = document.querySelector(
+            ".pack-stage video:not([hidden]):not([data-leaving])",
+        );
+        const others = [...document.querySelectorAll(".pack-stage video")];
+        return (
+            face &&
+            !face.paused &&
+            new URL(face.dataset.clip).pathname.endsWith("/happy.webm") &&
+            others.every(
+                (video) => video === face || !video.hasAttribute("src"),
+            )
+        );
+    });
     assert.equal(await playing(page, "happy.webm"), "happy.webm");
     await f.update({ state: "ready", message: "Ready" });
     await playing(page, "idle.webm");

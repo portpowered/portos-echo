@@ -47,6 +47,31 @@ The rows hold only fixed words, file names and numbers. The server refuses anyth
 answers 503 while the bridge has 16 reports unread. A face that holds reads `requested`,
 `revealed` and `held` for its rising clip, then nothing more until it falls.
 
+A held face is never a paused clip. From its peak the rising clip plays on, looping 150 ms
+either side of it, so the face is drawn as any playing state is. The clip the face replaced
+lets go of its media. On the device, a paused `<video>`, and a canvas over one, showed the frame
+of an older clip, while playing clips showed. The fall starts on the peak, and the loop stops
+when the fall is in view. Under reduced motion the face stands still as its peak frame drawn on
+a canvas, the pose. The `held` row says how the face holds:
+
+- `mode` is `loop`, between `from_ms` and `to_ms` of the clip.
+- `time_ms`, `ready_state` and `paused`: the rising clip when it reached its peak.
+- `pose`, `face` and `other`: how the pose, the rising clip and the stage's other clip are
+  drawn. Each gives `hidden`, the computed `display` and `visibility`, `opacity` as a
+  percentage and, for a clip still loaded, the `clip`.
+
+A new clip plays in a new `<video>` that takes the place of the one before last. On the device a
+held face reported as shown and playing while the screen kept the idle clip's frame, so no
+element carries one clip's picture into the next. A loop's replay keeps the element that last
+played it, and is not traced again: a minute of idle is one `revealed` row. After each hold and
+each failed clip, two `layers` rows say what paints. `probe` is `point` for every element at the face's centre,
+topmost first, at `point_x` and `point_y`. It is `media` for every video, image, canvas and
+background image in the document. Each layer gives the `tag`, a `name` (the id, or up to three
+classes), the `file` it shows as a base name, the computed `z`, `opacity`, `visibility` and
+`display`, its box in whole pixels (`x`, `y`, `w`, `h`) and, for a video, `paused` and `time_ms`.
+A row holds at most 16 layers and stays under 3584 bytes; `dropped` counts the rest. `page_id`, a
+random number per page load, and `visibility_state` tell two pages apart.
+
 The configured and Advanced installers require `codex.ca_file` and trust only
 those PEM roots. The gallery uses the configured bundle if present and the
 system roots otherwise. The installers disable
