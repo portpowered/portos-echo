@@ -114,10 +114,11 @@ pub enum Reply {
     Snapshot(SnapshotReply),
     StartSession(StartSessionReply),
     EndSession(EndSessionReply),
-    /// Every `generative-ui` surface command's answer.
-    Surface(screen::Surface),
-    /// The `get-components` answer.
-    Components(screen::Components),
+    /// Every `generative-ui` surface command's answer, boxed to keep a
+    /// refusal small.
+    Surface(Box<screen::Surface>),
+    /// The `get-components` answer, boxed to keep a refusal small.
+    Components(Box<screen::Components>),
     Error(ErrorReply),
 }
 

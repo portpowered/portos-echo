@@ -2,7 +2,7 @@
 use super::super::settings_link::{operate, operator_url};
 use super::{auth_mode_isolation::connect_satellite, *};
 use echo_mcp_auth::{
-    EndpointRegistration,
+    CredentialStore as _, EndpointRegistration, FileStore,
     mock::{AUTH_LINK, ECHO_ENDPOINT_ID, Mock, metadata},
 };
 use futures_util::SinkExt as _;
@@ -91,7 +91,10 @@ impl Issuer {
     }
 
     /// Start from a previously claimed endpoint, so the observed rotations are
-    /// the two installation refreshes and the gateway's fresh-token retry.
+    /// the two installation refreshes and the gateway's fresh-token retry. The
+    /// route record names the Port OS Device plugin, as the bridge's own
+    /// pairing leaves it; without one the bridge would migrate an echo-show
+    /// pairing.
     async fn claim(&self, root: &Path) {
         let registration = EndpointRegistration::open(&root.join("portos")).unwrap();
         let live = echo_mcp_auth::GrantRecord::read(&fs::read(root.join(LIVE)).unwrap()).unwrap();
@@ -109,6 +112,9 @@ impl Issuer {
             .remember_endpoint(AUTH_LINK, ECHO_ENDPOINT_ID.into())
             .await
             .unwrap();
+        let record = json!({"pluginId":echo_contracts::endpoint::ECHO_PLUGIN_ID}).to_string();
+        let route = FileStore::open(&root.join("portos/portos-endpoint")).unwrap();
+        route.save("route.json", record.as_bytes()).unwrap();
         self.mock.already_claimed(device).unwrap();
     }
 

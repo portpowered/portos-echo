@@ -120,9 +120,10 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
         let settings = Settings::open(home.path(), &mock, &gateway, grant.grant.clone()).await;
         settings.save(true, "Hall Echo").await;
         gateway.assert_upgrade(CLAIMED).await;
+        let connected = Instant::now();
         setup_tests::wait_warning(&settings, "This Echo is connected to Port OS.").await;
         assert_eq!(setup_tests::state_reports(&mock, 1).await, [Some(202)]);
-        assert_keepalive(&gateway, &mock).await;
+        assert_keepalive(&gateway, &mock, connected).await;
         assert_gateway_closes(home.path(), &[]);
 
         // 4503 RETRY: back off, then the same token without a refresh.
@@ -255,9 +256,9 @@ fn assert_gateway_closes(home: &Path, expected: &[(Option<u16>, &str, &str)]) {
     assert_eq!(rows, expected);
 }
 
-/// The device sends the text `ping` every 45 s; the `pong` is no command.
-async fn assert_keepalive(gateway: &Gateway, mock: &Mock) {
-    let connected = Instant::now();
+/// The device sends the text `ping` every 45 s from the upgrade at
+/// `connected`; the `pong` is no command.
+async fn assert_keepalive(gateway: &Gateway, mock: &Mock, connected: Instant) {
     let pings = || gateway.pings.lock().unwrap().clone();
     while pings().len() < 2 {
         assert!(connected.elapsed() < Duration::from_secs(100), "keepalive pings");

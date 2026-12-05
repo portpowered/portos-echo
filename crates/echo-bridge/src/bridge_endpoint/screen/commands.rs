@@ -96,8 +96,10 @@ impl ScreenCommands {
             _ => Err(refusal("UNSUPPORTED_COMMAND")),
         };
         match answer {
-            Ok(Answer::Surface(surface)) => (Report::reply(request_id, Reply::Surface(surface)), "OK"),
-            Ok(Answer::Components(components)) => (Report::reply(request_id, Reply::Components(components)), "OK"),
+            Ok(Answer::Surface(surface)) => (Report::reply(request_id, Reply::Surface(Box::new(surface))), "OK"),
+            Ok(Answer::Components(components)) => {
+                (Report::reply(request_id, Reply::Components(Box::new(components))), "OK")
+            }
             Ok(Answer::Expression(value)) => {
                 let report = Report {
                     sampled_at_ms: super::transport::wall_ms(),
@@ -232,7 +234,7 @@ impl ScreenCommands {
         Surface {
             sequence: shown.as_ref().map_or(0, |shown| self.sequence_of(&shown.id)),
             visible: shown.is_some(),
-            components: shown.as_ref().map(|shown| shown.components.clone()).unwrap_or_default(),
+            components: shown.as_ref().map_or_default(|shown| shown.components.clone()),
             data_model: shown.as_ref().map(|shown| shown.model.clone()),
             surface_id: shown.map(|shown| shown.id),
             display: ECHO_DISPLAY,

@@ -123,12 +123,12 @@ impl Served<'_> {
                 self.declare(outbox).await;
             }
         }
-        std::future::pending().await
+        std::future::pending::<()>().await;
     }
 
     /// The report's one generic route message.
-    fn report(&self, report: Report) -> Option<Vec<u8>> {
-        wire::message(self.device_id, &report).encode()
+    fn report(&self, report: &Report) -> Option<Vec<u8>> {
+        wire::message(self.device_id, report).encode()
     }
 
     /// Report the full state on connect, whenever it changes and once the
@@ -149,7 +149,7 @@ impl Served<'_> {
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
                 let delivery = outbox
-                    .deliver(self.report(stamped), Instant::now() + REPLY_WINDOW)
+                    .deliver(self.report(&stamped), Instant::now() + REPLY_WINDOW)
                     .await;
                 let delivered = matches!(delivery, Delivery::Answered | Delivery::Expired);
                 sent = delivered.then_some(report);
@@ -197,14 +197,14 @@ impl Device for Served<'_> {
         });
         let ended = ended.map(move |ended: SessionEnded| -> Job<'a> {
             Box::pin(async move {
-                let body = ended.time().ok().and_then(|at| self.report(ended.report(at)));
+                let body = ended.time().ok().and_then(|at| self.report(&ended.report(at)));
                 outbox.send(body, ended.instant + REPLY_WINDOW).await;
             })
         });
         let faces = self.transport.screen.timeouts().map(move |mut report| -> Job<'a> {
             Box::pin(async move {
                 report.sampled_at_ms = wall_ms();
-                outbox.send(self.report(report), Instant::now() + REPLY_WINDOW).await;
+                outbox.send(self.report(&report), Instant::now() + REPLY_WINDOW).await;
             })
         });
         Box::pin(futures_util::stream::select(ended, faces))
@@ -221,7 +221,7 @@ impl CommandHandler for Served<'_> {
                 &self.transport.camera,
                 &self.transport.screen,
                 trace,
-                |report| self.report(report),
+                |report| self.report(&report),
             )
             .await;
             self.transport.send_reply(outbox, body, deadline).await;

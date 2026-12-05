@@ -88,13 +88,12 @@ pub(super) async fn reply<T>(
             }
         }
         _ => {
-            let (report, code) = match ScreenCommands::name(&header) {
-                Some(command) => screen.reply(command, body, &header.id).await,
-                None => {
-                    let reply = correlate(&header, body, received, lease).await;
-                    let code = reply.code();
-                    (Report::reply(&header.id, reply), code)
-                }
+            let (report, code) = if let Some(command) = ScreenCommands::name(&header) {
+                screen.reply(command, body, &header.id).await
+            } else {
+                let reply = correlate(&header, body, received, lease).await;
+                let code = reply.code();
+                (Report::reply(&header.id, reply), code)
             };
             audit(trace, name, code, received);
             Prepared::Reply(prepare(report))
