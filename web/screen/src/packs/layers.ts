@@ -21,6 +21,9 @@ export interface Layer {
     time_ms?: number;
 }
 
+// Tells this page's reports from another page's.
+const PAGE_ID = Math.floor(Math.random() * 1_000_000);
+
 // A trace row stays well under the bridge's 4 KiB limit.
 export const LAYERS_MAX = 16;
 const LAYERS_BYTES = 2800;
@@ -121,4 +124,82 @@ export function media(): Element[] {
             ["video", "img", "canvas"].includes(element.localName) ||
             getComputedStyle(element).backgroundImage !== "none",
     );
+}
+
+// Bright-pixel centroid in the source's own pixels; undefined when unreadable.
+export function centroid(
+    canvas: HTMLCanvasElement,
+    image: CanvasImageSource,
+    width: number,
+    height: number,
+): { x: number; y: number } | undefined {
+    try {
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context || !width || !height) return;
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const { data } = context.getImageData(
+            0,
+            0,
+            canvas.width,
+            canvas.height,
+        );
+        let x = 0;
+        let y = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3]! < 128) continue;
+            if (Math.max(data[i]!, data[i + 1]!, data[i + 2]!) < 128) continue;
+            const pixel = i / 4;
+            x += pixel % canvas.width;
+            y += Math.floor(pixel / canvas.width);
+            count++;
+        }
+        if (!count) return;
+        return {
+            x: ((x / count + 0.5) * width) / canvas.width,
+            y: ((y / count + 0.5) * height) / canvas.height,
+        };
+    } catch {
+        return undefined;
+    }
+}
+
+// What paints at the face's centre, topmost first, then every picture in
+// the document. The centre is the clip's bright-pixel centre, else its box's.
+export function paints(
+    stage: HTMLElement,
+    canvas: HTMLCanvasElement,
+    video: HTMLVideoElement,
+) {
+    const box = video.getBoundingClientRect();
+    const area = box.width ? box : stage.getBoundingClientRect();
+    let x = area.x + area.width / 2;
+    let y = area.y + area.height / 2;
+    const { videoWidth, videoHeight } = video;
+    const centre = centroid(canvas, video, videoWidth, videoHeight);
+    if (centre && box.width && box.height) {
+        const scale = Math.min(
+            box.width / videoWidth,
+            box.height / videoHeight,
+        );
+        x = box.x + (box.width - videoWidth * scale) / 2 + centre.x * scale;
+        y = box.y + (box.height - videoHeight * scale) / 2 + centre.y * scale;
+    }
+    const page = {
+        page_id: PAGE_ID,
+        visibility_state: document.visibilityState,
+    };
+    const point_x = Math.max(0, Math.round(x));
+    const point_y = Math.max(0, Math.round(y));
+    return [
+        {
+            probe: "point" as const,
+            ...page,
+            point_x,
+            point_y,
+            ...fit(under(stage, point_x, point_y)),
+        },
+        { probe: "media" as const, ...page, ...fit(media()) },
+    ];
 }

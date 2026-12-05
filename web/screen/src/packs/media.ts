@@ -1,5 +1,5 @@
 import { peakTime, source, type Playback } from "./player";
-import { fit, media, under, type Layer } from "./layers";
+import { centroid, paints, type Layer } from "./layers";
 
 // A clip change eases the eyes from where the old clip left them to where the
 // new one starts, while the old clip fades out above the new one.
@@ -63,52 +63,10 @@ export type StageEvent =
           dropped?: number;
       };
 
-// Tells this page's reports from another page's.
-const PAGE_ID = Math.floor(Math.random() * 1_000_000);
-
 // A rejection's name is a word, else it is not reported.
 function named(error: unknown): string | undefined {
     const name = error instanceof Error ? error.name : undefined;
     return name && /^[A-Za-z0-9_]{1,40}$/.test(name) ? name : undefined;
-}
-
-// Bright-pixel centroid in the source's own pixels; undefined when unreadable.
-function centroid(
-    canvas: HTMLCanvasElement,
-    image: CanvasImageSource,
-    width: number,
-    height: number,
-): { x: number; y: number } | undefined {
-    try {
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        if (!context || !width || !height) return;
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const { data } = context.getImageData(
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-        );
-        let x = 0;
-        let y = 0;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-            if (data[i + 3]! < 128) continue;
-            if (Math.max(data[i]!, data[i + 1]!, data[i + 2]!) < 128) continue;
-            const pixel = i / 4;
-            x += pixel % canvas.width;
-            y += Math.floor(pixel / canvas.width);
-            count++;
-        }
-        if (!count) return;
-        return {
-            x: ((x / count + 0.5) * width) / canvas.width,
-            y: ((y / count + 0.5) * height) / canvas.height,
-        };
-    } catch {
-        return undefined;
-    }
 }
 
 export function mediaStage(
@@ -241,43 +199,6 @@ export function mediaStage(
         return video;
     }
 
-    // What paints at the face's centre, and every picture in the document.
-    function probe(video: HTMLVideoElement, clip: string): void {
-        const box = video.getBoundingClientRect();
-        const area = box.width ? box : stage.getBoundingClientRect();
-        let x = area.x + area.width / 2;
-        let y = area.y + area.height / 2;
-        const { videoWidth, videoHeight } = video;
-        const centre = centroid(canvas, video, videoWidth, videoHeight);
-        if (centre && box.width && box.height) {
-            const scale = Math.min(
-                box.width / videoWidth,
-                box.height / videoHeight,
-            );
-            x = box.x + (box.width - videoWidth * scale) / 2 + centre.x * scale;
-            y =
-                box.y +
-                (box.height - videoHeight * scale) / 2 +
-                centre.y * scale;
-        }
-        const base = {
-            event: "layers" as const,
-            clip,
-            page_id: PAGE_ID,
-            visibility_state: document.visibilityState,
-        };
-        const point_x = Math.max(0, Math.round(x));
-        const point_y = Math.max(0, Math.round(y));
-        report({
-            ...base,
-            probe: "point",
-            point_x,
-            point_y,
-            ...fit(under(stage, point_x, point_y)),
-        });
-        report({ ...base, probe: "media", ...fit(media()) });
-    }
-
     function look(element: HTMLElement): Look {
         const style = getComputedStyle(element);
         const clip = element instanceof HTMLVideoElement && loaded.get(element);
@@ -395,7 +316,8 @@ export function mediaStage(
             shownPath = path;
             revealed();
             report({ event: "revealed", clip: path, ...part });
-            probe(video, path);
+            for (const found of paints(stage, canvas, video))
+                report({ event: "layers", clip: path, ...found });
         };
         // A busy page can let the hidden clip run on before its first frame
         // is delivered: start it over and show it once its start is ready.
@@ -440,7 +362,8 @@ export function mediaStage(
                         face: look(video),
                         other: look(other),
                     });
-                    probe(video, path);
+                    for (const found of paints(stage, canvas, video))
+                        report({ event: "layers", clip: path, ...found });
                 }
                 if (reached && video.currentTime >= to)
                     video.currentTime = from;
