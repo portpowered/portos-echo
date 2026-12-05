@@ -269,6 +269,8 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+    /* The cut keeps the title's whole glyph height. */
+    line-height: normal;
 }
 /* A picture on a side card (owner 2026-12-05) is at most as tall as the
    slot leaves it, under the header row and the words above it, and sits
@@ -298,6 +300,75 @@
     max-height: 100%;
     min-height: 0;
     object-fit: contain;
+}
+/* The basic catalog's controls on the Echo (owner 2026-12-05): every part
+   fits the card's width, so a card overflows to the whole screen only when it
+   is too tall. The page's own button (screen.css: 180 px wide, 72 px tall,
+   12 px apart) is for its controls, not for A2UI's buttons, tabs and chips,
+   which keep the 44 px touch target; a tick box or a radio is touched through
+   its label, 44 px tall. Inputs take the card's type size, a 44 px row tall.
+   A word too long for a line breaks; a tab title or a word drawn for a named
+   icon (the screen has no icon font) ends in an ellipsis. */
+.pack-surface > a2ui-surface .a2ui-text {
+    overflow-wrap: anywhere;
+}
+.pack-surface > a2ui-surface button[class*="a2ui-"] {
+    min-width: 44px;
+    min-height: 44px;
+    max-height: none;
+    overflow: visible;
+}
+.pack-surface > a2ui-surface :is(a2ui-basic-row, .a2ui-tab-bar) {
+    min-width: 0;
+}
+.pack-surface > a2ui-surface a2ui-basic-row:has(> a2ui-basic-button) {
+    flex-wrap: wrap;
+}
+.pack-surface > a2ui-surface .a2ui-tab-button {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-top: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+/* The chosen tab is named in the card's text colour, its blue line under
+   it: blue text on the card's background is too faint to read. */
+.pack-surface > a2ui-surface {
+    --a2ui-tabs-header-color-active: var(--a2ui-color-on-background);
+}
+.pack-surface > a2ui-surface .a2ui-chip {
+    margin: 0;
+}
+.pack-surface > a2ui-surface :is(.a2ui-checkbox, .a2ui-option-label) > input {
+    flex-shrink: 0;
+}
+.pack-surface > a2ui-surface input[type="range"] {
+    margin-inline: 0;
+}
+.pack-surface > a2ui-surface :is(label.a2ui-checkbox, .a2ui-option-label) {
+    min-height: 44px;
+}
+.pack-surface > a2ui-surface {
+    --a2ui-checkbox-size: 24px;
+    --a2ui-choicepicker-checkbox-size: 24px;
+    --a2ui-slider-margin: 8px 0;
+}
+.pack-surface
+    > a2ui-surface
+    :is(input:not([type="checkbox"], [type="radio"]), textarea) {
+    min-height: 44px;
+    font: inherit;
+}
+.pack-surface > a2ui-surface i.a2ui-icon:not(.a2ui-icon-svg) {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    overflow: hidden;
+    font-family: inherit;
+    font-size: var(--a2ui-font-size-s);
+    line-height: normal;
+    text-overflow: ellipsis;
 }
 /* A picture, a video or a map takes the whole screen (owner request
    2026-12-04). While one of our catalog's full-bleed components is the open

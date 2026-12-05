@@ -11,6 +11,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { manifest, send } from "../packs/page.mjs";
 import { a2ui, open, until } from "./catalog.mjs";
+import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
+import {
+    BASIC_COMPONENTS,
+    MEDIA_COMPONENTS,
+    componentSurface,
+} from "../render-snapshots/fixtures/components.mjs";
 
 // The pack layout of the generated default pack: a full-page stage and the
 // card slots in the right 40%, the clock and date centred at the bottom.
@@ -73,8 +79,14 @@ function top(items, placement) {
     return message;
 }
 
-async function sidePage(t, pack = SIDE_PACK, width = 960, captions = true) {
-    const page = await open(t, { pack });
+async function sidePage(
+    t,
+    pack = SIDE_PACK,
+    width = 960,
+    captions = true,
+    key = undefined,
+) {
+    const page = await open(t, { pack, key });
     await page.setViewportSize({ width, height: 600 });
     // The Echo's settings gear, top right, in the column the close button
     // shares; and the bridge's Settings saying whether captions are on.
@@ -781,4 +793,139 @@ test("a2ui side: with no slot the card takes the whole screen, never nothing, an
         ),
         "visible",
     );
+});
+
+// Every component of the screen's catalogs on the side (owner 2026-12-05):
+// a basic component's card is placed on the side at 45%, its parts enter,
+// and once they rest every part lies inside the card's content box (or is
+// cut by an ellipsis inside it), nothing but the title meets the close
+// button, and every control is at least 44 px each way (a tick box or a
+// radio through its label). Gallery, WebVideo and Map take the whole screen.
+// One page shows each in turn, as screen_render replaces a surface.
+test("a2ui side: every catalog component fits the side card, clear of the close button, with 44 px controls", async (t) => {
+    const page = await sidePage(t, SIDE_PACK, 960, true, "maps-key");
+    await page.route(EMBED + "/**", embedRoute("playing"));
+    await page.route(MAPS + "/**", mapsRoute());
+    let open;
+    for (const name of [...BASIC_COMPONENTS, ...MEDIA_COMPONENTS]) {
+        const message = componentSurface(name);
+        const id = message.createSurface.surfaceId;
+        if (open) await a2ui(page, { deleteSurface: { surfaceId: open } });
+        await a2ui(page, message);
+        open = id;
+        await until(
+            page,
+            (id) =>
+                window.posts.some(
+                    (m) =>
+                        m.action?.name === "echo.placed" &&
+                        m.action.surfaceId === id,
+                ),
+            id,
+        );
+        const seen = await page.evaluate(() => {
+            const surface = document.querySelector(".pack-surface");
+            const entering = surface.getAnimations({ subtree: true }).length;
+            for (const animation of document.getAnimations())
+                animation.finish();
+            const box = (node) => {
+                const { x, y, width, height } = node.getBoundingClientRect();
+                return [x, y, width, height].map(Math.round);
+            };
+            const style = getComputedStyle(surface);
+            const [x, y, width, height] = box(surface);
+            const px = (side) =>
+                Number.parseFloat(style[`padding${side}`]) +
+                Number.parseFloat(style[`border${side}Width`]);
+            const content = [
+                x + px("Left"),
+                y + px("Top"),
+                x + width - px("Right"),
+                y + height - px("Bottom"),
+            ];
+            const close = box(surface.querySelector(".surface-close"));
+            const meet = (a, b) =>
+                a[0] < b[0] + b[2] &&
+                b[0] < a[0] + a[2] &&
+                a[1] < b[1] + b[3] &&
+                b[1] < a[1] + a[3];
+            const view = surface.querySelector("a2ui-surface");
+            const title = view.querySelector(".a2ui-text-h3");
+            const outside = [];
+            const covered = [];
+            const small = [];
+            for (const node of view.querySelectorAll("*")) {
+                if (!node.getClientRects().length) continue;
+                const at = box(node);
+                if (!at[2] || !at[3]) continue;
+                const label = `${node.tagName.toLowerCase()}.${node.className}`;
+                // An ellipsis or a clip inside the card holds what it cuts.
+                let clipped = false;
+                for (
+                    let up = node.parentElement;
+                    up !== view;
+                    up = up.parentElement
+                )
+                    if (getComputedStyle(up).overflowX !== "visible")
+                        clipped = true;
+                if (
+                    !clipped &&
+                    (at[0] < content[0] - 1 ||
+                        at[1] < content[1] - 1 ||
+                        at[0] + at[2] > content[2] + 1 ||
+                        at[1] + at[3] > content[3] + 1)
+                )
+                    outside.push(label);
+                const leaf =
+                    !node.children.length ||
+                    /^(BUTTON|INPUT|TEXTAREA|IMG|VIDEO|AUDIO|IFRAME)$/.test(
+                        node.tagName,
+                    );
+                if (leaf && !title?.contains(node) && meet(at, close))
+                    covered.push(label);
+                if (!/^(BUTTON|INPUT|TEXTAREA|AUDIO)$/.test(node.tagName))
+                    continue;
+                const target = /^(checkbox|radio)$/.test(node.type)
+                    ? box(node.closest("label"))
+                    : at;
+                if (target[2] < 44 || target[3] < 44) small.push(label);
+            }
+            return {
+                placed: surface.dataset.placed,
+                left: x,
+                width,
+                entering,
+                fits: view.scrollHeight <= view.clientHeight + 1,
+                outside,
+                covered,
+                small,
+            };
+        });
+        if (MEDIA_COMPONENTS.includes(name)) {
+            assert.equal(seen.placed, "full", name);
+            continue;
+        }
+        assert.deepEqual(
+            {
+                placed: seen.placed,
+                left: seen.left,
+                width: seen.width,
+                fits: seen.fits,
+                outside: seen.outside,
+                covered: seen.covered,
+                small: seen.small,
+            },
+            {
+                placed: "side",
+                left: 432,
+                width: 516,
+                fits: true,
+                outside: [],
+                covered: [],
+                small: [],
+            },
+            name,
+        );
+        assert.ok(seen.entering > 0, `${name}: its parts enter`);
+    }
 });
