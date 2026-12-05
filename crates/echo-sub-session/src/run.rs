@@ -365,7 +365,7 @@ impl Run {
     ) -> bool {
         match timer {
             SessionTimer::Listen => idle.is_some_and(|idle| now >= due && due <= idle),
-            SessionTimer::Response => now >= due && due >= self.response_due,
+            SessionTimer::Response => now >= due && (due >= self.response_due || self.quiet_due() == Some(due)),
             SessionTimer::RunCeiling => self.ceiling.is_some_and(|cap| now >= due && due >= cap),
             SessionTimer::Playback => self
                 .playback

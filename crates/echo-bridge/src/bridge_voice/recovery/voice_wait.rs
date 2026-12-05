@@ -6,7 +6,7 @@ use tokio::time::Instant;
 pub(super) mod run_marks;
 pub(super) use echo_core_api::SessionMark as Mark;
 #[cfg(test)]
-pub(super) use echo_sub_session::HANDBACK_GRACE;
+pub(super) use echo_sub_session::{HANDBACK_GRACE, QUIET_HANDBACK_GRACE};
 
 pub(super) fn deadline(source: &Source, played: Option<Instant>) -> (Option<Instant>, SessionWait) {
     source

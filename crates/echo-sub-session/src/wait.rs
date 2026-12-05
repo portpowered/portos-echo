@@ -5,6 +5,12 @@ use std::time::{Duration, Instant};
 /// Leave enough time for a resolved delegated turn's answer to start.
 pub const HANDBACK_GRACE: Duration = Duration::from_secs(20);
 
+/// Leave enough time for the voice to react to a hand-back with nothing in it,
+/// once it has already spoken. On the Echo the voice's speech after a
+/// resolved delegation started 0.2 to 1.6 s after it (every delegation
+/// resolved in the device trace, 2026-12-04).
+pub const QUIET_HANDBACK_GRACE: Duration = Duration::from_secs(5);
+
 impl Run {
     pub(crate) fn next_deadline(&self, idle: Option<Instant>, knobs: SessionKnobs) -> Option<(Instant, SessionTimer)> {
         if self.closing() {
@@ -66,6 +72,7 @@ impl Run {
         if dispatch.waiting() {
             let answering = voiced || (self.speaking() && !dispatch.held());
             return match dispatch.resolved().filter(|_| !self.turn.speaking() && !answering) {
+                Some(_) if self.quiet_due().is_some() => (self.quiet_due(), SessionWait::Response),
                 Some(resolved) => (Some(self.owed(resolved)), SessionWait::Response),
                 None => (self.run_cap(knobs).filter(|_| !answering), SessionWait::Ceiling),
             };
@@ -106,6 +113,12 @@ impl Run {
         })
     }
 
+    /// The voice's own reaction to an empty hand-back is due one quiet grace
+    /// after the resolve, ahead of the response window its filler renewed.
+    pub(crate) fn quiet_due(&self) -> Option<Instant> {
+        self.turn.dispatch.quiet()?.checked_add(QUIET_HANDBACK_GRACE)
+    }
+
     fn owed(&self, resolved: Instant) -> Instant {
         resolved
             .checked_add(HANDBACK_GRACE)
@@ -142,6 +155,11 @@ impl Run {
         } else {
             if wait == SessionWait::Ceiling {
                 self.turn.marks.push(Mark::Capped("reply"));
+            }
+            // What the voice already said is the reply: finish it, played.
+            if wait == SessionWait::Response && self.turn.dispatch.quiet().is_some() {
+                self.turn.dispatch.quiet_answered();
+                return SessionOutcome::Unanswered;
             }
             if wait == SessionWait::Response
                 && self.follow_up == FollowUp::Replied
