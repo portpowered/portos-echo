@@ -170,8 +170,11 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
             placeFeedback(
                 idle && besideStage(feedbackSlot) ? feedbackSlot : undefined,
             );
-            const heading = host.querySelector<HTMLElement>("h1");
-            const details = host.querySelector<HTMLElement>(".details");
+            // The page's own heading and card: never a heading or a box
+            // inside an open A2UI surface.
+            const heading = host.querySelector<HTMLElement>(":scope > h1");
+            const details =
+                host.querySelector<HTMLElement>(":scope > .details");
             if (heading) {
                 const status = slot(heading, "status");
                 heading.dataset.packSlot = "";
@@ -187,7 +190,9 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
                 const anchor = slot(details, state as NativeCardState);
                 details.dataset.packSlot = "";
                 // Native buttons stay with their prompt inside one scrollable card.
-                const controls = host.querySelector<HTMLElement>(".controls");
+                const controls = host.querySelector<HTMLElement>(
+                    ":scope > .controls, :scope > .details > .controls",
+                );
                 if (controls) details.append(controls);
                 if (besideStage(anchor, true)) {
                     fitSideSlot(details, anchor);

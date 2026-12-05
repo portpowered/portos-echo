@@ -171,6 +171,12 @@ async function surface(page, pack, messages) {
         ),
     );
     await holdStage(page, pack);
+    // The pack places its own heading and card, never a surface's.
+    assert.equal(
+        await page.locator(".pack-surface [data-pack-slot]").count(),
+        0,
+        "no pack slot inside the surface",
+    );
 }
 
 const findings = [];
