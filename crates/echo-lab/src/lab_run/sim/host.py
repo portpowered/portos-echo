@@ -171,25 +171,29 @@ class Host:
         self.keys = os.open(self.folder / "keys", os.O_RDWR | os.O_NONBLOCK)
         import fcntl  # One-page pipe: a say waits 0.4 s, not 2.3 s, behind queued audio.
         fcntl.fcntl(self.fd, fcntl.F_SETPIPE_SZ, 4096)
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            port = self.port or reservation.getsockname()[1]
-        self.port = port
         env = {k: v for k, v in os.environ.items() if not k.startswith("HASSMIC_")}
         env.update(HASSMIC_STATE=str(self.folder / "state"), HASSMIC_CAP=str(self.folder / "capture"),
                    HASSMIC_PLAY=str(self.folder / "play.raw"), HASSMIC_FAKE_LED=str(self.folder / "led"),
                    HASSMIC_ARB_ADDR="127.255.255.255", HASSMIC_ARB_RIVALS="0",
                    HASSMIC_FAKE_ADDRS=str(self.folder / "addrs"), HASSMIC_MDNS_FILE=str(self.folder / "no-mdns"))
         binary = self.stage()
-        self.proc = subprocess.Popen(
-            [str(binary), "-P", "wyoming", "-D", "-p", str(port),
-             "-b", str(self.folder / "keys"), "-n", "Lab Sim " + self.folder.name], cwd=binary.parent, env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True, preexec_fn=parent_death_guard())
-        for target in [self.logs, self.feed]:
-            thread = threading.Thread(target=target, daemon=True)
-            thread.start()
-            self.threads.append(thread)
-        self.logged(b"wyoming on ")
+        # The port stays bound until the host listens on it. A bound port is never handed to another socket's bind(0)
+        # or connect(), so a concurrent test cannot take it first; SO_REUSEADDR here and in the host's own listener
+        # lets the host bind it while this socket does not listen.
+        with socket.socket() as reservation:
+            reservation.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            reservation.bind(("127.0.0.1", self.port or 0))
+            port = self.port = reservation.getsockname()[1]
+            self.proc = subprocess.Popen(
+                [str(binary), "-P", "wyoming", "-D", "-p", str(port),
+                 "-b", str(self.folder / "keys"), "-n", "Lab Sim " + self.folder.name], cwd=binary.parent, env=env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True,
+                preexec_fn=parent_death_guard())
+            for target in [self.logs, self.feed]:
+                thread = threading.Thread(target=target, daemon=True)
+                thread.start()
+                self.threads.append(thread)
+            self.logged(b"wyoming on ")
         with self.condition:
             ready = self.condition.wait_for(
                 lambda: self.keys_ready or self.error or self.cancelled.is_set(), 20)

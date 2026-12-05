@@ -134,6 +134,15 @@ test("a2ui text: a long surface scrolls by voice one panel height and reports a 
                 ),
             id,
         );
+    // The browser delivers a scroll event in its next rendering step, on a real
+    // frame the paused clock does not run, so the test waits for the event
+    // itself. The page's own listener sees it first and reports at once.
+    await view.evaluate(() => {
+        const node = document.querySelector(".pack-surface > a2ui-surface");
+        window.voiceScrolled = new Promise((resolve) =>
+            node.addEventListener("scroll", () => resolve(), { once: true }),
+        );
+    });
     await call("surface.scrollDown", "d1");
     await answered("d1");
     assert.equal((await panel()).top, start.height);
@@ -166,23 +175,28 @@ test("a2ui text: a long surface scrolls by voice one panel height and reports a 
     // seconds adds none, and the first one after them reports again.
     const scrolls = async () =>
         (await posts(view)).filter((m) => m.action?.name === "echo.scroll");
-    await view.clock.runFor(100);
+    await view.evaluate(() => window.voiceScrolled);
     assert.equal((await scrolls()).length, 1);
     assert.equal((await scrolls())[0].action.surfaceId, "long");
+    // A touch scroll resolves once the page has seen its scroll event.
     const touch = (top) =>
-        view.evaluate((top) => {
-            document.querySelector(".pack-surface > a2ui-surface").scrollTop =
-                top;
-        }, top);
+        view.evaluate(
+            (top) =>
+                new Promise((resolve) => {
+                    const node = document.querySelector(
+                        ".pack-surface > a2ui-surface",
+                    );
+                    node.addEventListener("scroll", () => resolve(), {
+                        once: true,
+                    });
+                    node.scrollTop = top;
+                }),
+            top,
+        );
     await touch(40);
     await view.clock.runFor(1000);
     assert.equal((await scrolls()).length, 1);
     await view.clock.runFor(5000);
     await touch(80);
-    await until(
-        view,
-        () =>
-            window.posts.filter((m) => m.action?.name === "echo.scroll")
-                .length === 2,
-    );
+    assert.equal((await scrolls()).length, 2);
 });

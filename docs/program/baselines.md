@@ -505,6 +505,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #519 | Companion holds reference built with the shared packs | 47433190649 | see below |
 | #521 | Dev builds optimize `jsonschema` and its regex crates | 47441780948 | 77.82, cold |
 | #528 | Companion draw cost counted from the clips and under a fake clock | 47446931662 | 57.95 |
+| #532 | `test-sim-suites` runs its bridge and component parts side by side | 47453664946 | 54.73 |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
@@ -521,6 +522,10 @@ at #517, and echo-lab's 103 `run_cli` tests summed 341 s instead of 469 s.
 The run of #528 was warm: test jobs 36.13. `test-unit-screen` took 7.22 against 7.73 at #517, with the three
 real-time Companion cost tests (42.8 s) replaced by frame counts from the clips and a 0.9 s fake-clock page test.
 Its wall clock, 22.78, was mostly runners queued behind other pull requests.
+
+The run of #532 was warm: test jobs 33.12. The `test-sim-suites` step took 360 s against 439 s at #528 and 368 s
+at #517; its job took 7.17 against 9.08. Running all three parts at once had cut the step to 228 s, but the M3
+scenario then missed its real-time budgets (run 47450485387), so the scenarios run alone first.
 
 ## Milestones
 
