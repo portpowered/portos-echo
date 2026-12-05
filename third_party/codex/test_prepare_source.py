@@ -86,6 +86,23 @@ pub fn current_platform() -> Info {
     info
 }
 """
+WEB_SEARCH_PATH = "codex-rs/ext/web-search/src/extension.rs"
+WEB_SEARCH_PATCH = "0004-direct-web-run-literature-search.patch"
+
+
+def hunk_images(patch):
+    """The patched file's hunks before and after, joined: the context git apply looks for."""
+    before, after = [], []
+    for hunk in patch.split("\n@@ ")[1:]:
+        for line in hunk.splitlines()[1:]:
+            if line[:1] in (" ", "-"):
+                before.append(line[1:])
+            if line[:1] in (" ", "+"):
+                after.append(line[1:])
+    return "\n".join(before) + "\n", "\n".join(after) + "\n"
+
+
+WEB_SEARCH, WEB_SEARCH_PATCHED = hunk_images((SCRIPT.parent / "patches" / WEB_SEARCH_PATCH).read_text())
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -101,6 +118,7 @@ class PrepareSourceTests(unittest.TestCase):
             TOOL_PLAN_PATH: TOOL_PLAN,
             LINUX_PROBE_PATH: LINUX_PROBE,
             REALTIME_PATH: REALTIME,
+            WEB_SEARCH_PATH: WEB_SEARCH,
             **DECLARATION_SOURCES,
         }
 
@@ -155,6 +173,21 @@ class PrepareSourceTests(unittest.TestCase):
         self.assert_refused(self.prepare("--embed", **{REALTIME_PATH: changed}),
                             "embedded realtime shutdown anchor must occur exactly once in core/src/realtime_conversation.rs")
         self.assertEqual(self.read(REALTIME_PATH), changed)
+
+    def test_direct_web_run_patch_is_embedded_only(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH_PATCHED)
+        self.assertIn("supports_literature_search: !config.direct_web", WEB_SEARCH_PATCHED)
+
+    def test_a_moved_patch_context_stops_preparation_before_writing(self):
+        changed = WEB_SEARCH.replace("provider_supports_search: bool,", "provider_supports_search: Option<bool>,")
+        result = self.prepare("--embed", **{WEB_SEARCH_PATH: changed})
+        self.assert_refused(result, f"embedded patch {WEB_SEARCH_PATCH} does not apply")
+        self.assertEqual(self.read(WEB_SEARCH_PATH), changed)
+        self.assertEqual(self.read(REALTIME_PATH), REALTIME)
 
     def test_any_release_is_prepared_by_content(self):
         result = self.prepare()

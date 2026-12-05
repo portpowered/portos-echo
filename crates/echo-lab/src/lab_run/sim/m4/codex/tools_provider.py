@@ -226,7 +226,7 @@ class ParityDelegation(Delegation):
         assert [tool for tool in functions if tool['name'] in names] == expected, 'direct M4 declarations differ'
 
     def respond(self, body):
-        assert body['model'] == 'gpt-6.1-sol', 'wrong default delegate model'
+        assert body['model'] == 'gpt-6.2-sol', 'wrong default delegate model'
         blocks = [item['tools'] for item in body['input'] if 'tools' in item]
         if not self.models:
             assert 'tools' not in body and len(blocks) == 1, 'missing native declaration block'

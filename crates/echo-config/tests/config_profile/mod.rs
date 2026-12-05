@@ -104,18 +104,18 @@ fn documented_profile_can_be_enabled_without_changing_defaults() {
     ] {
         assert_eq!(config.codex_model(), Some("fixture-model"));
         assert_eq!(config.codex.delegate_effort.as_deref(), Some("low"));
-        assert_eq!(config.codex.delegate_speed, DelegateSpeed::Standard);
+        assert_eq!(config.codex.delegate_speed, DelegateSpeed::Ultrafast);
         assert_eq!(config.codex.time_zone.as_deref(), Some("America/Los_Angeles"));
     }
 }
 
 #[test]
-fn delegate_speed_defaults_standard_and_loads_both_examples() {
+fn delegate_speed_defaults_ultrafast_and_loads_both_examples() {
     let directory = Directory::new().unwrap();
     let device_example = include_str!("../../../../examples/bridge.echo.toml");
     for input in [MINIMAL, EXAMPLE, device_example] {
         let parsed = BridgeConfig::from_toml_str(input).unwrap();
-        assert_eq!(parsed.codex.delegate_speed, DelegateSpeed::Standard);
+        assert_eq!(parsed.codex.delegate_speed, DelegateSpeed::Ultrafast);
         assert_eq!(BridgeConfig::load(directory.write(input).unwrap()).unwrap(), parsed);
     }
     for (fields, expected) in [

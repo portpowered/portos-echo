@@ -143,8 +143,8 @@ class Script:
         callable cannot be called there. Responses Lite carries declarations
         as one input block of namespaces. With search on, the app server's
         `web.run` is declared directly too: it is the only search path there.
-        gpt-6.2-* reserve it and refuse that declaration (HTTP 400, Codex
-        0.171.0); the sim's gpt-6.1-sol, the bridge's default, accepts it.
+        The backend refuses one that declares `literature_search_query`
+        (HTTP 400), so the embedded source leaves that field out of it.
 
         No release is pinned, so the app server's own tools are not compared:
         the T3 native-extras witness shows they do nothing in a bridge thread.

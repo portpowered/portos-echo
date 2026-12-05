@@ -277,9 +277,11 @@ The repository has no established subscription-tier guarantee for Live. Third-pa
 terms and account entitlement remain open under [plan section 4.5](program/plan.md#45-risks-the-operator-accepts-with-the-chatgpt-mode).
 Do not assume that a particular paid plan, API subscription or a working Codex login guarantees Live eligibility.
 The pinned server owns its realtime model; `codex.delegate_model` chooses the runner model, not the voice model.
-Unset, the runner uses `gpt-6.1-sol`. gpt-6.2-* models currently refuse the direct `web.run` that search needs.
+Unset, the runner uses `gpt-6.2-sol` (owner, 2026-12-05). Search works with it because the embedded Codex source
+leaves `literature_search_query` out of a direct `web.run` declaration; the backend refuses that field there.
 
-`codex.delegate_speed` chooses the runner's service tier: `standard` (default), `fast` or `ultrafast`.
+`codex.delegate_speed` chooses the runner's service tier: `ultrafast` (default), `fast` or `standard`.
+An explicit value in `bridge.toml` or a saved Settings value always wins over the default.
 In paired Settings, open OpenAI, choose **Delegated speed**, and choose **Save settings**. Wait for
 Settings to report that the saved values are active. The next runner thread starts with the saved tier.
 The bridge sends it as `thread/start` `serviceTier`: a present null for standard (which also clears a tier the
@@ -288,9 +290,10 @@ The Live voice uses its own start parameters.
 
 - **Fast** requests priority processing. The pin's bundled catalog advertises priority for `gpt-6-astra`,
   `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5`.
-- **Ultrafast** needs a runner model whose catalog lists the tier: `gpt-6-astra` or `gpt-6.1-sol`
-  (also `gpt-6.2-astra` and `gpt-6.2-sol`, which currently refuse search) and the app server's
-  `ultrafast_mode` feature, which is on by default. It costs about six times the standard API price;
+- **Ultrafast** needs a runner model whose catalog lists the tier. The catalog lists it for `gpt-6.2-sol`
+  only, the default runner model. It also needs the app server's `ultrafast_mode` feature, which is on by
+  default. A model response reports `service_tier` as `default` even then, so it cannot confirm the tier.
+  It costs about six times the standard API price;
   ChatGPT plans meter it at higher multipliers. The bridge does not refuse other models.
 
 The provider controls eligibility, cost and speed. When the model or account cannot use the requested tier, the
@@ -314,7 +317,7 @@ for a browser-capable host. `api_key` is an alternate credential mode: the bridg
 mode. Never put a key or token in TOML, prompt text or command-line arguments.
 
 With an OpenAI API key, voice and delegated runner usage is billed to that key at API token rates, not to a ChatGPT
-plan. The Ultrafast speed tier (`codex.delegate_speed`) needs the runner model `gpt-6-astra` or `gpt-6.1-sol` and is
+plan. The Ultrafast speed tier (`codex.delegate_speed`, the default) needs the runner model `gpt-6.2-sol` and is
 billed at API rates, about six times the standard rate.
 
 To install in this mode, set `[live] mode = "api_key"` and keep `live.credential_file` a plain file directly in
@@ -606,9 +609,9 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `codex.web_search` | `live` default (also with table/key omitted), `cached` or `disabled`. Provider-backed search only (hosted or native `web.run`); all other tool restrictions stay intact. Invalid type/value: `codex.web_search: invalid type or value`, exit 2 before runtime effects. Set disabled and restart to turn off; remove key before restoring an older binary. | boundary / yes |
 | `codex.voice` | Deprecated and ignored, any value or type: loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `codex.model` | Optional nonblank legacy runner-model alias; overrides agent.model. | restart / no |
-| `codex.delegate_model` | Optional nonblank runner model; overrides both older model keys. Unset everywhere, the bridge selects `gpt-6.1-sol`. An empty screen override selects that default even when a legacy model key is set. gpt-6.2-* models currently refuse the direct `web.run` that search needs (HTTP 400, decision 2026-11-21), so every delegated turn fails with them while search is on. | boundary / yes |
+| `codex.delegate_model` | Optional nonblank runner model; overrides both older model keys. Unset everywhere, the bridge selects `gpt-6.2-sol` (owner, 2026-12-05). An empty screen override selects that default even when a legacy model key is set. Search works with gpt-6.2-* because the embedded Codex source leaves `literature_search_query` out of the direct `web.run` (third_party/codex/patches/0004). | boundary / yes |
 | `codex.delegate_effort` | Optional nonempty string sent to runner; decoder imposes no enum, pinned app server validates supported effort. | boundary / yes |
-| `codex.delegate_speed` | `standard` default, `fast` (priority) or `ultrafast`. Ultrafast needs `gpt-6-astra` or `gpt-6.1-sol` and costs more; an unsupported tier is served as standard and traced as `call.service_tier_downgraded`. Invalid type/value: `codex.delegate_speed: invalid type or value`. | boundary / yes |
+| `codex.delegate_speed` | `ultrafast` default, `fast` (priority) or `standard`. Ultrafast is listed for `gpt-6.2-sol` only and costs more; an unsupported tier is served as standard and traced as `call.service_tier_downgraded`. Invalid type/value: `codex.delegate_speed: invalid type or value`. | boundary / yes |
 | `codex.delegate_fast` | Legacy boolean read when `delegate_speed` is absent: true is `fast`, false is `standard`. Both set to different tiers: `codex.delegate_speed: conflicts with codex.delegate_fast; remove delegate_fast`. Settings no longer writes it. | boundary / yes |
 | `codex.time_zone` | Default unset; IANA-name syntax (nonempty slash components using ASCII letters/digits/underscore/plus/minus). Not a lookup validating that zone exists. | restart / no |
 | `codex.skills` | Default []; ordered list of distinct owner skill names under `home.dir/skills`. Nonempty requires the configured Codex client runner and agent home. | restart / no |

@@ -121,10 +121,11 @@ impl BridgeConfig {
 }
 
 /// The delegated model when `[codex] delegate_model` and its aliases are unset.
-/// 2026-11-21: the app server's default, gpt-6.2-sol, reserves `web.run` and
-/// refuses the direct declaration that is the Echo's only search path (HTTP 400);
-/// gpt-6.1-sol accepts it and searches.
-pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.1-sol";
+/// Owner, 2026-12-05: gpt-6.2-sol at the ultrafast tier. The embedded Codex
+/// source drops `literature_search_query` from a direct `web.run` declaration
+/// (`third_party/codex/patches/0004`); with that field the backend refuses the
+/// Echo's only search path (HTTP 400 "web.run is reserved").
+pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.2-sol";
 
 /// A fully validated result from a loader. Public fields may subsequently be mutated.
 #[derive(Debug, Clone, PartialEq, Eq)]

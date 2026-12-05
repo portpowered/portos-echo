@@ -58,9 +58,9 @@ impl ThreadSettings {
                 // Every catalog model is code-mode-only. `functions` is the pin's
                 // namespace for the caller's tools and `web` holds `web.run`, the
                 // only search path for these models: declared directly they need no
-                // code-mode host, which the Echo's install does not have. gpt-6.2-*
-                // reserve `web.run` and refuse a direct one (HTTP 400), so the
-                // bridge's default delegate model is gpt-6.1-sol.
+                // code-mode host, which the Echo's install does not have. The
+                // embedded source leaves `literature_search_query` out of a direct
+                // `web.run`, which gpt-6.2-* would otherwise refuse (HTTP 400).
                 "features.code_mode.direct_only_tool_namespaces": DIRECT_WITH_SEARCH,
                 "web_search": "live",
                 "skills.include_instructions": false,

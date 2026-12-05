@@ -55,11 +55,11 @@ def lower_bounds(expected):
                 tool['parameters']['properties']['duration_ms'].pop(bound)
 
 
-def reserves_web_run(model):
-    """gpt-6.2-* reserve web.run and the live backend refuses a direct
-    declaration of it (HTTP 400, measured with Codex 0.171.0, 2026-11-21).
-    gpt-6.1-sol, the bridge's default delegated model, accepts it and searches."""
-    return model.startswith('gpt-6.2-')
+def reserves_web_run(declaration):
+    """The live backend refuses a direct web.run that carries literature_search_query
+    (HTTP 400 "web.run is reserved"; gpt-6.2-sol, Codex 0.174.0, measured 2026-12-05).
+    The same declaration without that field is accepted and searches."""
+    return 'literature_search_query' in declaration['parameters']['properties']
 
 
 class Delegation:
@@ -171,7 +171,7 @@ class Delegation:
         # The bridge's catalog and, while search is on, the app server's
         # web.run extension are declared directly: web.run is the only search
         # path for a code-mode-only model on the Echo, which has no code-mode
-        # host for `exec`. A model that reserves web.run refuses the turn.
+        # host for `exec`. A web.run the backend reserves refuses the turn.
         names = [namespace['name'] + '.' + tool['name']
                  for namespace in namespaces for tool in namespace['tools']]
         description = namespaces[0]['tools'][0]['description']
@@ -186,7 +186,9 @@ class Delegation:
                      for tool in namespace['tools']]
         direct = [tool for tool in functions if 'functions.' + tool['name'] in declared]
         assert direct == expected, 'native direct catalog mismatch: ' + json.dumps(direct)
-        if 'web.run' in names and reserves_web_run(self.model):
+        self.native_declarations = {namespace['name'] + '.' + tool['name']: tool
+                                    for namespace in namespaces for tool in namespace['tools']}
+        if 'web.run' in names and reserves_web_run(self.native_declarations['web.run']):
             raise Reserved('web.run')
         # Search follows the bridge's own setting in both directions.
         assert ('web.run' in names) == (self.web_search != 'disabled'), 'direct search mismatch: ' + json.dumps(names)
@@ -195,8 +197,6 @@ class Delegation:
         assert not refused, 'a tool the bridge switches off reached the model: ' + json.dumps(refused)
         self.native_catalog = {'tools': names, 'nested': nested,
                                'extras': [name for name in names if name not in declared + ['web.run']]}
-        self.native_declarations = {namespace['name'] + '.' + tool['name']: tool
-                                    for namespace in namespaces for tool in namespace['tools']}
         return declared + (['web.run'] if self.web_search != 'disabled' else [])
 
     def check_output(self, output):
