@@ -27,6 +27,8 @@ pub(super) struct Dispatch {
     utterance: Utterance,
     held: bool,
     answer: Answer,
+    /// A completed turn handed final runner text back to the voice.
+    handed: bool,
     /// When the last running turn completed.
     resolved: Option<Instant>,
 }
@@ -43,8 +45,9 @@ impl Dispatch {
         }
     }
 
-    pub(super) fn completed(&mut self, now: Instant) {
+    pub(super) fn completed(&mut self, now: Instant, answered: bool) {
         self.turns = self.turns.saturating_sub(1);
+        self.handed |= answered;
         if self.turns == 0 {
             self.armed = false;
             self.resolved = Some(now);
@@ -70,12 +73,28 @@ impl Dispatch {
         self.resolved.filter(|_| !self.in_flight() && self.waiting())
     }
 
+    /// When every turn resolved with nothing handed back, after the voice
+    /// already spoke and went quiet. The voice owes no delegated answer, only
+    /// its own reaction to the empty hand-back, which it may never give.
+    #[must_use]
+    pub(super) fn quiet(&self) -> Option<Instant> {
+        self.resolved()
+            .filter(|_| self.held && !self.handed && self.utterance == Utterance::None)
+    }
+
+    /// The quiet voice gave no reaction: what it spoke was the whole answer.
+    pub(super) fn quiet_answered(&mut self) {
+        self.held = false;
+        self.answer = Answer::Delivered;
+    }
+
     /// The next reply starts clean but still owes each running turn its
     /// completion; an utterance after the reset is an answer, not a filler.
     pub(super) fn carried(&self) -> Self {
         Self {
             turns: self.turns,
             answer: self.answer,
+            handed: self.handed,
             resolved: self.resolved,
             ..Self::default()
         }
@@ -98,6 +117,7 @@ impl Dispatch {
         self.held = matches!(utterance, Utterance::Filler | Utterance::Settled);
         if !self.held {
             self.answer = Answer::Delivered;
+            self.handed = false;
         }
         !self.held
     }

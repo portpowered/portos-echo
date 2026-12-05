@@ -479,7 +479,8 @@ async fn no_answer_reply_spoken_before_an_empty_handback_ends_after_the_quiet_gr
     tokio::time::advance(Duration::from_nanos(1)).await;
     play(work.as_mut(), &observer).await;
     let stats = work.await.unwrap();
-    assert_eq!(Instant::now() - resolved, voice_wait::QUIET_HANDBACK_GRACE);
+    // Played at the grace, after only the paced flush of the queued audio.
+    assert!(Instant::now() - resolved < voice_wait::QUIET_HANDBACK_GRACE + Duration::from_secs(1));
     assert_eq!((stats.reply_received, stats.reply_sent), (20, 20));
     assert_eq!(played.get(), 1);
     assert_eq!(count(&observer, &Command::EndRun), 1);

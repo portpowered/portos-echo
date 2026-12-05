@@ -160,7 +160,7 @@ impl Run {
         listening: bool,
     ) -> SessionOutcome {
         let waiting = self.turn.dispatch.in_flight();
-        self.turn.dispatch.completed(now);
+        self.turn.dispatch.completed(now, answered);
         if self.turn.dispatch.in_flight() {
             return SessionOutcome::Applied;
         }
