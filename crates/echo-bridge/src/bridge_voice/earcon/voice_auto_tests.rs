@@ -99,39 +99,83 @@ async fn a_show_emotion_face_wins_over_thinking_which_resumes_after_it() {
     assert_eq!(receive.recv().await.unwrap(), UiState::Thinking);
 }
 
-/// The device's turn (2026-12-04, dots 1.6.0): delegated work, a reply,
-/// `show_emotion` angry for 8 s mid-reply, then the reply's gaps toggle the
-/// thinking face. Only angry reaches the screen until its deadline.
+fn drain(receive: &mut mpsc::Receiver<UiState>) -> Vec<UiState> {
+    std::iter::from_fn(|| receive.try_recv().ok()).collect()
+}
+
+fn shown_rows(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == "emotion.shown")
+        .map(|row| json!({"name":row["name"],"duration_ms":row["duration_ms"],"requested_ms":row["requested_ms"]}))
+        .collect()
+}
+
+/// The device's turn (2026-12-05, dots 1.6.0), in its order and at its
+/// times: delegated work, a first reply, more work, `show_emotion` angry for
+/// 8 s asked through the runner's tool, then the work ends, the reply speaks,
+/// pauses, completes and the turn ends, all before the face's deadline. Only
+/// angry reaches the screen until 8000 ms; then the screen shows the turn's
+/// end, never sooner.
 #[tokio::test(start_paused = true)]
 async fn a_face_asked_for_mid_reply_holds_through_thinking_and_speaking_until_its_deadline() {
+    use crate::bridge_voice::voice_tools::emotion::{Art, Faces};
+    use UiState::{Listening, Speaking, Thinking};
+    use std::time::Duration;
     let directory = tempfile::tempdir().unwrap();
-    let mut trace = Trace::open(&directory.path().join("trace"), "chatgpt").unwrap();
+    let path = directory.path().join("trace");
+    let mut trace = Trace::open(&path, "chatgpt").unwrap();
     let health = Health::offline();
     let (send, mut receive) = mpsc::channel(16);
     let mut screen = Screen::bind(None).await.unwrap();
     screen.presentation = Presentation::new(Some(send));
+    let faces = Faces::new(screen.presentation.clone(), trace.clone(), Art::Drawn(&["angry"]));
     let mut view = View::new(&screen, &health, &mut trace);
     view.observe(ServeNotice::Listening).unwrap();
-    work_starts(&mut view);
-    view.session(SessionNotice::Run(Notice::ReplyStarted)).unwrap();
-    let face = crate::bridge_runtime::bridge_screen::emotion::face("angry").unwrap();
-    let deadline = Instant::now() + std::time::Duration::from_millis(8_000);
-    assert!(screen.presentation.show_emotion(face.clone(), deadline).unwrap());
-    work_starts(&mut view);
-    view.session(SessionNotice::Run(Notice::ReplyStarted)).unwrap();
-    work_starts(&mut view);
-    let mut shown = Vec::new();
-    while let Ok(state) = receive.try_recv() {
-        shown.push(state);
+    // 537036 delegation.created and thinking on, 537738 a reply, 538317 work.
+    for (after, notice) in [
+        (0, Notice::Thinking),
+        (701, Notice::ReplyStarted),
+        (579, Notice::Thinking),
+    ] {
+        tokio::time::advance(Duration::from_millis(after)).await;
+        view.session(SessionNotice::Run(notice)).unwrap();
     }
-    assert_eq!(
-        shown,
-        [UiState::Listening, UiState::Thinking, UiState::Speaking, face.clone()]
-    );
-    tokio::time::advance(std::time::Duration::from_millis(7_999)).await;
-    screen.presentation.expire_emotion().unwrap();
-    assert!(receive.try_recv().is_err(), "angry holds until its deadline");
-    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    tokio::time::advance(Duration::from_millis(2_403)).await;
+    // 540720 item/tool/call show_emotion, 540723 emotion.shown angry.
+    assert!(!faces.call(&json!({"name":"angry","duration_ms":8000})).await.is_error);
+    let face = crate::bridge_runtime::bridge_screen::emotion::face("angry").unwrap();
+    assert_eq!(drain(&mut receive), [Listening, Thinking, Speaking, Thinking, face]);
+    // 2 s in (delegation.resolved 542359); 543518 thinking off as the reply
+    // speaks; 545666 reply.played as it pauses, completes and the turn ends;
+    // 6 s in; 1 ms before the deadline.
+    for (after, notice) in [
+        (2_000, None),
+        (795, Some(SessionNotice::Run(Notice::ReplyStarted))),
+        (2_148, Some(SessionNotice::Run(Notice::ReplyPaused))),
+        (0, Some(SessionNotice::ReplyCompleted(Stats::default()))),
+        (0, Some(SessionNotice::Completed(Stats::default()))),
+        (1_057, None),
+        (1_999, None),
+    ] {
+        tokio::time::advance(Duration::from_millis(after)).await;
+        if let Some(notice) = notice {
+            view.session(notice).unwrap();
+        }
+        screen.presentation.expire_emotion().unwrap();
+        assert!(drain(&mut receive).is_empty(), "angry holds");
+    }
+    tokio::time::advance(Duration::from_millis(1)).await;
     screen.presentation.advance_emotion().await.unwrap();
-    assert_eq!(receive.try_recv().unwrap(), UiState::Thinking);
+    let ready = UiState::Ready {
+        message: "Echo Live ready".into(),
+    };
+    assert_eq!(drain(&mut receive), [ready]);
+    drop(view);
+    assert_eq!(
+        shown_rows(&path),
+        [json!({"name":"angry","duration_ms":8000,"requested_ms":8000})]
+    );
 }

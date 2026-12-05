@@ -163,7 +163,7 @@ export const loaded = (page) =>
         video.firstFrame?.();
         video.dispatchEvent(new Event("seeked"));
     });
-const end = (page) =>
+export const end = (page) =>
     page.evaluate(() =>
         document
             .querySelector("video:not([hidden]):not([data-leaving])")

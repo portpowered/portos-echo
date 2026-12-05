@@ -1,7 +1,7 @@
 //! T3: `show_emotion` is offered with a served screen, projects a face the
 //! pack draws through the presentation, skips a face the pack has no clip
 //! for, refuses what it cannot show as a tool error, clamps its duration and
-//! traces the name only.
+//! traces the name with the duration asked for and the one shown.
 use super::*;
 use echo_agent_api::ToolHost;
 use echo_config::{BridgeConfig, ScreenConfig};
@@ -166,14 +166,29 @@ async fn t3_show_emotion_clamps_its_duration_into_the_cap() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn t3_show_emotion_traces_the_name_only() {
+async fn t3_show_emotion_traces_the_name_and_how_long_it_was_asked_for() {
+    // Device, 2026-12-05: a face asked for 8 s was gone within 6 s, and the
+    // row could not say whether the call asked for 8000 ms or for nothing.
     let world = world();
     world.faces.call(&json!({"name":"wink","duration_ms":3000})).await;
+    world.faces.call(&json!({"name":"angry"})).await;
+    world.faces.call(&json!({"name":"sad","duration_ms":60_000})).await;
     let rows = rows(&world.trace, "emotion.shown");
+    let fields =
+        |row: &Value| json!({"name":row["name"],"duration_ms":row["duration_ms"],"requested_ms":row["requested_ms"]});
     assert_eq!(
-        rows,
-        [json!({"event":"emotion.shown","elapsed_ms":rows[0]["elapsed_ms"],
-            "provider_auth_mode":"api_key","name":"wink"})]
+        rows[0],
+        json!({"event":"emotion.shown","elapsed_ms":rows[0]["elapsed_ms"],
+            "provider_auth_mode":"api_key","name":"wink","duration_ms":3000,"requested_ms":3000})
+    );
+    assert_eq!(
+        rows.iter().map(fields).collect::<Vec<_>>(),
+        [
+            json!({"name":"wink","duration_ms":3000,"requested_ms":3000}),
+            // No duration in the call: the default, and the row says so.
+            json!({"name":"angry","duration_ms":4000,"requested_ms":null}),
+            json!({"name":"sad","duration_ms":8000,"requested_ms":60_000}),
+        ]
     );
 }
 

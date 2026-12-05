@@ -246,11 +246,13 @@ name, or no page has loaded a pack yet, the screen keeps the pack's normal face.
 `"reason": "screen_busy"`. A skip is not an error, so the call goes on.
 
 An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
-face writes one `emotion.shown` trace row carrying only `name`. Each skipped face writes one
+face writes one `emotion.shown` trace row carrying `name`, the `duration_ms` it shows for, and the
+`requested_ms` the call asked for (null when it named none and got the default). Each skipped face writes one
 `emotion.skipped` row carrying only `name` and `reason`. The Live voice has no function tools at the
 pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
 the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
-place of speaking. A headless bridge offers no faces.
+place of speaking. The voice keeps how long the user asked for in its hand-off, and the runner passes it as
+`duration_ms`. A headless bridge offers no faces.
 
 While the runner works on a handed-off request, the screen shows the active pack's `thinking` state
 (owner, 2026-12-04). It is the existing Thinking presentation, not a separate face. The page draws it only

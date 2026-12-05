@@ -53,11 +53,11 @@ pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's lates
 /// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
 /// to the admitted voice prompt only while it offers `show_emotion`.
-pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud.
+pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."] On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud.
 User: Make an angry face! You: [delegate "Make an angry face!"] Grr!"#;
 
 /// The runner's half of the faces guidance, appended to its admitted prompt.
-pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face on the Echo's screen for a moment. When a hand-off only asks for a face, such as make an angry face or show a happy face, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer.";
+pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face on the Echo's screen for a moment. When a hand-off only asks for a face, such as make an angry face or show a happy face, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer.";
 
 /// Built-in delegated runner instructions for homes without a prompt file.
 pub const RUNNER_INSTRUCTIONS: &str = r"Client audio bridge
@@ -120,11 +120,14 @@ mod tests {
             "the user's joke, good news, or mock anger when they tease you",
             "Never on every turn, and a face never replaces speaking: still answer out loud.",
             r#"You: [delegate "Make an angry face!"]"#,
+            r#"Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."]"#,
         ] {
             assert!(LIVE_EMOTION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
         }
         for phrase in [
             "call show_emotion once with the closest name it lists, then finish with an empty reply",
+            // Device, 2026-12-05: a face asked for 8 s showed for the 4 s default.
+            "When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000.",
             "use it sparingly",
             "never on every turn",
             "A face never replaces your answer.",

@@ -20,7 +20,7 @@ use std::{sync::Arc, time::Duration};
 #[path = "voice_tools/connections.rs"]
 mod connections;
 #[path = "voice_tools/emotion.rs"]
-mod emotion;
+pub(super) mod emotion;
 #[path = "voice_tools/muse.rs"]
 mod muse;
 #[path = "voice_tools/runner_skills.rs"]
