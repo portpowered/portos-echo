@@ -53,6 +53,7 @@ impl Owner {
             phone_port: setup.phone_port,
             codex_port: setup.codex_port,
             timeout: setup.timeout,
+            poll: Duration::from_secs(5),
             address: Arc::new(move || Ok(address.clone())),
         };
         let (states, screen) = mpsc::channel(64);
