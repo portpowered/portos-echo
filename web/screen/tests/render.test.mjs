@@ -21,6 +21,7 @@ import "./packs/player.mjs";
 import "./packs/page.mjs";
 import "./packs/mouth.mjs";
 import "./packs/clock.mjs";
+import "./packs/stage.mjs";
 import "./a2ui/catalog.mjs";
 import "./a2ui/fullscreen.mjs";
 import "./connect/page.mjs";

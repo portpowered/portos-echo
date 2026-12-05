@@ -146,6 +146,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
         .as_ref()
         .map(|_| Account::new(options.host.mode, screen.presentation.clone(), trace.clone()));
     let recovery = account.clone().filter(|_| options.host.mode == LiveMode::Chatgpt);
+    screen.trace_stage(&trace);
     screen.supervise_actions(health.state.subscribe(), recovery.clone());
     let muse = open_muse(&options, &trace);
     let service = service.map(|host| host.with_muse(muse.clone()).with_trace(trace.clone()));

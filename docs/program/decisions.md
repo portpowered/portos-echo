@@ -164,6 +164,9 @@ The coordinator's agent made the remaining choices:
   carries the name, and an `emotion.skipped` row carries the name and the reason. Since 2026-12-05 the
   `emotion.shown` row also carries `duration_ms` and `requested_ms` (null when the call named none): a face
   asked for 8 s on the device ended early and the row could not say what the call asked for.
+  Since then the page also reports its pack stage as content-free `screen.stage` rows (requested, revealed,
+  held, failed, with the clip name): on the device the face then held for 8 s in the trace, but the camera
+  saw the idle face, and nothing said what the stage did.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
 - **Thinking.** The owner asked for `thinking` as a tenth face, and then said it should show on its own

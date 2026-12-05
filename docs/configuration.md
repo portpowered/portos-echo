@@ -248,7 +248,8 @@ name, or no page has loaded a pack yet, the screen keeps the pack's normal face.
 An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
 face writes one `emotion.shown` trace row carrying `name`, the `duration_ms` it shows for, and the
 `requested_ms` the call asked for (null when it named none and got the default). Each skipped face writes one
-`emotion.skipped` row carrying only `name` and `reason`. The Live voice has no function tools at the
+`emotion.skipped` row carrying only `name` and `reason`. What the page then puts on screen is in the
+`screen.stage` rows (see [screen packs](screen-packs.md#stage-reports)). The Live voice has no function tools at the
 pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
 the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
 place of speaking. The voice keeps how long the user asked for in its hand-off, and the runner passes it as

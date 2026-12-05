@@ -65,7 +65,16 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                     // Clip bytes are fetched ahead. Unless a test serves
                     // them, each clip keeps loading from its own URL.
                     window.clipRequests = [];
+                    // What the stage reports for the bridge's trace.
+                    window.stageReports = [];
                     window.fetch = async (url, options) => {
+                        if (url.includes("/_screen/stage")) {
+                            window.stageReports.push({
+                                url,
+                                body: JSON.parse(options.body),
+                            });
+                            return { status: 204 };
+                        }
                         if (/\.(webm|mp4)\?/.test(url)) {
                             window.clipRequests.push(
                                 new URL(url).pathname.split("/").at(-1),
@@ -128,6 +137,25 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                             return this.dataset.src;
                         },
                     });
+                    // A clip has no length unless a test gives it one, and
+                    // stands where it was last put.
+                    Object.defineProperty(
+                        HTMLMediaElement.prototype,
+                        "duration",
+                        { get: () => window.clipDuration ?? NaN },
+                    );
+                    Object.defineProperty(
+                        HTMLMediaElement.prototype,
+                        "currentTime",
+                        {
+                            get() {
+                                return this.position ?? 0;
+                            },
+                            set(value) {
+                                this.position = value;
+                            },
+                        },
+                    );
                     HTMLMediaElement.prototype.canPlayType = () =>
                         vp9 ? "probably" : "";
                     HTMLMediaElement.prototype.load = function () {};
@@ -137,13 +165,24 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                             ? Promise.reject(new Error("controlled"))
                             : Promise.resolve();
                     };
+                    // `firstFrame` presents the next frame to every callback
+                    // waiting for it, as a browser does.
                     HTMLVideoElement.prototype.requestVideoFrameCallback =
                         function (callback) {
-                            this.firstFrame = callback;
-                            return 1;
+                            this.frameCallbacks = [
+                                ...(this.frameCallbacks ?? []),
+                                callback,
+                            ];
+                            this.firstFrame = () => {
+                                const due = this.frameCallbacks;
+                                this.frameCallbacks = [];
+                                for (const run of due) run();
+                            };
+                            return this.frameCallbacks.length;
                         };
                     HTMLVideoElement.prototype.cancelVideoFrameCallback =
                         function () {
+                            this.frameCallbacks = [];
                             this.firstFrame = undefined;
                         };
                 },
