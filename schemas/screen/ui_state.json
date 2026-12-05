@@ -99,7 +99,7 @@
       ]
     },
     {
-      "description": "Device authorization instructions; expiry is nonnegative Unix seconds.",
+      "description": "Device authorization instructions; expiry is nonnegative Unix seconds.\n`verification_uri_complete` is the issuer's address with the code in\nit, when the issuer sends one; the page draws it, else\n`verification_uri`, as a QR code beside the code.",
       "type": "object",
       "properties": {
         "expires_at_unix": {
@@ -115,6 +115,9 @@
           "type": "string"
         },
         "verification_uri": {
+          "type": "string"
+        },
+        "verification_uri_complete": {
           "type": "string"
         }
       },

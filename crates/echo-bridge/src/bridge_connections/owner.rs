@@ -70,6 +70,8 @@ pub(crate) struct Connections {
     pub(super) save: SaveHook,
     pub(super) pending: Option<Attempt>,
     pub(super) attempts: u64,
+    /// The Port OS grant owner: connecting Port OS starts its link (`login.rs`).
+    pub(super) portos: Option<Arc<crate::bridge_mcp::Grant>>,
 }
 
 impl Connections {
@@ -83,6 +85,7 @@ impl Connections {
             save,
             pending: None,
             attempts: 0,
+            portos: None,
         }
     }
 
@@ -90,6 +93,12 @@ impl Connections {
     pub(crate) fn with_screen(mut self, presentation: Option<Presentation>, trace: Option<Trace>) -> Self {
         self.presentation = presentation;
         self.trace = trace;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_portos(mut self, grant: Option<Arc<crate::bridge_mcp::Grant>>) -> Self {
+        self.portos = grant;
         self
     }
 

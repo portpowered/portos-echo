@@ -58,6 +58,7 @@ type Shape = {
     readonly variants?: readonly Shape[];
     readonly literal?: string;
     readonly fields?: Readonly<Record<string, Shape>>;
+    readonly optional?: readonly string[];
     readonly array?: Shape;
     readonly type?: string;
 };
@@ -77,11 +78,14 @@ function validate(value: unknown, shape: Shape): unknown {
     if (shape.fields) {
         if (!value || typeof value !== "object" || Array.isArray(value))
             throw new Error("Expected object");
+        // An optional field is left out when absent; present, it is checked.
         return Object.fromEntries(
-            Object.entries(shape.fields).map(([key, field]) => [
-                key,
-                validate((value as Record<string, unknown>)[key], field),
-            ]),
+            Object.entries(shape.fields).flatMap(([key, field]) => {
+                const item = (value as Record<string, unknown>)[key];
+                return item === undefined && shape.optional?.includes(key)
+                    ? []
+                    : [[key, validate(item, field)]];
+            }),
         );
     }
     if (shape.array && Array.isArray(value))

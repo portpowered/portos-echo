@@ -93,7 +93,10 @@ fn client_provider_rejection(owner: &Runtime, directory: &std::path::Path) {
     assert_eq!(rejected[0]["provider_auth_mode"], "api_key");
 }
 
-async fn linked(mock: &Mock, directory: &std::path::Path) -> (Runtime, tokio::sync::mpsc::Receiver<UiState>) {
+pub(crate) async fn linked(
+    mock: &Mock,
+    directory: &std::path::Path,
+) -> (Runtime, tokio::sync::mpsc::Receiver<UiState>) {
     let pairing_file = directory.join("pair");
     std::fs::write(&pairing_file, "synthetic-owner").unwrap();
     let settings = Settings {

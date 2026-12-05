@@ -127,6 +127,7 @@ impl ScreenOperation {
             verification_uri,
             user_code,
             expires_at_unix,
+            ..
         }) = receipt.progress.try_recv()
         {
             *challenge = Some(PortosChallengeV2 {
@@ -250,6 +251,9 @@ async fn link(grant: &Grant, progress: mpsc::Sender<UiState>) -> Result<(), Auth
     let state = UiState::LinkCode {
         user_code: link.user_code.clone(),
         verification_uri: link.verification_uri.clone(),
+        // portos-auth's link instructions do not carry the issuer's complete
+        // address yet; the screen draws a QR of `verification_uri` instead.
+        verification_uri_complete: None,
         expires_at_unix: epoch.checked_add(link.expires_in).ok_or(AuthError::Protocol)?,
     };
     grant

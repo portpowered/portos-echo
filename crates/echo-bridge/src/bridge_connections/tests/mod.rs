@@ -1,9 +1,11 @@
 //! T3: the callback front (`front`), and the connections owner on a fake app
-//! server with the real front on ephemeral ports (`connect`, `manage`).
+//! server with the real front on ephemeral ports (`connect`, `manage`), and
+//! Port OS through the grant owner on the synthetic issuer (`portos`).
 mod connect;
 mod fake;
 mod front;
 mod manage;
+mod portos;
 
 /// The phone's port in the config crate is the firewall's open port.
 #[test]

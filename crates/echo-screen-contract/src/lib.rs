@@ -38,9 +38,15 @@ pub enum UiState {
     /// Microphone muted.
     Muted,
     /// Device authorization instructions; expiry is nonnegative Unix seconds.
+    /// `verification_uri_complete` is the issuer's address with the code in
+    /// it, when the issuer sends one; the page draws it, else
+    /// `verification_uri`, as a QR code beside the code.
     LinkCode {
         user_code: String,
         verification_uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        verification_uri_complete: Option<String>,
         expires_at_unix: u64,
     },
     /// Confirmation prompt correlated by its opaque identifier.

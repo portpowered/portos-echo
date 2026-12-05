@@ -6,6 +6,7 @@ import type { UiState } from "./model";
 import { formatExpiry } from "./expiry";
 
 type Connect = Extract<UiState, { state: "connect" }>;
+type LinkCode = Extract<UiState, { state: "link_code" }>;
 type ConnectDone = Extract<UiState, { state: "connect_done" }>;
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -64,6 +65,22 @@ export function qrSvg(url: string): SVGSVGElement | undefined {
     dark.setAttribute("fill", "#000");
     svg.append(light, dark);
     return svg;
+}
+
+/**
+ * A Port OS link code's QR, for its card: the issuer's address with the code
+ * in it when it sent one, else the address the user types the code at.
+ */
+export function linkQr(state: LinkCode): HTMLElement | undefined {
+    const svg = qrSvg(
+        state.verification_uri_complete ?? state.verification_uri,
+    );
+    if (!svg) return undefined;
+    svg.setAttribute("aria-label", "Link code");
+    const figure = document.createElement("div");
+    figure.className = "link-qr";
+    figure.append(svg);
+    return figure;
 }
 
 // The code keeps clear of any clock below it, whatever the pack's layout.

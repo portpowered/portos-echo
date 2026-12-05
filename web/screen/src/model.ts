@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 31559b57f13081f2e58c9538dafa5cbae629139b3f1aa1c5622d18abb67051b8
+// Schema SHA-256: 0b5aba7c511d8efb5a86474c8cc05c01a5f6fe6c2a90634d445966822ef7c124
 export type UiState =
     | { state: "ready"; message: string }
     | { state: "connecting" }
@@ -13,6 +13,7 @@ export type UiState =
           user_code: string;
           verification_uri: string;
           expires_at_unix: bigint;
+          verification_uri_complete?: string;
       }
     | {
           state: "approval";
@@ -108,7 +109,9 @@ export const models = {
                     user_code: { type: "string" },
                     verification_uri: { type: "string" },
                     expires_at_unix: { type: "u64" },
+                    verification_uri_complete: { type: "string" },
                 },
+                optional: ["verification_uri_complete"],
             },
             {
                 fields: {

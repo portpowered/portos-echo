@@ -22,6 +22,7 @@ import "./packs/mouth.mjs";
 import "./a2ui/catalog.mjs";
 import "./a2ui/fullscreen.mjs";
 import "./connect/page.mjs";
+import "./connect/link-code.mjs";
 import "./a2ui/text.mjs";
 import "./a2ui/clock.mjs";
 
