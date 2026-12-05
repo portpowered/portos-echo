@@ -179,7 +179,7 @@ export const hiddenSource = (page) =>
             .split("/")
             .at(-1),
     );
-const visible = (page) =>
+export const visible = (page) =>
     page
         .locator("video:not([hidden]):not([data-leaving])")
         .evaluate((node) => new URL(node.src).pathname.split("/").at(-1));

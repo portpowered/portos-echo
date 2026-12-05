@@ -8,7 +8,14 @@ import {
     UNCOVER_MAX_MS,
 } from "../../dist/lib/packs/mouth.js";
 import { decodeMouth } from "../../dist/lib/decoder.js";
-import { hiddenSource, loaded, manifest, packPage, send } from "./page.mjs";
+import {
+    hiddenSource,
+    loaded,
+    manifest,
+    packPage,
+    send,
+    visible,
+} from "./page.mjs";
 
 const batch = (sent, samples) =>
     decodeMouth(
@@ -472,6 +479,53 @@ test("pack page: a mouth set covers the speaking clip with the still for the sam
     await lipSync(page, run(90, "none", 20));
     await tick(page, 100);
     assert.equal((await mouth(page)).lips, false);
+});
+
+// dots 1.6.0's shape: its closed mouth is its rest still, its faces are emotes.
+const dots = {
+    ...mouthed,
+    character: {
+        ...mouthed.character,
+        emotes: {
+            angry: {
+                webm: "face-angry.webm",
+                mp4: "face-angry.mp4",
+                mode: "once",
+            },
+        },
+    },
+};
+
+test("pack page: a face asked for while she speaks shows with its first frame, not under her mouth", async (t) => {
+    const page = await packPage(t, dots);
+    await page.locator(".screen-pack").waitFor();
+    await send(page, 1, { state: "speaking" });
+    await tick(page, 100);
+    await loaded(page);
+    await lipSync(page, run(90, "none", 20));
+    await tick(page, 20);
+    assert.equal((await mouth(page)).shown, "mouth-open.png");
+    // The face goes up mid-reply: her mouth shuts over the speaking clip
+    // until the face's first frame is on the stage, then uncovers it.
+    await send(page, 2, {
+        state: "emotion",
+        name: "angry",
+        frames: ["(>_<)"],
+        frame_ms: 80,
+    });
+    assert.equal((await mouth(page)).shown, "rest.png");
+    await loaded(page);
+    assert.deepEqual(await mouth(page), {
+        lips: false,
+        stills: 4,
+        shown: null,
+    });
+    assert.equal(await visible(page), "face-angry.webm");
+    // The reply's lip sync goes on under the face and moves nothing.
+    await lipSync(page, run(90, "a", 20));
+    await tick(page, UNCOVER_MAX_MS);
+    assert.equal((await mouth(page)).lips, false);
+    assert.equal(await visible(page), "face-angry.webm");
 });
 
 test("pack page: a mouth set whose still cannot be decoded leaves the speaking clip", async (t) => {
