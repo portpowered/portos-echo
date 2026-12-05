@@ -32,11 +32,12 @@ pub(super) enum Prepared<T> {
 
 /// Every interface this Echo answers, with its configuration, for the
 /// route declaration (`transport::declaration`); never in a state report.
-pub(crate) fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface> {
+pub(crate) async fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface> {
+    let screen = screen.capabilities().await;
     [SPEAKER, SNAPSHOT, ASSISTANT_SESSION]
         .into_iter()
         .map(|interface| RouteInterface::new(interface, None))
-        .chain(screen.capabilities())
+        .chain(screen)
         .chain([RouteInterface::new(CONNECTIVITY, None)])
         .collect()
 }

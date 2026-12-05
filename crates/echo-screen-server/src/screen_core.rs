@@ -41,8 +41,9 @@ pub(crate) struct Core {
     pub pack_revision: u64,
     pub pack_publication: Option<([u8; 32], Option<String>)>,
     pub pack_identity: PackObservation,
-    /// The emotes of the active pack, observed with its identity.
-    pub pack_emotes: BTreeSet<String>,
+    /// The emotes of the active pack, observed with its identity; watchers
+    /// hear each change.
+    pub pack_emotes: watch::Sender<BTreeSet<String>>,
     current: Option<String>,
     /// The state `current` shows, so a clock change can show it again.
     state: Option<UiState>,
@@ -65,7 +66,7 @@ impl Core {
             seq: 0,
             pack_revision: 0,
             pack_identity: PackObservation::Unobserved,
-            pack_emotes: BTreeSet::new(),
+            pack_emotes: watch::channel(BTreeSet::new()).0,
             pack_publication: None,
             current: None,
             state: None,
@@ -79,7 +80,12 @@ impl Core {
     /// The active pack as a page now loads it: who it is and what it draws.
     pub(crate) fn observe_pack(&mut self, catalog: &crate::PackCatalog) {
         self.pack_identity = PackObservation::Current(catalog.identity());
-        self.pack_emotes = catalog.emotes();
+        let emotes = catalog.emotes();
+        self.pack_emotes.send_if_modified(|held| {
+            let changed = *held != emotes;
+            *held = emotes;
+            changed
+        });
     }
 
     pub fn authorized(&self, token: &str) -> bool {

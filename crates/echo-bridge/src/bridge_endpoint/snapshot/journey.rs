@@ -193,7 +193,7 @@ async fn unknown(gateway: &Gateway, id: &str) {
 fn attempts(mock: &Mock, id: &str) -> Vec<Request> {
     receipts(mock)
         .into_iter()
-        .filter(|request| request.json.as_ref().unwrap()["payload"]["requestId"] == id)
+        .filter(|request| request.correlation_token() == Some(id))
         .collect()
 }
 
@@ -260,10 +260,11 @@ fn report_count(mock: &Mock, state: &str) -> usize {
         .iter()
         .filter(|request| {
             request.json.as_ref().is_some_and(|body| {
-                body["header"]["name"] == "report-state"
+                let report = crate::bridge_endpoint::tests::projected(body);
+                body["header"]["name"] == "attribute-report"
                     && body["target"] == json!({"type":"ROUTE","value":DEVICE})
-                    && body["payload"]["assistant"] == json!({ "state": state })
-                    && body["payload"]["speaker"].is_null()
+                    && report["assistant"] == json!({ "state": state })
+                    && report["speaker"].is_null()
             })
         })
         .count()

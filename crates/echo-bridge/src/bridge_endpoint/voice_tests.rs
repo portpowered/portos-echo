@@ -353,11 +353,11 @@ pub(super) async fn outcome(mock: &Mock, id: &str) -> Value {
         if let Some(reply) = receipts(mock)
             .into_iter()
             .filter_map(|receipt| receipt.json)
-            .find(|body| body["payload"]["requestId"] == id)
+            .find(|body| body["context"]["correlationToken"] == id)
         {
             assert_eq!(reply["target"]["value"], DEVICE);
             assert_no_refusals(mock);
-            let mut payload = reply["payload"].clone();
+            let mut payload = super::projected(&reply);
             let fields = payload.as_object_mut().unwrap();
             fields.remove("requestId");
             fields.remove("sampledAtMs");
@@ -367,7 +367,8 @@ pub(super) async fn outcome(mock: &Mock, id: &str) -> Value {
     }
 }
 
-/// The first report payload whose value at `pointer` is `expected`.
+/// The first report (as [`super::projected`] reads a message) whose value at
+/// `pointer` is `expected`.
 pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Value {
     loop {
         if let Some(body) = mock
@@ -378,11 +379,10 @@ pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Val
             .iter()
             .filter(|request| request.path == "/messages")
             .filter_map(|request| request.json.as_ref())
-            .find(|body| body["payload"].pointer(pointer) == Some(expected))
+            .find(|body| super::projected(body).pointer(pointer) == Some(expected))
         {
-            assert_eq!(body["header"]["name"], "report-state");
             assert_eq!(body["target"]["value"], DEVICE);
-            return body["payload"].clone();
+            return super::projected(body);
         }
         tokio::task::yield_now().await;
     }

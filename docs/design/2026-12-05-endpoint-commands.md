@@ -29,10 +29,15 @@ with
 
 ```json
 {"associatedPluginRouteId": "<deviceId>", "externalId": "<deviceId>",
- "name": {"type": "PLAIN", "value": "<device name>"}, "pluginProfileId": "assistant-display",
- "ontologicalTypes": ["VOICE_ASSISTANT", "CAMERA"], "manufacturer": {"type": "PLAIN", "value": "Amazon"},
- "model": {"type": "PLAIN", "value": "<model>"}, "interfaces": [{"name", "version": "1.0", "configuration?"}]}
+ "name": {"type": "PLAIN", "value": "<device name>"}, "ontologicalTypes": ["VOICE_ASSISTANT"],
+ "manufacturer": {"type": "PLAIN", "value": "Amazon"}, "model": {"type": "PLAIN", "value": "<model>"},
+ "interfaces": [{"name", "version": "1.0", "configuration?"}]}
 ```
+
+A websocket plugin endpoint has no default capabilities: it declares the interfaces it supports, and Port OS sends a
+command or admits an event only for an interface the route lists. The Echo is a `VOICE_ASSISTANT`; the display is a
+capability (`generative-ui`, `facial-expression`), not a type. The route names no `pluginProfileId`: the one constant
+`wire::PLUGIN_PROFILE_ID` is `None` until Port OS settles on a generic profile id or on none.
 
 Interfaces, in order: `speaker`, `snapshot`, `assistant-session`, `generative-ui`, `facial-expression` (the last two
 only with a screen), `connectivity`. `name` is the canonical namespace. Only `generative-ui` and `facial-expression`
@@ -78,8 +83,11 @@ A reply goes to `/messages` with `context.correlationToken` set to the command's
 
 State and events carry no correlation token: an `attribute-report` of `volume`, `muted`, `assistant-session` `state`,
 `session-id` and `origin`, and `expression` (a face a command showed reaching its end reports `NEUTRAL`), and the
-`assistant-session/session-ended` event. An attribute is `{namespace, name, value: {"value": ...}, timeOfSample}`;
-while idle, `session-id` and `origin` are listed in `unavailableAttributes`.
+`assistant-session/session-ended` event, which Port OS admits only because the route lists `assistant-session`. An
+attribute is `{namespace, name, value: {"value": ...}, timeOfSample}`. No report lists `unavailableAttributes` (Port OS
+takes them only on a correlated read): an attribute the Echo cannot observe is left out, so `session-id` and `origin`
+go only while a session is active, and `state` stays the truth. Reachability is not reported: Port OS derives it from
+the device gateway connection.
 
 ### Error table
 
@@ -161,7 +169,8 @@ trace `emotion.cleared`). A face the active pack does not draw is refused `NOT_S
 back is refused `BUSY`; the trace keeps `emotion.skipped` with the reason as the voice tool does. When a face a command
 showed reaches its end, the bridge sends an uncorrelated attribute report `expression` `{"value": "NEUTRAL"}`; a face
 NEUTRAL ended reports nothing more. A command answers with the correlated attribute report `expression`
-`{"value": "HAPPY"}`. Configuration: `{supportedExpressions: [...]}`, all eleven, NEUTRAL last.
+`{"value": "HAPPY"}`. Configuration: `{supportedExpressions: [...]}`, only the faces the active pack draws, NEUTRAL
+last; Port OS refuses an undeclared face with 422, so a pack change that adds or drops a face re-sends the declaration.
 
 ## Migration from echo-show
 

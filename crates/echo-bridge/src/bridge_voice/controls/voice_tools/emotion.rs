@@ -16,8 +16,8 @@ use crate::{
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_server::EmoteArt;
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::time::Instant;
+use std::{collections::BTreeSet, time::Duration};
+use tokio::{sync::watch, time::Instant};
 
 pub(crate) const TOOL: &str = "show_emotion";
 /// How long a face shows when the call names no duration.
@@ -64,6 +64,20 @@ impl Faces {
             presentation,
             trace,
             art,
+        }
+    }
+
+    /// Whether the screen can draw the face `name` now.
+    pub(crate) async fn draws(&self, name: &str) -> bool {
+        self.art.draws(name).await
+    }
+
+    /// Wakes each time the faces the screen draws change; none for a fixed set.
+    pub(crate) async fn art_changes(&self) -> Option<watch::Receiver<BTreeSet<String>>> {
+        match &self.art {
+            Art::Pack(art) => Some(art.changes().await),
+            #[cfg(test)]
+            Art::Drawn(_) => None,
         }
     }
 

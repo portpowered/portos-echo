@@ -31,6 +31,7 @@ use futures_util::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -114,18 +115,36 @@ impl ScreenCommands {
     }
 
     /// The screen's route interfaces with their configurations, none headless.
-    pub(super) fn capabilities(&self) -> Vec<RouteInterface> {
+    /// Port OS refuses a face the route does not list, so the faces are the
+    /// ones the active pack draws now, and `NEUTRAL`.
+    pub(super) async fn capabilities(&self) -> Vec<RouteInterface> {
         let ui = self.a2ui.as_ref().map(|a2ui| {
             let configuration = Configuration::GenerativeUi(generative_ui(a2ui.maps_offered()).configuration());
             RouteInterface::new(GENERATIVE_UI, Some(configuration))
         });
-        let faces = self.faces.as_ref().map(|_| {
-            let configuration = Configuration::FacialExpression(FacialExpressionConfiguration {
-                supported_expressions: Expression::ALL.to_vec(),
-            });
-            RouteInterface::new(FACIAL_EXPRESSION, Some(configuration))
-        });
+        let mut faces = None;
+        if let Some(art) = &self.faces {
+            let mut supported_expressions = Vec::new();
+            for expression in Expression::ALL {
+                match expression.face() {
+                    Some(name) if !art.draws(name).await => {}
+                    _ => supported_expressions.push(expression),
+                }
+            }
+            let configuration =
+                Configuration::FacialExpression(FacialExpressionConfiguration { supported_expressions });
+            faces = Some(RouteInterface::new(FACIAL_EXPRESSION, Some(configuration)));
+        }
         ui.into_iter().chain(faces).collect()
+    }
+
+    /// Wakes each time the faces the screen draws change, so the route
+    /// declares them again; none headless or for a fixed set.
+    pub(super) async fn art_changes(&self) -> Option<watch::Receiver<BTreeSet<String>>> {
+        match &self.faces {
+            Some(faces) => faces.art_changes().await,
+            None => None,
+        }
     }
 
     /// `NEUTRAL`, each time a face a command showed reaches its end.

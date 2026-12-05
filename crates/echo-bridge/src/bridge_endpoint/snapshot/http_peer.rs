@@ -307,7 +307,7 @@ async fn observe_timeout(gateway: &Gateway, mock: &Mock, app: &mut Peer) -> Stri
         reply
             .json
             .as_ref()
-            .is_some_and(|body| body["payload"]["requestId"] == "native-timeout")
+            .is_some_and(|body| body["context"]["correlationToken"] == "native-timeout")
     }));
     advance(Duration::from_millis(1)).await;
     assert_eq!(app.event("cancel").await, json!({"captureId":stale}));

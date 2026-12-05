@@ -23,7 +23,8 @@ pub(in crate::bridge_endpoint) struct Declared<'a> {
 
 impl Declared<'_> {
     /// Send the declaration unless Port OS already accepted this one. Only an
-    /// answered post records it; anything else is sent again on the next connection.
+    /// answered post records it; anything else, a refusal included (traced
+    /// with its HTTP status), is sent again on the next connection.
     pub(in crate::bridge_endpoint) async fn declare(
         &self,
         device_id: &str,
@@ -40,6 +41,7 @@ impl Declared<'_> {
         let encoded = message
             .encode()
             .filter(|_| wire::declaration_within_bounds(&message, interfaces));
+        let mut http_status = None;
         let outcome = match encoded {
             None => "refused",
             Some(bytes) => {
@@ -54,11 +56,15 @@ impl Declared<'_> {
                         },
                         Delivery::Unrouted => "unrouted",
                         Delivery::Expired => "expired",
+                        Delivery::Refused { status } => {
+                            http_status = Some(status);
+                            "refused"
+                        }
                     }
                 }
             }
         };
-        let fields = json!({ "outcome": outcome, "interfaces": interfaces.len() });
+        let fields = json!({ "outcome": outcome, "interfaces": interfaces.len(), "http_status": http_status });
         note(trace, "endpoint.declared", fields);
     }
 }

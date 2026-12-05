@@ -2,8 +2,10 @@
 //! any upgrade with a Bearer is accepted, and a token without the auth-link
 //! claim (or no longer current) is closed at once with 4403. The device's text
 //! `ping` is answered with `pong`, and every command frame sent to the device
-//! opens one `requestId` that a single report may answer, unless the test says
-//! no caller waits for it.
+//! opens its `header.id` for one correlated reply, unless the test says no
+//! caller waits for it. Port OS opens a command only for an interface the
+//! route declared (`EndpointState::open_command`); a frame for any other is
+//! still delivered, so the bridge's own checks run, but opens nothing.
 use echo_mcp_auth::mock::{Mock, State};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::{
@@ -37,11 +39,12 @@ pub(super) struct Gateway {
     disconnect: Arc<Notify>,
     failures: Arc<AtomicUsize>,
     unwaited: Unwaited,
+    issuer: Arc<Mutex<State>>,
     task: JoinHandle<()>,
 }
 
 pub(super) type Pings = Arc<Mutex<Vec<Instant>>>;
-/// Command ids no caller waits for: their frames open no `requestId`.
+/// Command ids no caller waits for: their frames open no reply.
 type Unwaited = Arc<Mutex<std::collections::BTreeSet<String>>>;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -85,7 +88,24 @@ impl Gateway {
             disconnect,
             failures,
             unwaited,
+            issuer: mock.state.clone(),
             task,
+        }
+    }
+
+    /// Wait until the bridge's route declaration is in, as a caller sees the
+    /// route before it sends a command.
+    pub(super) async fn declared(&self) {
+        let declared = || {
+            let state = self.issuer.lock().unwrap();
+            state
+                .endpoint
+                .declared_routes
+                .values()
+                .any(|interfaces| !interfaces.is_empty())
+        };
+        while !declared() {
+            tokio::task::yield_now().await;
         }
     }
 
@@ -202,17 +222,17 @@ impl Peer {
         }
     }
 
-    /// Every command id a caller waits for may be answered once.
+    /// Every command id a caller waits for may be answered once, when the
+    /// route declared the command's interface.
     fn open_request(&self, frame: &Message) {
         let Message::Text(text) = frame else { return };
         let Ok(command) = serde_json::from_str::<serde_json::Value>(text.as_str()) else {
             return;
         };
-        if let Some(id) = command["header"]["id"].as_str()
-            && !self.unwaited.lock().unwrap().contains(id)
-        {
-            self.issuer.lock().unwrap().endpoint.open_requests.insert(id.into());
-        }
+        let awaited = command["header"]["id"]
+            .as_str()
+            .is_some_and(|id| !self.unwaited.lock().unwrap().contains(id));
+        let _undeclared = self.issuer.lock().unwrap().endpoint.open_command(&command, awaited);
     }
 }
 

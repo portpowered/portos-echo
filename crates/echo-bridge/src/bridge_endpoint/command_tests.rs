@@ -385,7 +385,9 @@ pub(super) fn command(name: &str, id: &str, device_id: &str, body: &Value) -> Va
     })
 }
 
+/// Send one command frame once the route is declared, as Port OS would.
 pub(super) async fn send(gateway: &Gateway, frame: &Value) {
+    gateway.declared().await;
     gateway.frames.send(Message::text(frame.to_string())).await.unwrap();
 }
 

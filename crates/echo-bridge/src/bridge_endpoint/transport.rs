@@ -25,7 +25,10 @@ use portos_device::{
     REPLY_WINDOW, Routes,
 };
 use serde_json::json;
-use std::time::{Duration, UNIX_EPOCH};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, UNIX_EPOCH},
+};
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
     time::Instant,
@@ -105,6 +108,24 @@ struct Served<'a> {
 }
 
 impl Served<'_> {
+    /// Declare the route's interfaces as they are now, unless Port OS has this one.
+    async fn declare(&self, outbox: &Outbox<'_>) {
+        let interfaces = commands::capabilities(&self.transport.screen).await;
+        self.declared
+            .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
+            .await;
+    }
+
+    /// Declare again on each change of the faces the screen draws; never ends.
+    async fn redeclare(&self, changes: Option<watch::Receiver<BTreeSet<String>>>, outbox: &Outbox<'_>) {
+        if let Some(mut changes) = changes {
+            while changes.changed().await.is_ok() {
+                self.declare(outbox).await;
+            }
+        }
+        std::future::pending().await
+    }
+
     /// The report's one generic route message.
     fn report(&self, report: Report) -> Option<Vec<u8>> {
         wire::message(self.device_id, &report).encode()
@@ -112,7 +133,8 @@ impl Served<'_> {
 
     /// Report the full state on connect, whenever it changes and once the
     /// route is found; each report is stamped when it is sent. A report Port
-    /// OS could not route yet is sent again with the next change or route.
+    /// OS could not route yet, or refused, is sent again with the next change,
+    /// route or refresh.
     /// It runs only inside one live gateway connection: Port OS marks the
     /// device by its socket, so no state report goes out while disconnected.
     async fn report_state(&self, outbox: &Outbox<'_>) {
@@ -129,7 +151,8 @@ impl Served<'_> {
                 let delivery = outbox
                     .deliver(self.report(stamped), Instant::now() + REPLY_WINDOW)
                     .await;
-                sent = (delivery != Delivery::Unrouted).then_some(report);
+                let delivered = matches!(delivery, Delivery::Answered | Delivery::Expired);
+                sent = delivered.then_some(report);
                 reported = Instant::now();
             }
             // Reports address the deviceId, so a quiet connection still
@@ -145,14 +168,17 @@ impl Served<'_> {
 }
 
 impl Device for Served<'_> {
-    /// Declare the route first (only when the declaration changed), then report state.
+    /// Declare the route first (only when the declaration changed), then report
+    /// state. The faces the active pack draws are declared again whenever they
+    /// change, since Port OS refuses a face the route does not list.
     fn connected<'a>(&'a self, outbox: &'a Outbox<'a>) -> Job<'a> {
         Box::pin(async move {
-            let interfaces = commands::capabilities(&self.transport.screen);
-            self.declared
-                .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
-                .await;
-            self.report_state(outbox).await;
+            let changes = self.transport.screen.art_changes().await;
+            self.declare(outbox).await;
+            tokio::select! {
+                () = self.report_state(outbox) => {}
+                () = self.redeclare(changes, outbox) => {}
+            }
         })
     }
 

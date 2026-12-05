@@ -340,7 +340,7 @@ async fn a_face_that_times_out_reports_neutral_and_one_ended_early_does_not() {
     use futures_util::StreamExt;
     let world = world().await;
     let mut timeouts = Box::pin(world.screen.timeouts());
-    let short = json!({"expression":"WINK","durationMs":500});
+    let short = json!({"expression":"HAPPY","durationMs":500});
     world.send(FACIAL_EXPRESSION, "show-expression", short).await;
     let started = Instant::now();
     let ended = timeouts.next().await.unwrap();
@@ -369,7 +369,7 @@ async fn a_face_that_times_out_reports_neutral_and_one_ended_early_does_not() {
 #[tokio::test]
 async fn a_headless_bridge_refuses_and_declares_nothing() {
     let headless = ScreenCommands::default();
-    assert_eq!(headless.capabilities(), Vec::new());
+    assert_eq!(headless.capabilities().await, Vec::new());
     let show = json!({"surfaceId":"dinner","a2ui":card("dinner")});
     for (interface, name, body) in [
         (GENERATIVE_UI, "show-surface", show),
@@ -429,7 +429,7 @@ async fn get_components_answers_every_descriptor_from_the_catalogs() {
 #[tokio::test]
 async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
     let world = world().await;
-    let capabilities = commands::capabilities(&world.screen);
+    let capabilities = commands::capabilities(&world.screen).await;
     assert!(capability::within_bounds(&capabilities));
     let capabilities = serde_json::to_value(capabilities).unwrap();
     let interfaces = "speaker snapshot assistant-session generative-ui facial-expression connectivity";
@@ -462,8 +462,8 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
     assert!(ui.get("components").is_none());
     assert_eq!(
         capabilities[4]["configuration"],
-        json!({"supportedExpressions":
-            ["HAPPY","SAD","ANGRY","SURPRISED","LAUGHING","LOVE","CONFUSED","SLEEPY","WINK","THINKING","NEUTRAL"]})
+        json!({"supportedExpressions":["HAPPY","NEUTRAL"]}),
+        "only the faces the pack draws, and NEUTRAL"
     );
 }
 

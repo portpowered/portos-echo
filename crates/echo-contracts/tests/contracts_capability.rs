@@ -104,20 +104,16 @@ fn the_declaration_is_one_route_with_its_interfaces_inside_64_kib() {
     assert!(sent.get("context").is_none(), "a declaration answers nothing");
     let route = &sent["payload"]["routes"][0];
     assert_eq!(
-        (
-            &route["associatedPluginRouteId"],
-            &route["externalId"],
-            &route["pluginProfileId"]
-        ),
-        (
-            &json!(identity.device_id),
-            &json!(identity.device_id),
-            &json!("assistant-display")
-        )
+        (&route["associatedPluginRouteId"], &route["externalId"]),
+        (&json!(identity.device_id), &json!(identity.device_id))
+    );
+    assert!(
+        route.get("pluginProfileId").is_none(),
+        "the interfaces say what it answers"
     );
     assert_eq!(route["name"], json!({"type":"PLAIN","value":"Hall Echo"}));
     assert_eq!(route["manufacturer"], json!({"type":"PLAIN","value":"Amazon"}));
-    assert_eq!(route["ontologicalTypes"], json!(["VOICE_ASSISTANT", "CAMERA"]));
+    assert_eq!(route["ontologicalTypes"], json!(["VOICE_ASSISTANT"]));
     assert_eq!(
         route["interfaces"][0],
         json!({"name":format!("{CAPABILITY_PREFIX}speaker"),"version":"1.0"})
@@ -138,7 +134,7 @@ fn a_declaration_over_64_kib_or_with_a_bad_route_id_is_refused() {
     };
     let mut huge = ui();
     huge.catalog_ids = vec!["urn:synthetic:catalog"; 8];
-    huge.supported_components = (0..32).map(|index| &*format!("{index:0>64}").leak()).collect();
+    huge.supported_components = (0..32).map(|index| &*format!("{index:0>64}").leak()).collect(); // lint-rules: allow-literal a padded format spec, not a host
     let heavy = [RouteInterface::new(
         "generative-ui",
         Some(Configuration::GenerativeUi(huge)),

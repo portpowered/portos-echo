@@ -180,13 +180,13 @@ pub(super) async fn state_reports(mock: &Mock, count: usize) -> Vec<Option<u16>>
             .iter()
             .filter(|request| request.path == "/messages")
             .filter_map(|request| Some((request.status, request.json.clone()?)))
-            .filter(|(_, body)| body["payload"]["requestId"].is_null())
+            .filter(|(_, body)| body["header"]["name"] == "attribute-report" && body["context"].is_null())
             .collect();
         if reports.len() >= count {
             for (_, body) in &reports {
-                assert_eq!(body["header"]["name"], "report-state");
-                assert_eq!(body["payload"]["assistant"], json!({"state":"IDLE"}));
-                assert!(body["payload"]["sampledAtMs"].is_i64());
+                let report = super::projected(body);
+                assert_eq!(report["assistant"], json!({"state":"IDLE"}));
+                assert!(report["sampledAtMs"].is_i64());
             }
             return reports.into_iter().map(|(status, _)| status).collect();
         }

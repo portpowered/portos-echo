@@ -21,8 +21,13 @@ pub const ERROR_DISPATCH: &str = "error-dispatch";
 pub const ROUTE_DISCOVERY: &str = "route-discovery";
 pub const ROUTE_DISCOVERY_REPORT: &str = "route-discovery-report";
 pub const SESSION_ENDED: &str = "session-ended";
-/// The route's profile in the Port OS Device plugin.
-pub const PLUGIN_PROFILE_ID: &str = "assistant-display";
+/// The route's profile in the Port OS Device plugin, if any. A websocket
+/// plugin endpoint has no default capabilities: the declared interfaces say
+/// what it answers, so the route declares no profile until Port OS settles
+/// on a generic one.
+pub const PLUGIN_PROFILE_ID: Option<&str> = None;
+/// The route's type; the display is a capability, not a type.
+pub const ONTOLOGICAL_TYPES: [&str; 1] = ["VOICE_ASSISTANT"];
 pub const MANUFACTURER: &str = "Amazon";
 /// Port OS refuses a larger route declaration.
 pub const MAX_DECLARATION_BYTES: usize = 65_536;
@@ -160,11 +165,11 @@ fn snapshot_response(snapshot: &SnapshotReply, sampled: Option<&str>) -> Value {
 }
 
 /// The route's attributes in this report, each `{namespace, name, version,
-/// value: {value}, sampledAt?}`. Without an active session the session id and
-/// origin are listed unavailable.
+/// value: {value}, sampledAt?}`. Port OS refuses `unavailableAttributes` on
+/// any report but a correlated read, so an attribute the Echo cannot observe
+/// is left out: the session id and origin go only with an active session.
 fn item(route: &str, report: &Report, sampled: Option<&str>) -> Value {
     let mut attributes = Vec::new();
-    let mut unavailable = Vec::new();
     let mut push = |interface: &str, name: &str, value: Value| {
         let mut attribute = json!({
             "namespace": format!("{CAPABILITY_PREFIX}{interface}"), "name": name, "version": VERSION,
@@ -186,17 +191,9 @@ fn item(route: &str, report: &Report, sampled: Option<&str>) -> Value {
     }) = &report.assistant
     {
         push(ASSISTANT_SESSION, "state", json!(state));
-        match (session_id, origin) {
-            (Some(id), Some(origin)) => {
-                push(ASSISTANT_SESSION, "session-id", json!(id));
-                push(ASSISTANT_SESSION, "origin", json!(origin));
-            }
-            _ => {
-                for name in ["session-id", "origin"] {
-                    let namespace = format!("{CAPABILITY_PREFIX}{ASSISTANT_SESSION}");
-                    unavailable.push(json!({ "namespace": namespace, "name": name, "version": VERSION }));
-                }
-            }
+        if let (Some(id), Some(origin)) = (session_id, origin) {
+            push(ASSISTANT_SESSION, "session-id", json!(id));
+            push(ASSISTANT_SESSION, "origin", json!(origin));
         }
     }
     if let Some(ExpressionState { value }) = report.expression {
@@ -205,9 +202,6 @@ fn item(route: &str, report: &Report, sampled: Option<&str>) -> Value {
     let mut item = Map::new();
     item.insert("associatedPluginRouteId".into(), json!(route));
     item.insert("attributes".into(), Value::Array(attributes));
-    if !unavailable.is_empty() {
-        item.insert("unavailableAttributes".into(), Value::Array(unavailable));
-    }
     Value::Object(item)
 }
 
@@ -223,16 +217,18 @@ pub struct RouteIdentity<'a> {
 #[must_use]
 pub fn declaration(identity: RouteIdentity<'_>, interfaces: &[RouteInterface]) -> Message {
     let plain = |value: &str| json!({ "type": "PLAIN", "value": value });
-    let route = json!({
+    let mut route = json!({
         "associatedPluginRouteId": identity.device_id,
         "externalId": identity.device_id,
         "name": plain(identity.device_name),
-        "pluginProfileId": PLUGIN_PROFILE_ID,
-        "ontologicalTypes": ["VOICE_ASSISTANT", "CAMERA"],
+        "ontologicalTypes": ONTOLOGICAL_TYPES,
         "manufacturer": plain(MANUFACTURER),
         "model": plain(identity.model),
         "interfaces": interfaces,
     });
+    if let Some(profile) = PLUGIN_PROFILE_ID {
+        route["pluginProfileId"] = json!(profile);
+    }
     Message::new(
         identity.device_id,
         ROUTE_DISCOVERY,
