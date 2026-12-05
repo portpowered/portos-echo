@@ -169,17 +169,17 @@ test("a2ui fullscreen: covering states and the bridge's close restore the pack; 
     await a2ui(page, pictures());
     await rendered(page, 1);
     assert.deepEqual(parts(await measure(page)), HIDDEN);
-    // An emote steps the surface aside: the face is whole for it.
+    // A native card steps the surface aside: the face is whole for it. An
+    // emote no longer does (owner 2026-12-05, ./side.mjs).
     await send(page, 1, {
-        state: "emotion",
-        name: "wave",
-        frames: ["old"],
-        frame_ms: 10,
+        state: "error",
+        message: "Something went wrong",
+        relink: false,
     });
     await page.locator(".pack-surface[hidden]").waitFor({ state: "attached" });
     const covered = await measure(page);
-    assert.deepEqual(parts(covered), ["visible", "visible", "visible"]);
-    assert.deepEqual(covered.clock, face.clock);
+    assert.equal(parts(covered)[0], "visible");
+    assert.deepEqual(covered.stage, face.stage);
     await send(page, 2, { state: "ready", message: "Ready" });
     await page.locator(".pack-surface:not([hidden])").waitFor();
     assert.deepEqual((await measure(page)).surface, SCREEN);

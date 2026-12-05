@@ -1,7 +1,9 @@
 /* The open A2UI surface (design 2026-12-02-a2ui-screen.md, section 4.3).
-   The page sets its rectangle; the face shrinks to a badge in the top-left
-   corner while it is open. A picture, video or map takes the whole screen
-   instead (the last rules). The pack's colours arrive as the A2UI custom
+   The page sets its rectangle (place.ts). On the side (owner 2026-12-05) it
+   takes the pack's right-side card slot and the face stays full size on the
+   left; on the whole screen the face shrinks to a badge in the top-left
+   corner. A picture, video or map takes the whole screen instead (the last
+   rules). The pack's colours arrive as the A2UI custom
    properties on .pack-surface; text is at least 20 px, titles 28 px. */
 .pack-surface {
     --a2ui-color-background: #101827;
@@ -57,6 +59,11 @@
 .pack-surface[hidden] {
     display: none;
 }
+/* Not shown until it is placed: a side card that does not fit moves to the
+   whole screen before anyone sees it cut off. */
+.pack-surface.surface-measuring {
+    visibility: hidden;
+}
 /* The Echo's Text variants (src/a2ui/text.ts): web_core draws h1 to h3 at the
    2xl, xl and l sizes above; strong is body text in bold, for an unread email. */
 .pack-surface .a2ui-text-strong {
@@ -110,7 +117,7 @@
     line-height: 1;
     touch-action: manipulation;
 }
-.surface-open .pack-stage {
+.surface-open:not(.surface-side) .pack-stage {
     position: fixed !important;
     left: 12px !important;
     top: 12px !important;
@@ -125,8 +132,111 @@
    boxes and keep ticking, so they are back at once, with the current time,
    when the surface closes or a covering state steps it aside. The surface
    takes their space (place.ts); the gear stays. */
-.surface-open > :is(.pack-clock, .pack-date, .home-clock) {
+.surface-open:not(.surface-side) > :is(.pack-clock, .pack-date, .home-clock),
+.surface-over-clock > :is(.pack-clock, .pack-date, .home-clock) {
     visibility: hidden !important;
+}
+/* Beside a side surface the face keeps its size, moved left of the slot and
+   made smaller only when it would not fit there (place.ts). A side surface
+   hides the clock and the date only when it meets them, as a native card
+   does (layout.ts). */
+.surface-side .pack-stage {
+    position: fixed !important;
+    left: var(--side-face-x) !important;
+    top: var(--side-face-y) !important;
+    width: var(--side-face-width) !important;
+    height: var(--side-face-height) !important;
+    transform: none !important;
+}
+/* A side card: a short list of tiles. Each Card is a tile with the pack's
+   surface fill, a rounded edge and even spacing; the root, a list in it and
+   its tiles fill the slot's height, so three tiles share it evenly and five
+   still fit the Echo's slot, above the captions band. A tile's lines sit
+   close (1.2) and are cut sideways only, so no descender is clipped. The
+   first part keeps clear of the close button. */
+.pack-surface[data-placed="side"] {
+    --a2ui-card-margin: 0;
+    --a2ui-card-padding: 4px 14px;
+    --a2ui-card-border-radius: 14px;
+    --a2ui-card-box-shadow: none;
+    --a2ui-card-border: none;
+    --a2ui-list-padding: 0;
+    --a2ui-list-gap: 6px;
+    --a2ui-column-gap: 6px;
+    --a2ui-row-gap: 12px;
+    --a2ui-icon-size: 32px;
+    --a2ui-icon-color: var(--a2ui-text-caption-color);
+    max-height: none;
+    padding: 8px 12px 16px 16px;
+}
+.pack-surface[data-placed="side"] .a2ui-card {
+    --a2ui-column-gap: 0;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-card
+    :is(a2ui-basic-row, a2ui-basic-column) {
+    min-width: 0;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-card
+    a2ui-basic-row
+    > a2ui-basic-text
+    > .a2ui-text {
+    line-height: 1.2;
+    overflow-x: clip;
+    overflow-y: visible;
+}
+.pack-surface[data-placed="side"] > a2ui-surface {
+    display: flex;
+    flex-direction: column;
+}
+.pack-surface[data-placed="side"] > a2ui-surface > a2ui-basic-column,
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-list,
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-list
+    > .a2ui-list,
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-list
+    > .a2ui-list
+    > .a2ui-list-item-none,
+.pack-surface[data-placed="side"] .a2ui-list-item-none > a2ui-card,
+.pack-surface[data-placed="side"]
+    .a2ui-list-item-none
+    > a2ui-card
+    > .a2ui-card {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-list-item-none
+    > a2ui-card
+    > .a2ui-card {
+    justify-content: center;
+}
+.pack-surface[data-placed="side"] > a2ui-surface > * > :first-child,
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > *
+    > a2ui-basic-text:first-child
+    > * {
+    margin-inline-end: 52px;
+}
+/* On the side the close button is a little smaller, so it stays beside the
+   title, above the first tile. */
+.pack-surface[data-placed="side"] > .surface-close {
+    top: 6px;
+    right: 6px;
+    width: 44px;
+    height: 44px;
+    font-size: 28px;
 }
 /* A picture, a video or a map takes the whole screen (owner request
    2026-12-04). While one of our catalog's full-bleed components is the open

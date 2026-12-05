@@ -4,7 +4,7 @@
 use super::Reason;
 use echo_screen_contract::a2ui::{
     Component, CreateSurface, Kind, ServerMessage, UpdateComponents, UpdateDataModel,
-    page::{MediaReason, MediaState},
+    page::{MediaReason, MediaState, Placement},
     values::Dynamic,
 };
 use serde_json::{Map, Value};
@@ -82,6 +82,11 @@ impl Surface {
 
     pub(super) fn catalog(&self) -> Option<&str> {
         self.header.catalog_id.as_deref()
+    }
+
+    /// Where its `createSurface` asked it to go; checked before it was kept.
+    pub(super) fn placement(&self) -> Placement {
+        Placement::of(&self.header).unwrap_or_default()
     }
 
     pub(super) fn components(&self) -> &[Component] {

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 5
 status: accepted
 ---
 
@@ -42,7 +42,9 @@ not change.
 - **Page reports.** The page reports what it did with A2UI `action` messages whose names start with `echo.`:
   `echo.rendered`, `echo.close`, `echo.media` (`playing`, `paused`, `resumed`, `ended`) and `echo.gallery`
   (`index`). The bridge handles them and never passes them to a model; an agent-authored action may not use the
-  prefix. The page's own error codes are `EMBED_REFUSED` and `RENDER_FAILED`.
+  prefix. The page's own error codes are `EMBED_REFUSED` and `RENDER_FAILED`. Amended 2026-12-05 (owner): a
+  `createSurface` may ask where it sits with `metadata.extensions.echo_placement` (`side`, `full` or `auto`,
+  checked at send time), and the page answers with `echo.placed` (`side`, `full`, `overflow` or `no_slot`).
 - **Schemas.** The published A2UI 1.0 JSON schemas are the wire's schema. The crate does not generate its own
   schema snapshots for these types; the page validates with `@a2ui/web_core`, which carries the same schemas.
 

@@ -179,12 +179,16 @@ const button = (id, label, name) => [
     text(id + "_label", label),
 ];
 
+/** Both surfaces take the whole screen, as their references show them. */
+const FULL = { extensions: { echo_placement: "full" } };
+
 export function recipe(current = 0) {
     return {
         version: "1.0",
         createSurface: {
             surfaceId: "recipe",
             catalogId: BASIC,
+            metadata: FULL,
             dataModel: { current: "Now: " + STEPS[current] },
             components: [
                 {
@@ -226,6 +230,7 @@ export function pictures(id = "pandas") {
         createSurface: {
             surfaceId: id,
             catalogId: BASIC,
+            metadata: FULL,
             dataModel: { caption: "Red pandas" },
             components: [
                 {

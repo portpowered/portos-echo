@@ -1,5 +1,7 @@
 //! T1: A2UI 1.0 envelopes, both catalogs and the send-time checks, with no transport.
-use echo_screen_contract::a2ui::page::{GalleryMoved, Media, MediaReason, MediaState, PageReport};
+use echo_screen_contract::a2ui::page::{
+    GalleryMoved, Media, MediaReason, MediaState, PageReport, Placed, PlacedAt, Placement,
+};
 use echo_screen_contract::a2ui::validate::{self, Code, Offer};
 use echo_screen_contract::a2ui::{self, ClientMessage, Component, ServerMessage, component::NAMES};
 use serde::{Serialize, de::DeserializeOwned};
@@ -285,4 +287,56 @@ fn page_reports_are_reserved_actions() {
     ] {
         assert!(matches!(read(report(name, &context)), Some(Err(_))), "{name}");
     }
+}
+
+/// Where a surface sits rides in A2UI's own extension slot (owner 2026-12-05):
+/// absent is auto, side, full and auto pass, anything else is refused, and
+/// other extension keys are the page's to ignore. The page answers where it
+/// put the surface as `echo.placed`.
+#[test]
+fn placement_rides_in_create_surface_metadata() {
+    let with = |metadata: Value| -> ServerMessage {
+        serde_json::from_value(json!({"version": "1.0", "createSurface": {"surfaceId": "s",
+            "catalogId": a2ui::BASIC_CATALOG_ID, "metadata": metadata}}))
+        .unwrap_or_else(|error| unreachable!("fixture: {error}"))
+    };
+    let placement = |message: &ServerMessage| match message {
+        ServerMessage::CreateSurface(create) => Placement::of(create),
+        _ => unreachable!("a createSurface"),
+    };
+    let none = with(json!({}));
+    assert_eq!(placement(&none), Ok(Placement::Auto));
+    assert_eq!(code(&none, MAP), None);
+    for (value, expected) in [
+        ("side", Placement::Side),
+        ("full", Placement::Full),
+        ("auto", Placement::Auto),
+    ] {
+        let message = with(json!({"extensions": {"echo_placement": value, "other_key": [1]}}));
+        assert_eq!(placement(&message), Ok(expected));
+        assert_eq!(expected.as_str(), value);
+        assert_eq!(code(&message, MAP), None);
+    }
+    for value in [json!("sideways"), json!(1), json!(null)] {
+        let message = with(json!({"extensions": {"echo_placement": value}}));
+        assert!(placement(&message).is_err(), "{value}");
+        assert_eq!(code(&message, MAP), Some((Code::Value, "echo_placement".into())));
+    }
+    let read = |context: &Value| match report("echo.placed", context) {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    };
+    let placed = PageReport::Placed(PlacedAt {
+        placement: Placed::Overflow,
+    });
+    assert_eq!(read(&json!({"placement": "overflow"})), Some(Ok(placed.clone())));
+    assert_eq!(placed.name(), "echo.placed");
+    assert_eq!(
+        placed.context(),
+        json!({"placement": "overflow"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+    );
+    assert!(matches!(read(&json!({"placement": "left"})), Some(Err(_))));
 }

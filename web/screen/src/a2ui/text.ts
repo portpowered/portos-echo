@@ -47,3 +47,15 @@ export function echoTextComponents(): Drawn[] {
             : entry,
     );
 }
+
+/** The basic catalog without `openUrl`, the screen has no browser, and with
+ *  the Echo's Text variants. */
+export function screenCatalog() {
+    const functions = [...basicCatalog.functions]
+        .filter(([name]) => name !== "openUrl")
+        .map(([, implementation]) => implementation);
+    return basicCatalog.copyWith({
+        functions,
+        components: echoTextComponents(),
+    });
+}
