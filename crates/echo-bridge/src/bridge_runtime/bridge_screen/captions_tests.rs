@@ -51,11 +51,15 @@ const JA_WORDS: [&str; 10] = ["今日", "家", "寿司", "食べ", "きょう", 
 async fn until(sink: &Sink, count: usize) {
     for _ in 0..10_000 {
         if sink.count() >= count {
-            return;
+            break;
         }
         tokio::task::yield_now().await;
     }
-    panic!("the screen has {} events, not {count}", sink.count());
+    assert!(
+        sink.count() >= count,
+        "the screen has {} events, not {count}",
+        sink.count()
+    );
 }
 
 /// An English reply, then a Japanese one that closes the first one's row.
