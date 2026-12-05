@@ -11,7 +11,7 @@ use echo_contracts::secret::Secret;
 use echo_mcp_auth::{AuthOptions, LinkClient, mock::Mock};
 use echo_screen_contract::settings_v1::PromptTextsV1;
 use gateway_test_peer::Gateway;
-pub(super) use projection::projected;
+pub(super) use gateway_test_peer::projection::projected;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tokio::{
@@ -24,8 +24,6 @@ use tokio::{
 mod command_tests;
 #[path = "gateway_test_peer.rs"]
 mod gateway_test_peer;
-#[path = "projection_tests.rs"]
-mod projection;
 #[path = "pairing/relink_witness.rs"]
 mod relink_tests;
 #[path = "setup_tests.rs"]

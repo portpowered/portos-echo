@@ -188,11 +188,12 @@ with an `Idempotency-Key`. The route's id and `externalId` are the pairing devic
 the generic `device`, its type `VOICE_ASSISTANT`, and it names its interfaces by canonical id at
 version 1.0 (`speaker`, `snapshot`, `assistant-session`, `generative-ui` and `facial-expression`
 with a screen, and `connectivity`). Only `generative-ui` (the screen, at arm's length) and
-`facial-expression` (the faces the active screen pack draws) carry a configuration. It sends the declaration again only when it changes, and keeps the hash of
-the accepted one in `portos-endpoint/route.json` next to `registration.json`. Each command is
-answered with its interface's declared response (or `control-routes-provider/error-dispatch`)
-carrying `context.correlationToken`, the frame's id. State goes out as uncorrelated attribute
-reports, and a session's end as `assistant-session/session-ended`.
+`facial-expression` (the faces the active screen pack draws) carry a configuration. It sends the
+declaration again only when it changes, and keeps the hash of the accepted one in
+`portos-endpoint/route.json` next to `registration.json`. Each command is answered with its
+interface's declared response (or `control-routes-provider/error-dispatch`) carrying
+`context.correlationToken`, the frame's id. State goes out as uncorrelated attribute reports, and a
+session's end as `assistant-session/session-ended`.
 
 An Echo paired for the retired echo-show plugin is migrated on start: the bridge copies
 `portos-endpoint/registration.json` to `registration.echo-show.json` (never deleted), clears the

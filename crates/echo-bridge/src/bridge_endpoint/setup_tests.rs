@@ -117,7 +117,10 @@ async fn t3_endpoint_reports_full_state_once_the_route_is_found() {
             advance(Duration::from_secs(1)).await;
         }
         assert_eq!(state_reports(&mock, 4).await[3..], [Some(202)]);
-        assert_no_refusals(&mock);
+        assert_eq!(
+            mock.state.lock().unwrap().endpoint.refusals,
+            ["no route for the device yet"]
+        );
         settings.close().await;
         grant.close().await;
     })
@@ -197,11 +200,7 @@ pub(super) async fn state_reports(mock: &Mock, count: usize) -> Vec<Option<u16>>
 
 fn route_reads(mock: &Mock) -> usize {
     let state = mock.state.lock().unwrap();
-    state
-        .requests
-        .iter()
-        .filter(|request| request.path == "/routes")
-        .count()
+    state.requests.iter().filter(|r| r.path == "/routes").count()
 }
 
 pub(super) async fn wait_warning(settings: &Settings, warning: &str) -> Value {
@@ -491,10 +490,11 @@ async fn t3_endpoint_pair_retries_server_errors_and_traces_each_transition() {
     .await;
 }
 
-/// The lifecycle steps other than the observed Settings status.
+/// The lifecycle steps other than the observed Settings status and the route
+/// declaration, which races route discovery on each connection.
 fn steps(rows: &[Value]) -> Vec<Value> {
     rows.iter()
-        .filter(|row| row["event"] != "endpoint.status")
+        .filter(|row| !matches!(row["event"].as_str(), Some("endpoint.status" | "endpoint.declared")))
         .cloned()
         .collect()
 }

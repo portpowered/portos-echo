@@ -23,9 +23,9 @@ registration record keeps. It carries no capabilities; the route declaration doe
 ## The route declaration
 
 After pairing's token refresh and before the bridge reports ready, the bridge sends one `route-discovery-report` to
-`POST /messages` with an `Idempotency-Key` (the gateway outbox's, kept across retries): `{header: {namespace: "port1/systems/zero/capability-interfaces/route-discovery", name:
-"route-discovery-report", version: "1.0", id}, target: {type: ROUTE, value: deviceId}, payload: {routes: [route]}}`
-with
+`POST /messages` with an `Idempotency-Key` (the gateway outbox's, kept across retries): `{header: {namespace:
+"port1/systems/zero/capability-interfaces/route-discovery", name: "route-discovery-report", version: "1.0", id}, target:
+{type: ROUTE, value: deviceId}, payload: {routes: [route]}}` with
 
 ```json
 {"associatedPluginRouteId": "<deviceId>", "externalId": "<deviceId>", "pluginProfileId": "device",
@@ -42,10 +42,10 @@ allows every interface and type the Port OS Device plugin knows and implies no i
 `messages` and `attributes`, so the route answers the interface's full set.
 
 Interfaces, in order: `speaker`, `snapshot`, `assistant-session`, `generative-ui`, `facial-expression` (the last two
-only with a screen), `connectivity`. `name` is the canonical id, `port1/systems/zero/capability-interfaces/<name>`, version "1.0"; an interface the Echo does
-not implement is left out. Only `generative-ui` and `facial-expression`
-carry a configuration. Built by `bridge_endpoint::commands::capabilities` and `echo_contracts::endpoint::wire::
-declaration`; sent by `bridge_endpoint::transport::declaration`.
+only with a screen), `connectivity`. `name` is the canonical id, `port1/systems/zero/capability-interfaces/<name>`,
+version "1.0"; an interface the Echo does not implement is left out. Only `generative-ui` and `facial-expression` carry
+a configuration. Built by `bridge_endpoint::commands::capabilities` and
+`echo_contracts::endpoint::wire::declaration`; sent by `bridge_endpoint::transport::declaration`.
 
 Bounds, checked before sending (`wire::declaration_within_bounds`, unit-tested against the builder): the route id
 matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`; each interface once; the generative-ui configuration within Port
