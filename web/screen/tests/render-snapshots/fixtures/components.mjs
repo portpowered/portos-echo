@@ -215,6 +215,8 @@ const PARTS = {
 // Lists with pictures (owner 2026-12-05): rows of a thumbnail beside words,
 // explicit and from a template over the data model, and picks (Buttons) with
 // a picture. Generic names; one picture never loads and one item has none.
+// The templated list binds its picture and name with A2UI 1.0's `path` and
+// its detail with web_core's `@path`: the page reads both.
 const pic = (fill) => svg(160, 120, fill);
 /** A picture that never loads: these bytes are no PNG. */
 export const BROKEN = "data:image/png;base64,AAAA";
@@ -276,7 +278,7 @@ const LISTS = {
         {
             id: "tileImage",
             component: "Image",
-            url: { "@path": "image" },
+            url: { path: "image" },
             description: { "@path": "name" },
         },
         {
@@ -288,7 +290,7 @@ const LISTS = {
             id: "tileName",
             component: "Text",
             variant: "strong",
-            text: { "@path": "name" },
+            text: { path: "name" },
         },
         {
             id: "tileDetail",
@@ -298,7 +300,9 @@ const LISTS = {
         },
     ],
 };
-const DATA = { "Templated list with pictures": { items: PLACES } };
+/** The templated list's items: a picture, one that fails, and none. */
+export const TEMPLATED = [PLACES[0], PLACES[2], PLACES[3]];
+const DATA = { "Templated list with pictures": { items: TEMPLATED } };
 
 /** Our catalog's components, each the root of its surface. */
 const MEDIA = {

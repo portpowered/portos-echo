@@ -128,6 +128,7 @@ for (const [name, cases] of Object.entries(SHEETS))
             renders.push(await shoot(page, `${name}-${slug}`));
         }
         for (const line of findings) console.log(line);
-        await matchReference(name, await sheet(renders));
+        // The side card's sheets are in references/a2ui/.
+        await matchReference(name, await sheet(renders), "a2ui/");
         assert.deepEqual(findings, []);
     });

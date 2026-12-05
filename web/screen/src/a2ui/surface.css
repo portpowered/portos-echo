@@ -308,9 +308,11 @@
    alike, explicit or from a template: only where the surface has an Image
    whose url resolves; a row without one keeps no box and no gap. An Image
    beside words (in a Row, a Button or a list item of its own) is a thumbnail
-   by its variant: 64 px square by default and for smallFeature, an avatar a
-   56 px circle, an icon 32 px, a larger feature 128x96. An Image in a Column
-   of a Card or a list item runs across it, 140 px tall. Each is a fixed box
+   by its variant (owner: bigger pictures): 96 px square by default and for
+   smallFeature, 120 px for a larger feature, an avatar a 72 px circle, an
+   icon 32 px. An Image in a Column of a Card or a list item is the card's
+   header: across it, 180 px tall on the side and 220 px on the whole
+   screen, its top corners rounded. Each is a fixed box
    in a placeholder fill, the picture cropped into it, so nothing moves when
    it loads; one that fails stays an empty box (surface.ts marks it). */
 .pack-surface
@@ -325,8 +327,8 @@
     display: block;
     flex: none;
     box-sizing: border-box;
-    width: var(--echo-image-width, 64px);
-    height: var(--echo-image-height, 64px);
+    width: var(--echo-image-width, 96px);
+    height: var(--echo-image-height, 96px);
     min-height: 0;
     border-radius: var(--echo-image-radius, 10px);
     overflow: hidden;
@@ -343,7 +345,15 @@
     a2ui-basic-column
     > a2ui-image {
     --echo-image-width: 100%;
-    --echo-image-height: 140px;
+    --echo-image-height: 180px;
+    --echo-image-radius: 10px 10px 0 0;
+}
+.pack-surface:where([data-placed="full"])
+    > a2ui-surface
+    :where(a2ui-card, .a2ui-list-item-none, .a2ui-list > li)
+    a2ui-basic-column
+    > a2ui-image {
+    --echo-image-height: 220px;
 }
 .pack-surface
     > a2ui-surface
@@ -355,16 +365,16 @@
             .a2ui-image-header
         )
     ) {
-    --echo-image-width: 128px;
-    --echo-image-height: 96px;
+    --echo-image-width: 120px;
+    --echo-image-height: 120px;
 }
 .pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-smallFeature) {
-    --echo-image-width: 64px;
-    --echo-image-height: 64px;
+    --echo-image-width: 96px;
+    --echo-image-height: 96px;
 }
 .pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-avatar) {
-    --echo-image-width: 56px;
-    --echo-image-height: 56px;
+    --echo-image-width: 72px;
+    --echo-image-height: 72px;
     --echo-image-radius: 50%;
 }
 .pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-icon) {
@@ -431,7 +441,7 @@
     box-sizing: border-box;
     width: 100%;
     margin: 0;
-    padding: 6px 12px;
+    padding: 2px 12px 2px 2px;
     text-align: start;
 }
 /* A check-mark Icon draws nothing (basic/icon.ts) and takes no room. */

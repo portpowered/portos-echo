@@ -39,8 +39,9 @@ snapshots check by numbers. The tests named after each check assert it; the rest
 11. **Native controls.** A date or a time reads as words or "Pick a date" / "Pick a time", never "mm/dd/yyyy" or
     "--:-- --"; audio shows its own play button, seek bar and time, not the browser's small controls. *(side.mjs)*
 12. **Pictures in a list.** A picture appears only where the surface has an `Image`. Beside words it is a fixed
-    thumbnail (64 px by default), centred on its row; one that fails keeps its empty box, an item without one has no
-    box and no gap, and a pick with a picture runs across the card. *(images.mjs)*
+    thumbnail (96 px by default), centred on its row; in a card's Column it is the card's header, 180 px tall on the
+    side and 220 px on the whole screen. One that fails keeps its empty box, an item without one has no box and no
+    gap, a pick with a picture runs across the card, and three pictured rows fit the side card. *(images.mjs)*
 
 ## Components
 

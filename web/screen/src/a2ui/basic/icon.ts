@@ -74,10 +74,13 @@ const CHECKS = new Set(
     ].map((path) => path.replace(/\s+/g, "")),
 );
 
-/** Whether an `{svgPath}` icon is a check mark. */
-function isCheck(name: unknown): boolean {
+/** Whether an `{svgPath}` icon is a check mark or draws nothing at all (an
+ *  icon name the catalog lacks becomes an empty path, basic/ingest.ts). */
+function blank(name: unknown): boolean {
     const path = (name as { svgPath?: unknown } | null)?.svgPath;
-    return typeof path === "string" && CHECKS.has(path.replace(/\s+/g, ""));
+    if (typeof path !== "string") return false;
+    const bare = path.replace(/\s+/g, "");
+    return !bare || CHECKS.has(bare);
 }
 
 /** The outline drawn for an icon `name`; none for a name not drawn here. */
@@ -108,7 +111,7 @@ export class EchoIcon extends (A2uiIcon.element as IconBase) {
 
     override render(): unknown {
         const props = this.controller.props;
-        if (props && isCheck(props.name)) return nothing;
+        if (props && blank(props.name)) return nothing;
         if (!props || typeof props.name !== "string") return super.render();
         const path = iconPath(props.name);
         if (!path) return nothing;

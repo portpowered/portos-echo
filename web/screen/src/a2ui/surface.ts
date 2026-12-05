@@ -30,6 +30,7 @@ import {
     type Placing,
 } from "./layout/place";
 import { screenCatalog } from "./text";
+import { ingest } from "./basic/ingest";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 import {
     VERSION,
@@ -370,8 +371,9 @@ export function mountA2ui(
     function received(event: MessageEvent<string>): void {
         if (disposed) return;
         let message: Body;
+        let dropped = 0;
         try {
-            message = JSON.parse(event.data) as Body;
+            ({ message, dropped } = ingest(JSON.parse(event.data) as Body));
         } catch {
             return;
         }
@@ -389,6 +391,11 @@ export function mountA2ui(
                 ? capture(open.node, open.view)
                 : undefined;
         processor.processMessages(message as never);
+        // Icon names the catalog lacks, drawn as nothing: a count only.
+        if (dropped && open)
+            open.node.dataset.droppedIcons = String(
+                Number(open.node.dataset.droppedIcons ?? 0) + dropped,
+            );
         void check(before);
     }
     // A reopened stream replays the open surface; start from none, and ask
