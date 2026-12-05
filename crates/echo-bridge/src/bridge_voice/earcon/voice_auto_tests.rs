@@ -98,3 +98,40 @@ async fn a_show_emotion_face_wins_over_thinking_which_resumes_after_it() {
     screen.advance_emotion().await.unwrap();
     assert_eq!(receive.recv().await.unwrap(), UiState::Thinking);
 }
+
+/// The device's turn (2026-12-04, dots 1.6.0): delegated work, a reply,
+/// `show_emotion` angry for 8 s mid-reply, then the reply's gaps toggle the
+/// thinking face. Only angry reaches the screen until its deadline.
+#[tokio::test(start_paused = true)]
+async fn a_face_asked_for_mid_reply_holds_through_thinking_and_speaking_until_its_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut trace = Trace::open(&directory.path().join("trace"), "chatgpt").unwrap();
+    let health = Health::offline();
+    let (send, mut receive) = mpsc::channel(16);
+    let mut screen = Screen::bind(None).await.unwrap();
+    screen.presentation = Presentation::new(Some(send));
+    let mut view = View::new(&screen, &health, &mut trace);
+    view.observe(ServeNotice::Listening).unwrap();
+    work_starts(&mut view);
+    view.session(SessionNotice::Run(Notice::ReplyStarted)).unwrap();
+    let face = crate::bridge_runtime::bridge_screen::emotion::face("angry").unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_millis(8_000);
+    assert!(screen.presentation.show_emotion(face.clone(), deadline).unwrap());
+    work_starts(&mut view);
+    view.session(SessionNotice::Run(Notice::ReplyStarted)).unwrap();
+    work_starts(&mut view);
+    let mut shown = Vec::new();
+    while let Ok(state) = receive.try_recv() {
+        shown.push(state);
+    }
+    assert_eq!(
+        shown,
+        [UiState::Listening, UiState::Thinking, UiState::Speaking, face.clone()]
+    );
+    tokio::time::advance(std::time::Duration::from_millis(7_999)).await;
+    screen.presentation.expire_emotion().unwrap();
+    assert!(receive.try_recv().is_err(), "angry holds until its deadline");
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    screen.presentation.advance_emotion().await.unwrap();
+    assert_eq!(receive.try_recv().unwrap(), UiState::Thinking);
+}
