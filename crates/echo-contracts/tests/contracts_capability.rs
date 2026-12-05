@@ -107,9 +107,9 @@ fn the_declaration_is_one_route_with_its_interfaces_inside_64_kib() {
         (&route["associatedPluginRouteId"], &route["externalId"]),
         (&json!(identity.device_id), &json!(identity.device_id))
     );
-    assert!(
-        route.get("pluginProfileId").is_none(),
-        "the interfaces say what it answers"
+    assert_eq!(
+        route["pluginProfileId"], "device",
+        "the generic profile implies no interfaces"
     );
     assert_eq!(route["name"], json!({"type":"PLAIN","value":"Hall Echo"}));
     assert_eq!(route["manufacturer"], json!({"type":"PLAIN","value":"Amazon"}));

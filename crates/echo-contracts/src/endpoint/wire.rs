@@ -21,11 +21,11 @@ pub const ERROR_DISPATCH: &str = "error-dispatch";
 pub const ROUTE_DISCOVERY: &str = "route-discovery";
 pub const ROUTE_DISCOVERY_REPORT: &str = "route-discovery-report";
 pub const SESSION_ENDED: &str = "session-ended";
-/// The route's profile in the Port OS Device plugin, if any. A websocket
-/// plugin endpoint has no default capabilities: the declared interfaces say
-/// what it answers, so the route declares no profile until Port OS settles
-/// on a generic one.
-pub const PLUGIN_PROFILE_ID: Option<&str> = None;
+/// The route's profile in the Port OS Device plugin: the generic `device`
+/// profile, an upper bound that allows every interface and type the plugin
+/// knows and implies none. A websocket plugin endpoint has no default
+/// capabilities; the declared interfaces say what it answers.
+pub const PLUGIN_PROFILE_ID: &str = "device";
 /// The route's type; the display is a capability, not a type.
 pub const ONTOLOGICAL_TYPES: [&str; 1] = ["VOICE_ASSISTANT"];
 pub const MANUFACTURER: &str = "Amazon";
@@ -217,18 +217,16 @@ pub struct RouteIdentity<'a> {
 #[must_use]
 pub fn declaration(identity: RouteIdentity<'_>, interfaces: &[RouteInterface]) -> Message {
     let plain = |value: &str| json!({ "type": "PLAIN", "value": value });
-    let mut route = json!({
+    let route = json!({
         "associatedPluginRouteId": identity.device_id,
         "externalId": identity.device_id,
+        "pluginProfileId": PLUGIN_PROFILE_ID,
         "name": plain(identity.device_name),
         "ontologicalTypes": ONTOLOGICAL_TYPES,
         "manufacturer": plain(MANUFACTURER),
         "model": plain(identity.model),
         "interfaces": interfaces,
     });
-    if let Some(profile) = PLUGIN_PROFILE_ID {
-        route["pluginProfileId"] = json!(profile);
-    }
     Message::new(
         identity.device_id,
         ROUTE_DISCOVERY,

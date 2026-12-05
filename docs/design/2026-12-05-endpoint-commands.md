@@ -23,12 +23,12 @@ registration record keeps. It carries no capabilities; the route declaration doe
 ## The route declaration
 
 After pairing's token refresh and before the bridge reports ready, the bridge sends one `route-discovery-report` to
-`POST /messages`: `{header: {namespace: "port1/systems/zero/capability-interfaces/route-discovery", name:
+`POST /messages` with an `Idempotency-Key` (the gateway outbox's, kept across retries): `{header: {namespace: "port1/systems/zero/capability-interfaces/route-discovery", name:
 "route-discovery-report", version: "1.0", id}, target: {type: ROUTE, value: deviceId}, payload: {routes: [route]}}`
 with
 
 ```json
-{"associatedPluginRouteId": "<deviceId>", "externalId": "<deviceId>",
+{"associatedPluginRouteId": "<deviceId>", "externalId": "<deviceId>", "pluginProfileId": "device",
  "name": {"type": "PLAIN", "value": "<device name>"}, "ontologicalTypes": ["VOICE_ASSISTANT"],
  "manufacturer": {"type": "PLAIN", "value": "Amazon"}, "model": {"type": "PLAIN", "value": "<model>"},
  "interfaces": [{"name", "version": "1.0", "configuration?"}]}
@@ -36,11 +36,14 @@ with
 
 A websocket plugin endpoint has no default capabilities: it declares the interfaces it supports, and Port OS sends a
 command or admits an event only for an interface the route lists. The Echo is a `VOICE_ASSISTANT`; the display is a
-capability (`generative-ui`, `facial-expression`), not a type. The route names no `pluginProfileId`: the one constant
-`wire::PLUGIN_PROFILE_ID` is `None` until Port OS settles on a generic profile id or on none.
+capability (`generative-ui`, `facial-expression`), not a type. The route names the generic `device` profile
+(`wire::PLUGIN_PROFILE_ID`, the one constant), which Port OS defines in portos-monolith PR 2860: an upper bound that
+allows every interface and type the Port OS Device plugin knows and implies no interface. Each interface leaves out
+`messages` and `attributes`, so the route answers the interface's full set.
 
 Interfaces, in order: `speaker`, `snapshot`, `assistant-session`, `generative-ui`, `facial-expression` (the last two
-only with a screen), `connectivity`. `name` is the canonical namespace. Only `generative-ui` and `facial-expression`
+only with a screen), `connectivity`. `name` is the canonical id, `port1/systems/zero/capability-interfaces/<name>`, version "1.0"; an interface the Echo does
+not implement is left out. Only `generative-ui` and `facial-expression`
 carry a configuration. Built by `bridge_endpoint::commands::capabilities` and `echo_contracts::endpoint::wire::
 declaration`; sent by `bridge_endpoint::transport::declaration`.
 
@@ -152,7 +155,9 @@ way for a viewer to leave a surface without closing it.
 
 Configuration: `catalogVersion` "1.0"; `catalogIds` the A2UI basic catalog and
 `urn:portos:echo:a2ui:catalog:v1`; `maxPayloadBytes` 49152; `display` 1280x800 px, 960x600 dp, density 4/3, inset 0,
-`viewingDistance` `ARM_LENGTH` (Port OS adds the value); `supportedComponents` the component names, generated from
+`viewingDistance` `ARM_LENGTH`, not `TEN_FOOT`: the Echo Show is a counter-top screen of about 8 inches, read
+from a step or two away while cooking or passing, never from a sofa across a room, so it needs the close-up layout's
+denser text rather than a TV's large, sparse screens; `supportedComponents` the component names, generated from
 `echo_screen_contract::a2ui::component::NAMES` (`Map` only while a Maps key is set): 21, or 20 without a key. The
 declaration lists names only. The full descriptors come back only from `get-components` (body `{}`), which the Echo
 answers itself: `{catalogVersion, catalogIds, maxPayloadBytes, display, components: [descriptor]}`. Each

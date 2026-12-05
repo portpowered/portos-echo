@@ -183,9 +183,12 @@ returns `CAMERA_BUSY`. The settings trace records each stream change as `endpoin
 `refused` (`forbidden`, `unauthorized` or `conflict`).
 
 The Echo is a generic Port OS Device route (design `docs/design/2026-12-05-endpoint-commands.md`).
-After pairing, the bridge declares the route once: a `route-discovery-report` naming its interfaces
-(`speaker`, `snapshot`, `assistant-session`, `generative-ui` and `facial-expression` with a screen,
-and `connectivity`). It sends the declaration again only when it changes, and keeps the hash of
+After pairing, the bridge declares the route once: a `route-discovery-report` on `POST /messages`
+with an `Idempotency-Key`. The route's id and `externalId` are the pairing deviceId, its profile is
+the generic `device`, its type `VOICE_ASSISTANT`, and it names its interfaces by canonical id at
+version 1.0 (`speaker`, `snapshot`, `assistant-session`, `generative-ui` and `facial-expression`
+with a screen, and `connectivity`). Only `generative-ui` (the screen, at arm's length) and
+`facial-expression` (the faces the active screen pack draws) carry a configuration. It sends the declaration again only when it changes, and keeps the hash of
 the accepted one in `portos-endpoint/route.json` next to `registration.json`. Each command is
 answered with its interface's declared response (or `control-routes-provider/error-dispatch`)
 carrying `context.correlationToken`, the frame's id. State goes out as uncorrelated attribute
