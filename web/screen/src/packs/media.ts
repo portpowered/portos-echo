@@ -4,6 +4,8 @@ import { peakTime, source, type Playback } from "./player";
 // new one starts, while the old clip fades out above the new one.
 export const GLIDE_MS = 240;
 const GLIDE_MIN_PX = 6;
+// A held face loops this far either side of its peak, in seconds.
+export const HOLD_WINDOW_S = 0.15;
 
 // How an element on the stage is drawn, for the trace: fixed words and a
 // percentage. `clip` names what a video last loaded.
@@ -26,15 +28,14 @@ export type StageEvent =
           event: "held";
           clip: string;
           at_ms: number;
-          // The face's clip when its peak frame was taken.
+          // The face's clip when it reached its peak.
           time_ms: number;
           ready_state: number;
           paused: boolean;
-          // The peak frame stands on the pose canvas, not the paused clip.
-          frozen: boolean;
-          // Bright-pixel centre of the pose, in the clip's pixels.
-          centroid_x?: number;
-          centroid_y?: number;
+          // `loop`: the clip plays on between `from_ms` and `to_ms`.
+          mode: "loop";
+          from_ms: number;
+          to_ms: number;
           pose: Look;
           face: Look;
           other: Look;
@@ -121,9 +122,7 @@ export function mediaStage(
         video.hidden = true;
         video.setAttribute("referrerpolicy", "no-referrer");
     }
-    // A held face stands here as a drawn frame. On the device a paused,
-    // seeked <video> kept showing the frame of the clip it played before
-    // (2026-12-05): no face is ever held by a paused clip.
+    // Under reduced motion a face stands still here as a drawn frame.
     const pose = document.createElement("canvas");
     pose.className = "pack-pose";
     pose.hidden = true;
@@ -133,6 +132,8 @@ export function mediaStage(
     canvas.width = 160;
     canvas.height = 100;
     const loaded = new Map<HTMLVideoElement, string>();
+    // Stops the loop that holds a face on a clip.
+    const loops = new Map<HTMLVideoElement, () => void>();
     let front = -1;
     let shownPath: string | undefined;
     let generation = 0;
@@ -171,6 +172,7 @@ export function mediaStage(
     function rest(): void {
         settle?.();
         pose.hidden = true;
+        for (const stop of loops.values()) stop();
         for (const video of videos) {
             video.pause();
             video.hidden = true;
@@ -197,6 +199,14 @@ export function mediaStage(
         pose.hidden = false;
         video.hidden = true;
         return true;
+    }
+
+    // A hidden clip lets go of its media, so no frame of it can stay up.
+    function unload(video: HTMLVideoElement): void {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        loaded.delete(video);
     }
 
     function look(element: HTMLElement): Look {
@@ -304,6 +314,7 @@ export function mediaStage(
             pose.hidden = true;
             if (previous) {
                 const old = videos[front]!;
+                loops.get(old)?.();
                 // A replayed loop joins on its own seam; a new clip eases in.
                 if (shownPath !== path && !posed) ease(old, video);
                 else {
@@ -325,45 +336,58 @@ export function mediaStage(
             video.onseeked = reveal;
             video.currentTime = start;
         };
-        // A rising face stops on its peak frame and holds it there.
+        // A rising face holds by playing on: from its peak it loops a short
+        // window around it, shown as any playing state is. On the device a
+        // paused clip, and a canvas over one, showed an older clip's frame
+        // (2026-12-05). The loop runs until the next clip is revealed.
         const hold = (at: number) => {
+            const from = Math.max(0, at - HOLD_WINDOW_S);
+            const to = Math.min(video.duration, at + HOLD_WINDOW_S);
+            let reached = false;
+            let looping = true;
             const check = () => {
                 held = undefined;
-                if (!valid()) return;
-                if (video.currentTime < at - 1 / 60) return watch();
-                video.ontimeupdate = null;
-                const taken = {
-                    time_ms: Math.round(video.currentTime * 1000),
-                    ready_state: video.readyState,
-                    paused: video.paused,
-                };
-                const frozen = freeze(video);
-                video.pause();
-                if (!frozen) video.currentTime = at;
-                const centre =
-                    frozen && centroid(canvas, pose, pose.width, pose.height);
-                report({
-                    event: "held",
-                    clip: path,
-                    at_ms: Math.round(at * 1000),
-                    ...taken,
-                    frozen,
-                    ...(centre
-                        ? {
-                              centroid_x: Math.round(centre.x),
-                              centroid_y: Math.round(centre.y),
-                          }
-                        : {}),
-                    pose: look(pose),
-                    face: look(video),
-                    other: look(videos[1 - index]!),
-                });
+                if (stopped || !looping || (!reached && !valid())) return;
+                if (!reached && video.currentTime >= at - 1 / 60) {
+                    reached = true;
+                    const taken = {
+                        time_ms: Math.round(video.currentTime * 1000),
+                        ready_state: video.readyState,
+                        paused: video.paused,
+                    };
+                    settle?.();
+                    const other = videos[1 - index]!;
+                    if (other.hidden) unload(other);
+                    report({
+                        event: "held",
+                        clip: path,
+                        at_ms: Math.round(at * 1000),
+                        ...taken,
+                        mode: "loop",
+                        from_ms: Math.round(from * 1000),
+                        to_ms: Math.round(to * 1000),
+                        pose: look(pose),
+                        face: look(video),
+                        other: look(other),
+                    });
+                }
+                if (reached && video.currentTime >= to)
+                    video.currentTime = from;
+                watch();
             };
             const watch = () => {
                 if (video.requestVideoFrameCallback)
                     held = video.requestVideoFrameCallback(check);
                 else video.ontimeupdate = check;
             };
+            loops.get(video)?.();
+            loops.set(video, () => {
+                looping = false;
+                loops.delete(video);
+                if (held !== undefined) video.cancelVideoFrameCallback(held);
+                held = undefined;
+                video.ontimeupdate = null;
+            });
             watch();
         };
         video.onloadeddata = () => {
@@ -419,9 +443,8 @@ export function mediaStage(
         video.load();
         cancel = () => {
             video.onloadeddata = video.onended = video.onerror = null;
-            video.onseeked = video.ontimeupdate = null;
+            video.onseeked = null;
             if (frame !== undefined) video.cancelVideoFrameCallback(frame);
-            if (held !== undefined) video.cancelVideoFrameCallback(held);
         };
     }
     const changed = () => {
@@ -434,6 +457,7 @@ export function mediaStage(
             stopped = true;
             ++generation;
             cancel();
+            for (const stop of loops.values()) stop();
             settle?.();
             motion.removeEventListener("change", changed);
             for (const video of videos) {

@@ -167,9 +167,10 @@ The coordinator's agent made the remaining choices:
   Since then the page also reports its pack stage as content-free `screen.stage` rows (requested, revealed,
   held, failed, with the clip name): on the device the face then held for 8 s in the trace, but the camera
   saw the idle face, and nothing said what the stage did. The rows then showed the face requested,
-  revealed and held at 875 ms while the camera still saw idle.webm's frame. Since then a held face
-  stands as its peak frame drawn on a canvas, never as a paused, seeked `<video>`, and the `held`
-  row says what is drawn.
+  revealed and held at 875 ms while the camera still saw idle.webm's frame, and a canvas holding the
+  angry frame was covered the same way. Playing clips do show, so a held face now plays on, looping
+  150 ms either side of its peak, and the clip it replaced lets go of its media. The `held` row says
+  how it holds.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
 - **Thinking.** The owner asked for `thinking` as a tenth face, and then said it should show on its own

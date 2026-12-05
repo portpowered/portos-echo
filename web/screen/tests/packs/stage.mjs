@@ -16,27 +16,23 @@ const presents = (page, at) =>
 
 // Device, 2026-12-05: a face the bridge held for 8 s never showed, and
 // nothing said what the stage did instead. The page now says it. Then the
-// stage said it held the face while the screen showed the idle clip: the
-// paused, seeked clip never repainted. The held face now stands as a drawn
-// frame on the pose canvas.
-test("pack page: a held face stands on the pose canvas, and the stage reports what it asked for, drew and gave up on", async (t) => {
+// stage said it held the face while the screen showed an older clip's
+// frame: a paused clip, and a canvas over it, never showed on the device,
+// while playing clips did. A held face now plays on, looping around its
+// peak, and the other clip lets go of its media.
+test("pack page: a held face loops around its peak while the other clip is unloaded, and the stage reports what it asked for, held and gave up on", async (t) => {
     const page = await packPage(t);
     await page.locator(".screen-pack").waitFor();
     await page.evaluate(() => {
         window.clipDuration = 1.75;
-        // Every clip has a 64×32 frame ready; a new clip cuts in.
-        Object.defineProperty(HTMLMediaElement.prototype, "readyState", {
-            get: () => 4,
-        });
-        Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", {
-            get: () => 64,
-        });
-        Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", {
-            get: () => 32,
-        });
+        // A new clip cuts in, and an unloaded clip has no source.
         HTMLVideoElement.prototype.animate = undefined;
+        HTMLVideoElement.prototype.removeAttribute = function (name) {
+            if (name === "src") delete this.dataset.src;
+            Element.prototype.removeAttribute.call(this, name);
+        };
     });
-    const pose = page.locator(".pack-stage canvas.pack-pose");
+    const face = page.locator(".pack-stage video:not([hidden])");
     await send(page, 1, { state: "thinking" });
     await loaded(page);
     await send(page, 2, {
@@ -46,25 +42,40 @@ test("pack page: a held face stands on the pose canvas, and the stage reports wh
         frames: [],
     });
     await loaded(page);
-    assert.equal(await pose.isVisible(), false);
-    // The face reaches its midpoint, 875 ms in: the frame then presented is
-    // drawn and stands in the clip's place.
+    // The face reaches its midpoint, 875 ms in, and plays on: past 1025 ms
+    // it goes back to 725 ms.
     await presents(page, 0.5);
     await presents(page, 0.9);
-    assert.equal(await pose.isVisible(), true);
+    await presents(page, 1.05);
+    assert.equal(await face.evaluate((video) => video.currentTime), 0.725);
+    await presents(page, 1.0);
+    assert.equal(await face.evaluate((video) => video.currentTime), 1.0);
+    assert.equal(await page.locator(".pack-stage canvas").isVisible(), false);
     assert.deepEqual(
-        await pose.evaluate((node) => [node.width, node.height]),
-        [64, 32],
+        await page.evaluate(() =>
+            [...document.querySelectorAll(".pack-stage video")].map(
+                (video) => !!video.dataset.src,
+            ),
+        ),
+        [false, true],
+        "the thinking clip is unloaded",
     );
-    assert.equal(
-        await page.locator(".pack-stage video:not([hidden])").count(),
-        0,
-    );
-    // The face falls back from the frame it held when the state moves on.
+    // The face falls back from its peak when the state moves on.
     await send(page, 3, { state: "speaking" });
     await loaded(page);
-    assert.equal(await pose.isVisible(), false);
     assert.equal(await visible(page), "wave.webm");
+    // The loop has stopped: the hidden face is not sent back.
+    await page.evaluate(() => {
+        const held = document.querySelectorAll(".pack-stage video")[1];
+        held.currentTime = 1.1;
+        held.firstFrame?.();
+    });
+    assert.equal(
+        await page.evaluate(
+            () => document.querySelectorAll(".pack-stage video")[1].currentTime,
+        ),
+        1.1,
+    );
     // Then the speaking clip will not play.
     await page.evaluate(() => {
         window.rejectPlay = true;
@@ -72,8 +83,7 @@ test("pack page: a held face stands on the pose canvas, and the stage reports wh
     await end(page);
     await loaded(page);
     await page.locator(".screen-pack").waitFor({ state: "detached" });
-    const face = { clip: "wave.webm", frame: "emotion", showing: "emotion" };
-    const drawn = { hidden: false, display: "block", visibility: "visible" };
+    const shown = { clip: "wave.webm", frame: "emotion", showing: "emotion" };
     const gone = { hidden: true, display: "none", visibility: "visible" };
     const speaking = {
         clip: "speaking.webm",
@@ -87,22 +97,30 @@ test("pack page: a held face stands on the pose canvas, and the stage reports wh
             frame: "thinking",
             showing: "thinking",
         },
-        { event: "requested", part: "rise", ...face },
-        { event: "revealed", part: "rise", ...face },
+        { event: "requested", part: "rise", ...shown },
+        { event: "revealed", part: "rise", ...shown },
         {
             event: "held",
             at_ms: 875,
             time_ms: 900,
-            ready_state: 4,
+            ready_state: 0,
             paused: true,
-            frozen: true,
-            pose: { ...drawn, opacity: 100 },
-            face: { clip: "wave.webm", ...gone, opacity: 100 },
-            other: { clip: "thinking.webm", ...gone, opacity: 100 },
-            ...face,
+            mode: "loop",
+            from_ms: 725,
+            to_ms: 1025,
+            pose: { ...gone, opacity: 100 },
+            face: {
+                clip: "wave.webm",
+                hidden: false,
+                display: "block",
+                visibility: "visible",
+                opacity: 100,
+            },
+            other: { ...gone, opacity: 100 },
+            ...shown,
         },
-        { event: "requested", part: "fall", ...face, frame: "speaking" },
-        { event: "revealed", part: "fall", ...face, frame: "speaking" },
+        { event: "requested", part: "fall", ...shown, frame: "speaking" },
+        { event: "revealed", part: "fall", ...shown, frame: "speaking" },
         { event: "revealed", ...speaking },
         { event: "failed", reason: "play", detail: "Error", ...speaking },
     ]);

@@ -47,20 +47,18 @@ The rows hold only fixed words, file names and numbers. The server refuses anyth
 answers 503 while the bridge has 16 reports unread. A face that holds reads `requested`,
 `revealed` and `held` for its rising clip, then nothing more until it falls.
 
-A held face is never a paused clip. When the rising clip presents its peak frame, the stage
-draws that frame onto a canvas, the pose, and shows the pose in the clip's place. The fall
-starts on the same frame and cuts in over it. On the device, a paused `<video>` that was seeked
-to the peak kept showing the frame of the clip it played before. The `held` row says what was
-drawn:
+A held face is never a paused clip. From its peak the rising clip plays on, looping 150 ms
+either side of it, so the face is drawn as any playing state is. The clip the face replaced
+lets go of its media. On the device, a paused `<video>`, and a canvas over one, showed the frame
+of an older clip, while playing clips showed. The fall starts on the peak, and the loop stops
+when the fall is in view. Under reduced motion the face stands still as its peak frame drawn on
+a canvas, the pose. The `held` row says how the face holds:
 
-- `time_ms`, `ready_state` and `paused`: the rising clip when its frame was taken.
-- `frozen`: the pose holds the face. When it is false, the clip had no frame to give and the
-  paused clip holds it.
-- `centroid_x` and `centroid_y`: the centre of the pose's bright pixels (any channel at least
-  128), in the clip's pixels. They are absent when the pose has none.
+- `mode` is `loop`, between `from_ms` and `to_ms` of the clip.
+- `time_ms`, `ready_state` and `paused`: the rising clip when it reached its peak.
 - `pose`, `face` and `other`: how the pose, the rising clip and the stage's other clip are
   drawn. Each gives `hidden`, the computed `display` and `visibility`, `opacity` as a
-  percentage and, for a clip, the `clip` it last loaded.
+  percentage and, for a clip still loaded, the `clip`.
 
 The configured and Advanced installers require `codex.ca_file` and trust only
 those PEM roots. The gallery uses the configured bundle if present and the

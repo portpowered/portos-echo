@@ -72,7 +72,15 @@ pub struct StageReport {
     /// The media error code, or the name of the play rejection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// On `held`: where the face's clip was when its peak frame was taken.
+    /// On `held`: how the face holds, `loop` while its clip plays on between
+    /// `from_ms` and `to_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_ms: Option<u32>,
+    /// On `held`: where the face's clip was when it reached its peak.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,6 +141,7 @@ impl StageReport {
                 .as_deref()
                 .is_none_or(|reason| !reason.is_empty() && word(reason))
             && self.detail.as_deref().is_none_or(name)
+            && self.mode.as_deref().is_none_or(|mode| !mode.is_empty() && word(mode))
             && [&self.pose, &self.face, &self.other]
                 .into_iter()
                 .all(|look| look.as_ref().is_none_or(StageLook::valid))

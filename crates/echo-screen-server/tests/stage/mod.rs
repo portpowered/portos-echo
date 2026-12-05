@@ -24,7 +24,7 @@ fn look(clip: Option<&str>, hidden: bool, display: &str, opacity: u8) -> StageLo
 
 /// Reports the server refuses: a clip that is no file name, a state that is
 /// no word, free text, an unknown field or event, and looks out of bounds.
-const REFUSED: [&str; 11] = [
+const REFUSED: [&str; 12] = [
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"../pack.json"}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":".hidden"}"#,
     r#"{"event":"held","frame":"Emotion","showing":"emotion","clip":null}"#,
@@ -32,6 +32,7 @@ const REFUSED: [&str; 11] = [
     r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"reason":""}"#,
     r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"detail":"a message"}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"text":"hello"}"#,
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"mode":"Loop"}"#,
     r#"{"event":"spoke","frame":"emotion","showing":"emotion","clip":null}"#,
     r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
             "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":101}}"#,
@@ -46,9 +47,9 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
     let (mut server, _tx) = server().await?;
     let addr = server.bound_addr;
     let held = r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"face-angry.webm","at_ms":875,
-        "time_ms":890,"ready_state":4,"paused":false,"frozen":true,"centroid_x":384,"centroid_y":201,
-        "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":100},
-        "face":{"clip":"face-angry.webm","hidden":true,"display":"none","visibility":"visible","opacity":100},
+        "time_ms":890,"ready_state":4,"paused":false,"mode":"loop","from_ms":725,"to_ms":1025,
+        "pose":{"hidden":true,"display":"none","visibility":"visible","opacity":100},
+        "face":{"clip":"face-angry.webm","hidden":false,"display":"block","visibility":"visible","opacity":100},
         "other":{"clip":"idle.webm","hidden":true,"display":"none","visibility":"visible","opacity":0}}"#;
     assert_eq!(stage(addr, TOKEN, held).await?, 204);
     assert_eq!(
@@ -62,14 +63,17 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
             at_ms: Some(875),
             reason: None,
             detail: None,
+            mode: Some("loop".into()),
+            from_ms: Some(725),
+            to_ms: Some(1025),
             time_ms: Some(890),
             ready_state: Some(4),
             paused: Some(false),
-            frozen: Some(true),
-            centroid_x: Some(384),
-            centroid_y: Some(201),
-            pose: Some(look(None, false, "block", 100)),
-            face: Some(look(Some("face-angry.webm"), true, "none", 100)),
+            frozen: None,
+            centroid_x: None,
+            centroid_y: None,
+            pose: Some(look(None, true, "none", 100)),
+            face: Some(look(Some("face-angry.webm"), false, "block", 100)),
             other: Some(look(Some("idle.webm"), true, "none", 0)),
         })
     );
