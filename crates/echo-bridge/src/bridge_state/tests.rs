@@ -66,9 +66,18 @@ impl Install {
         Layout::new(&self.config(), &BridgeConfig::load(self.config()).unwrap())
     }
 
+    /// Where embedded Codex writes connection tokens: the `CODEX_HOME` the
+    /// bridge sets for this config.
+    fn codex_tokens(&self) -> PathBuf {
+        let config = BridgeConfig::load(self.config()).unwrap();
+        let vars = crate::bridge_operator::codex_host::codex_env(&config.codex).unwrap();
+        let (_, home) = vars.into_iter().find(|(key, _)| *key == "CODEX_HOME").unwrap();
+        crate::bridge_connections::credentials::file(Path::new(&home))
+    }
+
     /// The token store and the TLS pair as a first connect leaves them, owner-only.
     fn connect(&self) {
-        let credentials = self.private.join("codex-home/.credentials.json");
+        let credentials = self.codex_tokens();
         fs::write(&credentials, MCP_CREDENTIALS).unwrap();
         let tls = self.private.join("connect-tls");
         fs::create_dir_all(&tls).unwrap();
@@ -361,6 +370,26 @@ fn snapshot_and_restore_round_trip_connection_state() {
     assert_eq!(mode(&tls), 0o700);
     assert_eq!(mode(&tls.join("cert.pem")), 0o600);
     assert_eq!(mode(&tls.join("key.pem")), 0o600);
+}
+
+/// Last-good backs connection tokens up from where Codex writes them, in both
+/// live modes: API-key mode's app server home is a sibling, its tokens are not.
+#[test]
+fn last_good_backs_up_tokens_from_the_codex_home_env_in_both_modes() {
+    for mode in ["chatgpt", "api_key"] {
+        let install = Install::new(mode);
+        install.connect();
+        let tokens = install.codex_tokens();
+        assert_eq!(tokens, install.private.join("codex-home/.credentials.json"));
+        assert_eq!(install.layout().entry(Item::McpCredentials).unwrap().live, tokens);
+        let snapshot = install.run(&["snapshot", "--tag", "connected"]).unwrap();
+        assert!(snapshot.contains(",mcp_credentials,"), "{mode}: {snapshot}");
+        let copy = install.private.join("snapshots/connected/codex-home/.credentials.json");
+        assert!(
+            fs::read(copy).unwrap() == MCP_CREDENTIALS,
+            "{mode}: token store differs"
+        );
+    }
 }
 
 #[test]

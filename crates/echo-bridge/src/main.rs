@@ -90,7 +90,7 @@ fn bridge(args: &[String]) -> ExitCode {
         }
     };
     if let Some(config) = &settings.config
-        && let Err(error) = bridge_operator::prepare_codex_ca(&config.codex)
+        && let Err(error) = bridge_operator::prepare_codex_env(&config.codex)
     {
         return input_error(&error);
     }
@@ -144,7 +144,7 @@ fn operator(command: bridge_operator::Command) -> ExitCode {
         Ok(prepared) => prepared,
         Err(error) => return input_error(&error),
     };
-    if let Err(error) = operation.prepare_process_ca() {
+    if let Err(error) = operation.prepare_process_env() {
         return input_error(&error);
     }
     for warning in operation.warnings() {

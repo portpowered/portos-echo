@@ -27,7 +27,7 @@ this is not a dedicated per-agent sandbox. The screen app receives public state 
 | `private/bridge.toml` | Base config selected by `--config`; installer writes 0600 inside `private/` (0700), owned by the bridge user. No automatic search path. |
 | `home/` | Non-secret agent home (0700), distinct from Codex home. The installer seeds `prompts/voice.md` and `prompts/runner.md` (0600) only if absent. |
 | `home/settings.toml` | Sparse screen-owned overlay, private atomic writes (0600); never rewrites base. Optional when `[home]` exists. |
-| `private/codex-home/` | `codex.home`, created/required 0700. App server stores ChatGPT sign-in in `auth.json` (file credential store, private 0600). Home lease allows one supervisor. |
+| `private/codex-home/` | `codex.home`, created/required 0700. App server stores ChatGPT sign-in in `auth.json` (file credential store, private 0600) and, in both live modes, connection (MCP OAuth) tokens in `.credentials.json` (0600); the bridge sets `CODEX_HOME` to this directory ([Codex home](#codex-home-and-codex_home)). Home lease allows one supervisor. |
 | `private/live.json` | Nominated legacy Live credential path; current ChatGPT backend uses Codex home instead. In `api_key` mode the nominated file supplies the key; provision it privately, 0600. |
 | `private/portos/grant.json` | Port OS grant/DPoP state (0600 in 0700 state directory); grant owner rotates and persists it. Not ChatGPT credentials. |
 | `private/screen-pairing.txt` | Screen/control pairing credential, private 0600. Never embed it in a public guide or share a paired URL. |
@@ -346,7 +346,31 @@ recover a missing one: run the installer with `--openai-api-key-file` instead.
 Keep `live.credential_file` in a private location outside both app-server homes. ChatGPT keeps its
 sign-in in `<codex.home>/auth.json`. For example, with `codex.home = "/srv/echo/private/codex-home"`,
 API-key mode uses `/srv/echo/private/codex-home-api-key`. Each home keeps its own model cache, logs
-database and working directory.
+database and working directory. Connection tokens are the exception: both modes keep them in
+`<codex.home>/.credentials.json` (see [Codex home](#codex-home-and-codex_home)).
+
+### Codex home and `CODEX_HOME`
+
+Embedded Codex reads two things from the process environment rather than from the home it is configured
+with: its MCP OAuth token store, `$CODEX_HOME/.credentials.json`, with that store's lock files, and the
+`CODEX_CA_CERTIFICATE` trust bundle. Without `CODEX_HOME` Codex falls back to `~/.codex`, which on the Echo is
+not the bridge's private home and on a PC is the operator's own Codex home. The contract:
+
+- `CODEX_HOME` is exactly `codex.home`, in both live modes. API-key mode runs the app server in the
+  `-api-key` sibling (that suffix is the bridge's, not Codex's), but its connection tokens stay in
+  `codex.home`, so switching modes keeps connections.
+- The bridge sets it itself. Before the voice runtime, the last-known-good boot repair and the operator's
+  `status` and ChatGPT `signin` start Codex, a process whose `CODEX_HOME` or `CODEX_CA_CERTIFICATE` differs
+  from the config re-executes its own image once with both set (same PID, arguments and stdin; no child
+  process). A value already in the environment is replaced. Launchers do not need to set it.
+- Connect, disconnect (`disconnect_service` removes the server's entries), sign-in cleanup and the
+  last-known-good `mcp_credentials` item all use `<codex.home>/.credentials.json`.
+- A `codex.home` whose parent directory does not exist is left unset; the supervisor refuses such a home
+  anyway (`codex.home: private ownership unavailable`).
+- Upgrading on the Echo: builds before this contract let Codex write tokens to the bridge user's
+  `~/.codex/.credentials.json`. At startup, if that file exists and `codex.home` exists without one, the
+  bridge moves it in (0600) once and prints `connection tokens moved into codex.home`. On a PC nothing is
+  moved: `~/.codex` there belongs to the operator's own Codex, so sign in to the connection again instead.
 
 To switch modes, stop the bridge, change `live.mode`, and start it again. On ChatGPT startup the bridge
 removes the app-server copy of the API key from the sibling's `auth.json`, if present. The nominated key
@@ -499,7 +523,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `trace.max_file_mib` | Positive integer per file, default 16 MiB. Its byte equivalent must fit in an unsigned 64-bit integer. The bridge keeps up to two rotated files. | restart / no |
 | `chatgpt_auth` | Deprecated and ignored: a loader warns `chatgpt_auth: deprecated and ignored` and discards the table. The embedded Codex owner signs in with its own endpoints. Secret-named keys inside it are still rejected. | restart / no |
 | `codex` | Optional app-server table in decoder; current voice runtime requires home. | restart / no |
-| `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. | restart / no |
+| `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. The bridge sets `CODEX_HOME` to this directory in both modes, so connection tokens live here ([Codex home](#codex-home-and-codex_home)). | restart / no |
 | `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. The bridge applies it as `CODEX_CA_CERTIFICATE` before embedded Codex starts. An unset path leaves the launch environment's trust configuration in effect. | restart / no |
 | `codex.web_search` | `live` default (also with table/key omitted), `cached` or `disabled`. Provider-backed search only (hosted or native `web.run`); all other tool restrictions stay intact. Invalid type/value: `codex.web_search: invalid type or value`, exit 2 before runtime effects. Set disabled and restart to turn off; remove key before restoring an older binary. | boundary / yes |
 | `codex.voice` | Deprecated and ignored, any value or type: loads with one deprecation. See [call voice](#call-voice). | restart / no |
@@ -628,8 +652,9 @@ holds the image in memory and the full request expires after three seconds.
 ## Last-known-good state and snapshots
 
 After each ready, the bridge copies its boot state into `private/last-good/current/`: `bridge.toml`,
-`launch.sh`, the screen pairing file, `codex-home/auth.json` and `installation_id`,
-the `live.credential_file` (API-key mode only), and `home/settings.toml` and `home/prompts/`. It writes only when
+`launch.sh`, the screen pairing file, `codex-home/auth.json` and `installation_id`, the connection tokens in
+`codex-home/.credentials.json` (the `CODEX_HOME` file, in both live modes), the `live.credential_file`
+(API-key mode only), and `home/settings.toml` and `home/prompts/`. It writes only when
 something changed, atomically, keeps the two previous sets as dated generations, and copies `auth.json` again
 after an account read in which the app server refreshed it. It copies the Port OS grant after approved pairing
 and each successful rotation. A broken `bridge.toml` or overlay and a refused ChatGPT sign-in can recover from

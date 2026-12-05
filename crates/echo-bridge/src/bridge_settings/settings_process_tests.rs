@@ -166,7 +166,7 @@ async fn exec_child(path: &std::path::Path) {
         std::fs::write(path, b"exec requested").unwrap();
         emit(&value);
         if !ca.is_empty() {
-            let result = ProcessImage::prepare_codex_ca(&ca);
+            let result = ProcessImage::prepare_codex_env(&[("CODEX_CA_CERTIFICATE", ca.clone().into())]);
             unreachable!("CA exec unexpectedly returned: {result:?}");
         }
         let _shutdown = shutdown().unwrap();
@@ -174,7 +174,7 @@ async fn exec_child(path: &std::path::Path) {
         unreachable!("exec unexpectedly returned: {result:?}");
     }
     if !ca.is_empty() {
-        ProcessImage::prepare_codex_ca(&ca).unwrap();
+        ProcessImage::prepare_codex_env(&[("CODEX_CA_CERTIFICATE", ca.clone().into())]).unwrap();
     }
     emit(&value);
     emit(&serde_json::json!({

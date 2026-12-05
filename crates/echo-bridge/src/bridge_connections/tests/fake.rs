@@ -117,7 +117,16 @@ pub(super) struct World {
     pub(super) codex: mpsc::UnboundedReceiver<String>,
     pub(super) phone_port: u16,
     pub(super) saves: Arc<AtomicU32>,
+    codex_home: PathBuf,
     root: tempfile::TempDir,
+}
+
+/// The directory the bridge gives embedded Codex as `CODEX_HOME`: where Codex
+/// writes connection tokens, so where the owner must find and remove them.
+pub(super) fn resolved_codex_home(config: &BridgeConfig) -> PathBuf {
+    let vars = crate::bridge_operator::codex_host::codex_env(&config.codex).unwrap();
+    let (_, home) = vars.into_iter().find(|(key, _)| *key == "CODEX_HOME").unwrap();
+    PathBuf::from(home)
 }
 
 /// The owner with a home, a Codex home and the phone port free. Without an
@@ -135,7 +144,8 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
         dir: home.clone(),
         agent_tools: AgentTools::default(),
     });
-    config.codex.home = Some(codex_home.clone());
+    config.codex.home = Some(codex_home);
+    let codex_home = resolved_codex_home(&config);
     let (codex_port, codex) = super::front::fake_codex(200).await;
     let phone_port = free_port();
     let options = ConnectionsOptions {
@@ -159,7 +169,7 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
         logins: Vec::new(),
         statuses: Vec::new(),
         home,
-        codex_home,
+        codex_home: codex_home.clone(),
         phone_port,
     };
     World {
@@ -170,6 +180,7 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
         codex,
         phone_port,
         saves,
+        codex_home,
         root,
     }
 }
@@ -192,10 +203,6 @@ impl World {
         self.root.path().join("home")
     }
 
-    pub(super) fn codex_home(&self) -> PathBuf {
-        self.root.path().join("codex")
-    }
-
     pub(super) fn saved(&self) -> Vec<SettingsConnection> {
         let text = std::fs::read_to_string(self.home().join("settings.toml")).unwrap_or_default();
         SettingsOverlay::from_toml_str(&text).unwrap().connections().to_vec()
@@ -210,11 +217,11 @@ impl World {
     }
 
     pub(super) fn write_tokens(&self, text: &str) {
-        std::fs::write(self.codex_home().join(".credentials.json"), text).unwrap();
+        std::fs::write(credentials::file(&self.codex_home), text).unwrap();
     }
 
     pub(super) fn tokens(&self) -> String {
-        std::fs::read_to_string(self.codex_home().join(".credentials.json")).unwrap()
+        std::fs::read_to_string(credentials::file(&self.codex_home)).unwrap()
     }
 
     /// Every trace row with this event.

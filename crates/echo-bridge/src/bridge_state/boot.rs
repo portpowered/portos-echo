@@ -5,7 +5,7 @@
 //! they fail to load or validate and the copy passes, keeps each broken file as
 //! `<name>.rejected-<stamp>`, and installs the store the runtime hooks use.
 use super::{STORE, Store, layout, store_io};
-use crate::{Error, bridge_operator::codex_host::prepare_codex_ca, bridge_trace::Trace};
+use crate::{Error, bridge_operator::codex_host::prepare_codex_env, bridge_trace::Trace};
 use echo_config::BridgeConfig;
 use serde_json::json;
 use std::{
@@ -27,7 +27,7 @@ struct Restored {
 /// stay inactive.
 ///
 /// # Errors
-/// Returns a fixed error if the configured embedded CA cannot be prepared.
+/// Returns a fixed error if embedded Codex's environment cannot be prepared.
 pub fn boot(args: &[String]) -> Result<(), Error> {
     let Some(config_path) = flag(args, "--config").map(PathBuf::from) else {
         return Ok(());
@@ -46,10 +46,11 @@ pub fn boot(args: &[String]) -> Result<(), Error> {
     let Some(lock) = run_lock(&private) else {
         return Ok(());
     };
-    // Choose trust before repair writes or diagnostics. A successful exec
-    // releases this image's lock and the final image performs the repair.
+    // Choose trust and CODEX_HOME before repair writes or diagnostics. A
+    // successful exec releases this image's lock and the final image performs
+    // the repair.
     if let Ok(base) = base.or_else(|_| BridgeConfig::load(last_good)) {
-        prepare_codex_ca(&base.codex)?;
+        prepare_codex_env(&base.codex)?;
     }
     reconcile(args, &config_path, &private, lock);
     Ok(())
@@ -74,6 +75,7 @@ fn reconcile(args: &[String], config_path: &Path, private: &Path, lock: File) {
         return;
     };
     let layout = layout::Layout::new(config_path, &base);
+    adopt_legacy_tokens(&base);
     match repair_settings(&layout, &base) {
         Ok(true) => restored.push(Restored {
             item: "settings",
@@ -101,6 +103,26 @@ fn reconcile(args: &[String], config_path: &Path, private: &Path, lock: File) {
         updates: std::sync::Mutex::default(),
         _lock: lock,
     });
+}
+
+/// Connection tokens an earlier build left in `~/.codex` move into the
+/// configured Codex home before Codex starts. Only on the Echo, where boot sets
+/// `HOME` to the install's own home; on a PC `~/.codex` is the operator's own
+/// Codex home and its tokens are not the bridge's to take.
+fn adopt_legacy_tokens(base: &BridgeConfig) {
+    let legacy = cfg!(target_os = "android")
+        .then(|| std::env::var_os("HOME"))
+        .flatten()
+        .map(|home| PathBuf::from(home).join(".codex"));
+    let home = base.codex.home.as_deref();
+    if let (Some(legacy), Some(home)) = (legacy, home)
+        && let Ok(true) = crate::bridge_connections::credentials::adopt_legacy(&legacy, home)
+    {
+        let _ = writeln!(
+            std::io::stderr(),
+            "echo-bridge: connection tokens moved into codex.home"
+        );
+    }
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

@@ -15,7 +15,7 @@
 //! shows when the runner renders a connector result.
 mod callback_front;
 mod connect_tls;
-mod credentials;
+pub(crate) mod credentials;
 mod driver;
 mod login;
 mod owner;

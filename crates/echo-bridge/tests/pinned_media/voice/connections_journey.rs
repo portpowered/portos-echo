@@ -27,18 +27,25 @@ const WRITE: &str = "test.requires_approval";
 
 /// Codex keeps MCP OAuth tokens in `$CODEX_HOME/.credentials.json` (falling
 /// back to `~/.codex`), not in the home the app server is configured with. The
-/// child gets `CODEX_HOME` set to the journey's own Codex home, so no token
-/// reaches the runner's real home and the owner finds them where it looks.
+/// harness hands the child only the journey's root and no `CODEX_HOME`; the
+/// bridge's own `prepare_codex_env` sets it, re-executing the child once, so
+/// the tokens land in the configured home and never in the runner's.
 #[tokio::test]
 async fn t3_pinned_connections_journey() {
+    const ROOT: &str = "ECHO_CONNECTIONS_JOURNEY_ROOT";
     let parent = tempfile::tempdir().unwrap();
-    let home = parent.path().join("home");
-    let env = [("CODEX_HOME", home.as_os_str())];
+    let env = [(ROOT, parent.path().as_os_str())];
     if run_isolated_with(module_path!(), "t3_pinned_connections_journey", &env).await {
         return;
     }
-    let home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).unwrap();
-    Box::pin(journey(home.parent().unwrap())).await;
+    let root = std::path::PathBuf::from(std::env::var_os(ROOT).unwrap());
+    let codex = config(&root).codex;
+    echo_bridge::bridge_operator::prepare_codex_env(&codex).unwrap();
+    assert_eq!(
+        std::env::var_os("CODEX_HOME"),
+        codex.home.map(std::path::PathBuf::into_os_string)
+    );
+    Box::pin(journey(&root)).await;
 }
 
 struct Journey {
@@ -191,6 +198,7 @@ impl Journey {
             tokio::net::TcpStream::connect(phone_port).await.is_err(),
             "front still open"
         );
+        // The configured home's own `.credentials.json` holds them.
         assert!(Owner::stored_tokens(&self.codex_home(), "spoof"));
     }
 
