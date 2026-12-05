@@ -480,6 +480,13 @@
     max-height: none;
     overflow: visible;
 }
+/* On the whole screen there is room: an A2UI Button is the page's own size
+   again, at least 180 px wide and 72 px tall, so a full-screen surface's
+   content fills it (design 6.2). The side card keeps the 44 px target. */
+.pack-surface:not([data-placed="side"]) > a2ui-surface button.a2ui-button {
+    min-width: 180px;
+    min-height: 72px;
+}
 .pack-surface > a2ui-surface :is(a2ui-basic-row, .a2ui-tab-bar) {
     min-width: 0;
 }
