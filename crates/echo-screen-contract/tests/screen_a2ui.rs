@@ -1,6 +1,6 @@
 //! T1: A2UI 1.0 envelopes, both catalogs and the send-time checks, with no transport.
 use echo_screen_contract::a2ui::page::{
-    GalleryMoved, Media, MediaReason, MediaState, PageReport, Placed, PlacedAt, Placement, SlotMiss,
+    GalleryMoved, Media, MediaReason, MediaState, PageReport, Placed, PlacedAt, Placement, Shape, SlotMiss,
 };
 use echo_screen_contract::a2ui::validate::{self, Code, Offer};
 use echo_screen_contract::a2ui::{self, ClientMessage, Component, ServerMessage, component::NAMES};
@@ -257,7 +257,7 @@ fn page_reports_are_reserved_actions() {
     assert_eq!(read(report("next_step", &json!({}))), None);
     assert_eq!(
         read(report("echo.rendered", &json!({}))),
-        Some(Ok(PageReport::Rendered))
+        Some(Ok(PageReport::Rendered(Shape::default())))
     );
     assert_eq!(read(report("echo.close", &json!({}))), Some(Ok(PageReport::Close)));
     assert_eq!(read(report("echo.scroll", &json!({}))), Some(Ok(PageReport::Scroll)));
@@ -364,4 +364,30 @@ fn placed_says_why_there_was_no_slot() {
         read(&json!({"placement": "no_slot", "slot_miss": "tiny"})),
         Some(Err(_))
     ));
+}
+
+/// `echo.rendered` says what a surface is made of, structure only; the bridge
+/// keeps names and a tree that are nothing but structure.
+#[test]
+fn rendered_reports_the_shape_and_cleans_it() {
+    let sent = json!({"types": {"Column": 4, "Image": 3, "Text": 4}, "tree": "Column(Text,Column(Image,Text)x3)",
+        "images": 3, "picture_rows": 3, "dropped_icons": 0});
+    let Some(Ok(PageReport::Rendered(shape))) = (match report("echo.rendered", &sent) {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    }) else {
+        unreachable!("echo.rendered reads as a shape");
+    };
+    assert_eq!((shape.images, shape.picture_rows, shape.types.len()), (3, 3, 3));
+    assert_eq!(
+        PageReport::Rendered(shape.clone()).context(),
+        sent.as_object().cloned().unwrap_or_default()
+    );
+    assert_eq!(shape.clone().clean(), shape);
+    let dirty: Shape = serde_json::from_value(json!({"types": {"Text": 1, "https://x": 1, "lowercase": 1},
+        "tree": "Text(Noodle bar: 5 min)"}))
+    .unwrap_or_else(|error| unreachable!("fixture: {error}"));
+    let clean = dirty.clean();
+    assert_eq!(clean.types.keys().collect::<Vec<_>>(), ["Text"]);
+    assert_eq!(clean.tree, "");
 }

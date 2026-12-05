@@ -14,6 +14,7 @@ import { a2ui, open, until } from "./catalog.mjs";
 import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
 import {
     BASIC_COMPONENTS,
+    COMPOSED_FIXTURES,
     LIST_FIXTURES,
     MEDIA_COMPONENTS,
     componentSurface,
@@ -836,8 +837,9 @@ test("a2ui side: with no slot the card takes the whole screen, never nothing, an
 // and once they rest every part lies inside the card's content box (or is
 // cut by an ellipsis inside it), nothing but the title meets the close
 // button, and every control is at least 44 px each way (a tick box or a
-// radio through its label). A list with pictures scrolls inside its card
-// instead (images.mjs), so its parts need only lie within the card's width.
+// radio through its label). A list with pictures, in any of its shapes,
+// scrolls inside its card instead (images.mjs), so its parts need only lie
+// within the card's width.
 // Gallery, WebVideo and Map take the whole screen.
 // One page shows each in turn, as screen_render replaces a surface.
 test("a2ui side: every catalog component fits the side card, clear of the close button, with 44 px controls", async (t) => {
@@ -848,6 +850,7 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
     for (const name of [
         ...BASIC_COMPONENTS,
         ...LIST_FIXTURES,
+        ...COMPOSED_FIXTURES,
         ...MEDIA_COMPONENTS,
     ]) {
         const message = componentSurface(name);
@@ -865,7 +868,7 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                 ),
             id,
         );
-        const scrolls = LIST_FIXTURES.includes(name);
+        const scrolls = [...LIST_FIXTURES, ...COMPOSED_FIXTURES].includes(name);
         const seen = await page.evaluate((scrolls) => {
             const surface = document.querySelector(".pack-surface");
             const entering = surface.getAnimations({ subtree: true }).length;

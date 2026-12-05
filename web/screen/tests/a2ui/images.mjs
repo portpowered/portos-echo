@@ -1,18 +1,21 @@
-// Pictures in A2UI lists (owner 2026-12-05; design 2026-12-02-a2ui-screen.md,
-// 4.3): an Image the surface has, in a Row, a Button or a templated Card, is a
-// 16:9 thumbnail in a fixed box, on the side and the whole screen; a side
-// card that holds such a list takes the right column's whole height and
-// scrolls inside, its title row fixed (owner 2026-12-05); a picture that
-// fails keeps its box, an item with no picture has no box and no gap, and a
-// data-model update brings new pictures in like any other row. A check-mark
-// Icon draws nothing and takes no room. Pictures are data: URLs; the clock is
-// paused, so nothing waits on time.
+// Pictures in A2UI lists (owner 2026-12-05, "Up next"; design
+// 2026-12-02-a2ui-screen.md, 4.3): an item that pairs one Image with words,
+// whatever its shape (a Row or a Column, in a Card, a Button or a List's
+// template), draws as one row: the picture a 288x162 thumbnail at the left,
+// the words on its right, on the side and the whole screen. A side card with
+// two or more such items takes the right column's whole height and scrolls
+// inside, its title row fixed; a picture that fails keeps its box, an item
+// with no picture has no box and no gap, and a data-model update brings new
+// pictures in like any other row. `echo.rendered` says what the surface is
+// made of, never a value. A check-mark Icon draws nothing and takes no room.
+// Pictures are data: URLs; the clock is paused, so nothing waits on time.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { a2ui, until } from "./catalog.mjs";
 import { rendered, sidePage } from "./side.mjs";
 import {
     BASIC,
+    COMPOSED_FIXTURES,
     PLACES,
     SIX,
     TEMPLATED,
@@ -67,8 +70,8 @@ const pictures = (page) =>
         };
     });
 
-const THUMB = { size: [208, 117], broken: false, visible: true };
-const FAILED = { size: [208, 117], broken: true, visible: false };
+const THUMB = { size: [288, 162], broken: false, visible: true };
+const FAILED = { size: [288, 162], broken: true, visible: false };
 const LIST = "List with thumbnails";
 const PICKS = "Picks with pictures";
 const SIX_PICKS = "Six picks with pictures";
@@ -102,14 +105,14 @@ test("a2ui images: pictures in lists are fixed 16:9 thumbnails, side and full; a
         assert.equal(seen.placed, placement, LIST);
         assert.deepEqual(seen.images, [THUMB, THUMB, FAILED], LIST);
         for (const row of seen.rows) {
-            assert.equal(row.height, 117, `${LIST} ${placement}`);
+            assert.equal(row.height, 162, `${LIST} ${placement}`);
             assert.equal(row.start, 0);
         }
     }
     const pick = await show(PICKS, "side");
     assert.equal(pick.placed, "side");
     assert.deepEqual(pick.images, [THUMB, THUMB, FAILED]);
-    assert.ok(pick.rows.every((row) => row.height === 117));
+    assert.ok(pick.rows.every((row) => row.height === 162));
     // A pick runs across the card.
     assert.deepEqual(pick.buttons, Array(3).fill(pick.width));
     const tiles = await show(TEMPLATE, "side");
@@ -282,54 +285,79 @@ test("a2ui images: an Icon name the catalog lacks draws nothing, the rest of the
     assert.ok(seen.starts[2] > 0, "the mail icon keeps its place");
 });
 
-test("a2ui images: an Image in a card's Column is its header, across the card, 180 px tall on the side and 220 px on the whole screen", async (t) => {
+/** Each item drawn as a picture beside words: the picture's size, whether
+ *  every word lies right of it, and how far below its top the words start. */
+const picked = (page) =>
+    page.evaluate(() => {
+        for (const animation of document.getAnimations()) animation.finish();
+        return [...document.querySelectorAll(".pack-surface [data-pick]")].map(
+            (item) => {
+                const picture = item
+                    .querySelector("a2ui-image")
+                    .getBoundingClientRect();
+                const words = [...item.querySelectorAll(".a2ui-text")].map(
+                    (text) => text.getBoundingClientRect(),
+                );
+                return {
+                    size: [picture.width, picture.height].map(Math.round),
+                    right: words.every((at) => at.left >= picture.right + 11),
+                    below: Math.round(words[0].top - picture.top),
+                };
+            },
+        );
+    });
+
+// As the model shaped them on the Echo (a Column of an Image and one long
+// Text, a Card's Column with a header Image, a Row with the words first),
+// and by Image variant: an icon or an avatar is no thumbnail.
+const MARKED = {
+    "Columns with pictures": 3,
+    "Cards with pictures": 3,
+    "Rows with one text": 3,
+    "Pictures by variant": 4,
+};
+
+test("a2ui images: any shape of an item with a picture draws as one row, the picture 288x162 at the left and the words on its right", async (t) => {
     const page = await sidePage(t);
-    const card = (placement) => ({
-        createSurface: {
-            surfaceId: placement,
-            catalogId: BASIC,
-            metadata: { extensions: { echo_placement: placement } },
-            components: [
-                { id: "root", component: "List", children: ["card"] },
-                { id: "card", component: "Card", child: "column" },
-                {
-                    id: "column",
-                    component: "Column",
-                    children: ["image", "name"],
-                },
-                { id: "image", component: "Image", url: PLACES[0].image },
-                { id: "name", component: "Text", text: PLACES[0].name },
-            ],
-        },
-    });
-    const header = () =>
-        page.evaluate(() => {
-            for (const animation of document.getAnimations())
-                animation.finish();
-            const image = document.querySelector(".pack-surface a2ui-image");
-            const column = image.parentElement.getBoundingClientRect();
-            const box = image.getBoundingClientRect();
-            return {
-                across: Math.round(box.width) === Math.round(column.width),
-                height: Math.round(box.height),
-                corners: getComputedStyle(image).borderRadius,
-            };
-        });
-    await a2ui(page, card("side"));
+    for (const [index, name] of COMPOSED_FIXTURES.entries()) {
+        const message = componentSurface(name);
+        await a2ui(page, message);
+        await rendered(page, index + 1);
+        await settled(page);
+        const rows = await picked(page);
+        assert.equal(rows.length, MARKED[name], name);
+        for (const row of rows)
+            assert.deepEqual(
+                row,
+                { size: [288, 162], right: true, below: row.below },
+                name,
+            );
+        assert.ok(
+            rows.every((row) => row.below >= 0 && row.below <= 4),
+            `${name}: the words start at the picture's top`,
+        );
+        const id = message.createSurface.surfaceId;
+        await a2ui(page, { deleteSurface: { surfaceId: id } });
+    }
+});
+
+test("a2ui images: echo.rendered says what the surface is made of, never a value", async (t) => {
+    const page = await sidePage(t);
+    await a2ui(page, componentSurface("Columns with pictures"));
     await rendered(page);
-    assert.deepEqual(await header(), {
-        across: true,
-        height: 180,
-        corners: "10px 10px 0px 0px",
+    const shape = await page.evaluate(
+        () =>
+            window.posts.find((m) => m.action?.name === "echo.rendered").action
+                .context,
+    );
+    assert.deepEqual(shape, {
+        types: { Column: 4, Image: 3, Text: 4 },
+        tree: "Column(Text,Column(Image,Text)x3)",
+        images: 3,
+        picture_rows: 3,
+        dropped_icons: 0,
     });
-    await a2ui(page, { deleteSurface: { surfaceId: "side" } });
-    await a2ui(page, card("full"));
-    await rendered(page, 2);
-    assert.deepEqual(await header(), {
-        across: true,
-        height: 220,
-        corners: "10px 10px 0px 0px",
-    });
+    assert.doesNotMatch(JSON.stringify(shape), /Noodle|example|data:|http/);
 });
 
 /** The open card's box, the clock's, and whether the card scrolls. */
@@ -377,10 +405,16 @@ test("a2ui images: a side list with pictures takes the right column's whole heig
     assert.equal(hidden.clock, null);
     // Captions are on: the card still runs to a GAP above the bottom.
     assert.deepEqual(hidden.card, [432, 96, 516, 600 - 12 - 96]);
+    // Three 162 px picks are taller than the card: it scrolls.
     assert.deepEqual(
         [hidden.more, hidden.scrolls, hidden.captions],
-        [false, false, "4"],
+        [true, true, "4"],
     );
+    // A Column of an Image and a Text reaches the bottom the same way.
+    await a2ui(page, { deleteSurface: { surfaceId: "picks-with-pictures" } });
+    await a2ui(page, componentSurface("Columns with pictures"));
+    await rendered(page, 3);
+    assert.deepEqual((await column(page)).card, hidden.card);
 });
 
 test("a2ui images: six picks stay on the side and scroll inside the card, the title row fixed, the last pick reachable, the foot fading while more is below", async (t) => {

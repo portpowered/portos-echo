@@ -17,6 +17,7 @@
 // root is a Gallery, WebVideo or Map is the whole screen whatever it asks
 // (surface.css).
 
+import { mark } from "../basic/pictures";
 import { slide } from "./face";
 
 export interface Rect {
@@ -176,13 +177,21 @@ const MEDIA_ROOT =
 /** The clocks a side surface hides only when it meets them, as a native card
  *  does (packs/layout.ts). */
 const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
-/** A picture beside words: two or more make a list with pictures. A Row of
- *  pictures alone is no list. */
-const PICTURED =
-    "a2ui-basic-row:has(> :not(a2ui-image)) > a2ui-image > img[src]";
-/** True when `view` holds a list with pictures. */
-const pictured = (view: HTMLElement) =>
-    view.querySelectorAll(PICTURED).length >= 2;
+/** True when `view` holds a list with pictures: two or more items that
+ *  pair a picture with words, in whatever shape (basic/pictures.ts). */
+const pictured = (view: HTMLElement) => mark(view).rows >= 2;
+/** A clock or date the pack draws: shown, visible and not empty. The
+ *  surface's own hiding (surface-over-clock) is lifted before asking. */
+function drawn(node: Element): Rect | undefined {
+    const box = measure(node);
+    const style = getComputedStyle(node);
+    return box &&
+        style.visibility === "visible" &&
+        Number(style.opacity) > 0 &&
+        node.textContent?.trim()
+        ? box
+        : undefined;
+}
 /** Marks a card with more below its bottom edge, so it fades there. */
 function more(node: HTMLElement, view: HTMLElement): void {
     node.toggleAttribute(
@@ -221,12 +230,13 @@ export function placer(host: HTMLElement, captions: () => boolean) {
         };
     }
     /** A list with pictures runs from the side slot's top down to a GAP
-     *  above a shown clock or date under it, or above the bottom without
-     *  one. Captions may lie over its foot (owner 2026-12-05). */
+     *  above a clock or date the pack draws under it, or above the bottom
+     *  without one. Captions may lie over its foot (owner 2026-12-05). */
     function reach(slot: Rect): Rect {
         let bottom = window.innerHeight - GAP;
+        host.classList.remove("surface-over-clock");
         for (const node of host.querySelectorAll(CLOCKS)) {
-            const clock = measure(node);
+            const clock = drawn(node);
             if (
                 clock &&
                 clock.y > slot.y &&

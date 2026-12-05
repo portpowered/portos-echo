@@ -5,6 +5,7 @@
 use super::messages::{ActionReport, CreateSurface};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 /// Action names starting with this belong to the page, not the agent.
 pub const PREFIX: &str = "echo.";
@@ -169,11 +170,60 @@ pub struct GalleryMoved {
 #[serde(deny_unknown_fields)]
 pub struct Empty {}
 
+/// What a drawn surface is made of (`echo.rendered`), for the trace only:
+/// structure, never a value. Component types counted, the type tree with a
+/// repeated part written once as `Part x3`, the pictures shown, the items
+/// drawn as a picture beside words, and the Icon names dropped. Every field
+/// may be absent; `{}` is a surface rendered with nothing said about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shape {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub types: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tree: String,
+    #[serde(default)]
+    pub images: u32,
+    #[serde(default)]
+    pub picture_rows: u32,
+    #[serde(default)]
+    pub dropped_icons: u32,
+}
+
+impl Shape {
+    /// Most types kept and the longest tree, in characters.
+    pub const TYPES: usize = 40;
+    pub const TREE: usize = 512;
+
+    /// The shape with anything that is not structure taken out, so it can go
+    /// to a trace: type names are `PascalCase` words of at most 32 letters;
+    /// the tree holds only letters, digits, `(`, `)` and `,`, else it is cut.
+    #[must_use]
+    pub fn clean(mut self) -> Self {
+        let named = |name: &str| {
+            name.len() <= 32
+                && name.starts_with(|c: char| c.is_ascii_uppercase())
+                && name.chars().all(|c| c.is_ascii_alphabetic())
+        };
+        self.types = self
+            .types
+            .into_iter()
+            .filter(|(name, _)| named(name))
+            .take(Self::TYPES)
+            .collect();
+        let structural = |c: char| c.is_ascii_alphanumeric() || matches!(c, '(' | ')' | ',');
+        if self.tree.len() > Self::TREE || !self.tree.chars().all(structural) {
+            self.tree.clear();
+        }
+        self
+    }
+}
+
 /// A page report, read from an action's `name` and `context`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageReport {
-    /// `echo.rendered`: the surface is on screen.
-    Rendered,
+    /// `echo.rendered`: the surface is on screen, and what it is made of.
+    Rendered(Shape),
     /// `echo.close`: the user touched the close control.
     Close,
     /// `echo.media`: a video or audio component changed state.
@@ -190,7 +240,7 @@ impl PageReport {
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Rendered => "echo.rendered",
+            Self::Rendered(_) => "echo.rendered",
             Self::Close => "echo.close",
             Self::Media(_) => "echo.media",
             Self::Gallery(_) => "echo.gallery",
@@ -203,7 +253,8 @@ impl PageReport {
     #[must_use]
     pub fn context(&self) -> Map<String, Value> {
         let value = match self {
-            Self::Rendered | Self::Close | Self::Scroll => Ok(Value::Object(Map::new())),
+            Self::Close | Self::Scroll => Ok(Value::Object(Map::new())),
+            Self::Rendered(shape) => serde_json::to_value(shape),
             Self::Media(media) => serde_json::to_value(media),
             Self::Gallery(moved) => serde_json::to_value(moved),
             Self::Placed(placed) => serde_json::to_value(placed),
@@ -222,7 +273,7 @@ impl PageReport {
         }
         let context = Value::Object(action.context.clone());
         let report = match action.name.as_str() {
-            "echo.rendered" => serde_json::from_value::<Empty>(context).map(|_| Self::Rendered),
+            "echo.rendered" => serde_json::from_value(context).map(Self::Rendered),
             "echo.close" => serde_json::from_value::<Empty>(context).map(|_| Self::Close),
             "echo.media" => serde_json::from_value(context).map(Self::Media),
             "echo.gallery" => serde_json::from_value(context).map(Self::Gallery),

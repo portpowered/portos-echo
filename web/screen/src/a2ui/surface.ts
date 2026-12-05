@@ -31,6 +31,7 @@ import {
 } from "./layout/place";
 import { screenCatalog } from "./text";
 import { ingest } from "./basic/ingest";
+import { shape } from "./basic/pictures";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 import {
     VERSION,
@@ -354,7 +355,7 @@ export function mountA2ui(
             () => {
                 if (open?.id !== id) return;
                 arrange();
-                report("echo.rendered", id);
+                report("echo.rendered", id, shape(open.node, open.view));
             },
             (error: unknown) => fail(id, error),
         );

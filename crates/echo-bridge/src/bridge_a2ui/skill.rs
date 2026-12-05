@@ -135,8 +135,28 @@ thumbnails smaller than about 600 px. Four to eight pictures are usually enough.
 
 Put an `Image` on a list's items only when the user asks for pictures or the results you
 already have carry real image URLs (such as web.run `image_query`); never invent a URL, and
-leave the picture out of an item that has none. Beside words an `Image` is a 16:9 thumbnail. A
-side list with pictures fills the right side and scrolls, so keep it on the side however long:
+leave the picture out of an item that has none.
+
+Every item with a picture has this one shape: a `Row` of the `Image` first, then a `Column`
+of two `Text`s, the name (`strong`) and one short detail (`caption`, under 60 characters:
+the kind, the distance, the price or the source). The screen draws it like a video app's
+\"Up next\" list: the picture a 16:9 thumbnail at the left, the name and the detail beside it.
+Never put the `Image` above its words, in a `Card` of its own or alone in a `Row`, and never
+a paragraph under it. One item is exactly these five components, in a `List` template:
+
+```json
+{\"id\":\"pick\",\"component\":\"Button\",\"child\":\"pickRow\",
+  \"action\":{\"event\":{\"name\":\"pick\",\"context\":{\"name\":{\"@path\":\"name\"}}}}},
+{\"id\":\"pickRow\",\"component\":\"Row\",\"children\":[\"pickImage\",\"pickText\"]},
+{\"id\":\"pickImage\",\"component\":\"Image\",\"url\":{\"@path\":\"image\"},
+  \"description\":{\"@path\":\"name\"}},
+{\"id\":\"pickText\",\"component\":\"Column\",\"children\":[\"pickName\",\"pickDetail\"]},
+{\"id\":\"pickName\",\"component\":\"Text\",\"variant\":\"strong\",\"text\":{\"@path\":\"name\"}},
+{\"id\":\"pickDetail\",\"component\":\"Text\",\"variant\":\"caption\",\"text\":{\"@path\":\"detail\"}}
+```
+
+A side list of two or more items with pictures fills the right side to the bottom and
+scrolls, so keep it on the side however long. The whole surface:
 
 ```json
 [{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"picks\",

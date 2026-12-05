@@ -277,6 +277,63 @@ const picks = (places) =>
         text(`p${i}n`, place.name, "strong"),
         text(`p${i}d`, place.detail, "caption"),
     ]);
+const image = (id, place, variant) => ({
+    id,
+    component: "Image",
+    url: place.image,
+    description: place.name,
+    ...(variant && { variant }),
+});
+/** One paragraph for an item, as a model writes it: name, detail, credit. */
+const paragraph = (place) =>
+    `${place.name}: ${place.detail}. Photo: example.org`;
+/** Items as a model may shape them (owner 2026-12-05, after the Echo). */
+const COMPOSED = {
+    // Column[Image, Text]: the device's lunch picks.
+    "Columns with pictures": PLACES.slice(0, 3).flatMap((place, i) => [
+        { id: `c${i}`, component: "Column", children: [`c${i}i`, `c${i}t`] },
+        image(`c${i}i`, place),
+        text(`c${i}t`, paragraph(place)),
+    ]),
+    // List of Card > Column[Image, Text, Text].
+    "Cards with pictures": [
+        { id: "a", component: "List", children: ["k0", "k1", "k2"] },
+        ...PLACES.slice(0, 3).flatMap((place, i) => [
+            { id: `k${i}`, component: "Card", child: `k${i}c` },
+            {
+                id: `k${i}c`,
+                component: "Column",
+                children: [`k${i}i`, `k${i}n`, `k${i}d`],
+            },
+            image(`k${i}i`, place, "header"),
+            text(`k${i}n`, place.name, "h3"),
+            text(`k${i}d`, place.detail, "caption"),
+        ]),
+    ],
+    // Row[Image, Text], the words after the picture or before it.
+    "Rows with one text": PLACES.slice(0, 3).flatMap((place, i) => [
+        {
+            id: `w${i}`,
+            component: "Row",
+            children: i === 1 ? [`w${i}t`, `w${i}i`] : [`w${i}i`, `w${i}t`],
+        },
+        image(`w${i}i`, place),
+        text(`w${i}t`, paragraph(place)),
+    ]),
+    // Column[Image, Text] for each Image variant: icon and avatar stay small.
+    "Pictures by variant": [
+        "smallFeature",
+        "mediumFeature",
+        "largeFeature",
+        "header",
+        "avatar",
+        "icon",
+    ].flatMap((variant, i) => [
+        { id: `v${i}`, component: "Column", children: [`v${i}i`, `v${i}t`] },
+        image(`v${i}i`, PLACES[i % 2], variant),
+        text(`v${i}t`, `${PLACES[i % 2].name}, ${variant}`),
+    ]),
+};
 const LISTS = {
     "List with thumbnails": [
         { id: "a", component: "List", children: ["r0", "r1", "r2"] },
@@ -345,6 +402,8 @@ export const BASIC_COMPONENTS = Object.keys(PARTS);
 export const MEDIA_COMPONENTS = Object.keys(MEDIA);
 /** The lists with pictures. */
 export const LIST_FIXTURES = Object.keys(LISTS);
+/** More shapes of an item with a picture. */
+export const COMPOSED_FIXTURES = Object.keys(COMPOSED);
 
 /** The createSurface message for component or list `name`, asking for the
  *  side or `placement`. */
@@ -360,7 +419,7 @@ export function componentSurface(name, placement = "side") {
                 components: [{ id: "root", ...MEDIA[name] }],
             },
         };
-    const parts = PARTS[name] ?? LISTS[name];
+    const parts = PARTS[name] ?? LISTS[name] ?? COMPOSED[name];
     const owned = new Set(
         parts.flatMap((part) => [
             part.child,
