@@ -1,7 +1,7 @@
 //! The overlay's `[[connections]]` list: one more allowlisted key, replaced
 //! whole by a patch that carries it.
 use super::SettingsOverlay;
-use crate::{BridgeConfig, ConfigError, Connection, McpAuth, SettingsConnection};
+use crate::{BridgeConfig, ChatGptApp, ConfigError, Connection, McpAuth, SettingsConnection};
 use std::collections::BTreeMap;
 
 impl SettingsOverlay {
@@ -54,6 +54,19 @@ impl BridgeConfig {
         };
         let (overlay, _) = super::read_overlay(&home.dir.join("settings.toml"))?;
         crate::resolve_connections(&overlay, portos_name(self))
+    }
+
+    /// The Echo's saved `ChatGPT` connector settings, read afresh like
+    /// `saved_connections`.
+    ///
+    /// # Errors
+    /// An unreadable overlay, or a list `chatgpt_apps` refuses.
+    pub fn saved_chatgpt_apps(&self) -> Result<Vec<ChatGptApp>, ConfigError> {
+        let Some(home) = &self.home else {
+            return Ok(Vec::new());
+        };
+        let (overlay, _) = super::read_overlay(&home.dir.join("settings.toml"))?;
+        crate::chatgpt_apps(&overlay)
     }
 }
 

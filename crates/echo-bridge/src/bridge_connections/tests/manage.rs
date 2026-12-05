@@ -21,6 +21,7 @@ fn docs(approval: Option<ApprovalMode>) -> SettingsConnection {
         name: "docs".into(),
         url: Some(DOCS.into()),
         approval,
+        ..Default::default()
     }
 }
 

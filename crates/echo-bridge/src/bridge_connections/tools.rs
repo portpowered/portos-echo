@@ -47,7 +47,8 @@ pub(crate) struct ConnectionRequest {
 }
 
 /// Where a connection is made. The device signs in through the phone and the
-/// Echo's callback front; the other two are filled in by later tasks.
+/// Echo's callback front; `ChatGPT` connectors are linked in `ChatGPT`; Port
+/// OS is filled in by a later task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConnectionSource {
     ChatGpt,
@@ -63,15 +64,15 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     vec![
         spec(
             LIST,
-            "List the services the Echo can connect to and those already connected, each with its source and \
-             state (available, connecting, connected, needs_sign_in or error).",
+            "List the services the Echo can connect to and those already connected, each with its source \
+             (catalog, user or chatgpt) and state (available, connecting, connected, off, needs_sign_in or error).",
             empty.clone(),
         ),
         spec(
             CONNECT,
             "Connect a service so its tools reach you. Shows a QR code on the Echo's screen for the user to scan \
-             with a phone on the same Wi-Fi and sign in there. Give url only for a service's MCP server address \
-             that the user names.",
+             with a phone: a ChatGPT connector is linked there in ChatGPT, any other service signs in on the \
+             same Wi-Fi. Give url only for a service's MCP server address that the user names.",
             json!({"type":"object","properties":{"name":name,"url":{"type":"string","minLength":1,"maxLength":512}},
                 "required":["name"],"additionalProperties":false}),
         ),
@@ -87,7 +88,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             DISCONNECT,
-            "Disconnect a service: remove it and forget its sign-in.",
+            "Disconnect a service: remove it and forget its sign-in. A ChatGPT connector is turned off on the \
+             Echo and stays linked in ChatGPT.",
             json!({"type":"object","properties":{"name":name},"required":["name"],"additionalProperties":false}),
         ),
         spec(

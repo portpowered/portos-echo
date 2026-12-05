@@ -1,15 +1,15 @@
 //! The connections owner: one per call, beside the call's tool session. It
 //! keeps the saved list in the home overlay, renders it into the app server's
-//! config and holds at most one sign-in waiting for the phone (`login.rs`).
+//! config and holds at most one sign-in waiting for the phone (`login.rs`) or
+//! for the user to link a `ChatGPT` connector (`chatgpt.rs`).
 //! Tool text and traces carry names and states only, never a URL or `state`.
 use super::{
     callback_front::CallbackFront,
     credentials,
     tools::{ConnectionRequest, ConnectionSource, ConnectionTool, refused, said},
 };
-use crate::{Error, bridge_codex::server_entry, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
+use crate::{Error, bridge_codex::config_edits, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
-use echo_codex::codex_connections::{McpServerEntry, batch_write_params};
 use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, SettingsOverlay, connection_catalog};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -31,6 +31,8 @@ pub(crate) struct ConnectionsOptions {
     pub(crate) phone_port: u16,
     pub(crate) codex_port: u16,
     pub(crate) timeout: Duration,
+    /// How often a `ChatGPT` link is checked while it waits.
+    pub(crate) poll: Duration,
     pub(crate) address: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
 }
 
@@ -41,6 +43,7 @@ impl ConnectionsOptions {
             phone_port: echo_boot::firewall::CONNECT_CALLBACK_PORT,
             codex_port: config.codex_callback_port,
             timeout: Duration::from_secs(config.login_timeout_secs),
+            poll: Duration::from_secs(5),
             address: Arc::new(|| crate::device_wifi::wifi_ipv4().map(|address| address.to_string())),
         }
     }
@@ -52,12 +55,30 @@ pub(crate) type SaveHook = Arc<dyn Fn(Option<&mut Trace>) + Send + Sync>;
 /// One sign-in waiting for the phone.
 pub(super) struct Attempt {
     pub(super) id: String,
+    /// The saved name, or a `ChatGPT` connector's app id.
     pub(super) name: String,
     pub(super) display: String,
-    /// The authorization URL's `state`, for cancelling through Codex's listener.
-    pub(super) state: String,
     pub(super) deadline: Instant,
-    pub(super) front: CallbackFront,
+    pub(super) waiting: Waiting,
+}
+
+/// What a sign-in waits for.
+pub(super) enum Waiting {
+    /// Codex's own login: the authorization URL's `state`, for cancelling
+    /// through Codex's listener, and the callback front.
+    Device { state: String, front: CallbackFront },
+    /// The user linking a `ChatGPT` connector, checked at `next_poll`.
+    ChatGpt { next_poll: Instant },
+}
+
+impl Attempt {
+    /// When the owner next has work: a `ChatGPT` check or the deadline.
+    fn due(&self) -> Instant {
+        match self.waiting {
+            Waiting::ChatGpt { next_poll } => next_poll.min(self.deadline),
+            Waiting::Device { .. } => self.deadline,
+        }
+    }
 }
 
 pub(crate) struct Connections {
@@ -107,9 +128,9 @@ impl Connections {
         self.pending.is_some()
     }
 
-    /// When the waiting sign-in times out.
+    /// When the waiting sign-in times out or is next checked.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.pending.as_ref().map(|attempt| attempt.deadline)
+        self.pending.as_ref().map(Attempt::due)
     }
 
     /// Answer one tool call.
@@ -152,16 +173,25 @@ impl Connections {
         }
     }
 
-    /// Which source a spoken name or URL belongs to.
+    /// Which source a spoken name or URL belongs to: Port OS, then the
+    /// device for an address or a saved device entry (a pin), then `ChatGPT`
+    /// with `ChatGPT` sign-in, then the device catalog. `connect_chatgpt`
+    /// falls back to the device catalog for a name `ChatGPT` does not have.
     pub(super) fn source(&self, spoken: &str, url: Option<&str>) -> ConnectionSource {
         let name = normal(spoken);
         let portos = portos_name(&self.base);
+        let pinned = || {
+            self.resolve(spoken)
+                .is_some_and(|name| self.saved().iter().any(|saved| saved.name == name))
+        };
         if matches!(name.as_str(), "portos" | "port os" | "port_os") || portos == Some(name.as_str()) {
             ConnectionSource::PortOs
-        } else if url.is_some() || self.resolve(spoken).is_some() {
+        } else if url.is_some() || pinned() {
             ConnectionSource::Device
-        } else {
+        } else if self.chatgpt_signed_in() || self.resolve(spoken).is_none() {
             ConnectionSource::ChatGpt
+        } else {
+            ConnectionSource::Device
         }
     }
 
@@ -229,8 +259,7 @@ impl Connections {
 
     /// Write the saved list into the app server's config, then reload.
     pub(super) async fn render(&self, app: &mut impl AppServer, callback: Option<&str>) -> Result<(), Error> {
-        let servers: Vec<McpServerEntry> = self.saved().iter().map(server_entry).collect();
-        let params = batch_write_params(&servers, callback, self.options.codex_port);
+        let params = config_edits(&self.base, callback, self.options.codex_port);
         app.request("config/batchWrite", params).await?;
         app.request("config/mcpServer/reload", Value::Null).await?;
         Ok(())
@@ -256,6 +285,7 @@ impl Connections {
         let pending = self.pending.as_ref().map(|attempt| attempt.name.clone());
         let connecting = |name: &str| pending.as_deref() == Some(name);
         let mut entries = Vec::new();
+        let more = self.chatgpt_rows(app, &mut entries).await;
         for connection in &saved {
             let state = match &rows {
                 _ if connecting(&connection.name) => "connecting",
@@ -282,14 +312,23 @@ impl Connections {
             .iter()
             .map(|entry| {
                 format!(
-                    "{} {}",
+                    "{}{} {}",
                     entry["display_name"].as_str().unwrap_or_default(),
+                    if entry["source"] == "chatgpt" {
+                        " through ChatGPT"
+                    } else {
+                        ""
+                    },
                     entry["state"].as_str().unwrap_or_default()
                 )
             })
             .collect();
+        let more = match more {
+            0 => String::new(),
+            more => format!(" ChatGPT has {more} more connectors."),
+        };
         ToolResult {
-            content: json!({"text": format!("Connections: {}.", spoken.join(", ")), "connections": entries}),
+            content: json!({"text": format!("Connections: {}.{more}", spoken.join(", ")), "connections": entries}),
             is_error: false,
         }
     }
@@ -318,7 +357,7 @@ impl Connections {
             .resolve(spoken)
             .filter(|name| self.saved().iter().any(|saved| &saved.name == name))
         else {
-            return refused("That service is not connected.");
+            return Box::pin(self.disconnect_chatgpt(app, spoken)).await;
         };
         if self.pending.as_ref().is_some_and(|attempt| attempt.name == name) {
             self.abandon(app, "disconnect").await;
@@ -347,13 +386,18 @@ impl Connections {
     }
 
     async fn approval(&mut self, app: &mut impl AppServer, spoken: &str, mode: ApprovalMode) -> ToolResult {
-        let Some(name) = self
+        let device = self
             .resolve(spoken)
-            .filter(|name| self.saved().iter().any(|saved| &saved.name == name))
+            .filter(|name| self.saved().iter().any(|saved| &saved.name == name));
+        let Some((name, display)) = device
+            .map(|name| {
+                let display = Self::display(&name);
+                (name, display)
+            })
+            .or_else(|| self.saved_chatgpt(spoken).map(|app| (app.id, app.display_name)))
         else {
             return refused("Connect that service first.");
         };
-        let display = Self::display(&name);
         let list = self
             .overlay()
             .map_or_else(|_| Vec::new(), |overlay| overlay.connections().to_vec());
@@ -418,6 +462,11 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
+}
+
+/// One row of `list_connections`, for `chatgpt.rs`.
+pub(super) fn list_row(name: &str, display: &str, source: &str, state: &str) -> Value {
+    row(name, display, source, state)
 }
 
 pub(super) fn normal(spoken: &str) -> String {

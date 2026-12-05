@@ -9,7 +9,7 @@ mod call_tools;
 pub use call_audio::{CaptureAudio, ReplyAudio};
 use call_events::live_history;
 pub(crate) use call_events::rpc_error;
-pub(crate) use call_host::server_entry;
+pub(crate) use call_host::{CURATED_APPS, config_edits};
 pub use call_host::{HostOptions, with_host, with_host_options};
 pub(crate) use call_media::RetainedCall;
 pub use call_media::{MediaCall, MediaEvent};

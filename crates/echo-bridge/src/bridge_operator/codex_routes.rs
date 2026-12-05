@@ -146,6 +146,24 @@ pub(super) fn services_off(config: &mut SupervisorConfig, web_search: echo_confi
     }
 }
 
+/// `ChatGPT` connectors on the Echo (plan Task 11): with `ChatGPT` sign-in
+/// `features.apps` is on and each connector's tools default to approve, like a
+/// catalog connection's. API-key sign-in keeps apps off: Codex has no
+/// connectors there. Only the embedded launch calls this.
+pub(super) fn apps(config: &mut SupervisorConfig, mode: echo_config::LiveMode) {
+    if mode != echo_config::LiveMode::Chatgpt {
+        return;
+    }
+    for (key, value) in &mut config.config_overrides {
+        if key == "features.apps" {
+            *value = "true".into();
+        }
+    }
+    config
+        .config_overrides
+        .push(("apps._default.default_tools_approval_mode".into(), "\"approve\"".into()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +256,27 @@ mod tests {
             .iter()
             .find(|(key, _)| key == "cli_auth_credentials_store");
         assert_eq!(store.map(|(_, value)| value.as_str()), Some("\"file\""));
+    }
+
+    #[test]
+    fn apps_launch_follows_auth_mode() {
+        let launch = |mode| {
+            let mut config = SupervisorConfig::new("/unused/home".into());
+            restrictions(&mut config, echo_config::WebSearch::Live);
+            apps(&mut config, mode);
+            let observed: std::collections::BTreeMap<_, _> = config.config_overrides.iter().cloned().collect();
+            assert_eq!(observed.len(), config.config_overrides.len(), "one value per key");
+            assert_eq!(observed.get("features.plugins").map(String::as_str), Some("false"));
+            (
+                observed.get("features.apps").cloned(),
+                observed.get("apps._default.default_tools_approval_mode").cloned(),
+            )
+        };
+        assert_eq!(
+            launch(echo_config::LiveMode::Chatgpt),
+            (Some("true".into()), Some("\"approve\"".into()))
+        );
+        assert_eq!(launch(echo_config::LiveMode::ApiKey), (Some("false".into()), None));
     }
 
     #[test]

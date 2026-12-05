@@ -103,6 +103,8 @@ impl Transport {
             }
             // Each call renders its connections before `thread/start`.
             Some("config/batchWrite" | "config/mcpServer/reload") => json!({}),
+            // With ChatGPT sign-in it also reads the installed connectors.
+            Some("app/installed") => json!({"apps": []}),
             Some("thread/start") => json!({"thread":{"id":"fixture-thread"}}),
             Some("thread/realtime/start") => {
                 assert_eq!(

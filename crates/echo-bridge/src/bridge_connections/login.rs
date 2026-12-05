@@ -9,7 +9,7 @@ use super::{
     callback_front::CallbackFront,
     connect_tls::load_or_create_cert,
     credentials,
-    owner::{AppServer, Attempt, Connections, normal, portos_name},
+    owner::{AppServer, Attempt, Connections, Waiting, normal, portos_name},
     tools::{ConnectionSource, refused, said},
 };
 use crate::{
@@ -46,10 +46,7 @@ impl Connections {
     pub(super) async fn connect(&mut self, app: &mut impl AppServer, spoken: &str, url: Option<&str>) -> ToolResult {
         match self.source(spoken, url) {
             ConnectionSource::Device => Box::pin(self.connect_device(app, spoken, url)).await,
-            ConnectionSource::ChatGpt => refused(
-                "Connecting a service through ChatGPT is not available yet. A service with its own MCP server can \
-                 be connected by its address.",
-            ),
+            ConnectionSource::ChatGpt => Box::pin(self.connect_chatgpt(app, spoken)).await,
             ConnectionSource::PortOs => self.connect_portos(app).await,
         }
     }
@@ -81,7 +78,12 @@ impl Connections {
         }
     }
 
-    async fn connect_device(&mut self, app: &mut impl AppServer, spoken: &str, url: Option<&str>) -> ToolResult {
+    pub(super) async fn connect_device(
+        &mut self,
+        app: &mut impl AppServer,
+        spoken: &str,
+        url: Option<&str>,
+    ) -> ToolResult {
         let name = match self.device_name(spoken, url) {
             Ok(name) => name,
             Err(text) => return refused(text),
@@ -168,6 +170,7 @@ impl Connections {
                 name: name.to_owned(),
                 url: url.map(String::from),
                 approval: None,
+                ..Default::default()
             }),
         }
         self.write_list(list)
@@ -212,28 +215,33 @@ impl Connections {
             id,
             name: name.to_owned(),
             display: display.to_owned(),
-            state,
             deadline: Instant::now() + self.options.timeout,
-            front,
+            waiting: Waiting::Device { state, front },
         });
         Ok(())
     }
 
     /// Codex finished the named login: announce it and keep the result.
     pub(crate) async fn login_completed(&mut self, app: &mut impl AppServer, name: &str, success: bool) {
-        let Some(attempt) = self.pending.take_if(|attempt| attempt.name == name) else {
+        let device = |attempt: &mut Attempt| attempt.name == name && matches!(attempt.waiting, Waiting::Device { .. });
+        let Some(Attempt {
+            display,
+            waiting: Waiting::Device { front, .. },
+            ..
+        }) = self.pending.take_if(device)
+        else {
             return;
         };
         app.await_login(None);
-        let callbacks = attempt.front.forwarded();
-        attempt.front.close().await;
-        self.done(&attempt.display, success);
+        let callbacks = front.forwarded();
+        front.close().await;
+        self.done(&display, success);
         // The callback URL goes with the front; a reload starts the signed-in server.
         let _ = self.render(app, None).await;
         let text = if success {
-            format!("{} is connected.", attempt.display)
+            format!("{display} is connected.")
         } else {
-            format!("Signing in to {} did not finish.", attempt.display)
+            format!("Signing in to {display} did not finish.")
         };
         announce(app, &text).await;
         let fields = json!({"name": name, "success": success, "reason": "completed", "callbacks": callbacks});
@@ -243,20 +251,29 @@ impl Connections {
         }
     }
 
-    /// The waiting sign-in reached its deadline.
+    /// The waiting sign-in reached its deadline, or a `ChatGPT` link is due a check.
     pub(crate) async fn expire(&mut self, app: &mut impl AppServer) {
-        if self
-            .pending
-            .as_ref()
-            .is_none_or(|attempt| attempt.deadline > Instant::now())
-        {
+        let Some(attempt) = &self.pending else {
+            return;
+        };
+        let chatgpt = matches!(attempt.waiting, Waiting::ChatGpt { .. });
+        if attempt.deadline > Instant::now() {
+            if chatgpt {
+                Box::pin(self.poll_chatgpt(app)).await;
+            }
             return;
         }
         if let Some(display) = self.abandon(app, "timeout").await {
             self.done(&display, false);
-            let text = format!(
-                "Signing in to {display} timed out. The phone has to be on the same Wi-Fi as the Echo to finish."
-            );
+            let text = if chatgpt {
+                format!(
+                    "Linking {display} timed out. It has to be linked in ChatGPT with the same account the Echo is signed in with."
+                )
+            } else {
+                format!(
+                    "Signing in to {display} timed out. The phone has to be on the same Wi-Fi as the Echo to finish."
+                )
+            };
             announce(app, &text).await;
         }
     }
@@ -291,12 +308,19 @@ impl Connections {
     /// caller decides what the screen shows next.
     pub(super) async fn abandon(&mut self, app: &mut impl AppServer, reason: &str) -> Option<String> {
         let attempt = self.pending.take()?;
-        app.await_login(None);
-        cancel_through_listener(self.options.codex_port, &attempt.state).await;
-        let callbacks = attempt.front.forwarded();
-        attempt.front.close().await;
-        let _ = self.render(app, None).await;
-        let fields = json!({"name": attempt.name, "success": false, "reason": reason, "callbacks": callbacks});
+        let fields = match attempt.waiting {
+            Waiting::Device { state, front } => {
+                app.await_login(None);
+                cancel_through_listener(self.options.codex_port, &state).await;
+                let callbacks = front.forwarded();
+                front.close().await;
+                let _ = self.render(app, None).await;
+                json!({"name": attempt.name, "success": false, "reason": reason, "callbacks": callbacks})
+            }
+            Waiting::ChatGpt { .. } => {
+                json!({"name": attempt.name, "success": false, "reason": reason, "source": "chatgpt"})
+            }
+        };
         self.record("connection.login", fields);
         Some(attempt.display)
     }
@@ -318,7 +342,7 @@ impl Connections {
 }
 
 /// Tell the voice, as the screen's actions do, so it can say so.
-async fn announce(app: &mut impl AppServer, text: &str) {
+pub(super) async fn announce(app: &mut impl AppServer, text: &str) {
     let params = json!({"threadId": app.thread(), "role": "user", "text": text});
     let _ = app.request("thread/realtime/appendText", params).await;
 }
@@ -355,7 +379,7 @@ async fn cancel_through_listener(port: u16, state: &str) {
 }
 
 /// `RandomState` seeds from the operating system, so ids differ across processes.
-fn token() -> u64 {
+pub(super) fn token() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u64(0);

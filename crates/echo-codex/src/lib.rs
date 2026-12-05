@@ -33,6 +33,9 @@ pub struct ThreadSettings {
     /// Connection names whose namespaces follow the search ones.
     #[serde(skip)]
     connections: Vec<String>,
+    /// `ChatGPT` connector runtime names whose namespaces follow.
+    #[serde(skip)]
+    apps: Vec<String>,
 }
 
 impl ThreadSettings {
@@ -63,6 +66,7 @@ impl ThreadSettings {
                 "skills.include_instructions": false,
             }),
             connections: Vec::new(),
+            apps: Vec::new(),
         }
     }
     /// Adapt the caller's validated bridge mode without a config-crate dependency.
@@ -82,14 +86,27 @@ impl ThreadSettings {
         self.direct()
     }
 
+    /// Declare `ChatGPT` connectors' namespaces direct (by runtime name), after
+    /// the connections'. Like those, one with no tools yet costs nothing.
+    #[must_use]
+    pub fn with_apps(mut self, runtime_names: &[String]) -> Self {
+        self.apps = runtime_names.to_vec();
+        self.direct()
+    }
+
     fn direct(mut self) -> Self {
         let mode = self.config["web_search"].as_str().unwrap_or_default();
         let mut direct: Vec<String> = direct_namespaces(mode).into_iter().map(str::to_owned).collect();
-        direct.extend(
-            self.connections
-                .iter()
-                .map(|name| codex_connections::connection_namespace(name)),
-        );
+        let namespaces = self
+            .connections
+            .iter()
+            .map(|name| codex_connections::connection_namespace(name))
+            .chain(self.apps.iter().map(|name| codex_connections::app_namespace(name)));
+        for namespace in namespaces {
+            if !direct.contains(&namespace) {
+                direct.push(namespace);
+            }
+        }
         self.config["features.code_mode.direct_only_tool_namespaces"] = direct.into();
         self
     }
@@ -254,6 +271,19 @@ mod tests {
         assert_eq!(
             namespaces(ThreadSettings::new(vec![]).with_connections(&[]))?,
             json!(["web", "functions"])
+        );
+        let apps = ThreadSettings::new(vec![])
+            .with_apps(&["Gmail".into(), "Google Drive".into(), "gmail".into()])
+            .with_connections(&names);
+        assert_eq!(
+            namespaces(apps)?,
+            json!([
+                "web",
+                "functions",
+                "mcp__notion",
+                "mcp__codex_apps__gmail",
+                "mcp__codex_apps__google_drive"
+            ])
         );
         Ok(())
     }

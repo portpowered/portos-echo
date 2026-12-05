@@ -1,5 +1,6 @@
 //! T1: each call renders the saved connections into the app server's config
-//! before `thread/start` and declares their namespaces (MCP connections, Task 3).
+//! before `thread/start` and declares their namespaces (MCP connections, Task
+//! 3); with `ChatGPT` sign-in the `ChatGPT` connectors' too (Task 11).
 use super::*;
 use std::collections::BTreeSet;
 
@@ -36,6 +37,25 @@ async fn rendered(server: &mut Server) -> Value {
     write_request["params"].clone()
 }
 
+/// Answer `app/installed` (the snapshot, no thread, no refresh) with `apps`.
+async fn installed(server: &mut Server, apps: Value) {
+    let request = read(server).await;
+    assert_eq!(request["method"], "app/installed");
+    assert_eq!(request["params"], json!({}));
+    write(server, json!({"id":request["id"],"result":{"apps":apps}})).await;
+}
+
+const CURATED: [&str; 4] = [
+    "mcp__codex_apps__gmail",
+    "mcp__codex_apps__google_calendar",
+    "mcp__codex_apps__google_drive",
+    "mcp__codex_apps__notion",
+];
+
+fn declared(first: &[&str]) -> Value {
+    json!(first.iter().chain(CURATED.iter()).collect::<Vec<_>>())
+}
+
 fn namespaces(params: &Value) -> &Value {
     &params["config"]["features.code_mode.direct_only_tool_namespaces"]
 }
@@ -68,14 +88,16 @@ async fn call_start_writes_saved_connections_before_thread_start() {
                     "docs":{"url":USER_URL,"default_tools_approval_mode":"writes"},
                     "notion":{"url":NOTION_URL,"default_tools_approval_mode":"approve"}}},
                 {"keyPath":"mcp_oauth_credentials_store","mergeStrategy":"replace","value":"file"},
-                {"keyPath":"mcp_oauth_callback_port","mergeStrategy":"replace","value":8766}
+                {"keyPath":"mcp_oauth_callback_port","mergeStrategy":"replace","value":8766},
+                {"keyPath":"apps","mergeStrategy":"replace","value":{}}
             ]})
         );
+        installed(&mut server, json!([])).await;
         let params = start(&mut server).await;
         assert_eq!(params["config"].get("mcp_servers"), None);
         assert_eq!(
             namespaces(&params),
-            &json!(["web", "functions", "mcp__docs", "mcp__notion"])
+            &declared(&["web", "functions", "mcp__docs", "mcp__notion"])
         );
         stop(&mut server).await;
     };
@@ -107,8 +129,9 @@ async fn call_start_without_saved_connections_clears_servers() {
                 edits["edits"][0],
                 json!({"keyPath":"mcp_servers","mergeStrategy":"replace","value":{}})
             );
+            installed(&mut server, json!([])).await;
             let params = start(&mut server).await;
-            assert_eq!(namespaces(&params), &json!(["web", "functions", "mcp__notion"]));
+            assert_eq!(namespaces(&params), &declared(&["web", "functions", "mcp__notion"]));
             stop(&mut server).await;
         };
         tokio::join!(client, remote);
@@ -140,4 +163,67 @@ async fn refused_connection_write_fails_before_thread_start() {
         .await;
     };
     tokio::join!(client, remote);
+}
+
+/// With `ChatGPT` sign-in the Echo's connector settings are written and every
+/// installed or saved connector is declared, less those turned off here; with
+/// an API key neither happens.
+#[tokio::test(start_paused = true)]
+async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
+    let overlay = "[[connections]]\nname = 'connector_spoof'\nsource = 'chatgpt'\ndisplay_name = 'Spoof Mail'\n\n\
+                   [[connections]]\nname = 'connector_drive'\nsource = 'chatgpt'\ndisplay_name = 'Google Drive'\n\
+                   enabled = false\napproval = 'read_only'\n";
+    let root = tempfile::tempdir().unwrap();
+    let chatgpt = config_with(root.path(), overlay);
+    let mut api_key = chatgpt.clone();
+    api_key.live.mode = echo_config::LiveMode::ApiKey;
+    for config in [&chatgpt, &api_key] {
+        let signed_in = config.live.mode == echo_config::LiveMode::Chatgpt;
+        let (mut io, mut server) = fixture();
+        let client = async {
+            let mut call = Call::new(&mut io);
+            let options = Options {
+                connections: Some(config),
+                ..options()
+            };
+            call.start(&options, vec![], "fixture-offer", deadline()).await.unwrap();
+            call.stop(deadline()).await.unwrap();
+        };
+        let remote = async {
+            let edits = rendered(&mut server).await;
+            let apps = edits["edits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|edit| edit["keyPath"] == "apps");
+            let params = if signed_in {
+                assert_eq!(
+                    apps.unwrap()["value"],
+                    json!({"connector_spoof":{"enabled":true,"default_tools_approval_mode":"approve"},
+                        "connector_drive":{"enabled":false,"default_tools_approval_mode":"writes"}})
+                );
+                installed(
+                    &mut server,
+                    json!([{"id":"connector_cal","runtimeName":"Team Calendar","enabled":true,"callable":true},
+                        {"id":"connector_off","runtimeName":"Off App","enabled":false,"callable":false},
+                        {"id":"connector_drive","runtimeName":"Drive Two","enabled":true,"callable":true}]),
+                )
+                .await;
+                let params = start(&mut server).await;
+                let mut expected = declared(&["web", "functions", "mcp__notion"]);
+                let more = ["mcp__codex_apps__spoof_mail", "mcp__codex_apps__team_calendar"];
+                expected.as_array_mut().unwrap().extend(more.map(Value::from));
+                assert_eq!(namespaces(&params), &expected);
+                params
+            } else {
+                assert_eq!(apps, None);
+                let params = start(&mut server).await;
+                assert_eq!(namespaces(&params), &json!(["web", "functions", "mcp__notion"]));
+                params
+            };
+            assert_eq!(params["config"].get("apps"), None);
+            stop(&mut server).await;
+        };
+        tokio::join!(client, remote);
+    }
 }

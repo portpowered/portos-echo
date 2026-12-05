@@ -130,6 +130,7 @@ fn connections_change_needs_no_restart() {
         name: "portos".into(),
         url: None,
         approval: None,
+        ..Default::default()
     }]);
     let refused = store.save(&portos).unwrap_err().to_string();
     assert_eq!(refused, "connections.name: reserved for Port OS");

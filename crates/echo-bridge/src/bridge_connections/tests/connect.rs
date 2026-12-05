@@ -226,6 +226,7 @@ async fn connect_by_url_adds_user_connection() {
         name: "docs".into(),
         url: Some(DOCS.into()),
         approval: None,
+        ..Default::default()
     };
     assert_eq!(world.saved(), [saved]);
     let servers = edit(&world.app.last("config/batchWrite").params, "mcp_servers").unwrap();
@@ -248,6 +249,7 @@ async fn reconnect_clears_stored_registration_first() {
         name: "notion".into(),
         url: None,
         approval: None,
+        ..Default::default()
     }]);
     let other = r#"{"server_name":"docs","client_id":"d"}"#;
     world.write_tokens(&format!(

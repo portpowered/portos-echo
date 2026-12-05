@@ -9,7 +9,7 @@ use super::super::{
 };
 use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
-use echo_config::{AgentTools, BridgeConfig, HomeConfig, SettingsConnection, SettingsOverlay};
+use echo_config::{AgentTools, BridgeConfig, HomeConfig, LiveMode, SettingsConnection, SettingsOverlay};
 use echo_screen_contract::UiState;
 use serde_json::{Value, json};
 use std::{
@@ -45,6 +45,12 @@ pub(super) struct FakeApp {
     pub(super) seen: Vec<Seen>,
     pub(super) logins: Vec<Option<String>>,
     pub(super) statuses: Vec<Value>,
+    /// `ChatGPT`'s directory as `app/list` gives it, one page.
+    pub(super) directory: Vec<Value>,
+    /// This app id turns linked from the given `app/list` request on (1-based).
+    pub(super) links: Option<(String, usize)>,
+    /// What `app/installed` answers.
+    pub(super) installed: Vec<Value>,
     home: PathBuf,
     codex_home: PathBuf,
     phone_port: u16,
@@ -66,6 +72,8 @@ impl AppServer for FakeApp {
         std::future::ready(Ok(match method {
             "mcpServer/oauth/login" => json!({"authorizationUrl": login_url()}),
             "mcpServerStatus/list" => json!({"data": self.statuses, "nextCursor": null}),
+            "app/list" => json!({"data": self.listed(), "nextCursor": null}),
+            "app/installed" => json!({"apps": self.installed}),
             _ => json!({}),
         }))
     }
@@ -76,8 +84,38 @@ impl AppServer for FakeApp {
 }
 
 impl FakeApp {
+    fn new(home: PathBuf, codex_home: PathBuf, phone_port: u16) -> Self {
+        Self {
+            seen: Vec::new(),
+            logins: Vec::new(),
+            statuses: Vec::new(),
+            directory: Vec::new(),
+            links: None,
+            installed: Vec::new(),
+            home,
+            codex_home,
+            phone_port,
+        }
+    }
+
     pub(super) fn methods(&self) -> Vec<&str> {
         self.seen.iter().map(|seen| seen.method.as_str()).collect()
+    }
+
+    /// The directory now: the linking app turns accessible once enough lists came.
+    fn listed(&self) -> Vec<Value> {
+        let lists = self.seen.iter().filter(|seen| seen.method == "app/list").count();
+        let mut directory = self.directory.clone();
+        if let Some((id, from)) = &self.links
+            && lists >= *from
+        {
+            for app in &mut directory {
+                if app["id"] == id.as_str() {
+                    app["isAccessible"] = true.into();
+                }
+            }
+        }
+        directory
     }
 
     /// The last request with this method.
@@ -129,9 +167,19 @@ pub(super) fn resolved_codex_home(config: &BridgeConfig) -> PathBuf {
     PathBuf::from(home)
 }
 
-/// The owner with a home, a Codex home and the phone port free. Without an
-/// address the Echo is not on Wi-Fi.
+/// The owner with a home, a Codex home and the phone port free, signed in
+/// with an API key (no `ChatGPT` connectors). Without an address the Echo is
+/// not on Wi-Fi.
 pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> World {
+    world_in(LiveMode::ApiKey, address, timeout).await
+}
+
+/// The same owner signed in with `ChatGPT`, checking links every 100 ms.
+pub(super) async fn chatgpt_world(address: Option<&'static str>, timeout: Duration) -> World {
+    world_in(LiveMode::Chatgpt, address, timeout).await
+}
+
+async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Duration) -> World {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let codex_home = root.path().join("codex");
@@ -140,6 +188,7 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
     let text = include_str!("../../../../../examples/bridge.example.toml");
     let mut config = BridgeConfig::from_toml_str(text).unwrap();
     config.mcp.server.clear();
+    config.live.mode = mode;
     config.home = Some(HomeConfig {
         dir: home.clone(),
         agent_tools: AgentTools::default(),
@@ -152,6 +201,7 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
         phone_port,
         codex_port,
         timeout,
+        poll: Duration::from_millis(100),
         address: Arc::new(move || address.map(String::from).ok_or(Error::Unavailable)),
     };
     let saves = Arc::new(AtomicU32::new(0));
@@ -161,20 +211,17 @@ pub(super) async fn world(address: Option<&'static str>, timeout: Duration) -> W
     });
     let (states, screen) = mpsc::channel(64);
     let presentation = Presentation::new(Some(states));
-    let trace = Trace::open(&root.path().join("trace"), "api_key").unwrap();
+    let label = if mode == LiveMode::Chatgpt {
+        "chatgpt"
+    } else {
+        "api_key"
+    };
+    let trace = Trace::open(&root.path().join("trace"), label).unwrap();
     let owner = Connections::new(config, options, root.path().to_path_buf(), save)
         .with_screen(Some(presentation.clone()), Some(trace));
-    let app = FakeApp {
-        seen: Vec::new(),
-        logins: Vec::new(),
-        statuses: Vec::new(),
-        home,
-        codex_home: codex_home.clone(),
-        phone_port,
-    };
     World {
         owner: Some(owner),
-        app,
+        app: FakeApp::new(home, codex_home.clone(), phone_port),
         presentation,
         screen,
         codex,

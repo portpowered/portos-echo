@@ -313,5 +313,5 @@ fn reference(name: &str) -> Option<char> {
 }
 
 #[cfg(test)]
-#[path = "plain_text_tests.rs"]
+#[path = "tests/plain_text.rs"]
 mod tests;
