@@ -362,8 +362,8 @@ test("pack page: a pack without a mouth set speaks with its clip exactly as befo
                 (node) => getComputedStyle(node).visibility,
             ),
         ),
-        ["visible", "visible", "visible"],
-        "two clips and the rest still",
+        ["visible", "visible", "visible", "visible"],
+        "two clips, the rest still and the pose",
     );
     // A malformed batch changes nothing either.
     await page.evaluate(() =>

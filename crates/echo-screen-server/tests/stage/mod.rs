@@ -12,6 +12,35 @@ async fn stage(addr: std::net::SocketAddr, token: &str, body: &str) -> Result<u1
     )
 }
 
+fn look(clip: Option<&str>, hidden: bool, display: &str, opacity: u8) -> StageLook {
+    StageLook {
+        clip: clip.map(Into::into),
+        hidden,
+        display: display.into(),
+        visibility: "visible".into(),
+        opacity,
+    }
+}
+
+/// Reports the server refuses: a clip that is no file name, a state that is
+/// no word, free text, an unknown field or event, and looks out of bounds.
+const REFUSED: [&str; 11] = [
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"../pack.json"}"#,
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":".hidden"}"#,
+    r#"{"event":"held","frame":"Emotion","showing":"emotion","clip":null}"#,
+    r#"{"event":"held","frame":"","showing":"","clip":null}"#,
+    r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"reason":""}"#,
+    r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"detail":"a message"}"#,
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"text":"hello"}"#,
+    r#"{"event":"spoke","frame":"emotion","showing":"emotion","clip":null}"#,
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
+            "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":101}}"#,
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
+            "other":{"clip":"a b","hidden":true,"display":"none","visibility":"visible","opacity":0}}"#,
+    r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
+            "face":{"hidden":true,"display":"url(x)","visibility":"visible","opacity":0}}"#,
+];
+
 #[tokio::test]
 async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
     let (mut server, _tx) = server().await?;
@@ -21,13 +50,6 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
         "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":100},
         "face":{"clip":"face-angry.webm","hidden":true,"display":"none","visibility":"visible","opacity":100},
         "other":{"clip":"idle.webm","hidden":true,"display":"none","visibility":"visible","opacity":0}}"#;
-    let look = |clip: Option<&str>, hidden: bool, display: &str, opacity: u8| StageLook {
-        clip: clip.map(Into::into),
-        hidden,
-        display: display.into(),
-        visibility: "visible".into(),
-        opacity,
-    };
     assert_eq!(stage(addr, TOKEN, held).await?, 204);
     assert_eq!(
         server.stage_reports.recv().await,
@@ -60,22 +82,7 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
     let rest = r#"{"event":"revealed","frame":"ready","showing":"idle","clip":null}"#;
     assert_eq!(stage(addr, TOKEN, rest).await?, 204);
     assert_eq!(server.stage_reports.recv().await.map(|r| r.clip), Some(None));
-    for refused in [
-        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"../pack.json"}"#,
-        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":".hidden"}"#,
-        r#"{"event":"held","frame":"Emotion","showing":"emotion","clip":null}"#,
-        r#"{"event":"held","frame":"","showing":"","clip":null}"#,
-        r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"reason":""}"#,
-        r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"detail":"a message"}"#,
-        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"text":"hello"}"#,
-        r#"{"event":"spoke","frame":"emotion","showing":"emotion","clip":null}"#,
-        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
-            "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":101}}"#,
-        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
-            "other":{"clip":"a b","hidden":true,"display":"none","visibility":"visible","opacity":0}}"#,
-        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
-            "face":{"hidden":true,"display":"url(x)","visibility":"visible","opacity":0}}"#,
-    ] {
+    for refused in REFUSED {
         assert_eq!(stage(addr, TOKEN, refused).await?, 400, "{refused}");
     }
     assert_eq!(stage(addr, "wrong", rest).await?, 401);
