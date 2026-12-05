@@ -2280,6 +2280,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-cloud-tasks-client"
+version = "0.174.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "codex-api",
+ "codex-backend-client",
+ "codex-git-utils",
+ "codex-http-client",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "codex-code-mode"
 version = "0.174.0"
 dependencies = [
@@ -5636,14 +5651,21 @@ dependencies = [
 name = "echo-codex-embed"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "chrono",
+ "codex-api",
  "codex-app-server-client",
  "codex-app-server-protocol",
  "codex-arg0",
+ "codex-backend-client",
+ "codex-cloud-tasks-client",
  "codex-config",
  "codex-core",
  "codex-exec-server",
  "codex-feedback",
  "codex-http-client",
+ "codex-login",
+ "codex-model-provider",
  "codex-protocol",
  "codex-utils-absolute-path",
  "codex-utils-cli",
@@ -5652,7 +5674,9 @@ dependencies = [
  "echo-codex",
  "echo-contracts",
  "futures-util",
+ "http 1.4.0",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

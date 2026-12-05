@@ -6,6 +6,7 @@ use super::RunnerSkills;
 use super::emotion::{Faces, TOOL};
 use super::runner_skills::READ_SKILL;
 use crate::bridge_a2ui::A2ui;
+use crate::bridge_cloud::Cloud;
 use crate::bridge_codex::{SessionCommand, SessionRequest};
 use crate::bridge_connections::{ConnectionRequest, ConnectionTool};
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
@@ -44,6 +45,8 @@ pub(in crate::bridge_voice) struct Session<H> {
     faces: Option<Faces>,
     /// The call's connections owner; none without a home.
     connections: Option<mpsc::Sender<ConnectionRequest>>,
+    /// The Codex Cloud tools; none outside `ChatGPT` mode.
+    cloud: Option<Cloud>,
 }
 
 impl<H> Session<H> {
@@ -62,12 +65,19 @@ impl<H> Session<H> {
             a2ui,
             faces,
             connections: None,
+            cloud: None,
         }
     }
 
     #[must_use]
     pub(in crate::bridge_voice) fn with_connections(mut self, connections: mpsc::Sender<ConnectionRequest>) -> Self {
         self.connections = Some(connections);
+        self
+    }
+
+    #[must_use]
+    pub(in crate::bridge_voice) fn with_cloud(mut self, cloud: Option<Cloud>) -> Self {
+        self.cloud = cloud;
         self
     }
 }
@@ -93,6 +103,12 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
             let request = ConnectionRequest { tool, args, reply };
             connections.send(request).await.map_err(|_| ToolError::Transport)?;
             return answer.await.map_err(|_| ToolError::Transport);
+        }
+        if let Some(cloud) = &self.cloud {
+            let run = self.run.borrow().clone();
+            if let Some(result) = Box::pin(cloud.call(name, &args, run.as_ref())).await {
+                return Ok(result);
+            }
         }
         // Raw arguments never leave this host; only the parsed command does.
         let command = match name {
