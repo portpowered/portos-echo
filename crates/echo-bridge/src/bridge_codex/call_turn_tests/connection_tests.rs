@@ -56,6 +56,33 @@ fn declared(first: &[&str]) -> Value {
     json!(first.iter().chain(CURATED.iter()).collect::<Vec<_>>())
 }
 
+/// With `ChatGPT` sign-in the trace under `root` holds one `call.apps_declared`
+/// row: names only, as the runner's tool rows spell them, each once, so a
+/// wrong-service call shows whether the named one was declared. Else none.
+fn assert_apps_traced(root: &std::path::Path, signed_in: bool) {
+    let rows: Vec<Value> = std::fs::read_to_string(root.join("trace"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == "call.apps_declared")
+        .map(|row| json!({"apps":row["apps"],"count":row["count"]}))
+        .collect();
+    let apps = [
+        "gmail",
+        "google_calendar",
+        "google_drive",
+        "notion",
+        "spoof_mail",
+        "team_calendar",
+    ];
+    let expected = if signed_in {
+        vec![json!({"apps":apps,"count":6})]
+    } else {
+        vec![]
+    };
+    assert_eq!(rows, expected);
+}
+
 fn namespaces(params: &Value) -> &Value {
     &params["config"]["features.code_mode.direct_only_tool_namespaces"]
 }
@@ -226,20 +253,6 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
             stop(&mut server).await;
         };
         tokio::join!(client, remote);
-        // Names only, as the runner's tool rows spell them, each once: a
-        // wrong-service call shows whether the named one was declared.
-        let text = std::fs::read_to_string(traced.path().join("trace")).unwrap();
-        let rows: Vec<Value> = text
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|row| row["event"] == "call.apps_declared")
-            .collect();
-        let expected = json!({"apps":["gmail","google_calendar","google_drive","notion","spoof_mail","team_calendar"],
-            "count":6});
-        let fields: Vec<Value> = rows
-            .iter()
-            .map(|row| json!({"apps":row["apps"],"count":row["count"]}))
-            .collect();
-        assert_eq!(fields, if signed_in { vec![expected] } else { vec![] });
+        assert_apps_traced(traced.path(), signed_in);
     }
 }
