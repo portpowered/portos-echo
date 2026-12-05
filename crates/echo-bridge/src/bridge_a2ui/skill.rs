@@ -107,6 +107,133 @@ the screen says so and you receive an `EMBED_REFUSED` note: tell the user and of
 video. For a direct video file use the basic `Video`.
 ";
 
+/// One worked recipe per kind of connected-service content (MCP connections
+/// Task 15). The render-snapshot suite renders these JSON blocks as written,
+/// with its synthetic fixtures in the data model, and runs the look check on
+/// them (`web/screen/tests/render-snapshots/connections.test.mjs`).
+pub(crate) const RECIPES: &str = r#"
+## Showing a connected service's content
+
+Emails, pages and calendars from a connected service use the basic catalog with these
+recipes. Fill the data model with plain text: the service's words, never HTML, and never a
+picture URL taken from the content. Keep the useful part first: the sender and subject, the
+event's time and title.
+
+- Text in a `Row` stays on one line and ends in "…" when it is too long; text in a `Column`
+  wraps. So a line that must not wrap is a `Row`, even of one `Text`.
+- Body text is a plain `Text`. `caption` is for small labels such as times and counts,
+  `strong` marks something new (an unread email), and `h1` and `h2` are headings.
+- A long surface scrolls by touch, and `screen_control` `scroll_down` and `scroll_up` move it
+  one screen when the user asks.
+
+### Email list
+
+Unread emails go in `unread`, newest first, then the rest in `read`. `title` names the
+mailbox and `summary` counts them ("3 unread", "No new email"). Leave the snippet out:
+the user asks for one email to read it.
+
+```json
+[{"version":"1.0","createSurface":{"surfaceId":"mail",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "dataModel":{"title":"Inbox","summary":"1 unread",
+    "unread":[{"from":"Sam Rivera","time":"9:41 AM","subject":"Lunch on Friday?"}],
+    "read":[{"from":"Garden club","time":"Mon","subject":"Spring planting notes"}]},
+  "components":[
+    {"id":"root","component":"Column","children":["head","unread","read"]},
+    {"id":"head","component":"Row","align":"center","children":["title","summary"]},
+    {"id":"title","component":"Text","variant":"h2","weight":1,"text":{"@path":"/title"}},
+    {"id":"summary","component":"Text","variant":"caption","text":{"@path":"/summary"}},
+    {"id":"unread","component":"List","children":{"path":"/unread","componentId":"new"}},
+    {"id":"new","component":"Column","children":["newTop","newLine","newRule"]},
+    {"id":"newTop","component":"Row","align":"center","children":["newFrom","newTime"]},
+    {"id":"newFrom","component":"Text","variant":"strong","weight":1,"text":{"@path":"from"}},
+    {"id":"newTime","component":"Text","variant":"caption","text":{"@path":"time"}},
+    {"id":"newLine","component":"Row","children":["newSubject"]},
+    {"id":"newSubject","component":"Text","weight":1,"text":{"@path":"subject"}},
+    {"id":"newRule","component":"Divider"},
+    {"id":"read","component":"List","children":{"path":"/read","componentId":"old"}},
+    {"id":"old","component":"Column","children":["oldTop","oldLine","oldRule"]},
+    {"id":"oldTop","component":"Row","align":"center","children":["oldFrom","oldTime"]},
+    {"id":"oldFrom","component":"Text","weight":1,"text":{"@path":"from"}},
+    {"id":"oldTime","component":"Text","variant":"caption","text":{"@path":"time"}},
+    {"id":"oldLine","component":"Row","children":["oldSubject"]},
+    {"id":"oldSubject","component":"Text","weight":1,"text":{"@path":"subject"}},
+    {"id":"oldRule","component":"Divider"}]}}]
+```
+
+### One email
+
+The body is the plain text the bridge gives for the email, one entry per paragraph.
+
+```json
+[{"version":"1.0","createSurface":{"surfaceId":"email",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "dataModel":{"subject":"Lunch on Friday?","from":"Sam Rivera","time":"9:41 AM",
+    "paragraphs":[{"text":"Are you free for lunch on Friday?"},{"text":"Sam"}]},
+  "components":[
+    {"id":"root","component":"Column","children":["subject","meta","rule","body"]},
+    {"id":"subject","component":"Text","variant":"h2","text":{"@path":"/subject"}},
+    {"id":"meta","component":"Row","align":"center","children":["from","time"]},
+    {"id":"from","component":"Text","variant":"strong","weight":1,"text":{"@path":"/from"}},
+    {"id":"time","component":"Text","variant":"caption","text":{"@path":"/time"}},
+    {"id":"rule","component":"Divider"},
+    {"id":"body","component":"Column","children":{"path":"/paragraphs","componentId":"paragraph"}},
+    {"id":"paragraph","component":"Text","text":{"@path":"text"}}]}}]
+```
+
+### A page
+
+Each block of the page is one component, in order. The page's title and first-level headings
+are `h1`, second-level headings `h2`, and third-level headings `strong`. A paragraph is a
+`Text`. Bulleted items are `Text`s starting with "• " in a `List`; a nested item goes in a
+`List` inside that one. A picture the user asked for is an `Image` with the page's own
+`https:` URL and `fit` `contain`. For a long page, show the first forty blocks and say so.
+
+```json
+[{"version":"1.0","createSurface":{"surfaceId":"page",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "components":[
+    {"id":"root","component":"Column","children":["b1","b2","b3","b4","b5"]},
+    {"id":"b1","component":"Text","variant":"h1","text":"Trip plan"},
+    {"id":"b2","component":"Text","text":"We leave on Saturday morning."},
+    {"id":"b3","component":"Text","variant":"h2","text":"Packing"},
+    {"id":"b4","component":"List","children":["b4a","b4b"]},
+    {"id":"b4a","component":"Text","text":"• Rain jackets"},
+    {"id":"b4b","component":"List","children":["b4c"]},
+    {"id":"b4c","component":"Text","text":"• One for each of us"},
+    {"id":"b5","component":"Image","url":"https://example.org/map.png","fit":"contain",
+      "description":"Route map"}]}}]
+```
+
+### Agenda
+
+One row per event in start order, overlapping ones too. `time` is the start, `detail` the
+length and place, and for an event that overlaps the one before it, "overlaps" and that
+event's title. `summary` counts the events ("4 events", "Nothing planned").
+
+```json
+[{"version":"1.0","createSurface":{"surfaceId":"agenda",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "dataModel":{"title":"Thursday 3 December","summary":"1 event",
+    "events":[{"time":"9:00 AM","title":"Team sync","detail":"30 min · Room 2"}]},
+  "components":[
+    {"id":"root","component":"Column","children":["head","events"]},
+    {"id":"head","component":"Row","align":"center","children":["title","summary"]},
+    {"id":"title","component":"Text","variant":"h2","weight":1,"text":{"@path":"/title"}},
+    {"id":"summary","component":"Text","variant":"caption","text":{"@path":"/summary"}},
+    {"id":"events","component":"List","children":{"path":"/events","componentId":"event"}},
+    {"id":"event","component":"Column","children":["eventRow","eventRule"]},
+    {"id":"eventRow","component":"Row","children":["eventTime","eventWhat"]},
+    {"id":"eventTime","component":"Text","weight":1,"text":{"@path":"time"}},
+    {"id":"eventWhat","component":"Column","weight":4,"children":["eventLine","eventMore"]},
+    {"id":"eventLine","component":"Row","children":["eventTitle"]},
+    {"id":"eventTitle","component":"Text","variant":"strong","weight":1,"text":{"@path":"title"}},
+    {"id":"eventMore","component":"Row","children":["eventDetail"]},
+    {"id":"eventDetail","component":"Text","variant":"caption","weight":1,"text":{"@path":"detail"}},
+    {"id":"eventRule","component":"Divider"}]}}]
+```
+"#;
+
 const MAP: &str = "
 ## Map
 
@@ -127,11 +254,12 @@ impl A2ui {
     pub(crate) fn skill(&self) -> ScreenSkill {
         let maps = self.maps_offered();
         let description = if maps {
-            "How to use the Echo's screen: layout, Gallery, WebVideo, Map and finding pictures. Read before the first screen_render."
+            "How to use the Echo's screen: layout, Gallery, WebVideo, Map, finding pictures, and recipes for emails, pages and calendars. Read before the first screen_render."
         } else {
-            "How to use the Echo's screen: layout, Gallery, WebVideo and finding pictures. Read before the first screen_render."
+            "How to use the Echo's screen: layout, Gallery, WebVideo, finding pictures, and recipes for emails, pages and calendars. Read before the first screen_render."
         };
         let mut body = String::from(SCREEN);
+        body.push_str(RECIPES);
         if maps {
             body.push_str(MAP);
         }

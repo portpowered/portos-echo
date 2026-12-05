@@ -78,8 +78,13 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
         node.style.left = `${value.x}%`;
         node.style.top = `${value.y}%`;
         if (value.color) node.style.color = value.color;
+        // A card's words stay body text: 20 px at least (connections
+        // design 4.9), whatever scale the pack gives them.
         if (value.font_scale)
-            node.style.fontSize = `${28 * value.font_scale}px`;
+            node.style.fontSize = `${Math.max(
+                28 * value.font_scale,
+                (nativeCardStates as readonly string[]).includes(name) ? 20 : 0,
+            )}px`;
         return value;
     }
     // A slot right of the stage is beside it. Over a full-page stage, a card

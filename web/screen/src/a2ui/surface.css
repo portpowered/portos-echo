@@ -25,6 +25,15 @@
     --a2ui-font-size-2xl: 40px;
     --a2ui-font-size-xl: 34px;
     --a2ui-font-size-l: 28px;
+    /* A caption (a time, a count) is the one label size: 20 px, upright, a
+       little quieter than the body. */
+    --a2ui-font-size-s: 20px;
+    --a2ui-font-size-xs: 20px;
+    --a2ui-text-caption-color: color-mix(
+        in oklab,
+        var(--a2ui-color-on-background) 80%,
+        var(--a2ui-color-background)
+    );
     /* A header picture is one of a row across the 600 px screen: tall enough
        to see, with room left for a caption. */
     --a2ui-image-header-size: 240px;
@@ -58,6 +67,30 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+}
+/* A text surface keeps its words above the captions strip's reserved band,
+   the bottom 120 px of the page: its scroll area ends there. The surface
+   box, 114 px from the top, is held to 100dvh - 200px by the page's section
+   rule (screen.css), so it ends 86 px above the bottom edge; inside its 2 px
+   border and 16 px of padding, 16 px more reach the band. */
+.pack-surface:not(:has(echo-gallery, echo-web-video, echo-map)) > a2ui-surface {
+    margin-bottom: 16px;
+}
+.pack-surface .a2ui-text-caption em {
+    font-style: normal;
+}
+/* Text in a Row stays on one line and ends in an ellipsis (the echo-screen
+   skill's recipes rely on it); text in a Column wraps. */
+.pack-surface a2ui-basic-row > a2ui-basic-text > .a2ui-text,
+.pack-surface a2ui-basic-row > a2ui-basic-text > .a2ui-text > :is(h1, h2, h3) {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+/* A heading cut to one line keeps its whole glyph height inside the cut. */
+.pack-surface a2ui-basic-row > a2ui-basic-text > .a2ui-text > :is(h1, h2, h3) {
+    line-height: normal;
 }
 .pack-surface > .surface-close {
     position: absolute;

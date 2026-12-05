@@ -20,6 +20,7 @@ import { sheet, matchReference } from "./sheet.mjs";
 import { glideRuns } from "./glide.mjs";
 import { settingsBody, settingsLook, token } from "./settings.mjs";
 import { connectUrl } from "../fixtures.mjs";
+import { checkLook, describeFindings } from "./look.mjs";
 
 const generated = process.env.SCREEN_PACK_DEFAULT_FIXTURE;
 assert.ok(generated, "suite owner must prepare default@0.3.0");
@@ -190,6 +191,12 @@ async function renderStates(t, pack, label) {
             assert.equal(await details.locator("a").count(), 0);
         }
         const faces = await checkState(page, name, label);
+        // The look check runs on every state; what it finds here is reported
+        // (MCP connections Task 15), not failed.
+        const qr = state.authorization_url ?? state.verification_uri;
+        const look = await checkLook(page, { qr });
+        for (const line of describeFindings(`${label} ${name}`, look))
+            console.log(line);
         if (name === "ready") rest = faces;
         if (name === "connect") await checkQr(page, label, faces);
         renders.push(await shoot(page, `${label}-${name}`));
