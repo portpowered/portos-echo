@@ -64,6 +64,7 @@ async fn t3_endpoint_serves_while_route_discovery_lags() {
             assert!(Instant::now() < deadline, "route discovery retries");
             advance(Duration::from_millis(10)).await;
         }
+        super::gateway_test_peer::assert_refused_unrouted(&mock);
         assert_installed(home.path(), &mock).await;
         let (exchanges, reads) = {
             let state = mock.state.lock().unwrap();
@@ -117,10 +118,7 @@ async fn t3_endpoint_reports_full_state_once_the_route_is_found() {
             advance(Duration::from_secs(1)).await;
         }
         assert_eq!(state_reports(&mock, 4).await[3..], [Some(202)]);
-        assert_eq!(
-            mock.state.lock().unwrap().endpoint.refusals,
-            ["no route for the device yet"]
-        );
+        super::gateway_test_peer::assert_refused_unrouted(&mock);
         settings.close().await;
         grant.close().await;
     })

@@ -264,6 +264,13 @@ impl Callback for Upgrade<'_> {
     }
 }
 
+/// Port OS refused exactly the one state report sent before it routed the
+/// device (a delayed route); the refusal is taken so later checks see none.
+pub(super) fn assert_refused_unrouted(mock: &Mock) {
+    let refused = std::mem::take(&mut mock.state.lock().unwrap().endpoint.refusals);
+    assert_eq!(refused, ["no route for the device yet"]);
+}
+
 /// The generic route messages the fake Port OS records, projected back to the
 /// bridge's one report shape so the T3 witnesses read a single form.
 pub(super) mod projection {
