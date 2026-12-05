@@ -9,6 +9,7 @@ use tokio::{
 };
 
 const ACCOUNT: &str = "account-a";
+const BRIEF: &str = "run make lint-shape; change nothing";
 const LONG: usize = 2_500;
 
 /// One request to the fake backend, as it arrived.
@@ -129,7 +130,9 @@ fn base64url(bytes: &[u8]) -> String {
             word | (u32::from(*byte) << (16 - 8 * index))
         });
         for index in 0..=chunk.len() {
-            out.push(char::from(ALPHABET[((word >> (18 - 6 * index)) & 63) as usize]));
+            out.push(char::from(
+                ALPHABET[usize::try_from((word >> (18 - 6 * index)) & 63).unwrap()],
+            ));
         }
     }
     out
@@ -157,54 +160,28 @@ async fn wham_starts_lists_and_reads_with_the_signed_in_account() {
     let cloud = Wham::new(home.path()).with_base_url(&base);
 
     let environments = cloud.environments().await.unwrap();
-    let created = cloud
-        .start("env-1", "run make lint-shape; change nothing", "main")
-        .await
-        .unwrap();
+    let created = cloud.start("env-1", BRIEF, "main").await.unwrap();
     let rows = cloud.tasks(Some("env-1"), 5).await.unwrap();
     let detail = cloud.task("task_e_1").await.unwrap();
 
-    let root = base.trim_end_matches("/backend-api");
-    assert_eq!(
-        environments,
-        [
-            CloudEnvironment {
-                id: "env-1".into(),
-                label: Some("portos-echo".into()),
-                pinned: true
-            },
-            CloudEnvironment {
-                id: "env-2".into(),
-                label: None,
-                pinned: false
-            },
-        ]
-    );
-    assert_eq!(
-        created,
-        CreatedCloudTask {
-            id: "task_e_1".into(),
-            url: format!("{root}/codex/tasks/task_e_1")
-        }
-    );
+    let listed: Vec<_> = environments
+        .iter()
+        .map(|env| (env.id.as_str(), env.label.as_deref(), env.pinned))
+        .collect();
+    assert_eq!(listed, [("env-1", Some("portos-echo"), true), ("env-2", None, false)]);
+    let url = format!("{}/codex/tasks/task_e_1", base.trim_end_matches("/backend-api"));
+    assert_eq!((created.id.as_str(), created.url.as_str()), ("task_e_1", url.as_str()));
     assert_eq!(rows.len(), 1);
+    let row = &rows[0];
     assert_eq!(
-        (rows[0].status, rows[0].environment_label.as_deref()),
+        (row.status, row.environment_label.as_deref()),
         ("ready", Some("portos-echo"))
     );
-    assert_eq!(rows[0].updated_at.as_deref(), Some("2025-11-24T16:00:00+00:00")); // lint-rules: allow-literal an RFC 3339 time, not an address
-    assert_eq!(
-        rows[0].diff,
-        DiffCounts {
-            files_changed: 2,
-            lines_added: 10,
-            lines_removed: 3
-        }
-    );
-    assert_eq!(
-        (detail.status, detail.attempt_status, detail.title.as_str()),
-        ("error", "failed", "Lint check")
-    );
+    assert_eq!(row.updated_at.as_deref(), Some("2025-11-24T16:00:00+00:00")); // lint-rules: allow-literal an RFC 3339 time, not an address
+    let counts = (row.diff.files_changed, row.diff.lines_added, row.diff.lines_removed);
+    assert_eq!(counts, (2, 10, 3));
+    let read = (detail.status, detail.attempt_status, detail.title.as_str());
+    assert_eq!(read, ("error", "failed", "Lint check"));
     assert_eq!(&detail.messages[..2], ["two", "three"]);
     assert_eq!(detail.messages[2], "x".repeat(MESSAGE_CHARS));
     let shown = format!("{environments:?}{created:?}{rows:?}{detail:?}");
@@ -212,49 +189,39 @@ async fn wham_starts_lists_and_reads_with_the_signed_in_account() {
         !shown.contains(&access) && !shown.contains("fake-refresh"),
         "a result carries a credential"
     );
+    assert_requests(
+        &std::iter::from_fn(|| seen.try_recv().ok()).collect::<Vec<_>>(),
+        &access,
+    );
+}
 
-    let requests: Vec<Seen> = std::iter::from_fn(|| seen.try_recv().ok()).collect();
+/// Environments, create, list, then the read's two GETs, each with the
+/// account's bearer token and account header; the create body as upstream sends it.
+fn assert_requests(requests: &[Seen], access: &str) {
     let targets: Vec<&str> = requests
         .iter()
         .map(|seen| seen.target.split('?').next().unwrap_or_default())
         .collect();
-    assert_eq!(
-        targets[..3],
-        [
-            "/backend-api/wham/environments",
-            "/backend-api/wham/tasks",
-            "/backend-api/wham/tasks/list"
-        ]
-    );
-    assert!(
-        targets[3..]
-            .iter()
-            .all(|target| *target == "/backend-api/wham/tasks/task_e_1"),
-        "{targets:?}"
-    );
-    for request in &requests {
-        assert!(
-            request
-                .head
-                .contains(&format!("authorization: bearer {}", access.to_ascii_lowercase())),
-            "{}",
-            request.target
-        );
-        assert!(
-            request.head.contains(&format!("chatgpt-account-id: {ACCOUNT}")),
-            "{}",
-            request.target
-        );
+    let wham = |path: &str| format!("/backend-api/wham/{path}");
+    let task = wham("tasks/task_e_1");
+    let expected = [
+        wham("environments"),
+        wham("tasks"),
+        wham("tasks/list"),
+        task.clone(),
+        task,
+    ];
+    assert_eq!(targets, expected);
+    for request in requests {
+        let bearer = format!("authorization: bearer {}", access.to_ascii_lowercase());
+        assert!(request.head.contains(&bearer), "{}", request.target);
+        let account = format!("chatgpt-account-id: {ACCOUNT}");
+        assert!(request.head.contains(&account), "{}", request.target);
     }
     let body: Value = serde_json::from_str(&requests[1].body).unwrap();
-    assert_eq!(
-        body["new_task"],
-        json!({"environment_id": "env-1", "branch": "main", "run_environment_in_qa_mode": false})
-    );
-    assert_eq!(
-        body["input_items"][0]["content"][0]["text"],
-        "run make lint-shape; change nothing"
-    );
+    let new_task = json!({"environment_id": "env-1", "branch": "main", "run_environment_in_qa_mode": false});
+    assert_eq!(body["new_task"], new_task);
+    assert_eq!(body["input_items"][0]["content"][0]["text"], BRIEF);
     assert_eq!(body["input_items"].as_array().map(Vec::len), Some(1));
     assert!(requests[2].target.contains("limit=5") && requests[2].target.contains("environment_id=env-1"));
 }

@@ -263,7 +263,7 @@ async fn config(home: &Path) -> Result<Config, CloudError> {
         .map_err(|_| CloudError::Unavailable)
 }
 
-/// Upstream's base URL normalization: ChatGPT hosts serve the WHAM paths under `/backend-api`.
+/// Upstream's base URL normalization: `ChatGPT` hosts serve the `wham` paths under `/backend-api`.
 fn normalize(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     let chatgpt = base.starts_with("https://chatgpt.com") || base.starts_with("https://chat.openai.com");
