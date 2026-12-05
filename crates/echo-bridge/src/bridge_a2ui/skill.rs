@@ -73,7 +73,7 @@ aloud as well; the screen adds to the voice, it never replaces it.
   screen.
 
 The screen never cuts a side card off: one that does not fit moves to the whole screen. A
-Gallery, WebVideo or Map always takes the whole screen. The face may change while a card is
+Gallery or WebVideo always takes the whole screen. The face may change while a card is
 up (`show_emotion`); the card stays.
 
 ## Short lists go on the screen too
@@ -322,7 +322,8 @@ A Google map. Call `maps_route` first for directions: it returns `route`, `summa
  \"markers\":[{\"position\":{\"lat\":52.52,\"lng\":13.40},\"label\":\"Start\"}]}
 ```
 
-For a place without a route, give `center`, `zoom` (1 to 20) and a marker.
+For a place without a route, give `center`, `zoom` (1 to 20) and a marker. A map always takes
+the whole screen.
 ";
 
 impl A2ui {

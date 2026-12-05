@@ -68,7 +68,7 @@ impl Placement {
 pub enum Placed {
     /// In the side slot, the face full size beside it.
     Side,
-    /// The whole screen: asked for, or a Gallery, WebVideo or Map.
+    /// The whole screen: asked for, or a `Gallery`, `WebVideo` or `Map`.
     Full,
     /// Asked for the side, moved to the whole screen: it overflowed the slot.
     Overflow,
