@@ -733,6 +733,11 @@ main.settings-open {
 .pack-date {
     margin: 0;
 }
+/* Settings turned the clock and date off (owner 2026-12-04, for recordings).
+   They take no room, so the captions and the QR code need not keep clear. */
+.clock-off > :is(.pack-clock, .pack-date, .home-clock) {
+    display: none !important;
+}
 /* The agent's speech, timed to its sound: page chrome over the face, clear of
    the clock (the script places it), at most two lines with the newest at the
    bottom. Ruby readings get room above their line. The backing's top and

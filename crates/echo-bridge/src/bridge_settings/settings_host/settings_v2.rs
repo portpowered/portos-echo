@@ -181,6 +181,7 @@ impl SettingsHost {
                 screen: Some(ScreenValuesV2 {
                     captions: config.screen.captions,
                     caption_readings: readings_to_v2(config.screen.caption_readings),
+                    clock: config.screen.clock,
                 }),
             },
             allowed_voices: accepted.allowed_voices,
@@ -217,6 +218,7 @@ fn screen_from_v2(screen: &ScreenPatchV2) -> SettingsScreen {
             CaptionReadingsV2::Auto => CaptionReadings::Auto,
             CaptionReadingsV2::Off => CaptionReadings::Off,
         }),
+        clock: screen.clock,
     }
 }
 

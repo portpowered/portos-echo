@@ -308,3 +308,15 @@ surface_idle_seconds={value}"
         "screen.surface_idle_seconds: invalid type or value"
     );
 }
+
+#[test]
+fn screen_clock_defaults_on_and_is_a_boolean() {
+    let with = |value: &str| MINIMAL.replace("[screen]", &format!("[screen]\nclock={value}"));
+    assert!(BridgeConfig::from_toml_str(MINIMAL).unwrap().screen.clock);
+    assert!(BridgeConfig::from_toml_str(&with("true")).unwrap().screen.clock);
+    assert!(!BridgeConfig::from_toml_str(&with("false")).unwrap().screen.clock);
+    assert_eq!(
+        BridgeConfig::from_toml_str(&with("'off'")).unwrap_err().to_string(),
+        "screen.clock: invalid type or value"
+    );
+}

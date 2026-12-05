@@ -328,6 +328,8 @@ pub struct ScreenConfig {
     pub caption_linger_ms: u32,
     /// An agent surface with no touch for this long is closed.
     pub surface_idle_seconds: u32,
+    /// Show the clock and the date on the screen. Settings changes it live.
+    pub clock: bool,
 }
 
 /// Whether Chinese, Japanese and Korean captions carry ruby readings.

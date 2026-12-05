@@ -4,6 +4,10 @@
   "description": "An ordered presentation. Sequence lifecycle is owned by the screen server.\nConsumers must preserve the full unsigned integer range, including in JS.",
   "type": "object",
   "properties": {
+    "hide_clock": {
+      "description": "The operator turned the clock and date off in Settings: the page shows\nneither, in any state. Absent (false) shows them.",
+      "type": "boolean"
+    },
     "seq": {
       "type": "integer",
       "format": "uint64",

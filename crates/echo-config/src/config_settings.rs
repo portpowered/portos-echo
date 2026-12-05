@@ -175,6 +175,7 @@ impl SettingsOverlay {
         if let Some(mut screen) = fields.section("screen")? {
             result.screen.captions = screen.optional("captions")?;
             result.screen.caption_readings = screen.optional("caption_readings")?;
+            result.screen.clock = screen.optional("clock")?;
             screen.finish()?;
         }
         result.connections = fields.optional("connections")?;

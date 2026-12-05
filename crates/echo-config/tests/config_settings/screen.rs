@@ -48,6 +48,7 @@ fn screen_settings_caption_patch_builds_the_same_overlay_as_stored_text() {
         let patch = SettingsOverlay::default().with_screen(SettingsScreen {
             captions,
             caption_readings: readings,
+            clock: None,
         });
         assert_eq!(patch, overlay(stored), "{stored}");
         assert_eq!(overlay(&patch.to_toml_string().unwrap()), patch);
@@ -68,6 +69,7 @@ fn screen_settings_caption_values_are_typed_and_other_screen_keys_refused() {
             "[screen]\ncaption_readings='Off'",
             "screen.caption_readings: invalid type or value",
         ),
+        ("[screen]\nclock='off'", "screen.clock: invalid type or value"),
         ("[screen]\ncaption_linger_ms=100", "screen: unknown field"),
         ("[screen]\nmouth_delay_ms=40", "screen: unknown field"),
         (
@@ -80,4 +82,28 @@ fn screen_settings_caption_values_are_typed_and_other_screen_keys_refused() {
         assert_eq!(error.to_string(), expected, "{input}");
         assert!(!format!("{error:?}").contains("SYNTHETIC_VALUE"));
     }
+}
+
+#[test]
+fn screen_settings_clock_overrides_the_base_and_round_trips() {
+    let base = BridgeConfig::from_toml_str(MINIMAL).unwrap();
+    assert!(base.screen.clock);
+    let off = overlay("[screen]\nclock=false");
+    assert_eq!(
+        off,
+        SettingsOverlay::default().with_screen(SettingsScreen {
+            clock: Some(false),
+            ..SettingsScreen::default()
+        })
+    );
+    assert!(!off.apply_to(&base).unwrap().screen.clock);
+    // A later caption edit keeps the clock leaf, and the file reloads equal.
+    let both = off.merge(&overlay("[screen]\ncaptions=false"));
+    let encoded = both.to_toml_string().unwrap();
+    assert_eq!(encoded, "[screen]\ncaptions = false\nclock = false\n");
+    assert_eq!(overlay(&encoded), both);
+    let on = both.merge(&overlay("[screen]\nclock=true"));
+    let effective = on.apply_to(&base).unwrap();
+    assert!(effective.screen.clock);
+    assert!(!effective.screen.captions);
 }

@@ -185,6 +185,8 @@ export function startPage(root: HTMLElement, href: string): () => void {
             )
                 child.remove();
         content.dataset.uiState = state.state;
+        // Settings turned the clock and date off: no state shows them.
+        content.classList.toggle("clock-off", frame.hide_clock === true);
         // A pack's face shows the state itself; only prompts keep a heading.
         const face =
             !!content.querySelector(":scope > .pack-stage") &&

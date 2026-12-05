@@ -101,6 +101,10 @@ pub enum UiState {
 pub struct ScreenFrame {
     pub seq: u64,
     pub state: UiState,
+    /// The operator turned the clock and date off in Settings: the page shows
+    /// neither, in any state. Absent (false) shows them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_clock: bool,
 }
 
 /// A touch intent. Consumers validate correlation and execute any action.

@@ -87,7 +87,7 @@ fn all_states_and_nested_frames() -> Result<(), Box<dyn Error>> {
     for (state, wire) in states().into_iter().chain(payload_states()) {
         round_trip(&state, wire)?;
         let frame_wire = format!(r#"{{"seq":7,"state":{wire}}}"#);
-        round_trip(&ScreenFrame { seq: 7, state }, &frame_wire)?;
+        round_trip(&screen::shown(7, state), &frame_wire)?;
     }
     Ok(())
 }
@@ -155,10 +155,7 @@ fn text_and_integer_boundaries() -> Result<(), Box<dyn Error>> {
                     frames,
                 })?;
             }
-            preserved(&ScreenFrame {
-                seq: n,
-                state: UiState::Muted,
-            })?;
+            preserved(&screen::shown(n, UiState::Muted))?;
         }
     }
     Ok(())

@@ -60,7 +60,8 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
 - Port OS endpoint Settings stores `portos_endpoint.enabled` and `portos_endpoint.device_name`.
 - Muse Settings stores nothing; it shows the link, tests it and unpairs it.
 - The root `screen_pack` selects installed screen packs.
-- Captions Settings stores `screen.captions` and `screen.caption_readings`; no other `[screen]` key is accepted.
+- Captions Settings stores `screen.captions` and `screen.caption_readings`; Clock Settings stores `screen.clock`.
+  No other `[screen]` key is accepted.
 
 Missing leaves retain base values. The Port OS server identity and URL are read-only in the panel.
 Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link either account, open the displayed
@@ -441,7 +442,8 @@ Defaults are decoder defaults, **not** necessarily the installed example values.
 In the last column, **restart / no** means restart after a base edit and no screen editor.
 **boundary / yes** means the screen can save an overlay and apply it at the safe boundary described above;
 a manual base edit still needs reload/restart. **restart / yes** means the screen can save an overlay that applies
-when the bridge restarts at the next idle boundary. Prompt editing is independent of these rows.
+when the bridge restarts at the next idle boundary. **at once / yes** means the screen can save an overlay that
+applies at once, with no restart. Prompt editing is independent of these rows.
 
 | Key | Meaning, default or required status, allowed values | Apply / screen |
 | --- | --- | --- |
@@ -509,6 +511,7 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `screen.mouth_delay_ms` | Integer 0 to 1000, default `40`: milliseconds from a reply frame's place in the Echo's queue until the page should start drawing it (the Echo's output latency, measured at about 85 ms, less the page's drawing time of about 35 ms, with the picture left about 15 ms early). Lip-sync samples are stamped this far after the hand-off. Raise it when the mouth leads the voice, lower it when the mouth trails. See [screen packs](screen-packs.md). | restart / no |
 | `screen.captions` | Boolean, default `true`: show the agent's speech in a strip at the bottom of the screen, timed to the audio like lip sync. `false` sends no caption events. Caption text never reaches the trace. See [captions](design/2026-12-02-agent-captions.md). | restart / yes |
 | `screen.caption_readings` | `"auto"` (default) or `"off"`: whether Chinese, Japanese and Korean captions carry ruby readings (pinyin, hiragana, Revised Romanization). | restart / yes |
+| `screen.clock` | Boolean, default `true`: show the clock and the date, on every screen pack and on the page without one. `false` shows neither, in any state (handy for recordings); the screen server marks every frame with `hide_clock` and republishes the current one at once. | at once / yes |
 | `screen.caption_linger_ms` | Integer 0 to 60000, default `2500`: how long the last caption stays after the reply's audio ends. A barge-in cut, mute, run end or a screen that hides the face clears it at once. | restart / no |
 | `screen.surface_idle_seconds` | Integer 1 to 4294967295, default `300`: an agent screen surface (A2UI) that nobody touched for this many seconds is closed and the face returns. A tap, a gallery move or a page action counts as a touch. | restart / no |
 | `maps` | Optional table: Google Maps for the screen's `Map` component and the runner's `maps_route` tool (design 2026-12-02-a2ui-screen.md, 4.2 and 4.4). Absent or without a key, neither is offered, the screen skill does not mention maps and a `Map` render is refused. | restart / no |

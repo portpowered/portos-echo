@@ -200,9 +200,10 @@ function decodeV2(value: unknown): SnapshotV2 {
     }
     if ("screen" in settings) {
         const screen = record(settings.screen);
-        assertShape(screen, ["captions", "caption_readings"]);
+        assertShape(screen, ["captions", "caption_readings", "clock"]);
         if (
             typeof screen.captions !== "boolean" ||
+            typeof screen.clock !== "boolean" ||
             !readingModes.some((mode) => mode === screen.caption_readings)
         )
             invalid();

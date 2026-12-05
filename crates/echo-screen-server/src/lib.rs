@@ -190,6 +190,12 @@ impl ScreenServer {
         .map_err(|_| ScreenServerError::Task)?
     }
 
+    /// Show or hide the clock and date on every page, as the accepted settings
+    /// say; a Settings save changes it again without a restart.
+    pub async fn set_clock(&self, shown: bool) {
+        self.core.lock().await.set_clock(shown);
+    }
+
     /// Close active streams and bar future authorization before returning.
     /// Bytes already delivered to the operating system cannot be recalled.
     ///
