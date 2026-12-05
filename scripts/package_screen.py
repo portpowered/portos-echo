@@ -3,10 +3,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+WITNESS = "t3_embedded_javascript_is_served_outside_the_checkout"
 APK_TAG = bytes(byte ^ 0xa5 for byte in b"PORTOS_ECHO_APK_PAYLOAD_1!")
 
 
@@ -40,6 +42,11 @@ def screen_bundle(env):
     env["ECHO_SCREEN_BUNDLE"] = str(directory / "dist/screen.js")
 
 
+def witness_ran(stdout):
+    """True when a libtest run of the witness alone passed exactly one test."""
+    return re.search(r"^test result: ok\. 1 passed;", stdout, re.MULTILINE) is not None
+
+
 def screen_proof():
     """Compile once, then exercise prebuilt HTTP witnesses outside the checkout."""
     env = dict(os.environ)
@@ -63,6 +70,11 @@ def screen_proof():
             observed = subprocess.run([str(binary)], cwd=temporary, env=env, check=True,
                                       timeout=60, stdout=subprocess.PIPE, text=True)
             print(observed.stdout, end="", flush=True)
-            if name == "screen_t3" and "test t3_embedded_javascript_is_served_outside_the_checkout ... ok" not in observed.stdout:
-                raise BundleError("embedded screen HTTP witness did not execute")
+            if name == "screen_t3":
+                # Run the witness alone: in the full run another test's output can split its "... ok" line.
+                witness = subprocess.run([str(binary), WITNESS, "--exact"], cwd=temporary, env=env,
+                                         check=True, timeout=60, stdout=subprocess.PIPE, text=True)
+                print(witness.stdout, end="", flush=True)
+                if not witness_ran(witness.stdout):
+                    raise BundleError("embedded screen HTTP witness did not execute")
     print("release-kit: developer_screen=PASS embedded_screen_http_outside_checkout=PASS", flush=True)

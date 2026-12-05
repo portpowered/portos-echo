@@ -82,6 +82,7 @@ test-unit-python:
 	python -B tests/test_dots_faces.py
 	python -B -m unittest discover -v -s scripts -p test_codex_release.py
 	python -B -m unittest discover -v -s scripts -p test_package_cache.py
+	python -B -m unittest discover -v -s scripts -p test_package_screen.py
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
 # The A2UI e2e tests reuse the page bundle, bridge and generated packs that `npm test` prepared.

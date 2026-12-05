@@ -511,6 +511,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #537 | The m5 fake tool posts its call without the serving peer's imports | 47462624192 | 57.48 |
 | #539 | A pending entry clip checked on the pack page under a fake clock | 47463847250 | 46.22, no ARMv7 |
 | #540 | A type-level probe shows a secret cannot be formatted | 47464965054 | 59.05, cold |
+| #542 | Where the halving lane stopped (docs only; the test jobs skip) | 47466477536 | 7.42, docs only |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
