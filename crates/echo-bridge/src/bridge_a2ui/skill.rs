@@ -164,8 +164,8 @@ event's time and title.
 ### Top items
 
 A short list on the side: three to five tiles, each a `Card` with an icon, a bold title
-that ends in "…" when it is too long, and one quieter line such as the sender, the time or
-the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
+(up to two lines with three tiles or fewer, one in a longer list, then "…"), and one
+quieter line such as the sender, the time or the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
 short, a subject or an event's name; no body text and no previews.
 
 The screen has no icon font, so a named `Icon` draws as a word: use an `svgPath`. Mail is

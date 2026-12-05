@@ -41,9 +41,10 @@ export interface PlacedDetail {
 /** The face badge: top left, the stage's 16:10 shape at 15%. */
 export const BADGE: Rect = { x: 12, y: 12, width: 144, height: 90 };
 export const GAP = 12;
-/** A surface box ends this far above the bottom: its words stay above the
- *  captions band (surface.css). */
-const BAND = 86;
+/** A side card ends at most this far above the bottom: inside its 12 px
+ *  padding and 2 px border its words end at the captions band, the bottom
+ *  120 px (surface.css). */
+const BAND = 106;
 /** The side slot's left edge, as a share of the pack's area, when the pack
  *  names no card slot beside its stage, and the furthest right it starts
  *  when the pack's card slot is further right: the slot is at least the
@@ -101,7 +102,8 @@ export function place(
 /**
  * The side slot in a `width` x `height` viewport: from `left` to the right
  * edge, under the gear and above the captions band; none when it is too
- * narrow to hold a card.
+ * narrow to hold a card. A side card is as tall as its content, up to the
+ * slot's height.
  */
 export function side(
     width: number,
@@ -288,11 +290,15 @@ export function placer(host: HTMLElement) {
         style.left = `${rect.x}px`;
         style.top = `${rect.y}px`;
         style.width = `${rect.width}px`;
-        style.height = `${rect.height}px`;
+        // A side card is as tall as its content, up to the slot; a
+        // whole-screen surface takes its whole rectangle.
+        style.height = sided ? "" : `${rect.height}px`;
+        style.maxHeight = sided ? `${rect.height}px` : "";
+        const card = (sided && measure(open.node)) || rect;
         const clocks = [...host.querySelectorAll(CLOCKS)].map(measure);
         host.classList.toggle(
             "surface-over-clock",
-            !!sided && clocks.some((clock) => !!clock && meets(clock, rect)),
+            !!sided && clocks.some((clock) => !!clock && meets(clock, card)),
         );
     }
     /** Where `open` goes now. A side surface that overflows the slot moves

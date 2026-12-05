@@ -95,6 +95,15 @@ const reports = (page, name) =>
         name,
     );
 
+/** The room under the last tile once every part has entered: the card's
+ *  12 px padding and 2 px border. */
+async function under(page) {
+    await page.evaluate(() => {
+        for (const animation of document.getAnimations()) animation.finish();
+    });
+    return (await look(page)).under;
+}
+
 /** The placements reported, without what the page measured. */
 const placements = async (page) =>
     (await reports(page, "echo.placed")).map((report) => report.placement);
@@ -136,6 +145,19 @@ const look = (page) =>
             surface: box(surface),
             stage: box(document.querySelector(".pack-stage")),
             tiles: tiles.map(box),
+            // Each tile title's lines, and the room under the last tile.
+            lines: [
+                ...surface.querySelectorAll("a2ui-card .a2ui-text-strong"),
+            ].map((title) =>
+                Math.round(
+                    title.getBoundingClientRect().height /
+                        Number.parseFloat(getComputedStyle(title).lineHeight),
+                ),
+            ),
+            under: Math.round(
+                surface.getBoundingClientRect().bottom -
+                    (tiles.at(-1)?.getBoundingClientRect().bottom ?? 0),
+            ),
             fits: view.scrollHeight <= view.clientHeight,
             header: delay(surface.querySelector(".a2ui-text-h3, h3")),
             entries: tiles.map(delay),
@@ -149,28 +171,38 @@ const look = (page) =>
         };
     });
 
+const LONG = "Quarterly planning notes for the whole neighbourhood association";
+
 test("a2ui side: the Top items recipe sits in the side slot beside the full-size face, tiles in one by one", async (t) => {
     const page = await sidePage(t);
-    await a2ui(page, top(ITEMS.slice(0, 3)));
+    const items = structuredClone(ITEMS.slice(0, 3));
+    items[0].title = LONG;
+    await a2ui(page, top(items));
     await rendered(page);
-    assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "side", surface_w: 372, surface_h: 418 },
-    ]);
     const shown = await look(page);
+    assert.deepEqual(await reports(page, "echo.placed"), [
+        { placement: "side", surface_w: 372, surface_h: shown.surface[3] },
+    ]);
     assert.equal(shown.placed, "side");
     assert.equal(shown.side, true);
     // The slot: from the card slot's 60% to the right edge, from under the
-    // gear (12 + 72) to 86 px above the bottom.
-    assert.deepEqual(shown.surface, [576, 96, 372, 418]);
+    // gear (12 + 72); the card is as tall as its tiles, inside its 12 px
+    // padding and 2 px border, and no taller than the slot, which ends
+    // 106 px above the bottom (398 px).
+    assert.deepEqual(shown.surface.slice(0, 3), [576, 96, 372]);
+    assert.equal(await under(page), 14);
+    assert.ok(shown.surface[3] < 398, `card height ${shown.surface[3]}`);
+    // With three tiles a long title takes two lines, then ends in "…".
+    assert.deepEqual(shown.lines, [2, 1, 1]);
     // The face keeps its stage shape left of the slot, far larger than the
     // badge, and clear of the card.
     const [x, , width, height] = shown.stage;
     assert.deepEqual([x, width, height], [12, 552, 345]);
     assert.ok(x + width <= 576 - 12);
-    // Three tiles of one height, filling the slot, nothing cut off.
+    // Three tiles, the two-line one taller, nothing cut off.
     assert.equal(shown.tiles.length, 3);
-    assert.equal(new Set(shown.tiles.map((tile) => tile[3])).size, 1);
-    assert.ok(shown.tiles[0][3] >= 90, `tile height ${shown.tiles[0][3]}`);
+    assert.equal(shown.tiles[1][3], shown.tiles[2][3]);
+    assert.ok(shown.tiles[0][3] > shown.tiles[1][3]);
     assert.equal(shown.fits, true);
     assert.deepEqual(shown.fonts, [
         ["28px", "700"],
@@ -185,16 +217,19 @@ test("a2ui side: the Top items recipe sits in the side slot beside the full-size
     assert.equal(shown.clock, "visible");
 });
 
-test("a2ui side: five tiles still fit the side slot at 960x600, a long title ends in an ellipsis", async (t) => {
+test("a2ui side: five tiles still fit the side slot at 960x600, a long title keeps one line and ends in an ellipsis", async (t) => {
     const page = await sidePage(t);
     const items = structuredClone(ITEMS);
-    items[0].title = "Quarterly planning notes for the whole neighbourhood";
+    items[0].title = LONG;
     await a2ui(page, top(items));
     await rendered(page);
     assert.deepEqual(await placements(page), ["side"]);
     const shown = await look(page);
     assert.equal(shown.tiles.length, 5);
     assert.equal(shown.fits, true);
+    // In a longer list every title keeps one line; the card still fits.
+    assert.deepEqual(shown.lines, [1, 1, 1, 1, 1]);
+    assert.equal(await under(page), 14);
     assert.deepEqual(
         await page.evaluate(() => {
             const title = document.querySelector(
@@ -340,7 +375,7 @@ test("a2ui side: a pack card slot at 70% still gives the side the right 40%", as
     await rendered(page);
     assert.deepEqual(await placements(page), ["side"]);
     const shown = await look(page);
-    assert.deepEqual(shown.surface, [576, 96, 372, 418]);
+    assert.deepEqual(shown.surface.slice(0, 3), [576, 96, 372]);
     assert.ok(shown.stage[0] + shown.stage[2] <= 576 - 12);
 });
 
