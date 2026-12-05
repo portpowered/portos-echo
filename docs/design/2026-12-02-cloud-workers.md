@@ -1,110 +1,120 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
-status: accepted direction; source reviewed, runtime and device witnesses pending
+last modified: 2026, december, 5
+status: accepted direction; dispatch-only scope (owner, 2026-12-05); source reviewed at rust-v0.174.0, runtime and device witnesses pending
 ---
 
 # Voice-launched cloud workers
 
-A user can say “Have Codex and Grok investigate this failing test and tell me when they finish.”
-The bridge acknowledges accepted assignments, releases the microphone normally, and tracks the work.
-Later it can say “Both finished. Codex reproduced the failure on Linux. Grok proposed a patch, but CI failed.”
-The screen holds the evidence for each claim. Launches use the signed-in user's eligible plan allowance.
-Quota exhaustion is reported to the user. Switching to separately billed credentials requires an explicit choice.
+A user can say “Have Codex look into the failing screen test on main.” The voice agent starts a Codex
+Cloud task under the signed-in ChatGPT account, says it started, and the session ends normally.
+Later the user asks “How is that Codex task doing?” and the agent reads the task's status and result.
+Tasks use the signed-in plan's Codex allowance. Quota and sign-in errors are spoken as they are.
 
-## 1. Where dispatch belongs
+**Scope (owner, 2026-12-05).** A cloud task is a dispatched job. The bridge starts it, lists it and reads it
+on request. It does not track jobs after the voice session, announce completion, or apply results.
+A completion announcement (“dynamic wake”) is a separate track, built when it is appropriate (section 5).
 
-**Codex can dispatch directly from Rust.** The local B1 integration branch
-(`sb-b1-codex-inprocess`) prepares upstream tag `rust-v0.173.0`, commit
-`fcff6f6317b59220fa4a928b10c8f75cc706960d`, and already links Codex libraries through
-`echo-codex-embed`. Its manifest does not yet declare the cloud client. Build on the embedded integration
-when it lands. The [single-binary design](2026-11-22-single-binary-plan.md) describes the target runtime.
+## 1. What Codex provides at the pinned release
 
-At this revision, `codex-cloud-tasks-client` exports an HTTP client and the `CloudBackend` trait.
-`create_task` accepts an environment ID, brief, Git ref, QA mode and attempt count. Use one attempt per
-assignment and save the returned task ID. Fetch the summary, result text and diff through the same client.
-The CLI builds the backend with Codex's account-aware auth machinery. Follow that construction inside the embed
-boundary, sharing sign-in and refresh ownership. Keep upstream types private and pin compatibility tests to the
-reviewed source. The inspected trait has no remote cancel operation. Only advertise cancellation where proven.
+The pinned release (`codex.release`, `rust-v0.174.0`, commit `2d42293d`) ships `codex-cloud-tasks-client`.
+Its `HttpClient` calls `https://chatgpt.com/backend-api/wham/…` and implements the `CloudBackend` trait.
 [Cloud client contract][codex-api] · [HTTP implementation][codex-http] · [Upstream wiring][codex-wire]
 
-**Grok has a signed-in SDK path.** The official TypeScript Agent SDK extension can launch, list, inspect and
-steer cloud agents under the SDK host's signed-in account. Its completion wake is unavailable off Grok Build
-hosting, so an Echo integration needs status reconciliation. Verify whether the extension can be invoked
-deterministically with a supplied brief and can refresh the user's session unattended. The documented REST
-integration uses a user or service-account API key. A supported native Rust client or a documented consumer
-OAuth flow for direct REST dispatch remains unverified.
-[Signed-in SDK extension][grok-sdk] · [REST authentication][grok-rest]
-
-Prefer the SDK on an existing Linux companion if a companion is part of the installation. Measure runtime
-size and architecture support before proposing an on-device SDK. Keep Echo-only Grok support open until a
-supported native or on-device route passes. If the SDK requires an extra agent turn or cannot expose the
-needed result, the signed-in Grok Build 2.x CLI is a fallback on supported hosts. Prove cloud send, get and
-result retrieval from a clean checkout tracking the configured remote branch. Sending a dirty checkout may
-upload uncommitted work. Check model availability before promising a Grok-model worker.
-[Cloud send][grok-send] · [Eligibility and usage][grok-plan]
-
-### Check each remote worker's MCP access
-
-A worker starts in its provider's cloud environment. Keep the bridge's home-control credentials on the bridge.
-For Codex, inspect the selected published environment. The pinned cloud client has no MCP inventory method.
-For Grok, inspect team-configured MCPs and the built-in cloud diagnostics server. The v1 API also documents
-per-run inline MCPs. Verify which of these the signed-in SDK or CLI launch actually exposes.
-[Codex Cloud environments][codex-env] · [Grok cloud capabilities][grok-caps] · [Grok run configuration][grok-rest]
-
-At run start, collect the visible server and tool names from runtime discovery where supported. For tools the
-brief requires, use an authorized read-only probe against the intended resource when available. Record the
-evidence and run ID alongside each finding. Distinguish configured, advertised, verified for this resource,
-denied and unknown. A worker's own description alone is unverified. Keep credentials and tool payloads out
-of the inventory. Show missing access in status and in the final summary if it limited the result.
-
-Acceptance: run both provider adapters against a fixture with a visible read tool, a denied resource and
-an absent server. Simulate a provider without inventory. Verify each result is attributed to the correct
-worker and that unknown access never becomes verified. On a coordinator-run cloud witness, record the actual
-inventory and one read-only probe per provider where available. Repeat discovery when a new run changes tools.
-
-## 2. Runtime and delivery
-
-1. **Pair and configure.** Bind each provider identity to the requesting owner and notification destination.
-   Select an existing Codex Cloud environment or a connected Grok repository and an allowed ref.
-   Check account access, sign-in expiry and quota errors independently of the Live session.
-2. **Submit.** The bridge's delegated tool accepts a batch of briefs with an acceptance check for each.
-   Persist batch ID, per-assignment ID, owner, provider, repo/ref and launch intent before network I/O.
-   Bound parallelism. Return accepted, pending or rejected per assignment so a partial launch is visible.
-   Deduplicate repeated tool calls. If the provider may have accepted a launch before the ID was saved,
-   reconcile using a provider-supported identifier or a uniquely matched assignment marker.
-   When the match is ambiguous, show “launch unconfirmed” and require explicit retry.
-3. **Observe.** A bridge service survives the voice run. Persist provider IDs, state and next check time.
-   Resume on boot and network recovery with bounded backoff. Separate queued, running, awaiting user input,
-   terminal and temporarily unreachable states. Surface a required user action before the rest of the batch ends.
-   Scope lookups and retries to the original account, including after sign-out or account switching.
-4. **Evaluate.** Save the worker's claim separately from its evidence. Compare requested checks against
-   returned test output, commit/ref and available CI results. Distinguish verified, failed and unverified.
-   Record an empty diff as valid for a research task. Link the artifact, patch or PR on the screen.
-   Workers deliver findings and proposed changes. Applying or merging changes is a separate user action.
-5. **Notify.** Commit the final batch summary and one pending notification together. If a conversation is active,
-   offer the summary at the next safe turn boundary. After session end, use an output-only announcement path:
-   render the stored summary, acquire the speaker, play through the existing audio path and record playback
-   acknowledgement. Prove idle speech generation and playback without opening the microphone.
-   Defer while busy or output-muted. Keep the result available on screen and at the next wake.
-   If power fails between playback and its acknowledgement, mark delivery uncertain and retain the screen
-   notice. This avoids replaying a possibly heard announcement automatically.
-
-## 3. Implementation order and acceptance
-
-| Milestone | Deliverable | Evidence required |
+| Operation | Upstream call | Notes |
 | --- | --- | --- |
-| A. Direct dispatch | Codex adapter in the prepared source build. Separate signed-in Grok SDK feasibility probe. | Linux fake provider observes create, read and auth refresh. Codex launches no CLI subprocess. Cross-build the Codex adapter for ARMv7 and record size delta. Coordinator separately verifies one real signed-in hosted job per provider, its identity, result and quota behavior where observable. |
-| B. Jobs outlive voice | Persistent batch service, submit/status tools and screen results. | End the voice session after acknowledgement. Restart the bridge with one job finished and one pending. Recover both outcomes. Inject duplicate submit, lost create response, offline provider, expired credentials and mixed success. |
-| C. Audible completion | One owner-scoped summary, active-session and idle delivery, playback acknowledgement. | Simulator completes two jobs after session end. Observe one idle playback with capture closed. Repeat with busy and muted speaker, interruption and crash around acknowledgement. Coordinator then witnesses the idle announcement on the Echo. |
-| D. Grok voice | Independently selectable Grok Live transport using the same tools. | Verify direct provider SDP offer/answer, authentication, supported audio and tool events before scheduling implementation. Prove media and barge-in on the Echo, then launch a job and end the call before completion. |
+| Create | `create_task(env_id, prompt, git_ref, qa_mode, best_of_n)` → `POST /wham/tasks` | Returns the task ID. Not idempotent. |
+| List | `list_tasks(env, limit, cursor)` → `GET /wham/tasks/list` | Title, status, updated time, environment, diff counts. |
+| Read | `get_task_summary`, `get_task_text`, `get_task_messages`, `get_task_diff` → `GET /wham/tasks/{id}` | Status is `pending`, `ready`, `applied` or `error`; the attempt is pending, in progress, completed, failed or cancelled. |
+| Environments | `GET /wham/environments` (and `/by-repo/{provider}/{owner}/{repo}`) | Lives in the CLI crate's private `env_detect`, not in the client. The bridge makes this one GET itself. |
+| Stop | none | Neither `CloudBackend` nor `codex-backend-client` has a cancel, stop or archive call. |
+| Apply | `apply_task`, `apply_task_preflight` | Applies the diff to a local git checkout. Not used: the Echo has no checkout. |
 
-Start A and the fake-provider portion of B independently. Ship Codex after B and C pass. Add Grok where its
-signed-in runtime passes A. If production Grok requires a Linux companion, label that deployment requirement.
-Changes to shared contracts and new dependencies follow the repository's normal review process.
+A task runs in a Codex Cloud environment the user created on chatgpt.com, bound to a GitHub repository.
+The bridge cannot target an arbitrary repository. ChatGPT sign-in is required; API-key auth is refused.
 
-## 4. Separate Grok WebRTC track
+## 2. Voice tools
+
+The bridge declares these as dynamic tools beside its other voice tools. Each is one call to the client.
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `codex_cloud_environments` | none | ID, label and repository for each environment. |
+| `codex_cloud_start` | `brief`, optional `environment` (ID or label), optional `branch` | Task ID, environment label, task URL. |
+| `codex_cloud_tasks` | optional `environment`, `limit` (default 5) | Recent tasks: ID, title, status, updated time, diff counts. |
+| `codex_cloud_task` | `task_id` | Status, attempt status, the latest assistant messages and the diff counts. The diff itself goes to the screen, not to speech. |
+
+- **Environment choice.** With one environment, use it. Otherwise match the label like `codex cloud exec`
+  does: an exact ID, then one case-insensitive label match. An ambiguous or missing label returns the list,
+  so the agent asks.
+- **Branch.** The user's named branch, else `main`. The Echo has no checkout to read a current branch from.
+- **One attempt.** `best_of_n = 1`, `qa_mode = false`.
+- **No duplicate creates.** The bridge refuses a second `codex_cloud_start` with the same brief and environment
+  within one voice turn and returns the first task's ID.
+- **No stop tool.** If the user asks to stop a task, the agent says it cannot from the Echo and names the
+  task so the user can stop it at chatgpt.com/codex. Add a stop tool only when upstream ships the call.
+- **Errors.** Not signed in, quota exhausted, no environments and HTTP failures map to fixed tool errors,
+  as `codex.voice` errors do today. Responses never carry tokens, account IDs or the raw backend body.
+
+The source of truth for task state is the backend. The bridge keeps no job store. `codex_cloud_tasks`
+recovers anything started in an earlier session.
+
+## 3. Sign-in
+
+Today every signed-in call goes through the in-process app server, which owns the `AuthManager` for
+`codex-home`. The voice call is one example: the bridge sends its SDP offer in `thread/realtime/start`,
+the app server posts it to OpenAI with the account's token and returns the answer in
+`thread/realtime/sdp`. Media then flows directly between the bridge and OpenAI. The account voice
+(`account/voiceSettings/*`) works the same way. The bridge never holds a token.
+
+The app server has no cloud-task methods, and `InProcessClientStartArgs` does not expose its `AuthManager`.
+The cloud client therefore gets its own `AuthManager` over the same `codex-home`, built the way
+`codex cloud` builds it (`load_auth_manager`, then `codex_backend_client::Client::from_auth_with_runtime_without_redirects`).
+Codex supports several holders of one home: credential commits are serialized by the `auth.json.lock`
+sidecar with compare-and-save, and a 401 reloads `auth.json` from disk (when the account ID matches)
+before it refreshes. The Codex CLI and IDE extension share a home this way. Rules for the bridge:
+
+- Build the cloud `AuthManager` after the app server's account read admits the account, never before.
+  The last-good `auth.json` restore (`bridge_state/restore.rs`) runs before admission, so the two never race.
+- Never log in, log out or write auth from the cloud path. Sign-in stays `account/login/start`.
+- Keep upstream types inside `echo-codex-embed`. The bridge sees an Echo-owned trait and plain structs.
+
+## 4. Build and acceptance
+
+1. Add `codex-cloud-tasks-client` and `codex-backend-client` to `echo-codex-embed` behind the
+   `embedded` feature, read through `make prepare-codex-embed` like the other Codex crates. This is a new
+   dependency and goes through the normal review.
+2. Wrap the client and the environments GET in an Echo-owned `CloudTasks` trait in `echo-codex-embed`.
+3. Declare the four tools in the bridge and map their errors.
+
+| Evidence | Where |
+| --- | --- |
+| A fake `wham` server sees create, list, read and environments with the expected body and headers, and no token reaches a tool result or trace. | T2, Linux |
+| One environment, two labels, an ambiguous label and none each give the documented tool result. | T1 |
+| A 401 on a cloud call reloads a rotated `auth.json` written by a second manager over the same home, and both managers keep working. | T2, Linux |
+| Duplicate start in one turn returns the first ID. | T1 |
+| ARMv7 cross-build passes; record the release size delta. | CI |
+| Coordinator, signed-in: one voice-started task on a real environment, then status and result read back in a later session. | T5 |
+
+No CLI subprocess. The owner's single-binary rule applies.
+
+## 5. Later tracks
+
+These are out of the dispatch scope. Each starts on its own when it is wanted.
+
+- **Completion wake.** A bridge service polls tasks started from the Echo and announces the result through
+  the output-only playback path without opening the microphone. It needs a persistent job list,
+  owner-scoped delivery and playback acknowledgement.
+- **Remote MCP access.** Record which tools a worker could reach and show missing access next to its result.
+  The pinned client has no MCP inventory call; for Codex, inspect the selected environment. [Codex Cloud environments][codex-env]
+- **Grok workers.** The signed-in TypeScript Agent SDK can launch, list and inspect Grok cloud agents. It has no
+  native Rust client, and the documented REST API uses API keys. Probe the SDK on a Linux companion before
+  proposing anything on the Echo. Check that a dirty checkout is not uploaded and that the model is available.
+  [Signed-in SDK extension][grok-sdk] · [REST authentication][grok-rest] · [Cloud send][grok-send] · [Eligibility][grok-plan]
+- **Grok voice.** Section 6.
+
+## 6. Separate Grok WebRTC track
 
 xAI's published WebRTC sample sends PCM over a data channel to an application relay, which opens a WebSocket
 to xAI. That verifies a relay topology. It leaves direct bridge-to-provider WebRTC signaling and consumer
@@ -144,13 +154,12 @@ Planning estimate for one engineer familiar with Echo: 3–5 days for the shared
 tests, 3–5 more for a Grok WebSocket reference adapter if selected, and 2–4 more for standalone TTS playback.
 Allow another 3–5 days for device integration and recovery checks. Direct Grok WebRTC needs a documented signaling
 and credential path before its effort can be estimated. These estimates exclude worker orchestration.
-Worker launch and completion delivery can ship independently. [xAI example][grok-rtc] · [Voice auth][grok-auth]
+[xAI example][grok-rtc] · [Voice auth][grok-auth]
 
 [codex-env]: https://help.openai.com/en/articles/20001545-using-codex-cloud
-[grok-caps]: https://docs.grok.com/build/agents-window/cloud-agent
-[codex-api]: https://github.com/openai/codex/blob/fcff6f6317b59220fa4a928b10c8f75cc706960d/codex-rs/cloud-tasks-client/src/api.rs
-[codex-http]: https://github.com/openai/codex/blob/fcff6f6317b59220fa4a928b10c8f75cc706960d/codex-rs/cloud-tasks-client/src/http.rs
-[codex-wire]: https://github.com/openai/codex/blob/fcff6f6317b59220fa4a928b10c8f75cc706960d/codex-rs/cloud-tasks/src/lib.rs
+[codex-api]: https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/cloud-tasks-client/src/api.rs
+[codex-http]: https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/cloud-tasks-client/src/http.rs
+[codex-wire]: https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/cloud-tasks/src/lib.rs
 [grok-sdk]: https://docs.grok.com/build/agents-window/agent-sdk/guides/cloud-agents
 [grok-rest]: https://docs.grok.com/build/agents-window/cloud-agent/api/endpoints
 [grok-send]: https://docs.grok.com/build/features/cloud-send
