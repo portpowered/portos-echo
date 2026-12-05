@@ -63,6 +63,8 @@ const PARTS = {
         { id: "i", component: "Icon", name: { svgPath: MAIL } },
         text("t", "Three new emails from the school"),
         { id: "b", component: "Icon", name: "calendarToday" },
+        // A name the screen has no outline for draws nothing.
+        { id: "c", component: "Icon", name: "visibilityOff" },
     ],
     Video: [
         {

@@ -28,7 +28,9 @@ function measure(node: Element): Rect | undefined {
 const MOVE = 280;
 const ID = "surface-face";
 /** The custom property surface.css shifts the stage by on the side. */
-export const SHIFT = "--surface-face-shift";
+const SHIFT = "--surface-face-shift";
+/** The stage's backdrop, for the strip it leaves (surface.css). */
+const FILL = "--surface-face-fill";
 
 const stageOf = (host: HTMLElement) =>
     host.querySelector<HTMLElement>(":scope > .pack-stage");
@@ -41,8 +43,52 @@ function translated(node: HTMLElement): [number, number] {
     return [x || 0, y || 0];
 }
 
-/** Where the face is drawn inside the stage `box`: its picture, contained,
- *  or the whole box while no picture has a size yet. */
+/** The face's artwork in `media`, as fractions of its frame: where its
+ *  pixels differ from its top-left corner's (the backdrop the face is drawn
+ *  on). A pack's picture fills the stage, so the face is the part of it that
+ *  is drawn; none while it cannot be read (not decoded yet, or another
+ *  origin's). */
+let probe: HTMLCanvasElement | undefined;
+function artwork(media: CanvasImageSource): Rect | undefined {
+    try {
+        probe ??= Object.assign(document.createElement("canvas"), {
+            width: 160,
+            height: 100,
+        });
+        const { width, height } = probe;
+        const context = probe.getContext("2d", { willReadFrequently: true });
+        if (!context) return undefined;
+        context.clearRect(0, 0, width, height);
+        context.drawImage(media, 0, 0, width, height);
+        const { data } = context.getImageData(0, 0, width, height);
+        let [left, top, right, bottom] = [width, height, 0, 0];
+        for (let i = 0; i < data.length; i += 4) {
+            let far = false;
+            for (let c = 0; c < 4; c++)
+                far ||= Math.abs(data[i + c]! - data[c]!) >= 32;
+            if (!far) continue;
+            const x = (i / 4) % width;
+            const y = Math.floor(i / 4 / width);
+            left = Math.min(left, x);
+            top = Math.min(top, y);
+            right = Math.max(right, x + 1);
+            bottom = Math.max(bottom, y + 1);
+        }
+        if (right <= left) return undefined;
+        return {
+            x: left / width,
+            y: top / height,
+            width: (right - left) / width,
+            height: (bottom - top) / height,
+        };
+    } catch {
+        return undefined;
+    }
+}
+
+/** Where the face is drawn inside the stage `box`: its artwork in its
+ *  picture, contained; the whole picture while the artwork cannot be read;
+ *  the whole box while no picture has a size yet. */
 function drawn(node: HTMLElement, box: Rect): Rect {
     for (const media of node.querySelectorAll<
         HTMLImageElement | HTMLVideoElement
@@ -57,12 +103,21 @@ function drawn(node: HTMLElement, box: Rect): Rect {
                 : media.naturalHeight;
         if (!width || !height) continue;
         const scale = Math.min(box.width / width, box.height / height);
-        return {
+        const picture = {
             x: box.x + (box.width - width * scale) / 2,
             y: box.y + (box.height - height * scale) / 2,
             width: width * scale,
             height: height * scale,
         };
+        const art = artwork(media);
+        return art
+            ? {
+                  x: picture.x + art.x * picture.width,
+                  y: picture.y + art.y * picture.height,
+                  width: art.width * picture.width,
+                  height: art.height * picture.height,
+              }
+            : picture;
     }
     return box;
 }
@@ -71,8 +126,10 @@ function drawn(node: HTMLElement, box: Rect): Rect {
  * How far left the face goes beside a side card whose left edge is `left`,
  * over the presentation `area`: its centre to the middle of the free space
  * left of the card, but its left edge never past the area's. Zero or less.
+ * A pack's stage often fills the page; its face, the artwork drawn in it,
+ * still has room to go (device check, 2026-12-05).
  */
-export function shift(host: HTMLElement, area: Rect, left: number): number {
+function shift(host: HTMLElement, area: Rect, left: number): number {
     const node = stageOf(host);
     const box = node && measure(node);
     if (!node || !box) return 0;
@@ -81,6 +138,21 @@ export function shift(host: HTMLElement, area: Rect, left: number): number {
     const centre = face.x + face.width / 2;
     const wanted = (area.x + left) / 2 - centre;
     return Math.round(Math.min(0, Math.max(wanted, area.x - face.x)));
+}
+
+/** Slides the face beside a side card whose left edge is `left` over the
+ *  presentation `area`, or back with none. The stage's backdrop follows it
+ *  over the strip it leaves (a shadow, surface.css), so a pack whose
+ *  backdrop is not the page's shows no seam. */
+export function slide(host: HTMLElement, area?: Rect, left?: number): void {
+    const node = stageOf(host);
+    if (!node || !area || left === undefined) {
+        host.style.removeProperty(SHIFT);
+        host.style.removeProperty(FILL);
+        return;
+    }
+    host.style.setProperty(SHIFT, `${shift(host, area, left)}px`);
+    host.style.setProperty(FILL, getComputedStyle(node).backgroundColor);
 }
 
 /** Glides the face through every change `change` makes to the page. */

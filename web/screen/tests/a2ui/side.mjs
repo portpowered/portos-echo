@@ -280,9 +280,9 @@ test("a2ui side: the Top items recipe lies in the side slot over the unchanged f
     for (const part of below) assert.equal(meet(shown.close, part), false);
     const first = Math.min(...below.map(([, top]) => top));
     assert.ok(shown.close[1] + shown.close[3] <= first, `first part ${first}`);
-    // The face is exactly where, and as large as, it was with no card.
-    // The face keeps its size; it fills this page, so it has no room to
-    // slide left.
+    // The face is exactly where, and as large as, it was with no card: its
+    // stage fills this page and no picture is drawn in it, so nothing marks
+    // a face to slide (a drawn one slides: below).
     assert.deepEqual(shown.stage, face);
     // With three tiles a long title takes two lines, then ends in "…".
     assert.equal(shown.lines[0], 2);
@@ -730,6 +730,41 @@ test("a2ui side: with reduced motion the face moves at once", async (t) => {
     });
 });
 
+test("a2ui side: a face drawn in a page-filling picture slides left by its artwork, and back", async (t) => {
+    // The default pack's stage fills the page and its picture fills the
+    // stage; the face is what is drawn on it: here x 384 to 576 of 960.
+    const page = await sidePage(t);
+    await page.evaluate(async () => {
+        const canvas = Object.assign(document.createElement("canvas"), {
+            width: 960,
+            height: 600,
+        });
+        const context = canvas.getContext("2d");
+        context.fillStyle = "#ffffff";
+        context.fillRect(384, 240, 192, 120);
+        const still = document.querySelector(
+            ".pack-stage > img:not(.pack-mouth)",
+        );
+        const loaded = new Promise((resolve) => (still.onload = resolve));
+        still.setAttribute("src", canvas.toDataURL());
+        await loaded;
+        still.hidden = false;
+    });
+    assert.deepEqual(await stageBox(page), [0, 0, 960, 600]);
+    // Its centre (480) goes to the middle of the 432 px left of the card.
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    const open = await glided(page);
+    assert.equal(open.moves, 1);
+    assert.ok(-264 < open.mid[0] && open.mid[0] < 0, `mid ${open.mid}`);
+    assert.deepEqual(open.end, [-264, 0, 960, 600]);
+    await page.locator(".pack-surface .surface-close").click();
+    await page.locator(".pack-surface").waitFor({ state: "detached" });
+    const back = await glided(page);
+    assert.equal(back.moves, 1);
+    assert.deepEqual(back.end, [0, 0, 960, 600]);
+});
+
 test("a2ui side: full stays whole-screen", async (t) => {
     const page = await sidePage(t);
     await a2ui(page, top(ITEMS.slice(0, 3), "full"));
@@ -890,6 +925,10 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                     : at;
                 if (target[2] < 44 || target[3] < 44) small.push(label);
             }
+            // Words cut short with "…": one long part of a Row at most.
+            const cut = [...view.querySelectorAll(".a2ui-text")].filter(
+                (node) => node.scrollWidth > node.clientWidth + 1,
+            ).length;
             return {
                 placed: surface.dataset.placed,
                 left: x,
@@ -899,6 +938,13 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
                 outside,
                 covered,
                 small,
+                cut,
+                icons: [...view.querySelectorAll("echo-icon")].map(
+                    (icon) => icon.querySelectorAll("svg path").length,
+                ),
+                // What the card says: never an icon's name, never a native
+                // "mm/dd/yyyy".
+                words: view.innerText,
             };
         });
         if (MEDIA_COMPONENTS.includes(name)) {
@@ -927,5 +973,10 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
             name,
         );
         assert.ok(seen.entering > 0, `${name}: its parts enter`);
+        assert.ok(seen.cut <= 1, `${name}: ${seen.cut} parts cut short`);
+        assert.doesNotMatch(seen.words, /calendar_today|mm\/dd|--:--/, name);
+        if (name === "Icon") assert.deepEqual(seen.icons, [1, 1, 0]);
+        if (name === "DateTimeInput")
+            assert.match(seen.words, /Pick a date\s+Pick a time/);
     }
 });

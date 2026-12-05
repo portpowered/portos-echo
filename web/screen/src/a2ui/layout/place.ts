@@ -15,7 +15,7 @@
 // root is a Gallery, WebVideo or Map is the whole screen whatever it asks
 // (surface.css).
 
-import { SHIFT, shift } from "./face";
+import { slide } from "./face";
 
 export interface Rect {
     x: number;
@@ -208,9 +208,8 @@ export function placer(host: HTMLElement, captions: () => boolean) {
             open.placed === "side" && !covered ? slot().rect : undefined;
         host.classList.toggle("surface-side", !!sided);
         const area = sided && measure(host);
-        if (sided && area)
-            host.style.setProperty(SHIFT, `${shift(host, area, sided.x)}px`);
-        else host.style.removeProperty(SHIFT);
+        if (sided && area) slide(host, area, sided.x);
+        else slide(host);
         open.node.dataset.placed = sided ? "side" : "full";
         const rect =
             sided ??

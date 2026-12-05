@@ -19,18 +19,24 @@ snapshots check by numbers. The tests named after each check assert it; the rest
    *(side.mjs, look check)*
 3. **Clear of the ✕ and the title row.** Only the title shares the ✕'s row; nothing else meets the ✕ at
    [890, 102, 44, 44]. *(side.mjs)*
-4. **Long text.** A long line wraps, a long word breaks, and text in a row, a tab title or a long title ends in "…".
+4. **Long text.** A long line wraps, a long word breaks, and a tab title or a long title ends in "…". A Row whose
+   parts do not fit wraps; only one part too long for a line of its own ends in "…" (a tile's row keeps one line).
    Nothing runs out of the card sideways. *(side.mjs, look check)*
-5. **Tap targets.** Every button, tab, chip, field and slider is at least 44×44 px; a tick box or a radio is
-   touched through its 44 px tall label. *(side.mjs)*
-6. **Readable from a few feet away.** Body text is at least 20 px, titles 28 px; text contrast is at least 4.5:1.
-   *(look check)*
-7. **Pictures.** A picture is held to the height the slot leaves it and centred across the card.
+5. **Tap targets.** Every button, tab, chip, field and slider is at least 44×44 px; a tick box or a radio is 24 px,
+   centred on its 44 px tall label row, and touched through it; audio has a 52 px play and pause button.
+   *(side.mjs)*
+6. **Readable from a few feet away.** Titles are 28 px; labels 24 px bold and options, fields and body text 24 px,
+   as the Top items tiles' title; only a caption (a time, a count) is 20 px, as a tile's detail line. Text contrast
+   is at least 4.5:1. Judge sizes on a full-size render: a scaled-down picture makes 20 px look like 13. *(look check)*
+7. **Pictures and icons.** A picture is held to the height the slot leaves it and centred across the card. An icon
+   is a glyph or nothing; never its name in words. *(side.mjs)*
 8. **Spacing.** Parts are evenly spaced; tiles sit the same distance apart; nothing hugs the card's edge.
 9. **Card height.** The card is as tall as its content, with no empty band under the last part.
 10. **Motion.** Parts enter one by one, top to bottom; an update moves what stays and fades what goes; the face
-    slides left beside a side card, to the badge for the whole screen, and back on close, never jumping.
-    *(side.mjs, with the paused clock)*
+    visibly slides left beside a side card (by its artwork, even when its stage fills the page), to the badge for the
+    whole screen, and back on close, never jumping. *(side.mjs, with the paused clock)*
+11. **Native controls.** A date or a time reads as words or "Pick a date" / "Pick a time", never "mm/dd/yyyy" or
+    "--:-- --"; audio shows its own play button, seek bar and time, not the browser's small controls. *(side.mjs)*
 
 ## Components
 

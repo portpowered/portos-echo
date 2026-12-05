@@ -20,7 +20,7 @@ import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
-import { facer, SHIFT } from "./layout/face";
+import { facer, slide } from "./layout/face";
 import { capture, glide, reveal, type Before } from "./layout/motion";
 import {
     asked,
@@ -216,7 +216,7 @@ export function mountA2ui(
             if (open) open.node.hidden = covered;
             if (!open || covered) {
                 host.classList.remove("surface-side", "surface-over-clock");
-                host.style.removeProperty(SHIFT);
+                slide(host);
             }
             relayout();
         });

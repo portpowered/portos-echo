@@ -218,6 +218,9 @@
 }
 .surface-side > .pack-stage {
     translate: var(--surface-face-shift, 0px) 0;
+    /* Its backdrop also fills the strip it leaves on the right. */
+    box-shadow: calc(-1 * var(--surface-face-shift, 0px)) 0 0 0
+        var(--surface-face-fill, transparent);
 }
 /* A side card's header row (owner 2026-12-05): its top 52 px hold the close
    button, at their right, so the card keeps the slot's whole width and no
@@ -307,8 +310,8 @@
    12 px apart) is for its controls, not for A2UI's buttons, tabs and chips,
    which keep the 44 px touch target; a tick box or a radio is touched through
    its label, 44 px tall. Inputs take the card's type size, a 44 px row tall.
-   A word too long for a line breaks; a tab title or a word drawn for a named
-   icon (the screen has no icon font) ends in an ellipsis. */
+   A word too long for a line breaks; a tab title ends in an ellipsis. A
+   named icon is drawn from its outline (basic/icon.ts), never as its name. */
 .pack-surface > a2ui-surface .a2ui-text {
     overflow-wrap: anywhere;
 }
@@ -360,15 +363,119 @@
     min-height: 44px;
     font: inherit;
 }
-.pack-surface > a2ui-surface i.a2ui-icon:not(.a2ui-icon-svg) {
-    width: auto;
-    max-width: 100%;
-    height: auto;
+/* Type (owner review 2026-12-05): a control's label is 24 px, a tile
+   title's size, and bold; an option, a tick box's words and a picked date
+   are 24 px body text. Only a caption, a time or a count, is 20 px, a
+   tile's detail size. */
+.pack-surface > a2ui-surface {
+    --a2ui-label-font-size: var(--a2ui-font-size);
+}
+.pack-surface > a2ui-surface :is(label.a2ui-checkbox, .a2ui-option-label) {
+    font-weight: 400;
+}
+.pack-surface > a2ui-surface :is(label.a2ui-checkbox, .a2ui-option-label) {
+    gap: 12px;
+}
+/* On a side card a Row whose parts do not fit on one line wraps: a part
+   goes to the next line whole, so only a part too long for a line of its
+   own ends in "…". A tile's row (a Card's) keeps one line, as the recipes
+   draw it. */
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    a2ui-basic-row:not(a2ui-card a2ui-basic-row) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+/* A date or a time is a field like a TextField's, in words (basic/inputs.ts);
+   the native input under it only opens its picker. */
+.pack-surface > a2ui-surface echo-datetimeinput {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--a2ui-spacing-xs, 4px);
+}
+.pack-surface > a2ui-surface echo-datetimeinput > .a2ui-date-time-container {
+    display: contents;
+}
+.pack-surface > a2ui-surface .a2ui-date-time-inputs {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 44px;
+    opacity: 0;
+    pointer-events: none;
+}
+.pack-surface > a2ui-surface .echo-picks {
+    display: flex;
+    gap: var(--a2ui-spacing-s, 8px);
+}
+.pack-surface > a2ui-surface .echo-pick {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    max-height: none;
+    margin: 0;
+    border: var(--a2ui-textfield-border, var(--a2ui-border));
+    border-radius: var(--a2ui-textfield-border-radius, var(--a2ui-spacing-m));
+    padding: var(--a2ui-textfield-padding, var(--a2ui-spacing-m));
+    background-color: var(--a2ui-color-input, #fff);
+    color: var(--a2ui-color-on-input, #333);
+    font: inherit;
+    text-align: start;
+    white-space: nowrap;
     overflow: hidden;
-    font-family: inherit;
-    font-size: var(--a2ui-font-size-s);
-    line-height: normal;
     text-overflow: ellipsis;
+}
+.pack-surface > a2ui-surface .echo-pick[data-empty] {
+    color: var(--a2ui-text-caption-color);
+}
+/* An audio clip: its title at the body size, then a 44 px play and pause
+   button, a bar to seek and the time (basic/inputs.ts); the native controls are
+   hidden, the <audio> plays. */
+.pack-surface > a2ui-surface echo-audioplayer audio {
+    display: none;
+}
+.pack-surface > a2ui-surface .a2ui-audio-description {
+    font-size: var(--a2ui-font-size);
+    color: var(--a2ui-color-on-background);
+}
+.pack-surface > a2ui-surface .echo-audio {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.pack-surface > a2ui-surface .echo-audio-play {
+    flex: none;
+    width: 52px;
+    height: 52px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 10px;
+    border: 0;
+    border-radius: 26px;
+    background: var(--a2ui-color-primary);
+    color: var(--a2ui-color-on-primary);
+}
+.pack-surface > a2ui-surface .echo-audio-play > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+}
+.pack-surface > a2ui-surface .echo-audio-seek {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    margin: 0;
+    accent-color: var(--a2ui-color-primary);
+}
+.pack-surface > a2ui-surface .echo-audio-time {
+    flex: none;
+    font-size: var(--a2ui-font-size-s);
+    color: var(--a2ui-text-caption-color);
+    font-variant-numeric: tabular-nums;
 }
 /* A picture, a video or a map takes the whole screen (owner request
    2026-12-04). While one of our catalog's full-bleed components is the open
