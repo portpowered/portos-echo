@@ -506,6 +506,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #521 | Dev builds optimize `jsonschema` and its regex crates | 47441780948 | 77.82, cold |
 | #528 | Companion draw cost counted from the clips and under a fake clock | 47446931662 | 57.95 |
 | #532 | `test-sim-suites` runs its bridge and component parts side by side | 47453664946 | 54.73 |
+| #535 | Three flaky tests fixed at their cause | 47458743922 | 60.97 |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
@@ -526,6 +527,9 @@ Its wall clock, 22.78, was mostly runners queued behind other pull requests.
 The run of #532 was warm: test jobs 33.12. The `test-sim-suites` step took 360 s against 439 s at #528 and 368 s
 at #517; its job took 7.17 against 9.08. Running all three parts at once had cut the step to 228 s, but the M3
 scenario then missed its real-time budgets (run 47450485387), so the scenarios run alone first.
+
+The run of #535 changed no test's length; its test jobs summed 36.43 against 33.12 at #532 on the same work, which
+shows the run-to-run spread of these jobs (`test-unit-rust` 7.82 against 6.40).
 
 ## Milestones
 

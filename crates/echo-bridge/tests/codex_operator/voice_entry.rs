@@ -7,8 +7,6 @@ use tokio::net::TcpListener;
 #[cfg(target_os = "linux")]
 mod auth_mode_isolation;
 #[cfg(target_os = "linux")]
-mod idle_cpu;
-#[cfg(target_os = "linux")]
 mod kill_switch;
 #[cfg(target_os = "linux")]
 mod last_good;
