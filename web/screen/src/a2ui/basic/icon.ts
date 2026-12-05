@@ -4,6 +4,10 @@
 // drawn from the Material icon outlines below (24 px grid, Apache 2.0, the
 // same set the font draws), and a name not among them draws nothing: an icon
 // never prints its name. An `{svgPath}` icon is drawn as web_core draws it.
+// A check mark draws nothing (owner 2026-12-05): on a list row or a card it
+// reads as "done". So no check name is drawn, and the check outlines below
+// given as an `svgPath` draw nothing either; surface.css takes the empty icon
+// out of its row, so it leaves no gap. CheckBox's own tick is not an Icon.
 import { A2uiIcon } from "@a2ui/web_core/catalogs/basic/v1";
 import { html, nothing } from "lit";
 
@@ -16,7 +20,6 @@ const PATHS: Record<string, string> = {
     calendarToday:
         "M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z",
     call: "M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z",
-    check: "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
     close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
     delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
     download: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z",
@@ -60,6 +63,23 @@ const PATHS: Record<string, string> = {
     warning: "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z",
 };
 
+/** Check marks as an `svgPath`: Material's check, check_circle, done_all and
+ *  task_alt, without spaces. */
+const CHECKS = new Set(
+    [
+        "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
+        "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-8 8z",
+        "M18 7l-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41L6 19l1.41-1.41L1.83 12 .41 13.41z",
+        "M22 5.18L10.59 16.6l-4.24-4.24 1.41-1.41 2.83 2.83 10-10L22 5.18zm-2.21 5.04c.13.57.21 1.17.21 1.78 0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8c1.58 0 3.04.46 4.28 1.25l1.44-1.44C16.1 2.67 14.13 2 12 2 6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10c0-1.19-.22-2.33-.6-3.39l-1.61 1.61z",
+    ].map((path) => path.replace(/\s+/g, "")),
+);
+
+/** Whether an `{svgPath}` icon is a check mark. */
+function isCheck(name: unknown): boolean {
+    const path = (name as { svgPath?: unknown } | null)?.svgPath;
+    return typeof path === "string" && CHECKS.has(path.replace(/\s+/g, ""));
+}
+
 /** The outline drawn for an icon `name`; none for a name not drawn here. */
 function iconPath(name: string): string | undefined {
     return Object.prototype.hasOwnProperty.call(PATHS, name)
@@ -88,6 +108,7 @@ export class EchoIcon extends (A2uiIcon.element as IconBase) {
 
     override render(): unknown {
         const props = this.controller.props;
+        if (props && isCheck(props.name)) return nothing;
         if (!props || typeof props.name !== "string") return super.render();
         const path = iconPath(props.name);
         if (!path) return nothing;

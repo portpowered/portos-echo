@@ -14,13 +14,14 @@ import { a2ui, open, until } from "./catalog.mjs";
 import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
 import {
     BASIC_COMPONENTS,
+    LIST_FIXTURES,
     MEDIA_COMPONENTS,
     componentSurface,
 } from "../render-snapshots/fixtures/components.mjs";
 
 // The pack layout of the generated default pack: a full-page stage and the
 // card slots in the right 40%, the clock and date centred at the bottom.
-const SIDE_PACK = {
+export const SIDE_PACK = {
     ...manifest,
     character: {
         ...manifest.character,
@@ -79,7 +80,7 @@ function top(items, placement) {
     return message;
 }
 
-async function sidePage(
+export async function sidePage(
     t,
     pack = SIDE_PACK,
     width = 960,
@@ -133,7 +134,7 @@ async function under(page) {
 const placements = async (page) =>
     (await reports(page, "echo.placed")).map((report) => report.placement);
 
-async function rendered(page, count = 1) {
+export async function rendered(page, count = 1) {
     await until(
         page,
         (count) =>
@@ -842,7 +843,11 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
     await page.route(EMBED + "/**", embedRoute("playing"));
     await page.route(MAPS + "/**", mapsRoute());
     let open;
-    for (const name of [...BASIC_COMPONENTS, ...MEDIA_COMPONENTS]) {
+    for (const name of [
+        ...BASIC_COMPONENTS,
+        ...LIST_FIXTURES,
+        ...MEDIA_COMPONENTS,
+    ]) {
         const message = componentSurface(name);
         const id = message.createSurface.surfaceId;
         if (open) await a2ui(page, { deleteSurface: { surfaceId: open } });

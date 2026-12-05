@@ -304,6 +304,140 @@
     min-height: 0;
     object-fit: contain;
 }
+/* Pictures in a list (owner 2026-12-05), on the side and the whole screen
+   alike, explicit or from a template: only where the surface has an Image
+   whose url resolves; a row without one keeps no box and no gap. An Image
+   beside words (in a Row, a Button or a list item of its own) is a thumbnail
+   by its variant: 64 px square by default and for smallFeature, an avatar a
+   56 px circle, an icon 32 px, a larger feature 128x96. An Image in a Column
+   of a Card or a list item runs across it, 140 px tall. Each is a fixed box
+   in a placeholder fill, the picture cropped into it, so nothing moves when
+   it loads; one that fails stays an empty box (surface.ts marks it). */
+.pack-surface
+    > a2ui-surface
+    :is(a2ui-basic-row, .a2ui-button, .a2ui-list-item-none, .a2ui-list > li)
+    > a2ui-image,
+.pack-surface
+    > a2ui-surface
+    :is(a2ui-card, .a2ui-list-item-none, .a2ui-list > li)
+    a2ui-basic-column
+    > a2ui-image {
+    display: block;
+    flex: none;
+    box-sizing: border-box;
+    width: var(--echo-image-width, 64px);
+    height: var(--echo-image-height, 64px);
+    min-height: 0;
+    border-radius: var(--echo-image-radius, 10px);
+    overflow: hidden;
+    background: color-mix(
+        in oklab,
+        var(--a2ui-color-on-background) 12%,
+        transparent
+    );
+}
+/* (:where, so a variant's size below wins.) */
+.pack-surface
+    > a2ui-surface
+    :where(a2ui-card, .a2ui-list-item-none, .a2ui-list > li)
+    a2ui-basic-column
+    > a2ui-image {
+    --echo-image-width: 100%;
+    --echo-image-height: 140px;
+}
+.pack-surface
+    > a2ui-surface
+    :is(a2ui-basic-row, .a2ui-button, .a2ui-list-item-none, .a2ui-list > li)
+    > a2ui-image:has(
+        > :is(
+            .a2ui-image-mediumFeature,
+            .a2ui-image-largeFeature,
+            .a2ui-image-header
+        )
+    ) {
+    --echo-image-width: 128px;
+    --echo-image-height: 96px;
+}
+.pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-smallFeature) {
+    --echo-image-width: 64px;
+    --echo-image-height: 64px;
+}
+.pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-avatar) {
+    --echo-image-width: 56px;
+    --echo-image-height: 56px;
+    --echo-image-radius: 50%;
+}
+.pack-surface > a2ui-surface a2ui-image:has(> .a2ui-image-icon) {
+    --echo-image-width: 32px;
+    --echo-image-height: 32px;
+    --echo-image-radius: 0;
+}
+.pack-surface
+    > a2ui-surface
+    :is(a2ui-basic-row, .a2ui-button, .a2ui-list-item-none, .a2ui-list > li)
+    > a2ui-image
+    > img,
+.pack-surface
+    > a2ui-surface
+    :is(a2ui-card, .a2ui-list-item-none, .a2ui-list > li)
+    a2ui-basic-column
+    > a2ui-image
+    > img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    border-radius: inherit;
+}
+.pack-surface > a2ui-surface a2ui-image:has(> img:not([src])) {
+    display: none;
+}
+.pack-surface > a2ui-surface img.a2ui-image[data-broken] {
+    visibility: hidden;
+}
+/* A thumbnail's row: the picture and its words centred, the words beside it
+   in up to two lines each, the row at least 44 px tall. A pick (a Button
+   with a picture) runs across the card, its words at the start. */
+.pack-surface > a2ui-surface a2ui-basic-row:has(> a2ui-image) {
+    flex-wrap: nowrap;
+    align-items: center;
+    min-height: 44px;
+}
+.pack-surface
+    > a2ui-surface
+    a2ui-basic-row:has(> a2ui-image)
+    > :is(a2ui-basic-column, a2ui-basic-text) {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.pack-surface
+    > a2ui-surface
+    a2ui-basic-row:has(> a2ui-image)
+    > a2ui-basic-column
+    > a2ui-basic-text
+    > .a2ui-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    line-height: 1.2;
+}
+.pack-surface > a2ui-surface a2ui-basic-button:has(a2ui-image) {
+    display: block;
+    align-self: stretch;
+}
+.pack-surface > a2ui-surface .a2ui-button:has(a2ui-image) {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 6px 12px;
+    text-align: start;
+}
+/* A check-mark Icon draws nothing (basic/icon.ts) and takes no room. */
+.pack-surface > a2ui-surface echo-icon:empty {
+    display: none;
+}
 /* The basic catalog's controls on the Echo (owner 2026-12-05): every part
    fits the card's width, so a card overflows to the whole screen only when it
    is too tall. The page's own button (screen.css: 180 px wide, 72 px tall,

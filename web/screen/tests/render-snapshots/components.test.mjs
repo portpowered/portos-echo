@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { openScreen, emit, hold, shoot } from "./harness.mjs";
 import { sheet, matchReference } from "./sheet.mjs";
 import { checkLook, describeFindings } from "./look.mjs";
-import { componentSurface } from "./fixtures/components.mjs";
+import { LIST_FIXTURES, componentSurface } from "./fixtures/components.mjs";
 
 const root = process.env.SCREEN_PACK_DEFAULT_FIXTURE;
 assert.ok(root, "suite owner must prepare default@0.3.0");
@@ -65,6 +65,8 @@ const SHEETS = {
         "Slider",
         "DateTimeInput",
     ],
+    // Pictures in lists: explicit rows, picks and a templated list.
+    "a2ui-side-lists": LIST_FIXTURES,
 };
 
 const send = (page, message) =>
@@ -100,6 +102,12 @@ for (const [name, cases] of Object.entries(SHEETS))
                 id,
             );
             await page.evaluate(() => document.fonts.ready);
+            // Every picture has loaded or failed (data: URLs, nothing leaves).
+            await page.waitForFunction(() =>
+                [...document.querySelectorAll(".pack-surface img")].every(
+                    (img) => img.complete,
+                ),
+            );
             await hold(page, PACK.manifest.character.states.idle.clip.webm, 0);
             assert.equal(
                 await page.evaluate(
@@ -116,7 +124,7 @@ for (const [name, cases] of Object.entries(SHEETS))
                     await checkLook(page, { face: false }),
                 ),
             );
-            const slug = component.toLowerCase().replace(" ", "-");
+            const slug = component.toLowerCase().replaceAll(" ", "-");
             renders.push(await shoot(page, `${name}-${slug}`));
         }
         for (const line of findings) console.log(line);

@@ -212,6 +212,94 @@ const PARTS = {
     ],
 };
 
+// Lists with pictures (owner 2026-12-05): rows of a thumbnail beside words,
+// explicit and from a template over the data model, and picks (Buttons) with
+// a picture. Generic names; one picture never loads and one item has none.
+const pic = (fill) => svg(160, 120, fill);
+/** A picture that never loads: these bytes are no PNG. */
+export const BROKEN = "data:image/png;base64,AAAA";
+export const PLACES = [
+    {
+        name: "Noodle bar",
+        detail: "Noodles · 5 min walk",
+        image: pic("#c9783a"),
+    },
+    { name: "Taco stand", detail: "Tacos · 8 min walk", image: pic("#3a8fc9") },
+    { name: "Salad place", detail: "Salads · 10 min walk", image: BROKEN },
+    { name: "Soup kitchen", detail: "Soups · 12 min walk" },
+];
+const thumbRow = (id, place) => [
+    { id, component: "Row", children: [`${id}i`, `${id}c`] },
+    {
+        id: `${id}i`,
+        component: "Image",
+        url: place.image,
+        description: place.name,
+    },
+    { id: `${id}c`, component: "Column", children: [`${id}n`, `${id}d`] },
+    text(`${id}n`, place.name, "strong"),
+    text(`${id}d`, place.detail, "caption"),
+];
+const LISTS = {
+    "List with thumbnails": [
+        { id: "a", component: "List", children: ["r0", "r1", "r2"] },
+        ...PLACES.slice(0, 3).flatMap((place, i) => thumbRow(`r${i}`, place)),
+    ],
+    "Picks with pictures": PLACES.slice(0, 3).flatMap((place, i) => [
+        {
+            id: `p${i}`,
+            component: "Button",
+            child: `p${i}r`,
+            action: event(`pick${i}`),
+        },
+        { id: `p${i}r`, component: "Row", children: [`p${i}i`, `p${i}t`] },
+        {
+            id: `p${i}i`,
+            component: "Image",
+            url: place.image,
+            description: place.name,
+        },
+        text(`p${i}t`, place.name),
+    ]),
+    "Templated list with pictures": [
+        {
+            id: "a",
+            component: "List",
+            children: { path: "/items", componentId: "tile" },
+        },
+        { id: "tile", component: "Card", child: "tileRow" },
+        {
+            id: "tileRow",
+            component: "Row",
+            children: ["tileImage", "tileText"],
+        },
+        {
+            id: "tileImage",
+            component: "Image",
+            url: { "@path": "image" },
+            description: { "@path": "name" },
+        },
+        {
+            id: "tileText",
+            component: "Column",
+            children: ["tileName", "tileDetail"],
+        },
+        {
+            id: "tileName",
+            component: "Text",
+            variant: "strong",
+            text: { "@path": "name" },
+        },
+        {
+            id: "tileDetail",
+            component: "Text",
+            variant: "caption",
+            text: { "@path": "detail" },
+        },
+    ],
+};
+const DATA = { "Templated list with pictures": { items: PLACES } };
+
 /** Our catalog's components, each the root of its surface. */
 const MEDIA = {
     Gallery: {
@@ -230,10 +318,13 @@ const MEDIA = {
 export const BASIC_COMPONENTS = Object.keys(PARTS);
 /** Our catalog's components, always the whole screen. */
 export const MEDIA_COMPONENTS = Object.keys(MEDIA);
+/** The lists with pictures. */
+export const LIST_FIXTURES = Object.keys(LISTS);
 
-/** The createSurface message for component `name`, asking for the side. */
-export function componentSurface(name) {
-    const metadata = { extensions: { echo_placement: "side" } };
+/** The createSurface message for component or list `name`, asking for the
+ *  side or `placement`. */
+export function componentSurface(name, placement = "side") {
+    const metadata = { extensions: { echo_placement: placement } };
     if (MEDIA[name])
         return {
             createSurface: {
@@ -244,22 +335,24 @@ export function componentSurface(name) {
                 components: [{ id: "root", ...MEDIA[name] }],
             },
         };
-    const parts = PARTS[name];
+    const parts = PARTS[name] ?? LISTS[name];
     const owned = new Set(
         parts.flatMap((part) => [
             part.child,
             part.trigger,
             part.content,
-            ...(part.children ?? []),
+            ...(Array.isArray(part.children)
+                ? part.children
+                : [part.children?.componentId]),
             ...(part.tabs ?? []).map((tab) => tab.child),
         ]),
     );
     return {
         createSurface: {
-            surfaceId: name.toLowerCase(),
+            surfaceId: name.toLowerCase().replaceAll(" ", "-"),
             catalogId: BASIC,
             metadata,
-            dataModel: {},
+            dataModel: structuredClone(DATA[name] ?? {}),
             components: [
                 {
                     id: "root",

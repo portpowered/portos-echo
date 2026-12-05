@@ -255,6 +255,20 @@ export function mountA2ui(
             report("echo.media", id, { state: detail(event).state }),
         );
         watch(node, (state) => report("echo.media", id, { state }));
+        // A picture that fails keeps its box, empty: no broken-image glyph
+        // and no alt text in it (surface.css). One that loads is shown.
+        for (const [type, broken] of [
+            ["error", true],
+            ["load", false],
+        ] as const)
+            node.addEventListener(
+                type,
+                ({ target }) => {
+                    if (target instanceof HTMLImageElement)
+                        target.toggleAttribute("data-broken", broken);
+                },
+                true,
+            );
         node.addEventListener(REFUSED_EVENT, () =>
             post({
                 version: VERSION,

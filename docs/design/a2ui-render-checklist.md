@@ -29,7 +29,8 @@ snapshots check by numbers. The tests named after each check assert it; the rest
    as the Top items tiles' title; only a caption (a time, a count) is 20 px, as a tile's detail line. Text contrast
    is at least 4.5:1. Judge sizes on a full-size render: a scaled-down picture makes 20 px look like 13. *(look check)*
 7. **Pictures and icons.** A picture is held to the height the slot leaves it and centred across the card. An icon
-   is a glyph or nothing; never its name in words. *(side.mjs)*
+   is a glyph or nothing; never its name in words, and never a check mark on a list row or a card. *(side.mjs,
+   images.mjs)*
 8. **Spacing.** Parts are evenly spaced; tiles sit the same distance apart; nothing hugs the card's edge.
 9. **Card height.** The card is as tall as its content, with no empty band under the last part.
 10. **Motion.** Parts enter one by one, top to bottom; an update moves what stays and fades what goes; the face
@@ -37,11 +38,15 @@ snapshots check by numbers. The tests named after each check assert it; the rest
     whole screen, and back on close, never jumping. *(side.mjs, with the paused clock)*
 11. **Native controls.** A date or a time reads as words or "Pick a date" / "Pick a time", never "mm/dd/yyyy" or
     "--:-- --"; audio shows its own play button, seek bar and time, not the browser's small controls. *(side.mjs)*
+12. **Pictures in a list.** A picture appears only where the surface has an `Image`. Beside words it is a fixed
+    thumbnail (64 px by default), centred on its row; one that fails keeps its empty box, an item without one has no
+    box and no gap, and a pick with a picture runs across the card. *(images.mjs)*
 
 ## Components
 
 Tick each check above; write the numbers of any that fail. Side renders are in the render snapshots'
-`a2ui-side-content` and `a2ui-side-controls` sheets; full-screen media in the A2UI end-to-end test's references.
+`a2ui-side-content`, `a2ui-side-controls` and `a2ui-side-lists` sheets; full-screen media in the A2UI end-to-end
+test's references.
 
 | Component | Side | Full |
 | --- | --- | --- |
@@ -66,6 +71,9 @@ Tick each check above; write the numbers of any that fail. Side renders are in t
 | Gallery | n/a | |
 | WebVideo | n/a | |
 | Map | n/a | |
+| List with thumbnails | | |
+| Picks with pictures | | |
+| Templated list with pictures | | |
 
 ## Recipes
 
@@ -74,6 +82,7 @@ The echo-screen skill's recipes (`crates/echo-bridge/src/bridge_a2ui/skill.rs`),
 | Recipe | Placement | Local render | Device |
 | --- | --- | --- | --- |
 | Top items | side | | |
+| Pictures in a list | side | | |
 | Email list | full | | |
 | One email | full | | |
 | A page | full | | |
