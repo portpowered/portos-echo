@@ -3,7 +3,10 @@ use crate::Error;
 use echo_codex::codex_supervisor::{ExecEnvironment, HomeMode, ProcessError, Supervisor, SupervisorConfig};
 use echo_config::{CodexConfig, CodexExec, LiveMode};
 use echo_contracts::secret::Secret;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 use tokio::time::{Instant, timeout_at};
 #[cfg(all(test, target_os = "linux"))]
 tokio::task_local! {
@@ -44,14 +47,37 @@ pub(crate) fn process_error(error: ProcessError) -> Error {
     }
 }
 
-/// Prepare configured trust before starting the operator or voice runtime.
+/// The variable embedded Codex resolves its MCP OAuth token store
+/// (`.credentials.json`) and the store's locks from. Codex reads it from the
+/// process environment, never from the home it is configured with.
+pub(crate) const CODEX_HOME: &str = "CODEX_HOME";
+
+/// Prepare Codex's process environment (configured trust and `CODEX_HOME`)
+/// before starting the operator or voice runtime. A process whose environment
+/// differs re-executes its own image once with the values set.
 ///
 /// # Errors
-/// Returns a fixed diagnostic if the path cannot be admitted or exec fails.
-pub fn prepare_codex_ca(config: &CodexConfig) -> Result<(), Error> {
-    if config.home.is_some()
-        && let Some(path) = &config.ca_file
-    {
+/// Returns a fixed diagnostic if the CA cannot be admitted or exec fails.
+pub fn prepare_codex_env(config: &CodexConfig) -> Result<(), Error> {
+    let vars = codex_env(config)?;
+    if vars.is_empty() {
+        return Ok(());
+    }
+    crate::bridge_settings::settings_process::ProcessImage::prepare_codex_env(&vars)
+}
+
+/// What embedded Codex must find in the environment for this config.
+/// `CODEX_HOME` is the configured `codex.home` in both live modes: API-key
+/// mode configures the app server with the `<home>-api-key` sibling, but its
+/// MCP tokens still follow `CODEX_HOME`, so connection tokens, disconnect and
+/// last-good all use one directory. A home whose parent is missing cannot be
+/// reserved (the supervisor refuses it), so there is nothing to point Codex at.
+pub(crate) fn codex_env(config: &CodexConfig) -> Result<Vec<(&'static str, OsString)>, Error> {
+    let Some(home) = &config.home else {
+        return Ok(Vec::new());
+    };
+    let mut vars = Vec::new();
+    if let Some(path) = &config.ca_file {
         let bundle = certificates(path)?;
         let pem = std::fs::read(path).map_err(|_| Error::CodexCaFile)?;
         if reqwest::Certificate::from_pem_bundle(&pem)
@@ -60,9 +86,12 @@ pub fn prepare_codex_ca(config: &CodexConfig) -> Result<(), Error> {
         {
             return Err(Error::CodexCaFile);
         }
-        crate::bridge_settings::settings_process::ProcessImage::prepare_codex_ca(&bundle)?;
+        vars.push(("CODEX_CA_CERTIFICATE", bundle.into()));
     }
-    Ok(())
+    if home.parent().is_some_and(Path::is_dir) {
+        vars.push((CODEX_HOME, home.clone().into_os_string()));
+    }
+    Ok(vars)
 }
 
 pub(crate) fn routed_supervisor(
@@ -176,7 +205,7 @@ mod tests {
         std::fs::write(&invalid, "invalid PEM bundle").unwrap();
         for path in [root.path().join("absent.pem"), root.path().to_path_buf(), invalid] {
             config.ca_file = Some(path);
-            assert_eq!(prepare_codex_ca(&config), Err(Error::CodexCaFile));
+            assert_eq!(prepare_codex_env(&config), Err(Error::CodexCaFile));
             assert!(matches!(
                 routed_supervisor(&config, LiveMode::Chatgpt, None, None),
                 Err(Error::CodexCaFile)
@@ -184,6 +213,73 @@ mod tests {
         }
         assert_eq!(Error::CodexCaFile.to_string(), "codex.ca_file: unavailable");
         assert!(!home.exists());
+    }
+
+    /// T1: `CODEX_HOME` is the configured home itself, never the API-key
+    /// sibling, and is where connection tokens are looked for.
+    #[test]
+    fn codex_env_points_codex_home_at_the_configured_home() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("codex-home");
+        let mut config = CodexConfig::default();
+        assert_eq!(codex_env(&config), Ok(Vec::new()));
+        config.home = Some(home.clone());
+        assert_eq!(
+            codex_env(&config),
+            Ok(vec![(CODEX_HOME, home.clone().into_os_string())])
+        );
+        config.home = Some(root.path().join("absent/codex-home"));
+        assert_eq!(codex_env(&config), Ok(Vec::new()));
+    }
+
+    /// T3: after the bridge prepares its environment, Codex's own resolver
+    /// (`$CODEX_HOME`, else `~/.codex`) names the configured home. The child
+    /// starts without `CODEX_HOME`; its first image re-executes itself.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn t3_prepared_codex_resolves_the_configured_home() {
+        const CHILD: &str = "ECHO_CODEX_HOME_EXEC_WITNESS";
+        const NAME: &str = "t3_prepared_codex_resolves_the_configured_home";
+        if let Some(home) = std::env::var_os(CHILD) {
+            let config = CodexConfig {
+                home: Some(PathBuf::from(home)),
+                ..CodexConfig::default()
+            };
+            prepare_codex_env(&config).unwrap();
+            let resolved = echo_codex_embed::mcp_credentials_home().unwrap();
+            let pid = std::process::id();
+            let line = serde_json::json!({"pid": pid, "resolved": resolved});
+            std::io::Write::write_all(
+                &mut std::io::stdout(),
+                format!("CODEX_HOME_WITNESS {line}\n").as_bytes(),
+            )
+            .unwrap();
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("codex-home");
+        std::fs::create_dir(&home).unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{NAME}"), "--nocapture"])
+            .env(CHILD, &home)
+            .env_remove(CODEX_HOME)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let lines: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("CODEX_HOME_WITNESS "))
+            .collect();
+        assert_eq!(lines.len(), 1, "{stdout}");
+        let witness: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(witness["pid"], pid);
+        assert_eq!(witness["resolved"], serde_json::json!(home.canonicalize().unwrap()));
     }
 
     #[test]

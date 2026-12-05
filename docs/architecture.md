@@ -345,6 +345,14 @@ directory. ChatGPT uses `codex.home`. API-key mode appends `-api-key` to the con
 name and uses that sibling. Each child uses its selected home for `HOME`, credentials, model cache,
 logs database and the `work/` directory.
 
+Embedded Codex (the in-process library the bridge ships) resolves its MCP OAuth token store
+(`.credentials.json`) from the `CODEX_HOME` environment variable, not from the configured home, and falls
+back to `~/.codex`. The bridge therefore pins `CODEX_HOME` to `codex.home` in both live modes: before Codex
+can start, a process whose environment differs re-executes its own image with `CODEX_HOME` and
+`CODEX_CA_CERTIFICATE` set (`codex_host::prepare_codex_env`). Connection tokens, `disconnect_service` and
+the last-known-good `mcp_credentials` item all use `<codex.home>/.credentials.json`
+([configuration](configuration.md#codex-home-and-codex_home)).
+
 Both modes hold the configured home's installation lease. The supervisor also leases the sibling when it
 uses it or cleans it. At ChatGPT startup it removes the sibling's `auth.json` if present before spawning
 the child. Both modes refuse startup when the nominated credential resolves to that auth file. Startup
@@ -1241,7 +1249,10 @@ The owner asked on 2026-11-23 that the bridge keep copies of its state and crede
   when that copy validates; a settings overlay that fails `check_overlay` is replaced by its copy the same way.
   The broken file stays beside it as `<name>.rejected-<stamp>`, stderr and the paired screen show
   `<file>: started from the last-known-good copy`, and the trace records `state.restored{item}`. A copy that
-  does not validate changes nothing and records `state.restore_failed{item,reason}`.
+  does not validate changes nothing and records `state.restore_failed{item,reason}`. Codex's environment
+  (`CODEX_HOME`, `CODEX_CA_CERTIFICATE`) is prepared before the repair, so its one re-exec cannot drop the
+  repair's warning. On the Echo, a connection token file an earlier build left in `~/.codex` moves into
+  `codex.home` here, once.
 - **Saving.** After each `bridge.ready`, the bridge compares the live boot state with `last-good/current` by
   SHA-256 and writes a new set only when an item changed. It also copies `auth.json` again after an admitted
   account read, since the app server rewrites it on a token refresh. The config and overlay must validate, and

@@ -1,6 +1,7 @@
 //! T3: listing, ending, cancelling, disconnecting and approval on a fake app
 //! server; the driver runs the owner as the call's tool session would.
 use super::super::{
+    credentials,
     driver::{ConnectionDriver, ConnectionWiring, Outgoing},
     owner::AppServer,
     tools::{ConnectionRequest, ConnectionTool},
@@ -154,6 +155,8 @@ async fn cancel_action_from_screen_cancels() {
     );
 }
 
+/// The world writes tokens where the bridge points Codex's `CODEX_HOME`, so this
+/// proves disconnect removes them from the directory Codex really uses.
 #[tokio::test]
 async fn disconnect_removes_config_and_tokens() {
     let mut world = world(Some("echo.test"), LOGIN).await;
@@ -178,6 +181,31 @@ async fn disconnect_removes_config_and_tokens() {
     );
     let again = world.call(ConnectionTool::Disconnect, json!({"name": "docs"})).await;
     assert!(again.is_error);
+}
+
+/// An earlier build's `~/.codex` token file moves into the configured home
+/// once: not over the home's own file, not into a home that does not exist.
+#[test]
+fn legacy_tokens_move_into_the_codex_home_once() {
+    let root = tempfile::tempdir().unwrap();
+    let (legacy, home) = (root.path().join(".codex"), root.path().join("codex-home"));
+    std::fs::create_dir_all(&legacy).unwrap();
+    let tokens = r#"{"docs|0123456789abcdef":{"server_name":"docs"}}"#;
+    std::fs::write(credentials::file(&legacy), tokens).unwrap();
+    assert_eq!(credentials::adopt_legacy(&legacy, &home), Ok(false));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(credentials::file(&home), "{}").unwrap();
+    assert_eq!(credentials::adopt_legacy(&legacy, &home), Ok(false));
+    std::fs::remove_file(credentials::file(&home)).unwrap();
+    assert_eq!(credentials::adopt_legacy(&home, &home), Ok(false));
+    assert_eq!(credentials::adopt_legacy(&legacy, &home), Ok(true));
+    assert_eq!(std::fs::read_to_string(credentials::file(&home)).unwrap(), tokens);
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(credentials::file(&home)).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+    assert!(!credentials::file(&legacy).exists());
+    assert!(credentials::has_server_tokens(&home, "docs"));
+    assert_eq!(credentials::adopt_legacy(&legacy, &home), Ok(false));
 }
 
 #[tokio::test]

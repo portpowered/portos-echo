@@ -111,10 +111,12 @@ impl Layout {
                 "codex-home/installation_id".into(),
                 installation,
             ));
+            // Codex keeps connection tokens under CODEX_HOME, which the bridge sets to
+            // this home in both live modes (`codex_host::codex_env`).
             entries.push(entry(
                 Item::McpCredentials,
                 "codex-home/.credentials.json".into(),
-                home.join(".credentials.json"),
+                crate::bridge_connections::credentials::file(home),
             ));
         }
         if config.live.mode == LiveMode::ApiKey {
