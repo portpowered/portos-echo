@@ -1,6 +1,6 @@
 //! T3: the paired page's stage reports over real loopback HTTP.
 use crate::support::{Result, TOKEN, report, request, server};
-use echo_screen_server::{EmotePart, StageEvent, StageReport};
+use echo_screen_server::{EmotePart, StageEvent, StageLook, StageReport};
 
 const JSON: &str = "Content-Type: application/json\r\n";
 
@@ -16,7 +16,18 @@ async fn stage(addr: std::net::SocketAddr, token: &str, body: &str) -> Result<u1
 async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
     let (mut server, _tx) = server().await?;
     let addr = server.bound_addr;
-    let held = r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"face-angry.webm","at_ms":875}"#;
+    let held = r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"face-angry.webm","at_ms":875,
+        "time_ms":890,"ready_state":4,"paused":false,"frozen":true,"centroid_x":384,"centroid_y":201,
+        "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":100},
+        "face":{"clip":"face-angry.webm","hidden":true,"display":"none","visibility":"visible","opacity":100},
+        "other":{"clip":"idle.webm","hidden":true,"display":"none","visibility":"visible","opacity":0}}"#;
+    let look = |clip: Option<&str>, hidden: bool, display: &str, opacity: u8| StageLook {
+        clip: clip.map(Into::into),
+        hidden,
+        display: display.into(),
+        visibility: "visible".into(),
+        opacity,
+    };
     assert_eq!(stage(addr, TOKEN, held).await?, 204);
     assert_eq!(
         server.stage_reports.recv().await,
@@ -29,6 +40,15 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
             at_ms: Some(875),
             reason: None,
             detail: None,
+            time_ms: Some(890),
+            ready_state: Some(4),
+            paused: Some(false),
+            frozen: Some(true),
+            centroid_x: Some(384),
+            centroid_y: Some(201),
+            pose: Some(look(None, false, "block", 100)),
+            face: Some(look(Some("face-angry.webm"), true, "none", 100)),
+            other: Some(look(Some("idle.webm"), true, "none", 0)),
         })
     );
     let rise = r#"{"event":"requested","frame":"emotion","showing":"emotion","clip":"face-angry.webm","part":"rise"}"#;
@@ -49,6 +69,12 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
         r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"detail":"a message"}"#,
         r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"text":"hello"}"#,
         r#"{"event":"spoke","frame":"emotion","showing":"emotion","clip":null}"#,
+        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
+            "pose":{"hidden":false,"display":"block","visibility":"visible","opacity":101}}"#,
+        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
+            "other":{"clip":"a b","hidden":true,"display":"none","visibility":"visible","opacity":0}}"#,
+        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,
+            "face":{"hidden":true,"display":"url(x)","visibility":"visible","opacity":0}}"#,
     ] {
         assert_eq!(stage(addr, TOKEN, refused).await?, 400, "{refused}");
     }
@@ -59,7 +85,7 @@ async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
     }
     assert_eq!(stage(addr, TOKEN, rest).await?, 503);
     report(
-        "stage: paired report=204; non-file clip, non-word state, free text, unknown field=400; unpaired=401; 17th unread=503",
+        "stage: paired report=204; non-file clip, non-word state, free text, unknown field, bad look=400; unpaired=401; 17th unread=503",
     );
     server.shutdown().await?;
     Ok(())

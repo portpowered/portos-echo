@@ -5,13 +5,40 @@ import { peakTime, source, type Playback } from "./player";
 export const GLIDE_MS = 240;
 const GLIDE_MIN_PX = 6;
 
+// How an element on the stage is drawn, for the trace: fixed words and a
+// percentage. `clip` names what a video last loaded.
+export interface Look {
+    clip?: string;
+    hidden: boolean;
+    display: string;
+    visibility: string;
+    opacity: number;
+}
+
 // What the stage did, for the bridge's trace: a pack file name, a fixed
 // word and a number at most. `requested` is a face asked for; `revealed`
 // puts a clip (or, with no clip, the still) in view; `held` stops a face on
-// its peak; `failed` gives up on a clip, and the pack goes with it.
+// its peak and says what is drawn; `failed` gives up on a clip, and the pack
+// goes with it.
 export type StageEvent =
     | { event: "requested" | "revealed"; clip: string | null; part?: string }
-    | { event: "held"; clip: string; at_ms: number }
+    | {
+          event: "held";
+          clip: string;
+          at_ms: number;
+          // The face's clip when its peak frame was taken.
+          time_ms: number;
+          ready_state: number;
+          paused: boolean;
+          // The peak frame stands on the pose canvas, not the paused clip.
+          frozen: boolean;
+          // Bright-pixel centre of the pose, in the clip's pixels.
+          centroid_x?: number;
+          centroid_y?: number;
+          pose: Look;
+          face: Look;
+          other: Look;
+      }
     | {
           event: "failed";
           clip: string | null;
@@ -94,11 +121,18 @@ export function mediaStage(
         video.hidden = true;
         video.setAttribute("referrerpolicy", "no-referrer");
     }
-    stage.append(still, ...videos);
+    // A held face stands here as a drawn frame. On the device a paused,
+    // seeked <video> kept showing the frame of the clip it played before
+    // (2026-12-05): no face is ever held by a paused clip.
+    const pose = document.createElement("canvas");
+    pose.className = "pack-pose";
+    pose.hidden = true;
+    stage.append(still, ...videos, pose);
     host.prepend(stage);
     const canvas = document.createElement("canvas");
     canvas.width = 160;
     canvas.height = 100;
+    const loaded = new Map<HTMLVideoElement, string>();
     let front = -1;
     let shownPath: string | undefined;
     let generation = 0;
@@ -136,6 +170,7 @@ export function mediaStage(
     // The still is visible only while no clip is: it never sits under a clip.
     function rest(): void {
         settle?.();
+        pose.hidden = true;
         for (const video of videos) {
             video.pause();
             video.hidden = true;
@@ -143,6 +178,37 @@ export function mediaStage(
         still.hidden = false;
         front = -1;
         shownPath = undefined;
+    }
+
+    // The clip's presented frame goes onto the pose, which takes the clip's
+    // place; false when the clip has no frame to give.
+    function freeze(video: HTMLVideoElement): boolean {
+        const { videoWidth: width, videoHeight: height } = video;
+        if (video.readyState < 2 || !width || !height) return false;
+        try {
+            pose.width = width;
+            pose.height = height;
+            const context = pose.getContext("2d");
+            if (!context) return false;
+            context.drawImage(video, 0, 0, width, height);
+        } catch {
+            return false;
+        }
+        pose.hidden = false;
+        video.hidden = true;
+        return true;
+    }
+
+    function look(element: HTMLElement): Look {
+        const style = getComputedStyle(element);
+        const clip = element instanceof HTMLVideoElement && loaded.get(element);
+        return {
+            ...(clip ? { clip } : {}),
+            hidden: element.hidden !== false,
+            display: style.display,
+            visibility: style.visibility,
+            opacity: Math.round(Number(style.opacity) * 100),
+        };
     }
 
     function offset(from: HTMLVideoElement, to: HTMLVideoElement) {
@@ -231,12 +297,15 @@ export function mediaStage(
             video.onseeked = null;
             if (!valid()) return;
             const previous = front !== -1 && front !== index;
+            // A held face cuts: a fall starts on the very frame it held.
+            const posed = !pose.hidden;
             video.hidden = false;
             still.hidden = true;
+            pose.hidden = true;
             if (previous) {
                 const old = videos[front]!;
                 // A replayed loop joins on its own seam; a new clip eases in.
-                if (shownPath !== path) ease(old, video);
+                if (shownPath !== path && !posed) ease(old, video);
                 else {
                     old.hidden = true;
                     old.pause();
@@ -263,12 +332,31 @@ export function mediaStage(
                 if (!valid()) return;
                 if (video.currentTime < at - 1 / 60) return watch();
                 video.ontimeupdate = null;
+                const taken = {
+                    time_ms: Math.round(video.currentTime * 1000),
+                    ready_state: video.readyState,
+                    paused: video.paused,
+                };
+                const frozen = freeze(video);
                 video.pause();
-                video.currentTime = at;
+                if (!frozen) video.currentTime = at;
+                const centre =
+                    frozen && centroid(canvas, pose, pose.width, pose.height);
                 report({
                     event: "held",
                     clip: path,
                     at_ms: Math.round(at * 1000),
+                    ...taken,
+                    frozen,
+                    ...(centre
+                        ? {
+                              centroid_x: Math.round(centre.x),
+                              centroid_y: Math.round(centre.y),
+                          }
+                        : {}),
+                    pose: look(pose),
+                    face: look(video),
+                    other: look(videos[1 - index]!),
                 });
             };
             const watch = () => {
@@ -282,7 +370,10 @@ export function mediaStage(
             if (!valid()) return;
             const peak = emote && peakTime(emote.peak, video.duration);
             if (reduced) {
-                video.onseeked = reveal;
+                video.onseeked = () => {
+                    reveal();
+                    if (valid()) freeze(video);
+                };
                 video.currentTime = peak ?? 0;
                 return;
             }
@@ -322,6 +413,7 @@ export function mediaStage(
         };
         // The clip's own URL names it, whichever copy of its bytes plays.
         video.dataset.clip = asset(path);
+        loaded.set(video, path);
         video.src = fetched.get(path) || video.dataset.clip;
         warm(path);
         video.load();

@@ -36,6 +36,20 @@ pub enum EmotePart {
     Fall,
 }
 
+/// How an element on the stage is drawn when a face holds: CSS keywords and
+/// an opacity percentage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageLook {
+    /// The pack file a video last loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
+    pub hidden: bool,
+    pub display: String,
+    pub visibility: String,
+    pub opacity: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageReport {
@@ -58,18 +72,55 @@ pub struct StageReport {
     /// The media error code, or the name of the play rejection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// On `held`: where the face's clip was when its peak frame was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_state: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    /// On `held`: the peak frame stands on the pose canvas, not the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+    /// On `held`: the bright-pixel centre of the pose, in the clip's pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centroid_x: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centroid_y: Option<u32>,
+    /// On `held`: the pose canvas, the face's clip and the other clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose: Option<StageLook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<StageLook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<StageLook>,
+}
+
+fn word(value: &str) -> bool {
+    value.len() <= 32 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+fn file(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && !value.starts_with('.')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+impl StageLook {
+    fn valid(&self) -> bool {
+        let keyword =
+            |value: &str| (1..=32).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+        self.clip.as_deref().is_none_or(file)
+            && keyword(&self.display)
+            && keyword(&self.visibility)
+            && self.opacity <= 100
+    }
 }
 
 impl StageReport {
     fn valid(&self) -> bool {
-        let word = |value: &str| value.len() <= 32 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
-        let file = |value: &str| {
-            (1..=64).contains(&value.len())
-                && !value.starts_with('.')
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        };
         let name = |value: &str| {
             (1..=40).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         };
@@ -82,6 +133,9 @@ impl StageReport {
                 .as_deref()
                 .is_none_or(|reason| !reason.is_empty() && word(reason))
             && self.detail.as_deref().is_none_or(name)
+            && [&self.pose, &self.face, &self.other]
+                .into_iter()
+                .all(|look| look.as_ref().is_none_or(StageLook::valid))
     }
 }
 
