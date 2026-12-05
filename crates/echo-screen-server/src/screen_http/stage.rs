@@ -3,7 +3,7 @@
 //! field is a fixed word, a pack file name or a number, so a report is
 //! content-free and the bridge traces it as it is. The path lives here, not in
 //! the contract: only this server and the page use it.
-use crate::screen_http::{HttpState, authorized, json_body};
+use super::{HttpState, authorized, json_body};
 use axum::{
     extract::{Request, State},
     http::StatusCode,

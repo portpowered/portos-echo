@@ -5,6 +5,7 @@ use crate::{
 };
 #[path = "screen_settings_http.rs"]
 mod settings_http;
+pub(crate) mod stage;
 use axum::{
     Extension, Router,
     body::to_bytes,
@@ -24,7 +25,7 @@ pub(super) struct HttpState {
     pub(crate) core: Arc<Mutex<Core>>,
     pub(crate) actions: mpsc::Sender<UiAction>,
     pub(crate) a2ui: mpsc::Sender<ClientMessage>,
-    pub(crate) stage: mpsc::Sender<crate::StageReport>,
+    pub(crate) stage: mpsc::Sender<stage::StageReport>,
     pub(crate) stop: watch::Receiver<bool>,
     pub(crate) drain: watch::Receiver<Option<tokio::time::Instant>>,
     pub(crate) packs: Arc<crate::packs::Files>,
@@ -50,7 +51,7 @@ pub(crate) fn router(state: HttpState) -> Router {
             get(crate::screen_stream::a2ui::settings),
         )
         .route("/_screen/wifi", post(crate::screen_wifi::post))
-        .route(crate::screen_stage::PATH, post(crate::screen_stage::post))
+        .route(stage::PATH, post(stage::post))
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
@@ -202,7 +203,7 @@ async fn a2ui_post(State(state): State<HttpState>, request: Request) -> Response
 }
 
 /// An authorized, same-origin JSON body of at most 64 KiB, or the refusal.
-pub(crate) async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
+async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
     {
         let core = state.core.lock().await;
         if !authorized(&core, request.uri()) {

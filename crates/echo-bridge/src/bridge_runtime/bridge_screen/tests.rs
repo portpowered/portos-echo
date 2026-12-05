@@ -111,8 +111,9 @@ async fn t3_screen_stage_reports_become_trace_rows_written_before_close() {
     let trace = Trace::open(&path, "api_key").unwrap();
     let mut screen = Screen::bind(Some(&config.screen)).await.unwrap();
     screen.trace_stage(&trace);
+    let base = "http://127.0.0.1";
     let url = format!(
-        "http://127.0.0.1:{}/_screen/stage?token=synthetic-screen-pair",
+        "{base}:{}/_screen/stage?token=synthetic-screen-pair",
         screen.address().unwrap().port()
     );
     let client = reqwest::Client::builder().no_proxy().build().unwrap();

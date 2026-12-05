@@ -9,7 +9,6 @@ mod screen_http;
 mod screen_listener;
 mod screen_mouth;
 mod screen_settings;
-mod screen_stage;
 mod screen_stream;
 mod screen_url;
 mod screen_wifi;
@@ -21,9 +20,9 @@ pub use camera::{
 pub use caption::{CaptionSender, CaptionSent};
 pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
+pub use screen_http::stage::{EmotePart, StageEvent, StageReport};
 pub use screen_mouth::MouthSender;
 pub use screen_settings::{PromptKind, SettingsOperation, SettingsReply, SettingsRequest, settings_channel};
-pub use screen_stage::{EmotePart, StageEvent, StageReport};
 pub use screen_stream::a2ui::{A2uiEncodeError, A2uiSender};
 pub use screen_url::page_url;
 pub use screen_wifi::WifiRelay;
@@ -326,7 +325,7 @@ pub async fn serve_with_wifi(
     let bound_addr = listener.local_addr().map_err(|_| ScreenServerError::Bind)?;
     let (actions_tx, actions) = mpsc::channel(32);
     let (a2ui_tx, a2ui_messages) = mpsc::channel(32);
-    let (stage_tx, stage_reports) = mpsc::channel(screen_stage::CAPACITY);
+    let (stage_tx, stage_reports) = mpsc::channel(screen_http::stage::CAPACITY);
     let (stop, stop_rx) = watch::channel(false);
     let (drain, drain_rx) = watch::channel(None);
     let pack_files = Arc::new(packs::Files::default());
