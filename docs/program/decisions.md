@@ -161,7 +161,9 @@ The coordinator's agent made the remaining choices:
 - **When it is offered.** Only while the screen is served. On a muted screen, or while a card is up, the
   face is skipped without an error.
 - **Results and trace.** Refusals are error results that list the names. An `emotion.shown` trace row
-  carries only the name, and an `emotion.skipped` row carries the name and the reason.
+  carries the name, and an `emotion.skipped` row carries the name and the reason. Since 2026-12-05 the
+  `emotion.shown` row also carries `duration_ms` and `requested_ms` (null when the call named none): a face
+  asked for 8 s on the device ended early and the row could not say what the call asked for.
 - **Guidance.** Bridge-appended guidance: use faces sparingly, when the tone calls for one, and never in
   place of speaking.
 - **Thinking.** The owner asked for `thinking` as a tenth face, and then said it should show on its own

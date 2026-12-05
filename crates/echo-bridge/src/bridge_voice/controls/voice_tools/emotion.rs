@@ -88,10 +88,11 @@ impl Faces {
         }
     }
 
-    /// Show one face. Only the name reaches the trace, as `emotion.shown`, or
-    /// with the reason as `emotion.skipped` when no face goes up.
+    /// Show one face. The name reaches the trace as `emotion.shown`, with the
+    /// duration shown and the one asked for (null when the call named none),
+    /// or with the reason as `emotion.skipped` when no face goes up.
     pub(in crate::bridge_voice) async fn call(&self, args: &Value) -> ToolResult {
-        let (name, duration, capped) = match read(args) {
+        let (name, requested, duration) = match read(args) {
             Ok(request) => request,
             Err(error) => return failure(error),
         };
@@ -111,7 +112,11 @@ impl Faces {
             Ok(false) => return self.skipped(name, "screen_busy"),
             Err(_) => return failure("screen_unavailable"),
         }
-        self.record("emotion.shown", json!({ "name": name }));
+        self.record(
+            "emotion.shown",
+            json!({ "name": name, "duration_ms": duration, "requested_ms": requested }),
+        );
+        let capped = requested.is_some_and(|requested| requested != duration);
         ToolResult {
             content: json!({ "shown": name, "duration_ms": duration, "capped": capped }),
             is_error: false,
@@ -152,19 +157,19 @@ impl Tools {
     }
 }
 
-/// The name, the clamped duration, and whether the duration was clamped.
-fn read(args: &Value) -> Result<(&str, u64, bool), &'static str> {
+/// The name, the duration asked for (if any), and the clamped duration shown.
+fn read(args: &Value) -> Result<(&str, Option<u64>, u64), &'static str> {
     let object = args.as_object().ok_or("invalid_arguments")?;
     if object.keys().any(|key| key != "name" && key != "duration_ms") {
         return Err("invalid_arguments");
     }
     let name = object.get("name").and_then(Value::as_str).ok_or("invalid_arguments")?;
     let requested = match object.get("duration_ms") {
-        None => DEFAULT_MS,
-        Some(value) => value.as_u64().ok_or("invalid_arguments")?,
+        None => None,
+        Some(value) => Some(value.as_u64().ok_or("invalid_arguments")?),
     };
-    let duration = requested.clamp(MIN_MS, MAX_MS);
-    Ok((name, duration, duration != requested))
+    let duration = requested.unwrap_or(DEFAULT_MS).clamp(MIN_MS, MAX_MS);
+    Ok((name, requested, duration))
 }
 
 fn failure(error: &str) -> ToolResult {
