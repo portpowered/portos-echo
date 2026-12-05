@@ -21,6 +21,9 @@ use std::{sync::Arc, time::Duration};
 mod connections;
 #[path = "voice_tools/emotion.rs"]
 pub(super) mod emotion;
+#[cfg(test)]
+pub(crate) use emotion::Art;
+pub(crate) use emotion::Faces;
 #[path = "voice_tools/muse.rs"]
 mod muse;
 #[path = "voice_tools/runner_skills.rs"]

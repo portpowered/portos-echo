@@ -1,8 +1,9 @@
-//! Port OS Echo endpoint install and message vocabulary (live contract 2026-11-21).
+//! Port OS Echo endpoint install and message vocabulary: the Echo is a generic
+//! Port OS Device route (contract 2026-12-05).
 //!
-//! Commands arrive from the device gateway as [`Frame`]s. Everything the bridge
-//! says goes to `POST /messages` as one `report-state` [`Uplink`] whose payload
-//! is a strict [`Report`]: Port OS refuses unknown fields with 400.
+//! Commands arrive from the device gateway as [`Frame`]s. The bridge decides
+//! each answer and each state change as one [`Report`]; [`wire::message`]
+//! turns it into the one generic route message posted to `POST /messages`.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,14 +12,18 @@ pub use portos_types::endpoint::{
     MAX_SNAPSHOT_BYTES, REPORT_STATE, RoutePage, RouteRecord, SnapshotFormat, SnapshotReply, VERSION,
 };
 
+pub mod capability;
+pub mod screen;
 mod session;
+pub mod wire;
 pub use session::{EndSession, EndSessionReply, EndedReason, SessionEnded, StartSession, StartSessionReply};
 
-/// The `pluginId` of the published echo-show plugin, used by the pairing exchange.
-pub const ECHO_PLUGIN_ID: &str = "port1/systems/zero/plugins/15badf8f-fe9b-4bf0-be33-2d7eb287f89f";
-/// The header namespace of every bridge report. It is not the plugin id.
-pub const REPORT_NAMESPACE: &str = "port1/systems/zero/plugins/echo-show";
-/// The model the echo-show plugin's device identity names.
+/// The `pluginId` of the Port OS Device plugin, used by the pairing exchange.
+pub const ECHO_PLUGIN_ID: &str = "port1/systems/zero/plugins/ba3ab3a3-c7ea-4eaa-90a7-4ecd28fe856f";
+/// The `pluginId` of the retired echo-show plugin: an installation made for it
+/// is backed up and paired again.
+pub const RETIRED_PLUGIN_ID: &str = "port1/systems/zero/plugins/15badf8f-fe9b-4bf0-be33-2d7eb287f89f";
+/// The model the device identity and route declaration name.
 pub const ECHO_MODEL: &str = "Echo Show";
 /// Session ids are at most 128 characters on the wire.
 pub const MAX_SESSION_ID: usize = 128;
@@ -39,24 +44,8 @@ pub struct SetOutputMute {
     pub mute: bool,
 }
 
-/// One echo-show `report-state` message; the shared envelope in its namespace.
-#[derive(Serialize)]
-#[serde(transparent)]
-pub struct Uplink<'a, T>(portos_types::endpoint::Uplink<'a, T>);
-
-impl<'a, T> Uplink<'a, T> {
-    /// A `report-state` message for the paired route, whose value is the bridge's `deviceId`.
-    #[must_use]
-    pub fn report(device_id: &'a str, payload: T) -> Self {
-        Self(portos_types::endpoint::Uplink::report_state(
-            REPORT_NAMESPACE,
-            device_id,
-            payload,
-        ))
-    }
-}
-
-/// The strict `report-state` payload. Every part is optional; at least one is present.
+/// What the bridge says, before [`wire::message`] encodes it: a command's
+/// answer (`request_id` with a reply or state), a state change, or an event.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -72,6 +61,9 @@ pub struct Report {
     pub reply: Option<Reply>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_ended: Option<SessionEnded>,
+    /// The face shown now: a `show-expression` answer, or `NEUTRAL` when a face times out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression: Option<screen::ExpressionState>,
 }
 
 impl Report {
@@ -122,6 +114,11 @@ pub enum Reply {
     Snapshot(SnapshotReply),
     StartSession(StartSessionReply),
     EndSession(EndSessionReply),
+    /// Every `generative-ui` surface command's answer, boxed to keep a
+    /// refusal small.
+    Surface(Box<screen::Surface>),
+    /// The `get-components` answer, boxed to keep a refusal small.
+    Components(Box<screen::Components>),
     Error(ErrorReply),
 }
 
@@ -133,6 +130,19 @@ impl Reply {
             code,
             session_id: None,
             origin: None,
+            field: None,
+        })
+    }
+
+    /// `INVALID_REQUEST`, naming the body's offending part as a JSON Pointer
+    /// when one is known and at most [`screen::MAX_FIELD`] characters.
+    #[must_use]
+    pub fn invalid(field: Option<String>) -> Self {
+        Self::Error(ErrorReply {
+            code: "INVALID_REQUEST",
+            session_id: None,
+            origin: None,
+            field: field.filter(|field| field.starts_with('/') && field.chars().count() <= screen::MAX_FIELD),
         })
     }
 
@@ -143,6 +153,7 @@ impl Reply {
             code: "BUSY",
             session_id: Some(session_id.into()),
             origin: Some(origin),
+            field: None,
         })
     }
 
@@ -163,6 +174,22 @@ pub struct ErrorReply {
     pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<SessionOrigin>,
+    /// A JSON Pointer into the command body, for `INVALID_REQUEST` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+impl ErrorReply {
+    /// The dispatch error's message: the active session id and origin of a
+    /// `BUSY`, the field pointer of an `INVALID_REQUEST`. Never user content.
+    #[must_use]
+    pub fn message(&self) -> Option<String> {
+        match (&self.session_id, self.origin, &self.field) {
+            (Some(id), Some(origin), _) => Some(format!("sessionId={id} origin={}", origin.wire())),
+            (_, _, Some(field)) => Some(field.clone()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -190,7 +217,18 @@ pub enum SessionOrigin {
     Remote,
 }
 
-/// The echo-show pairing request: the shared install with the published
+impl SessionOrigin {
+    /// The origin as it is spelled on the wire.
+    #[must_use]
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Wake => "WAKE",
+            Self::Remote => "REMOTE",
+        }
+    }
+}
+
+/// The Port OS Device pairing request: the shared install with the published
 /// plugin id and this bridge's device identity.
 #[derive(Serialize)]
 #[serde(transparent)]

@@ -311,6 +311,7 @@ mod tests {
             worker.watch_step(&mut state).await;
         }
         assert!(!art.draws("happy").await);
+        let changes = art.changes().await;
         std::fs::write(root.join("template/happy.webm"), "generated-emote").unwrap();
         std::fs::write(
             root.join("template/pack.json"),
@@ -323,6 +324,7 @@ mod tests {
         }
         assert!(art.draws("happy").await);
         assert!(!art.draws("angry").await);
+        assert!(changes.has_changed().unwrap(), "a new emote wakes the watchers");
         drop(host);
         assert_eq!(owner.await.unwrap(), 2);
     }

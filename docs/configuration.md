@@ -147,10 +147,10 @@ route exists, is sent again once the route is found. Each route read-back is tra
 
 Port OS speaker commands request absolute volume, a relative change from the last reported volume,
 or output mute. They are synchronous: the bridge acks every one, even when the caller does not wait,
-with one report carrying the frame's id as `requestId` and no other reply. After sending the change
+with one attribute report whose `correlationToken` is the frame's id. After sending the change
 it waits up to 3 s from receipt for the speaker state the device reports, and the ack carries that
-state as `speaker` (`volume` and `muted`) with `sampledAtMs`. Otherwise the ack carries `error`
-instead of `speaker`: `INVALID_REQUEST` for a bad body; `NOT_SUPPORTED` when the device reports no
+state as the `volume` and `muted` attributes with their sample time. Otherwise the ack is an
+`error-dispatch` with the reason code: `INVALID_REQUEST` for a bad body; `NOT_SUPPORTED` when the device reports no
 speaker state (a hassmic older than the fork's speaker-state change, portpowered/echo-dot-assist#13,
 applies neither and reports neither), and for a relative change with no reported base volume;
 `NOT_READY` when no voice session holds a speaker link, the
@@ -160,7 +160,7 @@ waiting (fire-and-forget, or past Port OS's 60 s) Port OS still applies the stat
 delivery `outcome` (`answered`, `not_waiting` or `expired`), its `code` (`OK` or the refusal) and
 `http_status` (404 for `not_waiting`). A command that reaches no device is also traced as
 `endpoint.speaker_dropped` with a fixed `reason` (`volume_unknown`, `no_speaker_link` or `busy`).
-The audit row's code is the ack's. Speaker state reports without `requestId` stay plain state.
+The audit row's code is the ack's. Speaker state reports without a correlation token stay plain state.
 Volume and output mute are unknown until the device reports them. Microphone privacy continues to
 control the assistant's muted state independently.
 
@@ -181,6 +181,57 @@ the bridge returns `NOT_SUPPORTED`. While the screen app has not attached its ca
 returns `CAMERA_BUSY`. The settings trace records each stream change as `endpoint.camera` with
 `session` (`attached` or `detached`) and the fixed reason of the latest refused attach in
 `refused` (`forbidden`, `unauthorized` or `conflict`).
+
+The Echo is a generic Port OS Device route (design `docs/design/2026-12-05-endpoint-commands.md`).
+After pairing, the bridge declares the route once: a `route-discovery-report` on `POST /messages`
+with an `Idempotency-Key`. The route's id and `externalId` are the pairing deviceId, its profile is
+the generic `device`, its type `VOICE_ASSISTANT`, and it names its interfaces by canonical id at
+version 1.0 (`speaker`, `snapshot`, `assistant-session`, `generative-ui` and `facial-expression`
+with a screen, and `connectivity`). Only `generative-ui` (the screen, at arm's length) and
+`facial-expression` (the faces the active screen pack draws) carry a configuration. It sends the
+declaration again only when it changes, and keeps the hash of the accepted one in
+`portos-endpoint/route.json` next to `registration.json`. Each command is answered with its
+interface's declared response (or `control-routes-provider/error-dispatch`) carrying
+`context.correlationToken`, the frame's id. State goes out as uncorrelated attribute reports, and a
+session's end as `assistant-session/session-ended`.
+
+An Echo paired for the retired echo-show plugin is migrated on start: the bridge copies
+`portos-endpoint/registration.json` to `registration.echo-show.json` (never deleted), clears the
+installation but keeps its deviceId, and shows **Link** until the owner approves a fresh sign-in.
+The same sign-in cannot pair the new route. To roll back, reinstall the previous bundle and
+restore the state snapshot taken before the install.
+
+The screen's surfaces and faces can be driven over the gateway without a voice turn. A headless
+bridge refuses these commands `NOT_READY`:
+
+- `generative-ui/show-surface` `{surfaceId, a2ui}` replaces the open surface. `a2ui` starts with its
+  one `createSurface`, then `updateComponents` and `updateDataModel` items, all for `surfaceId`.
+- `generative-ui/update-surface` `{surfaceId, a2ui}` carries only `updateComponents` and
+  `updateDataModel`.
+- `generative-ui/close-surface` `{surfaceId}` deletes the surface; the face returns.
+- `generative-ui/get-surface` `{surfaceId?}` reads the open surface back.
+- `generative-ui/get-components` `{}` answers every component descriptor of the catalogs; the
+  declaration lists only their names.
+- `facial-expression/show-expression` `{expression, durationMs?}` shows a face (`HAPPY`, `SAD`,
+  `ANGRY`, `SURPRISED`, `LAUGHING`, `LOVE`, `CONFUSED`, `SLEEPY`, `WINK`, `THINKING`) for 500 to
+  8000 ms, 4000 by default. `NEUTRAL` ends the face early and returns to the live assistant state.
+
+The four surface commands answer `get-surface-response` `{surfaceId, visible, sequence, components,
+dataModel?, display}`: the surface the command left (a close answers the closed id with `visible`
+false and no components; with nothing open `surfaceId` is null and `sequence` 0). `show-expression`
+answers a correlated attribute report `expression` `{"value": ...}`. When a face a command showed
+times out, the bridge sends an uncorrelated attribute report `expression` `{"value": "NEUTRAL"}`.
+Refusals carry the bridge's reason `code`, mapped to a dispatch `type` and `family` by one table:
+`INVALID_REQUEST` (with the refused field's JSON Pointer as `message`, such as
+`/a2ui/1/updateComponents/components/2`, where the check knows it), `NOT_FOUND` for a surface that
+is not open, `NOT_SUPPORTED` for a face the active pack does not draw, `BUSY` while a card or mute
+holds the face, and `NOT_READY` without a screen.
+
+Surface commands run `screen_render` and `screen_close`, and a face runs `show_emotion`, so their
+trace rows (`a2ui.tool`, `a2ui.surface`, `a2ui.sent`, `emotion.shown`, `emotion.skipped`,
+`emotion.cleared`) and what the page shows match a voice turn's. Every command is audited as
+`endpoint.command` with its name and code, and each declaration as `endpoint.declared` with its
+`outcome` (`accepted`, `unchanged`, `refused`, `unsaved`, `unrouted` or `expired`).
 
 To downgrade, remove this section from the base file and Settings overlay.
 

@@ -150,7 +150,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     screen.supervise_actions(health.state.subscribe(), recovery.clone());
     let muse = open_muse(&options, &trace);
     let service = service.map(|host| host.with_muse(muse.clone()).with_trace(trace.clone()));
-    let service = service.map(|host| host.with_screen_camera(&screen));
+    let service = service.map(|host| host.with_screen_camera(&screen).with_screen_commands(&screen, &trace));
     let world = trace.world();
     if let Some(config) = options.delegation {
         world.configure_session(echo_core_api::SessionKnobs {

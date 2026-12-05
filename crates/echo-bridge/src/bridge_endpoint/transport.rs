@@ -1,14 +1,20 @@
-//! The Echo Show on the shared Port OS device link (`portos-device`): one
-//! route, this Echo's `deviceId`, whose state reports follow the voice and
-//! whose commands go to the session, speaker and snapshot owners.
+//! The Echo on the shared Port OS device link (`portos-device`): one generic
+//! Port OS Device route, this Echo's `deviceId`. Each connection declares the
+//! route (when the declaration changed), then reports its attributes as the
+//! voice changes; commands go to the session, speaker, snapshot and screen
+//! owners. Every message is encoded by `echo_contracts::endpoint::wire`.
+#[path = "transport/declaration.rs"]
+mod declaration;
 mod uplink;
 
 use super::{
     Status, commands, note,
+    screen::ScreenCommands,
     snapshot::Camera,
     voice::{Ended as SessionEnded, Voice},
 };
-use echo_contracts::endpoint::{Report, Uplink};
+pub(super) use declaration::Declared;
+use echo_contracts::endpoint::{Report, wire};
 use echo_mcp_auth::EndpointTokenSource;
 use futures_util::StreamExt;
 #[cfg(test)]
@@ -19,7 +25,10 @@ use portos_device::{
     REPLY_WINDOW, Routes,
 };
 use serde_json::json;
-use std::time::{Duration, UNIX_EPOCH};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, UNIX_EPOCH},
+};
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
     time::Instant,
@@ -31,6 +40,8 @@ pub(super) const REPORT_REFRESH: Duration = Duration::from_secs(600);
 pub(super) struct Transport {
     link: Gateway,
     pub(super) camera: Camera,
+    /// The screen's generative-ui and facial-expression owners.
+    pub(super) screen: ScreenCommands,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
     /// Bumped when route discovery finds this device's route.
     routes: watch::Sender<()>,
@@ -43,22 +54,27 @@ impl Transport {
         Some(Self {
             link: Gateway::new(gateway, api, loopback, ca_pem)?,
             camera: Camera::default(),
+            screen: ScreenCommands::default(),
             trace: None,
             routes: watch::channel(()).0,
         })
     }
 
     /// Hold the gateway connection for `auth_link`; commands address `device_id`.
+    /// `declared` names the route and keeps the hash of the last declaration
+    /// Port OS accepted.
     pub(super) async fn serve(
         &self,
         auth_link: &str,
         device_id: &str,
+        declared: &Declared<'_>,
         tokens: &dyn EndpointTokenSource,
         state: &watch::Sender<Status>,
     ) -> Status {
         let served = Served {
             transport: self,
             device_id,
+            declared,
         };
         let routes = Routes::new().with(device_id, &served);
         let events = Events {
@@ -88,16 +104,37 @@ impl Transport {
 struct Served<'a> {
     transport: &'a Transport,
     device_id: &'a str,
+    declared: &'a Declared<'a>,
 }
 
 impl Served<'_> {
-    fn report(&self, report: Report) -> Option<Vec<u8>> {
-        serde_json::to_vec(&Uplink::report(self.device_id, report)).ok()
+    /// Declare the route's interfaces as they are now, unless Port OS has this one.
+    async fn declare(&self, outbox: &Outbox<'_>) {
+        let interfaces = commands::capabilities(&self.transport.screen).await;
+        self.declared
+            .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
+            .await;
+    }
+
+    /// Declare again on each change of the faces the screen draws; never ends.
+    async fn redeclare(&self, changes: Option<watch::Receiver<BTreeSet<String>>>, outbox: &Outbox<'_>) {
+        if let Some(mut changes) = changes {
+            while changes.changed().await.is_ok() {
+                self.declare(outbox).await;
+            }
+        }
+        std::future::pending::<()>().await;
+    }
+
+    /// The report's one generic route message.
+    fn report(&self, report: &Report) -> Option<Vec<u8>> {
+        wire::message(self.device_id, report).encode()
     }
 
     /// Report the full state on connect, whenever it changes and once the
     /// route is found; each report is stamped when it is sent. A report Port
-    /// OS could not route yet is sent again with the next change or route.
+    /// OS could not route yet, or refused, is sent again with the next change,
+    /// route or refresh.
     /// It runs only inside one live gateway connection: Port OS marks the
     /// device by its socket, so no state report goes out while disconnected.
     async fn report_state(&self, outbox: &Outbox<'_>) {
@@ -112,9 +149,10 @@ impl Served<'_> {
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
                 let delivery = outbox
-                    .deliver(self.report(stamped), Instant::now() + REPLY_WINDOW)
+                    .deliver(self.report(&stamped), Instant::now() + REPLY_WINDOW)
                     .await;
-                sent = (delivery != Delivery::Unrouted).then_some(report);
+                let delivered = matches!(delivery, Delivery::Answered | Delivery::Expired);
+                sent = delivered.then_some(report);
                 reported = Instant::now();
             }
             // Reports address the deviceId, so a quiet connection still
@@ -130,11 +168,22 @@ impl Served<'_> {
 }
 
 impl Device for Served<'_> {
+    /// Declare the route first (only when the declaration changed), then report
+    /// state. The faces the active pack draws are declared again whenever they
+    /// change, since Port OS refuses a face the route does not list.
     fn connected<'a>(&'a self, outbox: &'a Outbox<'a>) -> Job<'a> {
-        Box::pin(self.report_state(outbox))
+        Box::pin(async move {
+            let changes = self.transport.screen.art_changes().await;
+            self.declare(outbox).await;
+            tokio::select! {
+                () = self.report_state(outbox) => {}
+                () = self.redeclare(changes, outbox) => {}
+            }
+        })
     }
 
-    /// A session that ended on its own reports its end once.
+    /// A session that ended on its own sends one `session-ended` event; a face
+    /// a command showed reports `NEUTRAL` in an attribute report when it ends.
     fn jobs<'a>(&'a self, outbox: &'a Outbox<'a>) -> Jobs<'a> {
         let terminal = Voice::current().unwrap_or_default().terminal();
         let ended = futures_util::stream::unfold(terminal, |mut terminal| async move {
@@ -146,12 +195,19 @@ impl Device for Served<'_> {
                 }
             }
         });
-        Box::pin(ended.map(move |ended: SessionEnded| -> Job<'a> {
+        let ended = ended.map(move |ended: SessionEnded| -> Job<'a> {
             Box::pin(async move {
-                let body = ended.time().ok().and_then(|at| self.report(ended.report(at)));
+                let body = ended.time().ok().and_then(|at| self.report(&ended.report(at)));
                 outbox.send(body, ended.instant + REPLY_WINDOW).await;
             })
-        }))
+        });
+        let faces = self.transport.screen.timeouts().map(move |mut report| -> Job<'a> {
+            Box::pin(async move {
+                report.sampled_at_ms = wall_ms();
+                outbox.send(self.report(&report), Instant::now() + REPLY_WINDOW).await;
+            })
+        });
+        Box::pin(futures_util::stream::select(ended, faces))
     }
 }
 
@@ -160,7 +216,14 @@ impl CommandHandler for Served<'_> {
         Box::pin(async move {
             let deadline = command.deadline;
             let trace = self.transport.trace.as_ref();
-            let body = commands::reply(command, &self.transport.camera, trace, |report| self.report(report)).await;
+            let body = commands::reply(
+                command,
+                &self.transport.camera,
+                &self.transport.screen,
+                trace,
+                |report| self.report(&report),
+            )
+            .await;
             self.transport.send_reply(outbox, body, deadline).await;
         })
     }

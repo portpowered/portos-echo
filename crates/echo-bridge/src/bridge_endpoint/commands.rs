@@ -2,11 +2,16 @@
 //! frame, checked its `deviceId` and dropped repeats.
 //!
 //! A frame's `header.id` is the command id; every command is answered by one
-//! report whose `requestId` is that id. A speaker command's ack carries the
-//! resulting `speaker` state, or an `error` instead, and no other reply.
-use super::snapshot::Camera;
+//! report whose `requestId` is that id, sent as one message correlated by it
+//! (`wire::message`). A speaker command's ack is an attribute report of the
+//! resulting `speaker` state, or an `error-dispatch` instead. A screen command
+//! (`generative-ui`, `facial-expression`) is answered by `super::screen`.
+use super::{screen::ScreenCommands, snapshot::Camera};
 use crate::bridge_trace::Trace;
-use echo_contracts::endpoint::{EndSession, FrameHeader, Reply, Report, StartSession};
+use echo_contracts::endpoint::{
+    EndSession, FrameHeader, Reply, Report, StartSession,
+    capability::{ASSISTANT_SESSION, CONNECTIVITY, RouteInterface, SNAPSHOT, SPEAKER},
+};
 use portos_device::Command;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -25,10 +30,23 @@ pub(super) enum Prepared<T> {
     },
 }
 
+/// Every interface this Echo answers, with its configuration, for the
+/// route declaration (`transport::declaration`); never in a state report.
+pub(crate) async fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface> {
+    let screen = screen.capabilities().await;
+    [SPEAKER, SNAPSHOT, ASSISTANT_SESSION]
+        .into_iter()
+        .map(|interface| RouteInterface::new(interface, None))
+        .chain(screen)
+        .chain([RouteInterface::new(CONNECTIVITY, None)])
+        .collect()
+}
+
 /// Prepare the command's one report.
 pub(super) async fn reply<T>(
     command: Command,
     camera: &Camera,
+    screen: &ScreenCommands,
     trace: Option<&Trace>,
     prepare: impl Fn(Report) -> T,
 ) -> Prepared<T> {
@@ -70,15 +88,21 @@ pub(super) async fn reply<T>(
             }
         }
         _ => {
-            let reply = correlate(&header, body, received, lease).await;
-            audit(trace, name, reply.code(), received);
-            Prepared::Reply(prepare(Report::reply(&header.id, reply)))
+            let (report, code) = if let Some(command) = ScreenCommands::name(&header) {
+                screen.reply(command, body, &header.id).await
+            } else {
+                let reply = correlate(&header, body, received, lease).await;
+                let code = reply.code();
+                (Report::reply(&header.id, reply), code)
+            };
+            audit(trace, name, code, received);
+            Prepared::Reply(prepare(report))
         }
     }
 }
 
 /// Apply a speaker command; its ack carries `requestId` and either the
-/// resulting `speaker` state or an `error`, never another reply.
+/// resulting `speaker` state (an attribute report) or an `error`.
 async fn speaker(
     header: &FrameHeader,
     body: Value,
@@ -107,7 +131,7 @@ fn audit_name(header: &FrameHeader) -> &str {
         (Some("assistant-session"), "start-session" | "end-session")
         | (Some("speaker"), "set-volume" | "adjust-volume" | "set-mute")
         | (Some("snapshot"), "get-snapshot") => &header.name,
-        _ => "unsupported",
+        _ => ScreenCommands::name(header).unwrap_or("unsupported"),
     }
 }
 

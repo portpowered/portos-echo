@@ -1,6 +1,6 @@
 use super::*;
 use crate::bridge_endpoint::transport::KEEPALIVE;
-use echo_contracts::endpoint::{CAPABILITY_PREFIX, REPORT_NAMESPACE};
+use echo_contracts::endpoint::{CAPABILITY_PREFIX, wire};
 use echo_mcp_auth::mock::{OTHER_DEVICE, Request as HttpRequest};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -120,9 +120,10 @@ async fn t3_endpoint_keepalive_and_gateway_close_codes() {
         let settings = Settings::open(home.path(), &mock, &gateway, grant.grant.clone()).await;
         settings.save(true, "Hall Echo").await;
         gateway.assert_upgrade(CLAIMED).await;
+        let connected = Instant::now();
         setup_tests::wait_warning(&settings, "This Echo is connected to Port OS.").await;
         assert_eq!(setup_tests::state_reports(&mock, 1).await, [Some(202)]);
-        assert_keepalive(&gateway, &mock).await;
+        assert_keepalive(&gateway, &mock, connected).await;
         assert_gateway_closes(home.path(), &[]);
 
         // 4503 RETRY: back off, then the same token without a refresh.
@@ -255,9 +256,9 @@ fn assert_gateway_closes(home: &Path, expected: &[(Option<u16>, &str, &str)]) {
     assert_eq!(rows, expected);
 }
 
-/// The device sends the text `ping` every 45 s; the `pong` is no command.
-async fn assert_keepalive(gateway: &Gateway, mock: &Mock) {
-    let connected = Instant::now();
+/// The device sends the text `ping` every 45 s from the upgrade at
+/// `connected`; the `pong` is no command.
+async fn assert_keepalive(gateway: &Gateway, mock: &Mock, connected: Instant) {
     let pings = || gateway.pings.lock().unwrap().clone();
     while pings().len() < 2 {
         assert!(connected.elapsed() < Duration::from_secs(100), "keepalive pings");
@@ -361,7 +362,7 @@ fn assert_unique_replies(mock: &Mock) {
     let mut ids: Vec<_> = receipts(mock)
         .into_iter()
         .map(|request| {
-            request.json.unwrap()["payload"]["requestId"]
+            request.json.unwrap()["context"]["correlationToken"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -385,18 +386,20 @@ pub(super) fn command(name: &str, id: &str, device_id: &str, body: &Value) -> Va
     })
 }
 
+/// Send one command frame once the route is declared, as Port OS would.
 pub(super) async fn send(gateway: &Gateway, frame: &Value) {
+    gateway.declared().await;
     gateway.frames.send(Message::text(frame.to_string())).await.unwrap();
 }
 
-/// The single report answering `id` refused it with `code` and no message.
+/// The one `error-dispatch` answering `id` refused it with `code` and no message.
 pub(super) async fn assert_reply(mock: &Mock, id: &str, code: &str) -> HttpRequest {
     let reply = loop {
         if let Some(reply) = receipts(mock).into_iter().find(|request| {
             request
                 .json
                 .as_ref()
-                .is_some_and(|body| body["payload"]["requestId"] == id)
+                .is_some_and(|body| body["context"]["correlationToken"] == id)
         }) {
             break reply;
         }
@@ -408,12 +411,15 @@ pub(super) async fn assert_reply(mock: &Mock, id: &str, code: &str) -> HttpReque
     );
     assert!(!reply.headers.contains_key("dpop"));
     assert!(reply.headers.contains_key("idempotency-key"));
+    let (kind, family) = wire::dispatch(code);
+    let namespace = format!("{CAPABILITY_PREFIX}control-routes-provider");
     assert_eq!(
         reply.json.clone().unwrap(),
         json!({
-            "header":{"namespace":REPORT_NAMESPACE,"name":"report-state","version":"1.0"},
+            "header":{"namespace":namespace,"name":"error-dispatch","version":"1.0"},
             "target":{"type":"ROUTE","value":DEVICE},
-            "payload":{"requestId":id,"error":{"code":code}}
+            "context":{"correlationToken":id},
+            "payload":{"error":{"type":kind,"family":family,"code":code}}
         })
     );
     reply
@@ -430,7 +436,7 @@ pub(super) fn receipts(mock: &Mock) -> Vec<HttpRequest> {
                 && request
                     .json
                     .as_ref()
-                    .is_some_and(|body| body["payload"]["requestId"].is_string())
+                    .is_some_and(|body| body["context"]["correlationToken"].is_string())
         })
         .cloned()
         .collect()

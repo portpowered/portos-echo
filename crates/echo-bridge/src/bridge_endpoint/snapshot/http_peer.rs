@@ -1,6 +1,6 @@
 //! T3: a native peer and a fake gateway drive the production screen exchange.
 use super::*;
-use echo_contracts::endpoint::{MAX_SNAPSHOT_BYTES, REPORT_NAMESPACE};
+use echo_contracts::endpoint::{CAPABILITY_PREFIX, MAX_SNAPSHOT_BYTES, wire};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use sha2::{Digest as _, Sha256};
@@ -285,14 +285,14 @@ async fn assert_uplink_timeout(mock: &Mock, request_id: &str, start: Instant) {
     assert!(attempts[1].received >= start + Duration::from_secs(3));
     assert_eq!(
         attempts[1].json.as_ref().unwrap()["payload"],
-        json!({"requestId":request_id,"error":{"code":"TIMEOUT"}})
+        json!({"error":{"type":"PROVIDER_TIMEOUT","family":"PROVIDER_TIMEOUT","code":"TIMEOUT"}})
     );
 }
 
 fn receipt_attempts(mock: &Mock, request_id: &str) -> Vec<echo_mcp_auth::mock::Request> {
     command_tests::receipts(mock)
         .into_iter()
-        .filter(|request| request.json.as_ref().unwrap()["payload"]["requestId"] == request_id)
+        .filter(|request| request.json.as_ref().unwrap()["context"]["correlationToken"] == request_id)
         .collect()
 }
 
@@ -307,7 +307,7 @@ async fn observe_timeout(gateway: &Gateway, mock: &Mock, app: &mut Peer) -> Stri
         reply
             .json
             .as_ref()
-            .is_some_and(|body| body["payload"]["requestId"] == "native-timeout")
+            .is_some_and(|body| body["context"]["correlationToken"] == "native-timeout")
     }));
     advance(Duration::from_millis(1)).await;
     assert_eq!(app.event("cancel").await, json!({"captureId":stale}));
@@ -366,14 +366,16 @@ fn assert_report(mock: &Mock, request_id: &str, sampled_at: i64) {
     let replies: Vec<_> = command_tests::receipts(mock)
         .into_iter()
         .filter_map(|request| request.json)
-        .filter(|body| body["payload"]["requestId"] == request_id)
+        .filter(|body| body["context"]["correlationToken"] == request_id)
         .collect();
+    let image = json!({"mimeType":"image/jpeg","width":2,"height":1,"data":JPEG});
     assert_eq!(
         replies,
         [json!({
-            "header":{"namespace":REPORT_NAMESPACE,"name":"report-state","version":"1.0"},
+            "header":{"namespace":format!("{CAPABILITY_PREFIX}snapshot"),"name":"get-snapshot-response","version":"1.0"},
             "target":{"type":"ROUTE","value":DEVICE},
-            "payload":{"requestId":request_id,"sampledAtMs":sampled_at,"snapshot":{"width":2,"height":1,"data":JPEG}}
+            "context":{"correlationToken":request_id},
+            "payload":{"image":image,"timeOfSample":wire::rfc3339(sampled_at)}
         })]
     );
 }

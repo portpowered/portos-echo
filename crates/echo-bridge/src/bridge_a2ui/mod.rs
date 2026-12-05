@@ -14,7 +14,7 @@ mod validate;
 
 pub(crate) use route::{Action, CallInbox};
 pub(crate) use skill::ScreenSkill;
-pub(crate) use tools::NAMES;
+pub(crate) use tools::{CLOSE, NAMES, RENDER};
 pub(crate) use validate::Seen;
 
 use crate::bridge_trace::Trace;
@@ -50,6 +50,13 @@ struct Inner {
     maps: Mutex<Option<Arc<maps::Maps>>>,
     /// URLs from connection results this runner turn: never shown as pictures.
     seen: Seen,
+}
+
+/// The open surface, for a read-back (`generative-ui/get-surface`).
+pub(crate) struct Shown {
+    pub(crate) id: String,
+    pub(crate) components: Vec<Value>,
+    pub(crate) model: serde_json::Map<String, Value>,
 }
 
 /// Why a surface closed (`a2ui.surface {reason}`).
@@ -127,6 +134,32 @@ impl A2ui {
     /// A picture, video, map or other surface covers the screen now.
     pub(crate) fn surface_open(&self) -> bool {
         self.inner.open.load(Ordering::Relaxed)
+    }
+
+    /// The open surface as the page holds it: id, flat components and data model.
+    pub(crate) async fn shown(&self) -> Option<Shown> {
+        let store = self.inner.store.lock().await;
+        let open = store.open()?;
+        Some(Shown {
+            id: open.id().to_owned(),
+            components: open
+                .components()
+                .iter()
+                .filter_map(|component| serde_json::to_value(component).ok())
+                .collect(),
+            model: open.model().clone(),
+        })
+    }
+
+    /// What a page opening now is replayed, as wire JSON.
+    #[cfg(test)]
+    pub(crate) async fn replay(&self) -> Vec<Value> {
+        let store = self.inner.store.lock().await;
+        store
+            .replay()
+            .iter()
+            .filter_map(|message| serde_json::to_value(message).ok())
+            .collect()
     }
 
     #[cfg(test)]

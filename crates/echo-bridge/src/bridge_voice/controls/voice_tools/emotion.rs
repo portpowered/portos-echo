@@ -16,8 +16,8 @@ use crate::{
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_server::EmoteArt;
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::time::Instant;
+use std::{collections::BTreeSet, time::Duration};
+use tokio::{sync::watch, time::Instant};
 
 pub(crate) const TOOL: &str = "show_emotion";
 /// How long a face shows when the call names no duration.
@@ -28,7 +28,7 @@ pub(super) const MAX_MS: u64 = 8_000;
 
 /// Which emotes the screen can draw.
 #[derive(Clone)]
-pub(in crate::bridge_voice) enum Art {
+pub(crate) enum Art {
     /// The served screen's active pack, as its page last loaded it.
     Pack(EmoteArt),
     /// A fixed set, for tests without a page.
@@ -52,14 +52,14 @@ impl Art {
 
 /// One bridge's faces: offered only where a screen is served.
 #[derive(Clone)]
-pub(in crate::bridge_voice) struct Faces {
+pub(crate) struct Faces {
     presentation: Presentation,
     trace: Trace,
     art: Art,
 }
 
 impl Faces {
-    pub(in crate::bridge_voice) fn new(presentation: Presentation, trace: Trace, art: Art) -> Self {
+    pub(crate) fn new(presentation: Presentation, trace: Trace, art: Art) -> Self {
         Self {
             presentation,
             trace,
@@ -67,8 +67,22 @@ impl Faces {
         }
     }
 
+    /// Whether the screen can draw the face `name` now.
+    pub(crate) async fn draws(&self, name: &str) -> bool {
+        self.art.draws(name).await
+    }
+
+    /// Wakes each time the faces the screen draws change; none for a fixed set.
+    pub(crate) async fn art_changes(&self) -> Option<watch::Receiver<BTreeSet<String>>> {
+        match &self.art {
+            Art::Pack(art) => Some(art.changes().await),
+            #[cfg(test)]
+            Art::Drawn(_) => None,
+        }
+    }
+
     /// A face needs a served screen; a headless bridge is offered none.
-    pub(super) fn offered(screen: &Screen, trace: &Trace) -> Option<Self> {
+    pub(crate) fn offered(screen: &Screen, trace: &Trace) -> Option<Self> {
         let art = Art::Pack(screen.emote_art()?);
         Some(Self::new(screen.presentation.clone(), trace.clone(), art))
     }
@@ -91,7 +105,7 @@ impl Faces {
     /// Show one face. The name reaches the trace as `emotion.shown`, with the
     /// duration shown and the one asked for (null when the call named none),
     /// or with the reason as `emotion.skipped` when no face goes up.
-    pub(in crate::bridge_voice) async fn call(&self, args: &Value) -> ToolResult {
+    pub(crate) async fn call(&self, args: &Value) -> ToolResult {
         let (name, requested, duration) = match read(args) {
             Ok(request) => request,
             Err(error) => return failure(error),
@@ -121,6 +135,16 @@ impl Faces {
             content: json!({ "shown": name, "duration_ms": duration, "capped": capped }),
             is_error: false,
         }
+    }
+
+    /// End the face early, if one is up: the screen returns to what the call
+    /// is doing. Traced as `emotion.cleared`; false when the screen is gone.
+    pub(crate) fn clear(&self) -> bool {
+        if self.presentation.clear_emotion().is_err() {
+            return false;
+        }
+        self.record("emotion.cleared", json!({}));
+        true
     }
 
     /// Not an error, so the call goes on and the turn does not retry it.
