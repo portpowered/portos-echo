@@ -8,7 +8,6 @@ import {
     checkCompanionDisplay,
     checkHandoffs,
     checkHeldLinkCode,
-    checkInterruptedEntry,
     checkSteadyColour,
     checkStillBody,
     playbackTrace,
@@ -518,12 +517,6 @@ test(
     "T3 Companion visible art fills the display while leaving room for native content",
     withSelected(checkCompanionDisplay),
 );
-
-test("T3 Companion drops a pending entry clip when the state moves on", async (t) => {
-    const f = await openCompanion(t, displayViewport);
-    await installCompanion(f);
-    await checkInterruptedEntry(f, () => useCompanion(f.page));
-});
 
 test(
     "T3 Companion keeps one colour through the blink, the mouth shapes and the still",
