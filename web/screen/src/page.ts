@@ -192,9 +192,12 @@ export function startPage(root: HTMLElement, href: string): () => void {
             !!content.querySelector(":scope > .pack-stage") &&
             !recovery &&
             !["link_code", "approval", "error"].includes(state.state);
+        const words = state.state.replace(/_/g, " ");
         const heading = text(
             "h1",
-            recovery ? "ChatGPT sign-in" : state.state.replace(/_/g, " "),
+            recovery
+                ? "ChatGPT sign-in"
+                : words.charAt(0).toUpperCase() + words.slice(1),
         );
         // An emote is never text: the face draws it, or nothing does. A
         // connection's sign-in titles itself.

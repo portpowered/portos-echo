@@ -66,6 +66,11 @@ h1 {
     text-transform: capitalize;
     margin: 0 0 24px;
 }
+/* The presentation's heading is already its label (page.ts). Capitalizing it
+   would also misread a pack's date before it ("11/21/2026", then "link Code"). */
+.screen-presentation > h1 {
+    text-transform: none;
+}
 p {
     font-size: 28px;
     line-height: 1.4;
@@ -733,6 +738,11 @@ main.settings-open {
 .pack-date {
     margin: 0;
 }
+/* A card that would run into the clock or date hides them (layout.ts), as an
+   open surface does; they keep their boxes and keep ticking. */
+.pack-card-over-clock > :is(.pack-clock, .pack-date) {
+    visibility: hidden;
+}
 /* Settings turned the clock and date off (owner 2026-12-04, for recordings).
    They take no room, so the captions and the QR code need not keep clear. */
 .clock-off > :is(.pack-clock, .pack-date, .home-clock) {
@@ -897,6 +907,14 @@ main.settings-open {
     white-space: nowrap;
     text-overflow: ellipsis;
     overflow: hidden;
+}
+/* Beside a figure that fills the page (layout.ts), the line wraps in its
+   column at the size of a pack's heading. */
+.screen-presentation[data-ui-state="connect_done"]
+    > .pack-result-beside
+    .connect-result {
+    font-size: 28px;
+    white-space: normal;
 }
 /* The Port OS link code's QR: beside the words on the plain page, under
    them in a pack's narrower card. */

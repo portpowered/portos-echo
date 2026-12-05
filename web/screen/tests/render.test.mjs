@@ -28,6 +28,9 @@ import "./connect/link-code.mjs";
 import "./a2ui/text.mjs";
 import "./a2ui/clock.mjs";
 
+// A heading is its state's name as a label: "link_code" reads "Link code".
+const label = (words) => words[0].toUpperCase() + words.slice(1);
+
 test("F01 F02 F11: exact state, link and error values, semantic snapshots and reference bounds", async (t) => {
     const page = await pageFor(t);
     const golden = new URL("goldens/states.json", import.meta.url);
@@ -54,7 +57,7 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
         else
             assert.equal(
                 await heading.textContent(),
-                state.state.replaceAll("_", " "),
+                label(state.state.replaceAll("_", " ")),
             );
         assert.equal(
             await page.locator("section").getAttribute("data-seq"),
