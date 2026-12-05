@@ -6,14 +6,16 @@
 // On the side, the surface is a card on the right: from SIDE_START (45%)
 // across to the right edge of the gear's column, from under the gear's row
 // down to the captions band (or to near the bottom when captions are off).
-// Its header row holds its close button, centred under the gear. The card
-// lies over the face's stage, above it: the face stays exactly where, and as
-// large as, it is with no card. On the whole screen the face shrinks to a
+// Its header row holds its title and its close button, centred under the
+// gear. The card lies over the face's stage, above it; the face keeps its
+// size and slides left into the free space beside the card (face.ts). On the whole screen the face shrinks to a
 // badge in the top-left corner and the surface takes the rest below the
 // badge and the gear. A side or auto surface whose content does not fit the
 // slot moves to the whole screen: nothing is ever cut off. A surface whose
 // root is a Gallery, WebVideo or Map is the whole screen whatever it asks
 // (surface.css).
+
+import { SHIFT, shift } from "./face";
 
 export interface Rect {
     x: number;
@@ -205,6 +207,10 @@ export function placer(host: HTMLElement, captions: () => boolean) {
         const sided =
             open.placed === "side" && !covered ? slot().rect : undefined;
         host.classList.toggle("surface-side", !!sided);
+        const area = sided && measure(host);
+        if (sided && area)
+            host.style.setProperty(SHIFT, `${shift(host, area, sided.x)}px`);
+        else host.style.removeProperty(SHIFT);
         open.node.dataset.placed = sided ? "side" : "full";
         const rect =
             sided ??

@@ -131,6 +131,14 @@ async function rendered(page, count = 1) {
     );
 }
 
+/** `look` once every animation has finished: where things rest. */
+async function rested(page) {
+    await page.evaluate(() => {
+        for (const animation of document.getAnimations()) animation.finish();
+    });
+    return look(page);
+}
+
 /** Boxes, sizes and each tile's entry delay, rounded to CSS px. */
 const look = (page) =>
     page.evaluate(() => {
@@ -250,10 +258,19 @@ test("a2ui side: the Top items recipe lies in the side slot over the unchanged f
     assert.ok(Math.abs(centre(shown.close) - centre(shown.gear)) <= 1);
     await under(page);
     const { parts } = await look(page);
-    for (const part of parts) assert.equal(meet(shown.close, part), false);
-    const first = Math.min(...parts.map(([, top]) => top));
+    // The title shares the button's row, its words left of the button;
+    // every other part starts below the row. The parts in page order: the
+    // title's text, its heading, then the tiles and their words.
+    const [title, heading, ...below] = parts;
+    assert.ok(meet(title, shown.close), `title row ${title}`);
+    assert.equal(meet(shown.close, heading), false);
+    assert.ok(heading[0] + heading[2] <= shown.close[0], `title ${heading}`);
+    for (const part of below) assert.equal(meet(shown.close, part), false);
+    const first = Math.min(...below.map(([, top]) => top));
     assert.ok(shown.close[1] + shown.close[3] <= first, `first part ${first}`);
     // The face is exactly where, and as large as, it was with no card.
+    // The face keeps its size; it fills this page, so it has no room to
+    // slide left.
     assert.deepEqual(shown.stage, face);
     // With three tiles a long title takes two lines, then ends in "…".
     assert.equal(shown.lines[0], 2);
@@ -380,7 +397,7 @@ test("a2ui side: a picture is held to the slot and centred across the card", asy
     const picture =
         "data:image/svg+xml," +
         encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>',
+            '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"/>',
         );
     await a2ui(page, {
         createSurface: {
@@ -406,9 +423,9 @@ test("a2ui side: a picture is held to the slot and centred across the card", asy
             return [box.x, box.y, box.width, box.bottom].map(Math.round);
         });
     });
-    // Shorter than its 300 px, inside the card's padding, its middle the
+    // Shorter than its 400 px, inside the card's padding, its middle the
     // card's middle.
-    assert.ok(image[3] - image[1] < 300, `${image}`);
+    assert.ok(image[3] - image[1] < 400, `${image}`);
     assert.ok(image[3] <= card[3] - 14, `${image} in ${card}`);
     assert.ok(
         Math.abs(image[0] + image[2] / 2 - (card[0] + card[2] / 2)) <= 1,
@@ -476,7 +493,7 @@ test("a2ui side: content that overflows the slot moves to the whole screen", asy
     await a2ui(page, top(many, null));
     await rendered(page);
     assert.deepEqual(await placements(page), ["overflow"]);
-    const shown = await look(page);
+    const shown = await rested(page);
     assert.equal(shown.placed, "full");
     assert.equal(shown.side, false);
     // The whole-screen rectangle under the badge, and the face is the badge.
@@ -505,7 +522,7 @@ test("a2ui side: a face no longer hides the card, on the side or over the badge"
     full.createSurface.surfaceId = "all";
     await a2ui(page, full);
     await rendered(page, 2);
-    const whole = await look(page);
+    const whole = await rested(page);
     assert.equal(whole.hidden, false);
     assert.equal(whole.placed, "full");
     assert.deepEqual(whole.stage, [12, 12, 144, 90]);
@@ -618,6 +635,89 @@ test("a2ui side: with reduced motion the parts appear and change at once", async
     );
 });
 
+// A face half the page wide, centred: [240, 150, 480, 300] at 960x600.
+const SMALL_FACE = {
+    ...SIDE_PACK,
+    layout: {
+        ...SIDE_PACK.layout,
+        stage: { ...SIDE_PACK.layout.stage, scale: 1 },
+    },
+};
+
+/** The stage's box half way through its glide (paused at 140 of 280 ms),
+ *  and where it rests after. */
+const glided = (page) =>
+    page.evaluate(() => {
+        const stage = document.querySelector(".pack-stage");
+        const box = () => {
+            const { x, y, width, height } = stage.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round);
+        };
+        const moves = stage
+            .getAnimations()
+            .filter((animation) => animation.id === "surface-face");
+        for (const animation of moves) {
+            animation.pause();
+            animation.currentTime = 140;
+        }
+        const mid = box();
+        for (const animation of document.getAnimations()) animation.finish();
+        return { moves: moves.length, mid, end: box() };
+    });
+
+test("a2ui side: the face glides left at its own size beside a side card, to the badge and back", async (t) => {
+    const page = await sidePage(t, SMALL_FACE);
+    const face = await stageBox(page);
+    assert.deepEqual(face, [240, 150, 480, 300]);
+    // Open: its centre would go to the middle of the 432 px left of the
+    // card (216), but its left edge stops at the page's: x 240 to 0.
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    const open = await glided(page);
+    assert.equal(open.moves, 1);
+    assert.ok(0 < open.mid[0] && open.mid[0] < 240, `mid ${open.mid}`);
+    assert.deepEqual(open.mid.slice(1), face.slice(1));
+    assert.deepEqual(open.end, [0, 150, 480, 300]);
+    // A card that replaces it on the side leaves the face where it is.
+    const next = top(ITEMS.slice(1, 4));
+    next.createSurface.surfaceId = "next";
+    await a2ui(page, next);
+    await rendered(page, 2);
+    assert.deepEqual(await glided(page), {
+        moves: 0,
+        mid: [0, 150, 480, 300],
+        end: [0, 150, 480, 300],
+    });
+    // A whole-screen card: the face glides from beside the card to the badge.
+    const full = top(ITEMS.slice(0, 3), "full");
+    full.createSurface.surfaceId = "all";
+    await a2ui(page, full);
+    await rendered(page, 3);
+    const badge = await glided(page);
+    assert.equal(badge.moves, 1);
+    assert.ok(144 < badge.mid[2] && badge.mid[2] < 480, `mid ${badge.mid}`);
+    assert.deepEqual(badge.end, [12, 12, 144, 90]);
+    // Closed: back to where it was with no card.
+    await page.locator(".pack-surface .surface-close").click();
+    await page.locator(".pack-surface").waitFor({ state: "detached" });
+    const back = await glided(page);
+    assert.equal(back.moves, 1);
+    assert.ok(144 < back.mid[2] && back.mid[2] < 480, `mid ${back.mid}`);
+    assert.deepEqual(back.end, face);
+});
+
+test("a2ui side: with reduced motion the face moves at once", async (t) => {
+    const page = await sidePage(t, SMALL_FACE);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    assert.deepEqual(await glided(page), {
+        moves: 0,
+        mid: [0, 150, 480, 300],
+        end: [0, 150, 480, 300],
+    });
+});
+
 test("a2ui side: full stays whole-screen", async (t) => {
     const page = await sidePage(t);
     await a2ui(page, top(ITEMS.slice(0, 3), "full"));
@@ -656,7 +756,7 @@ test("a2ui side: with no slot the card takes the whole screen, never nothing, an
     const page = await sidePage(t, SIDE_PACK, 500);
     await a2ui(page, top(ITEMS.slice(0, 3)));
     await rendered(page);
-    const shown = await look(page);
+    const shown = await rested(page);
     assert.deepEqual(await reports(page, "echo.placed"), [
         {
             placement: "no_slot",

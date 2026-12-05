@@ -140,9 +140,9 @@
 .surface-over-clock > :is(.pack-clock, .pack-date, .home-clock) {
     visibility: hidden !important;
 }
-/* A side card lies over the stage and leaves the face alone: the face stays
-   exactly where, and as large as, it is with no card, under the card
-   (owner 2026-12-05). A side card hides the clock and the date only when it
+/* A side card lies over the stage, above it. The face keeps its size and
+   slides left (owner 2026-12-05): into the free space beside the card, never
+   past the presentation's left edge (face.ts glides it there and back). A side card hides the clock and the date only when it
    meets them, as a native card does (layout.ts).
 
    A side card: a short list of tiles. Each Card is a tile with the pack's
@@ -203,7 +203,7 @@
     overflow-wrap: anywhere;
 }
 /* Four or five tiles sit a little closer, so five still fit the slot above
-   the captions band under the header row: 386 of its 398 px on the Echo. */
+   the captions band under the header row: 348 of its 398 px on the Echo. */
 .pack-surface[data-placed="side"] .a2ui-list:has(> :nth-child(4)) {
     --a2ui-list-gap: 4px;
     --a2ui-card-padding: 2px 14px;
@@ -216,11 +216,17 @@
     > .a2ui-text {
     line-height: 1.1;
 }
-/* A side card's header row (owner 2026-12-05): its top 52 px hold only the
-   close button, at their right, so the card keeps the slot's whole width and
-   no part ever lies under the button. The card ends on the right-edge
-   column's edge (place.ts), so a 44 px button 12 px inside the padding box
-   is centred under the gear: 948 - 2 - 12 - 22 = 912 on the Echo. */
+.surface-side > .pack-stage {
+    translate: var(--surface-face-shift, 0px) 0;
+}
+/* A side card's header row (owner 2026-12-05): its top 52 px hold the close
+   button, at their right, so the card keeps the slot's whole width and no
+   part ever lies under the button. The card ends on the right-edge column's
+   edge (place.ts), so a 44 px button 12 px inside the padding box is centred
+   under the gear: 948 - 2 - 12 - 22 = 912 on the Echo. A card whose first
+   part is a heading (its title) puts it on that row, left of the button, on
+   one line that ends in "…" short of it; the parts below start under the
+   row. */
 .pack-surface[data-placed="side"] {
     padding-top: 52px;
 }
@@ -231,6 +237,38 @@
     height: 44px;
     border-radius: 22px;
     font-size: 28px;
+}
+.pack-surface[data-placed="side"]:has(
+        > a2ui-surface
+            > a2ui-basic-column
+            > a2ui-basic-text:first-child
+            > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4)
+    ) {
+    padding-top: 4px;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-basic-text:first-child
+    > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4) {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-inline-end: 56px;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-basic-text:first-child
+    > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4)
+    > * {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 /* A picture on a side card (owner 2026-12-05) is at most as tall as the
    slot leaves it, under the header row and the words above it, and sits

@@ -20,6 +20,7 @@ import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
+import { facer, SHIFT } from "./layout/face";
 import { capture, glide, reveal, type Before } from "./layout/motion";
 import {
     asked,
@@ -154,14 +155,23 @@ export function mountA2ui(
         return heard;
     }
     const layout = placer(host, () => captions);
+    // Every placement change glides the face from where it is drawn (face.ts).
+    const glides = facer(host);
+    const face = (change: () => void) =>
+        glides(change, matchMedia(REDUCED).matches);
     function relayout(): void {
-        if (open) layout.apply(open, COVERED.has(state));
+        face(() => {
+            if (open) layout.apply(open, COVERED.has(state));
+        });
     }
     // Place the open surface, tell the bridge where it went when that
     // changed, and bring in its new parts; after an update, change smoothly
     // from how it looked `before`. A covered surface waits. The card's own
     // height animation stops first, so the placement measures its content.
     function arrange(before?: Before): void {
+        face(() => arranged(before));
+    }
+    function arranged(before?: Before): void {
         const current = open;
         if (!current || COVERED.has(state)) return;
         current.resize?.cancel();
@@ -200,12 +210,16 @@ export function mountA2ui(
             );
     }
     function shown(): void {
-        const covered = COVERED.has(state);
-        host.classList.toggle("surface-open", !!open && !covered);
-        if (open) open.node.hidden = covered;
-        if (!open || covered)
-            host.classList.remove("surface-side", "surface-over-clock");
-        relayout();
+        face(() => {
+            const covered = COVERED.has(state);
+            host.classList.toggle("surface-open", !!open && !covered);
+            if (open) open.node.hidden = covered;
+            if (!open || covered) {
+                host.classList.remove("surface-side", "surface-over-clock");
+                host.style.removeProperty(SHIFT);
+            }
+            relayout();
+        });
     }
     function fail(surfaceId: string, error: unknown): void {
         if (open?.id !== surfaceId) return;
