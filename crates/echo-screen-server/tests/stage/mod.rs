@@ -1,0 +1,66 @@
+//! T3: the paired page's stage reports over real loopback HTTP.
+use crate::support::{Result, TOKEN, report, request, server};
+use echo_screen_server::{EmotePart, StageEvent, StageReport};
+
+const JSON: &str = "Content-Type: application/json\r\n";
+
+async fn stage(addr: std::net::SocketAddr, token: &str, body: &str) -> Result<u16> {
+    Ok(
+        request(addr, "POST", &format!("/_screen/stage?token={token}"), body, JSON)
+            .await?
+            .0,
+    )
+}
+
+#[tokio::test]
+async fn t3_stage_reports_are_paired_content_free_and_bounded() -> Result {
+    let (mut server, _tx) = server().await?;
+    let addr = server.bound_addr;
+    let held = r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"face-angry.webm","at_ms":875}"#;
+    assert_eq!(stage(addr, TOKEN, held).await?, 204);
+    assert_eq!(
+        server.stage_reports.recv().await,
+        Some(StageReport {
+            event: StageEvent::Held,
+            frame: "emotion".into(),
+            showing: "emotion".into(),
+            clip: Some("face-angry.webm".into()),
+            part: None,
+            at_ms: Some(875),
+            reason: None,
+            detail: None,
+        })
+    );
+    let rise = r#"{"event":"requested","frame":"emotion","showing":"emotion","clip":"face-angry.webm","part":"rise"}"#;
+    assert_eq!(stage(addr, TOKEN, rise).await?, 204);
+    assert_eq!(
+        server.stage_reports.recv().await.and_then(|r| r.part),
+        Some(EmotePart::Rise)
+    );
+    let rest = r#"{"event":"revealed","frame":"ready","showing":"idle","clip":null}"#;
+    assert_eq!(stage(addr, TOKEN, rest).await?, 204);
+    assert_eq!(server.stage_reports.recv().await.map(|r| r.clip), Some(None));
+    for refused in [
+        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":"../pack.json"}"#,
+        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":".hidden"}"#,
+        r#"{"event":"held","frame":"Emotion","showing":"emotion","clip":null}"#,
+        r#"{"event":"held","frame":"","showing":"","clip":null}"#,
+        r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"reason":""}"#,
+        r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":null,"detail":"a message"}"#,
+        r#"{"event":"held","frame":"emotion","showing":"emotion","clip":null,"text":"hello"}"#,
+        r#"{"event":"spoke","frame":"emotion","showing":"emotion","clip":null}"#,
+    ] {
+        assert_eq!(stage(addr, TOKEN, refused).await?, 400, "{refused}");
+    }
+    assert_eq!(stage(addr, "wrong", rest).await?, 401);
+    assert!(server.stage_reports.try_recv().is_err());
+    for _ in 0..16 {
+        assert_eq!(stage(addr, TOKEN, rest).await?, 204);
+    }
+    assert_eq!(stage(addr, TOKEN, rest).await?, 503);
+    report(
+        "stage: paired report=204; non-file clip, non-word state, free text, unknown field=400; unpaired=401; 17th unread=503",
+    );
+    server.shutdown().await?;
+    Ok(())
+}

@@ -9,6 +9,7 @@ mod screen_http;
 mod screen_listener;
 mod screen_mouth;
 mod screen_settings;
+mod screen_stage;
 mod screen_stream;
 mod screen_url;
 mod screen_wifi;
@@ -22,6 +23,7 @@ pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
 pub use screen_mouth::MouthSender;
 pub use screen_settings::{PromptKind, SettingsOperation, SettingsReply, SettingsRequest, settings_channel};
+pub use screen_stage::{EmotePart, StageEvent, StageReport};
 pub use screen_stream::a2ui::{A2uiEncodeError, A2uiSender};
 pub use screen_url::page_url;
 pub use screen_wifi::WifiRelay;
@@ -58,6 +60,9 @@ pub struct ScreenServer {
     /// The page's A2UI messages from `/a2ui/actions` (ADR 0044). Unread, they
     /// fill a bounded queue and the page is answered 503.
     pub a2ui_messages: mpsc::Receiver<echo_screen_contract::a2ui::ClientMessage>,
+    /// What the page says its pack stage did, from `/_screen/stage`. Unread,
+    /// they fill a bounded queue and the page is answered 503.
+    pub stage_reports: mpsc::Receiver<StageReport>,
     publication_requests: mpsc::Sender<tokio::sync::oneshot::Sender<()>>,
     core: Arc<Mutex<Core>>,
     stop: watch::Sender<bool>,
@@ -321,6 +326,7 @@ pub async fn serve_with_wifi(
     let bound_addr = listener.local_addr().map_err(|_| ScreenServerError::Bind)?;
     let (actions_tx, actions) = mpsc::channel(32);
     let (a2ui_tx, a2ui_messages) = mpsc::channel(32);
+    let (stage_tx, stage_reports) = mpsc::channel(screen_stage::CAPACITY);
     let (stop, stop_rx) = watch::channel(false);
     let (drain, drain_rx) = watch::channel(None);
     let pack_files = Arc::new(packs::Files::default());
@@ -332,6 +338,7 @@ pub async fn serve_with_wifi(
         core: core.clone(),
         actions: actions_tx,
         a2ui: a2ui_tx,
+        stage: stage_tx,
         stop: stop_rx.clone(),
         drain: drain_rx.clone(),
         origin: format!("http://{bound_addr}"),
@@ -348,6 +355,7 @@ pub async fn serve_with_wifi(
         bound_addr,
         actions,
         a2ui_messages,
+        stage_reports,
         publication_requests,
         core,
         stop,
@@ -383,6 +391,7 @@ mod tests {
                 bound_addr: ([127, 0, 0, 1], 0).into(),
                 actions: mpsc::channel(1).1,
                 a2ui_messages: mpsc::channel(1).1,
+                stage_reports: mpsc::channel(1).1,
                 publication_requests,
                 core: Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into())))),
                 stop: watch::channel(false).0,

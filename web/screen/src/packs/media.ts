@@ -5,6 +5,26 @@ import { peakTime, source, type Playback } from "./player";
 export const GLIDE_MS = 240;
 const GLIDE_MIN_PX = 6;
 
+// What the stage did, for the bridge's trace: a pack file name, a fixed
+// word and a number at most. `requested` is a face asked for; `revealed`
+// puts a clip (or, with no clip, the still) in view; `held` stops a face on
+// its peak; `failed` gives up on a clip, and the pack goes with it.
+export type StageEvent =
+    | { event: "requested" | "revealed"; clip: string | null; part?: string }
+    | { event: "held"; clip: string; at_ms: number }
+    | {
+          event: "failed";
+          clip: string | null;
+          reason: string;
+          detail?: string;
+      };
+
+// A rejection's name is a word, else it is not reported.
+function named(error: unknown): string | undefined {
+    const name = error instanceof Error ? error.name : undefined;
+    return name && /^[A-Za-z0-9_]{1,40}$/.test(name) ? name : undefined;
+}
+
 // Bright-pixel centroid in the source's own pixels; undefined when unreadable.
 function centroid(
     canvas: HTMLCanvasElement,
@@ -52,13 +72,17 @@ export function mediaStage(
     failed: () => void,
     // The stage has just put the requested clip, or the still, in view.
     revealed: () => void = () => {},
+    report: (event: StageEvent) => void = () => {},
 ) {
     const stage = document.createElement("div");
     stage.className = "pack-stage";
     stage.dataset.packPersistent = "";
     stage.setAttribute("aria-hidden", "true");
     still.alt = "";
-    still.onerror = failed;
+    still.onerror = () => {
+        report({ event: "failed", clip: null, reason: "still" });
+        failed();
+    };
     const videos = [
         document.createElement("video"),
         document.createElement("video"),
@@ -180,6 +204,7 @@ export function mediaStage(
         if (!playback.clip || (reduced && emote?.part !== "rise")) {
             rest();
             revealed();
+            report({ event: "revealed", clip: null });
             return;
         }
         const index = front === 0 ? 1 : 0;
@@ -191,9 +216,12 @@ export function mediaStage(
             if (ahead) warm(ahead);
         }
         if (!path) {
+            report({ event: "failed", clip: null, reason: "source" });
             failed();
             return;
         }
+        const part = emote ? { part: emote.part } : {};
+        if (emote) report({ event: "requested", clip: path, ...part });
         video.pause();
         video.hidden = true;
         let frame: number | undefined;
@@ -217,6 +245,7 @@ export function mediaStage(
             front = index;
             shownPath = path;
             revealed();
+            report({ event: "revealed", clip: path, ...part });
         };
         // A busy page can let the hidden clip run on before its first frame
         // is delivered: start it over and show it once its start is ready.
@@ -236,6 +265,11 @@ export function mediaStage(
                 video.ontimeupdate = null;
                 video.pause();
                 video.currentTime = at;
+                report({
+                    event: "held",
+                    clip: path,
+                    at_ms: Math.round(at * 1000),
+                });
             };
             const watch = () => {
                 if (video.requestVideoFrameCallback)
@@ -260,15 +294,31 @@ export function mediaStage(
                 reveal();
             }
             if (emote?.part === "rise" && peak !== undefined) hold(peak);
-            void video.play().catch(() => {
-                if (valid()) failed();
+            void video.play().catch((error: unknown) => {
+                if (!valid()) return;
+                const detail = named(error);
+                report({
+                    event: "failed",
+                    clip: path,
+                    reason: "play",
+                    ...(detail ? { detail } : {}),
+                });
+                failed();
             });
         };
         video.onended = () => {
             if (valid()) ended(playback.ticket);
         };
         video.onerror = () => {
-            if (valid()) failed();
+            if (!valid()) return;
+            const code = video.error?.code;
+            report({
+                event: "failed",
+                clip: path,
+                reason: "error",
+                ...(code ? { detail: `${code}` } : {}),
+            });
+            failed();
         };
         // The clip's own URL names it, whichever copy of its bytes plays.
         video.dataset.clip = asset(path);

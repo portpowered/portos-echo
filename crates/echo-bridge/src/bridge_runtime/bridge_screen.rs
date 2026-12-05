@@ -23,6 +23,7 @@ pub(crate) struct Screen {
     server: Option<Arc<ScreenServer>>,
     actions: Option<tokio::task::JoinHandle<()>>,
     pack_results: Option<tokio::task::JoinHandle<()>>,
+    stage: Option<tokio::task::JoinHandle<()>>,
     pub(crate) presentation: Presentation,
     pub(crate) approvals: approval::Approvals,
     a2ui: Option<A2ui>,
@@ -76,6 +77,7 @@ impl Screen {
                 server: None,
                 actions: None,
                 pack_results: None,
+                stage: None,
                 presentation: Presentation::new(None),
                 approvals: approval::Approvals::default(),
                 a2ui: None,
@@ -113,6 +115,7 @@ impl Screen {
             presentation: Presentation::new(Some(states.clone())),
             actions: None,
             pack_results: None,
+            stage: None,
             approvals: approval::Approvals::default(),
             a2ui: Some(a2ui),
             a2ui_task: None,
@@ -162,6 +165,29 @@ impl Screen {
             while let Some(result) = results.recv().await {
                 let fields = serde_json::json!({"installed": result.installed, "reason": result.reason});
                 if trace.record("screen.pack_download", None, fields).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Trace what the page says its pack stage did as `screen.stage` rows. The
+    /// report's own `event` is the row's `stage`, so it cannot rename the row.
+    pub(crate) fn trace_stage(&mut self, trace: &Trace) {
+        let Some(server) = self.server.as_mut().and_then(Arc::get_mut) else {
+            return;
+        };
+        let mut reports = std::mem::replace(&mut server.stage_reports, mpsc::channel(1).1);
+        let mut trace = trace.clone();
+        self.stage = Some(tokio::spawn(async move {
+            while let Some(report) = reports.recv().await {
+                let mut fields = serde_json::to_value(&report).unwrap_or_default();
+                if let Some(fields) = fields.as_object_mut()
+                    && let Some(event) = fields.remove("event")
+                {
+                    fields.insert("stage".into(), event);
+                }
+                if trace.record("screen.stage", None, fields).is_err() {
                     break;
                 }
             }
@@ -322,24 +348,31 @@ impl Screen {
             task.abort();
             let _ = task.await;
         }
-        if let Some(server) = self.server.take() {
-            let mut server = Arc::try_unwrap(server).map_err(|_| Error::Screen)?;
-            return if graceful {
-                server.shutdown_gracefully().await.map_err(|_| Error::Screen)
-            } else {
-                server.shutdown().await.map_err(|_| Error::Screen).map(|()| 0)
-            };
+        let stage = self.stage.take();
+        let closed = match self.server.take().map(Arc::try_unwrap) {
+            None => Ok(0),
+            Some(Err(_)) => Err(Error::Screen),
+            Some(Ok(mut server)) if graceful => server.shutdown_gracefully().await.map_err(|_| Error::Screen),
+            Some(Ok(mut server)) => server.shutdown().await.map_err(|_| Error::Screen).map(|()| 0),
+        };
+        // A closed server has dropped its report senders, so the task writes
+        // what the page reported before closing and then ends.
+        if let Some(task) = stage {
+            if closed.is_err() {
+                task.abort();
+            }
+            let _ = task.await;
         }
-        Ok(0)
+        closed
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        if let Some(task) = &self.pack_results {
-            task.abort();
-        }
-        for task in [&self.actions, &self.a2ui_task].into_iter().flatten() {
+        for task in [&self.pack_results, &self.stage, &self.actions, &self.a2ui_task]
+            .into_iter()
+            .flatten()
+        {
             task.abort();
         }
     }

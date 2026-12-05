@@ -1,6 +1,7 @@
 //! T3 component witnesses: real loopback HTTP with synthetic state/action boundaries.
 mod packs;
 mod screen_settings;
+mod stage;
 mod support;
 #[path = "screen_settings/wifi.rs"]
 mod wifi;

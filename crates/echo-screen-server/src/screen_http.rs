@@ -24,6 +24,7 @@ pub(super) struct HttpState {
     pub(crate) core: Arc<Mutex<Core>>,
     pub(crate) actions: mpsc::Sender<UiAction>,
     pub(crate) a2ui: mpsc::Sender<ClientMessage>,
+    pub(crate) stage: mpsc::Sender<crate::StageReport>,
     pub(crate) stop: watch::Receiver<bool>,
     pub(crate) drain: watch::Receiver<Option<tokio::time::Instant>>,
     pub(crate) packs: Arc<crate::packs::Files>,
@@ -49,6 +50,7 @@ pub(crate) fn router(state: HttpState) -> Router {
             get(crate::screen_stream::a2ui::settings),
         )
         .route("/_screen/wifi", post(crate::screen_wifi::post))
+        .route(crate::screen_stage::PATH, post(crate::screen_stage::post))
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
@@ -200,7 +202,7 @@ async fn a2ui_post(State(state): State<HttpState>, request: Request) -> Response
 }
 
 /// An authorized, same-origin JSON body of at most 64 KiB, or the refusal.
-async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
+pub(crate) async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
     {
         let core = state.core.lock().await;
         if !authorized(&core, request.uri()) {
@@ -255,6 +257,7 @@ mod tests {
             core: core.clone(),
             actions: mpsc::channel(1).0,
             a2ui: mpsc::channel(1).0,
+            stage: mpsc::channel(1).0,
             stop: stop_rx,
             drain: drain_rx,
             origin: "http://127.0.0.1:1".into(),
@@ -316,6 +319,7 @@ mod tests {
             core: core.clone(),
             actions: mpsc::channel(1).0,
             a2ui: mpsc::channel(1).0,
+            stage: mpsc::channel(1).0,
             stop: stop_rx,
             drain: drain_rx,
             origin: "http://127.0.0.1:1".into(),
@@ -356,6 +360,7 @@ mod tests {
                 core: core.clone(),
                 actions: mpsc::channel(1).0,
                 a2ui: mpsc::channel(1).0,
+                stage: mpsc::channel(1).0,
                 stop: stop_rx,
                 drain: drain_rx,
                 origin: "http://127.0.0.1:1".into(),

@@ -101,6 +101,61 @@ async fn t3_screen_pack_empty_pins_mount_local_files_without_downloads() {
     screen.close().await.unwrap();
 }
 
+/// T3: what the page reports of its stage reaches the trace, every row
+/// written before the screen closes.
+#[tokio::test]
+async fn t3_screen_stage_reports_become_trace_rows_written_before_close() {
+    let home = tempfile::tempdir().unwrap();
+    let config = pack_config(&home, vec![]);
+    let path = home.path().join("trace.jsonl");
+    let trace = Trace::open(&path, "api_key").unwrap();
+    let mut screen = Screen::bind(Some(&config.screen)).await.unwrap();
+    screen.trace_stage(&trace);
+    let url = format!(
+        "http://127.0.0.1:{}/_screen/stage?token=synthetic-screen-pair",
+        screen.address().unwrap().port()
+    );
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for body in [
+        r#"{"event":"requested","frame":"emotion","showing":"emotion","clip":"face-angry.webm","part":"rise"}"#,
+        r#"{"event":"failed","frame":"emotion","showing":"emotion","clip":"face-angry.webm","reason":"error","detail":"4"}"#,
+    ] {
+        let response = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    }
+    screen.close().await.unwrap();
+    let rows: Vec<serde_json::Value> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let face = |stage: &str| {
+        serde_json::json!({
+            "event": "screen.stage", "provider_auth_mode": "api_key", "stage": stage,
+            "frame": "emotion", "showing": "emotion", "clip": "face-angry.webm",
+        })
+    };
+    let mut requested = face("requested");
+    requested["part"] = "rise".into();
+    let mut failed = face("failed");
+    failed["reason"] = "error".into();
+    failed["detail"] = "4".into();
+    let without_time = |mut row: serde_json::Value| {
+        row.as_object_mut().unwrap().remove("elapsed_ms");
+        row
+    };
+    assert_eq!(
+        rows.into_iter().map(without_time).collect::<Vec<_>>(),
+        [requested, failed]
+    );
+}
+
 #[tokio::test]
 async fn bridge_relink_confirmed_publication_keeps_projection_and_queue_failure() {
     let (send, mut receive) = mpsc::channel(1);
@@ -111,6 +166,7 @@ async fn bridge_relink_confirmed_publication_keeps_projection_and_queue_failure(
         a2ui: None,
         a2ui_task: None,
         pack_results: None,
+        stage: None,
         presentation: Presentation::new(Some(send)),
         approvals: approval::Approvals::default(),
     };

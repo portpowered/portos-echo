@@ -34,6 +34,19 @@ installed identity or fixed failure reason in the bridge trace. Configured and
 interactive downloads share one serial worker. The catalog exposes safe job
 status, available through Settings > Load screen packs.
 
+### Stage reports
+
+The paired page says what its pack stage did. It posts each change to `/_screen/stage` with its
+pairing token, and the bridge writes it as one `screen.stage` trace row. `stage` is `requested`
+(a face was asked for), `revealed` (the clip is in view), `held` (a rising face stopped on its
+peak, `at_ms` into the clip) or `failed`. A failed row has a `reason`: `play` (the clip would
+not play), `error` (a media error, with its code as `detail`), `source` or `still`. The page then
+drops the pack. Each row also carries `frame`, the state the page shows, `showing`, the pack
+state on the stage, and `clip`, the pack file name. A face also carries `part`, `rise` or `fall`.
+The rows hold only fixed words, file names and numbers. The server refuses anything else, and it
+answers 503 while the bridge has 16 reports unread. A face that holds reads `requested`,
+`revealed` and `held` for its rising clip, then nothing more until it falls.
+
 The configured and Advanced installers require `codex.ca_file` and trust only
 those PEM roots. The gallery uses the configured bundle if present and the
 system roots otherwise. The installers disable
