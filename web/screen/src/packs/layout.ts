@@ -20,6 +20,58 @@ export interface Layout {
     css?: string;
 }
 
+/** Where a character's rest still is drawn, as fractions of the image. */
+export interface Drawn {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    aspect: number;
+}
+
+/** The opaque part of `image` (alpha at least half), measured small. */
+export function drawnBox(image: HTMLImageElement): Drawn | undefined {
+    const scale = Math.min(1, 160 / image.naturalWidth);
+    const w = Math.max(1, Math.round(image.naturalWidth * scale));
+    const h = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return undefined;
+    let pixels: Uint8ClampedArray;
+    try {
+        context.drawImage(image, 0, 0, w, h);
+        pixels = context.getImageData(0, 0, w, h).data;
+    } catch {
+        return undefined; // A still the page may not read stays unmeasured.
+    }
+    let [left, top, right, bottom] = [w, h, 0, 0];
+    for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++)
+            if ((pixels[(y * w + x) * 4 + 3] ?? 0) >= 128) {
+                left = Math.min(left, x);
+                top = Math.min(top, y);
+                right = Math.max(right, x + 1);
+                bottom = Math.max(bottom, y + 1);
+            }
+    if (right <= left) return undefined;
+    return {
+        left: left / w,
+        top: top / h,
+        right: right / w,
+        bottom: bottom / h,
+        aspect: image.naturalWidth / image.naturalHeight,
+    };
+}
+
+type Box = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
+const meets = (a: Box, b: Box) =>
+    a.left < b.right &&
+    b.left < a.right &&
+    a.top < b.bottom &&
+    b.top < a.bottom;
+
 const nativeCardStates = ["link_code", "approval", "error"] as const;
 type NativeCardState = (typeof nativeCardStates)[number];
 
@@ -56,7 +108,12 @@ function fitSideCard(card: HTMLElement, controls: HTMLElement | null) {
 
 // Content remains the canonical native controls. Position its overlays inside
 // the safe area; scroll oversized text instead of clipping approval actions.
-export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
+export function applyLayout(
+    host: HTMLElement,
+    layout: Layout | undefined,
+    drawn?: Drawn,
+) {
+    let current = "";
     const feedback = host.nextElementSibling;
     const clock = document.createElement("p");
     clock.className = "pack-clock";
@@ -79,11 +136,14 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
         node.style.top = `${value.y}%`;
         if (value.color) node.style.color = value.color;
         // A card's words stay body text: 20 px at least (connections
-        // design 4.9), whatever scale the pack gives them.
-        if (value.font_scale)
+        // design 4.9), whatever scale the pack gives them, or none.
+        const least = (nativeCardStates as readonly string[]).includes(name)
+            ? 20
+            : 0;
+        if (value.font_scale || least)
             node.style.fontSize = `${Math.max(
-                28 * value.font_scale,
-                (nativeCardStates as readonly string[]).includes(name) ? 20 : 0,
+                28 * (value.font_scale ?? 0),
+                least,
             )}px`;
         return value;
     }
@@ -146,6 +206,67 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
             const y = Math.min(0, bounds.bottom - box.bottom);
             node.style.transform = `translate(${x}px, ${y}px)`;
         }
+        // A card the clock or date would run into hides them both, as an
+        // open surface does: the card is what the screen is for. They keep
+        // their boxes (visibility), so this measures the same either way.
+        const card = host.querySelector<HTMLElement>(
+            ":scope > .details[data-pack-slot]",
+        );
+        const area = card?.getBoundingClientRect();
+        host.classList.toggle(
+            "pack-card-over-clock",
+            !!area &&
+                [clock, date].some((node) =>
+                    meets(node.getBoundingClientRect(), area),
+                ),
+        );
+        if (current === "connect_done") placeResult();
+    }
+    // How a sign-in ended is one line under the face. When that line would
+    // cross the character (a figure that fills the page), it goes beside
+    // her instead, on her status side, at the status slot's height.
+    function placeResult() {
+        const details = host.querySelector<HTMLElement>(":scope > .details");
+        const stage = host
+            .querySelector<HTMLElement>(":scope > .pack-stage")
+            ?.getBoundingClientRect();
+        if (!details) return;
+        details.classList.remove("pack-result-beside");
+        details.style.left = details.style.right = "";
+        details.style.top = details.style.textAlign = "";
+        if (!drawn || !stage?.width || !stage.height) return;
+        // The stage draws its frames contained and centred.
+        const w = Math.min(stage.width, stage.height * drawn.aspect);
+        const h = w / drawn.aspect;
+        const x = stage.left + (stage.width - w) / 2;
+        const y = stage.top + (stage.height - h) / 2;
+        const figure = {
+            left: x + drawn.left * w,
+            top: y + drawn.top * h,
+            right: x + drawn.right * w,
+            bottom: y + drawn.bottom * h,
+        };
+        const words = document.createRange();
+        words.selectNodeContents(details);
+        if (![...words.getClientRects()].some((r) => meets(r, figure))) return;
+        const bounds = host.getBoundingClientRect();
+        const gap = 12;
+        const rightSide = bounds.right - figure.right - 2 * gap;
+        const leftSide = figure.left - bounds.left - 2 * gap;
+        const status = layout?.slots.status;
+        const right = status ? status.x >= 50 : rightSide >= leftSide;
+        details.classList.add("pack-result-beside");
+        // Without a status slot: under the gear's row.
+        details.style.top = `${status?.y ?? 14}%`;
+        if (right) {
+            details.style.left = `${figure.right - bounds.left + gap}px`;
+            details.style.right = `${gap}px`;
+            details.style.textAlign = "left";
+        } else {
+            details.style.left = `${gap}px`;
+            details.style.right = `${bounds.right - figure.left + gap}px`;
+            details.style.textAlign = "right";
+        }
     }
     clock.dataset.packSlot = date.dataset.packSlot = "";
     const observer = new ResizeObserver(clamp);
@@ -163,6 +284,7 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
     const timer = window.setInterval(tick, 1000);
     return {
         render(state: string) {
+            current = state;
             const idle = ["ready", "connected"].includes(state);
             // Time and date stay put through every state.
             clock.hidden = date.hidden = false;
@@ -223,6 +345,7 @@ export function applyLayout(host: HTMLElement, layout: Layout | undefined) {
             clock.remove();
             date.remove();
             placeFeedback();
+            host.classList.remove("pack-card-over-clock");
             for (const key of ["x", "y", "width", "height"])
                 host.style.removeProperty(`--pack-${key}`);
         },

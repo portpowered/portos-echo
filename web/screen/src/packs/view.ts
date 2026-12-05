@@ -4,7 +4,7 @@ import { decodeMouth } from "../decoder";
 import { Player, stateName, type Character } from "./player";
 import { Lips, mouthStills, type MouthSet } from "./mouth";
 import { mediaStage } from "./media";
-import { applyLayout, type Layout } from "./layout";
+import { applyLayout, drawnBox, type Layout } from "./layout";
 import type { StreamEvents } from "../transport";
 
 interface Manifest {
@@ -110,7 +110,11 @@ export function mountPacks(
             if (controller.signal.aborted || stopped) return;
             clear();
             host.classList.add("screen-pack");
-            layout = applyLayout(host, manifest.layout);
+            layout = applyLayout(
+                host,
+                manifest.layout,
+                still && drawnBox(still),
+            );
             const ownedLayout = layout;
             const css = document.createElement("link");
             css.rel = "stylesheet";

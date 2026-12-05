@@ -121,7 +121,7 @@ test("settings: gear/back preserves the exact authoritative frame and focus, wit
     );
     await emit(page, frame(1));
     await page.keyboard.press("Escape");
-    assert.equal(await page.locator("h1:visible").textContent(), "muted");
+    assert.equal(await page.locator("h1:visible").textContent(), "Muted");
     assert.equal(
         await page
             .locator('[aria-label="Screen presentation"]')

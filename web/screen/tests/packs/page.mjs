@@ -654,7 +654,7 @@ test("pack page: layout clock/link coordinates, safe-area approval containment a
     await reload(page, 1);
     await page.waitForFunction(() => !document.querySelector(".screen-pack"));
     assert.equal(await page.locator(".pack-clock").count(), 0);
-    assert.equal(await page.locator("h1").textContent(), "approval");
+    assert.equal(await page.locator("h1").textContent(), "Approval");
     assert.equal(await page.locator("section").getAttribute("data-seq"), "3");
     await page.getByRole("button", { name: "Allow", exact: true }).focus();
     const requestCount = await page.evaluate(() => {

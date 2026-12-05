@@ -23,7 +23,7 @@ reviews each contact sheet against this rubric before its reference is committed
 - **scroll-x**: the page or a panel scrolls sideways.
 - **qr**: a QR without a 4-module quiet zone, with modules under 4 px, or with modules other than its URL's.
 
-`connections.test.mjs` fails on any finding, except on the Companion's sign-in screens, which it reports.
+`connections.test.mjs` fails on any finding, in the default pack and the Companion alike.
 `render.test.mjs` only reports the findings for its older states.
 
 ## The rubric
