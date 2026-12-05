@@ -183,33 +183,37 @@ returns `CAMERA_BUSY`. The settings trace records each stream change as `endpoin
 `refused` (`forbidden`, `unauthorized` or `conflict`).
 
 The screen implements two Port OS interfaces, so its surfaces and faces can be driven over the
-gateway without a voice turn (design `docs/design/2026-12-05-endpoint-commands.md`). After each full
-state report the bridge sends a registration report of its own carrying `generativeUi` (A2UI
-`catalogVersion` 1.0, the basic and Echo catalog ids, `maxPayloadBytes` 49152, the 960x600 dp
-`display` at `ARM_LENGTH`, and one descriptor per component; `Map` only while a Maps key is set) and
-`expression` (`supportedExpressions`). A headless bridge sends no registration and answers these
-commands `NOT_READY`. Each command is answered by one report whose `requestId` is the frame's id:
+gateway without a voice turn (design `docs/design/2026-12-05-endpoint-commands.md`). A headless
+bridge answers these commands `NOT_READY`. Each command is answered by one report whose `requestId`
+is the frame's id, with exactly one reply claim:
 
 - `generative-ui/show-surface` `{surfaceId, a2ui}` replaces the open surface. `a2ui` starts with its
   one `createSurface`, then `updateComponents` and `updateDataModel` items, all for `surfaceId`.
 - `generative-ui/update-surface` `{surfaceId, a2ui}` carries only `updateComponents` and
   `updateDataModel`.
 - `generative-ui/close-surface` `{surfaceId}` deletes the surface; the face returns.
-- `generative-ui/get-surface` `{surfaceId?}` answers `getSurfaceResponse` with the open surface's
-  id (or null), `visible`, `sequence` (1 at show, one more for each later accepted command, 0 for a
-  surface no command showed), its flat `components`, `dataModel` and `display`.
-- `expression/show-expression` `{expression, durationMs?}` shows a face (`HAPPY`, `SAD`, `ANGRY`,
-  `SURPRISED`, `LAUGHING`, `LOVE`, `CONFUSED`, `SLEEPY`, `WINK`, `THINKING`) for 500 to 8000 ms,
-  4000 by default.
+- `generative-ui/get-surface` `{surfaceId?}` reads the open surface back.
+- `facial-expression/show-expression` `{expression, durationMs?}` shows a face (`HAPPY`, `SAD`,
+  `ANGRY`, `SURPRISED`, `LAUGHING`, `LOVE`, `CONFUSED`, `SLEEPY`, `WINK`, `THINKING`) for 500 to
+  8000 ms, 4000 by default. `NEUTRAL` ends the face early and returns to the live assistant state.
+
+All four surface commands answer `surface: {surfaceId, visible, sequence, components, dataModel?,
+display}`: the surface the command left (a close answers the closed id with `visible` false and no
+components; with nothing open `surfaceId` is null and `sequence` 0). `show-expression` answers
+`expression: {value}` with `sampledAtMs`. When a face a command showed times out, the bridge sends a
+plain state report `expression: {value: "NEUTRAL"}` with no `requestId`. Refusals are
+`error: {code, field?}`: `INVALID_REQUEST` (with `field`, a JSON Pointer into the body such as
+`/a2ui/1/updateComponents/components/2`, where the check knows it), `NOT_FOUND` for a surface that
+is not open, `NOT_SUPPORTED` for a face the active pack does not draw, `BUSY` while a card or mute
+holds the face, and `NOT_READY` without a screen. `get-components` is answered by Port OS; the Echo
+refuses it as `UNSUPPORTED_COMMAND`.
 
 Surface commands run `screen_render` and `screen_close`, and a face runs `show_emotion`, so their
-trace rows (`a2ui.tool`, `a2ui.surface`, `a2ui.sent`, `emotion.shown`, `emotion.skipped`) and what
-the page shows match a voice turn's. The ack is `ack: {}`. Refusals carry `error.code`:
-`INVALID_REQUEST` for a bad body, an item of the wrong kind or surface, an `a2ui` list over 49152
-bytes, or A2UI the renderer refuses; `NOT_FOUND` for a surface that is not open; `NOT_SUPPORTED` for
-a face the active pack does not draw; `BUSY` while a card or mute holds the face; `NOT_READY` without
-a screen. `get-components` is answered by Port OS from the registration; the Echo refuses it as
-`UNSUPPORTED_COMMAND`. Every command is audited as `endpoint.command` with its name and code.
+trace rows (`a2ui.tool`, `a2ui.surface`, `a2ui.sent`, `emotion.shown`, `emotion.skipped`,
+`emotion.cleared`) and what the page shows match a voice turn's. Every command is audited as
+`endpoint.command` with its name and code. The bridge builds its capability list (each interface
+with its configuration) but sends it nowhere yet: Port OS is settling the generic route declaration
+it belongs to, and no state report carries it.
 
 To downgrade, remove this section from the base file and Settings overlay.
 

@@ -11,6 +11,7 @@ pub use portos_types::endpoint::{
     MAX_SNAPSHOT_BYTES, REPORT_STATE, RoutePage, RouteRecord, SnapshotFormat, SnapshotReply, VERSION,
 };
 
+pub mod capability;
 pub mod screen;
 mod session;
 pub use session::{EndSession, EndSessionReply, EndedReason, SessionEnded, StartSession, StartSessionReply};
@@ -73,12 +74,9 @@ pub struct Report {
     pub reply: Option<Reply>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_ended: Option<SessionEnded>,
-    /// The screen's generative-ui registration; sent in its own report.
+    /// The face shown now: a `show-expression` answer, or `NEUTRAL` when a face times out.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub generative_ui: Option<screen::GenerativeUiRegistration>,
-    /// The faces the screen's expression interface shows; sent with `generative_ui`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expression: Option<screen::ExpressionRegistration>,
+    pub expression: Option<screen::ExpressionState>,
 }
 
 impl Report {
@@ -129,10 +127,8 @@ pub enum Reply {
     Snapshot(SnapshotReply),
     StartSession(StartSessionReply),
     EndSession(EndSessionReply),
-    /// A screen command carried out (`generative-ui`, `expression`).
-    Ack(screen::Ack),
-    /// `generative-ui/get-surface`'s answer.
-    GetSurfaceResponse(screen::GetSurfaceResponse),
+    /// Every `generative-ui` surface command's answer.
+    Surface(screen::Surface),
     Error(ErrorReply),
 }
 
@@ -144,6 +140,19 @@ impl Reply {
             code,
             session_id: None,
             origin: None,
+            field: None,
+        })
+    }
+
+    /// `INVALID_REQUEST`, naming the body's offending part as a JSON Pointer
+    /// when one is known and at most [`screen::MAX_FIELD`] characters.
+    #[must_use]
+    pub fn invalid(field: Option<String>) -> Self {
+        Self::Error(ErrorReply {
+            code: "INVALID_REQUEST",
+            session_id: None,
+            origin: None,
+            field: field.filter(|field| field.starts_with('/') && field.chars().count() <= screen::MAX_FIELD),
         })
     }
 
@@ -154,6 +163,7 @@ impl Reply {
             code: "BUSY",
             session_id: Some(session_id.into()),
             origin: Some(origin),
+            field: None,
         })
     }
 
@@ -174,6 +184,9 @@ pub struct ErrorReply {
     pub session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<SessionOrigin>,
+    /// A JSON Pointer into the command body, for `INVALID_REQUEST` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -71,6 +71,7 @@ status: active; documentation index
 - [The Echo's camera through Port OS](design/2026-12-02-echo-camera-via-portos.md)
 - [Agent-driven screen content with A2UI](design/2026-12-02-a2ui-screen.md)
 - [Connections: MCP servers on the Echo, set up by voice](design/2026-12-02-mcp-connections.md)
+- [Every Echo capability as a Port OS endpoint command](design/2026-12-05-endpoint-commands.md)
 - [The look rubric for new screens](design/look-rubric.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
 

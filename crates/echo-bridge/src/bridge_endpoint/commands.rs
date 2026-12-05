@@ -4,10 +4,13 @@
 //! A frame's `header.id` is the command id; every command is answered by one
 //! report whose `requestId` is that id. A speaker command's ack carries the
 //! resulting `speaker` state, or an `error` instead, and no other reply. A
-//! screen command (`generative-ui`, `expression`) is answered by `super::screen`.
+//! screen command (`generative-ui`, `facial-expression`) is answered by `super::screen`.
 use super::{screen::ScreenCommands, snapshot::Camera};
 use crate::bridge_trace::Trace;
-use echo_contracts::endpoint::{EndSession, FrameHeader, Reply, Report, StartSession};
+use echo_contracts::endpoint::{
+    EndSession, FrameHeader, Reply, Report, StartSession,
+    capability::{ASSISTANT_SESSION, Capability, SNAPSHOT, SPEAKER},
+};
 use portos_device::Command;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -24,6 +27,18 @@ pub(super) enum Prepared<T> {
         body: T,
         code: &'static str,
     },
+}
+
+/// Every interface this Echo answers, with its configuration, for the
+/// endpoint's route declaration. Port OS is settling where that travels, so
+/// nothing sends it yet; it never rides in a state report.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn capabilities(screen: &ScreenCommands) -> Vec<Capability> {
+    [SNAPSHOT, SPEAKER, ASSISTANT_SESSION]
+        .into_iter()
+        .map(|interface| Capability::new(interface, None))
+        .chain(screen.capabilities())
+        .collect()
 }
 
 /// Prepare the command's one report.
@@ -72,12 +87,16 @@ pub(super) async fn reply<T>(
             }
         }
         _ => {
-            let reply = match ScreenCommands::name(&header) {
-                Some(command) => screen.reply(command, body).await,
-                None => correlate(&header, body, received, lease).await,
+            let (report, code) = match ScreenCommands::name(&header) {
+                Some(command) => screen.reply(command, body, &header.id).await,
+                None => {
+                    let reply = correlate(&header, body, received, lease).await;
+                    let code = reply.code();
+                    (Report::reply(&header.id, reply), code)
+                }
             };
-            audit(trace, name, reply.code(), received);
-            Prepared::Reply(prepare(Report::reply(&header.id, reply)))
+            audit(trace, name, code, received);
+            Prepared::Reply(prepare(report))
         }
     }
 }

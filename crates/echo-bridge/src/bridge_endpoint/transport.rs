@@ -32,7 +32,7 @@ pub(super) const REPORT_REFRESH: Duration = Duration::from_secs(600);
 pub(super) struct Transport {
     link: Gateway,
     pub(super) camera: Camera,
-    /// The screen's generative-ui and expression owners.
+    /// The screen's generative-ui and facial-expression owners.
     pub(super) screen: ScreenCommands,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
     /// Bumped when route discovery finds this device's route.
@@ -104,8 +104,6 @@ impl Served<'_> {
     /// OS could not route yet is sent again with the next change or route.
     /// It runs only inside one live gateway connection: Port OS marks the
     /// device by its socket, so no state report goes out while disconnected.
-    /// After each routed full report the screen's registration follows in a
-    /// report of its own, so a refused registration never costs the state.
     async fn report_state(&self, outbox: &Outbox<'_>) {
         let voice = Voice::current().unwrap_or_default();
         let mut states = voice.subscribe();
@@ -115,16 +113,12 @@ impl Served<'_> {
         loop {
             let report = states.borrow_and_update().report();
             if sent.as_ref() != Some(&report) {
-                let full = sent.is_none();
                 let mut stamped = report.clone();
                 stamped.sampled_at_ms = wall_ms();
                 let delivery = outbox
                     .deliver(self.report(stamped), Instant::now() + REPLY_WINDOW)
                     .await;
                 sent = (delivery != Delivery::Unrouted).then_some(report);
-                if full && sent.is_some() {
-                    self.register(outbox).await;
-                }
                 reported = Instant::now();
             }
             // Reports address the deviceId, so a quiet connection still
@@ -139,24 +133,13 @@ impl Served<'_> {
     }
 }
 
-impl Served<'_> {
-    /// Declare the screen's interfaces; a headless bridge declares none.
-    async fn register(&self, outbox: &Outbox<'_>) {
-        if let Some(mut registration) = self.transport.screen.registration() {
-            registration.sampled_at_ms = wall_ms();
-            outbox
-                .deliver(self.report(registration), Instant::now() + REPLY_WINDOW)
-                .await;
-        }
-    }
-}
-
 impl Device for Served<'_> {
     fn connected<'a>(&'a self, outbox: &'a Outbox<'a>) -> Job<'a> {
         Box::pin(self.report_state(outbox))
     }
 
-    /// A session that ended on its own reports its end once.
+    /// A session that ended on its own reports its end once; a face a command
+    /// showed reports `NEUTRAL` as plain state when it ends.
     fn jobs<'a>(&'a self, outbox: &'a Outbox<'a>) -> Jobs<'a> {
         let terminal = Voice::current().unwrap_or_default().terminal();
         let ended = futures_util::stream::unfold(terminal, |mut terminal| async move {
@@ -168,12 +151,19 @@ impl Device for Served<'_> {
                 }
             }
         });
-        Box::pin(ended.map(move |ended: SessionEnded| -> Job<'a> {
+        let ended = ended.map(move |ended: SessionEnded| -> Job<'a> {
             Box::pin(async move {
                 let body = ended.time().ok().and_then(|at| self.report(ended.report(at)));
                 outbox.send(body, ended.instant + REPLY_WINDOW).await;
             })
-        }))
+        });
+        let faces = self.transport.screen.timeouts().map(move |mut report| -> Job<'a> {
+            Box::pin(async move {
+                report.sampled_at_ms = wall_ms();
+                outbox.send(self.report(report), Instant::now() + REPLY_WINDOW).await;
+            })
+        });
+        Box::pin(futures_util::stream::select(ended, faces))
     }
 }
 

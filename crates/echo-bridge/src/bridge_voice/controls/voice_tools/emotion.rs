@@ -123,6 +123,16 @@ impl Faces {
         }
     }
 
+    /// End the face early, if one is up: the screen returns to what the call
+    /// is doing. Traced as `emotion.cleared`; false when the screen is gone.
+    pub(crate) fn clear(&self) -> bool {
+        if self.presentation.clear_emotion().is_err() {
+            return false;
+        }
+        self.record("emotion.cleared", json!({}));
+        true
+    }
+
     /// Not an error, so the call goes on and the turn does not retry it.
     fn skipped(&self, name: &str, reason: &str) -> ToolResult {
         self.record("emotion.skipped", json!({ "name": name, "reason": reason }));

@@ -1,11 +1,15 @@
-//! The screen's Port OS interfaces, `generative-ui` 1.0 and `expression` 1.0
-//! (wire names in `echo_contracts::endpoint::screen`). Every command runs the
-//! voice agent's own path: A2UI goes through `screen_render` and
-//! `screen_close` (`A2ui::call_tool`), a face through `show_emotion`
-//! (`Faces::call`), so a command leaves the trace rows and page messages a
-//! voice turn would. A command is answered by one `ack`, the
-//! `getSurfaceResponse`, or a reason-code `error`.
-use super::commands::{invalid, refusal};
+//! The screen's Port OS interfaces, `generative-ui` 1.0 and
+//! `facial-expression` 1.0 (wire names in `echo_contracts::endpoint::screen`).
+//! Every command runs the voice agent's own path: A2UI goes through
+//! `screen_render` and `screen_close` (`A2ui::call_tool`), a face through
+//! `show_emotion` (`Faces::call`), so a command leaves the trace rows and page
+//! messages a voice turn would. A surface command is answered by `surface`, a
+//! face by `expression`, a refusal by `error` (with a `field` pointer where
+//! the check knows it); a face a command showed reports `NEUTRAL` when it ends.
+#[path = "field.rs"]
+mod field;
+
+use super::commands::refusal;
 use crate::{
     bridge_a2ui::{self, A2ui},
     bridge_voice::Faces,
@@ -13,23 +17,44 @@ use crate::{
 use echo_agent_api::ToolResult;
 use echo_contracts::endpoint::{
     FrameHeader, Reply, Report,
+    capability::{Capability, Configuration},
     screen::{
-        self, Ack, CATALOG_VERSION, CloseSurface, ComponentDescriptor, ECHO_DISPLAY, EXPRESSION, Expression,
-        ExpressionRegistration, GENERATIVE_UI, GenerativeUiRegistration, GetSurface, GetSurfaceResponse,
-        MAX_PAYLOAD_BYTES, ShowExpression, SurfaceItems,
+        self, CATALOG_VERSION, CloseSurface, ComponentDescriptor, ECHO_DISPLAY, Expression, ExpressionState,
+        FACIAL_EXPRESSION, FacialExpressionConfiguration, GENERATIVE_UI, GenerativeUiConfiguration, GetSurface,
+        MAX_PAYLOAD_BYTES, ShowExpression, Surface, SurfaceItems,
     },
 };
 use echo_screen_contract::a2ui::{BASIC_CATALOG_ID, Catalog, ECHO_CATALOG_ID, component::NAMES};
+use futures_util::Stream;
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+use tokio::{sync::watch, time::Instant};
 
 /// The screen owners the endpoint drives; none on a headless bridge.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct ScreenCommands {
     a2ui: Option<A2ui>,
     faces: Option<Faces>,
     /// The surface the last accepted command named, with its sequence.
     sequence: Arc<Mutex<Option<(String, u64)>>>,
+    /// Until when the face a `show-expression` put up shows.
+    face: Arc<watch::Sender<Option<Instant>>>,
+}
+
+impl Default for ScreenCommands {
+    fn default() -> Self {
+        Self::new(None, None)
+    }
+}
+
+/// A command carried out.
+enum Answer {
+    Surface(Surface),
+    Expression(Expression),
 }
 
 impl ScreenCommands {
@@ -38,6 +63,7 @@ impl ScreenCommands {
             a2ui,
             faces,
             sequence: Arc::default(),
+            face: Arc::new(watch::channel(None).0),
         }
     }
 
@@ -48,121 +74,157 @@ impl ScreenCommands {
             (Some(GENERATIVE_UI), screen::UPDATE_SURFACE) => Some(screen::UPDATE_SURFACE),
             (Some(GENERATIVE_UI), screen::CLOSE_SURFACE) => Some(screen::CLOSE_SURFACE),
             (Some(GENERATIVE_UI), screen::GET_SURFACE) => Some(screen::GET_SURFACE),
-            (Some(EXPRESSION), screen::SHOW_EXPRESSION) => Some(screen::SHOW_EXPRESSION),
+            (Some(FACIAL_EXPRESSION), screen::SHOW_EXPRESSION) => Some(screen::SHOW_EXPRESSION),
             _ => None,
         }
     }
 
-    /// Carry out one command `name` returned a name for.
-    pub(super) async fn reply(&self, name: &str, body: Value) -> Reply {
-        match name {
-            screen::SHOW_SURFACE => self.render(body, &screen::SHOW_KINDS, true).await,
-            screen::UPDATE_SURFACE => self.render(body, &screen::UPDATE_KINDS, false).await,
-            screen::CLOSE_SURFACE => self.close(body).await,
-            screen::GET_SURFACE => self.get(body).await,
-            screen::SHOW_EXPRESSION => self.expression(body).await,
-            _ => refusal("UNSUPPORTED_COMMAND"),
+    /// Carry out one command `name` returned a name for: its report and audit code.
+    pub(super) async fn reply(&self, name: &str, body: Value, request_id: &str) -> (Report, &'static str) {
+        let answer = match name {
+            screen::SHOW_SURFACE => self.render(&body, true).await,
+            screen::UPDATE_SURFACE => self.render(&body, false).await,
+            screen::CLOSE_SURFACE => self.close(&body).await,
+            screen::GET_SURFACE => self.get(&body).await,
+            screen::SHOW_EXPRESSION => self.expression(&body).await,
+            _ => Err(refusal("UNSUPPORTED_COMMAND")),
+        };
+        match answer {
+            Ok(Answer::Surface(surface)) => (Report::reply(request_id, Reply::Surface(surface)), "OK"),
+            Ok(Answer::Expression(value)) => {
+                let report = Report {
+                    sampled_at_ms: super::transport::wall_ms(),
+                    request_id: Some(request_id.into()),
+                    expression: Some(ExpressionState { value }),
+                    ..Report::default()
+                };
+                (report, "OK")
+            }
+            Err(reply) => {
+                let code = reply.code();
+                (Report::reply(request_id, reply), code)
+            }
         }
     }
 
-    /// The registration report: what this Echo's screen offers, or nothing headless.
-    pub(super) fn registration(&self) -> Option<Report> {
-        if self.a2ui.is_none() && self.faces.is_none() {
-            return None;
-        }
-        Some(Report {
-            generative_ui: self.a2ui.as_ref().map(|a2ui| registration(a2ui.maps_offered())),
-            expression: self.faces.as_ref().map(|_| ExpressionRegistration {
+    /// The screen's capabilities with their configurations, none headless.
+    pub(super) fn capabilities(&self) -> Vec<Capability> {
+        let ui = self.a2ui.as_ref().map(|a2ui| {
+            let configuration = Configuration::GenerativeUi(generative_ui(a2ui.maps_offered()));
+            Capability::new(GENERATIVE_UI, Some(configuration))
+        });
+        let faces = self.faces.as_ref().map(|_| {
+            let configuration = Configuration::FacialExpression(FacialExpressionConfiguration {
                 supported_expressions: Expression::ALL.to_vec(),
-            }),
-            ..Report::default()
+            });
+            Capability::new(FACIAL_EXPRESSION, Some(configuration))
+        });
+        ui.into_iter().chain(faces).collect()
+    }
+
+    /// `NEUTRAL`, each time a face a command showed reaches its end.
+    pub(super) fn timeouts(&self) -> impl Stream<Item = Report> + Send + 'static {
+        let face = self.face.clone();
+        futures_util::stream::unfold(self.face.subscribe(), move |mut shown| {
+            let face = face.clone();
+            async move {
+                loop {
+                    let until = *shown.borrow_and_update();
+                    let Some(until) = until else {
+                        shown.changed().await.ok()?;
+                        continue;
+                    };
+                    tokio::select! {
+                        changed = shown.changed() => changed.ok()?,
+                        () = tokio::time::sleep_until(until) => {
+                            face.send_if_modified(|held| held.take_if(|held| *held == until).is_some());
+                            return Some((neutral(), shown));
+                        }
+                    }
+                }
+            }
         })
     }
 
-    async fn render(&self, body: Value, kinds: &[&str], create: bool) -> Reply {
-        let Some(a2ui) = &self.a2ui else {
-            return refusal("NOT_READY");
+    async fn render(&self, body: &Value, create: bool) -> Result<Answer, Reply> {
+        let a2ui = self.a2ui.as_ref().ok_or_else(|| refusal("NOT_READY"))?;
+        let items = SurfaceItems::deserialize(body).map_err(|_| Reply::invalid(field::body(body, field::SURFACE)))?;
+        let kinds: &[&str] = if create {
+            &screen::SHOW_KINDS
+        } else {
+            &screen::UPDATE_KINDS
         };
-        let Ok(items) = serde_json::from_value::<SurfaceItems>(body) else {
-            return invalid();
-        };
-        if !admitted(&items, kinds, create) {
-            return invalid();
-        }
+        field::admitted(&items, kinds, create).map_err(Reply::invalid)?;
         let args = json!({ "messages": items.a2ui });
-        let reply = tool_reply(a2ui.call_tool(bridge_a2ui::RENDER, &args).await);
-        if matches!(reply, Reply::Ack(_)) {
-            self.step(&items.surface_id, create);
-        }
-        reply
+        refused(a2ui.call_tool(bridge_a2ui::RENDER, &args).await, &items.a2ui)?;
+        self.step(&items.surface_id, create);
+        Ok(Answer::Surface(self.surface(a2ui).await))
     }
 
-    async fn close(&self, body: Value) -> Reply {
-        let Some(a2ui) = &self.a2ui else {
-            return refusal("NOT_READY");
-        };
-        let Ok(close) = serde_json::from_value::<CloseSurface>(body) else {
-            return invalid();
-        };
+    async fn close(&self, body: &Value) -> Result<Answer, Reply> {
+        let a2ui = self.a2ui.as_ref().ok_or_else(|| refusal("NOT_READY"))?;
+        let close = CloseSurface::deserialize(body).map_err(|_| Reply::invalid(field::body(body, field::CLOSE)))?;
         if !screen::valid_surface_id(&close.surface_id) {
-            return invalid();
+            return Err(Reply::invalid(Some("/surfaceId".into())));
         }
         let args = json!({ "surface_id": close.surface_id });
-        let reply = tool_reply(a2ui.call_tool(bridge_a2ui::CLOSE, &args).await);
-        if matches!(reply, Reply::Ack(_)) {
-            self.step(&close.surface_id, false);
-        }
-        reply
+        refused(a2ui.call_tool(bridge_a2ui::CLOSE, &args).await, &[])?;
+        self.step(&close.surface_id, false);
+        Ok(Answer::Surface(Surface {
+            sequence: self.sequence_of(&close.surface_id),
+            surface_id: Some(close.surface_id),
+            visible: false,
+            components: Vec::new(),
+            data_model: None,
+            display: ECHO_DISPLAY,
+            time_zone: None,
+        }))
     }
 
-    async fn get(&self, body: Value) -> Reply {
-        let Some(a2ui) = &self.a2ui else {
-            return refusal("NOT_READY");
-        };
-        let Ok(get) = serde_json::from_value::<GetSurface>(body) else {
-            return invalid();
-        };
+    async fn get(&self, body: &Value) -> Result<Answer, Reply> {
+        let a2ui = self.a2ui.as_ref().ok_or_else(|| refusal("NOT_READY"))?;
+        let get = GetSurface::deserialize(body).map_err(|_| Reply::invalid(field::body(body, field::GET)))?;
+        let surface = self.surface(a2ui).await;
+        if get.surface_id.is_some() && get.surface_id != surface.surface_id {
+            return Err(refusal("NOT_FOUND"));
+        }
+        Ok(Answer::Surface(surface))
+    }
+
+    /// The surface on screen now, or none (`surfaceId` null, sequence 0).
+    async fn surface(&self, a2ui: &A2ui) -> Surface {
         let shown = a2ui.shown().await;
-        if let Some(asked) = &get.surface_id
-            && shown.as_ref().is_none_or(|shown| &shown.id != asked)
-        {
-            return refusal("NOT_FOUND");
+        Surface {
+            sequence: shown.as_ref().map_or(0, |shown| self.sequence_of(&shown.id)),
+            visible: shown.is_some(),
+            components: shown.as_ref().map(|shown| shown.components.clone()).unwrap_or_default(),
+            data_model: shown.as_ref().map(|shown| shown.model.clone()),
+            surface_id: shown.map(|shown| shown.id),
+            display: ECHO_DISPLAY,
+            time_zone: None,
         }
-        let response = match shown {
-            Some(shown) => GetSurfaceResponse {
-                sequence: self.sequence_of(&shown.id),
-                surface_id: Some(shown.id),
-                visible: true,
-                components: shown.components,
-                data_model: Some(shown.model),
-                display: ECHO_DISPLAY,
-                time_zone: None,
-            },
-            None => GetSurfaceResponse {
-                surface_id: None,
-                visible: false,
-                sequence: 0,
-                components: Vec::new(),
-                data_model: None,
-                display: ECHO_DISPLAY,
-                time_zone: None,
-            },
-        };
-        Reply::GetSurfaceResponse(response)
     }
 
-    async fn expression(&self, body: Value) -> Reply {
-        let Some(faces) = &self.faces else {
-            return refusal("NOT_READY");
+    async fn expression(&self, body: &Value) -> Result<Answer, Reply> {
+        let faces = self.faces.as_ref().ok_or_else(|| refusal("NOT_READY"))?;
+        let show =
+            ShowExpression::deserialize(body).map_err(|_| Reply::invalid(field::body(body, field::EXPRESSION)))?;
+        let Some(name) = show.expression.face() else {
+            if !faces.clear() {
+                return Err(refusal("NOT_READY"));
+            }
+            self.face.send_replace(None);
+            return Ok(Answer::Expression(Expression::Neutral));
         };
-        let Ok(show) = serde_json::from_value::<ShowExpression>(body) else {
-            return invalid();
-        };
-        let mut args = json!({ "name": show.expression.face() });
+        let mut args = json!({ "name": name });
         if let Some(duration) = show.duration_ms {
             args["duration_ms"] = json!(duration);
         }
-        face_reply(&faces.call(&args).await)
+        let result = faces.call(&args).await;
+        face_refused(&result)?;
+        let shown = Duration::from_millis(result.content["duration_ms"].as_u64().unwrap_or_default());
+        self.face.send_replace(Instant::now().checked_add(shown));
+        Ok(Answer::Expression(show.expression))
     }
 
     /// A show starts the surface's sequence at 1; each later command adds one.
@@ -183,68 +245,45 @@ impl ScreenCommands {
     }
 }
 
-/// The items' shape before the renderer checks them: a valid id, the size
-/// limit, one known kind per item and every item for `surfaceId`; a show
-/// starts with its one `createSurface`.
-fn admitted(items: &SurfaceItems, kinds: &[&str], create: bool) -> bool {
-    if !screen::valid_surface_id(&items.surface_id) || items.a2ui.is_empty() {
-        return false;
+fn neutral() -> Report {
+    Report {
+        expression: Some(ExpressionState {
+            value: Expression::Neutral,
+        }),
+        ..Report::default()
     }
-    if serde_json::to_vec(&items.a2ui)
-        .ok()
-        .is_none_or(|bytes| bytes.len() > MAX_PAYLOAD_BYTES)
-    {
-        return false;
-    }
-    items.a2ui.iter().enumerate().all(|(index, item)| {
-        kind(item).is_some_and(|kind| {
-            kinds.contains(&kind)
-                && (!create || (index == 0) == (kind == "createSurface"))
-                && item[kind]["surfaceId"] == items.surface_id.as_str()
-        })
-    })
 }
 
-/// The one message kind of an A2UI 1.0 item.
-fn kind(item: &Value) -> Option<&str> {
-    let object = item.as_object()?;
-    if object.get("version")? != CATALOG_VERSION {
-        return None;
-    }
-    let mut kinds = object.keys().filter(|key| *key != "version");
-    let kind = kinds.next()?;
-    kinds.next().is_none().then_some(kind.as_str())
-}
-
-fn tool_reply(result: Option<ToolResult>) -> Reply {
+/// A screen tool's refusal as the command's error.
+fn refused(result: Option<ToolResult>, items: &[Value]) -> Result<(), Reply> {
     match result {
-        Some(result) if !result.is_error => Reply::Ack(Ack {}),
-        Some(result) => match result.content["error"].as_str() {
+        Some(result) if !result.is_error => Ok(()),
+        Some(result) => Err(match result.content["error"].as_str() {
             Some("no_surface" | "unknown_surface") => refusal("NOT_FOUND"),
-            _ => invalid(),
-        },
-        None => refusal("NOT_READY"),
+            _ => Reply::invalid(field::renderer(result.content["at"].as_str(), items)),
+        }),
+        None => Err(refusal("NOT_READY")),
     }
 }
 
-/// `show_emotion`'s result as the command's reply; a skipped face is refused.
-fn face_reply(result: &ToolResult) -> Reply {
+/// `show_emotion`'s refusal or skip as the command's error.
+fn face_refused(result: &ToolResult) -> Result<(), Reply> {
     if result.is_error {
-        return match result.content["error"].as_str() {
+        return Err(match result.content["error"].as_str() {
             Some("screen_unavailable") => refusal("NOT_READY"),
-            _ => invalid(),
-        };
+            _ => Reply::invalid(None),
+        });
     }
     match result.content["reason"].as_str() {
-        Some("no_art") => refusal("NOT_SUPPORTED"),
-        Some("screen_busy") => refusal("BUSY"),
-        _ => Reply::Ack(Ack {}),
+        Some("no_art") => Err(refusal("NOT_SUPPORTED")),
+        Some("screen_busy") => Err(refusal("BUSY")),
+        _ => Ok(()),
     }
 }
 
-/// The generative-ui registration, generated from the screen's catalogs.
-pub(super) fn registration(map: bool) -> GenerativeUiRegistration {
-    GenerativeUiRegistration {
+/// The generative-ui configuration, generated from the screen's catalogs.
+pub(super) fn generative_ui(map: bool) -> GenerativeUiConfiguration {
+    GenerativeUiConfiguration {
         catalog_version: CATALOG_VERSION,
         catalog_ids: vec![BASIC_CATALOG_ID, ECHO_CATALOG_ID],
         max_payload_bytes: MAX_PAYLOAD_BYTES,

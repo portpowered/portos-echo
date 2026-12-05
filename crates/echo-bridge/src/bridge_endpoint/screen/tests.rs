@@ -1,8 +1,10 @@
 //! T3: the screen's Port OS commands run the voice agent's own paths. A
 //! `show-surface` leaves the rows and page replay `screen_render` leaves; a
-//! bad one is refused with nothing shown; `close-surface` deletes the surface;
-//! `get-surface` reads it back; `show-expression` shows a face as
-//! `show_emotion` does; a headless bridge refuses and declares nothing.
+//! bad one is refused with a pointer and nothing shown; every surface command
+//! answers the surface; `close-surface` deletes it; `show-expression` shows a
+//! face as `show_emotion` does, `NEUTRAL` ends it, and a face that times out
+//! reports `NEUTRAL`; a headless bridge refuses and declares nothing; the
+//! capability list stays inside Port OS's bounds.
 use super::*;
 use crate::{
     bridge_endpoint::{
@@ -13,7 +15,10 @@ use crate::{
     bridge_trace::Trace,
     bridge_voice::Art,
 };
-use echo_contracts::{endpoint::CAPABILITY_PREFIX, secret::Secret};
+use echo_contracts::{
+    endpoint::{CAPABILITY_PREFIX, capability},
+    secret::Secret,
+};
 use echo_screen_contract::UiState;
 use portos_device::Command;
 use std::time::Duration;
@@ -121,12 +126,17 @@ fn card(surface: &str) -> Value {
     ])
 }
 
-fn ack() -> Value {
-    json!({"requestId":"request-1","ack":{}})
+/// The `surface` claim of a surface command's answer.
+fn surface(report: &Value) -> &Value {
+    &report["surface"]
 }
 
 fn refused(code: &str) -> Value {
     json!({"requestId":"request-1","error":{"code":code}})
+}
+
+fn invalid(field: &str) -> Value {
+    json!({"requestId":"request-1","error":{"code":"INVALID_REQUEST","field":field}})
 }
 
 #[tokio::test]
@@ -140,7 +150,17 @@ async fn show_surface_renders_as_screen_render_does() {
         .unwrap();
     assert!(!tool.is_error);
     let body = json!({"surfaceId":"dinner","a2ui":card("dinner")});
-    assert_eq!(endpoint.send(GENERATIVE_UI, "show-surface", body).await, ack());
+    let report = endpoint.send(GENERATIVE_UI, "show-surface", body).await;
+    assert_eq!(report["requestId"], "request-1");
+    assert_eq!(
+        (
+            &surface(&report)["surfaceId"],
+            &surface(&report)["visible"],
+            &surface(&report)["sequence"]
+        ),
+        (&json!("dinner"), &json!(true), &json!(1))
+    );
+    assert_eq!(report.as_object().unwrap().len(), 2, "requestId and one reply claim");
     for event in ["a2ui.tool", "a2ui.surface", "a2ui.sent"] {
         assert_eq!(endpoint.rows(event), voice.rows(event), "{event}");
     }
@@ -155,7 +175,7 @@ async fn show_surface_renders_as_screen_render_does() {
 }
 
 #[tokio::test]
-async fn bad_surfaces_are_refused_and_nothing_is_shown() {
+async fn bad_surfaces_are_refused_with_a_pointer_and_nothing_is_shown() {
     let world = world().await;
     let mut late = card("dinner");
     late.as_array_mut().unwrap().reverse();
@@ -163,25 +183,30 @@ async fn bad_surfaces_are_refused_and_nothing_is_shown() {
     other[1]["updateComponents"]["surfaceId"] = json!("lunch");
     let mut blink = card("dinner");
     blink[1]["updateComponents"]["components"][1]["component"] = json!("Blink");
+    let mut icon = card("dinner");
+    icon[1]["updateComponents"]["components"][1] = json!({"id":"title","component":"Icon","name":"notAnIcon"});
     let huge = json!([{"version":"1.0","createSurface":{"surfaceId":"dinner","catalogId":BASIC,
         "dataModel":{"title":"x".repeat(MAX_PAYLOAD_BYTES)}}}]);
-    for (name, body) in [
-        ("show-surface", json!({"surfaceId":"dinner","a2ui":late})),
-        ("show-surface", json!({"surfaceId":"dinner","a2ui":other})),
-        ("show-surface", json!({"surfaceId":"dinner","a2ui":blink})),
-        ("show-surface", json!({"surfaceId":"dinner","a2ui":huge})),
-        ("show-surface", json!({"surfaceId":"-dinner","a2ui":card("-dinner")})),
+    let show = |a2ui: Value| json!({"surfaceId":"dinner","a2ui":a2ui});
+    let mut extra = show(card("dinner"));
+    extra["extra"] = json!(true);
+    for (name, body, field) in [
+        ("show-surface", show(late), "/a2ui/0/updateComponents"),
+        ("show-surface", show(other), "/a2ui/1/updateComponents/surfaceId"),
+        ("show-surface", show(blink), "/a2ui/1"),
+        ("show-surface", show(icon), "/a2ui/1/updateComponents/components/1"),
+        ("show-surface", show(huge), "/a2ui"),
         (
             "show-surface",
-            json!({"surfaceId":"dinner","a2ui":card("dinner"),"extra":true}),
+            json!({"surfaceId":"-dinner","a2ui":card("-dinner")}),
+            "/surfaceId",
         ),
-        ("update-surface", json!({"surfaceId":"dinner","a2ui":card("dinner")})),
+        ("show-surface", extra, "/extra"),
+        ("show-surface", json!({"a2ui":card("dinner")}), "/surfaceId"),
+        ("update-surface", show(card("dinner")), "/a2ui/0/createSurface"),
     ] {
-        assert_eq!(
-            world.send(GENERATIVE_UI, name, body.clone()).await,
-            refused("INVALID_REQUEST"),
-            "{body}"
-        );
+        let answer = world.send(GENERATIVE_UI, name, body.clone()).await;
+        assert_eq!(answer, invalid(field), "{body}");
     }
     let update = json!({"surfaceId":"dinner","a2ui":[
         {"version":"1.0","updateDataModel":{"surfaceId":"dinner","path":"/title","value":"Lunch"}}]});
@@ -194,35 +219,29 @@ async fn bad_surfaces_are_refused_and_nothing_is_shown() {
         .iter()
         .map(|row| row["error"]["code"].clone())
         .collect();
-    assert_eq!(
-        tools,
-        [json!("decode"), json!("unknown_surface")],
-        "only the renderer's own refusals"
-    );
+    assert_eq!(tools.len(), 3, "only the renderer's own refusals: {tools:?}");
+    assert_eq!((&tools[0], &tools[2]), (&json!("decode"), &json!("unknown_surface")));
     assert_eq!(world.a2ui.replay().await, Vec::<Value>::new());
     assert_eq!(world.rows("a2ui.sent"), Vec::<Value>::new());
 }
 
 #[tokio::test]
-async fn a_surface_is_updated_read_back_and_closed() {
+async fn every_surface_command_answers_the_surface_and_close_deletes_it() {
     let world = world().await;
     let show = json!({"surfaceId":"dinner","a2ui":card("dinner")});
-    assert_eq!(world.send(GENERATIVE_UI, "show-surface", show).await, ack());
+    world.send(GENERATIVE_UI, "show-surface", show).await;
     let update = json!({"surfaceId":"dinner","a2ui":[
         {"version":"1.0","updateDataModel":{"surfaceId":"dinner","path":"/title","value":"Lunch"}}]});
-    assert_eq!(world.send(GENERATIVE_UI, "update-surface", update).await, ack());
+    let updated = world.send(GENERATIVE_UI, "update-surface", update).await;
+    assert_eq!(surface(&updated)["sequence"], 2);
+    assert_eq!(surface(&updated)["dataModel"], json!({"title":"Lunch"}));
     let read = world.send(GENERATIVE_UI, "get-surface", json!({})).await;
-    let surface = &read["getSurfaceResponse"];
+    assert_eq!(surface(&read), surface(&updated), "get-surface reads what update left");
     assert_eq!(
-        (&surface["surfaceId"], &surface["visible"], &surface["sequence"]),
-        (&json!("dinner"), &json!(true), &json!(2))
-    );
-    assert_eq!(
-        surface["components"][1],
+        surface(&read)["components"][1],
         json!({"id":"title","component":"Text","text":"# Dinner at 7"})
     );
-    assert_eq!(surface["dataModel"], json!({"title":"Lunch"}));
-    assert_eq!(surface["display"]["viewingDistance"], "ARM_LENGTH");
+    assert_eq!(surface(&read)["display"]["viewingDistance"], "ARM_LENGTH");
     assert_eq!(
         world
             .send(GENERATIVE_UI, "get-surface", json!({"surfaceId":"lunch"}))
@@ -231,7 +250,15 @@ async fn a_surface_is_updated_read_back_and_closed() {
     );
 
     let close = json!({"surfaceId":"dinner"});
-    assert_eq!(world.send(GENERATIVE_UI, "close-surface", close.clone()).await, ack());
+    let closed = world.send(GENERATIVE_UI, "close-surface", close.clone()).await;
+    assert_eq!(
+        (
+            &surface(&closed)["surfaceId"],
+            &surface(&closed)["visible"],
+            &surface(&closed)["sequence"]
+        ),
+        (&json!("dinner"), &json!(false), &json!(3))
+    );
     let deleted = world.rows("a2ui.surface").pop().unwrap();
     assert_eq!(
         (&deleted["op"], &deleted["reason"]),
@@ -241,55 +268,103 @@ async fn a_surface_is_updated_read_back_and_closed() {
     let read = world.send(GENERATIVE_UI, "get-surface", json!({})).await;
     assert_eq!(
         (
-            &read["getSurfaceResponse"]["surfaceId"],
-            &read["getSurfaceResponse"]["sequence"]
+            &surface(&read)["surfaceId"],
+            &surface(&read)["visible"],
+            &surface(&read)["sequence"]
         ),
-        (&Value::Null, &json!(0))
+        (&Value::Null, &json!(false), &json!(0))
     );
-    assert_eq!(read["getSurfaceResponse"]["components"], json!([]));
+    assert_eq!(surface(&read)["components"], json!([]));
     assert_eq!(
         world.send(GENERATIVE_UI, "close-surface", close).await,
         refused("NOT_FOUND")
     );
     assert_eq!(
         world.send(GENERATIVE_UI, "close-surface", json!({})).await,
-        refused("INVALID_REQUEST")
+        invalid("/surfaceId")
     );
 }
 
 #[tokio::test]
-async fn show_expression_makes_the_face_show_emotion_makes() {
+async fn show_expression_makes_the_face_show_emotion_makes_and_neutral_ends_it() {
     let world = world().await;
     let happy = json!({"expression":"HAPPY","durationMs":9000});
-    assert_eq!(world.send(EXPRESSION, "show-expression", happy).await, ack());
+    let report = world.send(FACIAL_EXPRESSION, "show-expression", happy).await;
+    assert_eq!(report["expression"], json!({"value":"HAPPY"}));
+    assert!(report["sampledAtMs"].is_i64(), "the answer is stamped");
+    assert_eq!(
+        report.as_object().unwrap().len(),
+        3,
+        "requestId, sampledAtMs and expression"
+    );
     let shown = world.rows("emotion.shown");
     assert_eq!(
         (&shown[0]["name"], &shown[0]["duration_ms"], &shown[0]["requested_ms"]),
         (&json!("happy"), &json!(8000), &json!(9000))
     );
+    let neutral = world
+        .send(FACIAL_EXPRESSION, "show-expression", json!({"expression":"NEUTRAL"}))
+        .await;
+    assert_eq!(neutral["expression"], json!({"value":"NEUTRAL"}));
+    assert_eq!(world.rows("emotion.cleared").len(), 1);
     let sleepy = json!({"expression":"SLEEPY"});
     assert_eq!(
-        world.send(EXPRESSION, "show-expression", sleepy).await,
+        world.send(FACIAL_EXPRESSION, "show-expression", sleepy).await,
         refused("NOT_SUPPORTED")
     );
     assert_eq!(world.rows("emotion.skipped")[0]["reason"], "no_art");
+    for (body, field) in [
+        (json!({"expression":"happy"}), "/expression"),
+        (json!({"expression":"HAPPY","durationMs":"long"}), "/durationMs"),
+        (json!({"expression":"HAPPY","colour":"red"}), "/colour"),
+    ] {
+        assert_eq!(
+            world.send(FACIAL_EXPRESSION, "show-expression", body).await,
+            invalid(field)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_face_that_times_out_reports_neutral_and_one_ended_early_does_not() {
+    use futures_util::StreamExt;
+    let world = world().await;
+    let mut timeouts = Box::pin(world.screen.timeouts());
+    let short = json!({"expression":"WINK","durationMs":500});
+    world.send(FACIAL_EXPRESSION, "show-expression", short).await;
+    let started = Instant::now();
+    let ended = timeouts.next().await.unwrap();
     assert_eq!(
-        world
-            .send(EXPRESSION, "show-expression", json!({"expression":"happy"}))
-            .await,
-        refused("INVALID_REQUEST")
+        started.elapsed(),
+        Duration::from_millis(500),
+        "the face's own duration, on the fake clock"
     );
+    let ended = serde_json::to_value(ended).unwrap();
+    assert_eq!(
+        ended,
+        json!({"expression":{"value":"NEUTRAL"}}),
+        "plain state: no requestId"
+    );
+
+    world
+        .send(FACIAL_EXPRESSION, "show-expression", json!({"expression":"HAPPY"}))
+        .await;
+    world
+        .send(FACIAL_EXPRESSION, "show-expression", json!({"expression":"NEUTRAL"}))
+        .await;
+    let none = tokio::time::timeout(Duration::from_secs(10), timeouts.next()).await;
+    assert!(none.is_err(), "a face NEUTRAL ended reports no timeout");
 }
 
 #[tokio::test]
 async fn a_headless_bridge_refuses_and_declares_nothing() {
     let headless = ScreenCommands::default();
-    assert!(headless.registration().is_none());
+    assert_eq!(headless.capabilities(), Vec::new());
     let show = json!({"surfaceId":"dinner","a2ui":card("dinner")});
     for (interface, name, body) in [
         (GENERATIVE_UI, "show-surface", show),
         (GENERATIVE_UI, "get-surface", json!({})),
-        (EXPRESSION, "show-expression", json!({"expression":"HAPPY"})),
+        (FACIAL_EXPRESSION, "show-expression", json!({"expression":"HAPPY"})),
     ] {
         assert_eq!(
             reply(&headless, None, interface, name, body).await,
@@ -298,13 +373,40 @@ async fn a_headless_bridge_refuses_and_declares_nothing() {
     }
     let other = reply(&headless, None, GENERATIVE_UI, "get-components", json!({})).await;
     assert_eq!(other, refused("UNSUPPORTED_COMMAND"));
+    let old = reply(
+        &headless,
+        None,
+        "expression",
+        "show-expression",
+        json!({"expression":"HAPPY"}),
+    )
+    .await;
+    assert_eq!(
+        old,
+        refused("UNSUPPORTED_COMMAND"),
+        "only the facial-expression namespace"
+    );
 }
 
 #[tokio::test]
-async fn the_registration_declares_both_interfaces_from_the_catalogs() {
+async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
     let world = world().await;
-    let report = serde_json::to_value(world.screen.registration().unwrap()).unwrap();
-    let ui = &report["generativeUi"];
+    let capabilities = commands::capabilities(&world.screen);
+    assert!(capability::within_bounds(&capabilities));
+    let capabilities = serde_json::to_value(capabilities).unwrap();
+    let interfaces = [
+        "snapshot",
+        "speaker",
+        "assistant-session",
+        "generative-ui",
+        "facial-expression",
+    ];
+    for (capability, name) in capabilities.as_array().unwrap().iter().zip(interfaces) {
+        assert_eq!(capability["interface"], format!("{CAPABILITY_PREFIX}{name}"));
+    }
+    let snapshot = json!({"interface":format!("{CAPABILITY_PREFIX}snapshot"),"version":"1.0"});
+    assert_eq!(capabilities[0], snapshot, "no configuration");
+    let ui = &capabilities[3]["configuration"];
     assert_eq!(ui["catalogVersion"], "1.0");
     assert_eq!(ui["catalogIds"], json!([BASIC, "urn:portos:echo:a2ui:catalog:v1"]));
     assert_eq!(ui["maxPayloadBytes"], 49_152);
@@ -325,19 +427,31 @@ async fn the_registration_declares_both_interfaces_from_the_catalogs() {
         .filter(|name| *name != "Map")
         .collect();
     assert_eq!(names, expected, "Map only with a Maps key");
-    let text = &ui["components"][0];
-    assert_eq!(text["properties"]["properties"]["component"], json!({"const":"Text"}));
-    assert!(
-        text["rendering"]
-            .as_str()
-            .is_some_and(|rendering| !rendering.is_empty())
-    );
-    let faces: Vec<_> = report["expression"]["supportedExpressions"].as_array().unwrap().clone();
-    assert_eq!(faces.len(), 10);
-    assert_eq!((&faces[0], &faces[9]), (&json!("HAPPY"), &json!("THINKING")));
+    let text = &ui["components"][0]["properties"]["properties"]["component"];
+    assert_eq!(text, &json!({"const":"Text"}));
     assert_eq!(
-        report.as_object().unwrap().len(),
-        2,
-        "nothing else rides on the registration"
+        capabilities[4]["configuration"],
+        json!({"supportedExpressions":
+            ["HAPPY","SAD","ANGRY","SURPRISED","LAUGHING","LOVE","CONFUSED","SLEEPY","WINK","THINKING","NEUTRAL"]})
     );
+}
+
+#[test]
+fn the_configurations_stay_inside_port_os_bounds() {
+    let faces = FacialExpressionConfiguration {
+        supported_expressions: Expression::ALL.to_vec(),
+    };
+    for map in [false, true] {
+        let ui = generative_ui(map);
+        // Every catalog component fits: none is dropped for the 32-component bound.
+        assert_eq!(ui.components.len(), NAMES.len() - usize::from(!map));
+        assert!(ui.within_bounds() && faces.within_bounds());
+        let all = [
+            Capability::new(GENERATIVE_UI, Some(Configuration::GenerativeUi(ui))),
+            Capability::new(FACIAL_EXPRESSION, Some(Configuration::FacialExpression(faces.clone()))),
+        ];
+        let bytes = serde_json::to_vec(&all).unwrap().len();
+        assert!(bytes <= capability::MAX_CAPABILITIES_BYTES, "{bytes} bytes");
+        assert!(capability::within_bounds(&all));
+    }
 }

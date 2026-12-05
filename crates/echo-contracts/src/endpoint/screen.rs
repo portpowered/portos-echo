@@ -1,20 +1,25 @@
-//! The screen's Port OS interfaces: `generative-ui` 1.0 (canonical) and
-//! `expression` 1.0 (provisional). Every interface, message and claim name the
-//! bridge uses for them is here, so a rename is one edit.
+//! The screen's Port OS interfaces: `generative-ui` 1.0 and
+//! `facial-expression` 1.0. Every interface, message and claim name the bridge
+//! uses for them is here, so a rename is one edit.
 //!
 //! Commands arrive as [`super::Frame`]s in `CAPABILITY_PREFIX + interface`.
 //! Each is answered by one report whose `requestId` is the frame's `header.id`
-//! and whose reply is [`super::Reply::Ack`], [`super::Reply::GetSurfaceResponse`]
-//! or the existing reason-code `error`. The bridge declares both interfaces in
-//! a registration report ([`GenerativeUiRegistration`], [`ExpressionRegistration`]).
+//! with exactly one reply claim: `surface` ([`super::Reply::Surface`]) for the
+//! four surface commands, `expression` ([`ExpressionState`], with `sampledAtMs`)
+//! for `show-expression`, or the reason-code `error` (`field` is a JSON Pointer
+//! into the body, for `INVALID_REQUEST` only). A face that times out is reported
+//! as plain state, `expression: {value: "NEUTRAL"}`. What the screen offers
+//! is each interface's configuration ([`GenerativeUiConfiguration`],
+//! [`FacialExpressionConfiguration`]) in the endpoint's capability list
+//! ([`super::capability`]), never in a state report.
 
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 /// The generative-ui interface (`port1/systems/zero/capability-interfaces/generative-ui`).
 pub const GENERATIVE_UI: &str = "generative-ui";
-/// The expression interface (`port1/systems/zero/capability-interfaces/expression`).
-pub const EXPRESSION: &str = "expression";
+/// The facial-expression interface (`port1/systems/zero/capability-interfaces/facial-expression`).
+pub const FACIAL_EXPRESSION: &str = "facial-expression";
 
 pub const SHOW_SURFACE: &str = "show-surface";
 pub const UPDATE_SURFACE: &str = "update-surface";
@@ -22,12 +27,24 @@ pub const CLOSE_SURFACE: &str = "close-surface";
 pub const GET_SURFACE: &str = "get-surface";
 pub const SHOW_EXPRESSION: &str = "show-expression";
 
-/// The A2UI version every `a2ui` item and the registration name.
+/// The A2UI version every `a2ui` item and the configuration name.
 pub const CATALOG_VERSION: &str = "1.0";
 /// The most A2UI bytes (the serialized `a2ui` list) one call may carry.
 pub const MAX_PAYLOAD_BYTES: usize = 49_152;
 /// Surface ids are 1 to 128 characters of `^[A-Za-z0-9][A-Za-z0-9._:-]*$`.
 pub const MAX_SURFACE_ID: usize = 128;
+/// An `INVALID_REQUEST`'s `field` pointer is at most this long, or left out.
+pub const MAX_FIELD: usize = 256;
+/// Port OS refuses a configuration with more catalog ids.
+pub const MAX_CATALOG_IDS: usize = 8;
+/// Port OS refuses a configuration with more components.
+pub const MAX_COMPONENTS: usize = 32;
+/// Port OS refuses a component name longer than this.
+pub const MAX_COMPONENT_NAME: usize = 64;
+/// Port OS refuses a `maxPayloadBytes` above this.
+pub const MAX_PAYLOAD_LIMIT: usize = 65_536;
+/// Port OS refuses a display density below this.
+pub const MIN_DENSITY: f64 = 0.1;
 
 /// The A2UI item kinds a `show-surface` may carry.
 pub const SHOW_KINDS: [&str; 3] = ["createSurface", "updateComponents", "updateDataModel"];
@@ -67,6 +84,7 @@ pub fn valid_surface_id(id: &str) -> bool {
 }
 
 /// `show-expression`: a face for `durationMs` (clamped by the Echo to 500 to 8000; default 4000).
+/// `NEUTRAL` ends the face early and returns to the live assistant state.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShowExpression {
@@ -75,7 +93,7 @@ pub struct ShowExpression {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Expression {
     Happy,
@@ -88,10 +106,11 @@ pub enum Expression {
     Sleepy,
     Wink,
     Thinking,
+    Neutral,
 }
 
 impl Expression {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Happy,
         Self::Sad,
         Self::Angry,
@@ -102,12 +121,14 @@ impl Expression {
         Self::Sleepy,
         Self::Wink,
         Self::Thinking,
+        Self::Neutral,
     ];
 
-    /// The face's name on the Echo (`show_emotion`'s `name`).
+    /// The face's name on the Echo (`show_emotion`'s `name`); none for `NEUTRAL`.
     #[must_use]
-    pub fn face(self) -> &'static str {
-        match self {
+    pub fn face(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Neutral => return None,
             Self::Happy => "happy",
             Self::Sad => "sad",
             Self::Angry => "angry",
@@ -118,18 +139,21 @@ impl Expression {
             Self::Sleepy => "sleepy",
             Self::Wink => "wink",
             Self::Thinking => "thinking",
-        }
+        })
     }
 }
 
-/// The empty acknowledgement of a command carried out.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Ack {}
+/// The `expression` claim: the face shown now, `NEUTRAL` when none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ExpressionState {
+    pub value: Expression,
+}
 
-/// `get-surface-response`: the surface the Echo holds, or none (`surfaceId` null).
+/// The `surface` reply claim of every surface command: the surface as the
+/// command left it. With no surface held, `surfaceId` is null.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GetSurfaceResponse {
+pub struct Surface {
     pub surface_id: Option<String>,
     pub visible: bool,
     pub sequence: u64,
@@ -194,10 +218,10 @@ pub struct ComponentDescriptor {
     pub rendering: &'static str,
 }
 
-/// The `generativeUi` registration claim.
+/// The `generative-ui` capability's configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GenerativeUiRegistration {
+pub struct GenerativeUiConfiguration {
     pub catalog_version: &'static str,
     pub catalog_ids: Vec<&'static str>,
     pub max_payload_bytes: usize,
@@ -205,9 +229,58 @@ pub struct GenerativeUiRegistration {
     pub components: Vec<ComponentDescriptor>,
 }
 
-/// The `expression` registration claim.
+impl GenerativeUiConfiguration {
+    /// Inside Port OS's bounds: catalog version 1.0; 1 to 8 catalog ids; a
+    /// payload limit of 1 to 65536 bytes; a display with positive sizes,
+    /// density of at least 0.1 and an inset under half its width; 1 to 32
+    /// components with distinct names of at most 64 characters, rendering
+    /// notes and object schemas.
+    #[must_use]
+    pub fn within_bounds(&self) -> bool {
+        let mut names: Vec<_> = self.components.iter().map(|component| component.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        self.catalog_version == CATALOG_VERSION
+            && (1..=MAX_CATALOG_IDS).contains(&self.catalog_ids.len())
+            && (1..=MAX_PAYLOAD_LIMIT).contains(&self.max_payload_bytes)
+            && self.display.within_bounds()
+            && (1..=MAX_COMPONENTS).contains(&self.components.len())
+            && names.len() == self.components.len()
+            && self.components.iter().all(|component| {
+                (1..=MAX_COMPONENT_NAME).contains(&component.name.chars().count())
+                    && !component.rendering.trim().is_empty()
+                    && component.properties["type"] == "object"
+            })
+    }
+}
+
+impl Display {
+    /// Positive sizes, density of at least 0.1, an inset under half the width.
+    #[must_use]
+    pub fn within_bounds(&self) -> bool {
+        let sizes = [self.width_px, self.height_px, self.width_dp, self.height_dp];
+        let density = f64::from(self.density.px) / f64::from(self.density.dp.max(1));
+        sizes.iter().all(|size| *size > 0)
+            && self.density.dp > 0
+            && density >= MIN_DENSITY
+            && self.safe_area_inset_dp.saturating_mul(2) < self.width_dp
+    }
+}
+
+/// The `facial-expression` capability's configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExpressionRegistration {
+pub struct FacialExpressionConfiguration {
     pub supported_expressions: Vec<Expression>,
+}
+
+impl FacialExpressionConfiguration {
+    /// At least one expression, each listed once.
+    #[must_use]
+    pub fn within_bounds(&self) -> bool {
+        let mut distinct = self.supported_expressions.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        !distinct.is_empty() && distinct.len() == self.supported_expressions.len()
+    }
 }

@@ -308,7 +308,7 @@ impl Presentation {
         }
     }
 
-    #[cfg(test)]
+    /// End the face now (`facial-expression` `NEUTRAL`); the screen returns to the live state.
     pub fn clear_emotion(&self) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.emotion.take().is_some() {
