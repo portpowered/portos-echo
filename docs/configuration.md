@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: active; accepted bridge configuration reference
 ---
 
@@ -491,7 +491,14 @@ Each delegated thread declares its connection namespaces direct in
 `features.code_mode.direct_only_tool_namespaces`, after `web` and `functions`: `mcp__<name>` for every catalog and
 saved device name, and `mcp__codex_apps__<runtimeName>` for the curated connectors (Gmail, Google Calendar, Google
 Drive, Notion), the saved enabled ones and those `app/installed` reports. The match is exact, so a connector
-linked mid-call outside that set gets its tools only from the next call.
+linked mid-call outside that set gets its tools only from the next call. With ChatGPT sign-in the call's start
+writes one `call.apps_declared` trace row: `apps` lists the declared connector namespaces once each, names only and
+spelled as the runner's tool rows spell them (`gmail`, `microsoft_outlook_email`), at most 64, and `count` the total.
+
+A service the user names picks the connector. The bridge's own session guidance, which joins any admitted prompt
+file, tells the voice to delegate a sentence naming an app or service in the user's exact words ("Check my Outlook"
+stays Outlook, not "email"), and the runner to use only that service's tools and to say it is not connected, rather
+than answer from another service, when none of its tools is available.
 
 Disconnecting a device connection removes its entry and its tokens. Disconnecting a ChatGPT connector only turns it
 off on the Echo (`enabled = false`); it stays linked in ChatGPT until it is removed in ChatGPT's settings. The

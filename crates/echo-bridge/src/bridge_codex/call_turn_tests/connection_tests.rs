@@ -179,9 +179,10 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
     api_key.live.mode = echo_config::LiveMode::ApiKey;
     for config in [&chatgpt, &api_key] {
         let signed_in = config.live.mode == echo_config::LiveMode::Chatgpt;
+        let traced = tempfile::tempdir().unwrap();
         let (mut io, mut server) = fixture();
         let client = async {
-            let mut call = Call::new(&mut io);
+            let mut call = trace_call(&mut io, traced.path());
             let options = Options {
                 connections: Some(config),
                 ..options()
@@ -225,5 +226,20 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
             stop(&mut server).await;
         };
         tokio::join!(client, remote);
+        // Names only, as the runner's tool rows spell them, each once: a
+        // wrong-service call shows whether the named one was declared.
+        let text = std::fs::read_to_string(traced.path().join("trace")).unwrap();
+        let rows: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["event"] == "call.apps_declared")
+            .collect();
+        let expected = json!({"apps":["gmail","google_calendar","google_drive","notion","spoof_mail","team_calendar"],
+            "count":6});
+        let fields: Vec<Value> = rows
+            .iter()
+            .map(|row| json!({"apps":row["apps"],"count":row["count"]}))
+            .collect();
+        assert_eq!(fields, if signed_in { vec![expected] } else { vec![] });
     }
 }
