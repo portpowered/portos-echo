@@ -174,9 +174,8 @@ async fn t3_show_emotion_traces_the_name_and_how_long_it_was_asked_for() {
     world.faces.call(&json!({"name":"angry"})).await;
     world.faces.call(&json!({"name":"sad","duration_ms":60_000})).await;
     let rows = rows(&world.trace, "emotion.shown");
-    let fields = |row: &Value| {
-        json!({"name":row["name"],"duration_ms":row["duration_ms"],"requested_ms":row["requested_ms"]})
-    };
+    let fields =
+        |row: &Value| json!({"name":row["name"],"duration_ms":row["duration_ms"],"requested_ms":row["requested_ms"]});
     assert_eq!(
         rows[0],
         json!({"event":"emotion.shown","elapsed_ms":rows[0]["elapsed_ms"],

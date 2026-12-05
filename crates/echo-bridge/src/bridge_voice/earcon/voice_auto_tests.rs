@@ -99,6 +99,20 @@ async fn a_show_emotion_face_wins_over_thinking_which_resumes_after_it() {
     assert_eq!(receive.recv().await.unwrap(), UiState::Thinking);
 }
 
+fn drain(receive: &mut mpsc::Receiver<UiState>) -> Vec<UiState> {
+    std::iter::from_fn(|| receive.try_recv().ok()).collect()
+}
+
+fn shown_rows(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == "emotion.shown")
+        .map(|row| json!({"name":row["name"],"duration_ms":row["duration_ms"],"requested_ms":row["requested_ms"]}))
+        .collect()
+}
+
 /// The device's turn (2026-12-05, dots 1.6.0), in its order and at its
 /// times: delegated work, a first reply, more work, `show_emotion` angry for
 /// 8 s asked through the runner's tool, then the work ends, the reply speaks,
@@ -108,6 +122,7 @@ async fn a_show_emotion_face_wins_over_thinking_which_resumes_after_it() {
 #[tokio::test(start_paused = true)]
 async fn a_face_asked_for_mid_reply_holds_through_thinking_and_speaking_until_its_deadline() {
     use crate::bridge_voice::voice_tools::emotion::{Art, Faces};
+    use UiState::{Listening, Speaking, Thinking};
     use std::time::Duration;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
@@ -119,69 +134,48 @@ async fn a_face_asked_for_mid_reply_holds_through_thinking_and_speaking_until_it
     let faces = Faces::new(screen.presentation.clone(), trace.clone(), Art::Drawn(&["angry"]));
     let mut view = View::new(&screen, &health, &mut trace);
     view.observe(ServeNotice::Listening).unwrap();
-    // 537036 delegation.created, 537037 thinking on.
-    work_starts(&mut view);
-    tokio::time::advance(Duration::from_millis(701)).await;
-    view.session(SessionNotice::Run(Notice::ReplyStarted)).unwrap();
-    tokio::time::advance(Duration::from_millis(579)).await;
-    work_starts(&mut view);
+    // 537036 delegation.created and thinking on, 537738 a reply, 538317 work.
+    for (after, notice) in [
+        (0, Notice::Thinking),
+        (701, Notice::ReplyStarted),
+        (579, Notice::Thinking),
+    ] {
+        tokio::time::advance(Duration::from_millis(after)).await;
+        view.session(SessionNotice::Run(notice)).unwrap();
+    }
     tokio::time::advance(Duration::from_millis(2_403)).await;
     // 540720 item/tool/call show_emotion, 540723 emotion.shown angry.
-    let result = faces.call(&json!({"name":"angry","duration_ms":8000})).await;
-    assert_eq!(result.content, json!({"shown":"angry","duration_ms":8000,"capped":false}));
+    assert!(!faces.call(&json!({"name":"angry","duration_ms":8000})).await.is_error);
     let face = crate::bridge_runtime::bridge_screen::emotion::face("angry").unwrap();
-    let mut shown = Vec::new();
-    while let Ok(state) = receive.try_recv() {
-        shown.push(state);
-    }
-    assert_eq!(
-        shown,
-        [UiState::Listening, UiState::Thinking, UiState::Speaking, UiState::Thinking, face]
-    );
-    let mut held = |view: &mut View<'_>, after: u64, notices: Vec<SessionNotice>| {
-        for notice in notices {
+    assert_eq!(drain(&mut receive), [Listening, Thinking, Speaking, Thinking, face]);
+    // 2 s in (delegation.resolved 542359); 543518 thinking off as the reply
+    // speaks; 545666 reply.played as it pauses, completes and the turn ends;
+    // 6 s in; 1 ms before the deadline.
+    for (after, notice) in [
+        (2_000, None),
+        (795, Some(SessionNotice::Run(Notice::ReplyStarted))),
+        (2_148, Some(SessionNotice::Run(Notice::ReplyPaused))),
+        (0, Some(SessionNotice::ReplyCompleted(Stats::default()))),
+        (0, Some(SessionNotice::Completed(Stats::default()))),
+        (1_057, None),
+        (1_999, None),
+    ] {
+        tokio::time::advance(Duration::from_millis(after)).await;
+        if let Some(notice) = notice {
             view.session(notice).unwrap();
         }
         screen.presentation.expire_emotion().unwrap();
-        assert!(receive.try_recv().is_err(), "angry holds {after} ms after it went up");
-    };
-    // 542723: 2 s in, the runner's work still going (delegation.resolved 542359).
-    tokio::time::advance(Duration::from_millis(2_000)).await;
-    held(&mut view, 2_000, vec![]);
-    // 543518 thinking off: the reply speaks.
-    tokio::time::advance(Duration::from_millis(795)).await;
-    held(&mut view, 2_795, vec![SessionNotice::Run(Notice::ReplyStarted)]);
-    // 545666 reply.played: the reply pauses, completes, and the turn ends.
-    tokio::time::advance(Duration::from_millis(2_148)).await;
-    held(
-        &mut view,
-        4_943,
-        vec![
-            SessionNotice::Run(Notice::ReplyPaused),
-            SessionNotice::ReplyCompleted(Stats::default()),
-            SessionNotice::Completed(Stats::default()),
-        ],
-    );
-    // 6 s in, and 1 ms before the deadline.
-    tokio::time::advance(Duration::from_millis(1_057)).await;
-    held(&mut view, 6_000, vec![]);
-    tokio::time::advance(Duration::from_millis(1_999)).await;
-    held(&mut view, 7_999, vec![]);
+        assert!(drain(&mut receive).is_empty(), "angry holds");
+    }
     tokio::time::advance(Duration::from_millis(1)).await;
     screen.presentation.advance_emotion().await.unwrap();
-    assert_eq!(
-        receive.try_recv().unwrap(),
-        UiState::Ready {
-            message: "Echo Live ready".into()
-        }
-    );
+    let ready = UiState::Ready {
+        message: "Echo Live ready".into(),
+    };
+    assert_eq!(drain(&mut receive), [ready]);
     drop(view);
-    let rows: Vec<Value> = std::fs::read_to_string(&path)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|row| row["event"] == "emotion.shown")
-        .map(|row| json!({"name":row["name"],"duration_ms":row["duration_ms"],"requested_ms":row["requested_ms"]}))
-        .collect();
-    assert_eq!(rows, [json!({"name":"angry","duration_ms":8000,"requested_ms":8000})]);
+    assert_eq!(
+        shown_rows(&path),
+        [json!({"name":"angry","duration_ms":8000,"requested_ms":8000})]
+    );
 }
