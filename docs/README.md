@@ -73,6 +73,7 @@ status: active; documentation index
 - [Connections: MCP servers on the Echo, set up by voice](design/2026-12-02-mcp-connections.md)
 - [Every Echo capability as a Port OS endpoint command](design/2026-12-05-endpoint-commands.md)
 - [The look rubric for new screens](design/look-rubric.md)
+- [The A2UI render checklist](design/a2ui-render-checklist.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
 
 ## Checking documentation

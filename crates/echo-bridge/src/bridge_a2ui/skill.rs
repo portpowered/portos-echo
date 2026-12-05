@@ -65,7 +65,7 @@ aloud as well; the screen adds to the voice, it never replaces it.
 `createSurface.metadata.extensions.echo_placement` says where the surface sits:
 
 - `\"side\"`: short things, such as a weather card, the top three emails, a few events or a
-  to-do list. The card takes the right-side slot and the face stays full size on the left.
+  to-do list. The card takes the right-side slot, over the face, which stays as it is.
   Up to five compact rows fit.
 - `\"full\"`: long lists, tables, an email's body, a page, or when the user asks to see
   everything. The face shrinks to a badge in the corner.
@@ -131,6 +131,54 @@ Search the web for pages about the subject, then take each page's `og:image` (or
 Use only `https:` picture URLs that load directly as an image; skip logos, icons and
 thumbnails smaller than about 600 px. Four to eight pictures are usually enough.
 
+## Pictures in a list
+
+Put an `Image` on a list's items only when the user asks for pictures or the results you
+already have carry real image URLs (such as web.run `image_query`); never invent a URL, and
+leave the picture out of an item that has none.
+
+Every item with a picture has this one shape: a `Row` of the `Image` first, then a `Column`
+of two `Text`s, the name (`strong`) and one short detail (`caption`, under 60 characters:
+the kind, the distance, the price or the source). The screen draws it like a video app's
+\"Up next\" list: the picture a 16:9 thumbnail at the left, the name and the detail beside it.
+Never put the `Image` above its words, in a `Card` of its own or alone in a `Row`, and never
+a paragraph under it. One item is exactly these five components, in a `List` template:
+
+```json
+{\"id\":\"pick\",\"component\":\"Button\",\"child\":\"pickRow\",
+  \"action\":{\"event\":{\"name\":\"pick\",\"context\":{\"name\":{\"@path\":\"name\"}}}}},
+{\"id\":\"pickRow\",\"component\":\"Row\",\"children\":[\"pickImage\",\"pickText\"]},
+{\"id\":\"pickImage\",\"component\":\"Image\",\"url\":{\"@path\":\"image\"},
+  \"description\":{\"@path\":\"name\"}},
+{\"id\":\"pickText\",\"component\":\"Column\",\"children\":[\"pickName\",\"pickDetail\"]},
+{\"id\":\"pickName\",\"component\":\"Text\",\"variant\":\"strong\",\"text\":{\"@path\":\"name\"}},
+{\"id\":\"pickDetail\",\"component\":\"Text\",\"variant\":\"caption\",\"text\":{\"@path\":\"detail\"}}
+```
+
+A side list of two or more items with pictures fills the right side to the bottom and
+scrolls, so keep it on the side however long. The whole surface:
+
+```json
+[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"picks\",
+  \"catalogId\":\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\",
+  \"metadata\":{\"extensions\":{\"echo_placement\":\"side\"}},
+  \"dataModel\":{\"title\":\"Lunch picks\",\"items\":[{\"name\":\"Noodle bar\",
+    \"detail\":\"Noodles · 5 min walk\",\"image\":\"https://example.org/noodles.jpg\"}]},
+  \"components\":[
+    {\"id\":\"root\",\"component\":\"Column\",\"children\":[\"title\",\"items\"]},
+    {\"id\":\"title\",\"component\":\"Text\",\"variant\":\"h3\",\"text\":{\"@path\":\"/title\"}},
+    {\"id\":\"items\",\"component\":\"List\",\"children\":{\"path\":\"/items\",\"componentId\":\"pick\"}},
+    {\"id\":\"pick\",\"component\":\"Button\",\"child\":\"pickRow\",
+      \"action\":{\"event\":{\"name\":\"pick\",\"context\":{\"name\":{\"@path\":\"name\"}}}}},
+    {\"id\":\"pickRow\",\"component\":\"Row\",\"children\":[\"pickImage\",\"pickText\"]},
+    {\"id\":\"pickImage\",\"component\":\"Image\",\"url\":{\"@path\":\"image\"},
+      \"description\":{\"@path\":\"name\"}},
+    {\"id\":\"pickText\",\"component\":\"Column\",\"children\":[\"pickName\",\"pickDetail\"]},
+    {\"id\":\"pickName\",\"component\":\"Text\",\"variant\":\"strong\",\"text\":{\"@path\":\"name\"}},
+    {\"id\":\"pickDetail\",\"component\":\"Text\",\"variant\":\"caption\",
+      \"text\":{\"@path\":\"detail\"}}]}}]
+```
+
 ## WebVideo
 
 A YouTube video in its embed player: `{\"component\":\"WebVideo\",\"provider\":\"youtube\",
@@ -164,15 +212,14 @@ event's time and title.
 ### Top items
 
 A short list on the side: three to five tiles, each a `Card` with an icon, a bold title
-that ends in "…" when it is too long, and one quieter line such as the sender, the time or
-the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
+(up to two lines with three tiles or fewer, one in a longer list, then "…"), and one
+quieter line such as the sender, the time or the place. `title` names the list ("Top emails", "Today", "To do"). Keep each title
 short, a subject or an event's name; no body text and no previews.
 
-The screen has no icon font, so a named `Icon` draws as a word: use an `svgPath`. Mail is
-the path below; for events use
-`M17 12h-5v5h5v-5zM16 1v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-1V1h-2zm3 18H5V8h14v11z`
-and for tasks or results
-`M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-8 8z`.
+A named `Icon` draws as an outline (`mail`, `event`, `calendarToday`, `locationOn`, `person`
+and the like); a name the screen has none for draws nothing. The tile's icon says what the item
+is: mail is the path below; for events use the name `event`, for places `locationOn`. Never put a
+check mark on a list row or a card: it reads as done. Use a picture, a meaningful icon, or none.
 
 ```json
 [{"version":"1.0","createSurface":{"surfaceId":"top",
@@ -331,9 +378,9 @@ impl A2ui {
     pub(crate) fn skill(&self) -> ScreenSkill {
         let maps = self.maps_offered();
         let description = if maps {
-            "How to use the Echo's screen: layout, Gallery, WebVideo, Map, finding pictures, and recipes for emails, pages and calendars. Read before the first screen_render."
+            "How to use the Echo's screen: layout, Gallery, WebVideo, Map, finding pictures, pictures in a list, and recipes for emails, pages and calendars. Read before the first screen_render."
         } else {
-            "How to use the Echo's screen: layout, Gallery, WebVideo, finding pictures, and recipes for emails, pages and calendars. Read before the first screen_render."
+            "How to use the Echo's screen: layout, Gallery, WebVideo, finding pictures, pictures in a list, and recipes for emails, pages and calendars. Read before the first screen_render."
         };
         let mut body = String::from(SCREEN);
         body.push_str(RECIPES);

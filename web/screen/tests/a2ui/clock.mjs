@@ -121,8 +121,13 @@ test("a2ui clock: the page's own clock hides while a surface is open when no pac
     await rendered(page);
     const shown = await look(page, parts);
     assert.equal(shown.parts[0][0], "hidden");
-    // The surface reaches into the bottom edge the clock held.
-    assert.equal(meets(rest.boxes[0], shown.surface), true);
+    // The clock held the bottom edge; the surface stops above the captions
+    // band there (106 px from the bottom while captions are on), and the
+    // clock still steps aside.
+    assert.equal(
+        shown.surface.y + shown.surface.height,
+        page.viewportSize().height - 106,
+    );
     await page.clock.runFor(120_000);
     await close(page);
     assert.deepEqual((await look(page, parts)).parts, [
