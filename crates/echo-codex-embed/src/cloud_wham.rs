@@ -73,7 +73,8 @@ impl Wham {
         if let Some(connected) = slot.as_ref() {
             return Ok(Arc::clone(connected));
         }
-        let connected = Arc::new(connect(&self.home, self.base_url.as_deref()).await?);
+        // Boxed: building the config and auth manager is a ~22 KB future.
+        let connected = Arc::new(Box::pin(connect(&self.home, self.base_url.as_deref())).await?);
         *slot = Some(Arc::clone(&connected));
         Ok(connected)
     }
