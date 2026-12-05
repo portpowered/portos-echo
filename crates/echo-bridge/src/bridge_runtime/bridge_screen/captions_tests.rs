@@ -46,14 +46,16 @@ const SPOKEN: &str = "Zebrafish-synthetic-caption-7 swims.";
 const SPOKEN_JA: &str = "今日は家で寿司を食べます。";
 const JA_WORDS: [&str; 10] = ["今日", "家", "寿司", "食べ", "きょう", "いえ", "すし", "た", "は", "を"];
 
+/// Yield to the caption task until the screen has `count` events. The tests
+/// run on a paused clock, so this counts turns rather than time.
 async fn until(sink: &Sink, count: usize) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while sink.count() < count {
-            tokio::task::yield_now().await;
+    for _ in 0..10_000 {
+        if sink.count() >= count {
+            return;
         }
-    })
-    .await
-    .unwrap();
+        tokio::task::yield_now().await;
+    }
+    panic!("the screen has {} events, not {count}", sink.count());
 }
 
 /// An English reply, then a Japanese one that closes the first one's row.
@@ -97,7 +99,7 @@ fn row_has(row: &serde_json::Value, expected: &serde_json::Value) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_task_shows_handed_text_and_writes_one_text_free_row_per_reply() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace.jsonl");
@@ -196,7 +198,7 @@ fn never_hidden(sink: &Sink) {
 
 /// The task lags behind mute, the hand-off of what is said while muted and
 /// unmute: those words never show, and the words after them do.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn words_handed_while_muted_never_show_when_the_task_lags_behind_unmute() {
     let (_directory, _path, trace) = quiet_trace();
     let sink = Sink::default();
@@ -220,7 +222,7 @@ async fn words_handed_while_muted_never_show_when_the_task_lags_behind_unmute() 
 
 /// The task applies the mute, then lags behind the hand-off of the muted
 /// words and the unmute, whichever input it wakes on first.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_unmute_seen_before_the_muted_hand_off_never_shows_the_muted_words() {
     for _ in 0..16 {
         let (_directory, _path, trace) = quiet_trace();
@@ -249,7 +251,7 @@ async fn an_unmute_seen_before_the_muted_hand_off_never_shows_the_muted_words() 
 
 /// The pacer may hold what is said while muted until after the unmute: those
 /// words never show even though their audio is handed with the face shown.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn words_said_while_muted_never_show_when_their_audio_is_handed_after_unmute() {
     let (_directory, _path, trace) = quiet_trace();
     let sink = Sink::default();
@@ -285,7 +287,7 @@ async fn words_said_while_muted_never_show_when_their_audio_is_handed_after_unmu
 /// Mute's clear reaches a screen that is busy when it is sent: the task
 /// waits for the screen, the voice path never does, and nothing counts as
 /// dropped.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_clear_sent_while_the_screen_is_busy_arrives_once_it_is_free() {
     let (_directory, path, trace) = quiet_trace();
     let sink = Sink::default();
