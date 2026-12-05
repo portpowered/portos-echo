@@ -1,11 +1,11 @@
 /* The open A2UI surface (design 2026-12-02-a2ui-screen.md, section 4.3).
    The page sets its rectangle (place.ts). On the side (owner 2026-12-05) it
-   takes the pack's right-side card slot over the face, which stays where and
-   as large as it is, and its close button sits outside it, under the gear;
-   on the whole screen the face shrinks to a badge in the top-left corner. A
-   picture, video or map takes the whole screen instead (the last rules). The
-   pack's colours arrive as the A2UI custom properties on .pack-surface; text
-   is at least 20 px, titles 28 px. */
+   runs from 45% of the width to the right-edge column, over part of the face,
+   which stays where and as large as it is; its close button sits in its
+   header row, under the gear. On the whole screen the face shrinks to a
+   badge in the top-left corner. A picture, video or map takes the whole
+   screen instead (the last rules). The pack's colours arrive as the A2UI
+   custom properties on .pack-surface; text is at least 20 px, titles 28 px. */
 .pack-surface {
     --a2ui-color-background: #101827;
     --a2ui-color-on-background: #eef3ff;
@@ -56,6 +56,8 @@
     font-size: var(--a2ui-font-size);
     text-align: start;
     pointer-events: auto;
+    /* place.ts sizes it: above the captions band while they are on. */
+    max-height: none;
 }
 .pack-surface[hidden] {
     display: none;
@@ -75,14 +77,6 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-}
-/* A text surface keeps its words above the captions strip's reserved band,
-   the bottom 120 px of the page: its scroll area ends there. The surface
-   box, 114 px from the top, is held to 100dvh - 200px by the page's section
-   rule (screen.css), so it ends 86 px above the bottom edge; inside its 2 px
-   border and 16 px of padding, 16 px more reach the band. */
-.pack-surface:not(:has(echo-gallery, echo-web-video, echo-map)) > a2ui-surface {
-    margin-bottom: 16px;
 }
 .pack-surface .a2ui-text-caption em {
     font-style: normal;
@@ -128,6 +122,15 @@
     border-radius: 12px;
     z-index: 3 !important;
 }
+/* On the whole screen tiles sit a little closer, and a tile's lines too, so
+   the Top items recipe's tiles fit above the captions band with nothing cut
+   off (owner 2026-12-05, after the Echo); a longer list scrolls. */
+.pack-surface[data-placed="full"] {
+    --a2ui-card-margin: 4px 8px;
+}
+.pack-surface[data-placed="full"] .a2ui-card {
+    --a2ui-column-gap: 2px;
+}
 /* While a surface is open the clock and the date step aside (owner
    2026-12-04): the pack's and the page's own, on every pack. They keep their
    boxes and keep ticking, so they are back at once, with the current time,
@@ -148,9 +151,8 @@
    the captions band and three leave no empty space under them. A tile's
    lines sit close (1.2) and are cut sideways only, so no descender is
    clipped; with three tiles or fewer a title takes up to two lines, in a
-   longer list one (owner follow-up 2026-12-05). The close button is outside
-   the card, so nothing inside keeps clear of it: a picture spans the card's
-   width, with no empty column beside it. */
+   longer list one (owner follow-up 2026-12-05). The close button has a
+   header row of its own (below), so nothing under it keeps clear of it. */
 .pack-surface[data-placed="side"] {
     --a2ui-card-margin: 0;
     --a2ui-card-padding: 4px 14px;
@@ -164,11 +166,6 @@
     --a2ui-icon-size: 32px;
     --a2ui-icon-color: var(--a2ui-text-caption-color);
     padding: 12px;
-}
-/* The slot itself ends above the captions band (place.ts), so a side card
-   keeps no margin under its words. */
-.pack-surface[data-placed="side"] > a2ui-surface {
-    margin-bottom: 0;
 }
 .pack-surface[data-placed="side"] .a2ui-card {
     --a2ui-column-gap: 0;
@@ -205,15 +202,64 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
-/* On the side the close button is outside the card (owner 2026-12-05): in
-   the right-edge column, centred under the gear, level with the card's top,
-   so it never covers the card's content. The card ends a GAP short of the
-   column (place.ts). It keeps the whole-screen button's 52 px. Fixed, it
-   leaves the card's clip; it is still the card's, hidden with it. */
+/* Four or five tiles sit a little closer, so five still fit the slot above
+   the captions band under the header row: 386 of its 398 px on the Echo. */
+.pack-surface[data-placed="side"] .a2ui-list:has(> :nth-child(4)) {
+    --a2ui-list-gap: 4px;
+    --a2ui-card-padding: 2px 14px;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-list:has(> :nth-child(4))
+    a2ui-card
+    a2ui-basic-row
+    > a2ui-basic-text
+    > .a2ui-text {
+    line-height: 1.1;
+}
+/* A side card's header row (owner 2026-12-05): its top 52 px hold only the
+   close button, at their right, so the card keeps the slot's whole width and
+   no part ever lies under the button. The card ends on the right-edge
+   column's edge (place.ts), so a 44 px button 12 px inside the padding box
+   is centred under the gear: 948 - 2 - 12 - 22 = 912 on the Echo. */
+.pack-surface[data-placed="side"] {
+    padding-top: 52px;
+}
 .pack-surface[data-placed="side"] > .surface-close {
-    position: fixed;
-    top: calc(var(--corner-top) + var(--corner-size) + 12px);
-    right: calc(var(--corner-edge) + (var(--corner-size) - 52px) / 2);
+    top: 4px;
+    right: calc(var(--corner-size) / 2 - 22px - 2px);
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    font-size: 28px;
+}
+/* A picture on a side card (owner 2026-12-05) is at most as tall as the
+   slot leaves it, under the header row and the words above it, and sits
+   centred across the card. The column hands the picture what is left, so the
+   card fits its slot and stays on the side. */
+.pack-surface[data-placed="side"]
+    > a2ui-surface:has(> a2ui-basic-column > a2ui-image) {
+    display: flex;
+    flex-direction: column;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column:has(> a2ui-image) {
+    flex: 0 1 auto;
+    min-height: 0;
+}
+.pack-surface[data-placed="side"] a2ui-basic-column > a2ui-image {
+    display: flex;
+    flex: 0 1 auto;
+    justify-content: center;
+    min-height: 0;
+}
+.pack-surface[data-placed="side"] a2ui-basic-column > a2ui-image > img {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 100%;
+    min-height: 0;
+    object-fit: contain;
 }
 /* A picture, a video or a map takes the whole screen (owner request
    2026-12-04). While one of our catalog's full-bleed components is the open

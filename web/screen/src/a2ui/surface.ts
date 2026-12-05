@@ -8,7 +8,6 @@
 import {
     MessageProcessor,
     STRICT_VALIDATION,
-    type OutboundMessageListener,
     type SurfaceModel,
 } from "@a2ui/web_core";
 import { injectBasicCatalogStyles } from "@a2ui/web_core/catalogs/basic/v1";
@@ -16,28 +15,25 @@ import { injectBasicCatalogStyles } from "@a2ui/web_core/catalogs/basic/v1";
 import "@a2ui/lit";
 import type { A2uiSurface } from "@a2ui/lit";
 import type { UiState } from "../model";
-import { settingsUrl } from "../settings/api";
 import type { StreamEvents } from "../transport";
 import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
-import {
-    asked,
-    capture,
-    glide,
-    measure,
-    placer,
-    reveal,
-    type Before,
-    type Placed,
-    type Placing,
-} from "./place";
+import { capture, glide, reveal, type Before } from "./motion";
+import { asked, measure, placer, type Placed, type Placing } from "./place";
 import { screenCatalog } from "./text";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
+import {
+    VERSION,
+    a2uiActions,
+    a2uiSettings,
+    captionsOn,
+    wire,
+    type Body,
+} from "./wire";
 
 export const EVENT = "a2ui";
-const VERSION = "1.0";
 /** Error codes the page sends besides A2UI's own (contract `a2ui::page`). */
 export const RENDER_FAILED = "RENDER_FAILED";
 export const EMBED_REFUSED = "EMBED_REFUSED";
@@ -63,102 +59,6 @@ const SCROLLS: Record<string, number> = {
 };
 /** A scroll is reported at once, then at most this often while it goes on. */
 const SCROLL_REPORT_MS = 5000;
-
-/** The events URL with the A2UI opt-in, as `mouth=1` opts into lip sync. */
-export function a2uiEvents(events: string): string {
-    const url = new URL(events);
-    url.searchParams.set("a2ui", "1");
-    return url.href;
-}
-
-/** `/a2ui/actions` beside the paired actions URL, with the same pairing. */
-export function a2uiActions(actions: string): string {
-    const url = new URL(actions);
-    url.pathname = "/a2ui/actions";
-    return url.href;
-}
-
-/** How long a surface waits to hear whether captions are on before it is
- *  placed as if they were. */
-const CAPTIONS_WAIT_MS = 1000;
-
-/**
- * Whether the agent's speech captions are on: the bridge's Settings
- * (`screen.captions`, settings v2). On unless the bridge says off with no
- * restart pending, so a change not yet applied, an older bridge, a refused
- * read or a slow one keep the side card above the captions band.
- */
-export async function captionsOn(actions: string): Promise<boolean> {
-    try {
-        const response = await fetch(settingsUrl(actions, "", 2));
-        if (response.status !== 200) return true;
-        const body = (await response.json()) as {
-            restart_pending?: unknown;
-            settings?: { screen?: { captions?: unknown } };
-        };
-        return (
-            body.restart_pending !== false ||
-            body.settings?.screen?.captions !== false
-        );
-    } catch {
-        return true;
-    }
-}
-
-/** `/a2ui/settings` beside it: the page's Maps key, for a paired page only. */
-export function a2uiSettings(actions: string): string {
-    const url = new URL(actions);
-    url.pathname = "/a2ui/settings";
-    return url.href;
-}
-
-type Outbound = Parameters<OutboundMessageListener>[0];
-type Body = Record<string, unknown>;
-
-/** Only the fields the contract reads; anything else would be refused. */
-function pick(source: object, keys: string[]): Body {
-    const body: Body = {};
-    for (const key of keys) {
-        const value = (source as Body)[key];
-        if (value !== undefined) body[key] = value;
-    }
-    return body;
-}
-
-/** The message as the bridge reads it, or none for what it refuses. */
-export function wire(message: Outbound): Body | undefined {
-    if ("action" in message)
-        return {
-            version: VERSION,
-            action: pick(message.action, [
-                "name",
-                "surfaceId",
-                "sourceComponentId",
-                "timestamp",
-                "context",
-                "userMessage",
-                "metadata",
-            ]),
-        };
-    if ("error" in message)
-        return {
-            version: VERSION,
-            error: pick(message.error, [
-                "code",
-                "message",
-                "surfaceId",
-                "path",
-                "functionCallId",
-            ]),
-        };
-    if ("rendererFunctionResponse" in message)
-        return {
-            version: VERSION,
-            rendererFunctionResponse: message.rendererFunctionResponse,
-        };
-    // callAgentFunction is refused in the first cut.
-    return undefined;
-}
 
 /** Scroll the open surface by one panel height; true when it moved. */
 function scrollPanel(node: HTMLElement, direction: number): boolean {
@@ -242,12 +142,7 @@ export function mountA2ui(
     let captions = true;
     let heard: Promise<void> | undefined;
     function hear(): Promise<void> {
-        heard ??= Promise.race([
-            captionsOn(actions),
-            new Promise<boolean>((done) =>
-                setTimeout(done, CAPTIONS_WAIT_MS, true),
-            ),
-        ]).then((on) => {
+        heard ??= captionsOn(actions).then((on) => {
             captions = on;
         });
         return heard;

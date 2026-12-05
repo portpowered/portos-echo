@@ -1,8 +1,8 @@
 // A2UI surfaces on the side (owner 2026-12-05; design
-// 2026-12-02-a2ui-screen.md, 4.3): a short card takes the pack's right-side
-// card slot over the face, which stays as it is, with its close button
-// outside it, under the gear; one that overflows the slot moves to the whole
-// screen. Its parts enter one by one, top to bottom; on an update
+// 2026-12-02-a2ui-screen.md, 4.3): a short card runs from 45% of the width
+// to the right-edge column, over the face, which stays as it is, with its
+// close button in its header row, under the gear; one that overflows the
+// slot moves to the whole screen. Its parts enter one by one, top to bottom; on an update
 // only the new parts enter. A face (an emote) no longer hides the card. The
 // skill's Top items recipe is rendered as written at the Echo's 960x600.
 // Entry is checked by each part's animation timing, never by waiting.
@@ -214,7 +214,7 @@ const stageBox = (page) =>
         return [x, y, width, height].map(Math.round);
     });
 
-test("a2ui side: the Top items recipe lies in the side slot over the unchanged face, the close button under the gear, tiles in one by one", async (t) => {
+test("a2ui side: the Top items recipe lies in the side slot over the unchanged face, the close button in its header row under the gear, tiles in one by one", async (t) => {
     const page = await sidePage(t);
     const face = await stageBox(page);
     const items = structuredClone(ITEMS.slice(0, 3));
@@ -223,30 +223,36 @@ test("a2ui side: the Top items recipe lies in the side slot over the unchanged f
     await rendered(page);
     const shown = await look(page);
     assert.deepEqual(await reports(page, "echo.placed"), [
-        { placement: "side", surface_w: 288, surface_h: shown.surface[3] },
+        { placement: "side", surface_w: 516, surface_h: shown.surface[3] },
     ]);
     assert.equal(shown.placed, "side");
     assert.equal(shown.side, true);
-    // The gear and the close button share the right-edge column (876..948);
-    // the slot runs from the card slot's 60% to a 12 px gap short of it,
-    // from under the gear's row (12 + 72 + 12). The card is as tall as its
-    // tiles, inside its 12 px padding and 2 px border, and no taller than
-    // the slot, which ends 106 px above the bottom with captions on: its
-    // words end above the 120 px captions band.
+    // The slot runs from 45% of the width (432) to the right edge of the
+    // gear's column (876..948), from under the gear's row (12 + 72 + 12);
+    // the card takes its whole width. The card is as tall as its tiles,
+    // inside its 12 px padding and 2 px border, and no taller than the
+    // slot, which ends 106 px above the bottom with captions on: its words
+    // end above the 120 px captions band.
     assert.deepEqual(shown.gear, [876, 12, 72, 72]);
-    assert.deepEqual(shown.surface.slice(0, 3), [576, 96, 288]);
+    const [x, y, width] = shown.surface;
+    assert.ok(Math.abs(x - 432) <= 1, `card x ${x}`);
+    assert.equal(y, 96);
+    assert.equal(x + width, 876 + 72);
     assert.equal(shown.slotBottom, 600 - 106);
     assert.ok(shown.words <= 480, `words end at ${shown.words}`);
     assert.equal(await under(page), 14);
     assert.ok(shown.surface[3] < 398, `card height ${shown.surface[3]}`);
-    // The close button: outside the card and every part, centred under the
-    // gear, level with the card's top, as large a target as before.
-    assert.deepEqual(shown.close, [886, 96, 52, 52]);
-    assert.equal(meet(shown.close, shown.surface), false);
-    for (const part of shown.parts)
-        assert.equal(meet(shown.close, part), false);
+    // The close button: 44 px, in the card's header row, centred under the
+    // gear; once every part has entered, it meets none, and every part
+    // starts below it.
+    assert.deepEqual(shown.close, [890, 102, 44, 44]);
     const centre = ([x, , width]) => x + width / 2;
     assert.ok(Math.abs(centre(shown.close) - centre(shown.gear)) <= 1);
+    await under(page);
+    const { parts } = await look(page);
+    for (const part of parts) assert.equal(meet(shown.close, part), false);
+    const first = Math.min(...parts.map(([, top]) => top));
+    assert.ok(shown.close[1] + shown.close[3] <= first, `first part ${first}`);
     // The face is exactly where, and as large as, it was with no card.
     assert.deepEqual(shown.stage, face);
     // With three tiles a long title takes two lines, then ends in "…".
@@ -295,6 +301,118 @@ test("a2ui side: five tiles still fit the side slot at 960x600, a long title kee
             ];
         }),
         ["ellipsis", true],
+    );
+});
+
+// Three emails as the Echo shows them (u25, 2026-12-05): titles of about 40
+// characters, which take two lines in a short list, and a long meta line.
+const REAL = [
+    {
+        title: "Your weekly digest from the design team!",
+        detail: "Gmail · design-team@example.com · Thursday 9:41 AM",
+    },
+    {
+        title: "Reminder: dentist appointment tomorrow",
+        detail: "Gmail · Riverside Dental Clinic · Yesterday 4:12 PM",
+    },
+    {
+        title: "Invoice 2024-118 for the garden service",
+        detail: "Gmail · Green Thumb Landscaping Co. · Monday",
+    },
+];
+
+/** The card's content box and its last part's bottom, once all is in. */
+const inside = (page) =>
+    page.evaluate(() => {
+        for (const animation of document.getAnimations()) animation.finish();
+        const surface = document.querySelector(".pack-surface");
+        const style = getComputedStyle(surface);
+        const box = surface.getBoundingClientRect();
+        const px = (name) => Number.parseFloat(style.getPropertyValue(name));
+        const parts = surface.querySelectorAll("a2ui-card, h3, .a2ui-text");
+        return {
+            top: Math.round(
+                box.top + px("border-top-width") + px("padding-top"),
+            ),
+            bottom: Math.round(
+                box.bottom - px("border-bottom-width") - px("padding-bottom"),
+            ),
+            card: Math.round(box.bottom),
+            last: Math.round(
+                Math.max(
+                    ...[...parts].map(
+                        (part) => part.getBoundingClientRect().bottom,
+                    ),
+                ),
+            ),
+        };
+    });
+
+test("a2ui side: three real-length emails stay on the side with captions on", async (t) => {
+    const page = await sidePage(t);
+    const message = top(REAL);
+    message.createSurface.dataModel.title = "Gmail · Top priorities";
+    await a2ui(page, message);
+    await rendered(page);
+    assert.deepEqual(await placements(page), ["side"]);
+    const shown = await look(page);
+    assert.deepEqual(shown.lines, [2, 2, 2]);
+    assert.equal(shown.fits, true);
+    const box = await inside(page);
+    assert.ok(box.last <= box.bottom, `last part ${box.last} in ${box.bottom}`);
+});
+
+test("a2ui side: on the whole screen the card ends above the captions band and its last part is inside it", async (t) => {
+    const page = await sidePage(t);
+    const message = top(REAL, "full");
+    message.createSurface.dataModel.title = "Gmail · Top priorities";
+    await a2ui(page, message);
+    await rendered(page);
+    assert.deepEqual(await placements(page), ["full"]);
+    const box = await inside(page);
+    assert.equal(box.card, 600 - 106);
+    assert.ok(box.last <= box.bottom, `last part ${box.last} in ${box.bottom}`);
+    assert.ok(box.bottom <= 480, `content ends at ${box.bottom}`);
+});
+
+test("a2ui side: a picture is held to the slot and centred across the card", async (t) => {
+    const page = await sidePage(t);
+    const picture =
+        "data:image/svg+xml," +
+        encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>',
+        );
+    await a2ui(page, {
+        createSurface: {
+            surfaceId: "pic",
+            catalogId:
+                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            metadata: { extensions: { echo_placement: "side" } },
+            components: [
+                { id: "root", component: "Column", children: ["t", "i"] },
+                { id: "t", component: "Text", variant: "h3", text: "A field" },
+                { id: "i", component: "Image", url: picture, fit: "contain" },
+            ],
+        },
+    });
+    await rendered(page);
+    assert.deepEqual(await placements(page), ["side"]);
+    const [card, image] = await page.evaluate(() => {
+        for (const animation of document.getAnimations()) animation.finish();
+        return [".pack-surface", ".pack-surface img"].map((selector) => {
+            const box = document
+                .querySelector(selector)
+                .getBoundingClientRect();
+            return [box.x, box.y, box.width, box.bottom].map(Math.round);
+        });
+    });
+    // Shorter than its 300 px, inside the card's padding, its middle the
+    // card's middle.
+    assert.ok(image[3] - image[1] < 300, `${image}`);
+    assert.ok(image[3] <= card[3] - 14, `${image} in ${card}`);
+    assert.ok(
+        Math.abs(image[0] + image[2] / 2 - (card[0] + card[2] / 2)) <= 1,
+        `${image} in ${card}`,
     );
 });
 
@@ -403,7 +521,7 @@ test("a2ui side: a face no longer hides the card, on the side or over the badge"
 
 test("a2ui side: an update glides: a removed tile folds away in place, the tiles that stay move, the card's height follows", async (t) => {
     const page = await sidePage(t);
-    await a2ui(page, top(ITEMS.slice(0, 4)));
+    await a2ui(page, top(ITEMS));
     await rendered(page);
     const tiles = () =>
         page.evaluate(() => {
@@ -418,8 +536,9 @@ test("a2ui side: an update glides: a removed tile folds away in place, the tiles
             };
         });
     const old = await tiles();
-    // Three tiles, the first with a long title: it takes two lines, so the
-    // two below it move down; the fourth goes; the card changes height.
+    // Three tiles, the first with a long title: it takes two lines, and a
+    // short list sits less close, so the two below it move down; the fourth
+    // and the fifth go; the card gets shorter.
     await a2ui(page, {
         updateDataModel: {
             surfaceId: "top",
@@ -507,8 +626,8 @@ test("a2ui side: full stays whole-screen", async (t) => {
 });
 
 // The Echo's dots pack names its card slots at 70%: 276 px of the 960, too
-// narrow for a card (no_slot on the device, 2026-12-05). The side slot starts
-// at 60% at the furthest right.
+// narrow for a card (no_slot on the device, 2026-12-05). An A2UI side card
+// starts at 45% whatever the pack's card slot.
 const SLOT_AT_70 = {
     ...SIDE_PACK,
     layout: {
@@ -522,18 +641,19 @@ const SLOT_AT_70 = {
     },
 };
 
-test("a2ui side: a pack card slot at 70% still starts the side slot at 60%", async (t) => {
+test("a2ui side: a pack card slot at 70% still starts the side card at 45%", async (t) => {
     const page = await sidePage(t, SLOT_AT_70);
     await a2ui(page, top(ITEMS.slice(0, 3)));
     await rendered(page);
     assert.deepEqual(await placements(page), ["side"]);
     const shown = await look(page);
-    assert.deepEqual(shown.surface.slice(0, 3), [576, 96, 288]);
+    assert.deepEqual(shown.surface.slice(0, 3), [432, 96, 516]);
 });
 
 test("a2ui side: with no slot the card takes the whole screen, never nothing, and says why", async (t) => {
-    // 600 px wide: the right 40% is 228 px, narrower than a card.
-    const page = await sidePage(t, SIDE_PACK, 600);
+    // 500 px wide: from 45% (225) to the gear column's edge (488) is 263 px,
+    // narrower than a card.
+    const page = await sidePage(t, SIDE_PACK, 500);
     await a2ui(page, top(ITEMS.slice(0, 3)));
     await rendered(page);
     const shown = await look(page);
@@ -541,16 +661,16 @@ test("a2ui side: with no slot the card takes the whole screen, never nothing, an
         {
             placement: "no_slot",
             slot_miss: "narrow",
-            area_w: 600,
+            area_w: 500,
             area_h: 600,
-            left: 360,
+            left: 225,
             surface_w: shown.surface[2],
             surface_h: shown.surface[3],
         },
     ]);
     assert.equal(shown.placed, "full");
     assert.equal(shown.hidden, false);
-    assert.deepEqual(shown.surface.slice(0, 3), [12, 114, 576]);
+    assert.deepEqual(shown.surface.slice(0, 3), [12, 114, 476]);
     assert.ok(shown.surface[3] > 0);
     assert.deepEqual(shown.stage, [12, 12, 144, 90]);
     assert.equal(
