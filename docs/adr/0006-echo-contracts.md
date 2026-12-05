@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 15
+last modified: 2026, december, 4
 status: accepted
 ---
 
@@ -26,6 +26,12 @@ are intentionally non-executable fixtures, not coverage-bearing Rust targets.
 Their transitive packages below support compiler diagnostics,
 TOML metadata, random generation and platform entropy. No transport, network,
 async runtime or hardware dependency belongs in the library.
+
+Amended 2026-12-04: the compiler negatives became a type-level probe in
+`tests/contracts_secret.rs`. It asks whether `Secret<String>` implements `Debug` or
+`Display`, with a plain `String` as its control, and runs in milliseconds where
+trybuild compiled a separate project for 13 s. trybuild left the dev-dependencies;
+the list below keeps its packages as the record of this decision.
 
 Detection, transcript, voice-stopped and error Wyoming arms are explicitly
 requested but uncaptured and retain opaque data. Live shapes are PROVISIONAL

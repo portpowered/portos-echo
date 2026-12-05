@@ -7,8 +7,7 @@ xtask = "run --locked --quiet --package xtask --"
 # The shipped ARMv7 echo-bridge, built only by release dists (scripts/package-dist.py builds with
 # ECHO_CARGO_PROFILE=dist). Every per-PR CI build keeps the plain release profile. Fat LTO with one codegen unit
 # and size optimisation shrinks the embedded-Codex bridge from 214 MB to 76 MB (docs/program/baselines.md).
-# It lives here rather than in Cargo.toml: trybuild copies the workspace [profile] tables into its test projects
-# and writes their integers back as serde_json arbitrary-precision maps, which Cargo rejects.
+# It lives here with the other profile settings rather than in Cargo.toml.
 # panic stays "unwind": the bridge recovers from panicked delegation and Codex tasks.
 [profile.dist]
 inherits = "release"
@@ -38,7 +37,7 @@ opt-level = 3
 # again. Unoptimized, that was most of each T3 `echo-lab run` session: on hosted CI the time before
 # a run's first child call fell from about 160 to 50 ms with these optimized, and from its last
 # call to the session's end from about 680 to 240 ms. Release builds already optimize everything.
-# They live here rather than in Cargo.toml for the trybuild reason above.
+# They live here with the other profile settings.
 [profile.dev.package.jsonschema]
 opt-level = 3
 
