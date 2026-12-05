@@ -395,8 +395,9 @@ owner to revoke its grant; it does not remove the ChatGPT login.
 
 The voice model answers conversation, explanations and general knowledge directly. It delegates when a request
 needs an effect or unavailable live/personal data. The runner gets bridge-declared tools, with native shell,
-unified execution and independent Codex MCP discovery disabled. Provider-backed read-only web search is the sole
-exception: `codex.web_search` defaults to `live`, accepts `cached` or `disabled`, and adds no local authority.
+unified execution and independent Codex MCP discovery disabled; the user's [connections](#connections) are the
+only MCP servers in Codex's config. Provider-backed read-only web search is the other exception:
+`codex.web_search` defaults to `live`, accepts `cached` or `disabled`, and adds no local authority.
 Conventional models use hosted search; native Responses Lite models use the pin's provider-backed `web.run`,
 which runs behind `exec` and so is unavailable on the Echo until `codex-code-mode-host` is built for it.
 Cached sets `external_web_access` false for both forms; disabled omits search.
@@ -431,6 +432,70 @@ registered public client.
 Settings > Accounts > Port OS advises relinking when the current grant uses the built-in CLI client. If an older
 installation set `mcp.client_id` to that client, remove the line and restart the bridge before relinking. The
 existing grant keeps its original client until you approve a replacement link or remove the link.
+
+### Connections
+
+Connections are the services the runner reaches through Codex's MCP client, set up by voice ("connect Notion",
+"connect Gmail", "connect Port OS") with a QR code on the home screen and the last step on a phone. See the
+[connections design](design/2026-12-02-mcp-connections.md) and [architecture](architecture.md#connections). Three
+sources sit behind the same six runner tools:
+
+- `chatgpt`: the connectors linked to the Echo's ChatGPT account. They need ChatGPT sign-in: `features.apps` is
+  on only with `live.mode = "chatgpt"`, so in API-key mode this source lists nothing. The phone that scans the QR
+  must use the same ChatGPT account as the Echo. Linking happens in ChatGPT; the Echo keeps only its own settings.
+- `device`: the shipped catalog (`notion` today) and MCP URLs the user names, signed in on the phone through the
+  Echo's HTTPS callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
+- `portos`: the existing Port OS device-code link. Nothing about it is written to Codex's config.
+
+Base `bridge.toml` keeps the optional `[connections]` table (`codex_callback_port`, `login_timeout_secs`). The
+home `settings.toml` overlay keeps the saved list as `[[connections]]` entries; the tools write it, and a change
+takes effect at the next call or, through a tool, at once, with no restart:
+
+```toml
+[[connections]]
+name = "notion"              # a catalog name: no url
+
+[[connections]]
+name = "docs"                # a user connection
+url = "https://mcp.example.test/mcp"
+approval = "read_only"
+
+[[connections]]
+source = "chatgpt"
+name = "connector_example"   # the ChatGPT app id
+display_name = "Gmail"       # the connector's runtimeName
+enabled = false              # off on the Echo; still linked in ChatGPT
+approval = "approve"
+```
+
+A ChatGPT entry carries `name` (the app id), `display_name`, `enabled` and `approval`, and must have no `url`.
+A device entry may carry `source = "device"`; any saved device entry pins its service to the Echo's own sign-in,
+even one ChatGPT's directory also offers.
+
+The bridge writes Codex's config itself; never edit these keys by hand. At each call's start, and after each tool
+that changes the list, it sends one `config/batchWrite` and then `config/mcpServer/reload`:
+
+| Codex key | Written as |
+| --- | --- |
+| `mcp_servers.<name>` | Each saved device entry: `url`, `default_tools_approval_mode` (`approve`, or `writes` for `read_only`), and `scopes`, `enabled_tools` and `oauth.client_id` when the catalog has them. Replaced whole; empty when none is saved |
+| `mcp_oauth_credentials_store` | `"file"`: tokens in `<codex.home>/.credentials.json` ([Codex home](#codex-home-and-codex_home)) |
+| `mcp_oauth_callback_port` | `connections.codex_callback_port` (default `8766`), Codex's own loopback listener |
+| `mcp_oauth_callback_url` | `https://<echo-wifi-ipv4>:8765/callback`, only while a device sign-in waits |
+| `apps.<id>` | ChatGPT mode only: each saved ChatGPT entry's `enabled` and `default_tools_approval_mode`. Replaced whole |
+
+The embedded launch adds, in ChatGPT mode only, `features.apps = true` and
+`apps._default.default_tools_approval_mode = "approve"`, so every linked connector's tools run without asking.
+API-key mode keeps `features.apps = false`. Plugins, skill search and remote control stay off in both modes.
+
+Each delegated thread declares its connection namespaces direct in
+`features.code_mode.direct_only_tool_namespaces`, after `web` and `functions`: `mcp__<name>` for every catalog and
+saved device name, and `mcp__codex_apps__<runtimeName>` for the curated connectors (Gmail, Google Calendar, Google
+Drive, Notion), the saved enabled ones and those `app/installed` reports. The match is exact, so a connector
+linked mid-call outside that set gets its tools only from the next call.
+
+Disconnecting a device connection removes its entry and its tokens. Disconnecting a ChatGPT connector only turns it
+off on the Echo (`enabled = false`); it stays linked in ChatGPT until it is removed in ChatGPT's settings. The
+approval modes are `approve` (default) and `read_only`; an "ask me first" mode is not built.
 
 ## Configuration reference
 

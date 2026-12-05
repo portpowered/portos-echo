@@ -216,7 +216,8 @@ need, since the Echo's disk is small.
   catalogs and native wrappers remain required.
   Every other built-in effect stays off. Codex's local tools are off: `features.shell_tool=false`,
   `features.unified_exec=false`, `features.view_image=false`, empty `environments`, no MCP
-  servers in Codex's config, `approvalPolicy: never` with a read-only sandbox. The result goes back as
+  servers in Codex's config other than the user's connections (below), `approvalPolicy: never` with a read-only
+  sandbox. The result goes back as
   `delegation.context.append` without bridge code. The bridge stops waiting and interrupts a stalled turn when the run reaches
   its session ceiling (600 s by default). Ordinary unanswered Live runs use a separate 60 s response window.
   Every model in the app server's catalog is code-mode-only, and the app server keeps tools of its own declared
@@ -232,6 +233,23 @@ need, since the Echo's disk is small.
   effect surface: the only callable effects are the bridge's declared tools, search and, inside `exec`,
   `clock__curr_time`. T3 (`pinned_media/tools_provider.py`) fails if either list widens (decision 2026-11-17)
   and proves a direct call with no code-mode host beside the app server.
+- **Connections** (owner, 2026-12-02 and 2026-12-04; [design](../design/2026-12-02-mcp-connections.md)). The
+  user's connected services are the one exception to "no MCP servers in Codex's config". This supersedes the
+  2026-11-16 rule for connections only; Port OS stays a bridge-owned client and is never written there.
+  - The bridge renders device-side connections into `mcp_servers.<name>`. In ChatGPT mode it also launches with
+    `features.apps = true` and `apps._default.default_tools_approval_mode = "approve"`, and writes each connector
+    it keeps settings for as `apps.<id>`. API-key mode keeps `features.apps = false`.
+  - **Connection namespaces are direct-only namespaces.** Each call's thread appends them to
+    `features.code_mode.direct_only_tool_namespaces`, after `web` and `functions`: `mcp__<name>` for every catalog
+    and saved device connection, and `mcp__codex_apps__<runtimeName>` for each declared ChatGPT connector (the
+    curated Gmail, Google Calendar, Google Drive and Notion, the saved ones and those `app/installed` reports). The
+    match is exact, with no wildcard, so an undeclared connector waits for the next call. They must be direct for
+    the same reason as the bridge's tools: a tool that is only an `exec` callable cannot be called on the Echo.
+  - Connection tools keep `approvalPolicy: never`. Each connection is `approve` (Codex `approve`) or `read_only`
+    (Codex `writes`, which refuses write tools without asking); a spoken-yes mode is deferred
+    ([decisions](decisions.md#open)).
+  - Their trace rows are content-free whatever `trace.payloads` says. T3 `connection_direct` proves both kinds of
+    namespace are called directly once under `approve` and refused under `writes`.
 - **Audio.** The media peer's track is Opus at 48 kHz; the bridge resamples hassmic's 16 kHz to it and back with
   `rubato`, as `voice-host` does.
 - **Not yet known (each answered by a W2d lane, measured, recorded in `docs/program/baselines.md`).** Whether the

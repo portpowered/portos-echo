@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 4
-status: approved by the owner (device-side part 2026-12-02; ChatGPT-connector source, Port OS QR, on-screen results and the look check 2026-12-04); plan in docs/superpowers/plans/2026-12-02-mcp-connections.md
+status: approved by the owner (device-side part 2026-12-02; ChatGPT-connector source, Port OS QR, on-screen results and the look check 2026-12-04); built by plan Tasks 1-15 and amended to match the code (2026-12-04); plan in docs/superpowers/plans/2026-12-02-mcp-connections.md
 ---
 
 # Connections: MCP servers on the Echo, set up by voice
@@ -22,11 +22,21 @@ source ("Yes, revise design"). The owner also asked whether the screen can show 
 ask it to show emails or whatever, does the current device side a2ui functionality have sufficient coverage"), and
 that "as part of the plan we validate that the outputs are aesthetically pleasing".
 
-The [implementation plan](../superpowers/plans/2026-12-02-mcp-connections.md) changes seven details of the
-device-side source: runner-only tools, a fixed firewall rule, `approve`/`read_only` with the spoken-yes mode
-deferred, disconnect without a Codex logout, cancel through Codex's listener, a `connect_status` tool, and the
-session waiting for the phone. Its section "Changes from the spec" is the authority until its last task folds them
-in here.
+The [implementation plan](../superpowers/plans/2026-12-02-mcp-connections.md) built this design in Tasks 1-15.
+Its nine "Changes from the spec" are folded in below (Task 10, 2026-12-04), and the sections now describe the
+merged code:
+
+1. The six connection tools are runner tools only (4.4).
+2. The boot firewall gains one fixed rule for the phone port (4.2).
+3. The approval modes are `approve` and `read_only`; the spoken-yes mode is deferred (4.7).
+4. Disconnect removes tokens without a Codex logout (4.1).
+5. Cancel goes through Codex's own listener (4.2).
+6. A sixth tool, `connect_status`, and a spoken "connected" without a new user turn (4.4).
+7. The session waits for the phone (4.2).
+8. ChatGPT connectors are the first source, with fixed launch keys (4.3).
+9. Connector content is never traced (4.6).
+
+Section 7 lists what is still open.
 
 A *connection* in this document is one service the user can reach through the Echo's agent. It comes from one of
 three **sources** (section 4.1): a ChatGPT connector, a device-side MCP server, or Port OS.
@@ -64,7 +74,8 @@ Anti-goals (a failure even if it works):
 - Device-side tokens or refresh tokens leave the Echo, other than in the bridge's own last-good backups.
 - Any party other than the phone, the Echo, ChatGPT (for its own connectors) and an MCP server's own authorization
   server takes part in a sign-in. No relay of ours exists.
-- The callback port is reachable from the network when no device-side sign-in is waiting.
+- Anything listens on the callback port when no device-side sign-in is waiting. The firewall admits the port
+  always (plan change 2); only the bridge's front, open while a login waits, answers on it.
 - The agent reads a secret, token or URL with a secret in it aloud, or a secret lands in the repository, a trace
   or a log.
 - An email body, a page body or another connected service's content lands in a trace, a log or the repository.
@@ -142,7 +153,8 @@ Read from `rust-v0.174.0` (the release `codex.release` pins), read only:
   **refused** ("requires approval, but approval policy is never"). Mode `approve` calls it without asking.
 - **Custom connectors.** Workspace apps come from a second directory call for workspace accounts. Any tool the
   hosted server returns is exposed, but `app/list` drops accessible apps missing from the directory, so a custom
-  (developer-mode) connector may be callable yet unlisted. Unproven; the gate spike checks it.
+  (developer-mode) connector may be callable yet unlisted. The gate spike (plan Task 1) confirmed it from source:
+  Codex keeps accessible connectors missing from the directory, and exposes their tools.
 - **Independence.** `features.plugins`, `remote_plugin`, `skill_search`, `cloud.skills`, `remote_control` and
   analytics are not needed for apps and stay off.
 
@@ -153,19 +165,35 @@ Read from `rust-v0.174.0` (the release `codex.release` pins), read only:
 | Source | Services | How the QR works | Who holds tokens | Disconnect |
 | --- | --- | --- | --- | --- |
 | `chatgpt` | ChatGPT's connector directory (Gmail, Google Calendar, Google Drive, Notion, …) | QR of the app's `installUrl`; the phone links it in ChatGPT; the Echo polls `app/list {forceRefetch}` until `isAccessible` | OpenAI | `[apps.<id>] enabled = false` on the Echo; the agent says unlinking for good is done in ChatGPT's settings |
-| `device` | The shipped device-side catalog (Notion first) and MCP URLs the user names | QR of Codex's `authorizationUrl`; the phone returns to the Echo's HTTPS callback (section 4.2) | The Echo (`codex-home/.credentials.json`) | Remove from config and delete its tokens |
-| `portos` | Port OS | QR of the Port OS device-code verification URL (the complete URL when the issuer gives one, else the URL with the code shown beside it) | The Echo (Port OS grant store) | The existing Port OS unlink |
+| `device` | The shipped device-side catalog (Notion first) and MCP URLs the user names | QR of Codex's `authorizationUrl`; the phone returns to the Echo's HTTPS callback (section 4.2) | The Echo (`<codex.home>/.credentials.json`) | Remove from config, reload, then delete its tokens (below) |
+| `portos` | Port OS | QR of the Port OS device-code verification URL: `verification_uri_complete` when the issuer sends one, else the plain `verification_uri` with the code shown beside it (today always the latter, below) | The Echo (Port OS grant store) | The existing Port OS unlink |
 
-- **Choosing a source.** `connect_service {name}` resolves the name against, in order: Port OS (`portos`, "Port
-  OS"), ChatGPT's directory (display name, then slug), the device-side catalog (name and aliases). A service in
-  both ChatGPT and the device catalog uses ChatGPT, unless the user asks for "on the Echo" or the overlay pins
-  `source = "device"` for it. `connect_service {url}` is always `device`.
-- **Port OS stays bridge-owned.** "Connect Port OS" starts the same device-code relink the paired screen's Relink
-  starts today, through the existing account owner. The change is on the screen: `link_code` gains a QR
-  (section 4.5). The voice model gets no new Port OS power: when Port OS is already linked, the tool says so and does
-  nothing.
-- **ChatGPT needs ChatGPT sign-in.** In API-key mode the `chatgpt` source lists nothing, and the agent says
-  ChatGPT connectors need the Echo signed in with ChatGPT.
+- **Choosing a source.** `connect_service {name}` resolves the name in this order (`Connections::source`):
+  1. Port OS (`portos`, "Port OS", or the configured Port OS server's name).
+  2. The device, for a `url` or for a name the overlay already saves as a device entry (any `[[connections]]`
+     entry without `source = "chatgpt"`; that saved entry is the pin).
+  3. ChatGPT's directory (name, then the name's slug, then the app id), when the Echo is signed in with ChatGPT.
+     A name ChatGPT does not have falls back to the device catalog.
+  4. The device catalog (name, display name and aliases).
+
+  A service in both ChatGPT and the device catalog therefore uses ChatGPT unless the overlay already saves it as a
+  device entry. There is no spoken "on the Echo" choice yet (section 7). `connect_service {url}` is always
+  `device`.
+- **Device disconnect without a Codex logout** (plan change 4). The app server has no MCP logout (only the CLI's
+  `codex mcp logout` deletes tokens). `disconnect_service` removes the overlay entry, writes the config without the
+  server, reloads, and then removes that server's entries from `<codex.home>/.credentials.json` itself
+  (`credentials::remove_server_tokens`: an atomic 0600 rewrite that leaves other servers' entries byte-identical).
+- **Port OS stays bridge-owned.** "Connect Port OS" starts the same device-code link the paired screen's Settings
+  starts, through the existing grant owner (`Grant::start_screen_operation(Operation::Link)`). The change is on the
+  screen: `link_code` gains a QR (section 4.5). The voice model gets no new Port OS power: when Port OS is already
+  linked, the tool says so and does nothing. `list_connections` has no Port OS row.
+- **The Port OS QR falls back to the plain URI today.** The QR encodes `verification_uri_complete` when it is
+  present, and otherwise `verification_uri`. The `portos-auth` crate, re-exported from portos-rs at the revision
+  the workspace `Cargo.toml` pins, gives the bridge no complete URI, so the bridge always sends `None` and the
+  phone still has to type the code. Closing that gap needs a portos-rs change and a rev bump (section 7).
+- **ChatGPT needs ChatGPT sign-in.** `features.apps` is on only in ChatGPT mode (`live.mode = "chatgpt"`). In
+  API-key mode the `chatgpt` source lists nothing, and `connect_service` says ChatGPT connectors need the Echo
+  signed in with ChatGPT. The phone must use the same ChatGPT account as the Echo.
 
 ### 4.2 Device-side sign-in: the phone back to the Echo over Wi-Fi
 
@@ -174,7 +202,8 @@ No relay: the phone's browser returns straight to the Echo on the local network.
 ```text
 Echo (bridge + Codex)                                       Phone (same Wi-Fi)
   "connect Notion" (device source)
-  bridge opens TCP 8765 to the LAN (firewall), HTTPS
+  config/batchWrite (callback URL) + config/mcpServer/reload
+  bridge opens its HTTPS front on 8765 (the firewall admits 8765 always)
   mcpServer/oauth/login ──► authorizationUrl
   QR(authorizationUrl) on screen ──────────────────────────► scan, sign in (SSO)
                          ◄──── 302 to https://<echo-wifi-ip>:8765/callback?code&state&iss
@@ -182,7 +211,7 @@ Echo (bridge + Codex)                                       Phone (same Wi-Fi)
   bridge TLS on 8765 ──► GET http://127.0.0.1:8766/callback?code&state&iss  (Codex's listener, unchanged query)
   Codex checks state and iss, exchanges the code with the PKCE verifier
   mcpServer/oauthLogin/completed → page "You can go back to your Echo";
-                                   screen "Notion connected"; firewall closes 8765
+                                   screen "Notion connected"; the front closes 8765
 ```
 
 - **Why HTTPS on the Echo.** Notion's registration refuses a plain-HTTP address that is not on the device itself
@@ -194,16 +223,38 @@ Echo (bridge + Codex)                                       Phone (same Wi-Fi)
   `mcp_oauth_callback_port = 8766` is where Codex's own plain-HTTP listener waits. For a callback URL that is not
   loopback Codex binds all interfaces (`callback_bind_host`; its config comment still says loopback), so the
   firewall keeps 8766 closed to the network: only the bridge reaches it, over loopback.
-- **The bridge's TLS front.** The bridge serves HTTPS on 8765 only while a login is waiting. It forwards the path
-  and query unchanged to Codex's listener and returns Codex's answer as a short "You can go back to your Echo" page.
+- **A fixed firewall rule** (plan change 2). The boot firewall is a fixed rule set the root role enforces, so it
+  has one more rule: `-A INPUT -i wlan0 -p tcp -m tcp --dport 8765 -j ACCEPT` (IPv4 only, not limited to the
+  subnet). The port is closed in practice because nothing listens on it unless a login waits. The port is the
+  constant `echo_boot::firewall::CONNECT_CALLBACK_PORT`, not a `[connections]` key, because the root role cannot
+  read `bridge.toml`; echo-config mirrors it as `PHONE_PORT` and a bridge test pins the two equal. There is no rule
+  for 8766.
+- **The bridge's TLS front** (`bridge_connections::callback_front`). The bridge serves HTTPS on 8765 only while a
+  login is waiting. It forwards only `GET /callback` and `GET /callback/<segment>`, path and query unchanged, to
+  Codex's listener on `127.0.0.1:<codex_callback_port>`; everything else gets 404. A request head over 8 KiB is
+  refused, and each login forwards at most 8 requests. Codex's answer becomes a short page: "Signed in. You can go
+  back to your Echo." or "Sign-in did not finish. Ask your Echo to connect again."; no Codex body text is copied.
+  After the login settles the front is closed and a late scan gets connection refused.
+- **Cancel through Codex's own listener** (plan change 5). The app server has no login-cancel method. At a cancel,
+  a timeout, a second connect or an explicit end, the bridge sends
+  `GET /callback?error=access_denied&state=<state>` to Codex's listener on loopback; `state` is read from the
+  authorization URL, which is never traced, logged or spoken.
+- **The session waits for the phone** (plan change 7). While a sign-in or a ChatGPT link waits, the automatic idle
+  end of the voice session is held until it settles or times out. An explicit end still ends at once and cancels
+  it (owner rule, 2026-11-21).
+- **Announced without a new turn** (plan change 6). On success the bridge sends `thread/realtime/appendText`
+  with "Notion is connected.", so the Echo says it without the user speaking first.
 - **The certificate (owner, 2026-12-02: the self-signed fallback "is fine").** The bridge makes one self-signed
   certificate for the Echo, keeps it with its private state and covers it in the last-good backups. The phone warns
   once per sign-in. The voice agent tells the user what to tap. The code in the redirect is useless without the
   PKCE verifier, which never leaves Codex, so a device on the network that answers in the Echo's place gains
   nothing.
 - **The Wi-Fi address changes.** The bridge reads its current Wi-Fi address before each login, rewrites
-  `mcp_oauth_callback_url` and reloads (`config/mcpServer/reload`). The next login registers the client again
-  with the new redirect. A saved grant keeps refreshing whatever the address, because refresh needs no redirect.
+  `mcp_oauth_callback_url` and reloads (`config/mcpServer/reload`); with no usable Wi-Fi address it refuses before
+  any login, opens no port and shows no QR. Every login registers the client again with the new redirect: Codex
+  takes a client id only from a configured `oauth` table (gate spike), and the bridge also clears the server's
+  stored entries before each connect. A saved grant keeps refreshing whatever the address, because refresh needs no
+  redirect.
 - **Phone and Echo must share a network.** When the phone cannot reach the Echo, the login times out, the screen
   says so, and the agent explains that the phone has to be on the Echo's Wi-Fi.
 - **Mix-up protection** stays Codex's: Notion and Linear send `iss`, so one shared callback path is used; a server
@@ -221,36 +272,51 @@ Echo (bridge + Codex)                                       Phone
   screen "Gmail connected"; voice "Gmail is connected"
 ```
 
-- **Launch.** The bridge launches Codex with `features.apps = true` (ChatGPT mode only) and keeps `features.plugins`,
-  `tool_suggest` and the other plugin features off. It writes `[apps._default] default_tools_approval_mode =
-  "approve"`, so linked connectors follow the owner's always-approve rule (section 4.7). Delegated threads must not
-  run isolated or with MCP servers disabled.
+- **Launch** (plan change 8). In ChatGPT mode the embedded launch overrides `features.apps = true` and adds
+  `apps._default.default_tools_approval_mode = "approve"` (`codex_routes::apps`), so linked connectors follow the
+  owner's always-approve rule (section 4.7). In API-key mode `features.apps` stays `false`. `features.plugins`,
+  `features.recommended_plugins`, `features.skill_search`, `cloud.skills.enabled` and `features.remote_control`
+  stay off in both modes.
+  Delegated threads must not run isolated or with MCP servers disabled.
 - **No new ports, no firewall change, no certificate.** The phone talks only to ChatGPT. The Echo talks only to
   `chatgpt.com`, which it already reaches.
 - **Waiting.** The poll uses `forceRefetch` because the cache lives an hour. It runs every 5 s while the QR shows,
   up to the same login timeout as the device source, and stops on success, cancel, timeout or a new connect.
 - **Phone side.** The phone must be signed in to the same ChatGPT account as the Echo. If the agent sees the poll
   time out, it says so ("make sure your phone's ChatGPT is the same account as the Echo's").
-- **Direct namespaces.** Each thread lists `mcp__codex_apps__<runtimeName>` for every linked and enabled connector,
-  read from `app/installed` before `thread/start`. A connect in the middle of a call refreshes the live thread with
-  `app/installed {threadId, forceRefresh}`; if the gate spike shows that a namespace added after `thread/start`
-  is not direct, the bridge starts a fresh runner thread at the next turn boundary instead.
+- **Direct namespaces.** The namespace match is exact and has no wildcard, so each call's thread declares
+  `mcp__codex_apps__<runtimeName>` (sanitized as Codex does: `Google Drive` gives
+  `mcp__codex_apps__google_drive`) before `thread/start` for every *declared* connector: the curated four (Gmail,
+  Google Calendar, Google Drive, Notion; `CURATED_APPS`), every connector the overlay saves as enabled, and every
+  enabled connector `app/installed` reports, less those turned off on the Echo. A connect in the middle of a call
+  refreshes the live thread with `app/installed {threadId, forceRefresh: true}`; the gate spike showed that a
+  refresh adds a declared namespace's tools to the live thread.
+- **Limitation: a connector outside the declared set waits for the next call.** A connector linked mid-call whose
+  namespace was not declared at `thread/start` (not curated, saved or installed then) gets its tools only from the
+  next call, when the thread declares it.
 - **Disconnect.** The Echo cannot unlink a ChatGPT connector. `disconnect_service` writes `[apps.<id>] enabled =
-  false`, so the Echo stops using it, and the agent says the link stays in ChatGPT until the user removes it there.
-  "Connect Gmail" again sets it back to enabled.
+  false` (the overlay entry's `enabled = false`), so the Echo stops using it, and the agent says it stays linked to
+  the ChatGPT account until the user removes it in ChatGPT's settings. "Connect Gmail" again sets it back to
+  enabled ("Gmail is on again.").
 
 ### 4.4 Agent tools
 
-Bridge-owned runner tools (the realtime voice model has no tools of its own; it hands work to the runner):
+Six bridge-owned runner tools (plan change 1; `bridge_connections::tools`). The realtime voice model has no tools
+of its own, so "connect Notion" costs one hand-off to the runner before the QR shows. Each schema has
+`additionalProperties: false`, and the runner catalog reserves the six names, so a Port OS tool cannot take one.
 
 | Tool | Does |
 | --- | --- |
-| `list_connections` | Every connection with its `source` and state: `available`, `connecting`, `connected`, `needs_sign_in`, `disabled`, `error`. ChatGPT entries come from `app/list` (directory plus `isAccessible`/`isEnabled`), device entries from `mcpServerStatus/list`, Port OS from the account owner. The ChatGPT directory is long: the result lists connected and recently used entries in full and answers "what can you connect to?" with a count and the curated names first |
+| `list_connections` | Every connection with its `source` (`catalog`, `user` or `chatgpt`) and state: `available`, `connecting`, `connected`, `off` (a ChatGPT connector turned off on the Echo), `needs_sign_in`, `error`. ChatGPT rows come from `app/list` (`isAccessible`, `isEnabled`) and the overlay, device rows from `mcpServerStatus/list`. There is no Port OS row. The ChatGPT directory is long, so it lists connected, off and connecting connectors and the curated ones in full, and the rest as one count ("ChatGPT has N more connectors.") |
 | `connect_service {name}` or `{name, url}` | Resolves the source (4.1), starts its flow, shows the QR. Scanning and finishing on the phone is the user's consent, so a `url` the catalog does not know needs no extra yes |
-| `connect_status` | The pending connect's state |
+| `connect_status` | Whether a sign-in or link is waiting for the phone, and about how many minutes it has left (plan change 6) |
 | `cancel_connect` | Cancels the pending connect and clears the QR |
-| `disconnect_service {name}` | Per source, as in 4.1 |
-| `set_connection_approval {name, mode}` | `approve` or `read_only`, written to `mcp_servers.<name>` (device) or `[apps.<id>]` (ChatGPT) as Codex `approve` or `writes`, then reload |
+| `disconnect_service {name}` | Per source, as in 4.1 and 4.3 |
+| `set_connection_approval {name, mode}` | `approve` or `read_only`, written to the overlay and rendered to `mcp_servers.<name>` (device) or `apps.<id>` (ChatGPT) as Codex `approve` or `writes`, then reload. A service not yet connected is refused |
+
+Tool results are short text for the runner to speak from. They carry names and states, never an install link, an
+authorization URL or its `state`. Runs started through the Port OS endpoint use the same runner host, so they get
+the same six tools.
 
 The services' own tools (Gmail's search and read, Notion's search and fetch and so on) reach only the delegated
 runner, through Codex.
@@ -274,63 +340,83 @@ A new home-page state beside the face, not in Settings:
   connected" briefly.
 - The QR encodes the URL as is. It is never spoken and never shown as text.
 - The same QR component serves Port OS: the existing `link_code` state draws the QR beside the code it already
-  shows, and gains an optional `verification_uri_complete`.
-- This is an additive screen-contract state (`echo-screen-contract`), with the matching render snapshots, like the
-  sign-in states from PR #371.
+  shows, and gains an optional `verification_uri_complete` (4.1 says why it is unset today).
+- This is an additive screen-contract change (`echo-screen-contract`), with the matching render snapshots, like the
+  sign-in states from PR #371. As built: `UiState::Connect {attempt_id, service, authorization_url,
+  expires_at_unix, muted}` (wire `connect`), `UiState::ConnectDone {service, connected, muted}` (wire
+  `connect_done`: "Notion connected" or "Notion did not connect") and `UiAction::CancelConnect {attempt_id}` (wire
+  `cancel_connect`; a stale attempt id is ignored). The page draws an SVG QR with `qrcode-generator`
+  ([ADR 0051](../adr/0051-screen-qr-generator.md)), error correction `L`.
 
 ### 4.6 Showing what a service returns
 
 The runner already has `screen_render`, `screen_close` and `screen_control` (A2UI 1.0, the
 [A2UI design](2026-12-02-a2ui-screen.md)), in the same thread as the connection tools, so "show my latest emails"
-works end to end today: runner, connector tool, `screen_render`, the page, and a tap back to the runner. What it
-draws is not ready for this content yet:
+works end to end: runner, connector tool, `screen_render`, the page, and a tap back to the runner. When this design
+was written, what it drew was not ready for this content. Plan Tasks 14 and 15 closed each gap:
 
-| Content | Today | Needed |
+| Content | Before | Built |
 | --- | --- | --- |
-| Email list (sender, subject, time, snippet, unread) | Fits with List, Card, Row and Text; touch-only scrolling; no bold, so unread is an icon | A recipe in the `echo-screen` skill; a `strong` text style for unread |
-| One email | Text is inert, so HTML never runs; but the agent must strip HTML itself, a long body scrolls by touch only, and the 300 s idle close fires while the user reads | A bridge-side HTML-to-text step for connector results the runner renders; scrolling counts as touch; voice paging (`screen_control` `scroll_down`/`scroll_up`) |
-| Notion page | Paragraphs and bullets fit; no headings; markdown off | Heading text variants (`h1`–`h3`) or the A2UI markdown renderer, chosen in the plan |
+| Email list (sender, subject, time, snippet, unread) | Fits with List, Card, Row and Text; touch-only scrolling; no bold, so unread is an icon | A recipe in the `echo-screen` skill; the `strong` text variant marks unread |
+| One email | Text is inert, so HTML never runs; but the agent must strip HTML itself, a long body scrolls by touch only, and the 300 s idle close fires while the user reads | `bridge_connections::plain_text` turns HTML into plain text (scripts, styles and images dropped, links as text; not yet applied to connector results, section 7); a scroll counts as a touch; voice paging with `screen_control` `scroll_down`/`scroll_up` |
+| Notion page | Paragraphs and bullets fit; no headings; markdown off | Text variants `h1`, `h2` and `h3`. The markdown renderer is not in the lockfile, so headings are variants |
 | Day calendar | A List of Rows (time, title) fits; overlaps are drawn by hand | A recipe; no grid component in v1 |
 
-Two safety gaps come first, before any connector content is rendered:
+Two safety gaps came first, before any connector content was rendered (plan change 9, Task 13):
 
 - **Traces.** `trace.payloads` defaults to on, and `delegation.tool` rows then record every `mcpToolCall` and
-  `dynamicToolCall` argument and result up to 64 KiB, with only credentials redacted. Connection tool results and
-  `screen_render` arguments carrying connector content are recorded as structure only (tool, status, byte count),
-  whatever `trace.payloads` says.
-- **Remote images.** A literal image URL must be `https`, but a URL bound to the data model is not checked, and
-  nothing proxies images. Bound URLs get the same check. An `Image` whose URL came from a connector result (an
-  email's inline images, a tracking pixel) is not rendered; the bridge rejects a `screen_render` that does so. Notion
-  page images and Drive thumbnails the user asks for are allowed only as literal `https` URLs the runner chose.
+  `dynamicToolCall` argument and result up to 64 KiB, with only credentials redacted. A connection's tool call
+  (`is_connection_namespace`: every `mcp__codex_apps__*` namespace and each configured device connection's
+  `mcp__<name>`, never Port OS) and every `screen_render` leave a `content_free` row instead: tool, namespace,
+  status, argument and result byte counts, duration. This holds whatever `trace.payloads` says.
+- **Remote images.** A literal image URL must be `https`, and a URL bound to the data model now gets the same
+  check. Nothing proxies images. `screen_render` keeps, for the current runner turn only, hashes of the URLs seen
+  in connection results, and refuses an `Image` or `Gallery` URL among them, literal or bound, with "images from
+  connected services are not shown". Notion page images and Drive thumbnails the user asks for are allowed only as
+  `https` URLs the runner chose itself.
 
 ### 4.7 Config and approvals
 
 - **Device-side catalog** (shipped, read only): one entry per known service: `name`, display name, spoken aliases,
   MCP `url`, optional `oauth.client_id`, `scopes`, `enabled_tools` (default: all), approval (default `approve`). It
-  starts with Notion (`https://mcp.notion.com/mcp`, DCR). Each later entry must be checked to support DCR, or must
-  carry a public client id.
-- **ChatGPT directory**: not shipped; read live through `app/list`. A short curated list of display names (Gmail,
-  Google Calendar, Google Drive, Notion, …) only orders the spoken answer.
-- **User connections** live in the home `settings.toml` overlay: `[[connections]]` entries with `name`, optional
-  `url` (device), optional `source` pin, and optional approval. ChatGPT connectors need no overlay entry to work;
-  one is written only for a `disabled` flag or an approval change.
-- The bridge renders device-side entries into the app server's config as `mcp_servers.<name>` plus the global
-  callback keys and `mcp_oauth_credentials_store = "file"`, and ChatGPT entries as `[apps.<id>]`. Port OS is
-  never rendered there.
+  starts with Notion (`https://mcp.notion.com/mcp`, DCR, display name `Notion`). Each later entry must be checked
+  to support DCR, or must carry a public client id. As built it is TOML embedded in echo-config
+  (`config_connections/connections_catalog.toml`, `connection_catalog()`).
+- **ChatGPT directory**: not shipped; read live through `app/list`. The curated names (Gmail, Google Calendar,
+  Google Drive, Notion) are listed even before they are linked, and their namespaces are always declared (4.3).
+- **User connections** live in the home `settings.toml` overlay as `[[connections]]` entries
+  ([configuration](../configuration.md#configuration-reference)). A device entry has `name`, an optional `url`
+  (omitted for a catalog name), an optional `source = "device"` and an optional `approval`. A ChatGPT entry has
+  `source = "chatgpt"`, `name` = the app id, `display_name` (the connector's name as its tools carry it, Codex's
+  `runtimeName`), `enabled` and `approval`, and never a `url`. ChatGPT connectors need no entry to work; the bridge
+  writes one when a connector is linked or turned back on through the Echo, turned off, or given an approval.
+  A change to the list needs no bridge restart: each call renders it again, and a tool that changes it renders
+  and reloads at once.
+- The bridge renders device entries into the app server's config with one `config/batchWrite` as
+  `mcp_servers.<name>` (`url`, `default_tools_approval_mode`, and `scopes`, `enabled_tools` and `oauth.client_id`
+  when the catalog has them), plus `mcp_oauth_credentials_store = "file"`, `mcp_oauth_callback_port` and, only
+  while a device sign-in waits, `mcp_oauth_callback_url`. In ChatGPT mode it writes ChatGPT entries as
+  `apps.<id>` (`enabled`, `default_tools_approval_mode`). Both tables are replaced whole, then
+  `config/mcpServer/reload`. Port OS is never rendered there.
 - **Writes: owner (2026-12-02): always approve.** Every connection defaults to `approve` (Codex `approve`;
   `[apps._default]` for ChatGPT), so write tools run without asking and delegated threads keep
   `approvalPolicy: "never"`. "Ask me before Gmail changes anything" sets that connection to `read_only` (Codex
-  `writes`), under which Codex refuses its write tools. The spoken-yes "ask" mode is deferred (plan, change 3).
+  `writes`), under which Codex refuses its write tools without asking (the gate spike proved both modes). The
+  spoken-yes "ask" mode is deferred (plan change 3): it needs Codex approval requests answered from the next speech
+  turn's transcript, and the owner does not want asking by default. It is an open item in
+  [decisions](../program/decisions.md#open).
 - Who may use a connection: **owner (2026-12-02): anyone at the Echo.** Runs started remotely through the Port OS
   endpoint get the same tools.
 
 ### 4.8 Safety
 
-- Device-side tokens: Codex's credential file is added to the bridge's last-good backup set (decision 2026-11-23)
-  with the same 0600 and atomic-copy rules. It is never traced, logged or spoken.
-- ChatGPT tokens: none on the Echo beyond the ChatGPT sign-in it already has. The agent tells the user, the first
-  time they connect through ChatGPT, that the link is kept in their ChatGPT account.
-- Egress: no change. Ingress: the device source's one firewall rule (plan, change 2); the ChatGPT source opens
+- Device-side tokens: Codex's credential file (`<codex.home>/.credentials.json`, where the bridge pins
+  `CODEX_HOME`) and the callback front's TLS pair (`<private>/connect-tls/`, self-signed CN `Echo`, 3650 days) are
+  in the bridge's last-good backup set (decision 2026-11-23) as the `mcp_credentials` and `connect_tls` items,
+  with the same 0600/0700 and atomic-copy rules. They are never traced, logged or spoken.
+- ChatGPT tokens: none on the Echo beyond the ChatGPT sign-in it already has. The link prompt asks for a phone
+  signed in to the same ChatGPT account, and the disconnect answer says the link stays in that account.
+- Egress: no change. Ingress: the device source's one firewall rule (plan change 2); the ChatGPT source opens
   nothing.
 - A server added by URL is told apart from the catalog in `list_connections`.
 - Connector content: never traced (4.6), never spoken beyond what the user asked for, never written to disk by the
@@ -359,6 +445,9 @@ failed, the Port OS QR, the email list, one email, a Notion page and a day's cal
   request, and the owner sees each new state's sheet before its reference is committed.
 - **Recipes.** The `echo-screen` skill gains one worked A2UI recipe per content type (email list, one email, page,
   agenda). The fixtures render those recipes, so what the runner is taught is what the check proves.
+- **As built** (plan Task 15): `checkLook` in `web/screen/tests/render-snapshots/look.mjs` runs the checks above,
+  `connections.test.mjs` renders the synthetic fixtures in `fixtures/connections/` through the recipes in two
+  packs, and the rubric is [look-rubric.md](look-rubric.md).
 - **On the Echo.** The device check (section 5) judges the real screen against the same rubric through the Ring
   camera snapshot, which is never saved or committed, and scans each QR with a phone held at arm's length.
 
@@ -384,7 +473,14 @@ failed, the Port OS QR, the email list, one email, a Notion page and a day's cal
   If device-side servers cannot be called directly, that source falls back to approach A (owner, 2026-12-02: "if
   not possible we may delegate back to using our own custom auth system"). If `codex_apps` cannot, the ChatGPT
   source is dropped and the device source carries every connection it can.
-- **T3, no real service.** Two journeys with the spoof:
+
+  Result (plan Task 1, `connection_direct.rs`): both sources are called directly under `approve` and refused
+  without asking under `writes`. A reload adds a device server's tools to a live thread, and
+  `app/installed {threadId, forceRefresh: true}` adds a declared connector's. The namespaces are `mcp__spoof`
+  and `mcp__codex_apps__spoof_mail`. The release's `functions.apply_patch` comes from the model catalog on every
+  thread and stays inert under the read-only sandbox.
+- **T3, no real service.** Two journeys with the spoof. The device journey is built
+  (`t3_pinned_connections_journey`, plan Task 9); the ChatGPT stand-in leg is not (section 7):
   - Device: `list_connections` → `connect_service` → the screen state carries the QR → the redirect reaches Codex
     through the TLS front → `completed` → the port is closed again → a fresh runner thread calls a spoof read and
     write tool once each without asking → `set_connection_approval` to `read_only` → the write is refused → a
@@ -401,11 +497,31 @@ failed, the Port OS QR, the email list, one email, a Notion page and a day's cal
 
 ## 6. Left to the builder
 
-- Exact screen-contract field names and the page layout, within sections 4.5 and 4.9.
-- The device catalog's file format and location, and the `settings.toml` overlay shape.
-- The login timeout (Codex's default unless it is under about 3 minutes) and the ChatGPT poll interval.
-- Whether Codex reuses a stored client registration after the redirect changes; if it does, the bridge clears it so
-  the next login registers again.
-- Certificate lifetime and subject (the Echo's addresses change, so the phone warns whatever the subject says).
-- Heading variants or the markdown renderer (4.6), whichever passes the look check with the smaller change.
-- How `list_connections` trims ChatGPT's directory for speech.
+What the builder chose:
+
+- Exact screen-contract field names and the page layout, within sections 4.5 and 4.9: `connect`,
+  `connect_done` and `cancel_connect` (4.5).
+- The device catalog's file format and location, and the `settings.toml` overlay shape: embedded TOML in
+  echo-config, and `[[connections]]` (4.7).
+- The login timeout and the ChatGPT poll interval: `[connections] login_timeout_secs`, default 300 s (30 to 600),
+  for both sources; the ChatGPT link is checked every 5 s.
+- Whether Codex reuses a stored client registration after the redirect changes: it does not (gate spike), and
+  the bridge clears the server's stored entries before each connect anyway.
+- Certificate lifetime and subject: CN `Echo`, 3650 days (the Echo's addresses change, so the phone warns whatever
+  the subject says).
+- Heading variants or the markdown renderer (4.6): variants `h1` to `h3` and `strong`.
+- How `list_connections` trims ChatGPT's directory for speech: connected, off, connecting and curated entries in
+  full, the rest as a count (4.4).
+
+## 7. Still open
+
+- **The ChatGPT stand-in leg of the T3 journey** (plan Task 11 Step 3) is not built. The spoof has no ChatGPT
+  stand-in (`/backend-api/connectors/directory/list`, `/backend-api/ps/apps/batch`), so the ChatGPT source is
+  proven by the bridge's unit tests with a fake app server, the gate spike and T5, not by a pinned journey.
+- **The Port OS QR still needs the typed code** (4.1). portos-rs has to carry `verification_uri_complete` through
+  `portos-auth`, and the workspace has to move its portos-rs rev.
+- **The spoken-yes "ask" approval mode** is deferred (4.7; [decisions](../program/decisions.md#open)).
+- **A device-side connect of a service ChatGPT also offers**, while the Echo is signed in with ChatGPT, has no
+  spoken path: it needs a saved device entry in the overlay first (4.1).
+- **`plain_text` is not yet applied** to connector results the runner renders; the module is built and tested
+  but unused, so the one-email recipe still relies on the runner passing plain text (4.6).
