@@ -510,6 +510,7 @@ main gained tests between rows, so a row's delta is only roughly its own effect.
 | #536 | The bridge's 20 s idle CPU window retired | 47460616277 | 59.93 |
 | #537 | The m5 fake tool posts its call without the serving peer's imports | 47462624192 | 57.48 |
 | #539 | A pending entry clip checked on the pack page under a fake clock | 47463847250 | 46.22, no ARMv7 |
+| #540 | A type-level probe shows a secret cannot be formatted | 47464965054 | 59.05, cold |
 
 The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
 took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
@@ -542,6 +543,15 @@ The run of #537 cut the 44 echo-lab m5 tests from 199.4 s summed to 140.0 s, and
 
 The run of #539 replaced a 14.0 s integration test with a 0.4 s pack-page test. Test jobs summed 32.35 and the
 wall clock was 8.35; the total, 46.22, skipped the ARMv7 build (7.87 at #537) because none of its inputs changed.
+
+The run of #540 changed `Cargo.lock`, so it compiled cold (test jobs 34.37, wall 11.08). The Secret check took
+0.017 s against 10.5 s.
+
+Where the halving lane stopped: summed test jobs went from 36.85 at #517 to between 32.35 and 35.83 on the warm
+runs of #537 and #539. The same work varies by about 3 minutes from run to run (#532 and #535), so the lane
+saved roughly 2 to 4 job-minutes, against a target of 18. The PR wall clock went from 9.67 to 8.35 and 8.38,
+against a target of 5. Each job's own setup takes 0.7 to 1.5 minutes, and the remaining time is spent in real
+processes: the T3 sim scenarios and host tests, the echo-lab `run_cli` sessions, and the screen's browser tests.
 
 ## Milestones
 
