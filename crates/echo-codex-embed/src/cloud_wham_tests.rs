@@ -147,6 +147,8 @@ fn home() -> (tempfile::TempDir, String) {
     let access = jwt(&claims);
     let file = json!({
         "OPENAI_API_KEY": null,
+        // Upstream hands out the access token only with a refresh time; the 2100 expiry wins.
+        "last_refresh": "2025-11-24T16:00:00Z", // lint-rules: allow-literal an RFC 3339 time, not an address
         "tokens": {"id_token": jwt(&claims), "access_token": access, "refresh_token": "fake-refresh", "account_id": ACCOUNT},
     });
     std::fs::write(home.path().join("auth.json"), file.to_string()).unwrap();
