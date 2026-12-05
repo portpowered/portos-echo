@@ -1,4 +1,5 @@
 import { peakTime, source, type Playback } from "./player";
+import { fit, media, under, type Layer } from "./layers";
 
 // A clip change eases the eyes from where the old clip left them to where the
 // new one starts, while the old clip fades out above the new one.
@@ -45,7 +46,25 @@ export type StageEvent =
           clip: string | null;
           reason: string;
           detail?: string;
+      }
+    // What paints at the face's centre (`point`, topmost first, at
+    // `point_x`, `point_y`), or every video, image, canvas and background
+    // image in the document (`media`), after a clip is revealed or held.
+    // `page_id` tells two pages apart.
+    | {
+          event: "layers";
+          clip: string;
+          probe: "point" | "media";
+          page_id: number;
+          visibility_state: string;
+          point_x?: number;
+          point_y?: number;
+          layers: Layer[];
+          dropped?: number;
       };
+
+// Tells this page's reports from another page's.
+const PAGE_ID = Math.floor(Math.random() * 1_000_000);
 
 // A rejection's name is a word, else it is not reported.
 function named(error: unknown): string | undefined {
@@ -111,17 +130,16 @@ export function mediaStage(
         report({ event: "failed", clip: null, reason: "still" });
         failed();
     };
-    const videos = [
-        document.createElement("video"),
-        document.createElement("video"),
-    ];
-    for (const video of videos) {
+    function clipElement(): HTMLVideoElement {
+        const video = document.createElement("video");
         video.muted = true;
         video.playsInline = true;
         video.preload = "auto";
         video.hidden = true;
         video.setAttribute("referrerpolicy", "no-referrer");
+        return video;
     }
+    const videos = [clipElement(), clipElement()];
     // Under reduced motion a face stands still here as a drawn frame.
     const pose = document.createElement("canvas");
     pose.className = "pack-pose";
@@ -205,8 +223,59 @@ export function mediaStage(
     function unload(video: HTMLVideoElement): void {
         video.pause();
         video.removeAttribute("src");
+        delete video.dataset.clip;
         video.load();
         loaded.delete(video);
+    }
+
+    // Each clip plays in a new element. On the device a face clip reported
+    // as shown and playing while the screen kept the idle clip's frame
+    // (2026-12-05): an element never carries one clip's picture into the next.
+    function renew(index: number): HTMLVideoElement {
+        const old = videos[index]!;
+        loops.get(old)?.();
+        unload(old);
+        const video = clipElement();
+        old.replaceWith(video);
+        videos[index] = video;
+        return video;
+    }
+
+    // What paints at the face's centre, and every picture in the document.
+    function probe(video: HTMLVideoElement, clip: string): void {
+        const box = video.getBoundingClientRect();
+        const area = box.width ? box : stage.getBoundingClientRect();
+        let x = area.x + area.width / 2;
+        let y = area.y + area.height / 2;
+        const { videoWidth, videoHeight } = video;
+        const centre = centroid(canvas, video, videoWidth, videoHeight);
+        if (centre && box.width && box.height) {
+            const scale = Math.min(
+                box.width / videoWidth,
+                box.height / videoHeight,
+            );
+            x = box.x + (box.width - videoWidth * scale) / 2 + centre.x * scale;
+            y =
+                box.y +
+                (box.height - videoHeight * scale) / 2 +
+                centre.y * scale;
+        }
+        const base = {
+            event: "layers" as const,
+            clip,
+            page_id: PAGE_ID,
+            visibility_state: document.visibilityState,
+        };
+        const point_x = Math.max(0, Math.round(x));
+        const point_y = Math.max(0, Math.round(y));
+        report({
+            ...base,
+            probe: "point",
+            point_x,
+            point_y,
+            ...fit(under(stage, point_x, point_y)),
+        });
+        report({ ...base, probe: "media", ...fit(media()) });
     }
 
     function look(element: HTMLElement): Look {
@@ -284,7 +353,7 @@ export function mediaStage(
             return;
         }
         const index = front === 0 ? 1 : 0;
-        const video = videos[index]!;
+        const video = renew(index);
         const vp9 = !!video.canPlayType('video/webm; codecs="vp9"');
         const path = source(playback.clip, vp9);
         for (const clip of playback.warm ?? []) {
@@ -326,6 +395,7 @@ export function mediaStage(
             shownPath = path;
             revealed();
             report({ event: "revealed", clip: path, ...part });
+            probe(video, path);
         };
         // A busy page can let the hidden clip run on before its first frame
         // is delivered: start it over and show it once its start is ready.
@@ -370,6 +440,7 @@ export function mediaStage(
                         face: look(video),
                         other: look(other),
                     });
+                    probe(video, path);
                 }
                 if (reached && video.currentTime >= to)
                     video.currentTime = from;

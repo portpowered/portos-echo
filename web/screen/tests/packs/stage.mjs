@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { packPage, send, loaded, end, visible } from "./page.mjs";
 
-const reports = (page) =>
+const all = (page) =>
     page.evaluate(() => window.stageReports.map((report) => report.body));
+const reports = async (page) =>
+    (await all(page)).filter(({ event }) => event !== "layers");
 // The visible clip presents its next frame at a point in its clip.
 const presents = (page, at) =>
     page.evaluate((at) => {
@@ -35,6 +37,9 @@ test("pack page: a held face loops around its peak while the other clip is unloa
     const face = page.locator(".pack-stage video:not([hidden])");
     await send(page, 1, { state: "thinking" });
     await loaded(page);
+    await page.evaluate(() => {
+        document.querySelector(".pack-stage video").dataset.mark = "thinking";
+    });
     await send(page, 2, {
         state: "emotion",
         name: "wave",
@@ -64,6 +69,8 @@ test("pack page: a held face loops around its peak while the other clip is unloa
     await send(page, 3, { state: "speaking" });
     await loaded(page);
     assert.equal(await visible(page), "wave.webm");
+    // The fall plays in a new element where the thinking clip's was.
+    assert.equal(await page.locator("[data-mark]").count(), 0);
     // The loop has stopped: the hidden face is not sent back.
     await page.evaluate(() => {
         const held = document.querySelectorAll(".pack-stage video")[1];
@@ -124,6 +131,43 @@ test("pack page: a held face loops around its peak while the other clip is unloa
         { event: "revealed", ...speaking },
         { event: "failed", reason: "play", detail: "Error", ...speaking },
     ]);
+    // The reveals and the hold say what paints at the face's centre, then
+    // every picture in the document; on the hold, the thinking clip's
+    // element has let go of its clip.
+    const layers = (await all(page)).filter(({ event }) => event === "layers");
+    assert.deepEqual(
+        layers.map(({ clip, probe }) => `${probe} ${clip}`),
+        [
+            "point thinking.webm",
+            "media thinking.webm",
+            ...Array(3).fill(["point wave.webm", "media wave.webm"]).flat(),
+            "point speaking.webm",
+            "media speaking.webm",
+        ],
+    );
+    const [point, pictures] = layers.slice(4, 6);
+    assert.ok(
+        point.layers.some(
+            ({ tag, file, display }) =>
+                tag === "video" && file === "wave.webm" && display === "block",
+        ),
+        JSON.stringify(point),
+    );
+    assert.deepEqual(
+        pictures.layers
+            .filter(({ tag }) => tag === "video")
+            .map(({ file, display, time_ms }) => [
+                file ?? null,
+                display,
+                time_ms,
+            ]),
+        [
+            [null, "none", 0],
+            ["wave.webm", "block", 900],
+        ],
+    );
+    assert.equal(point.page_id, pictures.page_id);
+    assert.equal(point.visibility_state, "visible");
     // Beside the paired actions URL, with the same pairing.
     const url = new URL(await page.evaluate(() => window.stageReports[0].url));
     assert.equal(

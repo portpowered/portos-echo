@@ -27,6 +27,8 @@ pub enum StageEvent {
     Held,
     /// The stage gave up on the clip, and the pack with it.
     Failed,
+    /// What paints at the face's centre, or every picture in the document.
+    Layers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,36 @@ pub struct StageLook {
     pub visibility: String,
     pub opacity: u8,
 }
+
+/// One element that paints, for `layers`: a tag, an id or classes, a file's
+/// base name, CSS keywords and whole pixels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageLayer {
+    pub tag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The computed `z-index`: `auto` or a whole number.
+    pub z: String,
+    pub opacity: u8,
+    pub visibility: String,
+    pub display: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_ms: Option<u32>,
+}
+
+/// Layers in one report.
+pub const LAYERS_MAX: usize = 16;
+/// A report traces as one row, under the bridge's 4 KiB row limit.
+pub const REPORT_BYTES_MAX: usize = 3584;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,10 +134,31 @@ pub struct StageReport {
     pub face: Option<StageLook>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other: Option<StageLook>,
+    /// On `layers`: `point`, topmost first at `point_x`, `point_y`, or
+    /// `media`, in document order; `dropped` more did not fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<String>,
+    /// On `layers`: a random number per page load, and its visibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_x: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_y: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<StageLayer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<u32>,
 }
 
 fn word(value: &str) -> bool {
     value.len() <= 32 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+fn keyword(value: &str) -> bool {
+    (1..=32).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
 }
 
 fn file(value: &str) -> bool {
@@ -118,12 +171,38 @@ fn file(value: &str) -> bool {
 
 impl StageLook {
     fn valid(&self) -> bool {
-        let keyword =
-            |value: &str| (1..=32).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
         self.clip.as_deref().is_none_or(file)
             && keyword(&self.display)
             && keyword(&self.visibility)
             && self.opacity <= 100
+    }
+}
+
+impl StageLayer {
+    fn valid(&self) -> bool {
+        let tag = (1..=16).contains(&self.tag.len())
+            && self.tag.starts_with(|c: char| c.is_ascii_lowercase())
+            && self
+                .tag
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        let name = |value: &str| {
+            (1..=48).contains(&value.len())
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        };
+        let z = self.z == "auto" || self.z == "other" || (self.z.len() <= 11 && self.z.parse::<i32>().is_ok());
+        let pixels = [self.x, self.y, self.w, self.h]
+            .iter()
+            .all(|value| value.unsigned_abs() <= 100_000);
+        tag && self.name.as_deref().is_none_or(name)
+            && self.file.as_deref().is_none_or(file)
+            && z
+            && self.opacity <= 100
+            && keyword(&self.visibility)
+            && keyword(&self.display)
+            && pixels
     }
 }
 
@@ -145,6 +224,19 @@ impl StageReport {
             && [&self.pose, &self.face, &self.other]
                 .into_iter()
                 .all(|look| look.as_ref().is_none_or(StageLook::valid))
+            && self
+                .probe
+                .as_deref()
+                .is_none_or(|probe| !probe.is_empty() && word(probe))
+            && self
+                .visibility_state
+                .as_deref()
+                .is_none_or(|state| !state.is_empty() && word(state))
+            && self
+                .layers
+                .as_ref()
+                .is_none_or(|layers| layers.len() <= LAYERS_MAX && layers.iter().all(StageLayer::valid))
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= REPORT_BYTES_MAX)
     }
 }
 

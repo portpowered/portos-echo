@@ -60,6 +60,17 @@ a canvas, the pose. The `held` row says how the face holds:
   drawn. Each gives `hidden`, the computed `display` and `visibility`, `opacity` as a
   percentage and, for a clip still loaded, the `clip`.
 
+Each clip plays in a new `<video>` that takes the place of the one before last. On the device a
+held face reported as shown and playing while the screen kept the idle clip's frame, so no
+element carries one clip's picture into the next. After each revealed clip and each hold, two
+`layers` rows say what paints. `probe` is `point` for every element at the face's centre,
+topmost first, at `point_x` and `point_y`. It is `media` for every video, image, canvas and
+background image in the document. Each layer gives the `tag`, a `name` (the id, or up to three
+classes), the `file` it shows as a base name, the computed `z`, `opacity`, `visibility` and
+`display`, its box in whole pixels (`x`, `y`, `w`, `h`) and, for a video, `paused` and `time_ms`.
+A row holds at most 16 layers and stays under 3584 bytes; `dropped` counts the rest. `page_id`, a
+random number per page load, and `visibility_state` tell two pages apart.
+
 The configured and Advanced installers require `codex.ca_file` and trust only
 those PEM roots. The gallery uses the configured bundle if present and the
 system roots otherwise. The installers disable
