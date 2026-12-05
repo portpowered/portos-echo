@@ -176,8 +176,10 @@ const MEDIA_ROOT =
 /** The clocks a side surface hides only when it meets them, as a native card
  *  does (packs/layout.ts). */
 const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
-/** A picture beside words: two or more make a list with pictures. */
-const PICTURED = "a2ui-basic-row > a2ui-image > img[src]";
+/** A picture beside words: two or more make a list with pictures. A Row of
+ *  pictures alone is no list. */
+const PICTURED =
+    "a2ui-basic-row:has(> :not(a2ui-image)) > a2ui-image > img[src]";
 /** True when `view` holds a list with pictures. */
 const pictured = (view: HTMLElement) =>
     view.querySelectorAll(PICTURED).length >= 2;

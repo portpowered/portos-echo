@@ -311,14 +311,20 @@
    beside words (in a Row, a Button or a list item of its own) is a wide
    16:9 thumbnail at the row's start, 208 x 117 px, as in a video site's "Up
    next" list (owner 2026-12-05); an avatar is a 72 px circle and an icon
-   32 px. An Image in a Column of a Card or a list item is the card's
+   32 px. A Row of pictures alone is no list: its pictures keep the basic
+   catalog's sizes. An Image in a Column of a Card or a list item is the card's
    header: across it, 180 px tall on the side and 220 px on the whole
    screen, its top corners rounded. Each is a fixed box
    in a placeholder fill, the picture cropped into it, so nothing moves when
    it loads; one that fails stays an empty box (surface.ts marks it). */
 .pack-surface
     > a2ui-surface
-    :is(a2ui-basic-row, .a2ui-button, .a2ui-list-item-none, .a2ui-list > li)
+    :is(
+        a2ui-basic-row:has(> :not(a2ui-image)),
+        .a2ui-button,
+        .a2ui-list-item-none,
+        .a2ui-list > li
+    )
     > a2ui-image,
 .pack-surface
     > a2ui-surface
@@ -368,7 +374,12 @@
 }
 .pack-surface
     > a2ui-surface
-    :is(a2ui-basic-row, .a2ui-button, .a2ui-list-item-none, .a2ui-list > li)
+    :is(
+        a2ui-basic-row:has(> :not(a2ui-image)),
+        .a2ui-button,
+        .a2ui-list-item-none,
+        .a2ui-list > li
+    )
     > a2ui-image
     > img,
 .pack-surface
@@ -394,7 +405,9 @@
    top: the first a 22 px title in up to two lines, the rest a quieter
    caption on one line. A pick (a Button with a picture) runs across the
    card, its words at the start. */
-.pack-surface > a2ui-surface a2ui-basic-row:has(> a2ui-image) {
+.pack-surface
+    > a2ui-surface
+    a2ui-basic-row:has(> a2ui-image):has(> :not(a2ui-image)) {
     --a2ui-column-gap: 2px;
     flex-wrap: nowrap;
     align-items: flex-start;
