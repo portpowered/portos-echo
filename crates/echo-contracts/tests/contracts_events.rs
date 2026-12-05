@@ -1,8 +1,8 @@
 //! T2 exact synthetic task/Live messages; uncaptured Wyoming arms are synthetic.
 use echo_contracts::endpoint::{
     AdjustVolume, AssistantReport, AssistantState, ECHO_PLUGIN_ID, EndSession, EndSessionReply, EndedReason, Frame,
-    InstallRequest, REPORT_NAMESPACE, Reply, Report, SessionEnded, SessionOrigin, SetOutputMute, SetVolume,
-    SpeakerReport, StartSession, StartSessionReply, Uplink, VERSION,
+    InstallRequest, RETIRED_PLUGIN_ID, Reply, Report, SessionEnded, SessionOrigin, SetOutputMute, SetVolume,
+    SpeakerReport, StartSession, StartSessionReply, VERSION, wire,
 };
 use echo_contracts::{ids::DelegationId, live::*, wyoming::*};
 use serde_json::to_value;
@@ -186,45 +186,79 @@ fn endpoint_command_rejects_bad_wire_types() {
     assert_eq!(legacy.header.interface(), None);
 }
 
+/// The generic route message a report becomes, for the synthetic route.
+fn wire(report: &Report) -> Value {
+    to_value(wire::message("synthetic-device", report)).unwrap()
+}
+
+const CI: &str = "port1/systems/zero/capability-interfaces/";
+
 #[test]
-fn endpoint_session_replies_are_nested_reports_with_one_request_id() {
+fn endpoint_session_replies_are_declared_responses_correlated_by_the_command_id() {
     let start = Report::reply(
         "request-1",
         Reply::StartSession(StartSessionReply::admitted("session-1", AssistantState::Thinking)),
     );
     assert_eq!(
-        to_value(Uplink::report("synthetic-device", start)).unwrap(),
+        wire(&start),
         json!({
-            "header":{"namespace":REPORT_NAMESPACE,"name":"report-state","version":"1.0"},
+            "header":{"namespace":format!("{CI}assistant-session"),"name":"start-session-response","version":"1.0"},
             "target":{"type":"ROUTE","value":"synthetic-device"},
-            "payload":{"requestId":"request-1","startSession":{"sessionId":"session-1","state":"THINKING"}}
+            "context":{"correlationToken":"request-1"},
+            "payload":{"sessionId":"session-1","state":"THINKING"}
         })
     );
     let end: EndSession = serde_json::from_value(json!({"sessionId":"session-1"})).unwrap();
     assert_eq!(end.session_id, "session-1");
     for (muted, state) in [(false, "IDLE"), (true, "MUTED")] {
-        let reply = Report::reply("request-2", Reply::EndSession(EndSessionReply::closed(muted)));
+        let reply = wire(&Report::reply(
+            "request-2",
+            Reply::EndSession(EndSessionReply::closed(muted)),
+        ));
         assert_eq!(
-            to_value(reply).unwrap(),
-            json!({"requestId":"request-2","endSession":{"state":state}})
+            (&reply["header"]["name"], &reply["payload"]),
+            (&json!("end-session-response"), &json!({"state":state}))
         );
     }
+    let missing = wire(&Report::reply("request-3", Reply::refused("NOT_FOUND")));
+    assert_eq!(missing["header"]["namespace"], format!("{CI}control-routes-provider"));
+    assert_eq!(missing["header"]["name"], "error-dispatch");
     assert_eq!(
-        to_value(Report::reply("request-3", Reply::refused("NOT_FOUND"))).unwrap(),
-        json!({"requestId":"request-3","error":{"code":"NOT_FOUND"}})
+        missing["payload"],
+        json!({"error":{"type":"ENDPOINT_UNREACHABLE","family":"ENDPOINT_NOT_FOUND","code":"NOT_FOUND"}})
     );
+    let busy = wire(&Report::reply(
+        "request-4",
+        Reply::busy("session-1", SessionOrigin::Wake),
+    ));
     assert_eq!(
-        to_value(Report::reply(
-            "request-4",
-            Reply::busy("session-1", SessionOrigin::Wake)
-        ))
-        .unwrap(),
-        json!({"requestId":"request-4","error":{"code":"BUSY","sessionId":"session-1","origin":"WAKE"}})
+        busy["payload"]["error"],
+        json!({"type":"ENDPOINT_BUSY","family":"ENDPOINT_STATE_CONFLICT","code":"BUSY",
+            "message":"sessionId=session-1 origin=WAKE"})
     );
+    assert_eq!(busy["context"]["correlationToken"], "request-4");
 }
 
 #[test]
-fn endpoint_state_report_carries_session_only_while_active() {
+fn every_reason_code_has_one_dispatch_error() {
+    for (code, kind, family) in [
+        ("CAMERA_BUSY", "ENDPOINT_BUSY", "ENDPOINT_STATE_CONFLICT"),
+        ("SHUTTERED", "NOT_SUPPORTED_IN_CURRENT_MODE", "ENDPOINT_STATE_CONFLICT"),
+        ("NOT_READY", "PROVIDER_SERVICE_UNAVAILABLE", "ENDPOINT_UNAVAILABLE"),
+        ("UNSUPPORTED_COMMAND", "INVALID_DIRECTIVE", "REQUEST_INVALID"),
+        ("TIMEOUT", "PROVIDER_TIMEOUT", "PROVIDER_TIMEOUT"),
+        ("SOMETHING_NEW", "PROVIDER_INTERNAL_ERROR", "PROVIDER_BAD_RESPONSE"),
+    ] {
+        assert_eq!(wire::dispatch(code), (kind, family), "{code}");
+    }
+    let mut codes: Vec<_> = wire::ERRORS.iter().map(|(code, ..)| code).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    assert_eq!(codes.len(), wire::ERRORS.len(), "one row per code");
+}
+
+#[test]
+fn endpoint_state_is_an_attribute_report_with_the_session_only_while_active() {
     let report = Report {
         sampled_at_ms: Some(1_800_000_000_125),
         speaker: Some(SpeakerReport {
@@ -237,20 +271,40 @@ fn endpoint_state_report_carries_session_only_while_active() {
         )),
         ..Report::default()
     };
+    let attribute = |interface: &str, name: &str, value: Value| {
+        json!({"namespace":format!("{CI}{interface}"),"name":name,"version":"1.0","value":{"value":value},
+            "sampledAt":"2027-01-15T08:00:00.125Z"})
+    };
     assert_eq!(
-        to_value(report).unwrap(),
+        wire(&report),
         json!({
-            "sampledAtMs":1_800_000_000_125_i64,
-            "speaker":{"volume":40,"muted":false},
-            "assistant":{"state":"LISTENING","sessionId":"session-1","origin":"REMOTE"}
+            "header":{"namespace":format!("{CI}control-routes-provider"),"name":"attribute-report","version":"1.0"},
+            "target":{"type":"ROUTE","value":"synthetic-device"},
+            "payload":{"items":[{"associatedPluginRouteId":"synthetic-device","attributes":[
+                attribute("speaker", "volume", json!(40)),
+                attribute("speaker", "muted", json!(false)),
+                attribute("assistant-session", "state", json!("LISTENING")),
+                attribute("assistant-session", "session-id", json!("session-1")),
+                attribute("assistant-session", "origin", json!("REMOTE")),
+            ]}]}
         })
     );
-    let idle = AssistantReport::new(AssistantState::Idle, Some(("session-1", SessionOrigin::Wake)));
-    assert_eq!(to_value(idle).unwrap(), json!({"state":"IDLE"}));
+    let idle = Report {
+        assistant: Some(AssistantReport::new(
+            AssistantState::Idle,
+            Some(("session-1", SessionOrigin::Wake)),
+        )),
+        ..Report::default()
+    };
+    let item = &wire(&idle)["payload"]["items"][0];
+    assert_eq!(item["attributes"].as_array().unwrap().len(), 1, "state only");
+    assert_eq!(item["unavailableAttributes"][1]["name"], "origin");
+    assert_eq!(wire::rfc3339(0).unwrap(), "1970-01-01T00:00:00.000Z");
+    assert_eq!(wire::rfc3339(951_825_600_000).unwrap(), "2000-02-29T12:00:00.000Z");
 }
 
 #[test]
-fn endpoint_snapshot_format_is_optional_and_the_reply_is_inline() {
+fn endpoint_snapshot_format_is_optional_and_the_reply_is_inline_media() {
     use echo_contracts::endpoint::{GetSnapshot, SnapshotFormat, SnapshotReply};
 
     let request: GetSnapshot = serde_json::from_value(json!({"responseFormat":"BASE64"})).unwrap();
@@ -269,17 +323,17 @@ fn endpoint_snapshot_format_is_optional_and_the_reply_is_inline() {
         }),
     );
     reply.sampled_at_ms = Some(1_800_000_000_125);
+    let message = wire(&reply);
+    assert_eq!(message["header"]["name"], "get-snapshot-response");
     assert_eq!(
-        to_value(reply).unwrap(),
-        json!({
-            "sampledAtMs":1_800_000_000_125_i64,"requestId":"snapshot-1",
-            "snapshot":{"width":2,"height":1,"data":"AA=="}
-        })
+        message["payload"],
+        json!({"image":{"mimeType":"image/jpeg","width":2,"height":1,"data":"AA=="},
+            "timeOfSample":"2027-01-15T08:00:00.125Z"})
     );
 }
 
 #[test]
-fn endpoint_session_ended_is_unsolicited_and_preserves_identity() {
+fn endpoint_session_ended_is_an_uncorrelated_event_that_preserves_identity() {
     let ended = Report {
         session_ended: Some(SessionEnded {
             session_id: "session-1".into(),
@@ -290,21 +344,29 @@ fn endpoint_session_ended_is_unsolicited_and_preserves_identity() {
         ..Report::default()
     };
     assert_eq!(
-        to_value(Uplink::report("synthetic-device", ended)).unwrap(),
+        wire(&ended),
         json!({
-            "header":{"namespace":REPORT_NAMESPACE,"name":"report-state","version":"1.0"},
+            "header":{"namespace":format!("{CI}assistant-session"),"name":"session-ended","version":"1.0"},
             "target":{"type":"ROUTE","value":"synthetic-device"},
-            "payload":{"sessionEnded":{"sessionId":"session-1","origin":"WAKE","reason":"REMOTE","endedAt":"2026-11-21T12:00:00Z"}}
+            "payload":{"sessionId":"session-1","origin":"WAKE","reason":"REMOTE","endedAt":"2026-11-21T12:00:00Z"}
         })
     );
 }
 
 #[test]
-fn endpoint_pairing_uses_the_published_plugin_id() {
+fn endpoint_pairing_uses_the_port_os_device_plugin_id() {
     let install = to_value(InstallRequest::new("synthetic-device", "Hall Echo", None)).unwrap();
     assert_eq!(install["pluginId"], ECHO_PLUGIN_ID);
-    assert_ne!(ECHO_PLUGIN_ID, REPORT_NAMESPACE);
+    assert_eq!(
+        ECHO_PLUGIN_ID,
+        "port1/systems/zero/plugins/ba3ab3a3-c7ea-4eaa-90a7-4ecd28fe856f"
+    );
+    assert_ne!(ECHO_PLUGIN_ID, RETIRED_PLUGIN_ID);
     assert_eq!(install["principalId"], "~self");
+    assert_eq!(
+        install["pluginAuthenticationData"],
+        json!({"deviceId":"synthetic-device","deviceName":"Hall Echo","model":"Echo Show"})
+    );
 }
 
 #[test]

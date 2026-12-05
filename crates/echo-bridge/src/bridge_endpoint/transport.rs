@@ -1,6 +1,10 @@
-//! The Echo Show on the shared Port OS device link (`portos-device`): one
-//! route, this Echo's `deviceId`, whose state reports follow the voice and
-//! whose commands go to the session, speaker and snapshot owners.
+//! The Echo on the shared Port OS device link (`portos-device`): one generic
+//! Port OS Device route, this Echo's `deviceId`. Each connection declares the
+//! route (when the declaration changed), then reports its attributes as the
+//! voice changes; commands go to the session, speaker, snapshot and screen
+//! owners. Every message is encoded by `echo_contracts::endpoint::wire`.
+#[path = "transport/declaration.rs"]
+mod declaration;
 mod uplink;
 
 use super::{
@@ -9,7 +13,8 @@ use super::{
     snapshot::Camera,
     voice::{Ended as SessionEnded, Voice},
 };
-use echo_contracts::endpoint::{Report, Uplink};
+pub(super) use declaration::Declared;
+use echo_contracts::endpoint::{Report, wire};
 use echo_mcp_auth::EndpointTokenSource;
 use futures_util::StreamExt;
 #[cfg(test)]
@@ -53,16 +58,20 @@ impl Transport {
     }
 
     /// Hold the gateway connection for `auth_link`; commands address `device_id`.
+    /// `declared` names the route and keeps the hash of the last declaration
+    /// Port OS accepted.
     pub(super) async fn serve(
         &self,
         auth_link: &str,
         device_id: &str,
+        declared: &Declared<'_>,
         tokens: &dyn EndpointTokenSource,
         state: &watch::Sender<Status>,
     ) -> Status {
         let served = Served {
             transport: self,
             device_id,
+            declared,
         };
         let routes = Routes::new().with(device_id, &served);
         let events = Events {
@@ -92,11 +101,13 @@ impl Transport {
 struct Served<'a> {
     transport: &'a Transport,
     device_id: &'a str,
+    declared: &'a Declared<'a>,
 }
 
 impl Served<'_> {
+    /// The report's one generic route message.
     fn report(&self, report: Report) -> Option<Vec<u8>> {
-        serde_json::to_vec(&Uplink::report(self.device_id, report)).ok()
+        wire::message(self.device_id, &report).encode()
     }
 
     /// Report the full state on connect, whenever it changes and once the
@@ -134,12 +145,19 @@ impl Served<'_> {
 }
 
 impl Device for Served<'_> {
+    /// Declare the route first (only when the declaration changed), then report state.
     fn connected<'a>(&'a self, outbox: &'a Outbox<'a>) -> Job<'a> {
-        Box::pin(self.report_state(outbox))
+        Box::pin(async move {
+            let interfaces = commands::capabilities(&self.transport.screen);
+            self.declared
+                .declare(self.device_id, &interfaces, outbox, self.transport.trace.as_ref())
+                .await;
+            self.report_state(outbox).await;
+        })
     }
 
-    /// A session that ended on its own reports its end once; a face a command
-    /// showed reports `NEUTRAL` as plain state when it ends.
+    /// A session that ended on its own sends one `session-ended` event; a face
+    /// a command showed reports `NEUTRAL` in an attribute report when it ends.
     fn jobs<'a>(&'a self, outbox: &'a Outbox<'a>) -> Jobs<'a> {
         let terminal = Voice::current().unwrap_or_default().terminal();
         let ended = futures_util::stream::unfold(terminal, |mut terminal| async move {

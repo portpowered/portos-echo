@@ -1,8 +1,6 @@
-//! The capabilities an endpoint declares: one `{interface, version,
-//! configuration?}` per interface it answers, `interface` being the canonical
-//! namespace. The list belongs to the endpoint's route declaration, never to a
-//! state report; Port OS is settling where that declaration travels, so the
-//! bridge builds it and sends it nowhere yet.
+//! The interfaces a route declares: one `{name, version, configuration?}` per
+//! interface it answers, `name` being the canonical namespace. They travel in
+//! the route declaration ([`super::wire::declaration`]), never in a state report.
 
 use super::{
     CAPABILITY_PREFIX, VERSION,
@@ -16,13 +14,13 @@ pub const SNAPSHOT: &str = "snapshot";
 pub const SPEAKER: &str = "speaker";
 /// The assistant-session interface (`start-session`, `end-session`).
 pub const ASSISTANT_SESSION: &str = "assistant-session";
-/// Port OS refuses a capability list whose JSON is larger.
-pub const MAX_CAPABILITIES_BYTES: usize = 60_000;
+/// The connectivity interface: declared, with no messages.
+pub const CONNECTIVITY: &str = "connectivity";
 
-/// One interface the endpoint answers.
+/// One interface the route answers.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Capability {
-    pub interface: String,
+pub struct RouteInterface {
+    pub name: String,
     pub version: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub configuration: Option<Configuration>,
@@ -36,30 +34,28 @@ pub enum Configuration {
     FacialExpression(FacialExpressionConfiguration),
 }
 
-impl Capability {
+impl RouteInterface {
     /// `interface` (its short name) at version 1.0.
     #[must_use]
     pub fn new(interface: &str, configuration: Option<Configuration>) -> Self {
         Self {
-            interface: format!("{CAPABILITY_PREFIX}{interface}"),
+            name: format!("{CAPABILITY_PREFIX}{interface}"),
             version: VERSION,
             configuration,
         }
     }
 }
 
-/// Inside Port OS's bounds: each interface once, each configuration inside
-/// its own bounds, at most 60000 bytes in all.
+/// Each interface once, each configuration inside its own bounds.
 #[must_use]
-pub fn within_bounds(capabilities: &[Capability]) -> bool {
-    let mut interfaces: Vec<_> = capabilities.iter().map(|capability| &capability.interface).collect();
-    interfaces.sort_unstable();
-    interfaces.dedup();
-    interfaces.len() == capabilities.len()
-        && capabilities.iter().all(|capability| match &capability.configuration {
+pub fn within_bounds(interfaces: &[RouteInterface]) -> bool {
+    let mut names: Vec<_> = interfaces.iter().map(|interface| &interface.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    names.len() == interfaces.len()
+        && interfaces.iter().all(|interface| match &interface.configuration {
             None => true,
             Some(Configuration::GenerativeUi(ui)) => ui.within_bounds(),
             Some(Configuration::FacialExpression(faces)) => faces.within_bounds(),
         })
-        && serde_json::to_vec(capabilities).is_ok_and(|bytes| bytes.len() <= MAX_CAPABILITIES_BYTES)
 }

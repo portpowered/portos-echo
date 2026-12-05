@@ -2,6 +2,8 @@
 mod commands;
 pub(crate) use commands::refusal;
 pub(crate) mod remote_start;
+#[path = "pairing/route.rs"]
+mod route;
 #[path = "pairing/sign_in.rs"]
 mod sign_in;
 mod snapshot;
@@ -290,6 +292,11 @@ impl Runtime {
         let owner = sign_in::linked_owner(current_grant, &self.api_base, &self.status, trace).await;
         let pairing = owner.pairing().await.ok_or(AuthError::RelinkRequired)?;
         self.bound.set(sign_in::Since::SignIn(Some(pairing.clone())));
+        let record = route::RouteRecord::open(&self.home)?;
+        self.own.send_replace(None);
+        if let Some(status) = route::migrate(&record, store, &pairing, trace).await? {
+            return Ok(status);
+        }
         let tokens = owner.endpoint_grant(&self.api_base)?;
         if let Some(status) = self.exchange_pending(name, &pairing, store, &owner, &tokens).await? {
             return Ok(status);
@@ -299,9 +306,14 @@ impl Runtime {
         // Only a refresh after pairing mints tokens with the auth-link claim.
         tokens.refresh_installation().await?;
         let device_id = store.device_id().await;
+        let declared = transport::Declared {
+            auth_link: &install.auth_link_id,
+            device_name: &install.device_name,
+            record: &record,
+        };
         let serve = self
             .transport
-            .serve(&install.auth_link_id, &device_id, &tokens, &self.status);
+            .serve(&install.auth_link_id, &device_id, &declared, &tokens, &self.status);
         tokio::pin!(serve);
         if install.endpoint_id.is_none() {
             tokio::select! {
@@ -399,11 +411,8 @@ impl Runtime {
                 Err(_) => break,
             }
         }
-        note(
-            self.transport.trace.as_ref(),
-            "endpoint.route",
-            serde_json::json!({ "result": result }),
-        );
+        let fields = serde_json::json!({ "result": result });
+        note(self.transport.trace.as_ref(), "endpoint.route", fields);
     }
 }
 
@@ -421,11 +430,8 @@ async fn observe(mut status: watch::Receiver<Status>, trace: Option<crate::bridg
     while status.changed().await.is_ok() {
         let now = status.borrow_and_update().clone();
         if now != last {
-            note(
-                trace.as_ref(),
-                "endpoint.status",
-                serde_json::json!({ "status": now.name() }),
-            );
+            let fields = serde_json::json!({ "status": now.name() });
+            note(trace.as_ref(), "endpoint.status", fields);
             last = now;
         }
     }

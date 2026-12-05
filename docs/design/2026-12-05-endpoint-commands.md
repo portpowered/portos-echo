@@ -2,46 +2,108 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 5
-status: generative-ui and facial-expression implemented; declaring them waits on Port OS
+status: implemented on the Echo side; deploy waits on Port OS's pilot change and the owner's go-ahead
 ---
 
-# Every Echo capability as a Port OS endpoint command
+# The Echo as a generic Port OS Device route
 
 Owner (2026-12-05): "we want all functionality to be directly testable via the websocket connection so that you
 don't rely on the agent", and "the portos side should have interfaces that are implemented by the endpoint". Port OS
-defines each interface; the Echo implements it on its existing worker websocket. A command runs the same bridge code
-the voice agent's tool runs, so it leaves the same trace rows and the same page messages, and a render or a face can
-be checked on the device without a voice turn.
+decided the Echo is a generic Port OS Device route (the `portos-device` plugin
+`port1/systems/zero/plugins/ba3ab3a3-c7ea-4eaa-90a7-4ecd28fe856f`), not a bespoke echo-show plugin. The echo-show
+plugin and its `report-state` envelope are retired. A command runs the same bridge code the voice agent's tool runs,
+so it leaves the same trace rows and the same page messages, and a render or a face can be checked on the device
+without a voice turn.
+
+## Pairing
+
+`pluginAuthenticationData` is `{deviceId, deviceName?, model?}`, `deviceId` being the per-install UUID the
+registration record keeps. It carries no capabilities; the route declaration does.
+
+## The route declaration
+
+After pairing's token refresh and before the bridge reports ready, the bridge sends one `route-discovery-report` to
+`POST /messages`: `{header: {namespace: "port1/systems/zero/capability-interfaces/route-discovery", name:
+"route-discovery-report", version: "1.0", id}, target: {type: ROUTE, value: deviceId}, payload: {routes: [route]}}`
+with
+
+```json
+{"associatedPluginRouteId": "<deviceId>", "externalId": "<deviceId>",
+ "name": {"type": "PLAIN", "value": "<device name>"}, "pluginProfileId": "assistant-display",
+ "ontologicalTypes": ["VOICE_ASSISTANT", "CAMERA"], "manufacturer": {"type": "PLAIN", "value": "Amazon"},
+ "model": {"type": "PLAIN", "value": "<model>"}, "interfaces": [{"name", "version": "1.0", "configuration?"}]}
+```
+
+Interfaces, in order: `speaker`, `snapshot`, `assistant-session`, `generative-ui`, `facial-expression` (the last two
+only with a screen), `connectivity`. `name` is the canonical namespace. Only `generative-ui` and `facial-expression`
+carry a configuration. Built by `bridge_endpoint::commands::capabilities` and `echo_contracts::endpoint::wire::
+declaration`; sent by `bridge_endpoint::transport::declaration`.
+
+Bounds, checked before sending (`wire::declaration_within_bounds`, unit-tested against the builder): the route id
+matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`; each interface once; the generative-ui configuration within Port
+OS's bounds (catalog version 1.0, 1 to 8 catalog ids, `maxPayloadBytes` at least 1, a display with positive sizes,
+distinct `supportedComponents` names); distinct supported expressions; at most 64 KiB for the whole message. A
+declaration out of bounds is not sent and is traced `endpoint.declared {outcome: refused}`.
+
+Re-declaring: the bridge hashes the auth link id and the encoded declaration (SHA-256) and keeps the hash of the
+accepted one in `portos-endpoint/route.json`, next to the registration record. On each gateway connect it rebuilds
+the declaration and sends it only when the hash differs (a new pairing, a rename, a Maps key appearing or going). The
+trace row is `endpoint.declared {outcome, interfaces}`, `outcome` one of `accepted`, `unchanged`, `refused`,
+`unsaved` (accepted but the hash write failed; it is sent again next connect), `unrouted` (404) or `expired`. The
+declaration never rides in an attribute report.
 
 ## How a command reaches the Echo
 
-A command is a gateway frame:
+A command is the unchanged gateway frame:
 `{header: {namespace: "port1/systems/zero/capability-interfaces/<interface>", name, version: "1.0", id}, body,
-context: {deviceId, sentAt}}`. The bridge answers it with one `report-state` message in the echo-show namespace whose
-payload's `requestId` is the frame's `header.id`, carrying exactly one reply claim or `error: {code, field?}`. Reason
-codes have no free text; the echo-show plugin writes the message. Every command is audited as `endpoint.command {name,
-code, duration_ms}`. The reply encoding is in one place (`ScreenCommands::reply`), so it can move to each interface's
-own `-response` bodies if Port OS goes there.
+context: {deviceId, sentAt}}`. The bridge keeps its internal `Report` model; `wire::message(route, &report)` turns
+each report into one wire message, so the encoding is in one place. Every command is audited as `endpoint.command
+{name, code, duration_ms}`. The interface, message and attribute names live in `echo_contracts::endpoint`, so a
+rename is one edit.
 
-The interface, message and claim names live in `echo_contracts::endpoint::screen`, so a rename is one edit.
+## Replies, state and events
 
-## Declaring capabilities
+A reply goes to `/messages` with `context.correlationToken` set to the command's `header.id`:
 
-The owner (2026-12-05): the declared capabilities belong to the endpoint's initial route report, not to a state
-report, and the Echo should be a generic Port OS websocket endpoint rather than a bespoke echo-show plugin. Port OS is
-designing that generic contract (route report, discovery, dispatch and replies). Until it lands the bridge builds the
-declaration and sends it nowhere; no state report carries it.
+| Command | Reply message | Payload |
+| --- | --- | --- |
+| `speaker/set-volume`, `adjust-volume`, `set-mute` | `control-routes-provider/attribute-report` | the resulting `volume` and `muted` |
+| `snapshot/get-snapshot` | `snapshot/get-snapshot-response` | `{image: {mimeType: "image/jpeg", width, height, data}, timeOfSample}` |
+| `assistant-session/start-session` | `assistant-session/start-session-response` | the start reply |
+| `assistant-session/end-session` | `assistant-session/end-session-response` | the end reply |
+| `generative-ui/show-surface`, `update-surface`, `close-surface`, `get-surface` | `generative-ui/get-surface-response` | the surface the command left |
+| `generative-ui/get-components` | `generative-ui/get-components-response` | answered by the Echo from its catalog |
+| `facial-expression/show-expression` | `control-routes-provider/attribute-report` | `expression` |
+| any refusal | `control-routes-provider/error-dispatch` | `{error: {type, family, code, message?}}` |
 
-The builder is `bridge_endpoint::commands::capabilities`: one `{interface, version: "1.0", configuration?}` per
-interface (`echo_contracts::endpoint::capability`), `interface` being the canonical namespace. `snapshot`, `speaker`
-and `assistant-session` have no configuration; `generative-ui` and `facial-expression` carry theirs. Port OS's bounds
-are checked by `within_bounds` and unit-tested against the builder: catalog version 1.0; 1 to 8 catalog ids;
-`maxPayloadBytes` 1 to 65536; a display with positive sizes, density at least 0.1 and an inset under half its width;
-1 to 32 components with distinct names of at most 64 characters, non-empty `rendering` notes and object schemas;
-distinct supported expressions; each interface once; at most 60000 bytes for the whole list.
+State and events carry no correlation token: an `attribute-report` of `volume`, `muted`, `assistant-session` `state`,
+`session-id` and `origin`, and `expression` (a face a command showed reaching its end reports `NEUTRAL`), and the
+`assistant-session/session-ended` event. An attribute is `{namespace, name, value: {"value": ...}, timeOfSample}`;
+while idle, `session-id` and `origin` are listed in `unavailableAttributes`.
 
-The catalogs list 21 components (18 basic plus `Gallery`, `Map` and `WebVideo`), 20 while no Maps key is set, so all
-fit under 32 and none is dropped.
+### Error table
+
+The reason code stays the bridge's own; one table (`wire::ERRORS`) maps it to the dispatch `type` and `family`. An
+unknown code maps to `PROVIDER_INTERNAL_ERROR` / `PROVIDER_BAD_RESPONSE`.
+
+| Code | type | family |
+| --- | --- | --- |
+| `BUSY`, `CAMERA_BUSY` | `ENDPOINT_BUSY` | `ENDPOINT_STATE_CONFLICT` |
+| `MUTED`, `DISABLED`, `SHUTTERED` | `NOT_SUPPORTED_IN_CURRENT_MODE` | `ENDPOINT_STATE_CONFLICT` |
+| `NOT_READY` | `PROVIDER_SERVICE_UNAVAILABLE` | `ENDPOINT_UNAVAILABLE` |
+| `INVALID_REQUEST` | `INVALID_VALUE` | `REQUEST_INVALID` |
+| `NOT_FOUND` | `ENDPOINT_UNREACHABLE` | `ENDPOINT_NOT_FOUND` |
+| `NOT_SUPPORTED`, `UNSUPPORTED_COMMAND` | `INVALID_DIRECTIVE` | `REQUEST_INVALID` |
+| `TIMEOUT` | `PROVIDER_TIMEOUT` | `PROVIDER_TIMEOUT` |
+| `CAMERA_ERROR` | `PROVIDER_INTERNAL_ERROR` | `PROVIDER_BAD_RESPONSE` |
+
+`message` is the refused field's JSON Pointer (RFC 6901, at most 256 characters) where the check knows it (for
+example `/a2ui/1/updateComponents/components/2`, an unknown body key, `/expression`), or `sessionId=<id>
+origin=<origin>` when a start is refused because another session holds the Echo; it is omitted otherwise.
+
+A surface reply is `{surfaceId or null, visible, sequence, components, dataModel?, display}`, the surface the command
+left. A close answers the closed id, `visible` false, its last sequence and no components; a later `get-surface` reads
+null and 0.
 
 ## Inventory
 
@@ -54,7 +116,7 @@ implementation.
 | `screen_render` (update) | `generative-ui/update-surface` (canonical 1.0) | `{surfaceId, a2ui: [updateComponents or updateDataModel]}` | `A2ui::call_tool("screen_render")` | Implemented |
 | `screen_close` | `generative-ui/close-surface` (canonical 1.0) | `{surfaceId}` | `A2ui::call_tool("screen_close")` | Implemented |
 | (read back) | `generative-ui/get-surface` (canonical 1.0) | `{surfaceId?}` | the open surface in the A2UI store | Implemented |
-| (catalog) | `generative-ui/get-components` (canonical 1.0) | `{}` | answered by Port OS from the declaration | Port OS |
+| (catalog) | `generative-ui/get-components` (canonical 1.0) | `{}` | the catalogs' descriptors | Implemented |
 | `show_emotion` | `facial-expression/show-expression` (1.0) | `{expression, durationMs?}` | `Faces::call`; `NEUTRAL` clears | Implemented |
 | `screen_control` | `generative-ui/control-surface` or a media interface | `{action}`: next, previous, pause, play, scroll | `A2ui::call_tool("screen_control")` | Follow-up |
 | `maps_route` | `generative-ui/show-surface` with a `Map`, or a `maps` interface | `{origin, destination, mode}` | `A2ui::call_tool("maps_route")` | Follow-up |
@@ -82,42 +144,72 @@ way for a viewer to leave a surface without closing it.
 
 Configuration: `catalogVersion` "1.0"; `catalogIds` the A2UI basic catalog and
 `urn:portos:echo:a2ui:catalog:v1`; `maxPayloadBytes` 49152; `display` 1280x800 px, 960x600 dp, density 4/3, inset 0,
-`viewingDistance` `ARM_LENGTH` (Port OS adds the value); `components` one descriptor per component, generated from
-`echo_screen_contract::a2ui::component::NAMES` (`Map` only while a Maps key is set). Each descriptor's `properties`
-pins `id` and `component` and admits the component's other fields; full per-property schemas need `JsonSchema`
-derives on the screen contract's component types, a follow-up.
+`viewingDistance` `ARM_LENGTH` (Port OS adds the value); `supportedComponents` the component names, generated from
+`echo_screen_contract::a2ui::component::NAMES` (`Map` only while a Maps key is set): 21, or 20 without a key. The
+declaration lists names only. The full descriptors come back only from `get-components` (body `{}`), which the Echo
+answers itself: `{catalogVersion, catalogIds, maxPayloadBytes, display, components: [descriptor]}`. Each
+descriptor's `properties` pins `id` and `component` and admits the component's other fields; full per-property
+schemas need `JsonSchema` derives on the screen contract's component types, a follow-up.
 
 ## facial-expression 1.0
 
-`show-expression {expression, durationMs?}` with `expression` one of HAPPY, SAD, ANGRY, SURPRISED, LAUGHING, LOVE,
+`show-expression {"expression": "HAPPY", "durationMs": 500..8000}` (`durationMs` optional) with `expression` one
+of HAPPY, SAD, ANGRY, SURPRISED, LAUGHING, LOVE,
 CONFUSED, SLEEPY, WINK, THINKING or NEUTRAL. The duration is clamped to 500 to 8000 ms, 4000 by default, as
 `show_emotion` clamps it. NEUTRAL ends the current face early and returns to the live assistant state (`Faces::clear`,
 trace `emotion.cleared`). A face the active pack does not draw is refused `NOT_SUPPORTED`, and one a card or mute holds
 back is refused `BUSY`; the trace keeps `emotion.skipped` with the reason as the voice tool does. When a face a command
-showed reaches its end, the bridge sends a plain state report `expression: {value: "NEUTRAL"}` with no `requestId`; a
-face NEUTRAL ended reports nothing more. Configuration: `{supportedExpressions: [...]}`, all eleven, NEUTRAL last.
+showed reaches its end, the bridge sends an uncorrelated attribute report `expression` `{"value": "NEUTRAL"}`; a face
+NEUTRAL ended reports nothing more. A command answers with the correlated attribute report `expression`
+`{"value": "HAPPY"}`. Configuration: `{supportedExpressions: [...]}`, all eleven, NEUTRAL last.
 
-## Replies
+## Migration from echo-show
 
-| Reply | Claim |
-| --- | --- |
-| `show-surface`, `update-surface`, `close-surface`, `get-surface` | `surface: {surfaceId or null, visible, sequence, components, dataModel?, display}` |
-| `show-expression` | `expression: {value}` with `sampledAtMs` |
-| A face timing out (no `requestId`) | `expression: {value: "NEUTRAL"}` |
-| A refusal | `error: {code, field?}`: `INVALID_REQUEST`, `NOT_FOUND`, `NOT_SUPPORTED`, `BUSY`, `NOT_READY`; `UNSUPPORTED_COMMAND` for other commands |
+The bridge detects an echo-show pairing by a `route.json` without `pluginId`. It never deletes the old record. The
+steps:
 
-A surface reply is the surface the command left. A close answers the closed id, `visible` false, its last sequence and
-no components; a later `get-surface` reads null and 0. `field` is a JSON Pointer (RFC 6901) into the command body, at
-most 256 characters, filled in where the check knows the path: `/surfaceId`, `/a2ui`, `/a2ui/<i>`,
-`/a2ui/<i>/<kind>`, `/a2ui/<i>/<kind>/surfaceId`, `/a2ui/<i>/<kind>/components/<j>` (a component the renderer refused),
-an unknown body key, or `/expression` and `/durationMs`.
+1. Back up: the bridge copies `portos-endpoint/registration.json` to `registration.echo-show.json` once, records the
+   sign-in it was paired under in `route.json`, and clears the installation, keeping the deviceId (a renewal would
+   carry the old auth link, so the old link cannot be reused).
+2. Start sign-in: the endpoint shows **Link** (`endpoint.sign_in_required`) until a different sign-in commits; an
+   install under the already-bound sign-in would be refused 409.
+3. The owner approves the fresh device-code sign-in in Port OS. Never us.
+4. Exchange: the bridge pairs for the Port OS Device plugin with `{deviceId, deviceName, model}` and records
+   `pluginId` in `route.json`.
+5. Refresh: the bridge refreshes the endpoint access token.
+6. Reconnect: the bridge opens the gateway websocket for the new auth link.
+7. Declare: the bridge sends the route declaration and keeps the accepted hash.
+8. Verify the round trips: speaker, snapshot, start and end session, a surface, get-components and a face, each
+   answered with its declared response and correlation token; then the state reports.
+9. Delete the echo-show link in Port OS, only with the owner's OK.
 
-## What Port OS needs
+Rollback: reinstall the previous bundle and restore the state snapshot taken before the install (it holds
+`registration.json` as echo-show paired it; `registration.echo-show.json` is the same record).
 
-- The generic route declaration that carries the capability list, and generic dispatch and replies, replacing the
-  echo-show plugin's report claims.
+Nothing deploys until Port OS has its change on pilot and the owner says go.
+
+## Deviations and caveats
+
+- `manufacturer` and `model` are `{type: PLAIN, value}` as `name` is. `macAddresses` is omitted: it is not in the
+  route schema and the bridge does not know the Echo's MAC.
+- portos-device's `Outbox::deliver` reports any 2xx or 4xx answer as `Answered`, so a declaration Port OS refuses with
+  a 4xx is still recorded as accepted and not sent again until the declaration changes. Port OS's `deliver` would need
+  to tell them apart.
+- The declaration is checked on each gateway connect, not when a Maps key changes while connected.
+
+## What Port OS and portos-rs need
+
+- The pinned portos-rs mock (`portos-auth` and `portos-device` feature `mock`) still hard-codes echo-show: its exchange
+  accepts only the echo-show plugin id (any other answers 400), its report decoder takes only the echo-show
+  `report-state` envelope, and it correlates replies and faults on `payload.requestId`. The bridge's endpoint T3
+  suites pair through it, so they fail until portos-rs ships a generic mock: an exchange that accepts the Port OS
+  Device plugin id; a decoder for `attribute-report`, `error-dispatch`, the declared responses, `session-ended` and
+  `route-discovery-report`; correlation, open requests and `message_faults` keyed by `context.correlationToken`; and a
+  pin bump here. The T3 helpers that still read `payload.requestId` and `report-state` (`setup_tests`,
+  `voice_tests`, `snapshot/journey`, `snapshot/witness`, `snapshot/http_peer`'s timeout probe, the speaker
+  witnesses) move with that bump. portos-rs's production code has no echo-show specifics.
 - `GenerativeUiDisplay.viewingDistance` gains `ARM_LENGTH`.
-- Shared types in portos-types for both interfaces' bodies, the reply claims, the error `field` and the capability
-  list, so the Echo can drop its local copies in `echo_contracts::endpoint`.
+- Shared types in portos-types for both interfaces' bodies, the declaration and the error dispatch, so the Echo can
+  drop its local copies in `echo_contracts::endpoint`.
 - Full per-property component schemas need `JsonSchema` derives on the screen contract's component types (an Echo
   follow-up).

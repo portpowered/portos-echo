@@ -2,14 +2,15 @@
 //! frame, checked its `deviceId` and dropped repeats.
 //!
 //! A frame's `header.id` is the command id; every command is answered by one
-//! report whose `requestId` is that id. A speaker command's ack carries the
-//! resulting `speaker` state, or an `error` instead, and no other reply. A
-//! screen command (`generative-ui`, `facial-expression`) is answered by `super::screen`.
+//! report whose `requestId` is that id, sent as one message correlated by it
+//! (`wire::message`). A speaker command's ack is an attribute report of the
+//! resulting `speaker` state, or an `error-dispatch` instead. A screen command
+//! (`generative-ui`, `facial-expression`) is answered by `super::screen`.
 use super::{screen::ScreenCommands, snapshot::Camera};
 use crate::bridge_trace::Trace;
 use echo_contracts::endpoint::{
     EndSession, FrameHeader, Reply, Report, StartSession,
-    capability::{ASSISTANT_SESSION, Capability, SNAPSHOT, SPEAKER},
+    capability::{ASSISTANT_SESSION, CONNECTIVITY, RouteInterface, SNAPSHOT, SPEAKER},
 };
 use portos_device::Command;
 use serde_json::{Value, json};
@@ -30,14 +31,13 @@ pub(super) enum Prepared<T> {
 }
 
 /// Every interface this Echo answers, with its configuration, for the
-/// endpoint's route declaration. Port OS is settling where that travels, so
-/// nothing sends it yet; it never rides in a state report.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn capabilities(screen: &ScreenCommands) -> Vec<Capability> {
-    [SNAPSHOT, SPEAKER, ASSISTANT_SESSION]
+/// route declaration (`transport::declaration`); never in a state report.
+pub(crate) fn capabilities(screen: &ScreenCommands) -> Vec<RouteInterface> {
+    [SPEAKER, SNAPSHOT, ASSISTANT_SESSION]
         .into_iter()
-        .map(|interface| Capability::new(interface, None))
+        .map(|interface| RouteInterface::new(interface, None))
         .chain(screen.capabilities())
+        .chain([RouteInterface::new(CONNECTIVITY, None)])
         .collect()
 }
 
@@ -102,7 +102,7 @@ pub(super) async fn reply<T>(
 }
 
 /// Apply a speaker command; its ack carries `requestId` and either the
-/// resulting `speaker` state or an `error`, never another reply.
+/// resulting `speaker` state (an attribute report) or an `error`.
 async fn speaker(
     header: &FrameHeader,
     body: Value,

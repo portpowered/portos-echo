@@ -3,15 +3,15 @@
 //! uses for them is here, so a rename is one edit.
 //!
 //! Commands arrive as [`super::Frame`]s in `CAPABILITY_PREFIX + interface`.
-//! Each is answered by one report whose `requestId` is the frame's `header.id`
-//! with exactly one reply claim: `surface` ([`super::Reply::Surface`]) for the
-//! four surface commands, `expression` ([`ExpressionState`], with `sampledAtMs`)
-//! for `show-expression`, or the reason-code `error` (`field` is a JSON Pointer
-//! into the body, for `INVALID_REQUEST` only). A face that times out is reported
-//! as plain state, `expression: {value: "NEUTRAL"}`. What the screen offers
-//! is each interface's configuration ([`GenerativeUiConfiguration`],
-//! [`FacialExpressionConfiguration`]) in the endpoint's capability list
-//! ([`super::capability`]), never in a state report.
+//! The bridge answers each with one generic route message
+//! ([`super::wire`]): the four surface commands with `get-surface-response`
+//! ([`Surface`]), `get-components` with `get-components-response`
+//! ([`Components`]), `show-expression` with an `attribute-report` of the
+//! `expression` attribute ([`ExpressionState`]), and a refusal with
+//! `error-dispatch` (an `INVALID_REQUEST` names the body's part as a JSON
+//! Pointer). A face that times out reports `expression` `NEUTRAL` as plain
+//! state. The route declaration carries each interface's configuration
+//! ([`GenerativeUiConfiguration`], [`FacialExpressionConfiguration`]).
 
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -25,6 +25,7 @@ pub const SHOW_SURFACE: &str = "show-surface";
 pub const UPDATE_SURFACE: &str = "update-surface";
 pub const CLOSE_SURFACE: &str = "close-surface";
 pub const GET_SURFACE: &str = "get-surface";
+pub const GET_COMPONENTS: &str = "get-components";
 pub const SHOW_EXPRESSION: &str = "show-expression";
 
 /// The A2UI version every `a2ui` item and the configuration name.
@@ -218,7 +219,7 @@ pub struct ComponentDescriptor {
     pub rendering: &'static str,
 }
 
-/// The `generative-ui` capability's configuration.
+/// The `generative-ui` route interface's configuration: the component names only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerativeUiConfiguration {
@@ -226,31 +227,65 @@ pub struct GenerativeUiConfiguration {
     pub catalog_ids: Vec<&'static str>,
     pub max_payload_bytes: usize,
     pub display: Display,
-    pub components: Vec<ComponentDescriptor>,
+    pub supported_components: Vec<&'static str>,
 }
 
 impl GenerativeUiConfiguration {
     /// Inside Port OS's bounds: catalog version 1.0; 1 to 8 catalog ids; a
     /// payload limit of 1 to 65536 bytes; a display with positive sizes,
     /// density of at least 0.1 and an inset under half its width; 1 to 32
-    /// components with distinct names of at most 64 characters, rendering
-    /// notes and object schemas.
+    /// distinct component names of at most 64 characters.
     #[must_use]
     pub fn within_bounds(&self) -> bool {
-        let mut names: Vec<_> = self.components.iter().map(|component| component.name).collect();
+        let mut names = self.supported_components.clone();
         names.sort_unstable();
         names.dedup();
         self.catalog_version == CATALOG_VERSION
             && (1..=MAX_CATALOG_IDS).contains(&self.catalog_ids.len())
             && (1..=MAX_PAYLOAD_LIMIT).contains(&self.max_payload_bytes)
             && self.display.within_bounds()
-            && (1..=MAX_COMPONENTS).contains(&self.components.len())
-            && names.len() == self.components.len()
-            && self.components.iter().all(|component| {
-                (1..=MAX_COMPONENT_NAME).contains(&component.name.chars().count())
-                    && !component.rendering.trim().is_empty()
-                    && component.properties["type"] == "object"
-            })
+            && (1..=MAX_COMPONENTS).contains(&self.supported_components.len())
+            && names.len() == self.supported_components.len()
+            && names
+                .iter()
+                .all(|name| (1..=MAX_COMPONENT_NAME).contains(&name.chars().count()))
+    }
+}
+
+/// The `get-components-response` body: the configuration with each
+/// component's full descriptor in place of its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Components {
+    pub catalog_version: &'static str,
+    pub catalog_ids: Vec<&'static str>,
+    pub max_payload_bytes: usize,
+    pub display: Display,
+    pub components: Vec<ComponentDescriptor>,
+}
+
+impl Components {
+    /// The route configuration these descriptors are declared by.
+    #[must_use]
+    pub fn configuration(&self) -> GenerativeUiConfiguration {
+        GenerativeUiConfiguration {
+            catalog_version: self.catalog_version,
+            catalog_ids: self.catalog_ids.clone(),
+            max_payload_bytes: self.max_payload_bytes,
+            display: self.display,
+            supported_components: self.components.iter().map(|component| component.name).collect(),
+        }
+    }
+
+    /// The configuration's bounds, and every descriptor has rendering notes
+    /// and an object schema.
+    #[must_use]
+    pub fn within_bounds(&self) -> bool {
+        self.configuration().within_bounds()
+            && self
+                .components
+                .iter()
+                .all(|component| !component.rendering.trim().is_empty() && component.properties["type"] == "object")
     }
 }
 

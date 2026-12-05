@@ -3,8 +3,9 @@
 //! bad one is refused with a pointer and nothing shown; every surface command
 //! answers the surface; `close-surface` deletes it; `show-expression` shows a
 //! face as `show_emotion` does, `NEUTRAL` ends it, and a face that times out
-//! reports `NEUTRAL`; a headless bridge refuses and declares nothing; the
-//! capability list stays inside Port OS's bounds.
+//! reports `NEUTRAL`; `get-components` answers the catalogs' descriptors; a
+//! headless bridge refuses and declares nothing; the declaration stays inside
+//! Port OS's bounds.
 use super::*;
 use crate::{
     bridge_endpoint::{
@@ -16,7 +17,7 @@ use crate::{
     bridge_voice::Art,
 };
 use echo_contracts::{
-    endpoint::{CAPABILITY_PREFIX, capability},
+    endpoint::{CAPABILITY_PREFIX, capability, wire},
     secret::Secret,
 };
 use echo_screen_contract::UiState;
@@ -91,6 +92,18 @@ impl World {
 }
 
 async fn reply(screen: &ScreenCommands, trace: Option<&Trace>, interface: &str, name: &str, body: Value) -> Value {
+    let internal = |report: Report| serde_json::to_value(report).unwrap();
+    prepare(screen, trace, (interface, name), body, internal).await
+}
+
+/// The command's one answer as `encode` writes it.
+async fn prepare(
+    screen: &ScreenCommands,
+    trace: Option<&Trace>,
+    (interface, name): (&str, &str),
+    body: Value,
+    encode: impl Fn(Report) -> Value,
+) -> Value {
     let header = serde_json::from_value(json!({
         "namespace": format!("{CAPABILITY_PREFIX}{interface}"), "name": name, "version": "1.0", "id": "request-1",
     }))
@@ -105,10 +118,7 @@ async fn reply(screen: &ScreenCommands, trace: Option<&Trace>, interface: &str, 
         deadline: received + Duration::from_secs(60),
         lease,
     };
-    let prepared = commands::reply(command, &Camera::default(), screen, trace, |report| {
-        serde_json::to_value(report).unwrap()
-    })
-    .await;
+    let prepared = commands::reply(command, &Camera::default(), screen, trace, encode).await;
     // A screen command is answered by one plain report; anything else fails the caller's assertions.
     match prepared {
         Prepared::Reply(report) => report,
@@ -364,6 +374,7 @@ async fn a_headless_bridge_refuses_and_declares_nothing() {
     for (interface, name, body) in [
         (GENERATIVE_UI, "show-surface", show),
         (GENERATIVE_UI, "get-surface", json!({})),
+        (GENERATIVE_UI, "get-components", json!({})),
         (FACIAL_EXPRESSION, "show-expression", json!({"expression":"HAPPY"})),
     ] {
         assert_eq!(
@@ -371,16 +382,10 @@ async fn a_headless_bridge_refuses_and_declares_nothing() {
             refused("NOT_READY")
         );
     }
-    let other = reply(&headless, None, GENERATIVE_UI, "get-components", json!({})).await;
+    let other = reply(&headless, None, GENERATIVE_UI, "get-catalog", json!({})).await;
     assert_eq!(other, refused("UNSUPPORTED_COMMAND"));
-    let old = reply(
-        &headless,
-        None,
-        "expression",
-        "show-expression",
-        json!({"expression":"HAPPY"}),
-    )
-    .await;
+    let happy = json!({"expression":"HAPPY"});
+    let old = reply(&headless, None, "expression", "show-expression", happy).await;
     assert_eq!(
         old,
         refused("UNSUPPORTED_COMMAND"),
@@ -388,34 +393,22 @@ async fn a_headless_bridge_refuses_and_declares_nothing() {
     );
 }
 
+/// `get-components` is answered by the Echo from its catalogs: every
+/// descriptor in a `get-components-response` correlated by the command id.
 #[tokio::test]
-async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
+async fn get_components_answers_every_descriptor_from_the_catalogs() {
     let world = world().await;
-    let capabilities = commands::capabilities(&world.screen);
-    assert!(capability::within_bounds(&capabilities));
-    let capabilities = serde_json::to_value(capabilities).unwrap();
-    let interfaces = [
-        "snapshot",
-        "speaker",
-        "assistant-session",
-        "generative-ui",
-        "facial-expression",
-    ];
-    for (capability, name) in capabilities.as_array().unwrap().iter().zip(interfaces) {
-        assert_eq!(capability["interface"], format!("{CAPABILITY_PREFIX}{name}"));
-    }
-    let snapshot = json!({"interface":format!("{CAPABILITY_PREFIX}snapshot"),"version":"1.0"});
-    assert_eq!(capabilities[0], snapshot, "no configuration");
-    let ui = &capabilities[3]["configuration"];
-    assert_eq!(ui["catalogVersion"], "1.0");
-    assert_eq!(ui["catalogIds"], json!([BASIC, "urn:portos:echo:a2ui:catalog:v1"]));
-    assert_eq!(ui["maxPayloadBytes"], 49_152);
+    let encode = |report: Report| serde_json::to_value(wire::message("synthetic-device", &report)).unwrap();
+    let command = (GENERATIVE_UI, "get-components");
+    let message = prepare(&world.screen, Some(&world.log), command, json!({}), encode).await;
+    assert_eq!(message["header"]["name"], "get-components-response");
+    assert_eq!(message["context"], json!({"correlationToken":"request-1"}));
+    let components = &message["payload"];
     assert_eq!(
-        ui["display"],
-        json!({"widthPx":1280,"heightPx":800,"widthDp":960,"heightDp":600,"density":4.0 / 3.0,
-            "safeAreaInsetDp":0,"viewingDistance":"ARM_LENGTH"})
+        components["catalogIds"],
+        json!([BASIC, "urn:portos:echo:a2ui:catalog:v1"])
     );
-    let names: Vec<_> = ui["components"]
+    let names: Vec<_> = components["components"]
         .as_array()
         .unwrap()
         .iter()
@@ -427,8 +420,46 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
         .filter(|name| *name != "Map")
         .collect();
     assert_eq!(names, expected, "Map only with a Maps key");
-    let text = &ui["components"][0]["properties"]["properties"]["component"];
+    let text = &components["components"][0]["properties"]["properties"]["component"];
     assert_eq!(text, &json!({"const":"Text"}));
+    let extra = world.send(GENERATIVE_UI, "get-components", json!({"all":true})).await;
+    assert_eq!(extra, invalid("/all"));
+}
+
+#[tokio::test]
+async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
+    let world = world().await;
+    let capabilities = commands::capabilities(&world.screen);
+    assert!(capability::within_bounds(&capabilities));
+    let capabilities = serde_json::to_value(capabilities).unwrap();
+    let interfaces = "speaker snapshot assistant-session generative-ui facial-expression connectivity";
+    let interfaces: Vec<_> = interfaces.split(' ').collect();
+    assert_eq!(capabilities.as_array().unwrap().len(), interfaces.len());
+    for (capability, name) in capabilities.as_array().unwrap().iter().zip(&interfaces) {
+        assert_eq!(capability["name"], format!("{CAPABILITY_PREFIX}{name}"));
+    }
+    let speaker = json!({"name":format!("{CAPABILITY_PREFIX}speaker"),"version":"1.0"});
+    assert_eq!(capabilities[0], speaker, "no configuration");
+    let ui = &capabilities[3]["configuration"];
+    assert_eq!(ui["catalogVersion"], "1.0");
+    assert_eq!(ui["catalogIds"], json!([BASIC, "urn:portos:echo:a2ui:catalog:v1"]));
+    assert_eq!(ui["maxPayloadBytes"], 49_152);
+    assert_eq!(
+        ui["display"],
+        json!({"widthPx":1280,"heightPx":800,"widthDp":960,"heightDp":600,"density":4.0 / 3.0,
+            "safeAreaInsetDp":0,"viewingDistance":"ARM_LENGTH"})
+    );
+    let names: Vec<_> = NAMES
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| *name != "Map")
+        .collect();
+    assert_eq!(
+        ui["supportedComponents"],
+        json!(names),
+        "names only; descriptors answer get-components"
+    );
+    assert!(ui.get("components").is_none());
     assert_eq!(
         capabilities[4]["configuration"],
         json!({"supportedExpressions":
@@ -442,16 +473,23 @@ fn the_configurations_stay_inside_port_os_bounds() {
         supported_expressions: Expression::ALL.to_vec(),
     };
     for map in [false, true] {
-        let ui = generative_ui(map);
+        let components = generative_ui(map);
         // Every catalog component fits: none is dropped for the 32-component bound.
-        assert_eq!(ui.components.len(), NAMES.len() - usize::from(!map));
-        assert!(ui.within_bounds() && faces.within_bounds());
+        assert_eq!(components.components.len(), NAMES.len() - usize::from(!map));
+        assert!(components.within_bounds() && faces.within_bounds());
+        let ui = Configuration::GenerativeUi(components.configuration());
         let all = [
-            Capability::new(GENERATIVE_UI, Some(Configuration::GenerativeUi(ui))),
-            Capability::new(FACIAL_EXPRESSION, Some(Configuration::FacialExpression(faces.clone()))),
+            RouteInterface::new(GENERATIVE_UI, Some(ui)),
+            RouteInterface::new(FACIAL_EXPRESSION, Some(Configuration::FacialExpression(faces.clone()))),
         ];
-        let bytes = serde_json::to_vec(&all).unwrap().len();
-        assert!(bytes <= capability::MAX_CAPABILITIES_BYTES, "{bytes} bytes");
-        assert!(capability::within_bounds(&all));
+        let identity = wire::RouteIdentity {
+            device_id: "5e1ec7ed-0000-4000-8000-00000000ec40",
+            device_name: "Hall Echo",
+            model: echo_contracts::endpoint::ECHO_MODEL,
+        };
+        assert!(wire::declaration_within_bounds(
+            &wire::declaration(identity, &all),
+            &all
+        ));
     }
 }

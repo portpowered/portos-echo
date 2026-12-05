@@ -1,6 +1,6 @@
 use super::*;
 use crate::bridge_endpoint::transport::KEEPALIVE;
-use echo_contracts::endpoint::{CAPABILITY_PREFIX, REPORT_NAMESPACE};
+use echo_contracts::endpoint::{CAPABILITY_PREFIX, wire};
 use echo_mcp_auth::mock::{OTHER_DEVICE, Request as HttpRequest};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -361,7 +361,7 @@ fn assert_unique_replies(mock: &Mock) {
     let mut ids: Vec<_> = receipts(mock)
         .into_iter()
         .map(|request| {
-            request.json.unwrap()["payload"]["requestId"]
+            request.json.unwrap()["context"]["correlationToken"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -389,14 +389,14 @@ pub(super) async fn send(gateway: &Gateway, frame: &Value) {
     gateway.frames.send(Message::text(frame.to_string())).await.unwrap();
 }
 
-/// The single report answering `id` refused it with `code` and no message.
+/// The one `error-dispatch` answering `id` refused it with `code` and no message.
 pub(super) async fn assert_reply(mock: &Mock, id: &str, code: &str) -> HttpRequest {
     let reply = loop {
         if let Some(reply) = receipts(mock).into_iter().find(|request| {
             request
                 .json
                 .as_ref()
-                .is_some_and(|body| body["payload"]["requestId"] == id)
+                .is_some_and(|body| body["context"]["correlationToken"] == id)
         }) {
             break reply;
         }
@@ -408,12 +408,15 @@ pub(super) async fn assert_reply(mock: &Mock, id: &str, code: &str) -> HttpReque
     );
     assert!(!reply.headers.contains_key("dpop"));
     assert!(reply.headers.contains_key("idempotency-key"));
+    let (kind, family) = wire::dispatch(code);
+    let namespace = format!("{CAPABILITY_PREFIX}control-routes-provider");
     assert_eq!(
         reply.json.clone().unwrap(),
         json!({
-            "header":{"namespace":REPORT_NAMESPACE,"name":"report-state","version":"1.0"},
+            "header":{"namespace":namespace,"name":"error-dispatch","version":"1.0"},
             "target":{"type":"ROUTE","value":DEVICE},
-            "payload":{"requestId":id,"error":{"code":code}}
+            "context":{"correlationToken":id},
+            "payload":{"error":{"type":kind,"family":family,"code":code}}
         })
     );
     reply
@@ -430,7 +433,7 @@ pub(super) fn receipts(mock: &Mock) -> Vec<HttpRequest> {
                 && request
                     .json
                     .as_ref()
-                    .is_some_and(|body| body["payload"]["requestId"].is_string())
+                    .is_some_and(|body| body["context"]["correlationToken"].is_string())
         })
         .cloned()
         .collect()

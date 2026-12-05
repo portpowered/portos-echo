@@ -10,6 +10,7 @@ pub(super) type Field = (&'static str, bool, fn(&Value) -> bool);
 pub(super) const SURFACE: &[Field] = &[("surfaceId", true, Value::is_string), ("a2ui", true, Value::is_array)];
 pub(super) const CLOSE: &[Field] = &[("surfaceId", true, Value::is_string)];
 pub(super) const GET: &[Field] = &[("surfaceId", false, Value::is_string)];
+pub(super) const COMPONENTS: &[Field] = &[];
 pub(super) const EXPRESSION: &[Field] = &[
     ("expression", true, known_expression),
     ("durationMs", false, Value::is_u64),

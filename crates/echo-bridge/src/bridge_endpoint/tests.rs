@@ -442,8 +442,11 @@ pub(super) fn assert_no_refusals(mock: &Mock) {
     assert_eq!(mock.state.lock().unwrap().endpoint.refusals, Vec::<String>::new());
 }
 
+/// The route is declared first, then its state reported.
 async fn assert_initial_report(mock: &Mock, device_id: &Value) {
-    let report = messages(mock, 1).await.remove(0);
+    let mut sent = messages(mock, 2).await;
+    assert_eq!(sent[0]["header"]["name"], "route-discovery-report");
+    let report = sent.remove(1);
     let request = mock
         .state
         .lock()
@@ -455,14 +458,17 @@ async fn assert_initial_report(mock: &Mock, device_id: &Value) {
         .unwrap();
     assert_eq!(request.headers["authorization"], format!("Bearer {CLAIMED}"));
     assert!(!request.headers.contains_key("dpop"));
+    let provider = format!("{}control-routes-provider", echo_contracts::endpoint::CAPABILITY_PREFIX);
     assert_eq!(
         report["header"],
-        json!({"namespace":echo_contracts::endpoint::REPORT_NAMESPACE,"name":"report-state","version":"1.0"})
+        json!({"namespace":provider,"name":"attribute-report","version":"1.0"})
     );
     assert_eq!(report["target"], json!({"type":"ROUTE","value":device_id}));
-    assert_eq!(report["payload"]["assistant"], json!({"state":"IDLE"}));
-    assert!(report["payload"]["sampledAtMs"].is_i64());
-    assert_eq!(report["payload"].as_object().unwrap().len(), 2);
+    let item = &report["payload"]["items"][0];
+    assert_eq!(item["associatedPluginRouteId"], *device_id);
+    assert_eq!(item["attributes"][0]["value"], json!({"value":"IDLE"}));
+    assert!(item["attributes"][0]["sampledAt"].is_string());
+    assert_eq!(item["unavailableAttributes"].as_array().unwrap().len(), 2);
     assert_no_refusals(mock);
 }
 

@@ -3,8 +3,10 @@
 //! Every command runs the voice agent's own path: A2UI goes through
 //! `screen_render` and `screen_close` (`A2ui::call_tool`), a face through
 //! `show_emotion` (`Faces::call`), so a command leaves the trace rows and page
-//! messages a voice turn would. A surface command is answered by `surface`, a
-//! face by `expression`, a refusal by `error` (with a `field` pointer where
+//! messages a voice turn would. A surface command is answered by
+//! `get-surface-response`, `get-components` by `get-components-response` from
+//! the screen's own catalogs, a face by an attribute report of `expression`,
+//! a refusal by `error-dispatch` (with a `field` pointer as its message where
 //! the check knows it); a face a command showed reports `NEUTRAL` when it ends.
 #[path = "field.rs"]
 mod field;
@@ -17,10 +19,10 @@ use crate::{
 use echo_agent_api::ToolResult;
 use echo_contracts::endpoint::{
     FrameHeader, Reply, Report,
-    capability::{Capability, Configuration},
+    capability::{Configuration, RouteInterface},
     screen::{
-        self, CATALOG_VERSION, CloseSurface, ComponentDescriptor, ECHO_DISPLAY, Expression, ExpressionState,
-        FACIAL_EXPRESSION, FacialExpressionConfiguration, GENERATIVE_UI, GenerativeUiConfiguration, GetSurface,
+        self, CATALOG_VERSION, CloseSurface, ComponentDescriptor, Components, ECHO_DISPLAY, Expression,
+        ExpressionState, FACIAL_EXPRESSION, FacialExpressionConfiguration, GENERATIVE_UI, GetSurface,
         MAX_PAYLOAD_BYTES, ShowExpression, Surface, SurfaceItems,
     },
 };
@@ -54,6 +56,7 @@ impl Default for ScreenCommands {
 /// A command carried out.
 enum Answer {
     Surface(Surface),
+    Components(Components),
     Expression(Expression),
 }
 
@@ -74,6 +77,7 @@ impl ScreenCommands {
             (Some(GENERATIVE_UI), screen::UPDATE_SURFACE) => Some(screen::UPDATE_SURFACE),
             (Some(GENERATIVE_UI), screen::CLOSE_SURFACE) => Some(screen::CLOSE_SURFACE),
             (Some(GENERATIVE_UI), screen::GET_SURFACE) => Some(screen::GET_SURFACE),
+            (Some(GENERATIVE_UI), screen::GET_COMPONENTS) => Some(screen::GET_COMPONENTS),
             (Some(FACIAL_EXPRESSION), screen::SHOW_EXPRESSION) => Some(screen::SHOW_EXPRESSION),
             _ => None,
         }
@@ -86,11 +90,13 @@ impl ScreenCommands {
             screen::UPDATE_SURFACE => self.render(&body, false).await,
             screen::CLOSE_SURFACE => self.close(&body).await,
             screen::GET_SURFACE => self.get(&body).await,
+            screen::GET_COMPONENTS => self.components(&body),
             screen::SHOW_EXPRESSION => self.expression(&body).await,
             _ => Err(refusal("UNSUPPORTED_COMMAND")),
         };
         match answer {
             Ok(Answer::Surface(surface)) => (Report::reply(request_id, Reply::Surface(surface)), "OK"),
+            Ok(Answer::Components(components)) => (Report::reply(request_id, Reply::Components(components)), "OK"),
             Ok(Answer::Expression(value)) => {
                 let report = Report {
                     sampled_at_ms: super::transport::wall_ms(),
@@ -107,17 +113,17 @@ impl ScreenCommands {
         }
     }
 
-    /// The screen's capabilities with their configurations, none headless.
-    pub(super) fn capabilities(&self) -> Vec<Capability> {
+    /// The screen's route interfaces with their configurations, none headless.
+    pub(super) fn capabilities(&self) -> Vec<RouteInterface> {
         let ui = self.a2ui.as_ref().map(|a2ui| {
-            let configuration = Configuration::GenerativeUi(generative_ui(a2ui.maps_offered()));
-            Capability::new(GENERATIVE_UI, Some(configuration))
+            let configuration = Configuration::GenerativeUi(generative_ui(a2ui.maps_offered()).configuration());
+            RouteInterface::new(GENERATIVE_UI, Some(configuration))
         });
         let faces = self.faces.as_ref().map(|_| {
             let configuration = Configuration::FacialExpression(FacialExpressionConfiguration {
                 supported_expressions: Expression::ALL.to_vec(),
             });
-            Capability::new(FACIAL_EXPRESSION, Some(configuration))
+            RouteInterface::new(FACIAL_EXPRESSION, Some(configuration))
         });
         ui.into_iter().chain(faces).collect()
     }
@@ -179,6 +185,16 @@ impl ScreenCommands {
             display: ECHO_DISPLAY,
             time_zone: None,
         }))
+    }
+
+    /// Every component this screen renders, with its full descriptor; the
+    /// body is an object with no fields.
+    fn components(&self, body: &Value) -> Result<Answer, Reply> {
+        let a2ui = self.a2ui.as_ref().ok_or_else(|| refusal("NOT_READY"))?;
+        if !body.as_object().is_some_and(serde_json::Map::is_empty) {
+            return Err(Reply::invalid(field::body(body, field::COMPONENTS)));
+        }
+        Ok(Answer::Components(generative_ui(a2ui.maps_offered())))
     }
 
     async fn get(&self, body: &Value) -> Result<Answer, Reply> {
@@ -281,9 +297,10 @@ fn face_refused(result: &ToolResult) -> Result<(), Reply> {
     }
 }
 
-/// The generative-ui configuration, generated from the screen's catalogs.
-pub(super) fn generative_ui(map: bool) -> GenerativeUiConfiguration {
-    GenerativeUiConfiguration {
+/// The screen's components, generated from its catalogs: the
+/// `get-components-response` body, and (by name) the route configuration.
+pub(super) fn generative_ui(map: bool) -> Components {
+    Components {
         catalog_version: CATALOG_VERSION,
         catalog_ids: vec![BASIC_CATALOG_ID, ECHO_CATALOG_ID],
         max_payload_bytes: MAX_PAYLOAD_BYTES,
