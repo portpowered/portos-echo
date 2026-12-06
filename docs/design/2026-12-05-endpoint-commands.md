@@ -82,7 +82,7 @@ A reply goes to `/messages` with `context.correlationToken` set to the command's
 | `generative-ui/show-surface`, `update-surface`, `close-surface`, `get-surface` | `generative-ui/get-surface-response` | the surface the command left |
 | `generative-ui/get-components` | `generative-ui/get-components-response` | answered by the Echo from its catalog |
 | `facial-expression/show-expression` | `control-routes-provider/attribute-report` | `expression` |
-| any refusal | `control-routes-provider/error-dispatch` | `{error: {type, family, code, message?}}` |
+| any refusal | `control-routes-provider/error-dispatch` | `{error: {type, family, code, message}}` |
 
 State and events carry no correlation token: an `attribute-report` of `volume`, `muted`, `assistant-session` `state`,
 `session-id` and `origin`, and `expression` (a face a command showed reaching its end reports `NEUTRAL`), and the
@@ -94,8 +94,10 @@ the device gateway connection.
 
 ### Error table
 
-The reason code stays the bridge's own; one table (`wire::ERRORS`) maps it to the dispatch `type` and `family`. An
-unknown code maps to `PROVIDER_INTERNAL_ERROR` / `PROVIDER_BAD_RESPONSE`.
+The reason code stays the bridge's own; one table (`wire::ERRORS`) maps it to the dispatch `type`, `family` and a
+fixed `message`. An unknown code maps to `PROVIDER_INTERNAL_ERROR` / `PROVIDER_BAD_RESPONSE`. Port OS's host decodes
+the body as exactly `{"error": PluginDispatchError}`, rejects unknown fields, and refuses a dispatch error without a
+non-empty `message` as an invalid provider response, so every refusal carries one.
 
 | Code | type | family |
 | --- | --- | --- |
@@ -110,7 +112,8 @@ unknown code maps to `PROVIDER_INTERNAL_ERROR` / `PROVIDER_BAD_RESPONSE`.
 
 `message` is the refused field's JSON Pointer (RFC 6901, at most 256 characters) where the check knows it (for
 example `/a2ui/1/updateComponents/components/2`, an unknown body key, `/expression`), or `sessionId=<id>
-origin=<origin>` when a start is refused because another session holds the Echo; it is omitted otherwise.
+origin=<origin>` when a start is refused because another session holds the Echo; otherwise it is the code's fixed
+text from `wire::ERRORS`, never user content.
 
 A surface reply is `{surfaceId or null, visible, sequence, components, dataModel?, display}`, the surface the command
 left. A close answers the closed id, `visible` false, its last sequence and no components; a later `get-surface` reads

@@ -411,7 +411,7 @@ pub(super) async fn assert_reply(mock: &Mock, id: &str, code: &str) -> HttpReque
     );
     assert!(!reply.headers.contains_key("dpop"));
     assert!(reply.headers.contains_key("idempotency-key"));
-    let (kind, family) = wire::dispatch(code);
+    let (kind, family, message) = wire::dispatch(code);
     let namespace = format!("{CAPABILITY_PREFIX}control-routes-provider");
     assert_eq!(
         reply.json.clone().unwrap(),
@@ -419,7 +419,7 @@ pub(super) async fn assert_reply(mock: &Mock, id: &str, code: &str) -> HttpReque
             "header":{"namespace":namespace,"name":"error-dispatch","version":"1.0"},
             "target":{"type":"ROUTE","value":DEVICE},
             "context":{"correlationToken":id},
-            "payload":{"error":{"type":kind,"family":family,"code":code}}
+            "payload":{"error":{"type":kind,"family":family,"code":code,"message":message}}
         })
     );
     reply

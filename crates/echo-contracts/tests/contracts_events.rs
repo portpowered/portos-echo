@@ -225,7 +225,8 @@ fn endpoint_session_replies_are_declared_responses_correlated_by_the_command_id(
     assert_eq!(missing["header"]["name"], "error-dispatch");
     assert_eq!(
         missing["payload"],
-        json!({"error":{"type":"ENDPOINT_UNREACHABLE","family":"ENDPOINT_NOT_FOUND","code":"NOT_FOUND"}})
+        json!({"error":{"type":"ENDPOINT_UNREACHABLE","family":"ENDPOINT_NOT_FOUND","code":"NOT_FOUND",
+            "message":"The Echo has no such target."}})
     );
     let busy = wire(&Report::reply(
         "request-4",
@@ -249,12 +250,74 @@ fn every_reason_code_has_one_dispatch_error() {
         ("TIMEOUT", "PROVIDER_TIMEOUT", "PROVIDER_TIMEOUT"),
         ("SOMETHING_NEW", "PROVIDER_INTERNAL_ERROR", "PROVIDER_BAD_RESPONSE"),
     ] {
-        assert_eq!(wire::dispatch(code), (kind, family), "{code}");
+        let (got_kind, got_family, _) = wire::dispatch(code);
+        assert_eq!((got_kind, got_family), (kind, family), "{code}");
     }
     let mut codes: Vec<_> = wire::ERRORS.iter().map(|(code, ..)| code).collect();
     codes.sort_unstable();
     codes.dedup();
     assert_eq!(codes.len(), wire::ERRORS.len(), "one row per code");
+}
+
+/// Port OS's host decodes an error-dispatch body as exactly `{"error": PluginDispatchError}`, rejects unknown fields,
+/// and requires `type` and `family` from its closed enums and a non-empty `code` and `message`.
+#[test]
+fn every_refusal_is_a_dispatch_error_port_os_accepts() {
+    const TYPES: [&str; 18] = [
+        "ENDPOINT_UNREACHABLE",
+        "BRIDGE_UNREACHABLE",
+        "CLOUD_CONTROL_DISABLED",
+        "ENDPOINT_BUSY",
+        "ENDPOINT_LOW_POWER",
+        "AUTHORIZATION_CREDENTIAL_INVALID",
+        "AUTHORIZATION_CREDENTIAL_EXPIRED",
+        "AUTHORIZATION_ACCESS_REVOKED",
+        "INSUFFICIENT_PERMISSIONS",
+        "INVALID_DIRECTIVE",
+        "INVALID_VALUE",
+        "VALUE_OUT_OF_RANGE",
+        "NOT_SUPPORTED_IN_CURRENT_MODE",
+        "MAP_NOT_ACTIVE",
+        "RATE_LIMIT_EXCEEDED",
+        "PROVIDER_SERVICE_UNAVAILABLE",
+        "PROVIDER_TIMEOUT",
+        "PROVIDER_INTERNAL_ERROR",
+    ];
+    const FAMILIES: [&str; 10] = [
+        "REQUEST_INVALID",
+        "AUTHENTICATION",
+        "PERMISSION",
+        "ENDPOINT_NOT_FOUND",
+        "ENDPOINT_STATE_CONFLICT",
+        "ENDPOINT_UNAVAILABLE",
+        "RATE_LIMIT",
+        "PROVIDER_BAD_RESPONSE",
+        "PROVIDER_UNAVAILABLE",
+        "PROVIDER_TIMEOUT",
+    ];
+    let refusals = wire::ERRORS
+        .iter()
+        .map(|(code, ..)| Reply::refused(code))
+        .chain([
+            Reply::refused("SOMETHING_NEW"),
+            Reply::invalid(None),
+            Reply::invalid(Some("/expression".into())),
+        ])
+        .chain([Reply::busy("session-1", SessionOrigin::Remote)]);
+    for refusal in refusals {
+        let sent = wire(&Report::reply("request-1", refusal));
+        assert_eq!(sent["header"]["name"], "error-dispatch");
+        let body = sent["payload"].as_object().unwrap();
+        assert_eq!(body.keys().collect::<Vec<_>>(), ["error"]);
+        let error = body["error"].as_object().unwrap();
+        let mut keys: Vec<_> = error.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["code", "family", "message", "type"], "{error:?}");
+        assert!(TYPES.contains(&error["type"].as_str().unwrap()), "{error:?}");
+        assert!(FAMILIES.contains(&error["family"].as_str().unwrap()), "{error:?}");
+        assert!(!error["code"].as_str().unwrap().is_empty(), "{error:?}");
+        assert!(!error["message"].as_str().unwrap().trim().is_empty(), "{error:?}");
+    }
 }
 
 #[test]

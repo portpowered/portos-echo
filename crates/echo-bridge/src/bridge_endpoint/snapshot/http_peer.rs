@@ -285,7 +285,8 @@ async fn assert_uplink_timeout(mock: &Mock, request_id: &str, start: Instant) {
     assert!(attempts[1].received >= start + Duration::from_secs(3));
     assert_eq!(
         attempts[1].json.as_ref().unwrap()["payload"],
-        json!({"error":{"type":"PROVIDER_TIMEOUT","family":"PROVIDER_TIMEOUT","code":"TIMEOUT"}})
+        json!({"error":{"type":"PROVIDER_TIMEOUT","family":"PROVIDER_TIMEOUT","code":"TIMEOUT",
+            "message":"The Echo did not answer in time."}})
     );
 }
 

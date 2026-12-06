@@ -176,7 +176,8 @@ async fn finish_capture(app: &mut BufReader<DuplexStream>, device: &mut Device) 
 }
 
 async fn text_start(gateway: &Gateway, mock: &Mock, app: &mut BufReader<DuplexStream>, device: &mut Device) {
-    let reply = begin_text(gateway, mock, app, "text", false, "hello").await;
+    // Opening the call and appending the text outlast the old 1 s window.
+    let reply = begin_text(gateway, mock, app, ("text", false, "hello"), Duration::from_secs(3)).await;
     let session = reply["sessionId"].as_str().unwrap();
     play_reply(app, device, "fixture reply").await;
     app_stop(app).await;
@@ -190,7 +191,7 @@ async fn text_followup(
     device: &mut Device,
     ordered: &Notify,
 ) {
-    let reply = begin_text(gateway, mock, app, "text-followup", true, "hello").await;
+    let reply = begin_text(gateway, mock, app, ("text-followup", true, "hello"), Duration::ZERO).await;
     play_reply(app, device, "fixture reply").await;
     let capture = device.remote_request().await;
     device.pipeline(Some(&capture)).await;
@@ -202,13 +203,14 @@ async fn text_followup(
     assert_end(mock, reply["sessionId"].as_str().unwrap(), "REMOTE", "COMPLETED").await;
 }
 
+/// A text start whose call takes `setup` to append its text answers once the
+/// text is appended, inside the gateway's reply window.
 pub(super) async fn begin_text(
     gateway: &Gateway,
     mock: &Mock,
     app: &mut BufReader<DuplexStream>,
-    request: &str,
-    listen: bool,
-    text: &str,
+    (request, listen, text): (&str, bool, &str),
+    setup: Duration,
 ) -> Value {
     let at = Instant::now();
     send(
@@ -227,10 +229,11 @@ pub(super) async fn begin_text(
         append["params"],
         json!({"threadId":"test-thread","role":"user","text":text})
     );
+    advance(setup).await;
     answer(app, &append, json!({})).await;
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
-    assert!(at.elapsed() <= Duration::from_secs(1));
+    assert!(at.elapsed() < crate::bridge_endpoint::remote_start::TEXT_START_WINDOW);
     reply
 }
 

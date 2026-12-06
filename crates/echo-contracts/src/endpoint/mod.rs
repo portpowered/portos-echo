@@ -123,7 +123,8 @@ pub enum Reply {
 }
 
 impl Reply {
-    /// A reason-code refusal without free text; the plugin writes the message.
+    /// A reason-code refusal; its dispatch message is the code's fixed text in
+    /// [`wire::ERRORS`].
     #[must_use]
     pub fn refused(code: &'static str) -> Self {
         Self::Error(ErrorReply {
@@ -180,8 +181,9 @@ pub struct ErrorReply {
 }
 
 impl ErrorReply {
-    /// The dispatch error's message: the active session id and origin of a
-    /// `BUSY`, the field pointer of an `INVALID_REQUEST`. Never user content.
+    /// The dispatch error's specific message, if any: the active session id and
+    /// origin of a `BUSY`, the field pointer of an `INVALID_REQUEST`. Never user
+    /// content; without one the code's fixed text in [`wire::ERRORS`] is sent.
     #[must_use]
     pub fn message(&self) -> Option<String> {
         match (&self.session_id, self.origin, &self.field) {
