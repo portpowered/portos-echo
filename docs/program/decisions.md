@@ -14,6 +14,17 @@ one place.
 
 ## Decided
 
+On 2026-12-05 the owner asked for two remote-start bugs to be fixed. First, after a failed generation
+the Echo ignored every wake until `device -P wyoming` was killed. Second, a text start (`listen:false`)
+connected and appended its text, but the voice never answered and the call's media failed about 30 s
+later. A text start has no device run. Its reply still began with `audio-start`, and the failure cut
+flushed it. hassmic `-D` keeps a reply flushed outside a run in SPEAKING. It then ignores `hassmic-end`,
+`audio-stop` and `error`, and leaves every wake to the client. So a cut of a reply with no open run now
+sends `hassmic-end`, which stops the audio and still returns `played`. A cut inside a run still flushes.
+The Live voice is clocked by the call's input audio, and appended text is only context. While a text
+start has no microphone, the bridge now sends the call 20 ms frames of silence, as an idle device
+microphone would, until a follow-up capture opens one. No contract changed.
+
 On 2026-12-04 the owner reported that in a mixed Chinese and English call the captions showed
 the Chinese as pinyin rather than Chinese characters. The captions are the agent's own words,
 its Live transcript, which Codex and the bridge pass through unchanged; realtime v3 sends no

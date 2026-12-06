@@ -375,6 +375,7 @@ async fn listening_step<E: LinkEvents>(
                 observe(Notice::Device(LinkEvent::MicrophoneDropped(1)))?;
             }
         },
+        () = until(source.silence_due()) => source.send_silence(port)?,
         event = port.next() => {
             let event = event?;
             // The runner can start before the native hand-off identifies the

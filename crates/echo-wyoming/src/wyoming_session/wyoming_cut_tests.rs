@@ -55,6 +55,42 @@ async fn failure_after_cut_preserves_real_played_and_completes_capture() {
     client.close().await.unwrap();
 }
 
+/// A reply with no run open (a text start's) is ended, not flushed: hassmic
+/// -D would keep a flushed one speaking and leave every later wake to us.
+#[tokio::test(start_paused = true)]
+async fn cut_of_a_reply_without_a_run_ends_it_and_the_next_wake_starts_a_run() {
+    let (io, mut stream) = duplex(4096);
+    let mut client = WyomingClient::from_io(io, ClientOptions::default());
+    let mut events = client.events().unwrap();
+    let client = Arc::new(client);
+    let (_tx, rx) = mpsc::channel(1);
+    let format = serde_json::from_value(json!({"rate":24000,"width":2,"channels":1})).unwrap();
+    let owner = client.clone();
+    let play = tokio::spawn(async move { owner.play(format, rx).await });
+    assert_eq!(peer::receive(&mut stream).await.header.r#type, "audio-start");
+    client.cut_with_stats().await.unwrap();
+    assert_eq!(peer::receive(&mut stream).await.header.r#type, "hassmic-end");
+    peer::send(&mut stream, "played", json!({}), vec![]).await;
+    assert_eq!(play.await.unwrap(), Ok(PlayOutcome::Cut));
+    peer::send(
+        &mut stream,
+        "run-pipeline",
+        json!({"start_stage":"asr","end_stage":"tts","restart_on_end":false,"wake_word_name":"alexa"}),
+        vec![],
+    )
+    .await;
+    let mut kinds = Vec::new();
+    loop {
+        let event = events.recv().await.unwrap().unwrap();
+        kinds.push(event.event.clone());
+        if event.run.is_some() {
+            break;
+        }
+    }
+    assert_eq!(kinds.len(), 2, "played, then the wake's run: {kinds:?}");
+    client.close().await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn missing_played_deadline_retires_failed_run_and_serves_next_run() {
     let (io, mut stream) = duplex(4096);
@@ -143,8 +179,9 @@ async fn exact_cut_before_first_send_drops_every_frame_once() {
     .await;
     // Both commands precede session scheduling. Command priority makes the cut
     // linearize before the first audio write, regardless of pump scheduling.
+    // With no run open, the cut ends the reply rather than flushing it.
     assert_eq!(peer::receive(&mut stream).await.header.r#type, "audio-start");
-    assert_eq!(peer::receive(&mut stream).await.header.r#type, "hassmic-flush");
+    assert_eq!(peer::receive(&mut stream).await.header.r#type, "hassmic-end");
     assert_eq!(cut.await.unwrap(), CutStats { dropped_frames: 3 });
     assert!(tx.is_closed());
     peer::send(&mut stream, "played", json!({}), vec![]).await;
@@ -194,7 +231,7 @@ async fn exact_cut_conserves_sent_and_dropped_and_requires_played() {
     let mut sent = 1_u8;
     loop {
         let frame = peer::receive(&mut stream).await;
-        if frame.header.r#type == "hassmic-flush" {
+        if frame.header.r#type == "hassmic-end" {
             break;
         }
         assert_eq!(frame.header.r#type, "audio-chunk");

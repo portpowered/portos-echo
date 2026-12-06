@@ -344,6 +344,7 @@ async fn step<E: LinkEvents>(
             }
             Ok(())
         },
+        () = voice_listen::until(source.silence_due()) => source.send_silence(port),
         event = port.next() => media(event?, port, source, observe).await,
         frame = source.reply.stage(allow_fade), if pending.is_none() && source.playable() => {
             *pending = frame;
