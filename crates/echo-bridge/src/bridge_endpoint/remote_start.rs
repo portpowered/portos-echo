@@ -13,6 +13,14 @@ use tokio::{
     time::{Duration, Instant},
 };
 
+/// How long a Port OS start with `initialText` may take to open the call and
+/// append its text before the reply. Opening a call takes seconds; the Port OS
+/// Device gateway waits 10 s from sending the command, so this leaves room for
+/// the reply to reach it.
+pub(crate) const TEXT_START_WINDOW: Duration = Duration::from_secs(8);
+/// How long a mic-only start waits for the peer's correlated capture.
+const MIC_START_WINDOW: Duration = Duration::from_millis(2500);
+
 pub(crate) struct Start {
     pub(crate) payload: StartSession,
     pub(crate) received: Instant,
@@ -44,9 +52,9 @@ impl Start {
     pub(crate) fn reply_deadline(&self) -> Instant {
         self.received
             + self.window.unwrap_or(if self.payload.initial_text.is_some() {
-                Duration::from_secs(1)
+                TEXT_START_WINDOW
             } else {
-                Duration::from_millis(2500)
+                MIC_START_WINDOW
             })
     }
 

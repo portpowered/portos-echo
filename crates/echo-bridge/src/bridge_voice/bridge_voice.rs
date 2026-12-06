@@ -53,6 +53,9 @@ pub use voice_tools::RunnerSkills;
 pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatch::Catalog, crate::Error> {
     voice_tools::session_catalog(Vec::new(), &[])
 }
+#[cfg(test)]
+pub(crate) use voice_tools::Art;
+pub(crate) use voice_tools::Faces;
 pub(crate) use voice_tools::normalize_skill_arguments;
 #[cfg(test)]
 mod voice_tests;

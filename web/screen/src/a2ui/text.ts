@@ -6,6 +6,8 @@
 // added, so every other field is checked as before.
 import { Catalog, type ComponentApi } from "@a2ui/web_core";
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1";
+import { EchoIcon } from "./basic/icon";
+import { EchoAudioPlayer, EchoDateTimeInput } from "./basic/inputs";
 
 const TEXT_VARIANTS = ["caption", "body", "h1", "h2", "h3", "strong"];
 
@@ -15,7 +17,14 @@ type Drawn = ComponentApi & {
     readonly element: CustomElementConstructor;
 };
 
-/** The basic catalog's components, with Text taking the Echo's variants. */
+/** The basic catalog's components, with Text taking the Echo's variants,
+ *  Icon drawing its names itself (./basic/icon.ts) and DateTimeInput and
+ *  AudioPlayer drawn for touch (./basic/inputs.ts). */
+const DRAWN: Record<string, { tagName: string } & CustomElementConstructor> = {
+    Icon: EchoIcon,
+    DateTimeInput: EchoDateTimeInput,
+    AudioPlayer: EchoAudioPlayer,
+};
 export function echoTextComponents(): Drawn[] {
     // The published document always holds Text, with its `properties`.
     const published = basicCatalog.toJson() as {
@@ -44,7 +53,13 @@ export function echoTextComponents(): Drawn[] {
     return [...basicCatalog.components.values()].map((entry) =>
         entry.name === "Text" && schema
             ? { ...entry, schema: schema.schema }
-            : entry,
+            : DRAWN[entry.name]
+              ? {
+                    ...entry,
+                    tagName: DRAWN[entry.name]!.tagName,
+                    element: DRAWN[entry.name]!,
+                }
+              : entry,
     );
 }
 

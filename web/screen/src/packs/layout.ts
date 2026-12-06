@@ -127,12 +127,6 @@ export function applyLayout(
     host.style.setProperty("--pack-y", `${area.y}dvh`);
     host.style.setProperty("--pack-width", `${area.width}vw`);
     host.style.setProperty("--pack-height", `${area.height}dvh`);
-    // An A2UI surface on the side takes the card slot beside the stage
-    // (a2ui/place.ts), as a link code or an approval does.
-    const card = nativeCardStates
-        .map((name) => layout?.slots[name])
-        .find((value) => besideStage(value, true, false));
-    if (card) host.style.setProperty("--pack-side-x", `${card.x}`);
     function slot(node: HTMLElement, name: keyof Layout["slots"]) {
         node.classList.add(`pack-${name.replace(/_/g, "-")}`);
         const value = layout?.slots[name];
@@ -155,13 +149,9 @@ export function applyLayout(
     }
     // A slot right of the stage is beside it. Over a full-page stage, a card
     // slot in the right half is fitted to the right edge as well.
-    function besideStage(
-        value: Slot | undefined,
-        card = false,
-        staged = true,
-    ): value is Slot {
+    function besideStage(value: Slot | undefined, card = false): value is Slot {
         if (!value || value.x >= 100 || value.y >= 100 || !layout) return false;
-        if (staged && !host.querySelector(".pack-stage")) return false;
+        if (!host.querySelector(".pack-stage")) return false;
         const right = layout.stage.anchor.x + 25 * layout.stage.scale;
         return value.x >= (card ? Math.min(50, right) : right);
     }
@@ -356,7 +346,7 @@ export function applyLayout(
             date.remove();
             placeFeedback();
             host.classList.remove("pack-card-over-clock");
-            for (const key of ["x", "y", "width", "height", "side-x"])
+            for (const key of ["x", "y", "width", "height"])
                 host.style.removeProperty(`--pack-${key}`);
         },
     };

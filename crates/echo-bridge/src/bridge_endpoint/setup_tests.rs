@@ -64,6 +64,7 @@ async fn t3_endpoint_serves_while_route_discovery_lags() {
             assert!(Instant::now() < deadline, "route discovery retries");
             advance(Duration::from_millis(10)).await;
         }
+        super::gateway_test_peer::assert_refused_unrouted(&mock);
         assert_installed(home.path(), &mock).await;
         let (exchanges, reads) = {
             let state = mock.state.lock().unwrap();
@@ -117,7 +118,7 @@ async fn t3_endpoint_reports_full_state_once_the_route_is_found() {
             advance(Duration::from_secs(1)).await;
         }
         assert_eq!(state_reports(&mock, 4).await[3..], [Some(202)]);
-        assert_no_refusals(&mock);
+        super::gateway_test_peer::assert_refused_unrouted(&mock);
         settings.close().await;
         grant.close().await;
     })
@@ -180,13 +181,13 @@ pub(super) async fn state_reports(mock: &Mock, count: usize) -> Vec<Option<u16>>
             .iter()
             .filter(|request| request.path == "/messages")
             .filter_map(|request| Some((request.status, request.json.clone()?)))
-            .filter(|(_, body)| body["payload"]["requestId"].is_null())
+            .filter(|(_, body)| body["header"]["name"] == "attribute-report" && body["context"].is_null())
             .collect();
         if reports.len() >= count {
             for (_, body) in &reports {
-                assert_eq!(body["header"]["name"], "report-state");
-                assert_eq!(body["payload"]["assistant"], json!({"state":"IDLE"}));
-                assert!(body["payload"]["sampledAtMs"].is_i64());
+                let report = super::projected(body);
+                assert_eq!(report["assistant"], json!({"state":"IDLE"}));
+                assert!(report["sampledAtMs"].is_i64());
             }
             return reports.into_iter().map(|(status, _)| status).collect();
         }
@@ -197,11 +198,7 @@ pub(super) async fn state_reports(mock: &Mock, count: usize) -> Vec<Option<u16>>
 
 fn route_reads(mock: &Mock) -> usize {
     let state = mock.state.lock().unwrap();
-    state
-        .requests
-        .iter()
-        .filter(|request| request.path == "/routes")
-        .count()
+    state.requests.iter().filter(|r| r.path == "/routes").count()
 }
 
 pub(super) async fn wait_warning(settings: &Settings, warning: &str) -> Value {
@@ -491,10 +488,11 @@ async fn t3_endpoint_pair_retries_server_errors_and_traces_each_transition() {
     .await;
 }
 
-/// The lifecycle steps other than the observed Settings status.
+/// The lifecycle steps other than the observed Settings status and the route
+/// declaration, which races route discovery on each connection.
 fn steps(rows: &[Value]) -> Vec<Value> {
     rows.iter()
-        .filter(|row| row["event"] != "endpoint.status")
+        .filter(|row| !matches!(row["event"].as_str(), Some("endpoint.status" | "endpoint.declared")))
         .cloned()
         .collect()
 }

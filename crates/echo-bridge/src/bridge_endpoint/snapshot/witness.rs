@@ -373,9 +373,9 @@ async fn assert_jpeg(gateway: &Gateway, mock: &Mock, id: &str) {
     let reply = command_tests::receipts(mock)
         .into_iter()
         .filter_map(|request| request.json)
-        .find(|body| body["payload"]["requestId"] == id)
+        .find(|body| body["context"]["correlationToken"] == id)
         .unwrap();
-    let sampled = reply["payload"]["sampledAtMs"].as_i64().unwrap();
+    let sampled = super::projected(&reply)["sampledAtMs"].as_i64().unwrap();
     assert_eq!(sampled % 1000, 125);
     assert!((sampled - sampled_at_ms()).abs() < 300_000);
 }

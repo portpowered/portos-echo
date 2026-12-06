@@ -83,7 +83,12 @@ pub struct EmoteArt {
 impl EmoteArt {
     /// Whether the active pack has a clip for this emote.
     pub async fn draws(&self, name: &str) -> bool {
-        self.core.lock().await.pack_emotes.contains(name)
+        self.core.lock().await.pack_emotes.borrow().contains(name)
+    }
+
+    /// Wakes each time the emotes the active pack draws change.
+    pub async fn changes(&self) -> tokio::sync::watch::Receiver<std::collections::BTreeSet<String>> {
+        self.core.lock().await.pack_emotes.subscribe()
     }
 }
 
