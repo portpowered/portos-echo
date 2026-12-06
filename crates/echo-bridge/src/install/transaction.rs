@@ -145,6 +145,12 @@ struct Paths {
     hook: PathBuf,
     legacy_hook: PathBuf,
     saved_hook: PathBuf,
+    /// The A2 hook while retirement waits for its reboot. It stays in the
+    /// system backup directory: init loads every regular file directly in its
+    /// directory, whatever the name, but never a subdirectory.
+    retiring_hook: PathBuf,
+    /// Where releases up to 0.2.0 kept the retiring hook, which init loaded.
+    stale_retiring_hook: PathBuf,
     policy: PathBuf,
     saved_policy: PathBuf,
     next_policy: PathBuf,
@@ -161,6 +167,8 @@ impl Paths {
             hook: files.path("/system/etc/init/portos-echo.rc"),
             legacy_hook: files.path("/system/etc/init/hassmic.rc"),
             saved_hook: files.path("/system/etc/init/.portos-echo/hassmic.saved"),
+            retiring_hook: files.path("/system/etc/init/.portos-echo/portos-echo.retiring"),
+            stale_retiring_hook: files.path("/system/etc/init/portos-echo.retiring"),
             policy: files.path(policy::PATH),
             saved_policy: files.path("/vendor/etc/selinux/.portos-echo/sepolicy.saved"),
             next_policy: files.path("/vendor/etc/selinux/.portos-echo.sepolicy.next"),
@@ -311,6 +319,7 @@ impl Paths {
         for path in [
             self.hook.clone(),
             self.hook.with_extension("new"),
+            self.stale_retiring_hook.clone(),
             self.next_policy.clone(),
             system_backup.to_path_buf(),
             vendor_backup.to_path_buf(),

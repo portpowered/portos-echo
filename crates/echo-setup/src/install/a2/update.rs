@@ -4,7 +4,10 @@ use super::super::{
     disk_preflight::{MARGIN, free, staged_bytes},
     guide_installed,
 };
-use super::{PROTECTED_LOCAL, configure_private, create_stage, deadline, require_root, resume_supervisor, started};
+use super::{
+    PROTECTED_LOCAL, configure_private, create_stage, deadline, installer_failure, require_root, resume_supervisor,
+    started,
+};
 use crate::{
     Cancellation, Failure, Result,
     adb::Adb,
@@ -75,14 +78,16 @@ async fn apply_update(adb: &Adb, bundle: &OfflineBundle, scratch: &Scratch, stag
     // slots; the candidate's own installer moves the stage into place and
     // swaps slots without copying. Rollback and uninstall still go through
     // the installed `bin/boot`.
-    let output = adb
-        .shell(&update_command(stage, &staged))
+    let (success, output, diagnostic) = adb
+        .shell_diagnosed(&update_command(stage, &staged))
         .await
         .map_err(|_| Failure("a2_update_failed"))?;
-    if output == format!("parked {}\n", bundle.version) || output == format!("unchanged {}\n", bundle.version) {
+    if success
+        && (output == format!("parked {}\n", bundle.version) || output == format!("unchanged {}\n", bundle.version))
+    {
         return Ok(());
     }
-    Err(Failure("a2_update_failed"))
+    Err(installer_failure([&output, &diagnostic], Failure("a2_update_failed")))
 }
 
 /// Runs the staged candidate's installer on its own private stage. The stage
@@ -127,6 +132,25 @@ mod tests {
         bundle.native = false;
         assert_eq!(update_bytes(&bundle), Ok(6111 + MARGIN));
         Ok(())
+    }
+
+    #[test]
+    fn a2_installer_diagnostics_map_to_fixed_categories() {
+        let fallback = Failure("a2_update_failed");
+        let signer = "echo-bridge install: applied Policy\necho-bridge install: incompatible screen APK signer\r\n";
+        assert_eq!(
+            installer_failure(["", signer], fallback),
+            Failure("a2_screen_signer_incompatible")
+        );
+        let reboot = "echo-bridge install: reboot into the restored install before finishing\n";
+        assert_eq!(
+            installer_failure([reboot, ""], fallback),
+            Failure("a2_retirement_reboot_pending")
+        );
+        assert_eq!(
+            installer_failure(["", "echo-bridge install: open install file\n"], fallback),
+            fallback
+        );
     }
 
     #[test]

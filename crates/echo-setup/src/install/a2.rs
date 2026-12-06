@@ -281,9 +281,9 @@ pub(crate) async fn lifecycle(adb: &mut Adb, options: &Options, operation: &str)
     } else {
         Failure("uninstall_failed")
     };
-    let (success, output) = adb.script(operation).await?;
+    let (success, output, diagnostic) = adb.shell_diagnosed(&crate::adb::a2_command(operation)).await?;
     if !success {
-        return Err(failure);
+        return Err(installer_failure([&output, &diagnostic], failure));
     }
     if let Some(version) = output.strip_prefix("parked ").and_then(|line| line.strip_suffix('\n')) {
         if operation != "rollback" || crate::version::normalized(version).as_deref() != Some(version) {
@@ -297,11 +297,36 @@ pub(crate) async fn lifecycle(adb: &mut Adb, options: &Options, operation: &str)
     }
     let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
     rebooted(adb, &before, deadline).await?;
-    let (success, receipt) = adb.script("finish-retirement").await?;
-    if !success || receipt != "retired\n" || adb.installed_owner().await? != InstallPath::Legacy {
+    let (success, receipt, diagnostic) = adb
+        .shell_diagnosed(&crate::adb::a2_command("finish-retirement"))
+        .await?;
+    if !success || receipt != "retired\n" {
+        return Err(installer_failure([&receipt, &diagnostic], failure));
+    }
+    if adb.installed_owner().await? != InstallPath::Legacy {
         return Err(failure);
     }
     Ok(())
+}
+
+/// Maps the native installer's last diagnostic line, on either stream, to a
+/// fixed category when the owner can act on it; anything else is `fallback`.
+fn installer_failure(streams: [&str; 2], fallback: Failure) -> Failure {
+    for stream in streams {
+        match stream.lines().last().map(str::trim_end) {
+            Some("echo-bridge install: incompatible screen APK signer") => {
+                return Failure("a2_screen_signer_incompatible");
+            }
+            Some(
+                "echo-bridge install: reboot into the restored install before finishing"
+                | "echo-bridge install: init loaded the retiring A2 hook; reboot again before finishing",
+            ) => {
+                return Failure("a2_retirement_reboot_pending");
+            }
+            _ => (),
+        }
+    }
+    fallback
 }
 
 fn deadline(options: &Options) -> Result<Instant> {

@@ -114,7 +114,7 @@ impl Retirement {
             }
         }
         checkpoint(files, ops, p, pending, Step::InitHook)?;
-        switch_hook(ops, p, self.fork)?;
+        switch_hook(files, ops, p, self.fork)?;
         checkpoint(files, ops, p, pending, Step::Policy)?;
         switch_policy(ops, p)?;
         checkpoint(files, ops, p, pending, Step::Mounts)?;
@@ -209,6 +209,10 @@ fn check_restoration(
     work: &std::path::Path,
     pending: &Receipt,
 ) -> Result<()> {
+    if files::exists(&p.stale_retiring_hook)? {
+        hide_stale_hook(files, ops, p)?;
+        return Err("init loaded the retiring A2 hook; reboot again before finishing");
+    }
     if files::exists(&p.hook)?
         || files::exists(&p.legacy_hook)? != pending.fork.hook_present
         || ops.service(A2[0])? != Service::Absent
@@ -254,7 +258,7 @@ fn valid_boot_id(id: &str) -> Result<&str> {
 
 fn finish_owned_files(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, pending: &Receipt) -> Result<()> {
     let mounts = [ops.readonly(Volume::System)?, ops.readonly(Volume::Vendor)?];
-    let cleanup = clear_system_backups(ops, p, pending.fork.hook_present);
+    let cleanup = clear_system_backups(ops, p);
     let system = mount(ops, Volume::System, mounts[0]);
     let vendor = mount(ops, Volume::Vendor, mounts[1]);
     cleanup.and(system).and(vendor)?;
@@ -290,38 +294,74 @@ fn verify_preimage(files: &Files<'_>, record: &std::path::Path, restored: &std::
     }
 }
 
-fn switch_hook(ops: &mut impl Lifecycle, p: &Paths, fork: bool) -> Result<()> {
+fn switch_hook(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, fork: bool) -> Result<()> {
     mount(ops, Volume::System, false)?;
-    let retired = p.hook.with_extension("retiring");
-    if files::exists(&retired)? {
+    if files::exists(&p.retiring_hook)? {
         return Err("conflicting hook restoration paths");
     }
+    // An active receipt proves no retirement owns it: a stray 0.2.0 copy.
+    files::remove(&p.stale_retiring_hook)?;
+    let [backup, _] = p.backup_directories()?;
     if fork {
-        fs::hard_link(&p.hook, &retired).map_err(|_| "save A2 init hook")?;
-        files::open_dir(p.hook.parent().ok_or("missing init directory")?)?
-            .sync_all()
-            .map_err(|_| "sync A2 init hook")?;
+        fs::hard_link(&p.hook, &p.retiring_hook).map_err(|_| "save A2 init hook")?;
+        files::open_dir(backup)?.sync_all().map_err(|_| "sync A2 init hook")?;
         files::rename(&p.hook, &p.legacy_hook)?;
         files::rename(&p.saved_hook, &p.legacy_hook)
     } else {
-        files::rename(&p.hook, &retired)
+        if !files::exists(backup)? {
+            files.directory(backup, ROOT, 0o700)?;
+        }
+        files::rename(&p.hook, &p.retiring_hook)
     }
 }
 
 fn restore_a2_hook(ops: &mut impl Lifecycle, p: &Paths, fork: bool) -> Result<()> {
-    let retired = p.hook.with_extension("retiring");
     mount(ops, Volume::System, false)?;
     if files::exists(&p.hook)? {
-        return files::remove(&retired);
-    }
-    if fork {
-        if files::exists(&p.saved_hook)? {
-            files::rename(&p.legacy_hook, &p.hook)?;
-            return files::remove(&retired);
+        remove_retiring_hooks(p)?;
+    } else if fork && files::exists(&p.saved_hook)? {
+        files::rename(&p.legacy_hook, &p.hook)?;
+        remove_retiring_hooks(p)?;
+    } else {
+        if fork {
+            files::rename(&p.legacy_hook, &p.saved_hook)?;
         }
-        files::rename(&p.legacy_hook, &p.saved_hook)?;
+        let retired = if files::exists(&p.retiring_hook)? {
+            &p.retiring_hook
+        } else {
+            &p.stale_retiring_hook
+        };
+        files::rename(retired, &p.hook)?;
+        remove_retiring_hooks(p)?;
     }
-    files::rename(&retired, &p.hook)
+    if !fork {
+        let [backup, _] = p.backup_directories()?;
+        files::remove_empty_directory(backup)?;
+    }
+    Ok(())
+}
+
+fn remove_retiring_hooks(p: &Paths) -> Result<()> {
+    files::remove(&p.retiring_hook)?;
+    files::remove(&p.stale_retiring_hook)
+}
+
+/// Moves a retiring hook that a release up to 0.2.0 left where init loads it
+/// into the backup directory, so the next boot no longer starts A2.
+fn hide_stale_hook(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
+    let readonly = ops.readonly(Volume::System)?;
+    let [backup, _] = p.backup_directories()?;
+    let moved = mount(ops, Volume::System, false).and_then(|()| {
+        if !files::exists(backup)? {
+            files.directory(backup, ROOT, 0o700)?;
+        }
+        if files::exists(&p.retiring_hook)? {
+            files::remove(&p.stale_retiring_hook)
+        } else {
+            files::rename(&p.stale_retiring_hook, &p.retiring_hook)
+        }
+    });
+    moved.and(mount(ops, Volume::System, readonly))
 }
 
 fn switch_policy(ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
@@ -348,13 +388,11 @@ fn restore_a2_policy(ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn clear_system_backups(ops: &mut impl Lifecycle, p: &Paths, fork: bool) -> Result<()> {
+fn clear_system_backups(ops: &mut impl Lifecycle, p: &Paths) -> Result<()> {
     mount(ops, Volume::System, false)?;
-    files::remove(&p.hook.with_extension("retiring"))?;
+    remove_retiring_hooks(p)?;
     let [system, vendor] = p.backup_directories()?;
-    if fork {
-        files::remove_empty_directory(system)?;
-    }
+    files::remove_empty_directory(system)?;
     mount(ops, Volume::Vendor, false)?;
     files::remove(&p.saved_policy.with_file_name("a2.saved"))?;
     files::remove_empty_directory(vendor)

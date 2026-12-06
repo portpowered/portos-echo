@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 #[derive(Clone)]
@@ -201,6 +201,24 @@ impl Adb {
     }
 
     async fn execute(&self, arguments: &[OsString], input: Option<&[u8]>, budget: Duration) -> Result<(bool, String)> {
+        let (success, output, _) = self.run(arguments, input, budget, false).await?;
+        Ok((success, output))
+    }
+
+    /// Runs a device command and also returns its stderr, only for matching
+    /// the native installer's fixed diagnostics; it is never printed.
+    pub(crate) async fn shell_diagnosed(&self, command: &str) -> Result<(bool, String, String)> {
+        let arguments = [OsString::from("shell"), OsString::from(command)];
+        self.run(&arguments, None, Duration::from_secs(600), true).await
+    }
+
+    async fn run(
+        &self,
+        arguments: &[OsString],
+        input: Option<&[u8]>,
+        budget: Duration,
+        diagnosed: bool,
+    ) -> Result<(bool, String, String)> {
         // Windows adb may read stdin in text mode. Binary files use adb sync.
         if input.is_some_and(|bytes| !text_safe(bytes)) {
             return Err(Failure("adb_failed"));
@@ -213,16 +231,24 @@ impl Adb {
             .args(arguments)
             .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if diagnosed { Stdio::piped() } else { Stdio::null() })
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| Failure("adb_failed"))?;
         let stdout = child.stdout.take().ok_or(Failure("adb_failed"))?;
         let stdin = child.stdin.take();
+        let stderr = child.stderr.take();
         let operation = async {
-            let ((), output) = tokio::try_join!(write_input(stdin, input), read_output(stdout))?;
+            let diagnostic = async move {
+                match stderr {
+                    Some(stderr) => read_output(stderr).await,
+                    None => Ok(String::new()),
+                }
+            };
+            let ((), output, diagnostic) =
+                tokio::try_join!(write_input(stdin, input), read_output(stdout), diagnostic)?;
             let success = child.wait().await.map_err(|_| Failure("adb_failed"))?.success();
-            Ok((success, output))
+            Ok((success, output, diagnostic))
         };
         tokio::time::timeout(budget, operation)
             .await
@@ -258,7 +284,7 @@ async fn write_input(stdin: Option<tokio::process::ChildStdin>, input: Option<&[
     Ok(())
 }
 
-async fn read_output(stdout: tokio::process::ChildStdout) -> Result<String> {
+async fn read_output(stdout: impl AsyncRead + Unpin) -> Result<String> {
     let mut bytes = Vec::new();
     stdout
         .take(1024 * 1024 + 1)
