@@ -17,7 +17,8 @@ Paths are literal: no tilde or environment expansion and no automatic credential
 
 ## Files, ownership and precedence
 
-The installer root is `/data/local/echo-bridge`. Root owns `bin/` (0755); its executables are 0755 and
+A release (format 2) install uses the root `/data/local/echo`; a fork-managed install uses `/data/local/echo-bridge`.
+Root owns `bin/` (0755); its executables are 0755 and
 `bin/cacert.pem` is 0644. The bridge runs as `nobody` (9999:9999), groups `3990,inet,input`.
 Other processes using `nobody` share the bridge's filesystem privileges;
 this is not a dedicated per-agent sandbox. The screen app receives public state and pairing access, not raw tokens.
@@ -40,8 +41,9 @@ this is not a dedicated per-agent sandbox. The screen app receives public state 
 | `home/skills/` | Optional owner skills exposed to the delegated runner through its `read_skill` tool. |
 
 For a manual host placement, nominate equivalent paths outside the repository and preserve the same private modes.
-The installer does not rewrite the old binary/CA paths in the Echo example; use the corrected `bin/` paths in
-the quickstart. It rejects unsafe paths and migrates retained private state to the fixed non-root owner.
+A release install maps the installer-owned `/data/local/echo-bridge` paths in your config to `/data/local/echo`.
+The fork-managed installer does not rewrite the old binary/CA paths in the Echo example; use the corrected `bin/`
+paths in the quickstart. It rejects unsafe paths and migrates retained private state to the fixed non-root owner.
 
 The base must validate first. If `[home]` is configured, `BridgeConfig::load_effective` then reads that home's
 optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leaves:
@@ -70,7 +72,8 @@ account's stored sign-in. OpenAI account changes wait for the current conversati
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
-and puts Template eyes first. Omitting `screen_pack` uses the installed template.
+and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
+then the built-in look.
 Unknown keys, bad types, unreadable/oversized files or invalid effective values reject the **whole overlay**;
 the validated base remains active. The startup warning appears on the paired screen and on stderr
 (`private/bridge.log` with the installer launcher). `private/bridge.trace` records `settings.ignored`.
@@ -638,7 +641,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `screen` | Required screen transport table. | restart / no |
 | `screen.listen` | Socket address; decoder defaults to all IPv4 interfaces on port 16900. Runtime device config must use 127.0.0.1:16900. | restart / no |
 | `screen.pairing_token_file` | Required literal private token-file path. | restart / no |
-| `screen.packs` | Optional pinned screen archive list, default `[]`; each entry has exactly HTTPS `url` and 64-hex `sha256`. Requires home when nonempty; background installation uses only `codex.ca_file` roots. See [screen packs](screen-packs.md). | restart / no |
+| `screen.packs` | Optional pinned screen archive list, default `[]`; each entry has exactly HTTPS `url` and 64-hex `sha256`. Requires home when nonempty; background installation uses only `codex.ca_file` roots. See the [installation guide](create-screen-pack.md#3-install-the-pack). | restart / no |
 | `screen.mouth_delay_ms` | Integer 0 to 1000, default `40`: milliseconds from a reply frame's place in the Echo's queue until the page should start drawing it (the Echo's output latency, measured at about 85 ms, less the page's drawing time of about 35 ms, with the picture left about 15 ms early). Lip-sync samples are stamped this far after the hand-off. Raise it when the mouth leads the voice, lower it when the mouth trails. See [screen packs](screen-packs.md). | restart / no |
 | `screen.captions` | Boolean, default `true`: show the agent's speech in a strip at the bottom of the screen, timed to the audio like lip sync. `false` sends no caption events. Caption text never reaches the trace. See [captions](design/2026-12-02-agent-captions.md). | restart / yes |
 | `screen.caption_readings` | `"auto"` (default) or `"off"`: whether Chinese, Japanese and Korean captions carry ruby readings (pinyin, hiragana, Revised Romanization). | restart / yes |
@@ -649,7 +652,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `maps.google_api_key` | Optional string of letters, digits, `-` and `_`, at most 128: a Google Maps Platform key with the Maps JavaScript API and the Routes API enabled. Keep it in `private/bridge.toml` only. The bridge sends it to the Routes API in the `X-Goog-Api-Key` header, never in a URL, and to the paired screen page only through the token-checked `/a2ui/settings` endpoint, which loads the Maps JavaScript API with it. It is never traced, logged or shown in a diagnostic. Restrict the key to those two APIs; a referrer restriction does not work because the screen page sends no referrer. Empty means no key. | restart / no |
 | `maps.home` | Optional string, at most 200 bytes without control characters: where `maps_route` starts when the user names no origin, as `"lat,lng"` (for example `"52.52,13.40"`) or an address. Never traced. | restart / no |
 | `maps.routes_url` | Optional origin, default `"https://routes.googleapis.com"`: the Routes API origin `maps_route` calls. `https:` anywhere, `http:` only on a loopback address, which is for tests with a fake Routes server. | restart / no |
-| `screen_pack` | Sparse settings.toml root only: omitted chooses highest installed template, empty string disables packs, exact local name or name@version selects installed data. Never triggers a voice restart. | selection save / no |
+| `screen_pack` | Sparse settings.toml root only: omitted prefers newest installed default, then legacy template, empty string disables packs, exact local name or name@version selects installed data. Never triggers a voice restart. | selection save / no |
 | `audit` | Required audit table. | restart / no |
 | `audit.log_dir` | Required literal directory path; runtime creates private audit files. | restart / no |
 | `trace` | Optional private trace table. Omission or an empty table uses defaults. | restart / no |

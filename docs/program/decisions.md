@@ -14,6 +14,12 @@ one place.
 
 ## Decided
 
+On 2026-12-05 the owner approved cutting v0.2.0, the first format 2 (single-binary) release. The README and
+quickstart now describe that install: `echo-setup` takes over the whole Echo setup under `/data/local/echo`, and
+`echo-bridge` boots and supervises its hassmic satellite and its core with Codex inside. The format 1 fork route
+stays documented for v0.1.x. The tag needs no in-repo version change: the release version comes from the tag.
+Its gallery index carries the packs listed in `release/carried-screenpacks.json`.
+
 On 2026-12-05 the owner asked for two remote-start bugs to be fixed. First, after a failed generation
 the Echo ignored every wake until `device -P wyoming` was killed. Second, a text start (`listen:false`)
 connected and appended its text, but the voice never answered and the call's media failed about 30 s
@@ -282,6 +288,11 @@ voice session end, and investigate Grok WebRTC independently. Provider and devic
 On 2026-12-05 the owner narrowed it to dispatch: the voice agent starts, lists and reads Codex Cloud tasks,
 and the bridge keeps no job store. Completion announcements (“dynamic wake”), MCP inventory and Grok
 workers are separate later tracks.
+
+On 2026-12-02 the owner requested a guide to creating, hosting and configuring screen packs,
+including how an agent can author one. The [user guide](../create-screen-pack.md) documents the
+existing workflow and identifies voice-agent installation as a requested extension. The guide was
+written that day and landed with the v0.2.0 release preparation on 2026-12-05.
 
 On 2026-12-02 the owner requested a single plan for skill-driven local pack installation and
 selection using general agent file access, optional download digests, and device-sized assets.

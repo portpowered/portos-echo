@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 5
 status: active; documentation index
 ---
 
@@ -13,6 +13,7 @@ status: active; documentation index
 
 - [Quickstart](quickstart.md)
 - [Configuration and voice agent access](configuration.md)
+- [Create and install a screen pack](create-screen-pack.md)
 
 ## Program
 
