@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 6
 status: implementation plan; owner questions answered 2026-12-02 (section 8); end-to-end acceptance added 2026-12-03 (section 7); CJK font probe done 2026-12-03 (section 5)
 ---
 
@@ -358,7 +358,7 @@ installed layout at the time of the run; the checker takes the trace path as an 
   `caption_linger_ms` at their defaults. Note the current trace length (`wc -l`) so the checker reads
   only this run's rows.
 - The screen app was restarted after the install (the page is the new build's).
-- Not before 09:00 local time; the Ring camera faces the Echo screen and its shutter is open.
+- The Ring camera faces the Echo screen and its shutter is open.
 - For C2: the CJK font probe is done (2026-12-03, below): `NotoSansCJK-Regular.ttc` is present, so
   the page draws CJK through the system fallback. If a firmware update removes it, the page fails
   visibly (phase 7) and C2 does not start.

@@ -16,6 +16,7 @@ const ALLOWED: &[&str] = &[
     "--device-bridge",
     "--operator-confirm",
     "--wake-clip",
+    // Accepted and ignored: the quiet-hours rule is removed (decisions.md, 2026-12-06).
     "--allow-quiet-hours",
     "--live",
 ];
@@ -41,8 +42,6 @@ pub struct Options {
     pub speech: Option<(String, String)>,
     pub cancel: Option<PathBuf>,
     pub operator_confirm: Option<PathBuf>,
-    /// Owner waiver (decisions.md, 2026-11-17): audio may play before 09:00 local time.
-    pub allow_quiet_hours: bool,
 }
 
 /// The fake-Live device lane is retired (A5): a nominated bridge configuration runs only with real Live.
@@ -142,7 +141,6 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         keep_audio: flags.contains_key("--keep-audio"),
         speech,
         cancel: flags.get("--cancel-file").map(PathBuf::from),
-        allow_quiet_hours: flags.contains_key("--allow-quiet-hours"),
     })
 }
 
@@ -225,7 +223,6 @@ fn sim(scenarios: Vec<String>, flags: &BTreeMap<String, String>) -> Result<Optio
         keep_audio: false,
         speech: None,
         cancel: flags.get("--cancel-file").map(PathBuf::from),
-        allow_quiet_hours: false,
     })
 }
 

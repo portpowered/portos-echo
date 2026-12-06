@@ -55,7 +55,7 @@ def main():
                 raise ValueError("empty or truncated WAV")
         return {"reply_frames": frames}
     if operation == "clock":
-        return {"hour": datetime.datetime.now().hour, "monotonic_ms": int(time.monotonic() * 1000)}
+        return {"monotonic_ms": int(time.monotonic() * 1000)}
     if operation == "wait":
         time.sleep(int(args[0]) / 1000)
         return {"waited_ms": int(args[0])}

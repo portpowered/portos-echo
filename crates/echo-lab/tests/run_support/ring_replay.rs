@@ -286,19 +286,15 @@ fn ring_replay_replayed_wake_with_failed_reply_stays_failed_and_keeps_both_conte
 }
 
 #[test]
-fn ring_replay_failed_release_and_quiet_hours_prevent_second_dispatch() {
-    for extra in [json!({"fail":"release"}), json!({"hours":[9,9,8]})] {
-        let mut fixture = extra;
-        fixture["ring_wakes"] = json!([false, true]);
-        let session = session(&fixture);
-        let output = crate::device::configured(&session, &json!([{"say":"utterance.wav"}]))
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        assert_eq!(plays(&session), 1);
-        assert_eq!(session.report()["step_attempts"][0]["attempts"], 1);
-        assert_eq!(session.report()["step_attempts"][0]["first_try_woke"], false);
-    }
+fn ring_replay_failed_release_prevents_second_dispatch() {
+    let session = session(&json!({"fail":"release","ring_wakes":[false, true]}));
+    let output = crate::device::configured(&session, &json!([{"say":"utterance.wav"}]))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(plays(&session), 1);
+    assert_eq!(session.report()["step_attempts"][0]["attempts"], 1);
+    assert_eq!(session.report()["step_attempts"][0]["first_try_woke"], false);
 }
 
 #[test]
@@ -320,8 +316,8 @@ fn ring_replay_broken_trace_or_reply_measurement_never_becomes_loss() {
 
 #[test]
 fn ring_replay_preflight_refusal_does_not_fabricate_an_attempt() {
-    let session = Session::new(&json!({"hour":8}));
-    failed(&session.run(&[]), "quiet hours");
+    let session = Session::new(&json!({"fail":"hold"}));
+    failed(&session.run(&[]), "hold:");
     let report = session.report();
     assert!(report.get("step_attempts").is_none());
     assert!(report.get("talkback").is_none());

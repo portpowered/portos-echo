@@ -66,7 +66,7 @@ fn response(op: &str, args: &[String], fixture: &Value) -> Result<Value, Box<dyn
         "status" => json!({"holds":[{"id":"fixture-hold","state":"live"}]}),
         "wait_until" => wait_until(args)?,
         "wait" => json!({"waited_ms":25000}),
-        "clock" => json!({"hour":fixture.get("hour").unwrap_or(&json!(9)),"monotonic_ms":0}),
+        "clock" => json!({"monotonic_ms":0}),
         "digest" => json!({"sha256":"a".repeat(64)}),
         "reply" => json!({"reply_frames":2}),
         "wav" => json!({"reply_frames":4}),
@@ -122,11 +122,6 @@ fn overrides(op: &str, count: usize, fixture: &Value, mut result: Value) -> Valu
         && let Some(reply) = fixture["replies"].get(count)
     {
         result = reply.clone();
-    }
-    if op == "clock"
-        && let Some(hour) = fixture["hours"].get(count)
-    {
-        result["hour"] = hour.clone();
     }
     if op == "clock"
         && let Some(time) = fixture["times"]

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 6
 status: active; accepted bridge configuration reference
 ---
 
@@ -480,7 +480,7 @@ on the assumption that a screen prompt will catch every action.
 `agent.daily_request_cap` limits delegated requests by UTC day. New requests above that cap are refused and the
 allowance resets at UTC midnight. The bridge stops waiting on a stalled delegation at the configured session
 maximum. The daily request cap applies to delegated requests.
-Quiet-hours options in `echo-lab` govern the operator bench; there is no accepted bridge quiet-hours schedule key.
+There is no quiet-hours schedule: the owner removed the rule on 2026-12-06, and the bridge has no such key.
 Use stop/mute for operator control and preserve the hardware mute latch's authority.
 
 Start with narrow read scopes, a small explicit `allow_tools`, local home groups disabled unless needed,

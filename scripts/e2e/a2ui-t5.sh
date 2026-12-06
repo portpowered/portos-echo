@@ -125,8 +125,6 @@ preflight() {
   fi
   line "$(check_result test "$1" = 0)" "no surface open ($1 open)"
   line "$(check_result test "$2" = idle)" "bridge idle (no session)"
-  hour=$(device "date +%H")
-  line "$(check_result test "$hour" -ge 9)" "device local time 09:00 or later"
   previous=$(device "test -f $DEVICE_ROOT/bin/previous && echo ok || echo no")
   line "$(check_result test "$previous" = ok)" "previous release on the device for rollback"
   return "$failed"

@@ -169,24 +169,14 @@ mod tests {
     }
 
     #[test]
-    fn f03_quiet_0859_refuses_and_0900_allows_audio() {
-        let session = Session::new(&json!({"hour":8}));
-        failed(&session.run(&[]), "before 09:00"); // lint-rules: allow-literal expected quiet-hours stderr, never a socket address
-        assert_eq!(
-            session.operations(),
-            ["digest", "firmware", "firmware", "firmware", "clock"]
-        );
-        assert_eq!(session.report()["result"], "fail");
-        let session = Session::new(&json!({"hour":9}));
+    fn f03_audio_plays_at_any_hour_and_forwards_waiver_to_playback_only() {
+        // The quiet-hours rule is removed (decisions.md, 2026-12-06); the old flag is an accepted no-op.
+        let session = Session::new(&json!({}));
         assert_eq!(session.run(&[]).status.code(), Some(0));
-        assert_eq!(session.ledger().iter().filter(|v| v["operation"] == "play").count(), 1);
-    }
-
-    #[test]
-    fn f03b_owner_waiver_plays_before_0900_and_forwards_flag_to_playback_only() {
-        let session = Session::new(&json!({"hour":8}));
-        assert_eq!(session.run(&["--allow-quiet-hours"]).status.code(), Some(0));
         let ledger = session.ledger();
+        let flagged = Session::new(&json!({}));
+        assert_eq!(flagged.run(&["--allow-quiet-hours"]).status.code(), Some(0));
+        assert_eq!(flagged.operations(), session.operations());
         let waived = |op: &str| {
             ledger
                 .iter()
@@ -251,18 +241,6 @@ mod tests {
     }
 
     #[test]
-    fn f06_clock_rechecked_before_every_utterance() {
-        let session = Session::new(&json!({"hours":[9,8]}));
-        failed(&session.run(&[]), "before 09:00"); // lint-rules: allow-literal expected pre-audio quiet-hours diagnostic
-        assert_eq!(
-            session.operations(),
-            [
-                "digest", "firmware", "firmware", "firmware", "clock", "hold", "clock", "release"
-            ]
-        );
-    }
-
-    #[test]
     fn f24_output_in_any_worktree_and_existing_output_are_refused_without_tools() {
         let session = Session::new(&json!({}));
         fs::create_dir(session.0.join("artifacts")).unwrap();
@@ -292,12 +270,6 @@ mod tests {
             assert_eq!(operations.iter().filter(|s| s.as_str() == op).count(), count, "{op}");
         }
         assert!(session.0.join("artifacts").join("reply-1.wav").is_file());
-        assert!(
-            !session
-                .ledger()
-                .iter()
-                .any(|v| v["args"].as_array().unwrap().iter().any(|a| a == "--allow-quiet-hours"))
-        );
     }
 
     #[test]

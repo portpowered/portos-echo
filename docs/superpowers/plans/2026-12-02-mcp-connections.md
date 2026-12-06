@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 6
 status: approved by the owner (Tasks 1-10 on 2026-12-02; Tasks 11-15 on 2026-12-04)
 ---
 
@@ -767,4 +767,4 @@ After Task 15 the coordinator runs T5 on the Echo, as spec section 5 lists:
 - "Connect Notion" through the device source: accept the certificate warning, sign in, then "show my page about X".
 - "Connect Port OS" while it is unlinked.
 - Judge each screen through the Ring camera against the rubric (snapshots never saved), and close the loop
-  through the Ring camera. No audio before 09:00 PST.
+  through the Ring camera.

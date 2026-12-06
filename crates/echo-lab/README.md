@@ -177,7 +177,7 @@ live grant reuse.
 ## Device runner
 
 The device runner supports batches of speech, screen and frame steps, firmware
-admission, quiet hours, held-session cleanup, reply capture and reports:
+admission, held-session cleanup, reply capture and reports:
 
 ```sh
 echo-lab run scenario.yaml --driver device --bench ring --port /explicit/port --adb /explicit/adb --stt stt-wrapper --ring fixture-ring --out /external/new-directory
@@ -238,8 +238,11 @@ Every step reads the firmware incremental, `ro.bootmode` and
 `data/probed-builds.txt` with bootmode `normal` and boot-completed `1` are
 admitted. Recovery or incomplete startup refuses with
 `firmware: Echo is not booted to Android (bootmode <x>)`.
-The local clock is checked before opening the hold and each audio command.
-Before 09:00 the run refuses audio; there is no quiet-hours override.
+The local monotonic clock is read before opening the hold and each audio
+command, to keep the lease budget. Audio plays at any hour (the owner removed
+the quiet-hours rule on 2026-12-06): every `port play-audio` gets
+`--allow-quiet-hours`, and echo-lab's own `--allow-quiet-hours` is accepted and
+ignored so existing scripts keep working.
 `--python` selects Python 3 (default `python`) for local clock, hashing and WAV
 work. Production time has no environment override.
 
@@ -659,8 +662,7 @@ cargo nextest run --locked -p echo-lab --test sim_host --run-ignored only \
 ### M1 device procedure (coordinator only)
 
 Run the unchanged `tests/scenarios/m1-hassmic-bridge.yaml` after the simulated
-journey passes. The device driver refuses audio before **09:00 local time**,
-including each later playback; this is not a UTC gate.
+journey passes.
 
 Forward Wyoming from the connected Echo to the bridge host:
 
