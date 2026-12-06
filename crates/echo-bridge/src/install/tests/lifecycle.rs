@@ -482,8 +482,7 @@ fn check_retired_tree(fixture: &Fixture, has_fork: bool, purge: bool) {
         has_fork
     );
     assert!(!fixture.path(format!("{START}/bin/.install")).exists());
-    assert!(fixture.host.calls.contains(&"restored boot effects".to_owned()));
-    assert!(!boot_effects::home_disabled(fixture));
+    boot_effects::check_restored(fixture);
     if has_fork {
         assert_eq!(
             fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),

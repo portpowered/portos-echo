@@ -52,7 +52,13 @@ pub(super) fn restore(host: &mut Fake, files: &Files<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn home_disabled(fixture: &Fixture) -> bool {
+/// Retirement ran `restore-alexa`, and the fork's HOME app is on.
+pub(super) fn check_restored(fixture: &Fixture) {
+    assert!(fixture.host.calls.contains(&"restored boot effects".to_owned()));
+    assert!(!home_disabled(fixture));
+}
+
+fn home_disabled(fixture: &Fixture) -> bool {
     fixture.path(HOME_DISABLED).exists()
 }
 
