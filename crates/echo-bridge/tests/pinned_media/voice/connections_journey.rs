@@ -98,12 +98,7 @@ impl Journey {
             "chatgpt_base_url".to_owned(),
             format!("\"{}/backend-api\"", fake.backend),
         );
-        // Every runner turn starts a fresh thread, whose first catalog waits
-        // only 1 s for an optional server; the spoof refreshes its token
-        // before listing, so under load it can miss that and drop its tools.
-        // Zero waits for the server's own startup instead.
-        let grace = ("mcp_optional_startup_grace_ms".to_owned(), "0".to_owned());
-        let overrides = host::overrides(&fake.origin, false, SPOOF, vec![backend, grace]);
+        let overrides = host::overrides(&fake.origin, false, SPOOF, vec![backend]);
         let mut codex = host::launch(root, true, overrides).await;
         let voice = host::start_thread(codex.io().unwrap(), SPOOF).await;
         let phone_port = free_port();

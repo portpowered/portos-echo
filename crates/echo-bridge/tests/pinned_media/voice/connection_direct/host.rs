@@ -68,6 +68,8 @@ pub(crate) fn overrides(
         ("cli_auth_credentials_store", "\"file\"".to_owned()),
         ("features.code_mode_host", "false".to_owned()),
         ("features.network_proxy.enabled", "false".to_owned()),
+        // The product's wait for a starting connection on a thread's first tool list.
+        ("mcp_optional_startup_grace_ms", "10000".to_owned()),
     ] {
         values.push((key.to_owned(), value));
     }
