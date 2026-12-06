@@ -359,10 +359,15 @@ jobs:
           cargo test --locked -p echo-setup t3_c1_install_native_transaction -- --ignored --nocapture
           cargo test --locked -p echo-bridge --bin echo-bridge t3_a2_lifecycle_native_cli -- --ignored --nocapture
           cargo test --locked -p echo-bridge --bin echo-bridge t3_c1_lifecycle_checks_real_apk_signers -- --ignored --nocapture
+      - name: Grow swap for the fat-LTO link
+        run: sh scripts/ci-grow-swap.sh
       - name: Build and verify release bundle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          (while sleep 120; do free -m | sed -n 2,3p; done) &
+          mem=$!
+          trap 'kill "$mem"' EXIT
           ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk" make dist
           python3 tests/test_release_kit.py --assets dist
       - name: Verify the embedded APK
