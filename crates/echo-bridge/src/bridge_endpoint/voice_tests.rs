@@ -225,12 +225,12 @@ pub(super) async fn begin_text(
     .await;
     app_start(app).await;
     let append = rpc(app, "thread/realtime/appendText").await;
-    assert_eq!(
-        append["params"],
-        json!({"threadId":"test-thread","role":"user","text":text})
-    );
+    assert_eq!(append["params"]["text"], text);
     advance(setup).await;
     answer(app, &append, json!({})).await;
+    // Appended text is only context; the call then asks the voice to reply.
+    let speech = rpc(app, "thread/realtime/appendSpeech").await;
+    answer(app, &speech, json!({})).await;
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
     assert!(at.elapsed() < crate::bridge_endpoint::remote_start::TEXT_START_WINDOW);

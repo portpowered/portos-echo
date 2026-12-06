@@ -11,6 +11,12 @@ use tokio::{
     time::Instant,
 };
 
+/// What a text start asks the voice to say: its reply to the typed text.
+pub(super) const TEXT_REPLY_CUE: &str = concat!(
+    "The user typed their last message instead of speaking it. ",
+    "Answer that message out loud now, as if they had said it. Do not read this note aloud."
+);
+
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     pub(super) async fn refresh_wake_time(
         &mut self,
@@ -28,15 +34,48 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        let params = json!({"threadId":self.thread, "role":role, "text":text});
+        self.realtime_request("thread/realtime/appendText", &params, deadline, cancelled)
+            .await
+    }
+
+    /// A text start's first turn. Appended text is only context to the
+    /// realtime v3 voice (`session.context.append`): it answers what it hears,
+    /// so typed text with silence on the uplink never gets a reply. After the
+    /// text, the call asks the voice to speak (`appendSpeech`: v3's speakable
+    /// channel; v2's item and `response.create`). The trace counts characters.
+    pub(super) async fn begin_text_turn(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
+        self.append_text("user", text, deadline, std::future::pending()).await?;
+        self.note_turn("call.text_sent", json!({"chars": text.chars().count()}))?;
+        let params = json!({"threadId":self.thread, "text":TEXT_REPLY_CUE});
+        self.realtime_request(
+            "thread/realtime/appendSpeech",
+            &params,
+            deadline,
+            std::future::pending(),
+        )
+        .await?;
+        self.note_turn("call.response_requested", json!({}))
+    }
+
+    fn note_turn(&mut self, event: &str, fields: serde_json::Value) -> Result<(), Error> {
+        self.setup_trace
+            .as_mut()
+            .map_or(Ok(()), |trace| trace.record(event, None, fields))
+    }
+
+    async fn realtime_request(
+        &mut self,
+        method: &str,
+        params: &serde_json::Value,
+        deadline: Instant,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
         tokio::pin!(cancelled);
         if self.phase != Phase::Active {
             return Err(Error::Unavailable);
         }
-        let params = json!({"threadId":self.thread, "role":role, "text":text});
-        let id = self
-            .io
-            .begin_request("thread/realtime/appendText", &params)
-            .map_err(rpc_error)?;
+        let id = self.io.begin_request(method, params).map_err(rpc_error)?;
         let mut replied = false;
         let result = tokio::select! {
             biased;
@@ -124,6 +163,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
+    /// A Port OS text start's first turn: its text, then a request for the reply.
+    pub(crate) async fn append_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
+        self.call.begin_text_turn(text, deadline).await
+    }
+
     /// The wake time and, with a screen, what it shows now: quiet context for
     /// the voice on a retained call, whose instructions are from call start.
     pub(crate) async fn refresh_wake_context(
@@ -151,3 +195,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.queued_text.is_some()
     }
 }
+
+#[cfg(test)]
+mod tests;
