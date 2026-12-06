@@ -257,6 +257,10 @@ fn valid_boot_id(id: &str) -> Result<&str> {
 }
 
 fn finish_owned_files(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, pending: &Receipt) -> Result<()> {
+    // A boot between the halves can still run A2 (a 0.2.0 retiring hook init
+    // loaded), and its takeover disables the fork's HOME app again. Restore
+    // from the journal before cleanup deletes it, or Android keeps no HOME.
+    ops.restore_boot_effects(files)?;
     let mounts = [ops.readonly(Volume::System)?, ops.readonly(Volume::Vendor)?];
     let cleanup = clear_system_backups(ops, p);
     let system = mount(ops, Volume::System, mounts[0]);

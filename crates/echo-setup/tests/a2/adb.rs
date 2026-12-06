@@ -36,6 +36,11 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
         writeln!(io::stdout(), "{owner}")?;
         return Ok(true);
     }
+    if command.starts_with("r=/data/local/echo/bin/.install/receipt.json; ") {
+        let pending = fs::read_to_string(root.join("retirement-pending")).unwrap_or_else(|_| "none".to_owned());
+        writeln!(io::stdout(), "{pending}")?;
+        return Ok(true);
+    }
     if command == "id -ru && id -u" {
         let effective = if root.join("not-root").exists() { 2000 } else { 0 };
         writeln!(io::stdout(), "0\n{effective}")?;
@@ -168,7 +173,9 @@ pub(super) fn receive_stage(root: &Path, command: &str) -> io::Result<()> {
 
 fn installed(root: &Path, operation: &str) -> io::Result<()> {
     match operation {
+        "owner" if root.join("retirement-pending").exists() => std::process::exit(1),
         "owner" => io::stdout().write_all(&fs::read(root.join("a2-installed"))?),
+        "finish-retirement" => finish_retirement(root),
         "reclaim-caches" => std::process::exit(1),
         "startup" | "status" if root.join("needs-signin").exists() => writeln!(
             io::stdout(),
@@ -206,4 +213,18 @@ fn installed(root: &Path, operation: &str) -> io::Result<()> {
         }
         _ => Err(io::Error::other("unknown A2 operation")),
     }
+}
+
+/// A pending retirement finishes only on a boot after the one that retired it.
+fn finish_retirement(root: &Path) -> io::Result<()> {
+    if !root.join("rebooted").exists() {
+        writeln!(
+            io::stderr(),
+            "echo-bridge install: reboot into the restored install before finishing"
+        )?;
+        std::process::exit(1);
+    }
+    fs::remove_file(root.join("retirement-pending"))?;
+    fs::remove_file(root.join("a2-installed"))?;
+    writeln!(io::stdout(), "retired")
 }

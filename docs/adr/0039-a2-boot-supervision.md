@@ -71,7 +71,8 @@ plus the fork's HOME app `org.hassmic.home`, so `org.portos.echoscreen` is the
 only HOME, and saves the original package states and Android settings in
 `bin/.boot/alexa.json`. Each original is synced before its mutation. The
 installer can stop the supervisor and invoke the trusted boot image as root
-with `__boot-launch restore-alexa`. Restore returns explicit enables to
+with `__boot-launch restore-alexa`, when retirement starts and again before
+`finish-retirement` deletes the journal. Restore returns explicit enables to
 `enabled`, default enables to `default`, and absent settings to absence.
 Verified restores remove their journal entries. Failed restores keep their
 entries for retry. The journal records `wifi_diagnostics_restore_pending`
