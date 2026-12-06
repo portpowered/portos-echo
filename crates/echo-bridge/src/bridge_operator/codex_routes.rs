@@ -121,10 +121,24 @@ const TOOLS_OFF: [&str; 3] = [
     "tools.update_plan.enabled",
 ];
 
+/// How long a new thread's first tool list waits for a connection (an
+/// optional MCP server) that is still starting. Codex's default is 1 s, too
+/// short for a network server with a token refresh, whose tools would then be
+/// missing from the thread's first turn. Zero would wait for each server's own
+/// startup timeout (30 s for each of connect, initialize and list), which a
+/// hung server would add to a voice call's first delegated turn and to every
+/// runner turn. The wait is shared by all servers and ends when they are all
+/// ready; a server that misses it joins the thread's later turns.
+const MCP_OPTIONAL_STARTUP_GRACE_MS: &str = "10000";
+
 pub(super) fn restrictions(config: &mut SupervisorConfig, web_search: echo_config::WebSearch) {
     for key in TOOLS_OFF {
         config.config_overrides.push((key.into(), "false".into()));
     }
+    config.config_overrides.push((
+        "mcp_optional_startup_grace_ms".into(),
+        MCP_OPTIONAL_STARTUP_GRACE_MS.into(),
+    ));
     services_off(config, web_search);
 }
 
@@ -190,6 +204,7 @@ mod tests {
                 ),
                 ("web_search".into(), format!("\"{}\"", mode.as_str())),
                 ("cli_auth_credentials_store".into(), "\"file\"".into()),
+                ("mcp_optional_startup_grace_ms".into(), "10000".into()),
             ]);
             for key in [
                 "features.plugins",
@@ -244,13 +259,19 @@ mod tests {
     }
 
     /// Connections live in the app server's `config.toml`, written at each
-    /// call's start: a launch-layer `mcp_servers` would mask them.
+    /// call's start: a launch-layer `mcp_servers` would mask them. The launch
+    /// sets only how long a thread's first tool list waits for them.
     #[test]
     fn launch_overrides_leave_mcp_servers_to_config() {
         let mut config = SupervisorConfig::new("/unused/home".into());
         restrictions(&mut config, echo_config::WebSearch::Live);
-        let keys: Vec<&str> = config.config_overrides.iter().map(|(key, _)| key.as_str()).collect();
-        assert!(!keys.iter().any(|key| key.starts_with("mcp_")), "{keys:?}");
+        let mcp: Vec<_> = config
+            .config_overrides
+            .iter()
+            .filter(|(key, _)| key.starts_with("mcp_"))
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(mcp, [("mcp_optional_startup_grace_ms", "10000")]);
         let store = config
             .config_overrides
             .iter()
