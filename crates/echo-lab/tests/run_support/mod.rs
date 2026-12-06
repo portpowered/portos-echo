@@ -185,7 +185,8 @@ fn assert_b0_ledger(session: &Session, end: &str) {
             "fixture-lease",
             "--file",
             session.0.join("utterance.wav"),
-            "--json"
+            "--json",
+            "--allow-quiet-hours"
         ])
     );
     assert_eq!(ledger[5]["args"], json!(["-c", "<host-helper>", "wait_until", end]));

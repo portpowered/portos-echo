@@ -102,7 +102,8 @@ mod tests {
                 "10",
                 "--output",
                 session.0.join("artifacts").join("reply-0.wav"),
-                "--json"
+                "--json",
+                "--allow-quiet-hours"
             ])
         );
         assert_eq!(
@@ -305,7 +306,8 @@ mod tests {
                 "10",
                 "--output",
                 session.0.join("artifacts").join("reply-0.wav"),
-                "--json"
+                "--json",
+                "--allow-quiet-hours"
             ])
         );
         assert!(
