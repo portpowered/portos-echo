@@ -83,6 +83,8 @@ jobs:
           unset SCREEN_RELEASE_KEYSTORE
           export ECHO_SCREEN_KEYSTORE
           make build-echo-screen
+      - name: Grow swap for the fat-LTO link
+        run: sh scripts/ci-grow-swap.sh
       - name: Build and verify
         shell: sh
         env:
@@ -95,6 +97,10 @@ jobs:
             RELEASE_VERSION=${RELEASE_REF_NAME#v}
           fi
           python3 -c 'import re,sys; sys.exit(not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?", sys.argv[1]))' "$RELEASE_VERSION"
+          # Memory every two minutes, so a lost runner leaves evidence in the log.
+          (while sleep 120; do free -m | sed -n 2,3p; done) &
+          mem=$!
+          trap 'kill "$mem"' EXIT
           ECHO_SCREEN_APK="$PWD/target/echo-screen/echo-screen.apk" make dist DIST_VERSION="$RELEASE_VERSION"
           python3 tests/test_release_kit.py --assets dist
       - name: Generate and validate the screen-pack release index
