@@ -287,6 +287,8 @@ test("an action after the call ended starts one session with the action as its f
     const runs = (await bridge.trace()).filter(completed).length;
     bridge.codex.speak("Step two: rest the batter.");
     await traced(bridge, completed, runs + 1);
+    // After its text the start asked the voice, once, to answer it.
+    assert.equal(bridge.codex.spoken().length, 1);
     await bridge.stop();
 });
 

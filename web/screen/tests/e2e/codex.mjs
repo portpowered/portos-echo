@@ -163,6 +163,8 @@ export async function provider(t, remoteBinary) {
     const texts = [];
     // The quiet wake-time contexts of retained calls, in order.
     const quiet = [];
+    // Speakable appends (appendSpeech), in order.
+    const spoken = [];
     const failures = [];
     const listeners = [];
     let tools;
@@ -269,7 +271,10 @@ export async function provider(t, remoteBinary) {
     function sidebandMessage(value) {
         if (value.type === "session.context.append") {
             const text = value.content.map((item) => item.text).join("");
-            (text.startsWith(QUIET) ? quiet : texts).push(text);
+            // appendSpeech arrives on the speakable channel: a request that
+            // the voice speak, not a text the user appended.
+            if (value.channel === "speakable") spoken.push(text);
+            else (text.startsWith(QUIET) ? quiet : texts).push(text);
             changed();
         } else if (value.type === "delegation.context.append") {
             if (current?.id === value.delegation_item_id) {
@@ -380,6 +385,8 @@ export async function provider(t, remoteBinary) {
         texts: () => [...texts],
         /** Every quiet wake-time context the bridge appended, in order. */
         quiet: () => [...quiet],
+        /** Every speakable text the bridge asked the voice to say, in order. */
+        spoken: () => [...spoken],
         /** Resolves once the bridge has appended `count` user texts. */
         async appended(count) {
             await waitFor(() => texts.length >= count);
