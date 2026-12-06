@@ -96,14 +96,15 @@ the device gateway connection.
 
 The reason code stays the bridge's own; one table (`wire::ERRORS`) maps it to the dispatch `type`, `family` and a
 fixed `message`. An unknown code maps to `PROVIDER_INTERNAL_ERROR` / `PROVIDER_BAD_RESPONSE`. Port OS's host decodes
-the body as exactly `{"error": PluginDispatchError}`, rejects unknown fields, and refuses a dispatch error without a
-non-empty `message` as an invalid provider response, so every refusal carries one.
+the body as exactly `{"error": PluginDispatchError}` (`details` is the only optional key), rejects unknown fields,
+and refuses an error without a non-empty `code` and `message` or with an inconsistent `type`/`family` pair. A
+provider type takes its provider family: `PROVIDER_SERVICE_UNAVAILABLE` pairs with `PROVIDER_UNAVAILABLE`.
 
 | Code | type | family |
 | --- | --- | --- |
 | `BUSY`, `CAMERA_BUSY` | `ENDPOINT_BUSY` | `ENDPOINT_STATE_CONFLICT` |
 | `MUTED`, `DISABLED`, `SHUTTERED` | `NOT_SUPPORTED_IN_CURRENT_MODE` | `ENDPOINT_STATE_CONFLICT` |
-| `NOT_READY` | `PROVIDER_SERVICE_UNAVAILABLE` | `ENDPOINT_UNAVAILABLE` |
+| `NOT_READY` | `PROVIDER_SERVICE_UNAVAILABLE` | `PROVIDER_UNAVAILABLE` |
 | `INVALID_REQUEST` | `INVALID_VALUE` | `REQUEST_INVALID` |
 | `NOT_FOUND` | `ENDPOINT_UNREACHABLE` | `ENDPOINT_NOT_FOUND` |
 | `NOT_SUPPORTED`, `UNSUPPORTED_COMMAND` | `INVALID_DIRECTIVE` | `REQUEST_INVALID` |

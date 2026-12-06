@@ -41,49 +41,49 @@ pub const ERRORS: [(&str, &str, &str, &str); 12] = [
         "BUSY",
         "ENDPOINT_BUSY",
         "ENDPOINT_STATE_CONFLICT",
-        "The Echo is busy with another session.",
+        "The Echo is busy with another session; try again when it ends.",
     ),
     (
         "CAMERA_BUSY",
         "ENDPOINT_BUSY",
         "ENDPOINT_STATE_CONFLICT",
-        "The Echo's camera is busy.",
+        "The Echo's camera is busy; try again shortly.",
     ),
     (
         "MUTED",
         "NOT_SUPPORTED_IN_CURRENT_MODE",
         "ENDPOINT_STATE_CONFLICT",
-        "The Echo's microphone is muted.",
+        "The Echo's microphone is muted; unmute it and try again.",
     ),
     (
         "DISABLED",
         "NOT_SUPPORTED_IN_CURRENT_MODE",
         "ENDPOINT_STATE_CONFLICT",
-        "The Echo's voice assistant is turned off.",
+        "The Echo's voice assistant is turned off; turn it on in Settings.",
     ),
     (
         "SHUTTERED",
         "NOT_SUPPORTED_IN_CURRENT_MODE",
         "ENDPOINT_STATE_CONFLICT",
-        "The Echo's camera shutter is closed.",
+        "The Echo's camera shutter is closed; open it and try again.",
     ),
     (
         "NOT_READY",
         "PROVIDER_SERVICE_UNAVAILABLE",
-        "ENDPOINT_UNAVAILABLE",
-        "The Echo is not ready for this command.",
+        "PROVIDER_UNAVAILABLE",
+        "The Echo is not ready for this command; try again shortly.",
     ),
     (
         "INVALID_REQUEST",
         "INVALID_VALUE",
         "REQUEST_INVALID",
-        "The command body is invalid.",
+        "The command body is invalid; fix the request.",
     ),
     (
         "NOT_FOUND",
         "ENDPOINT_UNREACHABLE",
         "ENDPOINT_NOT_FOUND",
-        "The Echo has no such target.",
+        "The Echo has no such target; refresh and retry.",
     ),
     (
         "NOT_SUPPORTED",
@@ -101,20 +101,20 @@ pub const ERRORS: [(&str, &str, &str, &str); 12] = [
         "TIMEOUT",
         "PROVIDER_TIMEOUT",
         "PROVIDER_TIMEOUT",
-        "The Echo did not answer in time.",
+        "The Echo did not answer in time; try again.",
     ),
     (
         "CAMERA_ERROR",
         "PROVIDER_INTERNAL_ERROR",
         "PROVIDER_BAD_RESPONSE",
-        "The Echo's camera failed.",
+        "The Echo's camera failed; try again or check the device.",
     ),
 ];
 /// The dispatch error `(type, family, message)` of a code missing from [`ERRORS`].
 pub const UNKNOWN_ERROR: (&str, &str, &str) = (
     "PROVIDER_INTERNAL_ERROR",
     "PROVIDER_BAD_RESPONSE",
-    "The Echo could not handle the command.",
+    "The Echo could not handle the command; report the issue.",
 );
 
 /// One generic route message.

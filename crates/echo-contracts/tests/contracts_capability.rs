@@ -198,7 +198,7 @@ fn an_invalid_request_dispatches_only_a_valid_pointer() {
         serde_json::to_value(wire::message("synthetic-device", &report)).unwrap()["payload"]["error"].clone()
     };
     let invalid = json!({"type":"INVALID_VALUE","family":"REQUEST_INVALID","code":"INVALID_REQUEST",
-        "message":"The command body is invalid."});
+        "message":"The command body is invalid; fix the request."});
     let mut pointed = invalid.clone();
     pointed["message"] = json!("/a2ui/0/createSurface/components/2/text");
     assert_eq!(error(Some("/a2ui/0/createSurface/components/2/text")), pointed);
