@@ -1,8 +1,34 @@
-//! Only successful typed results of the spoof emotion tool can project a face.
+//! Only successful typed results of the spoof emotion tool can project a face,
+//! and the pack-drawn faces of the voice agent's `show_emotion` tool.
 use echo_screen_contract::UiState;
 use serde_json::Value;
 use std::time::Duration;
 use tokio::time::Instant;
+
+/// The faces the voice agent may make (owner, 2026-12-04). Only the active
+/// pack draws one; a name it has no clip for leaves its face as it is.
+pub(crate) const NAMES: [&str; 10] = [
+    "happy",
+    "sad",
+    "angry",
+    "surprised",
+    "laughing",
+    "love",
+    "confused",
+    "sleepy",
+    "wink",
+    "thinking",
+];
+
+/// The pack-drawn face of a known name: no text frames (owner, 2026-12-04).
+pub(crate) fn face(name: &str) -> Option<UiState> {
+    let name = NAMES.iter().find(|known| **known == name)?;
+    Some(UiState::Emotion {
+        name: (*name).into(),
+        frame_ms: 0,
+        frames: Vec::new(),
+    })
+}
 
 pub(crate) fn decode(name: &str, content: &Value, is_error: bool) -> Option<(UiState, Instant)> {
     if name != "ui.show_emotion" || is_error {
@@ -62,5 +88,19 @@ mod tests {
         let mut empty = state;
         empty["frames"] = json!([]);
         assert_eq!(decode("ui.show_emotion", &content(&empty), false), None);
+    }
+
+    #[test]
+    fn faces_are_known_names_with_no_text_frames() {
+        for name in NAMES {
+            let expected = UiState::Emotion {
+                name: name.into(),
+                frame_ms: 0,
+                frames: vec![],
+            };
+            assert_eq!(face(name), Some(expected));
+        }
+        assert_eq!(face("smug"), None);
+        assert_eq!(face("Happy"), None);
     }
 }

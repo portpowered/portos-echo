@@ -1,6 +1,7 @@
 //! T3 component witnesses: real loopback HTTP with synthetic state/action boundaries.
 mod packs;
 mod screen_settings;
+mod stage;
 mod support;
 #[path = "screen_settings/wifi.rs"]
 mod wifi;
@@ -76,7 +77,14 @@ async fn t3_terminal_publication_survives_graceful_close_200_times() -> Result {
             .flush(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
             .await?;
         assert_eq!(server.shutdown_gracefully().await?, 0);
-        assert_eq!(frame(&mut stream).await?, ScreenFrame { seq: 1, state });
+        assert_eq!(
+            frame(&mut stream).await?,
+            ScreenFrame {
+                seq: 1,
+                state,
+                hide_clock: false
+            }
+        );
         let mut tail = String::new();
         stream.read_to_string(&mut tail).await?;
         assert!(!tail.contains("data:"));
@@ -115,6 +123,7 @@ async fn t3_graceful_shutdown_delivers_committed_failure_before_stream_eof() -> 
             frame(&mut stream).await?,
             ScreenFrame {
                 seq: index as u64 + 1,
+                hide_clock: false,
                 state
             }
         );
@@ -144,6 +153,7 @@ async fn t3_exact_sequence_actions_and_reconnect() -> Result {
         tx.send(state.clone()).await?;
         let expected = ScreenFrame {
             seq: u64::try_from(index)? + 1,
+            hide_clock: false,
             state,
         };
         assert_eq!(frame(&mut a).await?, expected);
@@ -154,6 +164,7 @@ async fn t3_exact_sequence_actions_and_reconnect() -> Result {
         frame(&mut late).await?,
         ScreenFrame {
             seq: 4,
+            hide_clock: false,
             state: UiState::Ready {
                 message: "Echo Live ready".into()
             }

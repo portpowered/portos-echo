@@ -6,6 +6,11 @@ max-threads = 2
 [test-groups.bridge-codex-operator]
 max-threads = 1
 
+# The Python pinned-host classes start real hosts under one cross-process bind
+# lock. Two at once each take the sum: alone 12-15 s, side by side 26-28 s.
+[test-groups.pinned-host-suites]
+max-threads = 1
+
 [profile.ci]
 retries = 0
 slow-timeout = { period = "30s", terminate-after = 1, grace-period = "0s" }
@@ -15,13 +20,18 @@ filter = 'package(=echo-lab) & (binary(=probe_cli) | binary(=run_cli))'
 test-group = 'echo-lab-process-heavy'
 
 [[profile.ci.overrides]]
-filter = 'package(=echo-lab) & test(=device_support::recovery::device_m1_complete_unchanged_scenario_recovers_ten_plus_ten)'
-test-group = 'echo-lab-process-heavy'
-slow-timeout = { period = "120s", terminate-after = 1, grace-period = "0s" }
-
-[[profile.ci.overrides]]
 filter = '''
 package(=echo-bridge) & binary(=bridge_t3) & test(/^codex_operator::/)
   & not test(/^codex_operator::(idle_probe|voice_entry::(portos_freshness|trace_rotation))::/)
 '''
 test-group = 'bridge-codex-operator'
+
+[[profile.ci.overrides]]
+filter = 'package(=echo-bridge) & binary(=bridge_t3) & test(/^process::startup_tests::pinned_host_/)'
+test-group = 'pinned-host-suites'
+
+# The M3 duplex cases assert real-time budgets (for example a 40 ms flush). Each one runs alone on
+# its runner, so a second process-heavy case in the same shard cannot stretch those timings.
+[[profile.ci.overrides]]
+filter = 'package(=echo-lab) & binary(=sim_host) & test(/^sim_support::duplex::m3_/)'
+threads-required = "num-test-threads"

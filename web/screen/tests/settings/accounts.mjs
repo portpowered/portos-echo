@@ -319,7 +319,7 @@ async function chooseDefault(page, section, catalog) {
 
 // Settings at 960x600 is one column: text starts on the title's left edge and
 // every right-side control, each section's save button included, ends on
-// Back's right edge.
+// the page's 936 column, inside Back's right-edge column.
 for (const [state, portos, label, action] of [
     ["linked", "linked", "Linked", "Remove Port OS link"],
     ["unlinked", "unconfigured", "Unconfigured", "Link Port OS"],
@@ -340,7 +340,8 @@ for (const [state, portos, label, action] of [
         await row.getByText(label, { exact: true }).waitFor();
         await pixelSnapshot(page, "settings-portos-" + state);
         const edges = await columnEdges(page);
-        assert.deepEqual(edges.column, { left: 24, right: 936 });
+        // Back sits in the right-edge column, 12 px from the edge (948).
+        assert.deepEqual(edges.column, { left: 24, right: 948 });
         const off = (list, edge) =>
             list.filter(([, x]) => Math.abs(x - edge) > 1);
         assert.deepEqual(off(edges.lefts, 24), [], "left edges");

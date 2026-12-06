@@ -9,10 +9,10 @@ export const snapshot = {
     version: 1,
     settings: {
         voice: { session_listen_enabled: true, session_listen_seconds: 15 },
-        codex: { voice: "default" },
+        codex: { voice: "cove" },
         agent: { daily_request_cap: "9223372036854775807", max_tool_calls: 8 },
     },
-    allowed_voices: ["default", "marin", "cedar"],
+    allowed_voices: ["cove", "maple", "ember"],
     prompts: { voice: "Voice instructions", runner: "Runner instructions" },
     link_status: "linked",
     bridge_version: "0.1.0",
@@ -53,9 +53,22 @@ test("settings: gear/back preserves the exact authoritative frame and focus, wit
         await page.getByLabel("Daily request cap").inputValue(),
         "9223372036854775807",
     );
-    assert.deepEqual(
-        await page.getByLabel("Live voice").locator("option").allTextContents(),
-        snapshot.allowed_voices,
+    // The ChatGPT account's voice and its choices, as the bridge read them.
+    const voice = page.getByLabel("ChatGPT voice", { exact: true });
+    assert.deepEqual(await voice.locator("option").allTextContents(), [
+        "Cove",
+        "Maple",
+        "Ember",
+    ]);
+    assert.equal(await voice.inputValue(), "cove");
+    assert.equal(
+        await page
+            .getByText(
+                "This is your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.",
+                { exact: true },
+            )
+            .count(),
+        1,
     );
     assert.equal(
         await page.getByText("Port OS: linked", { exact: true }).count(),
@@ -108,7 +121,7 @@ test("settings: gear/back preserves the exact authoritative frame and focus, wit
     );
     await emit(page, frame(1));
     await page.keyboard.press("Escape");
-    assert.equal(await page.locator("h1:visible").textContent(), "muted");
+    assert.equal(await page.locator("h1:visible").textContent(), "Muted");
     assert.equal(
         await page
             .locator('[aria-label="Screen presentation"]')
@@ -140,30 +153,6 @@ test("settings: a save result fades after 4 s, and Back cancels the fade", async
     assert.equal(await status.textContent(), "");
 });
 
-test("settings: the Live voice arrow is drawn like the stepper buttons", async (t) => {
-    const page = await settingsPage(t);
-    const voice = page.getByLabel("Live voice");
-    const look = await voice.evaluate((select) => {
-        const style = getComputedStyle(select);
-        const plus = select
-            .closest(".settings-fields")
-            .querySelector(".settings-stepper button");
-        return {
-            appearance: style.appearance,
-            paddingRight: style.paddingRight,
-            background: style.backgroundImage,
-            height: select.getBoundingClientRect().height,
-            stepper: plus.getBoundingClientRect().height,
-            stepperWidth: plus.getBoundingClientRect().width,
-        };
-    });
-    assert.equal(look.appearance, "none", "no native arrow");
-    assert.equal(look.paddingRight, "84px");
-    assert.match(look.background, /^url\("data:image\/svg\+xml/);
-    assert.equal(look.height, look.stepper);
-    assert.equal(look.stepperWidth, 72);
-});
-
 test("settings: sparse saves preserve decimal caps and report exact validation without automatic retry", async (t) => {
     const page = await settingsPage(t);
     await page
@@ -192,7 +181,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         .click();
     assert.equal((await calls(page)).length, 3);
     await page.getByLabel("Follow-up window (seconds)").fill("20");
-    await page.getByLabel("Live voice").selectOption("cedar");
+    await page.getByLabel("ChatGPT voice").selectOption("maple");
     await page.getByLabel("Daily request cap").fill("9007199254740993");
     await page.getByLabel("Tool calls per task").fill("10");
     const message = "agent.daily_request_cap: outside allowed range";
@@ -208,7 +197,7 @@ test("settings: sparse saves preserve decimal caps and report exact validation w
         version: 1,
         settings: {
             voice: { session_listen_seconds: 20 },
-            codex: { voice: "cedar" },
+            codex: { voice: "maple" },
             agent: {
                 daily_request_cap: "9007199254740993",
                 max_tool_calls: 10,

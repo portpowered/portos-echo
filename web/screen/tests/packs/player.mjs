@@ -6,6 +6,8 @@ import {
     source,
     SPEAK_START_MS,
     SPEAK_HOLD_MS,
+    THINK_START_MS,
+    peakTime,
 } from "../../dist/lib/packs/player.js";
 
 const clip = (name, mode = "loop") => ({
@@ -75,6 +77,8 @@ test("pack player: every state cuts at once, without waiting for the clip to end
         ["error", "error.webm"],
     ]) {
         player.update({ state });
+        // Thinking alone waits THINK_START_MS, so quick work never shows it.
+        if (state === "thinking") advance(THINK_START_MS);
         assert.equal(shown(), expected, `${state} shows at once`);
     }
     // Loops replay on their own ended event.
@@ -162,6 +166,7 @@ test("pack player: an open session shows listening whenever she is not speaking"
     assert.equal(shown(), "listening.webm");
     // Second turn, with a delegated task in it.
     player.update({ state: "thinking" });
+    advance(THINK_START_MS);
     assert.equal(shown(), "thinking.webm");
     player.update({ state: "speaking" });
     advance(SPEAK_START_MS);
@@ -189,6 +194,10 @@ test("pack player: emote once, unknown frames fallback, idle/rest fallback and o
     assert.equal(player.update({ state: "emotion", name: "wave" }), true);
     assert.equal(shown(), "wave.webm");
     end();
+    assert.equal(shown(), "wave.webm", "the face holds while it shows");
+    player.update({ state: "connected" });
+    assert.equal(shown(), "wave.webm");
+    end();
     assert.equal(shown(), "idle.webm");
     const after = calls.length;
     assert.equal(player.update({ state: "emotion", name: "missing" }), false);
@@ -211,7 +220,7 @@ test("pack player: emote once, unknown frames fallback, idle/rest fallback and o
 });
 
 test("pack player: enter/exit once, stale completion refused and reduced-motion state updates", () => {
-    const { player, calls, end, shown } = harness({
+    const { player, calls, end, shown, advance } = harness({
         rest: "rest.png",
         states: {
             idle: { clip: clip("idle"), exit: clip("idle-exit") },
@@ -226,6 +235,7 @@ test("pack player: enter/exit once, stale completion refused and reduced-motion 
     player.update({ state: "ready" });
     const stale = calls.at(-1).ticket;
     player.update({ state: "thinking" });
+    advance(THINK_START_MS);
     assert.equal(shown(), "idle-exit.webm");
     end();
     assert.equal(shown(), "thinking-enter.webm");
@@ -246,4 +256,146 @@ test("pack player: enter/exit once, stale completion refused and reduced-motion 
     assert.equal(source(clip("idle"), false), "idle.mp4");
     assert.equal(source({ mp4: "only.mp4", mode: "loop" }, true), "only.mp4");
     assert.equal(source({ webm: "only.webm", mode: "loop" }, false), undefined);
+});
+
+test("pack player: the runner's work shows thinking after 400 ms, eases out, and quick work never shows it", () => {
+    const { player, calls, end, shown, advance } = harness({
+        rest: "rest.png",
+        states: {
+            idle: { clip: clip("idle") },
+            listening: { clip: clip("listening") },
+            thinking: {
+                clip: clip("thinking"),
+                enter: clip("thinking-in"),
+                exit: clip("thinking-out"),
+            },
+            speaking: { clip: clip("speaking") },
+        },
+        emotes: { wink: clip("wink", "once") },
+    });
+    player.update({ state: "listening" });
+    // Work that ends inside 400 ms never draws the face.
+    const quick = calls.length;
+    player.update({ state: "thinking" });
+    advance(THINK_START_MS - 1);
+    player.update({ state: "listening" });
+    advance(THINK_START_MS);
+    assert.equal(calls.length, quick);
+    assert.equal(shown(), "listening.webm");
+    // Longer work eases in from the rest pose, holds, and eases out.
+    player.update({ state: "thinking" });
+    advance(THINK_START_MS);
+    assert.equal(shown(), "thinking-in.webm");
+    end();
+    assert.equal(shown(), "thinking.webm");
+    end();
+    assert.equal(
+        shown(),
+        "thinking.webm",
+        "the middle loops while the work runs",
+    );
+    // A show_emotion face wins, then the work's face comes back.
+    assert.equal(player.update({ state: "emotion", name: "wink" }), true);
+    assert.equal(shown(), "wink.webm");
+    end();
+    player.update({ state: "thinking" });
+    assert.equal(shown(), "wink.webm");
+    end();
+    assert.equal(shown(), "thinking-in.webm");
+    end();
+    player.update({ state: "speaking" });
+    advance(SPEAK_START_MS);
+    assert.equal(shown(), "thinking-out.webm");
+    end();
+    assert.equal(shown(), "speaking.webm");
+    // A pack without a thinking state keeps its idle face.
+    const plain = harness({
+        rest: "rest.png",
+        states: { idle: { clip: clip("idle") } },
+    });
+    plain.player.update({ state: "ready" });
+    plain.player.update({ state: "thinking" });
+    plain.advance(THINK_START_MS);
+    assert.equal(plain.shown(), "idle.webm");
+});
+
+test("pack player: a face rises to its peak, holds while it shows, then falls back into the next state", () => {
+    const { player, calls, end, shown, advance } = harness({
+        rest: "rest.png",
+        states: states(["idle", "thinking", "speaking"]),
+        emotes: {
+            angry: { ...clip("angry", "once"), peak: 0.9 },
+            sad: clip("sad", "once"),
+        },
+    });
+    player.update({ state: "ready" });
+    assert.equal(player.update({ state: "emotion", name: "angry" }), true);
+    assert.equal(shown(), "angry.webm");
+    assert.deepEqual(calls.at(-1).emote, { part: "rise", peak: 0.9 });
+    // The rise ends on the peak frame, which stays up.
+    const held = calls.length;
+    end();
+    advance(10_000);
+    assert.equal(calls.length, held);
+    // A repeated frame keeps holding: the clip never restarts from rest.
+    assert.equal(player.update({ state: "emotion", name: "angry" }), true);
+    assert.equal(calls.length, held);
+    // Leaving the face plays the rest of the clip from the peak.
+    player.update({ state: "speaking" });
+    assert.equal(shown(), "angry.webm");
+    assert.deepEqual(calls.at(-1).emote, { part: "fall", peak: 0.9 });
+    const falling = calls.length;
+    player.update({ state: "thinking" });
+    advance(THINK_START_MS);
+    assert.equal(calls.length, falling, "the fall plays out");
+    end();
+    assert.equal(shown(), "thinking.webm");
+    assert.equal(calls.at(-1).emote, undefined);
+    // Without a peak the stage holds the clip's midpoint.
+    assert.equal(player.update({ state: "emotion", name: "sad" }), true);
+    assert.deepEqual(calls.at(-1).emote, { part: "rise", peak: undefined });
+    assert.equal(peakTime(undefined, 1.75), 0.875);
+    assert.equal(peakTime(0.9, 1.75), 0.9);
+    assert.equal(peakTime(5, 1.75), 1.75);
+    assert.equal(peakTime(-1, 1.75), 0);
+    assert.equal(peakTime(0.9, Number.NaN), undefined);
+    // Another face replaces the held one from its own rest.
+    assert.equal(player.update({ state: "emotion", name: "angry" }), true);
+    assert.equal(shown(), "angry.webm");
+    assert.equal(calls.at(-1).emote.part, "rise");
+});
+
+test("pack player: listening, error, approval, muted and setup cut a held face at once", () => {
+    for (const urgent of [
+        "listening",
+        "error",
+        "approval",
+        "muted",
+        "link_code",
+    ]) {
+        const { player, shown, calls } = harness({
+            rest: "rest.png",
+            states: states(["idle", "listening", "speaking"]),
+            emotes: { angry: clip("angry", "once") },
+        });
+        player.update({ state: urgent });
+        const before = shown();
+        player.update({ state: "emotion", name: "angry" });
+        assert.equal(shown(), "angry.webm");
+        // Even back to the state it held before, the face goes at once.
+        player.update({ state: urgent });
+        assert.equal(shown(), before, urgent);
+        assert.equal(calls.at(-1).emote, undefined, urgent);
+    }
+    // Reduced motion draws the peak frame, and any state replaces it at once.
+    const { player, calls, shown } = harness({
+        rest: "rest.png",
+        states: states(["idle", "speaking"]),
+        emotes: { angry: clip("angry", "once") },
+    });
+    player.update({ state: "ready" }, true);
+    player.update({ state: "emotion", name: "angry" }, true);
+    assert.deepEqual(calls.at(-1).emote, { part: "rise", peak: undefined });
+    player.update({ state: "speaking" }, true);
+    assert.equal(shown(), "speaking.webm");
 });

@@ -1,22 +1,28 @@
 """PASS/FAIL checker for the A2UI device recipe (design 2026-12-02-a2ui-screen.md, section 6.4).
 
 Reads the bridge's JSONL trace on stdin and checks the rows after a mark
-(`--since SEQ`) against one prompt's expected events. It prints one line per
-item, `PASS <item>` or `FAIL <item> (<counts>)`, and exits 1 when any item
-fails. It reads only event names, ops, reasons, component counts and
-sequence numbers; it never prints a trace value.
+(`--since LINES`, the trace's line count when `a2ui-t5.sh mark` ran; trace rows
+carry no sequence number, so rows are numbered by line order) against one
+prompt's expected events. It prints one line per item, `PASS <item>` or
+`FAIL <item> (<counts>)`, and exits 1 when any item fails. It reads only event
+names, ops, reasons, component counts and line numbers; it never prints a
+trace value.
 
 `pss` and `egress` read the recipe's device measurements: a WebView's total
-PSS, and the logged new outbound connections per uid, printed as counts.
+PSS, and the distinct remote endpoints per uid that the /proc/net sampler saw,
+printed as counts.
 """
 
 import argparse
+import ipaddress
 import json
 import re
 import socket
 import sys
 
-PROMPTS = ("gallery", "next", "close", "map", "video", "wake-video", "idle")
+PROMPTS = ("gallery", "next", "close", "map", "video", "wake-video", "video-end", "idle")
+# Where a row sits in the trace (1-based); trace rows have no seq of their own.
+LINE = "_line"
 VIDEO_PLAYING_MS = 15_000
 OTA_PACKAGES = ("com.amazon.device.software.ota", "com.amazon.device.software.ota.override")
 # Fire OS update hosts; A2UI_T5_UPDATE_HOSTS in a2ui-t5.sh replaces the list.
@@ -26,7 +32,7 @@ CLOCK_SKEW_S = 2.0
 
 def rows_after(lines, since):
     rows = []
-    for line in lines:
+    for number, line in enumerate(lines, 1):
         line = line.strip()
         if not line:
             continue
@@ -34,9 +40,10 @@ def rows_after(lines, since):
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(row, dict) and isinstance(row.get("seq"), int):
+        if isinstance(row, dict):
+            row[LINE] = number
             rows.append(row)
-    return [row for row in rows if row["seq"] > since], rows
+    return [row for row in rows if row[LINE] > since], rows
 
 
 def named(rows, event, **fields):
@@ -121,20 +128,42 @@ def video(rows, results):
 
 
 def first(found):
-    return found[0]["seq"] if found else None
+    return found[0][LINE] if found else None
 
 
 def wake_video(rows, results):
+    # reply.played marks the end of the turn, not the reply's audio: the bridge
+    # writes it after playback finished and the turn settled. The page resumes
+    # held media when the screen leaves speaking, so its media_resumed report
+    # may land before or after reply.played. Only the Wyoming journey writes
+    # reply.started; the device's voice path has no row for the reply's start,
+    # so there the resume is checked against the pause and the turn's reply.
     paused = named(rows, "a2ui.page", report="media_paused", reason="listening")
     started = named(rows, "reply.started")
     played = named(rows, "reply.played")
     resumed = named(rows, "a2ui.page", report="media_resumed")
-    item(results, "media paused at listening, before the reply starts",
-         paused and started and first(paused) < first(started),
-         f"paused={len(paused)} started={len(started)}")
+    reply = started or played
+    item(results, "media paused at listening, before the reply",
+         paused and reply and first(paused) < first(reply),
+         f"paused={len(paused)} started={len(started)} played={len(played)}")
     item(results, "turn completed (reply.played)", played, f"played={len(played)}")
-    item(results, "media resumed after the reply",
-         resumed and played and resumed[-1]["seq"] > first(played), f"resumed={len(resumed)}")
+    item(results, "media resumed after the pause",
+         resumed and paused and resumed[-1][LINE] > first(paused),
+         f"paused={len(paused)} resumed={len(resumed)}")
+    item(results, "reply start: " + ("traced" if started else "not traced"), True)
+    if started:
+        item(results, "media resumed after the reply started",
+             resumed and resumed[-1][LINE] > first(started),
+             f"started={len(started)} resumed={len(resumed)}")
+
+
+def video_end(rows, results):
+    ended = named(rows, "a2ui.page", report="media_ended")
+    item(results, "media_ended traced", ended, f"ended={len(ended)}")
+    deleted = named(rows, "a2ui.surface", op="deleted", reason="ended")
+    item(results, "surface deleted after the video ended", deleted, f"deleted={len(deleted)}")
+    item(results, "deleted after media_ended",
+         ended and deleted and first(deleted) > first(ended), f"ended={len(ended)} deleted={len(deleted)}")
 
 
 def idle(rows, results):
@@ -156,6 +185,8 @@ def check(prompt, lines, since):
         video(rows, results)
     elif prompt == "wake-video":
         wake_video(rows, results)
+    elif prompt == "video-end":
+        video_end(rows, results)
     else:
         idle(rows, results)
     return results
@@ -180,17 +211,39 @@ def packages_by_uid(lines):
     return owners
 
 
+# One sampler line: the /proc/net table, the socket's uid and its remote
+# address:port as the kernel prints it.
+SOCKET = re.compile(r"^(tcp6?|udp6?) (\d+) ([0-9A-Fa-f]{8}|[0-9A-Fa-f]{32}):([0-9A-Fa-f]{4})$")
+
+
+def remote_address(text):
+    """A /proc/net address: hex 32-bit words, each in the device's (little-endian) order."""
+    raw = bytes.fromhex(text)
+    address = ipaddress.ip_address(b"".join(raw[at:at + 4][::-1] for at in range(0, len(raw), 4)))
+    return address.ipv4_mapped or address if address.version == 6 else address
+
+
+def normal(text):
+    """An address as the checker compares it, or None."""
+    try:
+        address = ipaddress.ip_address(text.split("%")[0])
+    except ValueError:
+        return None
+    return str(address.ipv4_mapped or address if address.version == 6 else address)
+
+
 def connections(lines):
-    """(uid, destination) of each logged new outbound connection."""
-    seen = []
+    """Sorted distinct (uid, address, port) the sampler saw, loopback and unset remotes left out."""
+    seen = set()
     for line in lines:
-        if "a2ui-t5-egress" not in line:
+        found = SOCKET.match(line.strip())
+        if not found:
             continue
-        uid = re.search(r"\bUID=(\d+)", line)
-        destination = re.search(r"\bDST=([0-9A-Fa-f:.]+)", line)
-        if uid and destination:
-            seen.append((int(uid.group(1)), destination.group(1).lower()))
-    return seen
+        address = remote_address(found.group(3))
+        if address.is_loopback or address.is_unspecified:
+            continue
+        seen.add((int(found.group(2)), str(address), int(found.group(4), 16)))
+    return sorted(seen)
 
 
 def resolve(hosts):
@@ -210,17 +263,18 @@ def egress(log, packages, update_addresses, skew):
     owners = packages_by_uid(packages)
     seen = connections(log)
     report = []
-    for uid in sorted({uid for uid, _ in seen}):
+    for uid in sorted({uid for uid, _, _ in seen}):
         names = owners.get(uid, ["?"])
         label = names[0] + (f" +{len(names) - 1}" if len(names) > 1 else "")
-        count = sum(1 for each, _ in seen if each == uid)
-        hosts = len({destination for each, destination in seen if each == uid})
+        count = sum(1 for each, _, _ in seen if each == uid)
+        hosts = len({destination for each, destination, _ in seen if each == uid})
         report.append(f"uid {uid} ({label}): {hosts} destinations, {count} connections")
     results = []
     ota = {uid for uid, names in owners.items() if any(name in OTA_PACKAGES for name in names)}
-    made = sum(1 for uid, _ in seen if uid in ota)
+    made = sum(1 for uid, _, _ in seen if uid in ota)
     item(results, "OTA packages made 0 connections", ota and made == 0, f"uids={len(ota)} connections={made}")
-    updates = len({destination for _, destination in seen if destination in update_addresses})
+    update_addresses = {normal(address) for address in update_addresses} - {None}
+    updates = len({destination for _, destination, _ in seen if destination in update_addresses})
     item(results, "no destination is a Fire OS update host", update_addresses and updates == 0,
          f"addresses={len(update_addresses)} matches={updates}")
     item(results, "device clock within 2 s of the PC", abs(skew) <= CLOCK_SKEW_S, f"skew={skew:+.1f}s")
@@ -231,7 +285,7 @@ def device_main(argv):
     parser = argparse.ArgumentParser(description="device measurements of the A2UI recipe")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("pss", help="total PSS in KB of `dumpsys meminfo` on stdin")
-    check = commands.add_parser("egress", help="the egress check over the collected log")
+    check = commands.add_parser("egress", help="the egress check over the sampler's log")
     check.add_argument("log")
     check.add_argument("packages")
     check.add_argument("--device-time", type=float, required=True)
@@ -243,7 +297,8 @@ def device_main(argv):
         total = pss_kb(sys.stdin.read())
         print("none" if total is None else total)
         return 0 if total is not None else 1
-    with open(args.log, encoding="utf-8", errors="replace") as log,             open(args.packages, encoding="utf-8", errors="replace") as packages:
+    with open(args.log, encoding="utf-8", errors="replace") as log, \
+            open(args.packages, encoding="utf-8", errors="replace") as packages:
         addresses = {address.lower() for address in args.update_address}
         addresses |= resolve(args.update_host or UPDATE_HOSTS)
         report, results = egress(log.readlines(), packages.readlines(), addresses,
@@ -265,7 +320,7 @@ def main(argv=None):
         return device_main(argv)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("prompt", choices=PROMPTS)
-    parser.add_argument("--since", type=int, default=-1, help="the trace seq recorded by `a2ui-t5.sh mark`")
+    parser.add_argument("--since", type=int, default=0, help="the trace line count recorded by `a2ui-t5.sh mark`")
     args = parser.parse_args(argv)
     return emit(check(args.prompt, sys.stdin, args.since))
 

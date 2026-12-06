@@ -7,6 +7,7 @@ import os
 import queue
 import select
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -26,6 +27,13 @@ if wifi_radio:
 def emit(value):
     with output_lock:
         print(json.dumps(value), flush=True)
+
+
+def external(handler):
+    # Name each refused request so a failing snapshot says what left the boundary.
+    observed['external'] += 1
+    observed.setdefault('external_requests', []).append(
+        f"{handler.command} {handler.headers.get('Host', '')} {handler.path.split('?')[0]}")
 
 
 def frame(connection, value):
@@ -51,7 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_CONNECT(self):
-        observed['external'] += 1
+        external(self)
         self.respond(403, b'{}')
 
     def do_POST(self):
@@ -62,7 +70,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         body = json.loads(raw)
         if not self.path.startswith('/backend-api/codex/realtime/calls?'):
-            observed['external'] += 1
+            external(self)
             self.respond(403, b'{}')
             return
         if wifi_radio:
@@ -80,6 +88,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         })
         if fault == 'pending_call':
             # The call stays pending until cancellation closes the real HTTP edge.
+            emit({'event': 'provider.call_pending'})
             self.connection.recv(1)
             self.close_connection = True
             return
@@ -94,7 +103,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path != '/v1/live/rtc_local':
-            observed['external'] += 1
+            external(self)
             self.respond(403, b'{}')
             return
         observed['sidebands'] += 1
@@ -127,8 +136,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 server.daemon_threads = True
+scheme = 'http'
+if tls_root := os.environ.get('ECHO_LAB_M2_PROVIDER_TLS'):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(os.path.join(tls_root, 'ca.pem'), os.path.join(tls_root, 'key.pem'))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    scheme = 'https'
 threading.Thread(target=server.serve_forever, daemon=True).start()
-emit({'event': 'provider.ready', 'origin': f'http://127.0.0.1:{server.server_port}'})
+emit({'event': 'provider.ready', 'origin': f'{scheme}://127.0.0.1:{server.server_port}'})
 try:
     for line in sys.stdin:
         command = json.loads(line)

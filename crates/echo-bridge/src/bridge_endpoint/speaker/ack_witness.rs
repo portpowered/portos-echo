@@ -79,7 +79,7 @@ async fn plain_state(mock: &Mock, speaker: &Value) -> Value {
             .iter()
             .filter(|request| request.path == "/messages")
             .filter_map(|request| request.json.as_ref())
-            .map(|body| body["payload"].clone())
+            .map(super::projected)
             .find(|payload| payload.get("requestId").is_none() && &payload["speaker"] == speaker);
         if let Some(payload) = found {
             return payload;
@@ -155,7 +155,7 @@ async fn t3_endpoint_speaker_ack_nobody_waits_for_is_done() {
             assert!(ack(&bench.mock, "late").is_some());
             assert_eq!(bench.acks(2).await, [json!(["not_waiting", "OK", 404])], "traced once");
             let refusals = bench.mock.state.lock().unwrap().endpoint.refusals.clone();
-            assert_eq!(refusals, ["requestId answers no open command"]);
+            assert_eq!(refusals, ["correlationToken answers no open command"]);
             bench.close().await;
         })))
         .await;

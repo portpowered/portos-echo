@@ -1,11 +1,13 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 03
+last modified: 2026, december, 5
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
 # Screen packs
+
+For a first pack, follow [Create and install a screen pack](create-screen-pack.md).
 
 Screen packs are downloadable layout and character data for the bridge's screen page.
 The bridge owns their installation and rendering. No pack code or character art belongs
@@ -34,6 +36,44 @@ installed identity or fixed failure reason in the bridge trace. Configured and
 interactive downloads share one serial worker. The catalog exposes safe job
 status, available through Settings > Load screen packs.
 
+### Stage reports
+
+The paired page says what its pack stage did. It posts each change to `/_screen/stage` with its
+pairing token, and the bridge writes it as one `screen.stage` trace row. `stage` is `requested`
+(a face was asked for), `revealed` (the clip is in view), `held` (a rising face stopped on its
+peak, `at_ms` into the clip) or `failed`. A failed row has a `reason`: `play` (the clip would
+not play), `error` (a media error, with its code as `detail`), `source` or `still`. The page then
+drops the pack. Each row also carries `frame`, the state the page shows, `showing`, the pack
+state on the stage, and `clip`, the pack file name. A face also carries `part`, `rise` or `fall`.
+The rows hold only fixed words, file names and numbers. The server refuses anything else, and it
+answers 503 while the bridge has 16 reports unread. A face that holds reads `requested`,
+`revealed` and `held` for its rising clip, then nothing more until it falls.
+
+A held face is never a paused clip. From its peak the rising clip plays on, looping 150 ms
+either side of it, so the face is drawn as any playing state is. The clip the face replaced
+lets go of its media. On the device, a paused `<video>`, and a canvas over one, showed the frame
+of an older clip, while playing clips showed. The fall starts on the peak, and the loop stops
+when the fall is in view. Under reduced motion the face stands still as its peak frame drawn on
+a canvas, the pose. The `held` row says how the face holds:
+
+- `mode` is `loop`, between `from_ms` and `to_ms` of the clip.
+- `time_ms`, `ready_state` and `paused`: the rising clip when it reached its peak.
+- `pose`, `face` and `other`: how the pose, the rising clip and the stage's other clip are
+  drawn. Each gives `hidden`, the computed `display` and `visibility`, `opacity` as a
+  percentage and, for a clip still loaded, the `clip`.
+
+A new clip plays in a new `<video>` that takes the place of the one before last. On the device a
+held face reported as shown and playing while the screen kept the idle clip's frame, so no
+element carries one clip's picture into the next. A loop's replay keeps the element that last
+played it, and is not traced again: a minute of idle is one `revealed` row. After each hold and
+each failed clip, two `layers` rows say what paints. `probe` is `point` for every element at the face's centre,
+topmost first, at `point_x` and `point_y`. It is `media` for every video, image, canvas and
+background image in the document. Each layer gives the `tag`, a `name` (the id, or up to three
+classes), the `file` it shows as a base name, the computed `z`, `opacity`, `visibility` and
+`display`, its box in whole pixels (`x`, `y`, `w`, `h`) and, for a video, `paused` and `time_ms`.
+A row holds at most 16 layers and stays under 3584 bytes; `dropped` counts the rest. `page_id`, a
+random number per page load, and `visibility_state` tell two pages apart.
+
 The configured and Advanced installers require `codex.ca_file` and trust only
 those PEM roots. The gallery uses the configured bundle if present and the
 system roots otherwise. The installers disable
@@ -50,7 +90,7 @@ their own bounded decoding budget. Only json/css/png/webp/webm/mp4 files are
 accepted. Validation stages files under `screens` before an atomic directory
 rename to `<home>/screens/<name>@<version>/`; an existing conflicting identity is
 retained. Paired installation is available from the settings panel.
-An installed template activates automatically when selection is omitted.
+Omitting selection uses the newest installed `default`, then the newest legacy `template`, then the built-in look.
 
 ## Paired controls
 
@@ -122,7 +162,13 @@ and `character`. Unknown fields are refused. A character requires a PNG/WebP
 `mode` (`loop` or `once`) and at least one role-matching `webm`/`mp4` file.
 All references must resolve to normalized relative files in the same pack.
 Future `wake`, `dnd`, `timer` and `call` states validate but have no contract state
-yet. Emote names have 1–128 characters.
+yet. Emote names have 1–128 characters. An emote clip may carry an optional `peak`: the second of the
+clip its face holds, a number of at least 0. Only emotes take it; a state, `enter` or `exit` clip with a
+`peak` is refused. A peak past the clip's end holds the last frame.
+
+```json
+"emotes": {"angry": {"webm": "face-angry.webm", "mode": "once", "peak": 0.9}}
+```
 
 A character may carry a `mouth` set for [lip sync](#lip-sync): PNG/WebP stills
 `closed`, `half` and `open`, all three required, and any of the optional vowel
@@ -139,6 +185,10 @@ Layouts require a percent viewport `safe_area` (`x`, `y`, `width`, `height`),
 `stage` (`anchor: {x,y}`, positive `scale` up to 2, `background: #RRGGBB`).
 Areas must fit the viewport. Slots have percent `x`/`y`, optional `color` and
 `font_scale` from 0.5 to 2. An optional `css` references an in-pack stylesheet.
+A card's text (`link_code`, `approval`, `error`) is at least 20 px, with or without
+`font_scale`. While a card would run into the clock or date, both are hidden. A
+finished sign-in's line that would cross the character (the rest still's opaque
+pixels) moves beside it, on the `status` slot's side and at its height.
 
 The CSS grammar accepts only `.pack-clock`, `.pack-date`, `.pack-status`,
 `.pack-link-code`, `.pack-approval`, `.pack-error` and `.pack-stage`, including
@@ -166,11 +216,10 @@ screen_pack = "template@0.1.0"
 session_listen_enabled = true
 ```
 
-- Omitted: the screen owner chooses an installed template automatically, otherwise
-  the built-in page.
+- Omitted: choose the newest installed `default`, then the newest `template`, then the built-in page.
 - Empty string: explicitly disable packs.
-- A bare name: select an exact local name, with `template` reserved for automatic
-  template version resolution.
+- A bare name: select an exact local name, with `default` and `template` reserved for automatic
+  default pack resolution.
 - `name@version`: select an exact installed version.
 
 Names start with a lowercase ASCII letter, contain only lowercase letters, digits and
@@ -194,8 +243,8 @@ relative to the screen server and contain no token. Append the pairing token
 when requesting a manifest or preview. A layout-only pack has `rest_url: null`.
 
 The snapshot's `active` is resolved from the existing settings owner's accepted
-overlay. Omitted selection defaults to `template`; automatic template selection
-chooses the highest installed version, comparing release components numerically,
+overlay. Omitted selection prefers `default` and falls back to legacy `template`. Within either name
+automatic selection chooses the highest installed version, comparing release components numerically,
 then prerelease identifiers (numeric before alphabetic, stable after prerelease).
 Equal versions use the directory identity as a deterministic lexical tie break.
 Other bare names select only an exact local directory. Invalid persisted choices
@@ -307,8 +356,15 @@ or unavailable packs restore the built-in presentation.
 
 Ready and Connected select `idle`; LinkCode selects `setup`. Other current
 states select the same lowercase name. Missing states use `idle`, then the rest
-still. Unknown Emotion names retain the existing frame animation. Known emotes
-play once and resume the prior state loop. State clips with `mode: once` return
+still. An Emotion name the pack has no emote for leaves the face as it was,
+with no text (owner, 2026-12-04). A known emote plays from rest to its peak
+and holds that frame while the bridge shows the face: `peak` when the pack
+names one, else the clip's midpoint. A repeated Emotion frame keeps holding.
+When the face ends, the rest of the clip plays back to rest and the page
+settles into the state that replaced it. Listening, Error, Approval, Muted and
+setup cut it at once. Reduced motion shows the peak frame still (owner,
+2026-12-04: "not seeing the angry face drawn at all"). State clips with
+`mode: once` return
 to rest after completion. Enter and exit clips play once. Every clip must begin
 and end at the same rest pose; loop clips must join seamlessly.
 
@@ -328,7 +384,11 @@ session closes with Ready. Speaking follows the bridge, which publishes Speaking
 while reply audio plays and Connected in the gaps. The page debounces it in one
 place: Speaking starts 100 ms after it arrives, and the mouth keeps moving
 through gaps shorter than 500 ms; a longer silence closes it once. Listening,
-Error, Approval, Muted and setup end Speaking at once.
+Error, Approval, Muted and setup end Speaking at once. Thinking, which the bridge
+publishes while the runner works, starts 400 ms after it arrives, so work that
+ends sooner never shows it (owner, 2026-12-04). A pack draws it with its
+`thinking` state: an `enter` clip that eases in from rest, a loop that holds,
+and an `exit` clip that eases back to rest.
 
 ## Lip sync
 
@@ -425,7 +485,7 @@ file and archive succeeds; failure leaves an existing output untouched. No media
 fonts or artwork are downloaded.
 
 Default 0.3.0 is a big friendly face that fills the page. Its stage is the whole
-960 × 600 page (anchor 50/50, scale 2) and its eleven silent clips are 960 × 600
+960 × 600 page (anchor 50/50, scale 2) and its nineteen silent clips are 960 × 600
 at 30 fps, one frame pixel per CSS pixel. Two round eyes, each 240 px across,
 span 65% of the width; blinks and lids squash the circle vertically and glances
 move it. Idle wanders and blinks with no mouth. Once woken (`wake`, listening,
@@ -436,6 +496,18 @@ approval and error clips draw a smaller face on the left so the card has the
 right 40% of the page. Frames are transparent outside the face; nothing covers
 the rest still, so no static eyes show behind a glance. The clock and date share
 the page's centre line along the bottom (`pack.css` centres them).
+
+Default 0.3.0 has an emote for every `show_emotion` face but `thinking` (its
+`thinking` state shows while the runner works), each played once from
+rest and back (1.2 to 2.5 s). `happy` lifts the eyes into arcs; `laughing` does
+the same with a bouncing open mouth; `love` arcs them in pink with a pulse; `sad`
+lowers them in blue under lids that slant down to the outer edge; `angry` narrows
+them in red under lids that slant down to the nose, with a tremble; `surprised`
+widens them with a round mouth; `confused` squints one eye and widens the other
+while they glance; `sleepy` droops them to dim slits; and `wink` closes the right
+eye into an arc. Other packs show a `show_emotion` face as a pack emote of the
+same name. A pack without that emote keeps its normal face, and the tool reports
+the face as skipped (`no_art`). The screen never draws a text face.
 
 Template 0.2.0 draws two glowing eyes in a
 transparent still and ten silent 640 × 400 clips at 30 fps. The 16-second idle
@@ -497,18 +569,20 @@ release downloads in tests.
 
 ## Companion pack
 
-Companion 0.2.2 is an optional cel-shaded character with poses for Echo's screen
-states and a happy emote. In Listening, she tilts her head with her mouth closed.
+Companion 0.2.3 is an optional cel-shaded character with poses for Echo's screen
+states and an emote for every `show_emotion` face but `thinking`, each a generated pose played
+once from rest and back in 1.5 s. In Listening, she tilts her head with her mouth closed.
 Beside a card (link code, approval, error) she stands left of centre from the
 clip's first frame. The idle loop is one slow breath at 10 fps and then a
 12-second hold with two blinks; while nothing changes the clip carries no
 frames, which keeps the display's idle cost low. The still state poses are
 holds too (see [A still pose is a hold](#a-still-pose-is-a-hold)); Listening,
-Speaking and the happy emote are 30 fps throughout. Her `mouth` set drives
+Speaking and the emotes are 30 fps throughout. Her `mouth` set drives
 [lip sync](#lip-sync): the neutral frame is the closed mouth, `mouth-half.png`
 and `mouth-open.png` the other two, and each vowel drawing under `scripts/packs/companion/art/` is published when it exists.
 The clock and date sit bottom right, over the character. Codex image generation
-produced an original reference sheet and edited it into the poses. The checked-in PNGs and their
+produced an original reference sheet and edited it into the poses and faces
+(`scripts/packs/companion/emotes.py` holds the face prompts and reruns them). The checked-in PNGs and their
 [generation prompts](../scripts/packs/companion/prompts.md) are the source for
 the offline video build.
 
@@ -557,7 +631,7 @@ state, so a held pose is a short clip rather than an image.
 - Companion's held clips are listed in `HELD` in
   `scripts/packs/companion/render.py`: Connecting, Thinking, Muted and the three
   card poses (setup, approval, error). A new state whose pose is still joins
-  `HELD`. Listening, Speaking and the happy emote move every frame and stay
+  `HELD`. Listening, Speaking and the emotes move every frame and stay
   30 fps; the idle loop is a breath and a hold.
 - A held clip also keeps its second frame. The page reveals a clip on the first
   frame it presents once the clip plays, and without that frame it would be
@@ -570,29 +644,34 @@ state, so a held pose is a short clip rather than an image.
 
 `tests/test_companion_holds.py` (`CompanionHolds`, run by
 `make test-unit-python`) encodes every held clip both ways from the same
-frames and decodes both at 30 fps: each VP9 frame of the held clip equals the
+frames and decodes both at 30 fps. The 30 fps encodes are built once beside the
+shared packs (`scripts/screen_fixture_packs.py`, `companion-continuous/`, keyed
+by the same sources plus the test itself), or by the test when
+`SCREEN_COMPANION_FIXTURE` stages the held pack: each VP9 frame of the held clip equals the
 30 fps clip's frame of that time, each H.264 frame is within 1 mean level of it,
 and a held clip codes at most 23 frames. `CompanionPack` checks that every clip
-lasts its full length in both codecs. The screen integration tests `T3
-Companion error and approval stay cheap to draw` and `T3 Companion link code
-and muted stay cheap to draw` count the frames the page is given a second in
-each state, with a budget of 2 that a 30 fps clip fails. In headless Chromium
-the 30 fps clips gave 28 to 30 frames a second and the holds give none, apart
-from the link code's two-second loop at about 1.
+lasts its full length in both codecs. `tests/test_companion_shown.py`
+(`CompanionShown`) reads the frames each clip carries without decoding it: the
+idle loop codes at most 7 a second, the link code at most 4 and error, approval
+and muted at most 2, each from time 0, where every 30 fps clip codes 30. The
+pack page unit test `a playing clip arms nothing per frame and has no per-frame
+effect` (`web/screen/tests/packs/page.mjs`) checks, under a fake clock, that the
+page adds no frame callback, short timer or visual effect of its own while a
+clip plays, so the display is given the frames the clip codes.
 
 On Linux with Python 3 and ffmpeg (libvpx-vp9 and libx264 enabled):
 
 ```sh
 pack_root=$(mktemp -d)
-sh scripts/make-companion-screenpack.sh --version 0.2.2 --out "$pack_root/generated"
+sh scripts/make-companion-screenpack.sh --version 0.2.3 --out "$pack_root/generated"
 cd "$pack_root/generated"
-sha256sum --check companion-0.2.2.screenpack.tar.gz.sha256
+sha256sum --check companion-0.2.3.screenpack.tar.gz.sha256
 ```
 
 For a released build, use the HTTPS URL for
-`companion-0.2.2.screenpack.tar.gz` and that file's digest from the same
+`companion-0.2.3.screenpack.tar.gz` and that file's digest from the same
 release's `SHA256SUMS`. Enter both in **Settings > Presentation > Advanced**. After
-installation, select **companion 0.2.2**, choose **Use screen pack**, then
+installation, select **companion 0.2.3**, choose **Use screen pack**, then
 choose **Back** to see the new appearance. The release example pins the release's
 default pack. To roll back, select the installed default pack or **Disable screen packs**,
 save with **Use screen pack**, and choose **Back**.
@@ -640,7 +719,7 @@ For example, `adb transfer failed: Permission denied`.
 Other stderr is redacted to protect serial numbers and paths. Cleanup errors
 appear separately after any original failure. Push does not write settings or
 restart the bridge. Select the installed identity from the paired Settings page. Omitted
-selection automatically adopts an installed template; an explicitly empty
+selection automatically adopts an installed default or legacy template pack; an explicitly empty
 selection keeps the built-in appearance. Select **Disable screen packs** to roll
 back without deleting downloaded data.
 

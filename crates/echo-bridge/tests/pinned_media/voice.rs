@@ -1,13 +1,20 @@
 //! T3 public executable: pin + real media + loopback Wyoming, controlled clock.
 use super::*;
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, ProcessError, SupervisorConfig};
 use std::io::Write as _;
+mod config;
+#[cfg(target_os = "linux")]
+mod connection_direct;
+#[cfg(target_os = "linux")]
+mod connections_journey;
 mod end_call;
 #[cfg(target_os = "linux")]
 mod fast_mode;
 mod first_wake;
 pub(super) mod lifecycle;
-mod runner_skills;
+pub(super) mod runner_skills;
 mod unanswered;
+pub(super) use config::configure;
 use echo_contracts::wyoming::{Event as WireEvent, Header, encode};
 use lifecycle::Ending;
 #[derive(Debug, PartialEq)]
@@ -73,49 +80,8 @@ async fn exercise(ending: Ending) {
     assert_eq!(observed, json!({"transcripts": ending.runs()}));
     drop(input);
     assert!(provider.wait().await.unwrap().success());
-    // The actual executable reaped its supervisor and released exclusive ownership.
-    drop(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.binary.unwrap(),
-            config.home.unwrap(),
-        ))
-        .unwrap(),
-    );
-}
-
-pub(super) fn configure(root: &Path, port: u16) -> CodexConfig {
-    let config = CodexConfig {
-        binary: Some(binary()),
-        home: Some(root.join("home")),
-        ..CodexConfig::default()
-    };
-    std::fs::write(root.join("key"), "dummy-local-only\n").unwrap();
-    std::fs::write(root.join("screen-token"), "synthetic-screen-pair").unwrap();
-    // Reply/control fixtures retain their baseline; wake tests own chime proof.
-    let template =
-        include_str!("../../../../examples/bridge.example.toml").replace("wake_earcon = true", "wake_earcon = false");
-    let start = template.find("[[mcp.server]]").unwrap();
-    let end = start + template[start..].find("[screen]").unwrap();
-    let text = format!("{}[mcp]\nserver = []\n\n{}", &template[..start], &template[end..])
-        .replace("echo.example.invalid", "127.0.0.1")
-        .replace("wyoming_port = 16700", &format!("wyoming_port = {port}"))
-        .replace("mode = \"chatgpt\"", "mode = \"api_key\"")
-        .replace("credentials/live.json", "key")
-        .replace("voice = \"default\"\n", "")
-        .replace("0.0.0.0:16900", "127.0.0.1:0") // lint-rules: allow-literal replace inert example listener with loopback
-        .replace("credentials/screen-pairing.txt", "screen-token")
-        // Keep each persistent duplex run's post-reply listen short.
-        .replace("session_listen_seconds = 15", "session_listen_seconds = 3");
-    std::fs::write(
-        root.join("bridge.toml"),
-        format!(
-            "{text}\n[codex]\nhome = '{}'\nbinary = '{}'\n",
-            config.home.as_ref().unwrap().display(),
-            config.binary.as_ref().unwrap().display()
-        ),
-    )
-    .unwrap();
-    config
+    // The executable has shut its generation down and released the API-key home.
+    drop(api_home(&config).unwrap());
 }
 
 async fn executable(
@@ -219,7 +185,16 @@ fn settle_receipt(observed: &Value, pending: &mut bool, completed: &mut bool, ru
 }
 
 pub(super) fn launch(root: &Path, origin: &str) -> tokio::process::Child {
-    Command::new(env!("CARGO_BIN_EXE_echo-bridge"))
+    configured_command(root, origin).arg("--sim-clock").spawn().unwrap()
+}
+
+fn configured_command(root: &Path, origin: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_echo-bridge"));
+    // Keep the embedded refresh and proxy policy in the executable's
+    // environment. Each journey routes every provider request to its own fake.
+    command.env_clear().env("HOME", root);
+    configure_provider_environment(&mut command, origin);
+    command
         .current_dir(root)
         .args([
             "--config",
@@ -232,20 +207,27 @@ pub(super) fn launch(root: &Path, origin: &str) -> tokio::process::Child {
             origin,
             "--model-loopback",
             origin,
-            "--sim-clock",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap()
+        .kill_on_drop(true);
+    command
 }
 
 async fn admit(
     satellite: &mut TcpStream,
     output: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     config: &CodexConfig,
+) {
+    ready_device(satellite, output).await;
+    // A second owner cannot acquire the active executable's home.
+    assert!(matches!(api_home(config), Err(ProcessError::PrivateHome)));
+}
+
+pub(super) async fn ready_device(
+    satellite: &mut TcpStream,
+    output: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
 ) {
     assert_eq!(read_wire(satellite).await.0["type"], "run-satellite");
     assert_eq!(read_wire(satellite).await.0["type"], "describe");
@@ -254,14 +236,12 @@ async fn admit(
         output.next_line().await.unwrap().unwrap(),
         r#"{"event":"bridge.ready"}"#
     );
-    // A second owner cannot acquire the active executable's home.
-    assert!(matches!(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.binary.clone().unwrap(),
-            config.home.clone().unwrap()
-        )),
-        Err(echo_codex::codex_supervisor::ProcessError::PrivateHome)
-    ));
+}
+
+pub(super) fn api_home(config: &CodexConfig) -> Result<LocalHome, ProcessError> {
+    let mut owner = SupervisorConfig::new(config.home.clone().unwrap());
+    owner.home_mode = HomeMode::ApiKey;
+    LocalHome::reserve(&owner)
 }
 
 async fn wake(satellite: &mut TcpStream) {
@@ -494,4 +474,19 @@ async fn echo_reply(peer: &mut LivePeer, remaining: &mut usize, echoed: &mut usi
             }
         }
     }
+}
+
+pub(super) fn configure_provider_environment(command: &mut Command, origin: &str) {
+    command.env("CODEX_REFRESH_TOKEN_URL_OVERRIDE", format!("{origin}/token"));
+    for proxy in [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ] {
+        command.env(proxy, origin);
+    }
+    command.env("NO_PROXY", "127.0.0.1").env("no_proxy", "127.0.0.1");
 }

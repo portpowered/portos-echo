@@ -19,6 +19,8 @@ import {
 import { sheet, matchReference } from "./sheet.mjs";
 import { glideRuns } from "./glide.mjs";
 import { settingsBody, settingsLook, token } from "./settings.mjs";
+import { connectUrl } from "../fixtures.mjs";
+import { checkLook, describeFindings } from "./look.mjs";
 
 const generated = process.env.SCREEN_PACK_DEFAULT_FIXTURE;
 assert.ok(generated, "suite owner must prepare default@0.3.0");
@@ -60,6 +62,42 @@ const STATES = [
     ],
     ["error", { state: "error", message: card, relink: true }, "error", 0],
     [
+        "connect",
+        {
+            state: "connect",
+            attempt_id: "attempt-1",
+            service: "Notion",
+            authorization_url: connectUrl,
+            expires_at_unix: Date.parse("2026-11-21T09:45:52Z") / 1000,
+            muted: false,
+        },
+        "idle",
+        0,
+    ],
+    [
+        "connect-done",
+        {
+            state: "connect_done",
+            service: "Notion",
+            connected: true,
+            muted: false,
+        },
+        "idle",
+        0,
+    ],
+    [
+        "connect-failed",
+        {
+            state: "connect_done",
+            service: "Notion",
+            connected: false,
+            muted: false,
+        },
+        "idle",
+        0,
+    ],
+    // Last: the held emote clip never ends, so no state after it settles.
+    [
         "happy",
         { state: "emotion", name: "happy", frame_ms: 80, frames: ["a", "b"] },
         "happy",
@@ -67,6 +105,32 @@ const STATES = [
     ],
 ];
 const CARDS = ["link-code", "approval", "error"];
+// A connection's sign-in shows its words in the card, titled by itself.
+const CONNECT = ["connect", "connect-done", "connect-failed"];
+
+// The QR code: one code of the whole URL, modules of at least 4 px inside
+// its 4-module quiet zone, clear of the face and every native surface.
+async function checkQr(page, label, faces) {
+    const qr = page.locator(".connect-qr svg");
+    assert.equal(await qr.count(), 1, `${label} connect: one QR`);
+    const box = await qr.boundingBox();
+    const modules = Number(await qr.getAttribute("data-modules"));
+    const viewBox = await qr.getAttribute("viewBox");
+    assert.equal(viewBox, `-4 -4 ${modules + 8} ${modules + 8}`);
+    const module = box.width / (modules + 8);
+    assert.ok(module >= 4, `${label} connect: ${module} px modules`);
+    assert.ok(!intersects(faces.face, box), `${label} connect: face clears QR`);
+    for (const [surface, other] of Object.entries(await surfaces(page)))
+        assert.ok(
+            !intersects(box, other),
+            `${label} connect: QR clears ${surface}`,
+        );
+    const text = await page.evaluate(() => document.body.textContent);
+    assert.equal(text.includes("example.test"), false, `${label} URL hidden`);
+    console.log(
+        `RENDER ${label} connect QR ${JSON.stringify({ ...box, modules, module })}`,
+    );
+}
 
 async function checkState(page, name, label) {
     const text = await page.locator("main").innerText();
@@ -77,7 +141,11 @@ async function checkState(page, name, label) {
     );
     const native = await surfaces(page);
     assert.ok(native.gear && native.clock && native.date, `${name} chrome`);
-    assert.equal(!!native.card, CARDS.includes(name), `${name} card`);
+    assert.equal(
+        !!native.card,
+        CARDS.includes(name) || CONNECT.includes(name),
+        `${name} card`,
+    );
     assert.equal(!!native.heading, CARDS.includes(name), `${name} heading`);
     // Time and date share one centre line along the bottom.
     const centre = (box) => box.x + box.width / 2;
@@ -123,7 +191,14 @@ async function renderStates(t, pack, label) {
             assert.equal(await details.locator("a").count(), 0);
         }
         const faces = await checkState(page, name, label);
+        // The look check runs on every state; what it finds here is reported
+        // (MCP connections Task 15), not failed.
+        const qr = state.authorization_url ?? state.verification_uri;
+        const look = await checkLook(page, { qr });
+        for (const line of describeFindings(`${label} ${name}`, look))
+            console.log(line);
         if (name === "ready") rest = faces;
+        if (name === "connect") await checkQr(page, label, faces);
         renders.push(await shoot(page, `${label}-${name}`));
     }
     await matchReference(label, await sheet(renders));

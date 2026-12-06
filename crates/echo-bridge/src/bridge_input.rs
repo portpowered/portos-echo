@@ -1,10 +1,7 @@
-//! Offline startup validation and explicitly nominated credential acquisition.
+//! Offline startup validation for the configured voice owner; no credential is read here.
 use crate::{Error, bridge_voice::RunnerSkills};
-use echo_contracts::secret::Secret;
-use echo_live::call::{CallError, CredentialProvider, LiveAuthMode, LiveCredential};
 use echo_wyoming::Endpoint;
 use std::{
-    ffi::OsString,
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     path::PathBuf,
 };
@@ -16,85 +13,11 @@ pub struct Settings {
     pub settings_warning: Option<String>,
     pub sim_clock: bool,
     pub sim_epoch: Option<u64>,
-    pub mcp: Option<crate::bridge_mcp::Settings>,
-    pub kill_path: Option<PathBuf>,
-    pub delegation: Option<(echo_config::AgentConfig, echo_config::McpServer)>,
-    pub screen: Option<echo_config::ScreenConfig>,
     pub wyoming: Endpoint,
     pub live_url: String,
     pub model_url: Option<String>,
     pub trace: PathBuf,
     pub health: SocketAddr,
-    pub mode: LiveAuthMode,
-    pub voice: String,
-    pub credential: Provider,
-    pub lab: bool,
-    pub reply_lead_ms: u16,
-    pub session_idle_seconds: u64,
-}
-
-impl Settings {
-    /// Selects a shorter local-fake idle interval without reading credentials.
-    /// # Errors
-    /// Rejects an override outside lab mode or an invalid unsigned duration.
-    pub fn lab_idle(&mut self, seconds: Option<&str>) -> Result<(), Error> {
-        if let Some(seconds) = seconds {
-            if !self.lab || seconds.is_empty() || !seconds.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(Error::Input);
-            }
-            self.session_idle_seconds = seconds.parse().map_err(|_| Error::Input)?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone)]
-pub enum Provider {
-    Synthetic,
-    Resolved(echo_signin::Providers),
-    ApiKey(PathBuf),
-    Unavailable,
-}
-
-impl CredentialProvider for Provider {
-    async fn credential(&self) -> Result<LiveCredential, CallError> {
-        match self {
-            Self::Resolved(providers) => providers.credential().await,
-            _ => self.acquire(),
-        }
-    }
-}
-
-impl Provider {
-    fn acquire(&self) -> Result<LiveCredential, CallError> {
-        match self {
-            Self::Synthetic => Ok(LiveCredential::Chatgpt {
-                token: Secret::new("synthetic-local-only".into()),
-                account_id: "synthetic".into(),
-            }),
-            Self::ApiKey(path) => {
-                let file = std::fs::File::open(path).map_err(|_| CallError::Authorization)?;
-                let mut bytes = Vec::new();
-                std::io::Read::read_to_end(&mut std::io::Read::take(file, 16_385), &mut bytes)
-                    .map_err(|_| CallError::Authorization)?;
-                if bytes.len() > 16_384 {
-                    return Err(CallError::Authorization);
-                }
-                let text = String::from_utf8(bytes).map_err(|_| CallError::Authorization)?;
-                let key = text
-                    .strip_suffix("\r\n")
-                    .or_else(|| text.strip_suffix('\n'))
-                    .unwrap_or(&text);
-                if key.trim().is_empty() || key.chars().any(char::is_control) {
-                    return Err(CallError::Authorization);
-                }
-                Ok(LiveCredential::ApiKey {
-                    key: Secret::new(key.into()),
-                })
-            }
-            Self::Unavailable | Self::Resolved(_) => Err(CallError::Authorization),
-        }
-    }
 }
 
 /// # Errors
@@ -119,24 +42,12 @@ pub fn lab_origin(text: &str) -> Result<String, Error> {
 
 /// # Errors
 /// Invalid argv/configuration is an offline failure, with no credential read.
-pub fn parse(args: &[String], lab: [Option<String>; 3]) -> Result<Option<Settings>, Error> {
-    parse_with_lab_socket(args, lab, None)
-}
-
-/// Admits a Unix path override in a complete loopback lab environment.
-/// # Errors
-/// Invalid argv, an invalid socket path or a socket override outside lab mode.
-pub fn parse_with_lab_socket(
-    args: &[String],
-    lab: [Option<String>; 3],
-    lab_socket: Option<OsString>,
-) -> Result<Option<Settings>, Error> {
-    if args == ["--help"] && lab_socket.is_none() {
+pub fn parse(args: &[String]) -> Result<Option<Settings>, Error> {
+    if args == ["--help"] {
         return Ok(None);
     }
-    let lab_requested = lab_socket.is_some() || lab.iter().any(Option::is_some);
     let sim_clock = args.iter().filter(|arg| *arg == "--sim-clock").count();
-    if sim_clock > 1 || (sim_clock != 0 && lab_requested) {
+    if sim_clock > 1 {
         return Err(Error::Input);
     }
     let filtered: Vec<_> = args.iter().filter(|arg| *arg != "--sim-clock").cloned().collect();
@@ -165,12 +76,6 @@ pub fn parse_with_lab_socket(
     if !remainder.is_empty() || live.is_some() != model.is_some() || (sim_clock != 0 && live.is_none()) {
         return Err(Error::Input);
     }
-    if lab_requested {
-        if config.is_some() || trace.is_some() || live.is_some() {
-            return Err(Error::Input);
-        }
-        return lab_settings(lab, health.as_deref(), lab_socket).map(Some);
-    }
     let mut settings = configured(
         config.ok_or(Error::Input)?,
         trace.ok_or(Error::Input)?,
@@ -184,40 +89,6 @@ pub fn parse_with_lab_socket(
     Ok(settings)
 }
 
-fn lab_settings(lab: [Option<String>; 3], health: Option<&str>, socket: Option<OsString>) -> Result<Settings, Error> {
-    let [Some(wyoming), Some(url), Some(path)] = lab else {
-        return Err(Error::Input);
-    };
-    let tcp = loopback(&wyoming, false)?;
-    let wyoming = match socket {
-        Some(path) => Endpoint::unix_first(path.into(), tcp).map_err(|_| Error::Input)?,
-        None => tcp.into(),
-    };
-    Ok(Settings {
-        config: None,
-        startup: None,
-        runner_skills: RunnerSkills::default(),
-        settings_warning: None,
-        sim_clock: false,
-        sim_epoch: None,
-        mcp: None,
-        kill_path: None,
-        delegation: None,
-        screen: None,
-        wyoming,
-        live_url: lab_origin(&url)?,
-        model_url: None,
-        trace: path.into(),
-        health: loopback(health.unwrap_or("127.0.0.1:0"), true)?,
-        mode: LiveAuthMode::Chatgpt,
-        voice: "alloy".into(),
-        credential: Provider::Synthetic,
-        lab: true,
-        reply_lead_ms: 200,
-        session_idle_seconds: 120,
-    })
-}
-
 fn configured(
     config: String,
     trace: String,
@@ -226,45 +97,26 @@ fn configured(
 ) -> Result<Option<Settings>, Error> {
     let effective = echo_config::BridgeConfig::load_effective(config).map_err(|error| prompt_config_error(&error))?;
     let config = effective.config.clone();
-    crate::bridge_operator::codex_host::check_launch(config.codex.launch)?;
     let runner_skills = RunnerSkills::load(&config)?;
-    let mode = match config.live.mode {
-        echo_config::LiveMode::Chatgpt => LiveAuthMode::Chatgpt,
-        echo_config::LiveMode::ApiKey => LiveAuthMode::ApiKey,
-    };
     let (live_url, model_url) = configured_origins(&config, origins)?;
-    let credential = if origins.is_none() || config.codex.home.is_some() {
-        Provider::Unavailable
-    } else {
-        Provider::Resolved(
-            echo_signin::resolve_mode(config.live.clone(), config.chatgpt_auth.clone()).map_err(|_| Error::Input)?,
-        )
-    };
+    // Reject an unusable grant configuration offline; the voice owner opens it later.
+    crate::bridge_mcp::Settings::configured(&config)?;
+    let wyoming = echo_endpoint(
+        echo_address(&config.echo.host, config.echo.wyoming_port)?,
+        cfg!(target_os = "android"),
+    )?;
     Ok(Some(Settings {
-        config: Some(config.clone()),
+        config: Some(config),
         settings_warning: effective.warning.as_ref().map(ToString::to_string),
         startup: Some(Box::new(effective)),
         runner_skills,
         sim_clock: false,
         sim_epoch: None,
-        mcp: crate::bridge_mcp::Settings::configured(&config)?,
-        kill_path: Some(config.audit.log_dir.join("bridge-kill")),
-        delegation: config.mcp.server.first().cloned().map(|server| (config.agent, server)),
-        screen: Some(config.screen),
-        wyoming: echo_endpoint(
-            echo_address(&config.echo.host, config.echo.wyoming_port)?,
-            cfg!(target_os = "android"),
-        )?,
+        wyoming,
         live_url,
         model_url,
         trace: trace.into(),
         health: loopback(health.unwrap_or("127.0.0.1:16901"), true)?,
-        mode,
-        voice: config.live.voice.unwrap_or_else(|| "alloy".into()),
-        credential,
-        lab: false,
-        reply_lead_ms: config.audio.reply_lead_ms,
-        session_idle_seconds: config.live.session_idle_seconds,
     }))
 }
 
@@ -277,8 +129,8 @@ fn echo_endpoint(address: SocketAddr, android: bool) -> Result<Endpoint, Error> 
 }
 
 /// The Echo's Wyoming address for a configured run: the bridge on the operator's PC dials the Echo across the LAN
-/// (plan sections 1-2), so any IP literal is accepted, and a name is resolved once, here. Lab runs stay loopback-only
-/// (`configured_origins`).
+/// (plan sections 1-2), so any IP literal is accepted, and a name is resolved once, here. Local-fake runs stay
+/// loopback-only (`configured_origins`).
 ///
 /// # Errors
 /// A zero port, or a name that does not resolve.
@@ -310,17 +162,12 @@ fn configured_origins(
     };
     // Overrides must be origins, not endpoint URLs (including a trailing slash).
     for origin in [live, model] {
-        let address = origin.strip_prefix("http://").ok_or(Error::Input)?;
-        loopback(address, false)?;
+        crate::bridge_operator::validate_configured_origin(origin, &config.codex)?;
     }
     loopback(&format!("{}:{}", config.echo.host, config.echo.wyoming_port), false)?;
     loopback(&config.screen.listen.to_string(), true)?;
     for server in &config.mcp.server {
         loopback_endpoint(&server.url, server.auth == echo_config::McpAuth::PortosDeviceCode)?;
-    }
-    // Only the retained legacy path consumes this endpoint.
-    if config.live.mode == echo_config::LiveMode::Chatgpt && config.codex.home.is_none() {
-        loopback_endpoint(&config.chatgpt_auth.token_endpoint, false)?;
     }
     Ok((live.into(), Some(model.into())))
 }
@@ -362,6 +209,9 @@ fn prompt_config_error(error: &echo_config::ConfigError) -> Error {
 }
 
 #[cfg(test)]
+#[path = "bridge_input/stored_voice_tests.rs"]
+mod stored_voice_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -381,36 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn socket_policy_requires_complete_lab_inputs() {
-        let lab = [
-            Some("127.0.0.1:1".into()),
-            Some("http://127.0.0.1:2".into()),
-            Some("unused".into()),
-        ];
-        let path = "/tmp/satellite.sock";
-        let selected = parse_with_lab_socket(&[], lab.clone(), Some(path.into()))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            selected.wyoming,
-            Endpoint::unix_first(path.into(), "127.0.0.1:1".parse().unwrap()).unwrap()
-        );
-        let configured = ["--config".into(), "unused".into(), "--trace".into(), "unused".into()];
-        for (args, env, path) in [
-            (&[][..], lab.clone(), "relative"),
-            (&[][..], lab.clone(), "/tmp/."),
-            (&[][..], lab, "/tmp/.."),
-            (&[][..], [None, None, None], path),
-            (&configured[..], [None, None, None], path),
-        ] {
-            assert_eq!(
-                parse_with_lab_socket(args, env, Some(path.into())).err(),
-                Some(Error::Input)
-            );
-        }
-    }
-
-    #[test]
     fn settings_overlay_configured_admission_uses_values_and_preserves_base() {
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("agent-home");
@@ -423,17 +243,15 @@ mod tests {
         );
         std::fs::write(&path, &base).unwrap();
         let settings = home.join("settings.toml");
-        std::fs::write(&settings, "[voice]\nsession_listen_enabled=false\nsession_listen_seconds=42\n[codex]\nvoice='ember'\n[agent]\ndaily_request_cap=0\nmax_tool_calls=3\n").unwrap();
+        std::fs::write(&settings, "[voice]\nsession_listen_enabled=false\nsession_listen_seconds=42\n[agent]\ndaily_request_cap=0\nmax_tool_calls=3\n").unwrap();
         let loaded = configured(path.to_str().unwrap().into(), "unused-trace".into(), None, None)
             .unwrap()
             .unwrap();
         let config = loaded.config.unwrap();
         assert_eq!(config.voice.session_listen_seconds, 42);
         assert!(!config.voice.session_listen_enabled);
-        assert_eq!(config.codex_voice(), Some("ember"));
         assert_eq!(config.agent.daily_request_cap, 0);
         assert_eq!(loaded.startup.as_ref().unwrap().overlay.legacy_tool_cap(), Some(3));
-        assert_eq!(loaded.delegation.unwrap().0.daily_request_cap, 0);
         assert_eq!(loaded.settings_warning, None);
         std::fs::write(
             &settings,
@@ -443,8 +261,9 @@ mod tests {
         let loaded = configured(path.to_str().unwrap().into(), "unused-trace".into(), None, None)
             .unwrap()
             .unwrap();
-        assert_eq!(loaded.config.unwrap().voice.session_listen_seconds, 15);
-        assert_eq!(loaded.delegation.unwrap().0.max_tool_calls, 8);
+        let config = loaded.config.unwrap();
+        assert_eq!(config.voice.session_listen_seconds, 15);
+        assert_eq!(config.agent.max_tool_calls, 8);
         assert_eq!(
             loaded.settings_warning.as_deref(),
             Some("settings.toml: ignored overlay: agent.max_tool_calls: must be within 1..=32")
@@ -453,33 +272,8 @@ mod tests {
         assert!(!directory.path().join("unused-trace").exists());
     }
 
-    /// Owner, 2026-11-20: a saved `alloy` failed every wake at the v3 start.
     #[test]
-    fn settings_overlay_stored_retired_voice_starts_as_default_with_one_warning() {
-        let directory = tempfile::tempdir().unwrap();
-        let home = directory.path().join("agent-home");
-        std::fs::create_dir(&home).unwrap();
-        let path = directory.path().join("bridge.toml");
-        let example =
-            include_str!("../../../examples/bridge.example.toml").replace("echo.example.invalid", "127.0.0.1");
-        std::fs::write(&path, format!("{example}\n[home]\ndir='{}'\n", home.display())).unwrap();
-        let stored = "[voice]\nsession_listen_seconds=42\n[codex]\nvoice='alloy'\n";
-        std::fs::write(home.join("settings.toml"), stored).unwrap();
-        let loaded = configured(path.to_str().unwrap().into(), "unused-trace".into(), None, None)
-            .unwrap()
-            .unwrap();
-        let config = loaded.config.unwrap();
-        assert_eq!(config.codex_voice(), None);
-        assert_eq!(config.voice.session_listen_seconds, 42);
-        assert_eq!(
-            loaded.settings_warning.as_deref(),
-            Some("settings.toml: ignored codex.voice: not supported by the v3 realtime version; using default")
-        );
-        assert_eq!(std::fs::read_to_string(home.join("settings.toml")).unwrap(), stored);
-    }
-
-    #[test]
-    fn canonical_local_routes_ignore_only_the_unused_legacy_refresh_endpoint() {
+    fn canonical_local_routes_admit_only_loopback_dial_targets() {
         let mut config = echo_config::BridgeConfig::load(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bridge.example.toml"),
         )
@@ -488,7 +282,6 @@ mod tests {
         config.screen.listen = "127.0.0.1:0".parse().unwrap();
         config.mcp.server.clear();
         let origins = Some(("http://127.0.0.1:1", "http://127.0.0.1:2"));
-        assert_eq!(configured_origins(&config, origins), Err(Error::Input));
         config.codex.home = Some(std::env::temp_dir().join("unused-codex-home"));
         assert_eq!(
             configured_origins(&config, origins),

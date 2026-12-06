@@ -57,15 +57,8 @@ fn configure_at(
     ] {
         std::fs::write(directory.join(name), contents).map_err(|_| "launch: cannot write private configuration")?;
     }
-    for name in [
-        "ECHO_LAB_WYOMING_ADDR",
-        "ECHO_LAB_LIVE_URL",
-        "ECHO_LAB_TRACE_PATH",
-        "ECHO_LAB_SESSION_IDLE_SECONDS",
-    ] {
-        command.env_remove(name);
-    }
     let origin = live.trim_end_matches('/');
+    super::super::m2::codex::config::embedded_environment(command, origin);
     command.current_dir(directory).args([
         "--config",
         "bridge.toml",

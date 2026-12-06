@@ -4,45 +4,6 @@ use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 
 #[tokio::test(start_paused = true)]
-async fn call_omitted_voice_uses_server_default_without_null_or_legacy_substitution() {
-    let (mut io, mut server) = fixture();
-    let client = async {
-        let mut call = Call::new(&mut io);
-        let options = Options {
-            voice: None,
-            ..options()
-        };
-        assert_eq!(
-            call.start(&options, vec![], "fixture-offer", deadline()).await.unwrap(),
-            "fixture-answer"
-        );
-        call.stop(deadline()).await.unwrap();
-    };
-    let remote = async {
-        thread(&mut server).await;
-        let request = read(&mut server).await;
-        assert_eq!(request["method"], "thread/realtime/start");
-        assert_eq!(
-            request["params"],
-            json!({
-                "threadId":"thread-1", "outputModality":"audio", "transport":{"type":"webrtc","sdp":"fixture-offer"},
-                "version":"v3", "includeStartupContext":false, "clientManagedHandoffs":false,
-                "prompt":"Live prompt", "initialItems":[{"role":"developer","text":"Live prompt"}]
-            })
-        );
-        notification(
-            &mut server,
-            "thread/realtime/sdp",
-            json!({"threadId":"thread-1","sdp":"fixture-answer"}),
-        )
-        .await;
-        write(&mut server, json!({"id":request["id"],"result":{}})).await;
-        stop(&mut server).await;
-    };
-    tokio::join!(client, remote);
-}
-
-#[tokio::test(start_paused = true)]
 async fn call_empty_offer_has_no_effect_and_omitted_model_stays_omitted() {
     let (mut io, mut server) = fixture();
     let client = async {
@@ -411,11 +372,9 @@ async fn call_profile_fields_are_independent_and_unset_request_is_unchanged() {
                     "config": {
                         "features.view_image": false,
                         "features.shell_tool": false, "features.unified_exec": false,
-                        "features.multi_agent": false, "features.multi_agent_v2": false, "agents.enabled": false,
-                        "features.goals": false, "tools.experimental_request_user_input.enabled": false,
                         "tools.update_plan.enabled": false,
                         "features.code_mode.direct_only_tool_namespaces": direct(web_search),
-                        "web_search": web_search.as_str(), "mcp_servers": {}, "skills.include_instructions": false
+                        "web_search": web_search.as_str(), "skills.include_instructions": false
                     }
                 });
                 if let Some(model) = model {
@@ -430,5 +389,29 @@ async fn call_profile_fields_are_independent_and_unset_request_is_unchanged() {
             tokio::join!(client, remote);
             assert!(io.begin_request("account/read", &json!({})).is_ok());
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_admission_never_prepares_an_owner_and_ready_cancellation_wins() {
+    use echo_config::{CodexConfig, LiveMode};
+    let config = CodexConfig::default();
+    let deadline = Instant::now();
+    for (cancellation, expected) in [(false, Error::Deadline), (true, Error::Control)] {
+        let cancelled = async {
+            if !cancellation {
+                std::future::pending::<()>().await;
+            }
+        };
+        let result = with_host(
+            &config,
+            LiveMode::Chatgpt,
+            None,
+            deadline,
+            cancelled,
+            async |_| -> Result<(), Error> { unreachable!() },
+        )
+        .await;
+        assert_eq!(result, Err(expected));
     }
 }

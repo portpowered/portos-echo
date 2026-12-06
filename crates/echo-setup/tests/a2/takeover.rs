@@ -12,6 +12,8 @@ use codex_tmp::{API_MARKER, API_TMP, AUTH, CAPABILITIES, LINK_PATHS, PAIRING, TM
 
 #[path = "takeover/handback.rs"]
 mod handback;
+#[path = "takeover/remap.rs"]
+mod remap;
 
 const FORK: &str = "data/local/echo-bridge";
 const A2: &str = "data/local/echo";
@@ -147,46 +149,6 @@ async fn t3_c1_install_native_transaction_filters_private_carry() -> Test {
         assert!(!target.join("private").join(leaf).exists(), "{leaf}");
     }
     report("F05: free_kib=1363148, disposable classes copied=0/9, retained byte matches=9/9, fork unchanged")
-}
-
-#[tokio::test]
-#[ignore = "requires the prebuilt Linux echo-bridge transaction test executable"]
-async fn t3_c1_install_native_transaction_remaps_saved_configs() -> Test {
-    let executable = driver()?;
-    let (root, mut options) = quickstart_fixture()?;
-    seed_native_fork(&root, &executable, 1_363_148)?;
-    let configs = [
-        "bridge.toml",
-        "last-good/current/bridge.toml",
-        "snapshots/before/bridge.toml",
-    ];
-    let legacy = root.0.join(FORK).join("private");
-    for leaf in configs {
-        write(&legacy.join(leaf), CONFIG.as_bytes())?;
-    }
-    install(&root, &mut options).await?;
-    for leaf in configs {
-        let bytes = fs::read_to_string(root.0.join(A2).join("private").join(leaf))?;
-        let config: toml::Table = bytes.parse()?;
-        for (section, key, expected) in [
-            ("live", "credential_file", "/data/local/echo/private/live.json"),
-            ("codex", "home", "/data/local/echo/private/codex-home"),
-            ("codex", "binary", "/data/local/echo/bin/codex-app-server"),
-            ("codex", "ca_file", "/data/local/echo/bin/cacert.pem"),
-            ("mcp", "state_dir", "/data/local/echo/private/portos"),
-            (
-                "screen",
-                "pairing_token_file",
-                "/data/local/echo/private/screen-pairing.txt",
-            ),
-            ("audit", "log_dir", "/data/local/echo/private/audit"),
-            ("home", "dir", "/data/local/echo/home"),
-        ] {
-            assert_eq!(config[section][key].as_str(), Some(expected), "{leaf}: {section}.{key}");
-        }
-        assert_eq!(fs::read(legacy.join(leaf))?, CONFIG.as_bytes());
-    }
-    report("F07: live, last-good and snapshot installer paths migrated; all three source configurations unchanged")
 }
 
 #[tokio::test]

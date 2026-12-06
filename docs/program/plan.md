@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 5
 status: active; the program plan. It wins over the drafts in docs/design/
 ---
 
@@ -82,7 +82,6 @@ Echo Show (stock firmware + hassmic)            echo-bridge (Rust, operator's PC
 | `codex app-server` (OpenAI Codex, pinned release, Apache-2.0) | Beside the bridge, its child process over `stdio://` | The ChatGPT sign-in (`$CODEX_HOME/auth.json`) | Sign-in and refresh, Live call creation, the sideband control channel, delegated Codex turns with only the bridge's tools (section 3.3) |
 | `echo-lab` | The operator's workstation and CI | Bench session leases (never committed) | Runs scenario files with the `sim`, `cloud` or `device` driver and writes reports |
 | `echo-spoof-mcp` | CI and the bench | Nothing secret | Deterministic MCP server: `test.echo`, `test.wait`, `test.requires_approval`, `ui.show_emotion` |
-| `echo-muse-bridge` | A Linux host beside the Muse gadget service | Its own Muse SDK token | Submits tasks to Muse and receives results through one gadget command (section 7) |
 
 **Trust boundary.** Wyoming is plaintext and unauthenticated. hassmic's firewall admits inbound TCP 16384–32767
 from the LAN, which includes Wyoming's 16700, so anyone on the LAN who connects gets the microphone stream of a
@@ -139,8 +138,8 @@ Consequences:
   gets one-time tokens (`docs/program/decisions.md`).
 - **The Codex app server runs in the product** (owner decision 2026-11-16, superseding "No Codex runs in the
   product"). The drafts' app-server backend and its ARMv7 build are back, as section 3.3 and phase W2d (section 12)
-  describe. `echo-agent-loop`, our own Live call path in `echo-live` and the sign-in in `echo-chatgpt-auth` retire
-  once the cutover passes M2 and M4 with `--driver sim`.
+  describe. `echo-agent-loop`, our own Live call path and the sign-in in `echo-chatgpt-auth` were deleted after
+  the cutover (A5, 2026-12-04); `echo-live` stays only for echo-lab's simulator fakes.
 - **No code of ours runs as root on the Echo.** The screen client is an ordinary app; hassmic is upstream's.
 - **One persistent session per wake word.** With `-D` the run and its capture stay open after each reply is Played,
   listening for `voice.session_listen_seconds` (default 15 s); speech in that window continues the same run. The run
@@ -171,18 +170,25 @@ before releasing the owning run. Remove `agent.backend` from older configuration
 
 ### 3.3 The Codex app server
 
+B1 moves the configured app server into the bridge process. The embedded generation owns
+the existing account, Live and delegation requests through the typed RPC boundary. The
+separate executable and packaging descriptions below describe the earlier rollout.
+
 Research brief: [`docs/spikes/codex-app-server.md`](../spikes/codex-app-server.md) (read from Codex `main` at
 `5b3d2c7fce`; line numbers there refer to that commit). Owner decision (2026-11-16): reuse OpenAI's Codex app
 server instead of our own GPT-Live client, and build it for armv7 too. Reuse is the point: Codex's crates already
 encode the undocumented parts (endpoints, headers, the V3 events, the sideband's reconnects). Expose only what we
 need, since the Echo's disk is small.
 
-- **Release.** No release is pinned (owner, 2026-11-21). A build takes the newest stable `rust-v*` release of
-  `openai/codex`, never older than the floor in `codex.release`; `CODEX_RELEASE` names another one. Codex is
-  Apache-2.0 with a NOTICE that any redistributed build or adapted file keeps. The Linux host uses the published
-  `x86_64-unknown-linux-musl` binary, checked against the SHA-256 digest GitHub publishes for it by
-  `scripts/codex-app-server.sh`; the Echo uses our own armv7 build of the same release's tag commit. Below, "the
-  pin" means the app server release in use.
+- **Release.** `codex.release` pins one release of `openai/codex` (owner, 2026-12-04, "Pin with auto-bump",
+  superseding the 2026-11-21 no-pin rule for Codex): its tag, tag commit and published app-server digests.
+  Every build, test and CI job reads it through `scripts/codex_release.py`, and `make lint-rules` checks that the
+  Codex packages in `Cargo.lock` agree. `.github/workflows/codex-bump.yml` proposes each newer stable release as
+  one pull request on `bot/codex-bump`; a person merges it. A local `CODEX_RELEASE` reproduces another one. Codex is
+  Apache-2.0 with a NOTICE that any redistributed build or adapted file keeps. Tests on the Linux host run the
+  embedded app server; `scripts/codex-app-server.sh` still fetches the published `x86_64-unknown-linux-musl`
+  binary, checked against the SHA-256 digest GitHub publishes for it, for local use only. The Echo uses our own
+  armv7 build of the same release's tag commit. Below, "the pin" means the app server release in use.
 - **Process.** `codex app-server --listen stdio://`, a child of the bridge with its own `CODEX_HOME` outside the
   repository. Messages are newline-delimited JSON-RPC without a `"jsonrpc"` field. The bridge sends `initialize`
   with `capabilities.experimentalApi: true` (every realtime method is experimental and is refused without it),
@@ -210,7 +216,8 @@ need, since the Echo's disk is small.
   catalogs and native wrappers remain required.
   Every other built-in effect stays off. Codex's local tools are off: `features.shell_tool=false`,
   `features.unified_exec=false`, `features.view_image=false`, empty `environments`, no MCP
-  servers in Codex's config, `approvalPolicy: never` with a read-only sandbox. The result goes back as
+  servers in Codex's config other than the user's connections (below), `approvalPolicy: never` with a read-only
+  sandbox. The result goes back as
   `delegation.context.append` without bridge code. The bridge stops waiting and interrupts a stalled turn when the run reaches
   its session ceiling (600 s by default). Ordinary unanswered Live runs use a separate 60 s response window.
   Every model in the app server's catalog is code-mode-only, and the app server keeps tools of its own declared
@@ -221,11 +228,29 @@ need, since the Echo's disk is small.
   Echo's armv7 install does not have, so a tool that is only an `exec` callable cannot be called on the Echo
   (decision 2026-11-20). Both configuration paths set
   `features.code_mode.direct_only_tool_namespaces=["web","functions"]` while search is on and `["functions"]` when
-  it is disabled. gpt-6.2-* models refuse a direct `web.run`, so the default delegated model is `gpt-6.1-sol`
-  (decision 2026-11-21; debt in `docs/tech-debt/README.md`). "Only the bridge's tools" means the
+  it is disabled. The embedded Codex source leaves `literature_search_query` out of a direct `web.run`, which
+  the backend would refuse, so the default delegated model is `gpt-6.2-sol` at the ultrafast tier (owner,
+  2026-12-05; debt in `docs/tech-debt/README.md`). "Only the bridge's tools" means the
   effect surface: the only callable effects are the bridge's declared tools, search and, inside `exec`,
   `clock__curr_time`. T3 (`pinned_media/tools_provider.py`) fails if either list widens (decision 2026-11-17)
   and proves a direct call with no code-mode host beside the app server.
+- **Connections** (owner, 2026-12-02 and 2026-12-04; [design](../design/2026-12-02-mcp-connections.md)). The
+  user's connected services are the one exception to "no MCP servers in Codex's config". This supersedes the
+  2026-11-16 rule for connections only; Port OS stays a bridge-owned client and is never written there.
+  - The bridge renders device-side connections into `mcp_servers.<name>`. In ChatGPT mode it also launches with
+    `features.apps = true` and `apps._default.default_tools_approval_mode = "approve"`, and writes each connector
+    it keeps settings for as `apps.<id>`. API-key mode keeps `features.apps = false`.
+  - **Connection namespaces are direct-only namespaces.** Each call's thread appends them to
+    `features.code_mode.direct_only_tool_namespaces`, after `web` and `functions`: `mcp__<name>` for every catalog
+    and saved device connection, and `mcp__codex_apps__<runtimeName>` for each declared ChatGPT connector (the
+    curated Gmail, Google Calendar, Google Drive and Notion, the saved ones and those `app/installed` reports). The
+    match is exact, with no wildcard, so an undeclared connector waits for the next call. They must be direct for
+    the same reason as the bridge's tools: a tool that is only an `exec` callable cannot be called on the Echo.
+  - Connection tools keep `approvalPolicy: never`. Each connection is `approve` (Codex `approve`) or `read_only`
+    (Codex `writes`, which refuses write tools without asking); a spoken-yes mode is deferred
+    ([decisions](decisions.md#open)).
+  - Their trace rows are content-free whatever `trace.payloads` says. T3 `connection_direct` proves both kinds of
+    namespace are called directly once under `approve` and refused under `writes`.
 - **Audio.** The media peer's track is Opus at 48 kHz; the bridge resamples hassmic's 16 kHz to it and back with
   `rubato`, as `voice-host` does.
 - **Not yet known (each answered by a W2d lane, measured, recorded in `docs/program/baselines.md`).** Whether the
@@ -239,7 +264,7 @@ need, since the Echo's disk is small.
 Since 2026-11-16 (owner) the Codex app server performs sections 4.2 and 4.3 itself: it signs in, stores and
 refreshes the credential, and creates the call (section 3.3). What follows stays as the record of what that path
 does on the wire, which is what our contract tests and the fake Live server check; `echo-chatgpt-auth`'s own sign-in
-retires after the cutover. The model on the `chatgpt` path is `gpt-live-1.1-codex` at the pinned release, not
+was deleted after the cutover (A5). The model on the `chatgpt` path is `gpt-live-1.1-codex` at the pinned release, not
 `gpt-live-1-codex` as OpenClaw named it.
 
 The operator sets up GPT-Live access (owner, 2026-11-15). The bridge is the only component that ever holds the
@@ -407,13 +432,13 @@ Coordinator device runs use Linux pe-ci with the existing T5 safeguards.
   standalone app server, so the configuration names it with `codex.launch = "standalone"` and gives it a
   certificate bundle with `codex.ca_file`.
 - **Crates** (declared in `lanes.toml`, section 10). W2d adds `echo-codex` (the app server's client and supervisor)
-  and `echo-media` (the WebRTC/Opus media peer) and retires `echo-agent-loop` and `echo-live`'s call path. Today:
+  and `echo-media` (the WebRTC/Opus media peer); A5 deleted `echo-agent-loop` and `echo-chatgpt-auth`. Today:
   `echo-contracts`, `echo-config`, `echo-wyoming`, `echo-audio`,
-  `echo-live`, `echo-chatgpt-auth`, `echo-agent-api`, `echo-agent-loop`, `echo-agent-muse`, `echo-mcp-auth`,
+  `echo-live`, `echo-agent-api`, `echo-agent-muse`, `echo-mcp-auth`,
   `echo-mcp-client`, `echo-screen-contract`, `echo-bridge`, `echo-screen-server`, `echo-delegation`, `echo-signin`,
-  `echo-lab`, `echo-spoof-mcp`, `echo-muse-bridge` and `xtask`. The screen page lives in `web/screen/`; the
+  `echo-lab`, `echo-spoof-mcp`, `echo-svc-muse` and `xtask`. The screen page lives in `web/screen/`; the
   `echo-screen` app's shape waits for spike S3. `echo-screen-server` (the screen page and its `UiState`/`UiAction`
-  stream), `echo-delegation` (the agent turn) and `echo-signin` (the operator commands and credential modes) are
+  stream), `echo-delegation` (Codex tool dispatch) and `echo-signin` (the operator commands and credential modes) are
   libraries that `echo-bridge` hosts; the binary only wires them together.
 
 ### Screen packs
@@ -540,7 +565,7 @@ Milestones accumulate: the installed image still demonstrates every earlier one.
 | **M3** full-duplex voice | "Alexa, what time is it?" is answered through the Echo speaker; talking over the reply cuts it within the S2 budget and the new question is answered; mute stops outbound audio (hassmic's log and the bridge's counter both show zero frames) | T3, T5 | M1, M2, S1, S2 |
 | **M4** spoof MCP tool call | "Call the test tool and tell me its result": exactly one correlated delegation → `item/tool/call` → `tools/call` → result (V3 `delegation.created` and `delegation.context.append` from W2d on); the answer is spoken; an MCP error gives an honest fallback | T3, T4, T5 | Agent loop, spoof MCP |
 | **M5** Port OS link | The bridge starts the device-code grant; the Show displays the code; the phone approves the requested MCP scopes (all seven by default); `tools/list` and one `endpoint_query` on the "Echo test light" simulator succeed; refresh needs a proof from the same key; a replayed refresh token is rejected; a bridge restart keeps the grant; revoke forces a relink. Until portos-backend's change lands, T4 runs the same scenario with an authorization code + PKCE token | T4, T5 | Section 9 |
-| **M6** MCP drives an animation | "Show me a happy face": the spoof MCP's `ui.show_emotion` makes the screen play an animated face (frames, not a still), then clear; audio stays usable. Spoof MCP only: Port OS does not grow an equivalent | T3, T5 | M4, `echo-screen` |
+| **M6** MCP drives an animation | "Show me a happy face": the spoof MCP's `ui.show_emotion` makes the screen play an animated face (frames, not a still), then clear; audio stays usable. Port OS still does not grow an equivalent. Since 2026-12-04 the bridge also offers the delegated runner its own `show_emotion` (ten faces drawn by the active pack's emotes, never text, and the pack's thinking state while the runner works; [decisions](decisions.md)), and the M6 scenario still drives the spoof tool | T3, T5 | M4, `echo-screen` |
 | **M7** Muse delegation | "Ask Muse to run the test job": correlated `delegation_id → task_id → Muse session → result`, spoken; a timeout gives a safe voice response | T4, T5 | Muse bridge (section 7) |
 
 Device-code access tokens live 24 h by default, so an ordinary M5 run never refreshes on its own. The scenario forces
@@ -719,8 +744,10 @@ Nobody merges this repository with `--admin`: a red required check means the pul
 
 Every job calls a make target, and the make target is what an agent runs locally. `make ci` runs the same list in
 the same order. `xtask ci-parity` fails when `.github/workflows/ci.yml` and the `ci` target name different jobs.
-The four slowest gates run as parallel part jobs (nextest `--partition`, `echo-lab run --all --partition`, or one
-job per prerequisite target), and the check named after the gate fails unless every part passed. Seven short
+The four slowest gates run as parallel part jobs (nextest `--partition` or one job per prerequisite target), and
+the check named after the gate fails unless every part passed. A part job builds its tests once; a gate is split only
+where its tests take the time. A pull request that changes only `docs/` skips the code jobs, and a new push cancels
+the run for the superseded head (`docs/program/branch-protection.md`). Seven short
 gates start after `build-host-workspace`, whatever its result, so the first wave fits the free plan's 20 jobs.
 
 Required on every pull request:
@@ -746,7 +773,7 @@ these floors. `make coverage` still checks them when run by hand. The floors are
 | Scope | Line | Branch |
 | --- | --- | --- |
 | Whole workspace | 80% | 70% |
-| `echo-mcp-auth`, `echo-mcp-client`, `echo-agent-loop`, `echo-wyoming`, `echo-bridge` | 90% | 85% |
+| `echo-mcp-auth`, `echo-mcp-client`, `echo-wyoming`, `echo-bridge` | 90% | 85% |
 | `echo-contracts`, `echo-config`, `echo-screen-contract` | 95% | 90% |
 | Lines a pull request changes | 85% | — |
 
@@ -763,7 +790,7 @@ Nightly and on label, never on the pull request path:
 | Job | Trigger | What fails it |
 | --- | --- | --- |
 | `test-cloud` (T4) | Nightly, or the `cloud` label | A scenario under `--driver cloud` against GPT-Live and the Port OS pilot |
-| `mutants` | Nightly | `cargo-mutants` score below 70% on `echo-mcp-auth` and `echo-agent-loop` |
+| `mutants` | Nightly | `cargo-mutants` score below 70% on `echo-mcp-auth` |
 | `deps-fresh` | Weekly | `cargo-deny` against the latest advisory database |
 | `hassmic-upstream` | Weekly | `test-sim` against echo-dot-assist's latest `main`, so an upstream change shows before we move the pin |
 

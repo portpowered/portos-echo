@@ -102,13 +102,14 @@ The existing Companion measurements found a static Error pose encoded at 30 fps 
 
 ### Idle motion across artwork
 
-Author idle as a short gesture that starts and ends at the rest image, followed by a held pose.
+Author idle as a seamless periodic movement or a short gesture followed by a held pose.
 Choose the moving region and anchor per character: rotate a plush gently, keep the feet fixed
 for a breath, blink only the eye region, or move a procedural texture within its silhouette.
 Use one registered master or aligned pose images on the same canvas as the speaking stills.
 Keep the clock, background and native content outside the motion. Render the gesture at build
-time and encode the long hold with sparse timestamps in both codecs. The four initial editions
-use 18 frames over 12 seconds. The existing player can interrupt idle when listening begins.
+time and encode the long hold with sparse timestamps in both codecs. The four voice packs
+use 40 frames over five seconds for a continuous sleeping breath and four frames for the connecting wake gesture.
+The existing player can interrupt idle when listening begins.
 
 For future variation, let authors describe several neutral-ended gestures with a minimum rest
 interval and choose between them at gesture boundaries. Define a still-only reduced-motion

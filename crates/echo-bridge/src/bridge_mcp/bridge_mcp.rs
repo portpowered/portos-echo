@@ -12,41 +12,35 @@ mod bridge_token;
 
 use crate::Error;
 use crate::bridge_settings::openai_account::Account;
+use crate::bridge_world::GrantPort;
 pub use bridge_control::{Command, Prepared, parse};
 use bridge_presentation::Presentation;
 pub use bridge_settings::Settings;
 pub(crate) use bridge_token::Token;
+use echo_core_api::{GrantFailure, PortosCommand, PortosEvent};
 use echo_mcp_auth::{AuthClient, AuthError, GrantStatus};
 use std::{
-    collections::HashSet,
     net::SocketAddr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64},
     },
 };
 use tokio::{sync::mpsc, task::JoinHandle};
 
+/// The grant service. Its access fence (blocked, scope generation and denials,
+/// failure latches) lives in World behind `port`.
 pub(crate) struct Grant {
     client: AuthClient,
-    rejected: AtomicBool,
+    port: GrantPort,
     presentation: Presentation,
-    failed: AtomicBool,
     epoch: u64,
     started: tokio::time::Instant,
     trace: Mutex<crate::bridge_trace::Trace>,
-    trace_failed: AtomicBool,
     operation: AtomicU64,
     reloaded: AtomicBool,
-    scopes: Mutex<ScopeStatus>,
     operator: bridge_operations::Operator,
     screen_operation: Mutex<bridge_operations::ScreenOperation>,
-}
-
-#[derive(Default)]
-struct ScopeStatus {
-    generation: u64,
-    denials: HashSet<(String, &'static str)>,
 }
 
 impl Grant {
@@ -74,9 +68,27 @@ impl Grant {
         self.epoch.saturating_add(self.started.elapsed().as_secs())
     }
     fn reject(&self, message: &str) {
-        self.rejected.store(true, Ordering::Release);
+        self.block();
         if self.presentation.rejected(message).is_err() {
-            self.failed.store(true, Ordering::Release);
+            self.port.send(|grant| PortosEvent::Failed {
+                grant,
+                part: GrantFailure::Screen,
+            });
+        }
+    }
+
+    fn block(&self) {
+        self.port.send(|grant| PortosEvent::Block { grant });
+    }
+
+    /// The committed grant owns access again. A new link starts the next
+    /// scope generation; one that cannot start keeps the grant blocked.
+    fn admit(&self, new_link: bool) -> Result<(), AuthError> {
+        self.port.send(|grant| PortosEvent::Admit { grant, new_link });
+        if self.blocked() {
+            Err(AuthError::Storage)
+        } else {
+            Ok(())
         }
     }
 
@@ -108,19 +120,23 @@ impl Grant {
     }
 
     pub fn blocked(&self) -> bool {
-        self.rejected.load(Ordering::Acquire)
+        self.port.view().blocked
     }
 
-    pub fn scope_generation(&self) -> Result<u64, Error> {
-        self.scopes
-            .lock()
-            .map(|state| state.generation)
-            .map_err(|_| Error::Control)
+    pub fn scope_generation(&self) -> u64 {
+        self.port.view().scope_generation
     }
 
+    /// Record a tool scope Port OS denied, once per tool and scope in the
+    /// generation the call started in, while the grant is not blocked.
     pub fn scope_denied(&self, generation: u64, tool: &str, scope: &'static str) -> Result<(), Error> {
-        let mut state = self.scopes.lock().map_err(|_| Error::Control)?;
-        if state.generation == generation && !self.blocked() && state.denials.insert((tool.into(), scope)) {
+        let command = self.port.send(|grant| PortosEvent::ScopeDenied {
+            grant,
+            generation,
+            tool,
+            scope,
+        });
+        if command == Some(PortosCommand::RecordScopeDenial) {
             self.event(
                 "mcp.scope_insufficient",
                 serde_json::json!({"tool":tool,"missing_scope":scope}),
@@ -131,26 +147,21 @@ impl Grant {
     }
 
     pub fn health_status(&self) -> &'static str {
-        if self.blocked() || !self.client.has_grant() {
+        let view = self.port.view();
+        if view.blocked || !self.client.has_grant() {
             "unlinked"
-        } else if self.scopes.lock().is_ok_and(|state| !state.denials.is_empty()) {
+        } else if view.denials > 0 {
             "relink_for_scope"
         } else {
             "linked"
         }
     }
 
-    fn reset_scope_status(&self) -> Result<(), AuthError> {
-        let mut state = self.scopes.lock().map_err(|_| AuthError::Storage)?;
-        state.generation = state.generation.checked_add(1).ok_or(AuthError::Storage)?;
-        state.denials.clear();
-        Ok(())
-    }
-
     pub fn check(&self) -> Result<(), Error> {
-        if self.trace_failed.load(Ordering::Acquire) {
+        let view = self.port.view();
+        if view.trace_failed {
             Err(Error::Trace)
-        } else if self.failed.load(Ordering::Acquire) {
+        } else if view.screen_failed {
             Err(Error::Screen)
         } else {
             Ok(())
@@ -166,6 +177,7 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
+    #[cfg(test)]
     pub async fn open(
         settings: Settings,
         presentation: Presentation,
@@ -184,6 +196,7 @@ impl Runtime {
     ) -> Result<Self, Error> {
         let mut trace = trace;
         let client = open_client(&settings, epoch, &mut trace).await?;
+        let port = GrantPort::open(trace.world()).ok_or(Error::Control)?;
         let token = bridge_control::pairing(&settings.pairing_file)?;
         let listener = tokio::net::TcpListener::bind(settings.listen)
             .await
@@ -193,9 +206,8 @@ impl Runtime {
         let operator = bridge_operations::Operator::new(send);
         let grant = Arc::new(Grant {
             client,
-            rejected: AtomicBool::new(false),
+            port,
             presentation,
-            failed: AtomicBool::new(false),
             epoch: match epoch {
                 Some(epoch) => epoch,
                 None => echo_core_api::Clock::now(&echo_core_api::SystemClock)
@@ -206,10 +218,8 @@ impl Runtime {
             },
             started: tokio::time::Instant::now(),
             trace: Mutex::new(trace),
-            trace_failed: AtomicBool::new(false),
             operation: AtomicU64::new(0),
             reloaded: AtomicBool::new(true),
-            scopes: Mutex::default(),
             operator: operator.clone(),
             screen_operation: Mutex::default(),
         });

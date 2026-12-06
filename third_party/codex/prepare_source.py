@@ -1,13 +1,15 @@
 """Prepare an official Codex release checkout for the Android ARMv7 build.
 
-These steps replace the release-specific patch files 0001, 0002 and 0004. Each
-finds its place by content, so it applies to whichever release the build
-selected, and each stops the build when its anchor is gone. ADR 0028 rules:
-external locked dependencies are preserved, mode constants are only widened
-losslessly, and no filesystem behaviour changes.
+These steps replace the retired release-specific patch files 0001, 0002 and
+the first 0004. Each finds its place by content, so it applies to whichever
+release the build selected, and each stops the build when its anchor is gone.
+ADR 0028 rules: external locked dependencies are preserved, mode constants are
+only widened losslessly, and no filesystem behaviour changes.
 
 Embedded preparation also versions private Cargo paths so the combined
-workspace can keep denying wildcard dependency requirements.
+workspace can keep denying wildcard dependency requirements, and applies the
+patch files EMBEDDED_PATCHES names with `git apply`, which refuses a patch
+whose context moved.
 
     prepare_source.py <codex checkout>
     prepare_source.py --embed <codex checkout>
@@ -18,6 +20,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 
@@ -36,6 +39,9 @@ MXC_CALL = re.compile(r"^([ \t]*)crate::mxc_engine::run::\w+\(.*\);$")
 FUNCTION = re.compile(r"^(?:pub(?:\([a-z]+\))? )?(?:async )?fn ")
 PRIVATE_PATH = re.compile(r'(?P<key>\bpath\s*=\s*)"(?P<path>[^"\n]+)"')
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+PATCHES = Path(__file__).resolve().parent / "patches"
+# Applied to the embedded source only, in order.
+EMBEDDED_PATCHES = ("0004-direct-web-run-literature-search.patch",)
 
 
 class PrepareError(Exception):
@@ -282,6 +288,30 @@ def gate_code_mode_wrappers(workspace):
     return path, text.replace(anchor, gated)
 
 
+def linux_platform_probe(root):
+    """Keep the locked os_info API and detect platform metadata without forking."""
+    path = root / "os-info/src/linux/mod.rs"
+    text = path.read_text(encoding="utf-8")
+    replacements = (
+        ("mod lsb_release;\n", ""),
+        ("use crate::{architecture, bitness, Info, Type};", "use crate::{Bitness, Info, Type};"),
+        ("lsb_release::get()\n        .or_else(file_release::get)", "file_release::get()"),
+        ("info.bitness = bitness::get();", """info.bitness = if usize::BITS == 64 {
+        Bitness::X64
+    } else {
+        Bitness::X32
+    };"""),
+        ("info.architecture = architecture::get();", """info.architecture = nix::sys::utsname::uname()
+        .ok()
+        .and_then(|value| value.machine().to_str().map(str::to_owned));"""),
+    )
+    for original, prepared in replacements:
+        if text.count(original) != 1:
+            raise PrepareError("os_info Linux platform probe anchor changed")
+        text = text.replace(original, prepared)
+    return path, text
+
+
 def embedded_declaration_reader(workspace):
     """Project a speculative step through Codex's own router and serializers."""
     additions = (
@@ -326,6 +356,48 @@ def embedded_declaration_reader(workspace):
             raise PrepareError(f"embedded declaration reader anchor must occur exactly once in {relative}")
         replacement = anchor + method if anchor.endswith("\n") else method + anchor
         yield path, text.replace(anchor, replacement)
+
+
+def embedded_realtime_shutdown(workspace, sources):
+    """Cancel provider setup before thread shutdown waits on its submission queue."""
+    replacements = (
+        ("core/src/codex_thread.rs",
+         "    pub async fn shutdown_and_wait(&self) -> CodexResult<()> {\n",
+         "    pub async fn shutdown_and_wait(&self) -> CodexResult<()> {\n"
+         "        self.session.conversation.echo_thread_shutdown.cancel();\n"),
+        ("core/src/realtime_conversation.rs",
+         "    recovery_required: AtomicBool,\n",
+         "    recovery_required: AtomicBool,\n    pub(crate) echo_thread_shutdown: CancellationToken,\n"),
+        ("core/src/realtime_conversation.rs",
+         "            recovery_required: AtomicBool::new(false),\n",
+         "            recovery_required: AtomicBool::new(false),\n"
+         "            echo_thread_shutdown: CancellationToken::new(),\n"),
+        ("core/src/realtime_conversation.rs",
+         "    let prepared_start = match prepare_realtime_start(sess, params).await {\n",
+         "    let shutdown = &sess.conversation.echo_thread_shutdown;\n"
+         "    let preparation = prepare_realtime_start(sess, params).or_cancel(shutdown).await?;\n"
+         "    let mut prepared_start = match preparation {\n"),
+        ("core/src/realtime_conversation.rs",
+         "    if let Err(err) = handle_start_inner(sess, &sub_id, prepared_start).await {\n",
+         "    prepared_start.attachment_control.token = shutdown.child_token();\n"
+         "    if let Err(err) = handle_start_inner(sess, &sub_id, prepared_start).await {\n"),
+    )
+    for relative, anchor, replacement in replacements:
+        path = workspace / relative
+        text = sources[path] if path in sources else path.read_text(encoding="utf-8")
+        if text.count(anchor) != 1:
+            raise PrepareError(f"embedded realtime shutdown anchor must occur exactly once in {relative}")
+        sources[path] = text.replace(anchor, replacement)
+
+
+def embedded_patches(root, check):
+    """Check, or apply, the embedded patch files at the checkout root."""
+    for name in EMBEDDED_PATCHES:
+        command = ["git", "-c", "core.autocrlf=false", "-C", str(root), "apply", "-p1"]
+        result = subprocess.run([*command, *(["--check"] if check else []), str(PATCHES / name)],
+                                capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            raise PrepareError(f"embedded patch {name} does not apply")
 
 
 def gate_mxc(sdk):
@@ -400,13 +472,18 @@ def main(arguments):
     manifest = vendor_openssl(root)
     modes, widened = widen_modes(root)
     manifests = embedded_manifests(root / "codex-rs", version, lock[1], manifest) if embedded else (manifest,)
-    embedded_sources = (
-        (gate_code_mode_wrappers(root / "codex-rs"), *embedded_declaration_reader(root / "codex-rs"))
-        if embedded else ()
-    )
+    embedded_sources = {}
+    if embedded:
+        workspace = root / "codex-rs"
+        embedded_sources.update((linux_platform_probe(root), gate_code_mode_wrappers(workspace)))
+        embedded_sources.update(embedded_declaration_reader(workspace))
+        embedded_realtime_shutdown(workspace, embedded_sources)
+        embedded_patches(root, check=True)
     # Nothing is written unless every step found its anchor.
-    for path, text in (lock, modes, *manifests, *embedded_sources):
+    for path, text in (lock, modes, *manifests, *embedded_sources.items()):
         path.write_text(text, encoding="utf-8")
+    if embedded:
+        embedded_patches(root, check=False)
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")
 
 

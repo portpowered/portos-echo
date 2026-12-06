@@ -153,6 +153,31 @@ impl Android {
         .map(drop)
     }
 
+    /// Restarts a running init service: init stops it and starts it again from
+    /// its fixed command, so it runs the file that path names now.
+    pub(super) fn restart(&mut self, name: &'static str) -> Result<()> {
+        self.control("ctl.restart", name, Service::Running)
+    }
+
+    /// Sends one init control message and waits for the service to report `state`.
+    fn control(&mut self, action: &str, name: &'static str, state: Service) -> Result<()> {
+        let _output = self.command(
+            Path::new("/system/bin/setprop"),
+            &[Path::new(action), Path::new(name)],
+            1024,
+            DEADLINE,
+            "change legacy init service",
+        )?;
+        let deadline = SystemClock.now().monotonic + DEADLINE;
+        while SystemClock.now().monotonic < deadline {
+            if self.service(name) == Ok(state) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("legacy init service did not settle")
+    }
+
     fn property(&self, key: &str) -> Result<String> {
         let value = self.command(
             Path::new("/system/bin/getprop"),
@@ -246,21 +271,7 @@ impl System for Android {
             Service::Stopped => "ctl.stop",
             Service::Absent => return Err("cannot change missing init service"),
         };
-        let _output = self.command(
-            Path::new("/system/bin/setprop"),
-            &[Path::new(action), Path::new(name)],
-            1024,
-            DEADLINE,
-            "change legacy init service",
-        )?;
-        let deadline = SystemClock.now().monotonic + DEADLINE;
-        while SystemClock.now().monotonic < deadline {
-            if self.service(name) == Ok(state) {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        Err("legacy init service did not settle")
+        self.control(action, name, state)
     }
 
     fn stop_fork_tree(&mut self) -> Result<()> {

@@ -16,5 +16,4 @@ schemars = "1"
 portos-types.workspace = true
 
 [dev-dependencies]
-trybuild = "1"
 proptest = { version = "1", default-features = false, features = ["std"] }

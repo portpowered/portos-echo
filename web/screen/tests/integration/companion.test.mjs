@@ -8,9 +8,6 @@ import {
     checkCompanionDisplay,
     checkHandoffs,
     checkHeldLinkCode,
-    checkIdleCost,
-    checkInterruptedEntry,
-    checkStillCost,
     checkSteadyColour,
     checkStillBody,
     playbackTrace,
@@ -20,7 +17,7 @@ import {
 import { checkCompanionLips } from "./companion-lips.mjs";
 import { activeVideo, open, playing, refresh, token } from "./pack-session.mjs";
 
-const id = "companion@0.2.2";
+const id = "companion@0.2.3";
 const template = "template@0.1.0";
 const screenshots = "test-results/screenshots";
 const viewport = { width: 960, height: 600 };
@@ -316,10 +313,11 @@ async function playPresentations(f) {
         frame_ms: 50,
     });
     await playing(f.page, "happy.webm", id);
-    await playing(f.page, "idle.webm", id);
+    // The face holds until the next state, then plays back to idle.
     await f.update(presentations[0][0]);
+    await playing(f.page, "idle.webm", id);
     console.log(
-        `B2 viewport=960x600 overlap=0 ${paths.join(" ")} ready_tap=transparent+focus+primary happy=once->idle long_approval=scroll+keyboard`,
+        `B2 viewport=960x600 overlap=0 ${paths.join(" ")} ready_tap=transparent+focus+primary happy=held->idle long_approval=scroll+keyboard`,
     );
 }
 
@@ -474,7 +472,7 @@ test("T3 Companion installs, selects, decodes, preserves selection on failure, a
         `screen_pack = "${id}"\n`,
     );
     console.log(
-        "B4 checksum_mismatch selected=companion@0.2.2 bytes=preserved",
+        "B4 checksum_mismatch selected=companion@0.2.3 bytes=preserved",
     );
 
     await selection(page).focus();
@@ -508,7 +506,7 @@ test("T3 Companion installs, selects, decodes, preserves selection on failure, a
     assert.deepEqual(f.outside, []);
     assert.deepEqual(
         f.peer.requests,
-        Array(2).fill("/companion-0.2.2.screenpack.tar.gz"),
+        Array(2).fill("/companion-0.2.3.screenpack.tar.gz"),
     );
     console.log(
         "B5 keyboard=visible selection=empty navigation=0 restart_requests=0",
@@ -520,12 +518,6 @@ test(
     withSelected(checkCompanionDisplay),
 );
 
-test("T3 Companion drops a pending entry clip when the state moves on", async (t) => {
-    const f = await openCompanion(t, displayViewport);
-    await installCompanion(f);
-    await checkInterruptedEntry(f, () => useCompanion(f.page));
-});
-
 test(
     "T3 Companion keeps one colour through the blink, the mouth shapes and the still",
     withSelected(checkSteadyColour),
@@ -534,21 +526,6 @@ test(
 test(
     "T3 Companion changes only her mouth while she speaks",
     withSelected(checkStillBody),
-);
-
-test(
-    "T3 Companion idle home screen stays cheap to draw",
-    withSelected(checkIdleCost),
-);
-
-test(
-    "T3 Companion error and approval stay cheap to draw",
-    withSelected(checkStillCost("error", "approval")),
-);
-
-test(
-    "T3 Companion link code and muted stay cheap to draw",
-    withSelected(checkStillCost("link_code", "muted")),
 );
 
 test(

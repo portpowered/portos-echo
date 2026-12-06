@@ -108,7 +108,7 @@ impl Fixture {
 async fn t3_settings_host_http_sparse_merge_validation_permissions_and_base_preservation() {
     let fixture = Fixture::open().await;
     let original = fixture.snapshot().await;
-    assert_eq!(original.settings.codex.voice, "cove");
+    assert_eq!(original.settings.codex.voice, "default");
     assert_eq!(original.prompts.voice, echo_config::LIVE_INSTRUCTIONS);
     assert!(!original.restart_pending);
     assert_eq!(
@@ -121,55 +121,56 @@ async fn t3_settings_host_http_sparse_merge_validation_permissions_and_base_pres
     );
     invalid_save_retains_file(&fixture).await;
     assert_eq!(
-        fixture.patch(serde_json::json!({"codex":{"voice":"maple"}})).await.0,
+        fixture
+            .patch(serde_json::json!({"agent":{"daily_request_cap":"7"}}))
+            .await
+            .0,
         StatusCode::OK
     );
     let snapshot = fixture.snapshot().await;
     assert_eq!(snapshot.settings.agent.max_tool_calls, 4);
-    assert_eq!(snapshot.settings.codex.voice, "maple");
+    assert_eq!(snapshot.settings.agent.daily_request_cap.as_str(), "7");
+    assert_eq!(snapshot.settings.codex.voice, "default");
     assert!(snapshot.restart_pending);
     assert_eq!(snapshot.settings.voice, original.settings.voice);
     assert_eq!(snapshot.link_status, LinkStatusV1::Unconfigured);
     assert_eq!(snapshot.bridge_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(
-        snapshot.allowed_voices,
-        echo_config::realtime_voices().collect::<Vec<_>>()
-    );
+    assert_eq!(snapshot.allowed_voices, ["default"]);
     assert_eq!(
         fs::read_to_string(fixture.root.path().join("bridge.toml")).unwrap(),
         BASE
     );
     let overlay = fs::read_to_string(fixture.path("settings.toml")).unwrap();
-    assert_eq!(overlay, "[agent]\nmax_tool_calls = 4\n\n[codex]\nvoice = \"maple\"\n");
+    assert_eq!(overlay, "[agent]\ndaily_request_cap = 7\nmax_tool_calls = 4\n");
     owner_only(&fixture.path("settings.toml"));
     fixture.close().await;
 }
 
-/// The app server refuses a v2-only voice for the v3 start, so a save never stores one.
+/// Owner, 2026-12-04: the call speaks with the `ChatGPT` account's voice. The base
+/// names `live.voice`, yet Settings offers and accepts only `default`.
 #[tokio::test]
-async fn t3_settings_host_http_refuses_a_voice_the_v3_start_rejects() {
+async fn t3_settings_host_http_offers_and_accepts_only_the_account_voice() {
     let fixture = Fixture::open().await;
-    assert_eq!(
-        fixture.snapshot().await.allowed_voices,
-        [
-            "default", "arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale"
-        ]
-    );
-    for voice in ["alloy", "cedar"] {
+    assert_eq!(fixture.snapshot().await.allowed_voices, ["default"]);
+    for voice in ["cove", "maple", "alloy"] {
         assert_eq!(
             fixture.patch(serde_json::json!({"codex":{"voice":voice}})).await,
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 serde_json::json!({
                     "version":1,
-                    "message":"codex.voice: not supported by the v3 realtime version; choose default or a listed voice"
+                    "message":"codex.voice: the ChatGPT account's voice applies; only default is accepted"
                 })
             )
         );
     }
+    assert_eq!(
+        fixture.patch(serde_json::json!({"codex":{"voice":"default"}})).await,
+        (StatusCode::OK, serde_json::json!({"version":1,"restart_pending":false}))
+    );
     assert!(!fixture.path("settings.toml").exists());
     let snapshot = fixture.snapshot().await;
-    assert_eq!(snapshot.settings.codex.voice, "cove");
+    assert_eq!(snapshot.settings.codex.voice, "default");
     assert!(!snapshot.restart_pending);
     fixture.close().await;
 }
@@ -219,7 +220,7 @@ async fn t3_settings_host_http_guards_do_not_write_and_invalid_values_do_not_lea
     for (fields, message) in [
         (
             serde_json::json!({"codex":{"voice":"SYNTHETIC_VALUE\n\u{8a9e}"}}),
-            "codex.voice: expected default or a realtime voice name",
+            "codex.voice: the ChatGPT account's voice applies; only default is accepted",
         ),
         (
             serde_json::json!({"agent":{"daily_request_cap":"9223372036854775808"}}),
@@ -401,12 +402,13 @@ async fn t3_settings_v2_http_failed_rename_retains_effective_and_v1_shape() {
     let v1 = fixture.snapshot().await;
     let url = fixture.url("/settings/v2");
     let before = snapshot_v2(&fixture, &url).await;
-    assert_eq!(before["settings"]["codex"]["delegate_speed"], "standard");
+    // Unset in the fixture: the default tier.
+    assert_eq!(before["settings"]["codex"]["delegate_speed"], "ultrafast");
     let base = fixture.root.path().join("bridge.toml");
     let original_base = fs::read(&base).unwrap();
     let path = fixture.path("settings.toml");
     fs::create_dir(&path).unwrap();
-    let fields = json!({"version":2,"settings":{"codex":{"web_search":"cached","delegate_model":"synthetic-runner","delegate_speed":"ultrafast"},"agent":{"daily_request_cap":"6","max_tool_calls":6,"task_deadline_seconds":45}}});
+    let fields = json!({"version":2,"settings":{"codex":{"web_search":"cached","delegate_model":"synthetic-runner","delegate_speed":"fast"},"agent":{"daily_request_cap":"6","max_tool_calls":6,"task_deadline_seconds":45}}});
     let response = fixture.client.patch(&url).json(&fields).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let body: Value = response.json().await.unwrap();
@@ -425,7 +427,7 @@ async fn t3_settings_v2_http_failed_rename_retains_effective_and_v1_shape() {
         json!({"version":2,"restart_pending":true})
     );
     let data = snapshot_v2(&fixture, &url).await;
-    assert_eq!(data["settings"]["codex"]["delegate_speed"], "ultrafast");
+    assert_eq!(data["settings"]["codex"]["delegate_speed"], "fast");
     assert_eq!(data["restart_pending"], true);
     assert_eq!(data["settings"]["agent"], json!({"daily_request_cap":"6"}));
     assert_eq!(data["settings"]["codex"]["delegate_model"], "synthetic-runner");

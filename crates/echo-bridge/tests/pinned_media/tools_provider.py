@@ -6,11 +6,10 @@ import sys
 import threading
 from copy import deepcopy
 
-# Built-in tools the bridge disables in every thread (echo-codex ThreadSettings):
-# command execution, images, planning, synchronous user input and sub-agents.
+# Off without the exec role (echo-codex ThreadSettings): command execution and
+# images run only there; planning is off in Codex's defaults too (B2).
 SWITCHED_OFF = ('shell', 'shell_command', 'local_shell', 'exec_command', 'unified_exec', 'write_stdin',
-                'view_image', 'update_plan', 'request_user_input', 'spawn_agent', 'send_message',
-                'wait_agent', 'close_agent', 'resume_agent')
+                'view_image', 'update_plan')
 
 
 def exact(connection, count):
@@ -46,14 +45,26 @@ class Reserved(AssertionError):
         self.name = name
 
 
-def reserves_web_run(model):
-    """gpt-6.2-* reserve web.run and the live backend refuses a direct
-    declaration of it (HTTP 400, measured with Codex 0.171.0, 2026-11-21).
-    gpt-6.1-sol, the bridge's default delegated model, accepts it and searches."""
-    return model.startswith('gpt-6.2-')
+def lower_bounds(expected):
+    """The app server drops numeric bounds while lowering a bridge schema."""
+    for tool in expected:
+        if tool['name'] == 'extend_session':
+            tool['parameters']['properties']['seconds'].pop('minimum')
+        if tool['name'] == 'show_emotion':
+            for bound in ('minimum', 'maximum'):
+                tool['parameters']['properties']['duration_ms'].pop(bound)
+
+
+def reserves_web_run(declaration):
+    """The live backend refuses a direct web.run that carries literature_search_query
+    (HTTP 400 "web.run is reserved"; gpt-6.2-sol, Codex 0.174.0, measured 2026-12-05).
+    The same declaration without that field is accepted and searches."""
+    return 'literature_search_query' in declaration['parameters']['properties']
 
 
 class Delegation:
+    switched_off = SWITCHED_OFF
+
     def __init__(self, tools, negative, exhausted=False, model="gpt-5.4", web_search="live",
                  identity=None, history=()):
         self.tools = tools
@@ -107,9 +118,7 @@ class Delegation:
         # It also drops numeric minimum while lowering JSON schema to its
         # tool-schema type. Assert that measured representation exactly.
         expected[1]['parameters']['properties']['ms'].pop('minimum')
-        for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+        lower_bounds(expected)
         return self.check_tools(body, expected)
 
     def respond(self, body):
@@ -145,7 +154,13 @@ class Delegation:
             search = {'type': 'web_search', 'external_web_access': self.web_search == 'live'}
             hosted = [search]
         if not self.native:
-            assert body['tools'] == expected + hosted, 'model exposed tools beyond exact dynamic catalog: ' + json.dumps(body['tools'])
+            # The bridge's catalog exactly and in order, then search; Codex's own defaults may sit beside it (B2).
+            tools = body['tools']
+            local = [tool for tool in tools if tool.get('name') in {tool['name'] for tool in expected}]
+            assert local == expected and tools[len(tools) - len(hosted):] == hosted, 'catalog mismatch: ' + json.dumps(tools)
+            names = {nested['name'] for tool in tools for nested in tool.get('tools', [tool]) if 'name' in nested}
+            refused = sorted(names & set(self.switched_off))
+            assert not refused, 'a tool the bridge switches off reached the model: ' + json.dumps(refused)
             return [tool['name'] for tool in expected]
         assert 'tools' not in body, 'unexpected conventional native tools field'
         assert not any(item.get('additional_tools') for item in body['input']), 'unexpected hosted native tools'
@@ -156,7 +171,7 @@ class Delegation:
         # The bridge's catalog and, while search is on, the app server's
         # web.run extension are declared directly: web.run is the only search
         # path for a code-mode-only model on the Echo, which has no code-mode
-        # host for `exec`. A model that reserves web.run refuses the turn.
+        # host for `exec`. A web.run the backend reserves refuses the turn.
         names = [namespace['name'] + '.' + tool['name']
                  for namespace in namespaces for tool in namespace['tools']]
         description = namespaces[0]['tools'][0]['description']
@@ -171,17 +186,17 @@ class Delegation:
                      for tool in namespace['tools']]
         direct = [tool for tool in functions if 'functions.' + tool['name'] in declared]
         assert direct == expected, 'native direct catalog mismatch: ' + json.dumps(direct)
-        if 'web.run' in names and reserves_web_run(self.model):
+        self.native_declarations = {namespace['name'] + '.' + tool['name']: tool
+                                    for namespace in namespaces for tool in namespace['tools']}
+        if 'web.run' in names and reserves_web_run(self.native_declarations['web.run']):
             raise Reserved('web.run')
         # Search follows the bridge's own setting in both directions.
         assert ('web.run' in names) == (self.web_search != 'disabled'), 'direct search mismatch: ' + json.dumps(names)
         # What the bridge switches off stays off, whatever else a release adds.
-        refused = sorted(set(names) & {'functions.' + name for name in SWITCHED_OFF})
+        refused = sorted(set(names) & {'functions.' + name for name in self.switched_off})
         assert not refused, 'a tool the bridge switches off reached the model: ' + json.dumps(refused)
         self.native_catalog = {'tools': names, 'nested': nested,
                                'extras': [name for name in names if name not in declared + ['web.run']]}
-        self.native_declarations = {namespace['name'] + '.' + tool['name']: tool
-                                    for namespace in namespaces for tool in namespace['tools']}
         return declared + (['web.run'] if self.web_search != 'disabled' else [])
 
     def check_output(self, output):
@@ -257,17 +272,23 @@ class RunnerSkills(Delegation):
 
     mcp_content = [{'type': 'text', 'text': 'MCP delivered brief.'}]
 
-    def __init__(self, tools, mcp):
+    def __init__(self, tools, enabled, mcp):
         super().__init__(tools, False, model='gpt-6.1-sol', web_search='disabled', identity='runner-skills')
         self.prompt = 'Fixture delegation runner-skills. Check brief, unused, unlisted, and malformed arguments.'
         self.reply = 'Finished checking the enabled skill.'
         self.mcp = mcp
         self.mcp_calls = []
+        self.runner_prompt = None
         if mcp:
             self.names = ('brief', 'malformed')
             self.expected = (self.mcp_content, 'tool request refused')
             self.prompt = 'Fixture delegation runner-skills. Try the configured MCP reader and malformed arguments.'
             self.reply = 'Finished checking the MCP reader.'
+        elif not enabled:
+            self.names = ()
+            self.expected = ()
+            self.prompt = 'Fixture delegation runner-skills. Reply without calling a skill.'
+            self.reply = 'No skill was requested.'
 
     def mcp_response(self, request):
         assert self.mcp is not None and request['jsonrpc'] == '2.0'
@@ -287,11 +308,10 @@ class RunnerSkills(Delegation):
 
     def respond(self, body):
         assert body['model'] == self.model
+        self.runner_prompt = runner_prompt(body, self.runner_prompt)
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
-        for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+        lower_bounds(expected)
         tools = self.check_tools(body, expected)
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
@@ -320,7 +340,8 @@ class RunnerSkills(Delegation):
         self.appends.append(self.identity)
 
     def snapshot(self):
-        return {**super().snapshot(), 'skill_outputs': self.outputs, 'mcp_calls': self.mcp_calls}
+        return {**super().snapshot(), 'skill_outputs': self.outputs, 'mcp_calls': self.mcp_calls,
+                'runner_prompt': self.runner_prompt}
 
 
 class EndCall(Delegation):
@@ -331,16 +352,16 @@ class EndCall(Delegation):
         self.call_id = 'end-call-end_session'
         self.prompt = 'Fixture delegation end-call. The user said: thanks, that is all, please end the call now.'
         self.reply = 'Ending the call now.'
+        self.runner_prompt = None
         # The turn keeps running after end_session's result until released.
         self.held = threading.Event()
 
     def respond(self, body):
         assert body['model'] == self.model
+        self.runner_prompt = runner_prompt(body, self.runner_prompt)
         expected = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
                      'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in self.tools]
-        for tool in expected:
-            if tool['name'] == 'extend_session':
-                tool['parameters']['properties']['seconds'].pop('minimum')
+        lower_bounds(expected)
         tools = self.check_tools(body, expected)
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
@@ -351,6 +372,7 @@ class EndCall(Delegation):
                     'name': 'end_session', 'arguments': '{}', 'status': 'completed'}
         else:
             assert outputs[0]['call_id'] == self.call_id, 'wrong end_session call ID'
+            assert json.loads(outputs[0]['output']) == {'ending_after_reply': True}
             item = {'type': 'message', 'id': 'msg-end', 'role': 'assistant', 'status': 'completed',
                     'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
         self.models.append({'tools': tools, 'outputs': index})
@@ -363,7 +385,46 @@ class EndCall(Delegation):
         self.appends.append(self.identity)
 
     def snapshot(self):
-        return {**super().snapshot(), 'end_outputs': self.outputs}
+        return {**super().snapshot(), 'end_outputs': self.outputs, 'runner_prompt': self.runner_prompt}
+
+
+def runner_prompt(body, previous):
+    prompt = body.get('instructions')
+    if prompt is None:
+        messages = [item for item in body['input']
+                    if item.get('type') == 'message' and item.get('role') == 'developer' and item.get('content')]
+        assert messages, 'missing runner developer message'
+        prompt = messages[0]['content'][0]['text']
+    assert previous is None or prompt == previous, 'runner prompt changed across model requests'
+    return prompt
+
+
+class DelegateSpeed(Delegation):
+    def __init__(self):
+        super().__init__([], False, model='gpt-6-sol', identity='delegate-speed')
+        self.reply = 'The requested speed was observed.'
+
+    def respond(self, body):
+        assert not self.models, 'delegate speed request was repeated'
+        self.models.append({'model': body['model'], 'service_tier': body.get('service_tier'),
+                            'reasoning': body['reasoning'], 'runner_prompt': runner_prompt(body, None)})
+        return stream('delegate-speed', [{'type': 'message', 'id': 'msg-speed', 'role': 'assistant',
+                      'status': 'completed', 'content': [{'type': 'output_text', 'text': self.reply,
+                      'annotations': []}]}])
+
+    def append(self, value):
+        assert not self.appends and len(self.models) == 1
+        assert value['delegation_item_id'] == self.identity
+        assert value['content'] == [{'type': 'input_text', 'text': self.reply}]
+        self.appends.append(self.identity)
+
+
+class SettingsTurn(DelegateSpeed):
+    def __init__(self):
+        super().__init__()
+        self.identity = 'settings-turn'
+        self.prompt = 'Fixture delegation settings-turn. Finish the held turn.'
+        self.release = threading.Event()
 
 
 class NativeExtras(Delegation):

@@ -43,3 +43,33 @@ export function playAll(node: ParentNode): boolean {
         }
     return played;
 }
+
+/**
+ * A basic `<video>` or `<audio>` under `node` reports as WebVideo does:
+ * "playing" once per play-through and "ended" when it ends, so the bridge
+ * can close the surface shortly after (design 4.4). Media events do not
+ * bubble; the capture phase sees them.
+ */
+export function watch(
+    node: HTMLElement,
+    report: (state: string) => void,
+): void {
+    const reported = new WeakSet<EventTarget>();
+    node.addEventListener(
+        "playing",
+        (event) => {
+            if (!event.target || reported.has(event.target)) return;
+            reported.add(event.target);
+            report("playing");
+        },
+        true,
+    );
+    node.addEventListener(
+        "ended",
+        (event) => {
+            if (!event.target || !reported.delete(event.target)) return;
+            report("ended");
+        },
+        true,
+    );
+}

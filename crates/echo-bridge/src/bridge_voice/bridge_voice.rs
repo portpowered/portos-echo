@@ -50,10 +50,12 @@ pub use voice_session::{
     ConversationOptions, SessionNotice, SessionOptions, conversation, open_conversation, tool_conversation,
 };
 pub use voice_tools::RunnerSkills;
-#[cfg(feature = "codex-embed")]
 pub(crate) fn default_session_catalog() -> Result<echo_delegation::codex_dispatch::Catalog, crate::Error> {
     voice_tools::session_catalog(Vec::new(), &[])
 }
+#[cfg(test)]
+pub(crate) use voice_tools::Art;
+pub(crate) use voice_tools::Faces;
 pub(crate) use voice_tools::normalize_skill_arguments;
 #[cfg(test)]
 mod voice_tests;
@@ -87,6 +89,14 @@ pub trait VoicePort {
     }
     fn end_remote(&mut self) -> impl Future<Output = Result<(), Error>> {
         self.flush_session_answer()
+    }
+    /// A connection's sign-in waits for the phone: an idle session stays open.
+    fn connect_waiting(&self) -> bool {
+        false
+    }
+    /// The call is ending: end a waiting sign-in without the call's IO.
+    fn finish_connections(&mut self) -> impl Future<Output = ()> {
+        std::future::ready(())
     }
     /// # Errors
     /// The call must be active and the bounded media sender available.
@@ -334,6 +344,7 @@ async fn step<E: LinkEvents>(
             }
             Ok(())
         },
+        () = voice_listen::until(source.silence_due()) => source.send_silence(port),
         event = port.next() => media(event?, port, source, observe).await,
         frame = source.reply.stage(allow_fade), if pending.is_none() && source.playable() => {
             *pending = frame;
@@ -439,7 +450,10 @@ async fn media(
             session_tools::answer(request, &source.controller, observe)?;
             voice_listen::end_if_ended(port, source).await
         }
-        (Some(Event::Other | Event::ReplyHandoff(_)), _) => Ok(()),
+        // The tool session hands connection traffic to its owner first.
+        (Some(Event::Other | Event::ReplyHandoff(_) | Event::ConnectLogin { .. } | Event::ConnectionReply(_)), _) => {
+            Ok(())
+        }
         (Some(Event::Closed | Event::Tool { .. }), _) | (None, None) => Err(Error::Unavailable),
     }
 }

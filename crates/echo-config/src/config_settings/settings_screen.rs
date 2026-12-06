@@ -1,14 +1,17 @@
-//! The `[screen]` caption leaves the Settings overlay may carry.
+//! The `[screen]` leaves the Settings overlay may carry: the captions and the
+//! clock.
 use crate::{CaptionReadings, ScreenConfig};
 use std::collections::BTreeMap;
 
 const SECTION: &str = "screen";
 
-/// Sparse caption edits; both apply when the bridge restarts.
+/// Sparse screen edits. The captions apply when the bridge restarts; the
+/// screen shows or hides the clock at once.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SettingsScreen {
     pub captions: Option<bool>,
     pub caption_readings: Option<CaptionReadings>,
+    pub clock: Option<bool>,
 }
 
 impl SettingsScreen {
@@ -19,12 +22,16 @@ impl SettingsScreen {
         if let Some(readings) = self.caption_readings {
             screen.caption_readings = readings;
         }
+        if let Some(clock) = self.clock {
+            screen.clock = clock;
+        }
     }
 
     pub(super) fn merge(&self, patch: &Self) -> Self {
         Self {
             captions: patch.captions.or(self.captions),
             caption_readings: patch.caption_readings.or(self.caption_readings),
+            clock: patch.clock.or(self.clock),
         }
     }
 
@@ -37,6 +44,9 @@ impl SettingsScreen {
                 .entry(SECTION)
                 .or_default()
                 .insert("caption_readings", readings.as_str().into());
+        }
+        if let Some(clock) = self.clock {
+            tables.entry(SECTION).or_default().insert("clock", clock.into());
         }
     }
 }

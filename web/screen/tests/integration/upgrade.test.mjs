@@ -240,6 +240,12 @@ test("refused: a stream the restarting bridge answered with an error opens again
     await until(() => bridge.refused === 3, "the bridge refuses once more");
     await page.locator('[data-ui-state="speaking"]').waitFor();
     await until(() => streams.size === 1, `${streams.size} streams open`);
+    // The page was already speaking, and the bridge counts the stream before
+    // the browser's open event clears the line: wait on the line itself.
+    await page
+        .getByRole("status")
+        .and(page.locator(":empty"))
+        .waitFor({ state: "attached" });
     assert.equal(await status(), "");
     assert.ok(Date.now() - again < 2900, "the reopen delay started over");
     console.log(

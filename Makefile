@@ -4,6 +4,8 @@ SHELL := sh
 COVERAGE_BASE ?= origin/main
 # Select the bridge feature for the Rust quality and simulation entry points.
 ECHO_FEATURE_ARGS = $(if $(strip $(ECHO_CARGO_FEATURES)),--features "$(ECHO_CARGO_FEATURES)")
+# Audit each shipped graph independently. On Windows only echo-setup ships.
+ECHO_DENY_TARGETS = $(or $(strip $(ECHO_DENY_TARGET)),x86_64-unknown-linux-gnu armv7-linux-androideabi x86_64-pc-windows-gnu x86_64-pc-windows-msvc)
 
 .PHONY: fmt-check lint-shape lint lint-rust lint-deps lint-rules lint-scripts-web lint-docs lint-docs-online lint-ci-parity lint-self-tests test-unit test-contract test-sim test-sim-suites test-sim-host test-concurrency coverage deps-fresh build-host ci
 .NOTPARALLEL: lint ci
@@ -23,10 +25,10 @@ lint-rust:
 
 lint-deps:
 	cargo xtask lint-deps
-	cargo deny --offline --locked $(if $(ECHO_DENY_TARGET),--target $(ECHO_DENY_TARGET)) $(ECHO_FEATURE_ARGS) check
+	for target in $(ECHO_DENY_TARGETS); do cargo deny --offline --locked --target "$$target" $(ECHO_FEATURE_ARGS) check || exit "$$?"; done
 
 lint-rules:
-	cargo xtask lint-rules && python scripts/lint_secrets.py
+	cargo xtask lint-rules && python scripts/lint_secrets.py && python scripts/lint_codex_pin.py
 
 lint-scripts-web:
 	sh scripts/lint-scripts-web.sh
@@ -47,10 +49,12 @@ lint-self-tests:
 	python scripts/e2e/test_a2ui_t5_check.py
 	python scripts/test_coverage_profiles.py
 	python scripts/test_build_echo.py
+	python -B scripts/test_lint_codex_pin.py
+	python -B scripts/test_codex_bump.py
 	sh scripts/sync-portos-tokens.sh --check
 
-# CI runs each nextest invocation below as parallel shards, one per runner, by passing
-# NEXTEST_PARTITION=count:K/N; the shards together run every test. Unset, a target runs all of them.
+# NEXTEST_PARTITION=count:K/N runs one shard of a nextest invocation below; the shards together run
+# every test. CI runs every nextest target unsharded; unset, a target runs all of them.
 NEXTEST_PARTITION ?=
 NEXTEST_SHARD = $(if $(NEXTEST_PARTITION),--partition $(NEXTEST_PARTITION) --no-tests=pass)
 # SCENARIO_PARTITION=K/N runs every Nth T3 scenario of `run --all`; the shards together run each once.
@@ -61,7 +65,7 @@ SCENARIO_SHARD = $(if $(SCENARIO_PARTITION),--partition $(SCENARIO_PARTITION))
 test-unit: test-unit-rust test-unit-python test-unit-screen
 
 test-unit-rust:
-	cargo nextest run --workspace --all-targets --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
+	cargo nextest run --workspace --tests --benches --examples --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci $(NEXTEST_SHARD)
 	if [ -z "$(NEXTEST_PARTITION)" ] || [ "$(NEXTEST_PARTITION)" = count:1/4 ]; then $(MAKE) test-alloc; fi
 
 test-alloc:
@@ -72,19 +76,24 @@ test-unit-python:
 	python -m unittest discover -s crates/echo-lab/src/lab_run/device/clip_tests
 	python -B tests/test_companion_screen_pack.py CompanionMasks
 	python -B tests/test_companion_holds.py
+	python -B tests/test_companion_shown.py
 	python -B tests/test_screen_pack_css.py
 	python -B tests/test_screenpacks_carry.py
+	python -B tests/test_dots_faces.py
 	python -B -m unittest discover -v -s scripts -p test_codex_release.py
+	python -B -m unittest discover -v -s scripts -p test_package_cache.py
+	python -B -m unittest discover -v -s scripts -p test_package_screen.py
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
+# The A2UI e2e tests reuse the page bundle, bridge and generated packs that `npm test` prepared.
 test-unit-screen:
 	if [ -f web/screen/package.json ]; then cd web/screen && npm ci && npm test; fi
+	$(MAKE) e2e-a2ui-tests
 
+# The standalone Codex app server, for local use only: tests and the Echo use the embedded one.
 .PHONY: codex-app-server
 codex-app-server:
 	sh scripts/codex-app-server.sh
-
-test-unit-rust coverage: codex-app-server
 
 test-contract:
 	cargo test --offline --locked -p echo-contracts --lib --test contracts_wyoming --test contracts_events -- --nocapture
@@ -92,36 +101,42 @@ test-contract:
 
 # The A2UI screen feature end to end (docs/design/2026-12-02-a2ui-screen.md section 6.2): the real
 # echo-bridge with this commit's page bundle, headless Chromium at 960x600, a loopback satellite and
-# a fake Codex app server. Screenshots of synthetic content land in web/screen/test-results.
-E2E_PACK := web/screen/test-results/e2e-pack
-.PHONY: e2e-a2ui
+# a fake Live and runner provider. Screenshots of synthetic content land in web/screen/test-results.
+# CI runs e2e-a2ui-tests inside test-unit-screen; the T5 checker tests below also run in
+# lint-self-tests and test-unit-python there.
+.PHONY: e2e-a2ui e2e-a2ui-tests
 e2e-a2ui:
 	cd web/screen && npm ci && npm run build
 	ECHO_SCREEN_BUNDLE="$(CURDIR)/web/screen/dist/screen.js" cargo build --locked -p echo-bridge --bin echo-bridge --example live_remote --example screen_pack_fixture
-	rm -rf $(E2E_PACK)
-	sh scripts/make-template-screenpack.sh --version 0.3.0 --name default --out $(E2E_PACK)
-	cd web/screen && E2E_SCREEN_PACK="$(CURDIR)/$(E2E_PACK)/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
+	$(MAKE) e2e-a2ui-tests
 	python -B -m unittest discover -v -s scripts/e2e -p 'test_*.py'
+
+# The e2e tests alone, on a page bundle and bridge already built; the default pack is the shared
+# generated one (scripts/screen_fixture_packs.py).
+e2e-a2ui-tests:
+	packs=$$(python3 -B scripts/screen_fixture_packs.py) && cd web/screen && E2E_SCREEN_PACK="$$packs/0.3.0/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
 
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host
 
 .PHONY: sim-prereqs
-sim-prereqs: hassmic-host
-	cargo build --locked -p echo-bridge -p echo-muse-bridge --bins $(ECHO_FEATURE_ARGS)
-	cargo build --locked -p echo-lab --bins
+sim-prereqs:
+	cargo build --locked -p echo-bridge -p echo-lab --bins $(ECHO_FEATURE_ARGS)
+	sh scripts/hassmic-host.sh stage "$${CARGO_TARGET_DIR:-target}/debug/echo-bridge"
 
-# CI runs the three parts of test-sim-suites as parallel jobs; `make test-sim-suites` runs all three.
+# CI runs `make -k test-sim-suites`, all three parts, in one job after one shared setup. The scenarios run
+# alone: the M3 driver holds real-time reply and barge-in budgets that a busy runner misses. The bridge and
+# component parts then run side by side. Every part runs even when another fails, and a failure fails the target.
 .PHONY: test-sim-scenarios test-sim-bridge test-sim-components
-test-sim-suites: test-sim-scenarios test-sim-bridge test-sim-components
+test-sim-suites:
+	status=0; $(MAKE) test-sim-scenarios || status=1; $(MAKE) -j2 test-sim-bridge test-sim-components || status=1; exit $$status
 
 test-sim-scenarios: sim-prereqs
-	cargo run --locked -p echo-lab -- validate
-	cargo run --locked -p echo-lab -- run --all --driver sim $(SCENARIO_SHARD)
+	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" validate
+	"$${CARGO_TARGET_DIR:-target}/debug/echo-lab" run --all --driver sim $(SCENARIO_SHARD)
 
 # Nextest builds the bridge executable with the integration tests.
-test-sim-bridge: hassmic-host screen-page
-	cargo build --locked -p echo-lab -p echo-muse-bridge --bins
+test-sim-bridge: sim-prereqs screen-page
 	cargo nextest run -p echo-bridge --test bridge_t3 --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate $(NEXTEST_SHARD)
 
 # The captions full-stack test (design 2026-12-02-agent-captions, section 7.1). test-sim-bridge runs it too.
@@ -137,7 +152,7 @@ test-sim-components: sim-prereqs
 	sh tests/hassmic_host_smoke.sh
 	cargo nextest run -p echo-wyoming --test wyoming_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
 	cargo nextest run -p echo-device --test satellite_t3 --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
-	cargo nextest run -p echo-lab --test sim_bridge_cli --run-ignored only --locked --config-file .github/nextest.toml --profile ci --success-output immediate
+	cargo nextest run -p echo-bridge --test sim_bridge_cli --run-ignored only --locked $(ECHO_FEATURE_ARGS) --config-file .github/nextest.toml --profile ci --success-output immediate
 
 test-sim-host: sim-prereqs
 	cargo nextest run -p echo-lab --test sim_host --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)
@@ -172,7 +187,7 @@ coverage: hassmic-host
 	cargo +nightly-2026-11-05 llvm-cov --workspace --all-targets --locked --branch --no-report
 	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test bridge_t3 --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov $(COVERAGE_HOST_T3) --locked --branch --no-report -- --ignored --nocapture
-	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
+	cargo +nightly-2026-11-05 llvm-cov -p echo-bridge --test sim_bridge_cli --locked --branch --no-report -- --ignored --nocapture
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --test sim_host --locked --branch --no-report -- --ignored --nocapture --test-threads=2
 	cargo +nightly-2026-11-05 llvm-cov -p echo-lab --bin echo-lab --locked --branch --no-report -- --ignored --nocapture
 	python tests/test_windows_profraw.py --writer target/llvm-cov-target/debug/echo-lab-fake-adb
@@ -182,7 +197,8 @@ coverage: hassmic-host
 	cargo xtask coverage-check target/llvm-cov/coverage.lcov "$(COVERAGE_BASE)"
 
 deps-fresh:
-	cargo deny fetch && cargo deny check
+	cargo deny fetch
+	$(MAKE) lint-deps
 
 # CI runs the two halves of build-host as parallel jobs; `make build-host` runs both.
 .PHONY: build-host-workspace
@@ -191,7 +207,7 @@ build-host: build-host-workspace test-echo-install
 build-host-workspace:
 	cargo build --workspace --locked $(ECHO_FEATURE_ARGS)
 	git diff --exit-code HEAD -- Cargo.lock
-	$(MAKE) check-echo-screen
+	$(MAKE) check-echo-screen ECHO_SCREEN_INSTALL_PREBUILT=1
 
 # ECHO_INSTALL_PART=K/2 runs one of the installer test's two case groups; unset, it runs both.
 ECHO_INSTALL_PART ?=
@@ -211,30 +227,33 @@ test-echo-screen-url:
 
 .PHONY: test-echo-screen-install check-echo-screen
 test-echo-screen-install:
-	cargo build --offline --locked -p echo-lab --bin echo-lab-fake-adb
+	if [ "$(ECHO_SCREEN_INSTALL_PREBUILT)" != 1 ]; then cargo build --offline --locked -p echo-lab --bin echo-lab-fake-adb; fi
 	python tests/test_echo_screen_install.py
 
 check-echo-screen: build-echo-screen test-echo-screen-jvm test-echo-screen-url test-echo-screen-install
 	python tests/verify_echo_screen_apk.py
 
-# echo-bridge and echo-link join when their manifests land on main; recheck at final rebase.
-ECHO_PACKAGES := echo-contracts echo-config echo-wyoming echo-audio echo-live echo-chatgpt-auth echo-agent-api echo-agent-loop echo-mcp-auth echo-mcp-client echo-screen-contract echo-screen-server echo-delegation echo-signin $(foreach crate,echo-bridge echo-link,$(if $(wildcard crates/$(crate)/Cargo.toml),$(crate)))
+# Only the shipped binary, as the release dist builds it (scripts/package-dist.py), so CI's ARMv7
+# features unify the same way. Every other ARMv7 crate is one of echo-bridge's dependencies.
+ECHO_PACKAGES := echo-bridge
 
 .PHONY: build-echo
 build-echo:
-	sh scripts/build-echo.sh $(ECHO_PACKAGES)
+	if [ -n "$${ECHO_ARMV7_PREBUILT_DIR:-}" ]; then \
+		sh scripts/verify-echo-armv7-build.sh "$$ECHO_ARMV7_PREBUILT_DIR"; \
+	else \
+		sh scripts/build-echo.sh $(ECHO_PACKAGES); \
+	fi
 
-ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract e2e-a2ui test-sim-suites test-sim-host test-concurrency build-host build-echo
-
-.PHONY: build-codex-armv7
-build-codex-armv7:
-	nice -n 10 sh scripts/build-codex-armv7.sh
+ci: fmt-check lint-rust lint-shape lint-deps lint-rules lint-scripts-web lint-docs lint-ci-parity lint-self-tests test-unit test-contract test-sim-suites test-sim-host test-concurrency build-host build-echo
 
 .PHONY: prepare-codex-embed
 prepare-codex-embed:
 	python3 scripts/codex_release.py embed .
 
 DIST_VERSION ?= 0.0.0-dev.$(shell git rev-parse --short=12 HEAD)
+# Set to an absolute directory outside the checkout and home to reuse build outputs between dists.
+DIST_CACHE_DIR ?=
 
 .PHONY: dist test-release-screen
 # The offline screen proof needs the embedded Codex path manifests.
@@ -242,4 +261,4 @@ test-release-screen: prepare-codex-embed
 	python3 scripts/package-dist.py screen-proof
 
 dist: test-release-screen
-	python3 scripts/package-dist.py build --version "$(DIST_VERSION)"
+	python3 scripts/package-dist.py build --version "$(DIST_VERSION)" $(if $(DIST_CACHE_DIR),--cache-dir "$(DIST_CACHE_DIR)")

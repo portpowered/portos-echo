@@ -105,6 +105,8 @@ struct Clip {
     webm: Option<String>,
     mp4: Option<String>,
     mode: Mode,
+    /// Emotes only: the second of the clip a face holds while it shows.
+    peak: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -228,6 +230,11 @@ impl Layout {
 }
 
 impl Character {
+    /// The emotes this character draws, by name.
+    pub(super) fn emotes(&self) -> impl Iterator<Item = &str> {
+        self.emotes.keys().map(String::as_str)
+    }
+
     fn validate(&self, files: &Files) -> Result<(), Error> {
         file(files, &self.rest, &["png", "webp"])?;
         for (state, clips) in &self.states {
@@ -250,13 +257,21 @@ impl Character {
             {
                 return Err(Error::Manifest);
             }
-            clips.clip.validate(files)?;
-            for clip in [&clips.enter, &clips.exit].into_iter().flatten() {
+            for clip in [Some(&clips.clip), clips.enter.as_ref(), clips.exit.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                if clip.peak.is_some() {
+                    return Err(Error::Manifest);
+                }
                 clip.validate(files)?;
             }
         }
         for (name, clip) in &self.emotes {
-            if name.is_empty() || name.chars().count() > 128 {
+            if name.is_empty()
+                || name.chars().count() > 128
+                || clip.peak.is_some_and(|peak| !peak.is_finite() || peak < 0.0)
+            {
                 return Err(Error::Manifest);
             }
             clip.validate(files)?;
@@ -304,6 +319,40 @@ mod tests {
             ("idle.webm".into(), vec![3]),
         ]);
         parse(&files).map(|_| ())
+    }
+
+    fn character(character: &Value) -> Result<(), Error> {
+        let pack = json!({"format":1,"name":"template","version":"0.1.0","character":character});
+        let files = Files::from([
+            ("pack.json".into(), serde_json::to_vec(&pack).unwrap()),
+            ("rest.png".into(), vec![1]),
+            ("face.webm".into(), vec![3]),
+        ]);
+        parse(&files).map(|_| ())
+    }
+
+    #[test]
+    fn pack_manifest_emote_peak_is_optional_non_negative_and_for_emotes_only() {
+        let emote = |clip: Value| json!({"rest":"rest.png","emotes":{"angry":clip}});
+        let clip = json!({"webm":"face.webm","mode":"once"});
+        assert_eq!(character(&emote(clip.clone())), Ok(()));
+        for (peak, expected) in [
+            (json!(0.9), Ok(())),
+            (json!(0), Ok(())),
+            (json!(-0.1), Err(Error::Manifest)),
+            (json!("0.9"), Err(Error::Manifest)),
+            (Value::Null, Err(Error::Manifest)),
+        ] {
+            let mut clip = clip.clone();
+            clip["peak"] = peak.clone();
+            assert_eq!(character(&emote(clip)), expected, "{peak}");
+        }
+        let mut held = clip.clone();
+        held["peak"] = json!(0.9);
+        for state in [json!({"clip":held}), json!({"clip":clip,"enter":held})] {
+            let states = json!({"rest":"rest.png","states":{"idle":state}});
+            assert_eq!(character(&states), Err(Error::Manifest), "{state}");
+        }
     }
 
     #[test]

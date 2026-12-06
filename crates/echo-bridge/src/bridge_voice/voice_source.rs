@@ -9,6 +9,9 @@ use tokio::time::Instant;
 #[path = "recovery/voice_floor.rs"]
 mod voice_floor;
 
+/// One uplink frame: 320 samples at 16 kHz.
+const SILENCE_PERIOD: std::time::Duration = std::time::Duration::from_millis(20);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub received_chunks: u64,
@@ -37,6 +40,8 @@ pub(super) struct Source {
     pub stats: Stats,
     /// The device was told a dispatch is running in silence.
     thinking: bool,
+    /// When a text start's next silent uplink frame is due.
+    silence: Option<Instant>,
 }
 
 impl Source {
@@ -158,6 +163,7 @@ impl Source {
             controller,
             failure: "playback",
             thinking: false,
+            silence: None,
             meter: ReplyMeter::default(),
             stats: Stats::default(),
         })
@@ -192,11 +198,35 @@ impl Source {
         Ok(false)
     }
 
+    /// The Live voice is clocked by the call's input audio. A text start has
+    /// no microphone, so with nothing sent the voice never answers the text
+    /// and the call's media fails. While no microphone feeds such a run, the
+    /// call hears paced silence, as from an idle device microphone.
+    pub(super) fn silence_due(&self) -> Option<Instant> {
+        self.silence.filter(|_| self.controller.microphone_finished())
+    }
+
+    /// Send one silent frame and schedule the next; a stalled loop skips the
+    /// frames it missed rather than bursting them.
+    pub(super) fn send_silence(&mut self, port: &impl VoicePort) -> Result<(), Error> {
+        let now = Instant::now();
+        let next = self.silence.unwrap_or(now) + SILENCE_PERIOD;
+        self.silence = Some(if next <= now { now + SILENCE_PERIOD } else { next });
+        flush_uplink(&self.controller, port)?;
+        let offer = self.controller.uplink(UplinkEvent::MicFrame(&[0; 320]));
+        self.stats.uplink_dropped += u64::from(offer.uplink_evicted);
+        send_uplink(&self.controller, offer, port)?;
+        Ok(())
+    }
+
     /// Return whether this chunk was suppressed by the defensive mute gate.
     /// Adapter-suppressed chunks arrive separately as ordered device events.
     pub fn capture(&mut self, frame: Option<MicFrame>, port: &impl VoicePort) -> Result<bool, Error> {
         let Some(frame) = frame else {
             self.controller.microphone_ended();
+            if self.silence.is_none() && crate::bridge_endpoint::remote_start::text() {
+                self.silence = Some(Instant::now() + SILENCE_PERIOD);
+            }
             self.user_quiet();
             if let Some(microphone) = &mut self.microphone {
                 let result = microphone

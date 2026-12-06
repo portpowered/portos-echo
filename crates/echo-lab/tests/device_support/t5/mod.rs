@@ -33,7 +33,8 @@ fn prepare(extra: &Value) -> Session {
     session
 }
 
-fn command(session: &Session, real: bool) -> Command {
+/// Every configured device run is real Live; the fake-Live device lane is retired (A5).
+fn command(session: &Session) -> Command {
     let mut command = session.command();
     command.arg("run").arg(scenario()).args([
         "--driver",
@@ -54,10 +55,9 @@ fn command(session: &Session, real: bool) -> Command {
         FAKE,
         "--bridge-config",
         "bridge.toml",
+        "--live",
+        "real",
     ]);
-    if real {
-        command.args(["--live", "real"]);
-    }
     command
 }
 
@@ -71,30 +71,28 @@ fn observations(session: &Session) -> Vec<Value> {
 
 #[test]
 fn t3_device_t5_m2_authored_scenario_and_negative_disposition() {
-    for real in [false, true] {
-        let session = prepare(&json!({}));
-        let output = command(&session, real).output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(session.report()["result"], "pass");
-        let rows = observations(&session);
-        assert_eq!(rows[0]["live"], if real { "real" } else { "fake" });
-        let skips: Vec<_> = rows.iter().filter(|row| row["event"] == "device.negative").collect();
-        assert_eq!(skips.len(), 2);
-        for (index, skip) in skips.iter().enumerate() {
-            assert_eq!(skip["negative_index"], index);
-            assert_eq!(skip["disposition"], "not run at T5 (T3/T4 cover it)");
-        }
-        assert_eq!(rows.iter().filter(|row| row["event"] == "device.ui").count(), 7);
-        assert_eq!(session.operations().iter().filter(|op| *op == "bridge").count(), 1);
-        assert_eq!(session.operations().iter().filter(|op| *op == "play").count(), 1);
-        assert_eq!(session.operations().iter().filter(|op| *op == "release").count(), 1);
-        assert!(!session.0.join("artifacts/configured.private").exists());
+    let session = prepare(&json!({}));
+    let output = command(&session).output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(session.report()["result"], "pass");
+    let rows = observations(&session);
+    assert_eq!(rows[0]["live"], "real");
+    let skips: Vec<_> = rows.iter().filter(|row| row["event"] == "device.negative").collect();
+    assert_eq!(skips.len(), 2);
+    for (index, skip) in skips.iter().enumerate() {
+        assert_eq!(skip["negative_index"], index);
+        assert_eq!(skip["disposition"], "not run at T5 (T3/T4 cover it)");
     }
+    assert_eq!(rows.iter().filter(|row| row["event"] == "device.ui").count(), 7);
+    assert_eq!(session.operations().iter().filter(|op| *op == "bridge").count(), 1);
+    assert_eq!(session.operations().iter().filter(|op| *op == "play").count(), 1);
+    assert_eq!(session.operations().iter().filter(|op| *op == "release").count(), 1);
+    assert!(!session.0.join("artifacts/configured.private").exists());
 }
 
 #[test]
@@ -105,7 +103,7 @@ fn t3_device_t5_real_config_passthrough() {
     let home = serde_json::to_string(&session.0.join("protected/home").to_string_lossy()).unwrap();
     let contents = format!("{original}\n[codex]\nhome = {home}\n");
     fs::write(&path, &contents).unwrap();
-    let output = command(&session, true).output().unwrap();
+    let output = command(&session).output().unwrap();
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -140,7 +138,7 @@ fn t3_device_t5_screen_oracles_and_late_error_revoke_success() {
         (json!({"late_error":true}), "device: bridge errors observed"),
     ] {
         let session = prepare(&fixture);
-        let output = command(&session, true).output().unwrap();
+        let output = command(&session).output().unwrap();
         failed(&output, error);
         assert_eq!(session.report()["result"], "fail");
         assert!(!session.0.join("artifacts/configured.private").exists());
@@ -158,7 +156,7 @@ fn t3_device_t5_inline_secret_refusal_and_admission_guards() {
         .unwrap()
         .replace("[live]", "[live]\nsecret = 'synthetic-inline'");
     fs::write(&path, contents).unwrap();
-    let output = command(&session, true).output().unwrap();
+    let output = command(&session).output().unwrap();
     failed(&output, "device: inline secret in bridge configuration");
     assert_eq!(session.operations(), Vec::<String>::new());
     assert!(!session.0.join("artifacts").exists());

@@ -60,7 +60,7 @@ impl SettingsHost {
         }
         let muse = fields.muse.take();
         let patch = self.patch_v2(fields)?;
-        self.restart_pending |= self.persist_muse(patch, muse)?;
+        self.restart_pending |= self.persist_muse(&patch, muse)?;
         Ok(self.saved_v2())
     }
 
@@ -68,7 +68,7 @@ impl SettingsHost {
         let codex = fields.codex.unwrap_or_default();
         let agent = fields.agent.unwrap_or_default();
         let voice = fields.voice.unwrap_or_default();
-        self.check_voice(codex.voice.as_deref())?;
+        Self::check_voice(codex.voice.as_deref())?;
         let delegate_speed = codex
             .requested_speed()
             .map_err(SettingsError::Prompt)?
@@ -83,7 +83,6 @@ impl SettingsHost {
         Ok(SettingsOverlay::from_leaves(
             voice.session_listen_enabled,
             voice.session_listen_seconds,
-            codex.voice,
             daily_cap,
             None,
         )
@@ -182,6 +181,7 @@ impl SettingsHost {
                 screen: Some(ScreenValuesV2 {
                     captions: config.screen.captions,
                     caption_readings: readings_to_v2(config.screen.caption_readings),
+                    clock: config.screen.clock,
                 }),
             },
             allowed_voices: accepted.allowed_voices,
@@ -218,6 +218,7 @@ fn screen_from_v2(screen: &ScreenPatchV2) -> SettingsScreen {
             CaptionReadingsV2::Auto => CaptionReadings::Auto,
             CaptionReadingsV2::Off => CaptionReadings::Off,
         }),
+        clock: screen.clock,
     }
 }
 

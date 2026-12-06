@@ -1,6 +1,7 @@
 """The A2UI device recipe's checker against synthetic traces: counts and structure only."""
 
 import io
+import ipaddress
 import json
 import pathlib
 import sys
@@ -13,10 +14,11 @@ import a2ui_t5_check as checker  # noqa: E402
 
 
 def trace(*rows):
-    return [json.dumps({"seq": seq, "elapsed_ms": seq * 1000, **row}) + "\n" for seq, row in enumerate(rows)]
+    """Rows as the bridge writes them: no seq, one JSON object per line."""
+    return [json.dumps({"elapsed_ms": at * 1000, **row}) + "\n" for at, row in enumerate(rows)]
 
 
-def run(prompt, lines, since=-1):
+def run(prompt, lines, since=0):
     output = io.StringIO()
     stdin = sys.stdin
     sys.stdin = io.StringIO("".join(lines))
@@ -75,6 +77,12 @@ class Gallery(unittest.TestCase):
         status, lines = run("gallery", trace(*GALLERY), since=10)
         self.assertEqual(status, 1)
         self.assertIn("FAIL 1 delegation.created (delegations=0)", lines)
+
+    def test_the_mark_counts_lines_not_seq(self):
+        # The mark is the trace's line count; an old delegation sits on line 1.
+        rows = trace({"event": "delegation.created"}, *GALLERY)
+        self.assertIn("FAIL 1 delegation.created (delegations=2)", run("gallery", rows)[1])
+        self.assertEqual(run("gallery", rows, since=1)[0], 0)
 
     def test_unparsable_lines_are_skipped(self):
         status, _ = run("gallery", ["not json\n", "\n", *trace(*GALLERY)])
@@ -142,16 +150,70 @@ class Video(unittest.TestCase):
         self.assertIn("FAIL media_playing within 15 s (playing=0)", run("video", rows)[1])
 
     def test_wake_pauses_then_resumes(self):
-        rows = trace(page("media_paused", reason="listening"), {"event": "reply.started"},
-                     {"event": "reply.played"}, page("media_resumed"))
-        self.assertEqual(run("wake-video", rows)[0], 0)
+        rows = trace(page("media_paused", reason="listening"), {"event": "reply.played"}, page("media_resumed"))
+        self.assertEqual(run("wake-video", rows), (0, [
+            "PASS media paused at listening, before the reply",
+            "PASS turn completed (reply.played)",
+            "PASS media resumed after the pause",
+            "PASS reply start: not traced",
+        ]))
 
-    def test_pause_after_the_reply_started_fails(self):
-        rows = trace({"event": "reply.started"}, page("media_paused", reason="listening"),
-                     {"event": "reply.played"}, page("media_resumed"))
+    def test_the_device_order_resume_before_reply_played_passes(self):
+        # Device 2026-12-04: paused, resumed, then reply.played; the bridge
+        # writes reply.played after it settles the turn.
+        rows = trace(page("media_paused", reason="listening"), page("media_resumed"), {"event": "reply.played"})
+        self.assertEqual(run("wake-video", rows), (0, [
+            "PASS media paused at listening, before the reply",
+            "PASS turn completed (reply.played)",
+            "PASS media resumed after the pause",
+            "PASS reply start: not traced",
+        ]))
+
+    def test_a_traced_reply_start_bounds_the_resume(self):
+        rows = trace(page("media_paused", reason="listening"), {"event": "reply.started"},
+                     page("media_resumed"), {"event": "reply.played"})
+        self.assertEqual(run("wake-video", rows), (0, [
+            "PASS media paused at listening, before the reply",
+            "PASS turn completed (reply.played)",
+            "PASS media resumed after the pause",
+            "PASS reply start: traced",
+            "PASS media resumed after the reply started",
+        ]))
+        early = trace(page("media_paused", reason="listening"), page("media_resumed"),
+                      {"event": "reply.started"}, {"event": "reply.played"})
+        status, lines = run("wake-video", early)
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL media resumed after the reply started (started=1 resumed=1)", lines)
+
+    def test_pause_after_the_reply_played_fails(self):
+        rows = trace({"event": "reply.played"}, page("media_paused", reason="listening"), page("media_resumed"))
         status, lines = run("wake-video", rows)
         self.assertEqual(status, 1)
-        self.assertIn("FAIL media paused at listening, before the reply starts (paused=1 started=1)", lines)
+        self.assertIn("FAIL media paused at listening, before the reply (paused=1 started=0 played=1)", lines)
+
+    def test_a_resume_before_the_pause_fails(self):
+        rows = trace(page("media_resumed"), page("media_paused", reason="listening"), {"event": "reply.played"})
+        status, lines = run("wake-video", rows)
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL media resumed after the pause (paused=1 resumed=1)", lines)
+
+    def test_a_turn_without_a_reply_fails(self):
+        rows = trace(page("media_paused", reason="listening"), page("media_resumed"))
+        status, lines = run("wake-video", rows)
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL turn completed (reply.played) (played=0)", lines)
+        self.assertIn("FAIL media paused at listening, before the reply (paused=1 started=0 played=0)", lines)
+
+    def test_an_ended_video_closes(self):
+        rows = trace(page("media_playing"), page("media_ended"), surface("deleted", reason="ended"))
+        self.assertEqual(run("video-end", rows), (0, [
+            "PASS media_ended traced",
+            "PASS surface deleted after the video ended",
+            "PASS deleted after media_ended",
+        ]))
+        status, lines = run("video-end", trace(page("media_playing"), surface("deleted", reason="idle")))
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL media_ended traced (ended=0)", lines)
 
 
 def device(argv, stdin=""):
@@ -184,9 +246,13 @@ class Memory(unittest.TestCase):
         self.assertEqual(device(["pss"], "No process found\n"), (1, ["none"]))
 
 
-def kmsg(uid, destination):
-    return (f"6,812,99,-;a2ui-t5-egress: IN= OUT=wlan0 SRC=192.0.2.10 DST={destination} LEN=60 "
-            f"PROTO=TCP SPT=40000 DPT=443 UID={uid} GID={uid}\n")
+def sampled(uid, destination, port=443, table="tcp"):
+    """A sampler line: the address as /proc/net prints it, 32-bit words in little-endian order."""
+    packed = ipaddress.ip_address(destination).packed
+    if table.endswith("6") and len(packed) == 4:
+        packed = bytes(10) + b"\xff\xff" + packed
+    text = "".join(packed[at:at + 4][::-1].hex().upper() for at in range(0, len(packed), 4))
+    return f"{table} {uid} {text}:{port:04X}\n"
 
 
 PACKAGES = [
@@ -202,9 +268,21 @@ class Egress(unittest.TestCase):
     def check(self, log, skew=0.4, addresses=("198.51.100.7",)):
         return checker.egress(log, PACKAGES, set(addresses), skew)
 
+    def test_proc_net_addresses_decode(self):
+        self.assertEqual(str(checker.remote_address("057100CB")), "203.0.113.5")
+        self.assertEqual(str(checker.remote_address("0000000000000000FFFF0000057100CB")), "203.0.113.5")
+        self.assertEqual(str(checker.remote_address("B80D0120000000000000000001000000")), "2001:db8::1")
+
+    def test_loopback_and_unset_remotes_are_left_out(self):
+        log = [sampled(10071, "127.0.0.1"), sampled(10071, "::1", table="tcp6"),
+               sampled(10071, "0.0.0.0", port=0, table="udp"), sampled(10071, "127.0.0.1", table="tcp6")]
+        self.assertEqual(checker.connections(log), [])
+
     def test_counts_per_uid_and_a_pass(self):
-        log = [kmsg(10071, "203.0.113.5"), kmsg(10071, "203.0.113.5"), kmsg(10071, "203.0.113.6"),
-               kmsg(1000, "203.0.113.9"), "unrelated kernel line\n"]
+        # Each sample repeats the open sockets; a distinct uid, address and port counts once.
+        log = [sampled(10071, "203.0.113.5"), sampled(10071, "203.0.113.5"), sampled(10071, "203.0.113.5", 80),
+               sampled(10071, "203.0.113.6", table="tcp6"), sampled(1000, "2001:db8::9", 53, "udp6"),
+               sampled(1000, "127.0.0.1"), "unrelated line\n"]
         report, results = self.check(log)
         self.assertEqual(report, [
             "uid 1000 (com.amazon.shared +1): 1 destinations, 1 connections",
@@ -213,11 +291,13 @@ class Egress(unittest.TestCase):
         self.assertTrue(all(ok for _, ok, _ in results))
 
     def test_an_ota_connection_fails(self):
-        _, results = self.check([kmsg(10043, "203.0.113.5")])
+        _, results = self.check([sampled(10043, "203.0.113.5")])
         self.assertEqual(results[0], ("OTA packages made 0 connections", False, "uids=2 connections=1"))
 
     def test_an_update_host_destination_fails(self):
-        _, results = self.check([kmsg(10071, "198.51.100.7")])
+        _, results = self.check([sampled(10071, "198.51.100.7", table="tcp6")])
+        self.assertEqual(results[1][1:], (False, "addresses=1 matches=1"))
+        _, results = self.check([sampled(10071, "2001:db8::7", table="tcp6")], addresses=("2001:DB8:0::7",))
         self.assertEqual(results[1][1:], (False, "addresses=1 matches=1"))
 
     def test_no_resolved_update_address_cannot_pass(self):
@@ -231,7 +311,7 @@ class Egress(unittest.TestCase):
     def test_the_command_prints_counts_only(self):
         with tempfile.TemporaryDirectory() as folder:
             log = pathlib.Path(folder, "egress.log")
-            log.write_text(kmsg(10071, "203.0.113.5"), encoding="utf-8")
+            log.write_text(sampled(10071, "203.0.113.5"), encoding="utf-8")
             packages = pathlib.Path(folder, "packages.txt")
             packages.write_text("".join(PACKAGES), encoding="utf-8")
             status, lines = device(["egress", str(log), str(packages), "--device-time", "100.5",

@@ -3,6 +3,8 @@
 use echo_config::{BridgeConfig, ConfigError, SettingsOverlay};
 use std::path::PathBuf;
 
+#[path = "settings_host/account_voice.rs"]
+pub(crate) mod account_voice;
 #[path = "settings_host/openai_account.rs"]
 pub(crate) mod openai_account;
 #[path = "settings_host/portos_permissions.rs"]
@@ -150,6 +152,10 @@ impl SettingsStore {
         if self.uncertain {
             return Err(SettingsError::Durability);
         }
+        // The connection tools write the list themselves; never restore an older one.
+        if let Some(stored) = self.stored_connections() {
+            self.overlay = self.overlay.clone().with_connections(stored);
+        }
         let candidate = self.overlay.merge(patch);
         let config = candidate.apply_to(&self.base)?;
         let changed = !same_values(&self.effective, &config);
@@ -173,6 +179,43 @@ impl SettingsStore {
         Ok(changed)
     }
 
+    /// The list in `settings.toml` now, when it differs from the one held.
+    fn stored_connections(&self) -> Option<Vec<echo_config::SettingsConnection>> {
+        let text = std::fs::read_to_string(self.home.join("settings.toml")).ok()?;
+        let stored = SettingsOverlay::from_toml_str(&text).ok()?;
+        (stored.connections() != self.overlay.connections()).then(|| stored.connections().to_vec())
+    }
+
+    /// Remove a stored `codex.voice` from `settings.toml`, once (owner,
+    /// 2026-12-04: the `ChatGPT` account's voice applies). Every other key is
+    /// kept and an emptied `[codex]` is dropped. Returns whether it rewrote
+    /// the file; anything the loader would refuse is left for the loader.
+    fn drop_stored_voice(&mut self) -> Result<bool, SettingsError> {
+        let path = self.home.join("settings.toml");
+        if !std::fs::symlink_metadata(&path).is_ok_and(|file| file.is_file() && file.len() <= 65_536) {
+            return Ok(false);
+        }
+        let parsed = std::fs::read_to_string(&path)
+            .ok()
+            .map(|text| text.parse::<toml::Table>());
+        let Some(Ok(mut table)) = parsed else {
+            return Ok(false);
+        };
+        let Some(toml::Value::Table(codex)) = table.get_mut("codex") else {
+            return Ok(false);
+        };
+        if codex.remove("voice").is_none() {
+            return Ok(false);
+        }
+        if codex.is_empty() {
+            table.remove("codex");
+        }
+        let text = toml::to_string(&table).map_err(|_| SettingsError::Persistence)?;
+        let result = settings_atomic::replace(&self.home, "settings.toml", text.as_bytes(), |_| Ok(()));
+        self.uncertain = matches!(result, Err(SettingsError::Durability));
+        result.map(|()| true)
+    }
+
     /// Save exact UTF-8 bytes to a fixed prompt destination, without a restart.
     ///
     /// # Errors
@@ -185,10 +228,12 @@ impl SettingsStore {
     }
 }
 
+/// Whether two accepted configs run the same. The overlay's `connections` list
+/// never reaches `BridgeConfig` (each call resolves it afresh), so a change to
+/// it alone asks for no restart.
 fn same_values(first: &BridgeConfig, second: &BridgeConfig) -> bool {
     first.voice.session_listen_enabled == second.voice.session_listen_enabled
         && first.voice.session_listen_seconds == second.voice.session_listen_seconds
-        && first.codex_voice() == second.codex_voice()
         && first.agent.daily_request_cap == second.agent.daily_request_cap
         && first.codex.web_search == second.codex.web_search
         && first.codex_model() == second.codex_model()

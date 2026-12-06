@@ -201,6 +201,10 @@ fn worktree_existing_destination_and_missing_parent_keep_diagnostics() {
 }
 
 fn m5_prelaunch(action: &str, diagnostic: &str) {
+    // echo-bridge owns the sim fixture; `cargo build -p echo-bridge --bins` puts it beside echo-lab.
+    let sim_script = Path::new(env!("CARGO_BIN_EXE_echo-lab"))
+        .with_file_name(format!("echo-lab-sim-script{}", std::env::consts::EXE_SUFFIX));
+    assert!(sim_script.is_file(), "{} is missing", sim_script.display());
     let session = Session::new(true);
     session.scenario("M5", &json!([{"mcp":{"action":action}}]));
     let before = session.listing();
@@ -210,7 +214,7 @@ fn m5_prelaunch(action: &str, diagnostic: &str) {
             "--driver",
             "sim",
             "--bridge",
-            env!("CARGO_BIN_EXE_echo-lab-sim-script"),
+            sim_script.to_str().unwrap(),
             "--out",
             "artifacts",
         ])

@@ -16,8 +16,8 @@ import {
     traced,
     wake,
 } from "../stubs.mjs";
-import { assertRubric, holdFace, matchReference } from "../rubric.mjs";
-import { launchBrowser, openPage, world } from "../world.mjs";
+import { assertRubric, holdFace, layout, matchReference } from "../rubric.mjs";
+import { height, launchBrowser, openPage, width, world } from "../world.mjs";
 import { counted, gallery } from "./parts.mjs";
 
 let browser;
@@ -32,9 +32,7 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     });
     await page.locator('[data-ui-state="ready"]').waitFor();
     await wake(bridge);
-    const calls = () =>
-        bridge.codex.sent.filter((method) => method === "item/tool/call")
-            .length;
+    const calls = () => bridge.codex.called().length;
     assert.deepEqual(await render(bridge, gallery()), {
         success: true,
         value: { surface_id: "pandas" },
@@ -75,6 +73,24 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     await rest(bridge, page);
     await holdFace(page);
     const numbers = await assertRubric(page, "gallery");
+    // The picture is the screen: the element and what it draws, cover-fit.
+    const screen = { x: 0, y: 0, width, height };
+    assert.deepEqual(numbers.picture.box, screen, "the picture's box");
+    assert.equal(numbers.picture.fit, "cover");
+    const drawn = numbers.picture.drawn;
+    assert.ok(
+        drawn.x <= 0 &&
+            drawn.y <= 0 &&
+            drawn.x + drawn.width >= width &&
+            drawn.y + drawn.height >= height,
+        `the picture covers the screen: ${JSON.stringify(drawn)}`,
+    );
+    console.log(
+        "gallery picture",
+        JSON.stringify(numbers.picture),
+        "hidden",
+        numbers.hidden.join(" "),
+    );
     console.log(
         "gallery rubric",
         JSON.stringify(numbers.surface),
@@ -89,7 +105,11 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     await rewake(bridge);
     assert.deepEqual(await call(bridge, "screen_control", { action: "next" }), {
         success: true,
-        value: { surface_id: "pandas", sent: "gallery.next" },
+        value: {
+            surface_id: "pandas",
+            component: "Gallery",
+            sent: "gallery.next",
+        },
     });
     await counted(page, "3 of 4");
     const answered = await posted(
@@ -104,6 +124,25 @@ test("a gallery of four pictures moves by touch in the page and by voice", async
     );
     await page.reload();
     await counted(page, "3 of 4");
+    // The replayed surface can arrive before the reloaded pack mounts its
+    // stage; the stage is hidden under a full-screen picture, so wait for it
+    // to be attached rather than visible.
+    await page.locator(".pack-stage").waitFor({ state: "attached" });
+    // Close: the face is whole again and the clock, date and gear are back.
+    await page.getByRole("button", { name: "Close" }).click();
+    await page.locator(".pack-surface").waitFor({ state: "detached" });
+    const face = await layout(page);
+    assert.deepEqual(face.stage, { x: 0, y: 0, width, height });
+    assert.deepEqual(
+        await page.evaluate(() =>
+            [".pack-stage", ".pack-clock", ".pack-date", ".corner-control"].map(
+                (selector) =>
+                    getComputedStyle(document.querySelector(selector))
+                        .visibility,
+            ),
+        ),
+        ["visible", "visible", "visible", "visible"],
+    );
     assert.deepEqual(aborted, []);
     await finish(bridge);
     await bridge.stop();

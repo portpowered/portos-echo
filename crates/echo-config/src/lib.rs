@@ -1,10 +1,11 @@
 //! Synchronous bridge configuration. Base loaders read only the nominated TOML file;
 //! credential paths remain literal and are never opened or expanded.
 
-mod config_auth;
+mod chatgpt_auth;
 mod config_camera;
 mod config_clock;
 mod config_codex;
+mod config_connections;
 mod config_decode;
 mod config_endpoint;
 mod config_maps;
@@ -13,20 +14,22 @@ mod config_screen;
 mod config_settings;
 mod config_validate;
 mod config_voice;
-pub use config_auth::ChatGptAuthConfig;
 pub use config_camera::CameraConfig;
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
-    CodexConfig, CodexLaunch, DelegateSpeed, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_INSTRUCTIONS,
-    RUNNER_SESSION_GUIDANCE, WebSearch, realtime_voices,
+    CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
+    RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
+};
+pub use config_connections::{
+    ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionSource, ConnectionsConfig, EntrySource, PHONE_PORT,
+    SettingsConnection, chatgpt_apps, connection_catalog, resolve_connections, validate_connection_name,
+    validate_connection_url,
 };
 pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, SettingsEndpoint};
 pub use config_maps::{MapsConfig, MapsKey, ROUTES_URL};
 pub use config_muse::MuseConfig;
 pub use config_screen::ScreenPackDownload;
-pub use config_settings::{
-    EffectiveConfig, SettingsMuse, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools,
-};
+pub use config_settings::{EffectiveConfig, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools};
 pub use config_voice::VoiceConfig;
 
 #[cfg(test)]
@@ -118,17 +121,17 @@ impl BridgeConfig {
 }
 
 /// The delegated model when `[codex] delegate_model` and its aliases are unset.
-/// 2026-11-21: the app server's default, gpt-6.2-sol, reserves `web.run` and
-/// refuses the direct declaration that is the Echo's only search path (HTTP 400);
-/// gpt-6.1-sol accepts it and searches.
-pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.1-sol";
+/// Owner, 2026-12-05: gpt-6.2-sol at the ultrafast tier. The embedded Codex
+/// source drops `literature_search_query` from a direct `web.run` declaration
+/// (`third_party/codex/patches/0004`); with that field the backend refuses the
+/// Echo's only search path (HTTP 400 "web.run is reserved").
+pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.2-sol";
 
 /// A fully validated result from a loader. Public fields may subsequently be mutated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgeConfig {
     pub home: Option<HomeConfig>,
     pub wake_earcon: bool,
-    pub chatgpt_auth: ChatGptAuthConfig,
     pub codex: CodexConfig,
     pub echo: EchoConfig,
     pub live: LiveConfig,
@@ -145,6 +148,8 @@ pub struct BridgeConfig {
     pub maps: MapsConfig,
     pub audit: AuditConfig,
     pub trace: TraceConfig,
+    /// Connection sign-in ports and timeout; the list itself is in the overlay.
+    pub connections: ConnectionsConfig,
 }
 
 /// Private trace policy, applied when the bridge starts.
@@ -175,6 +180,9 @@ pub struct HomeConfig {
 /// Independently selected bridge-local tool groups. A missing home remains inert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentTools {
+    /// No-op since the notes tools retired (B6): still parsed, saved and shown
+    /// to the screen contract so installed configs keep loading, but it selects
+    /// no tools. Codex's file tools edit `home/workspace/notes` instead.
     pub notes: bool,
     pub prompts: bool,
 }
@@ -321,6 +329,8 @@ pub struct ScreenConfig {
     pub caption_linger_ms: u32,
     /// An agent surface with no touch for this long is closed.
     pub surface_idle_seconds: u32,
+    /// Show the clock and the date on the screen. Settings changes it live.
+    pub clock: bool,
 }
 
 /// Whether Chinese, Japanese and Korean captions carry ruby readings.

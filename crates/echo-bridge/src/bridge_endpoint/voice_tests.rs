@@ -169,14 +169,15 @@ async fn mic_start(
 }
 
 async fn finish_capture(app: &mut BufReader<DuplexStream>, device: &mut Device) {
-    app_start(app).await;
+    app_open(app, Duration::ZERO).await;
     play_reply(app, device, "fixture reply").await;
     device.receive("hassmic-end").await;
     app_stop(app).await;
 }
 
 async fn text_start(gateway: &Gateway, mock: &Mock, app: &mut BufReader<DuplexStream>, device: &mut Device) {
-    let reply = begin_text(gateway, mock, app, "text", false, "hello").await;
+    // Opening the call and appending the text outlast the old 1 s window.
+    let reply = begin_text(gateway, mock, app, ("text", false, "hello"), Duration::from_secs(3)).await;
     let session = reply["sessionId"].as_str().unwrap();
     play_reply(app, device, "fixture reply").await;
     app_stop(app).await;
@@ -190,7 +191,7 @@ async fn text_followup(
     device: &mut Device,
     ordered: &Notify,
 ) {
-    let reply = begin_text(gateway, mock, app, "text-followup", true, "hello").await;
+    let reply = begin_text(gateway, mock, app, ("text-followup", true, "hello"), Duration::ZERO).await;
     play_reply(app, device, "fixture reply").await;
     let capture = device.remote_request().await;
     device.pipeline(Some(&capture)).await;
@@ -202,13 +203,14 @@ async fn text_followup(
     assert_end(mock, reply["sessionId"].as_str().unwrap(), "REMOTE", "COMPLETED").await;
 }
 
+/// A text start whose call takes `setup` to append its text answers once the
+/// text is appended, inside the gateway's reply window.
 pub(super) async fn begin_text(
     gateway: &Gateway,
     mock: &Mock,
     app: &mut BufReader<DuplexStream>,
-    request: &str,
-    listen: bool,
-    text: &str,
+    (request, listen, text): (&str, bool, &str),
+    setup: Duration,
 ) -> Value {
     let at = Instant::now();
     send(
@@ -221,16 +223,12 @@ pub(super) async fn begin_text(
         ),
     )
     .await;
-    app_start(app).await;
-    let append = rpc(app, "thread/realtime/appendText").await;
-    assert_eq!(
-        append["params"],
-        json!({"threadId":"test-thread","role":"user","text":text})
-    );
-    answer(app, &append, json!({})).await;
+    // The text is the user's turn that closes the call's Live history.
+    let start = app_open(app, setup).await;
+    assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
-    assert!(at.elapsed() <= Duration::from_secs(1));
+    assert!(at.elapsed() < crate::bridge_endpoint::remote_start::TEXT_START_WINDOW);
     reply
 }
 
@@ -270,7 +268,7 @@ pub(super) async fn play_reply(app: &mut BufReader<DuplexStream>, device: &mut D
 
 async fn wake_and_end(gateway: &Gateway, mock: &Mock, app: &mut BufReader<DuplexStream>, device: &mut Device) {
     device.pipeline(None).await;
-    app_start(app).await;
+    app_open(app, Duration::ZERO).await;
     device.receive("audio-start").await;
     start_delegation(app, device).await;
     advance(Duration::from_millis(250)).await;
@@ -353,11 +351,11 @@ pub(super) async fn outcome(mock: &Mock, id: &str) -> Value {
         if let Some(reply) = receipts(mock)
             .into_iter()
             .filter_map(|receipt| receipt.json)
-            .find(|body| body["payload"]["requestId"] == id)
+            .find(|body| body["context"]["correlationToken"] == id)
         {
             assert_eq!(reply["target"]["value"], DEVICE);
             assert_no_refusals(mock);
-            let mut payload = reply["payload"].clone();
+            let mut payload = super::projected(&reply);
             let fields = payload.as_object_mut().unwrap();
             fields.remove("requestId");
             fields.remove("sampledAtMs");
@@ -367,7 +365,8 @@ pub(super) async fn outcome(mock: &Mock, id: &str) -> Value {
     }
 }
 
-/// The first report payload whose value at `pointer` is `expected`.
+/// The first report (as [`super::projected`] reads a message) whose value at
+/// `pointer` is `expected`.
 pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Value {
     loop {
         if let Some(body) = mock
@@ -378,26 +377,28 @@ pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Val
             .iter()
             .filter(|request| request.path == "/messages")
             .filter_map(|request| request.json.as_ref())
-            .find(|body| body["payload"].pointer(pointer) == Some(expected))
+            .find(|body| super::projected(body).pointer(pointer) == Some(expected))
         {
-            assert_eq!(body["header"]["name"], "report-state");
             assert_eq!(body["target"]["value"], DEVICE);
-            return body["payload"].clone();
+            return super::projected(body);
         }
         tokio::task::yield_now().await;
     }
 }
 
-async fn app_start(app: &mut BufReader<DuplexStream>) {
+/// Open a call whose answer takes `setup`; the realtime start request.
+async fn app_open(app: &mut BufReader<DuplexStream>, setup: Duration) -> Value {
     let thread = rpc(app, "thread/start").await;
     answer(app, &thread, json!({"thread":{"id":"test-thread"}})).await;
     let start = rpc(app, "thread/realtime/start").await;
+    advance(setup).await;
     write(
         app,
         &json!({"method":"thread/realtime/sdp","params":{"threadId":"test-thread","sdp":"fixture-answer"}}),
     )
     .await;
     answer(app, &start, json!({})).await;
+    start
 }
 
 pub(super) async fn app_stop(app: &mut BufReader<DuplexStream>) {

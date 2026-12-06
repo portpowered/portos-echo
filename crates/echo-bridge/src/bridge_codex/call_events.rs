@@ -1,6 +1,10 @@
 use super::{Call, Event, Phase};
 use crate::Error;
-use echo_codex::codex_protocol::{KnownNotification, Message};
+use echo_codex::{
+    codex_protocol::{KnownNotification, Message},
+    codex_rpc::RpcError,
+};
+use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
@@ -21,6 +25,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 Ok(Event::Other)
             }
             Message::Notification { method, params, raw } => {
+                // A login has no thread; only the one the owner waits for is routed.
+                if method == "mcpServer/oauthLogin/completed" {
+                    return Ok(self.login_completed(&params));
+                }
                 if params["threadId"].as_str() != self.thread.as_deref() {
                     return Ok(Event::Other);
                 }
@@ -154,4 +162,28 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             _ => Ok(Event::Other),
         }
     }
+}
+
+pub(crate) fn rpc_error(error: RpcError) -> Error {
+    match error {
+        RpcError::Deadline => Error::Deadline,
+        RpcError::Malformed => Error::Decode,
+        _ => Error::Unavailable,
+    }
+}
+
+/// The chatgpt call route was measured to drop session `instructions` on v3
+/// calls, so the prompt also opens the Live history as a developer item. The
+/// pin refuses an item past 8192 estimated tokens (four bytes each); a longer
+/// prompt is sent as `prompt` only. A Port OS text start's text closes the
+/// history as the user's turn: the call is created with it, and the Live voice
+/// begins inference as the peer connects.
+pub(super) fn live_history(prompt: &str, first_text: Option<&str>) -> Option<serde_json::Value> {
+    let developer =
+        (!prompt.is_empty() && prompt.len() <= 32_768).then(|| json!({"role": "developer", "text": prompt}));
+    let items: Vec<_> = developer
+        .into_iter()
+        .chain(first_text.map(|text| json!({"role": "user", "text": text})))
+        .collect();
+    (!items.is_empty()).then(|| json!(items))
 }

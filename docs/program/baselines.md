@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 4
 status: active; measured facts, each with its date and source
 ---
 
@@ -387,11 +387,11 @@ system fallback picks the glyph forms.
 ## CJK fonts on the test hosts (2026-12-03)
 
 Checked for captions phase 7, so the CJK render rubric and the readings e2e draw real glyphs off the Echo too. No
-font package is added: Playwright's own `--with-deps` already brings CJK fonts.
+font package is added: Playwright's own dependency list already brings CJK fonts.
 
 | Fact | Value |
 | --- | --- |
-| Hosted CI (`ubuntu-latest`, Ubuntu 24.04) | Every job that runs the page provisions Chromium with `npx --offline playwright install --with-deps chromium` (`.github/workflows/ci.yml`, `xtask/src/ci_parity/shards.rs`). Playwright 1.62.1's `ubuntu24.04-x64` (and `ubuntu22.04-x64`) dependency list installs `fonts-ipafont-gothic` and `fonts-wqy-zenhei`, with `fonts-noto-color-emoji`, `fonts-unifont`, `fonts-liberation`, `fonts-freefont-ttf` and others |
+| Hosted CI (`ubuntu-latest`, Ubuntu 24.04) | Every job that runs the page provisions Chromium with `sh scripts/screen-chromium.sh` (`.github/workflows/ci.yml`, `xtask/src/ci_parity/shards.rs`), which installs every package `playwright install-deps --dry-run chromium` reports missing, from cached `.deb` files first and then APT. Playwright 1.62.1's `ubuntu24.04-x64` (and `ubuntu22.04-x64`) dependency list installs `fonts-ipafont-gothic` and `fonts-wqy-zenhei`, with `fonts-noto-color-emoji`, `fonts-unifont`, `fonts-liberation`, `fonts-freefont-ttf` and others |
 | pe-ci (Ubuntu 24.04.5) | `fonts-ipafont-gothic`, `fonts-wqy-zenhei` and `fonts-unifont` installed. `fc-list :lang=ja`: IPAGothic, IPAPGothic, WenQuanYi Zen Hei Mono, Unifont-JP; `:lang=ko` and `:lang=zh`: WenQuanYi Zen Hei, Unifont |
 | Without them | The strip's glyph check reports the line's characters missing and shows the Latin notice; the CJK render test and the readings e2e then fail by name ("no tofu", "has no font for it") rather than pass on blank boxes |
 
@@ -406,6 +406,24 @@ it is an open item in the captions design (section 7.4).
 | With the reading tables linked (#419) | 19,399,460 bytes (+1,988,480) |
 | Per language (crate size examples, armv7 stripped) | Japanese +1,418,936; Chinese +479,608; Korean +76,360 |
 | Resident after the first sentence (x86_64 host) | Japanese +832 kB, Chinese +396 kB, Korean +0; clean file-backed pages, heap +12 kB |
+
+## Captions T5 on the Echo (2026-12-03)
+
+Measured on update 2 (main 27b50222). Prompts were played through the Ring camera (design
+`2026-12-02-agent-captions.md`, section 7.2) and the trace was checked with
+`scripts/e2e/captions_t5_check.py`.
+
+| Phase | Checker | Lines | lead_ms p50/max | Notes |
+| --- | --- | --- | --- | --- |
+| C1 | PASS 10/10 | P1 2, P2 3 | P1 234/245, P2 111/118 | P2 was cut by "Stop."; `cleared` = `cut`; the reply to "Stop." was counted apart (`after_cut=1`) |
+| C2 | PASS 10/10 | P1 2, P2 2, P3–P5 1 | P1–P5 at most 207/215 | `lang`: P3 `ja`, P4 `zh-hans`, P5 `ko`, each annotated; `dropped` 0 everywhere |
+
+- **Resident memory.** VmRSS of the two bridge processes, before P1 and after P5: 45,056 to 45,148 kB, and 39,796 to
+  41,880 kB. That is about 2.1 MB after the first CJK answers.
+- **Ring snapshots.** Viewed, then deleted. The strip was at the bottom of the screen, below the face and clear of the
+  clock, with at most two lines. The CJK lines showed their readings above the text.
+- **Wake clip lesson.** The wake take must be a single utterance. A take that held a stray second utterance after
+  "Computer." got its own reply, which added a row to every prompt.
 
 ## A2 update and the Codex asset (2026-12-03)
 
@@ -432,8 +450,109 @@ fresh dist could update an A2 Echo.
 The new `MANIFEST` records the carry as `components.codex.carried_from`: the source version, its commit, the form,
 the dist archive digest, and the two asset digests.
 
-The input expires with B1: once Codex runs in-process, `codex-app-server` leaves `release.assets()` and the asset
-check no longer applies.
+The input expired with B1 story 003 (2026-12-03), which removed `ECHO_CODEX_ARMV7_FROM` and the carry. The
+bridge-only release ships no `codex-app-server`: it left `release.assets()`, so the asset check compares only
+`bin/cacert.pem`, which stays byte-identical because every release takes the same pinned curl.se bundle
+(`427c0642…`). An update from a release that installed `bin/codex-app-server` leaves that file in place for the
+previous slot's rollback; the T3 test `t3_b1_lifecycle_update_from_codex_release_keeps_its_asset_and_rolls_back`
+covers update and rollback.
+
+## A2 update peak on /data (2026-12-03)
+
+Computed, not measured on the device. S is the staged `echo-bridge`, C the release in `bin/current`, P the one in
+`bin/previous`. The stage is on `/data/local` before the transaction starts. Digest files and the receipt are a few
+bytes each.
+
+| Rotation | Extra bytes on `/data` at the peak |
+| --- | --- |
+| Before: copies (installed `bin/boot` ran the update) | S (stage) + C + P (backups) + S (copy into `next`) + C (copy of the retained slot) = 2S + 2C + P |
+| After: rename and rename-exchange (the staged candidate runs the update) | S (stage, moved into the slots by rename) |
+
+| Update | Before | After |
+| --- | ---: | ---: |
+| Update 4 (C = P ≈ 29 MB) to a main build (S ≈ 216 MB) | ≈ 520 MB | ≈ 216 MB |
+| The next update (C ≈ 216 MB, P ≈ 29 MB) | ≈ 890 MB | ≈ 216 MB |
+| Steady state (S = C = P ≈ 216 MB) | ≈ 1,080 MB | ≈ 216 MB |
+
+`echo-setup update` now refuses with `insufficient_device_space` unless `/data` has S plus the bundle's CA, `MANIFEST`
+and example config, plus the 64 MiB margin free: about 283 MB for a main build. The release that leaves both slots
+is freed after the receipt commits: the first update frees update 3 (≈ 29 MB). `bin/codex-app-server` (159,199,640
+bytes) stays while update 4 is the previous slot. Since #477 a committed update or rollback removes it once
+`bin/current`, `bin/previous` and `bin/boot` all carry a bridge-only marker
+([ADR 0041](../adr/0041-a2-rooted-install.md)), so the update after update 5 frees it and records the bytes in
+`bin/.install/retired-assets`.
+
+## CI job-minutes per pull request (2026-12-04)
+
+The CI compute lane (owner, 2026-12-04: less total compute first, wall clock second). Each row is the CI run that
+went green on the pull request's last head: the sum of every job's start-to-end time in minutes, skipped jobs
+excluded, from `gh run view --json jobs`. Pull request runs, not main pushes: since #495 a pull request never saves
+the large caches and its warm host job does nothing. Runs of the same commit differ by about 1 to 3 minutes, and
+main gained tests between rows, so a row's delta is only roughly its own effect.
+
+| Pull request | Change | CI run | Job-minutes |
+| --- | --- | --- | ---: |
+| #469 | Before the audit | 47266961502 | 100.25 |
+| #473 | Before the audit | 47292533144 | 93.80 |
+| #472 | One build per test job, docs-only skips, superseded-run cancel | 47297738152 | 79.08 |
+| #481 | C1: restore main's ARMv7 cache on pull requests; skip ARMv7 when no input changed | 47332291280 | 77.35 |
+| #484 | B1 + B5: one job per sim gate; 3 sim restart cycles | 47345077539 | 73.20 |
+| #487 | A1 + A2 + A9: screen packs built once; A2UI e2e inside `test-unit-screen` | 47358762448 | 71.55 |
+| #495 | Only main saves caches over 100 MB | 47363357485 | 61.87 |
+| #496 | A3: no standalone Codex install; catalog replay on the embedded server | 47378699651 | 64.92 |
+| #501 | A8: ARMv7 builds only `echo-bridge`, as the release dist does | 47385598027 | 61.22 |
+| #517 | Base of the halving lane: test jobs 36.85, wall 9.67 | 47425274277 | 59.72 |
+| #519 | Companion holds reference built with the shared packs | 47433190649 | see below |
+| #521 | Dev builds optimize `jsonschema` and its regex crates | 47441780948 | 77.82, cold |
+| #528 | Companion draw cost counted from the clips and under a fake clock | 47446931662 | 57.95 |
+| #532 | `test-sim-suites` runs its bridge and component parts side by side | 47453664946 | 54.73 |
+| #535 | Three flaky tests fixed at their cause | 47458743922 | 60.97 |
+| #536 | The bridge's 20 s idle CPU window retired | 47460616277 | 59.93 |
+| #537 | The m5 fake tool posts its call without the serving peer's imports | 47462624192 | 57.48 |
+| #539 | A pending entry clip checked on the pack page under a fake clock | 47463847250 | 46.22, no ARMv7 |
+| #540 | A type-level probe shows a secret cannot be formatted | 47464965054 | 59.05, cold |
+| #542 | Where the halving lane stopped (docs only; the test jobs skip) | 47466477536 | 7.42, docs only |
+
+The base of #496 had 20 more tests than that of #495 (#490, #493, #498). Main at that base, run 47377407009,
+took 67.10, so A3 itself saved about 2.2. Main at the base of #501 (03ba8d77, run 47382074514) took 64.88;
+A8 cut the ARMv7 job from 10.03 to 8.43.
+
+The change in #519 altered the screen-pack cache key, so its own run built the packs cold (`test-unit-screen`
+11.45). The rerun of that job on the saved cache took 6.62 against 7.73 at #517, with `CompanionHolds` at 11.7 s
+instead of 91.2 s.
+
+The change in #521 moved `.cargo/config.toml`, which keys the build cache, so its run compiled cold (test jobs
+51.40, wall 15.90). Its tests, without the compile: the `test-unit-rust` nextest step took 257.9 s against 323.5 s
+at #517, and echo-lab's 103 `run_cli` tests summed 341 s instead of 469 s.
+
+The run of #528 was warm: test jobs 36.13. `test-unit-screen` took 7.22 against 7.73 at #517, with the three
+real-time Companion cost tests (42.8 s) replaced by frame counts from the clips and a 0.9 s fake-clock page test.
+Its wall clock, 22.78, was mostly runners queued behind other pull requests.
+
+The run of #532 was warm: test jobs 33.12. The `test-sim-suites` step took 360 s against 439 s at #528 and 368 s
+at #517; its job took 7.17 against 9.08. Running all three parts at once had cut the step to 228 s, but the M3
+scenario then missed its real-time budgets (run 47450485387), so the scenarios run alone first.
+
+The run of #535 changed no test's length; its test jobs summed 36.43 against 33.12 at #532 on the same work, which
+shows the run-to-run spread of these jobs (`test-unit-rust` 7.82 against 6.40).
+
+The run of #536 removed a 20 s test from the bridge part of `test-sim-suites`, which runs beside the component part
+since #532, so the step took 349 s against 360 s. Test jobs summed 35.52.
+
+The run of #537 cut the 44 echo-lab m5 tests from 199.4 s summed to 140.0 s, and `test-unit-rust` from 7.37 to
+6.83. Test jobs summed 35.83; the wall clock was 8.38.
+
+The run of #539 replaced a 14.0 s integration test with a 0.4 s pack-page test. Test jobs summed 32.35 and the
+wall clock was 8.35; the total, 46.22, skipped the ARMv7 build (7.87 at #537) because none of its inputs changed.
+
+The run of #540 changed `Cargo.lock`, so it compiled cold (test jobs 34.37, wall 11.08). The Secret check took
+0.017 s against 10.5 s.
+
+Where the halving lane stopped: summed test jobs went from 36.85 at #517 to between 32.35 and 35.83 on the warm
+runs of #537 and #539. The same work varies by about 3 minutes from run to run (#532 and #535), so the lane
+saved roughly 2 to 4 job-minutes, against a target of 18. The PR wall clock went from 9.67 to 8.35 and 8.38,
+against a target of 5. Each job's own setup takes 0.7 to 1.5 minutes, and the remaining time is spent in real
+processes: the T3 sim scenarios and host tests, the echo-lab `run_cli` sessions, and the screen's browser tests.
 
 ## Milestones
 
@@ -458,12 +577,15 @@ when the first variable is unset or empty. An invalid explicit selection fails. 
 The bundled Opus build uses the same NDK with `ANDROID_PLATFORM=android-24`; existing Rust crypto features stay
 unchanged.
 
-`ECHO_PACKAGES` in the Makefile is the package list: echo-contracts, echo-config, echo-wyoming, echo-audio,
-echo-live, echo-chatgpt-auth, echo-agent-api, echo-agent-loop, echo-mcp-auth, echo-mcp-client,
-echo-screen-contract, echo-screen-server, echo-delegation and echo-signin, plus echo-bridge. The bridge
-manifest is present at this change's base, so the job builds and inspects its real release binary.
-echo-link joins when its manifest lands on main. Executable architecture, Android interpreter, binary
-size and upload require the matching hosted artifact evidence; configuration alone does not prove them.
+`ECHO_PACKAGES` in the Makefile is the package list. Since 2026-12-04 (A8) it is `echo-bridge` alone, built
+`--lib --bin echo-bridge`, which is what the release dist builds (`scripts/package-dist.py` runs
+`make build-echo ECHO_PACKAGES=echo-bridge`), so CI's ARMv7 features unify as the shipped binary's do. The
+earlier list (echo-contracts, echo-config, echo-wyoming, echo-audio, echo-live, echo-chatgpt-auth,
+echo-agent-api, echo-agent-loop, echo-mcp-auth, echo-mcp-client, echo-screen-contract, echo-screen-server,
+echo-delegation, echo-signin and echo-link) are all normal dependencies of echo-bridge for
+`armv7-linux-androideabi` (`cargo tree -p echo-bridge --target armv7-linux-androideabi -e normal`), so each still
+compiles for ARMv7. Executable architecture, Android interpreter, binary size and upload require the matching
+hosted artifact evidence; configuration alone does not prove them.
 
 The every-PR `build-echo` job logs the installed NDK revision and compiler versions. When echo-bridge exists,
 it checks ELF32, ARM, EABI5, `/system/bin/linker` and dynamic dependencies (rejecting OpenSSL), prints its size
@@ -504,6 +626,23 @@ The prepared Codex source was `rust-v0.173.0` at
 | Stripped `armv7-linux-androideabi` release `echo-bridge` with `codex-embed` | 211,129,876 bytes |
 
 The [hosted build](https://github.com/portpowered/portos-echo/actions/runs/46933108759/job/143647277402) published
-[`echo-bridge-codex-embed-armv7-c6f474c283b4d0398c9476a9bb354ffc70f2f402`](https://github.com/portpowered/portos-echo/actions/runs/46933108759/artifacts/15635817554).
+[`echo-bridge-codex-embed-armv7-c6f474c283b4d0398c9476a9bb354ffc70f2f402`](https://github.com/portpowered/portos-echo/actions/runs/46933108759).
 The downloaded artifact contained one ELF32 ARM EABI5 executable with interpreter `/system/bin/linker`.
 Its byte count matched the hosted build summary after NDK stripping.
+
+### Release dist size profile (2026-12-04)
+
+Measured on pe-ci on 2026-12-04 by the coordinator investigation. Same source (main `ed017054`, Codex
+`rust-v0.173.0` at `fcff6f63`), Rust 1.100.0, NDK 27.3, `armv7-linux-androideabi`, 24 cores, a cold target
+directory for each build. The sizes are stripped `echo-bridge` without the embedded screen APK (about 1.41 MB).
+
+| Profile | Stripped bytes | `.text` | `.ARM.extab` + `.ARM.exidx` | Cold build | CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `release` (no LTO, 16 codegen units, `opt-level = 3`, unwind) | 214,377,044 | 172.1 MB | 22.7 MB | about 14 min (161 s + 679 s) | 5,841 s |
+| `lto = "fat"`, `codegen-units = 1`, `opt-level = "s"`, unwind | 76,470,828 (-64%) | 57.0 MB | 6.1 MB | 18.1 min (1,087 s) | 3,309 s |
+
+With the size profile, the final `echo-bridge` unit (LTO and code generation) ran 785 s serially at about 9 GB
+resident. The shipped `bin/echo-bridge` of a main dist at the time was 215,790,792 bytes, APK included. The
+measured variant had no per-package overrides. The `dist` profile in `.cargo/config.toml` adds them for the
+real-time audio crates (`echo-audio`, `echo-media`, `rubato`, `opus`, `opusic-sys`), so the first dist built
+with it will measure slightly larger than the 76,470,828 bytes above.

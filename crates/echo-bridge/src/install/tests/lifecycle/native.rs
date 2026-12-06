@@ -46,6 +46,39 @@ fn t3_c1_lifecycle_checks_real_apk_signers_before_rotation() {
     .unwrap();
 }
 
+/// B6: an update copies `home/notes` into the exec workspace itself, since the
+/// supervisor still runs the previous release. `home/notes` stays in place.
+#[test]
+fn t3_b6_lifecycle_update_copies_home_notes_into_the_workspace() {
+    let first = apk_signer_fixture(1, b"first screen");
+    let mut fixture = Fixture::new(false);
+    fs::remove_file(fixture.path(format!("{START}/bin/next"))).unwrap();
+    stage_c1(&fixture, "0.2.0", &first);
+    assert_eq!(fixture.call_staged(false, true), Ok("installed"));
+    seed_selection(fixture.root.path(), "current", false, 0);
+    fixture.write("installed-screen.apk", &first);
+    let home = fixture.path(format!("{START}/home"));
+    fixture.write(&format!("{START}/home/notes/house/preferences.md"), b"synthetic note");
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    stage_c1(&fixture, "0.2.1", &apk_signer_fixture(1, b"second screen"));
+    let update = Action::Update("/data/local/stage");
+    assert_eq!(public_action(&mut fixture, update, false), Ok("promoted 0.2.1".into()));
+    for path in ["workspace/notes/house/preferences.md", "notes/house/preferences.md"] {
+        assert_eq!(fs::read(home.join(path)).unwrap(), b"synthetic note");
+    }
+    let mode = |path: &str| fs::metadata(home.join(path)).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(
+        [
+            "",
+            "workspace",
+            "workspace/notes",
+            "workspace/notes/house/preferences.md"
+        ]
+        .map(mode),
+        [0o710, 0o700, 0o700, 0o600]
+    );
+}
+
 #[path = "../../../../../echo-setup/tests/a2/service.rs"]
 mod service;
 

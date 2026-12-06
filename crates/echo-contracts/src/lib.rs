@@ -79,4 +79,5 @@ pub mod task {
         }
     }
 }
+pub mod world_witness;
 pub mod wyoming;

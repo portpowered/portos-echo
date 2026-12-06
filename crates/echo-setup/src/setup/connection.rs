@@ -1,10 +1,12 @@
 //! Read only the installed config and the one screen credential. Never open
 //! account, grant or Codex files, and never accept a host path as a device path.
 use super::wake::bounded;
-use crate::install::api_key::{self, AuthMode};
+use crate::install::{
+    api_key::{self, AuthMode},
+    bridge_config::BridgeConfig,
+};
 use crate::{Failure, Result, adb::Adb, cli::Options};
 use echo_contracts::secret::Secret;
-use serde::Deserialize;
 use tokio::time::Instant;
 
 /// Device selection is retained across config/pairing reads. Neither private
@@ -40,16 +42,16 @@ impl InstalledConnection {
         version: Option<String>,
     ) -> Result<Self> {
         bounded(deadline, async {
-            let raw = private_read(&adb, "setup-config").await?;
+            let config = BridgeConfig::parse(private_read(&adb, "setup-config").await?.expose())?;
             let a2 = adb.owner() == crate::cli::InstallPath::A2;
             Ok(Self {
                 adb,
-                screen: screen_port(raw.expose(), a2)?,
+                screen: config.screen_port(a2)?,
                 deadline,
                 account: super::account::AccountOwner::default(),
                 launch,
                 version,
-                live: api_key::project(raw.expose())?,
+                live: config.live()?,
             })
         })
         .await
@@ -190,7 +192,9 @@ impl InstalledConnection {
 /// Read-only projection for status and doctor; any refusal is `unavailable`.
 pub(crate) async fn installed_auth_mode(adb: &Adb) -> &'static str {
     match private_read(adb, "setup-config").await {
-        Ok(raw) => api_key::project(raw.expose()).map_or("unavailable", |(mode, _)| mode.label()),
+        Ok(raw) => BridgeConfig::parse(raw.expose())
+            .and_then(|config| config.live())
+            .map_or("unavailable", |(mode, _)| mode.label()),
         Err(_) => "unavailable",
     }
 }
@@ -217,68 +221,4 @@ pub(crate) async fn screen_ready(adb: &Adb, deadline: Instant) -> Result<()> {
         }
     })
     .await
-}
-
-fn screen_port(raw: &str, a2: bool) -> Result<u16> {
-    // Reuse the bridge's locked TOML decoder, but never run its host-native
-    // Path::is_absolute checks against Android paths on a Windows computer.
-    // This is a screen projection, not validation of the full runtime config.
-    let config: Config = toml::from_str(raw).map_err(|_| Failure("setup_config_invalid"))?;
-    let pairing = if a2 {
-        "/data/local/echo/private/screen-pairing.txt"
-    } else {
-        "/data/local/echo-bridge/private/screen-pairing.txt"
-    };
-    if config.screen.listen.ip() != std::net::Ipv4Addr::LOCALHOST
-        || config.screen.listen.port() == 0
-        || config.screen.pairing_token_file != pairing
-    {
-        return Err(Failure("setup_config_invalid"));
-    }
-    Ok(config.screen.listen.port())
-}
-
-#[derive(Deserialize)]
-struct Config {
-    screen: Screen,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Screen {
-    #[serde(default = "default_listen")]
-    listen: std::net::SocketAddr,
-    pairing_token_file: String,
-    // The bridge owns optional screen packs. Setup only needs the local listener and pairing path.
-    #[serde(rename = "packs", default)]
-    _packs: serde::de::IgnoredAny,
-    // Lip-sync timing is the bridge's too.
-    #[serde(rename = "mouth_delay_ms", default)]
-    _mouth_delay_ms: serde::de::IgnoredAny,
-}
-
-fn default_listen() -> std::net::SocketAddr {
-    (std::net::Ipv4Addr::UNSPECIFIED, 16900).into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn installed_config_projects_only_loopback_screen_and_fixed_pairing() {
-        let base = include_str!("../../../../examples/bridge.echo.toml");
-        assert_eq!(screen_port(base, false), Ok(16900));
-        assert_eq!(screen_port(&base.replace("16900", "17300"), false), Ok(17300));
-        for raw in [
-            base.replace("127.0.0.1:16900", "0.0.0.0:16900"), // lint-rules: allow-literal inert rejected config fixture
-            base.replace("127.0.0.1:16900", "127.0.0.1:0"),
-            base.replace("screen-pairing.txt", "codex-home/auth.json"),
-            base.replace("screen-pairing.txt", "../private/screen-pairing.txt"),
-            format!("{base}\nSYNTHETIC-PRIVATE-PATH"),
-            base.replace("listen =", "token = 'SYNTHETIC-TOKEN'\nlisten ="),
-        ] {
-            assert_eq!(screen_port(&raw, false), Err(Failure("setup_config_invalid")));
-        }
-    }
 }

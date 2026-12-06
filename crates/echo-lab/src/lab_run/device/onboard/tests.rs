@@ -204,7 +204,7 @@ fn t2_on_device_mode_loads_m1_and_m4_with_no_host_bridge_or_wire_relay() {
     for (scenario, milestone, spoof) in [("m1-hassmic-bridge", "M1", None), ("m4-spoof-tool", "M4", Some(18080))] {
         let root = tempfile::tempdir().unwrap();
         let options = parsed(root.path(), scenario);
-        assert!(options.bridge.is_none() && options.on_device.is_some() && options.live_real());
+        assert!(options.bridge.is_none() && options.on_device.is_some() && options.bridge_config.is_some());
         let (loaded, tier, steps) = crate::lab_run::load(&options).unwrap();
         assert_eq!((loaded.as_str(), tier.as_str()), (milestone, "T5"));
         assert_eq!(
@@ -235,6 +235,12 @@ fn t2_on_device_mode_refuses_wire_judged_journeys_and_incoherent_flags_by_name()
     let flags = "device: --device-bridge replaces --bridge and requires --bridge-config with --live real";
     let mut fake_live = arguments(root.path(), "m1-hassmic-bridge");
     fake_live.retain(|arg| arg != "--live" && arg != "real");
+    assert_eq!(
+        run_options::parse(&fake_live).err().unwrap(),
+        "device: the fake-Live device lane is retired; use --live real with --bridge-config"
+    );
+    let index = fake_live.iter().position(|arg| arg == "--bridge-config").unwrap();
+    fake_live.drain(index..=index + 1);
     assert_eq!(run_options::parse(&fake_live).err().unwrap(), flags);
     let path = root.path().join("launcher.json").to_string_lossy().into_owned();
     assert_eq!(Launcher::select(Some(&path), true, true).unwrap_err(), flags);

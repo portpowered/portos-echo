@@ -134,8 +134,8 @@ fn reported(mock: &Mock, speaker: &Value) -> Option<Value> {
         .iter()
         .filter(|request| request.path == "/messages")
         .filter_map(|request| request.json.as_ref())
-        .find(|body| body["payload"].get("speaker") == Some(speaker))
-        .map(|body| body["payload"].clone())
+        .map(super::projected)
+        .find(|report| report.get("speaker") == Some(speaker))
 }
 
 /// The audit and ack rows name the ack's code; a control that reached no
@@ -313,8 +313,8 @@ pub(super) fn ack(mock: &Mock, id: &str) -> Option<Value> {
     let mut answers: Vec<_> = receipts(mock)
         .into_iter()
         .filter_map(|request| request.json)
-        .filter(|body| body["payload"]["requestId"] == id)
-        .map(|body| body["payload"].clone())
+        .filter(|body| body["context"]["correlationToken"] == id)
+        .map(|body| super::projected(&body))
         .collect();
     assert!(answers.len() <= 1, "one ack per command");
     answers.pop()
@@ -364,8 +364,8 @@ fn reports(mock: &Mock) -> Vec<Value> {
         .iter()
         .filter(|request| request.path == "/messages")
         .filter_map(|request| request.json.as_ref())
-        .filter(|body| body["payload"]["assistant"].is_object())
-        .map(|body| body["payload"].clone())
+        .map(super::projected)
+        .filter(|report| report["assistant"].is_object())
         .collect()
 }
 

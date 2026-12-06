@@ -1,5 +1,5 @@
 use super::super::{controlled, observers, selectors};
-use super::{muse, world::World};
+use super::world::World;
 use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -7,7 +7,6 @@ use std::time::Duration;
 pub struct M7<'a> {
     options: &'a Options,
     runtime: tokio::runtime::Runtime,
-    binaries: std::path::PathBuf,
     world: World,
     measured: Option<Value>,
     negative: bool,
@@ -15,12 +14,8 @@ pub struct M7<'a> {
 
 impl<'a> M7<'a> {
     pub fn new(options: &'a Options) -> Result<Self, String> {
-        // All prebuilt prerequisites are checked before reading private files or
-        // starting loopback peers, including when --bridge is explicit.
-        let binaries = muse::prebuilt()?;
         Ok(Self {
             options,
-            binaries,
             runtime: tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
@@ -44,7 +39,6 @@ impl<'a> M7<'a> {
                         self.options.bridge.as_deref().ok_or("m7: missing production bridge")?,
                         &artifacts.root.join(format!("private-{case}")),
                         self.negative,
-                        &self.binaries,
                     )
                     .await?;
                 self.world.speak(self.negative).await

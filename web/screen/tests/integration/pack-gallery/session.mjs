@@ -7,8 +7,8 @@ const releases = "/portpowered/portos-echo/releases";
 export const latest = `${releases}/latest/download/screenpacks.json`;
 const tagged = `${releases}/download/v0.3.0/`;
 export const index = `${tagged}screenpacks.json`;
-export const companionArchive = `${tagged}companion-0.2.2.screenpack.tar.gz`;
-export const companion = "companion@0.2.2";
+export const companionArchive = `${tagged}companion-0.2.3.screenpack.tar.gz`;
+export const companion = "companion@0.2.3";
 export const defaultPack = "default@0.3.0";
 const ready = { state: "ready", message: "Ready" };
 const exact = { exact: true };
@@ -29,7 +29,7 @@ export function gate() {
 
 export async function session(t, installed = "template@0.1.0") {
     const root = process.env.SCREEN_PACK_GALLERY_FIXTURE;
-    const names = ["screenpacks.json", "default-0.3.0", "companion-0.2.2"];
+    const names = ["screenpacks.json", "default-0.3.0", "companion-0.2.3"];
     const indexBytes = await readFile(join(root, names[0]));
     const archiveBytes = await readFile(process.env.SCREEN_COMPANION_ARCHIVE);
     const stills = new Map();

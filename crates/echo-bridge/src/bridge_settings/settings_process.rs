@@ -129,6 +129,27 @@ impl ProcessImage {
         Ok(command)
     }
 
+    /// Install the environment embedded Codex reads (its trust bundle and
+    /// `CODEX_HOME`) in the next image, before Codex can read either. The
+    /// image is replaced, never forked, so no thread sees the change and no
+    /// child process appears. Matching values return at once, which also
+    /// terminates the exec loop.
+    pub(crate) fn prepare_codex_env(vars: &[(&'static str, OsString)]) -> Result<(), Error> {
+        if vars
+            .iter()
+            .all(|(key, value)| std::env::var_os(key).as_ref() == Some(value))
+        {
+            return Ok(());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let mut command = Self::capture().command()?;
+            let _ = command.envs(vars.iter().map(|(key, value)| (*key, value))).exec();
+        }
+        Err(Error::Control)
+    }
+
     /// Replace this process after all runtime owners have released resources.
     /// Success never returns; failure leaves the process and stdin observer alive.
     /// The caller owns safe-turn admission, shutdown/kill precedence and recovery.

@@ -54,13 +54,12 @@ fn configured_zone_preserves_prefix_and_fixed_utc_snapshot() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn configured_options_preserve_overrides_budgets_tools_and_default_voice() {
+async fn configured_options_preserve_overrides_budgets_tools_and_send_no_voice() {
     let mut prepared = configured();
     prepared.config.codex.delegate_model = Some("delegate-model".into());
     prepared.config.codex.delegate_effort = Some("custom-effort".into());
-    prepared.config.codex.delegate_speed = echo_config::DelegateSpeed::Ultrafast;
+    prepared.config.codex.delegate_speed = echo_config::DelegateSpeed::Fast;
     prepared.config.codex.time_zone = Some("Europe/Berlin".into());
-    prepared.config.codex.voice = Some("cedar".into());
     prepared.config.live.voice = Some("alloy".into());
     prepared.config.codex.model = Some("configured-model".into());
     prepared.config.agent.model = Some("legacy-model".into());
@@ -74,13 +73,12 @@ async fn configured_options_preserve_overrides_budgets_tools_and_default_voice()
     };
     let options = prepared.options(None, vec![tool.clone()]);
     assert_eq!(options.mcp_epoch, None);
-    assert_eq!(options.voice.call.voice, Some("cedar"));
     assert_eq!(options.voice.call.model, Some("delegate-model"));
     let call = options
         .voice
         .conversation(("snapshot", "live snapshot"), options.host.deadline);
     assert_eq!(call.call.effort, Some("custom-effort"));
-    assert_eq!(call.call.speed, echo_config::DelegateSpeed::Ultrafast);
+    assert_eq!(call.call.speed, echo_config::DelegateSpeed::Fast);
     assert_eq!(call.call.time_zone, Some("Europe/Berlin"));
     assert_eq!(options.voice.call.instructions, echo_config::RUNNER_INSTRUCTIONS);
     assert_eq!(options.voice.tools, [tool]);
@@ -94,13 +92,9 @@ async fn configured_options_preserve_overrides_budgets_tools_and_default_voice()
         prepared.options(None, vec![]).voice.call.model,
         Some("configured-model")
     );
-    prepared.config.codex.voice = None;
     prepared.config.codex.model = None;
-    assert_eq!(prepared.options(None, vec![]).voice.call.voice, Some("alloy"));
     assert_eq!(prepared.options(None, vec![]).voice.call.model, Some("legacy-model"));
-    prepared.config.live.voice = None;
     prepared.config.agent.model = None;
-    assert_eq!(prepared.options(None, vec![]).voice.call.voice, None);
     // Unset everywhere: the bridge's default, never the app server's.
     assert_eq!(
         prepared.options(None, vec![]).voice.call.model,

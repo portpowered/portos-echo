@@ -60,4 +60,32 @@ def face_cases(pack, decode):
     awake, talking = (frame_at(pack, name, 0, decode) for name in ('wake', 'speaking'))
     eye_rows = SIZE[0] * 400 * 4
     require(awake[:eye_rows] == talking[:eye_rows], 'wake and speaking eyes differ')
+    emote_cases(pack, decode, idle)
     print(f'FACE default: eyes={left[0]}x{left[1]} span={span:.2f} ghost=0 mouth=session')
+
+
+# Each show_emotion face: its frame count and a frame at full strength.
+EMOTE_FRAMES = {'happy': (43, 16), 'sad': (60, 30), 'angry': (48, 24), 'surprised': (42, 20),
+                'laughing': (54, 27), 'love': (54, 27), 'confused': (54, 27),
+                'sleepy': (75, 37), 'wink': (36, 18)}
+
+
+def emote_cases(pack, decode, idle):
+    """Every emote starts and ends on the rest pose and shows a distinct face between."""
+    peaks = {}
+    for name, (count, peak) in EMOTE_FRAMES.items():
+        for number in (0, count - 1):
+            require(frame_at(pack, name, number, decode) == idle, f'{name} leaves rest at {number}')
+        peaks[name] = frame_at(pack, name, peak, decode)
+        require(peaks[name] != idle, f'{name} does not move')
+    rest = boxes(idle)
+    left, right = boxes(peaks['wink'])
+    require(left == rest[0] and right[1] < rest[1][1] * 0.6, 'wink is not one closed eye')
+    require(all(a[0] > b[0] for a, b in zip(boxes(peaks['surprised']), rest)), 'surprised eyes do not widen')
+    require(all(a[1] < b[1] // 2 for a, b in zip(boxes(peaks['sleepy']), rest)), 'sleepy eyes stay open')
+    for name in ('surprised', 'laughing'):
+        require(mouth(peaks[name]), f'{name} has no mouth')
+    for name in ('sad', 'angry', 'confused', 'love', 'sleepy', 'wink'):
+        require(not mouth(peaks[name]), f'{name} has a mouth')
+    require(len(set(peaks.values())) == len(peaks), 'two emotes share a face')
+    print(f'FACE emotes: {len(peaks)} rest_boundaries=PASS distinct=PASS')

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 18
+last modified: 2026, december, 4
 status: active; every change follows these rules
 ---
 
@@ -32,7 +32,7 @@ check exists, the coordinator checks it by hand.
   equals the list in `lanes.toml`.
 - **Layering:** `echo-contracts`, `echo-config` and `echo-screen-contract` have no network, hardware or
   async-runtime dependencies. `echo-wyoming`, `echo-audio` and `echo-live` never depend on `agent-*` or `mcp-*`.
-  Port OS OAuth types live only in `echo-mcp-auth`; the ChatGPT sign-in lives only in `echo-chatgpt-auth`.
+  Port OS OAuth types live only in `echo-mcp-auth`; the ChatGPT sign-in runs only through the Codex app server.
   Only `echo-mcp-auth` may depend on OAuth packages (`oauth2`, `openidconnect`).
   [Single-binary plan section 2.4](../design/2026-11-22-single-binary-plan.md#24-world-state-and-subsystems)
   adds three rules to `lint-deps`. R5 bars `echo-sub-*` from depending on other subsystems or any service.
@@ -60,12 +60,22 @@ check exists, the coordinator checks it by hand.
   One intermittent hosted failure permits `gh run rerun <id> --failed` once; file a persistent flake as its
   own lane. Required red checks still block merge; nextest retries remain zero. pe-ci stays coordinator-scheduled
   for T5 and rare work hosted runners cannot support. Release T6 and milestone T5 definitions stay in force.
+- **Fake clocks and deterministic renders; the smallest test.** Owner (2026-12-04): tests validate with fake
+  clocks and renders as much as possible, never real sleeps or the equivalent. Time-dependent logic runs under a
+  paused or injected clock (`tokio::time::pause`/`advance`, an injected `Schedule`, Playwright's `page.clock`,
+  Node's mock timers); a picture is checked by rendering the frame of a given time, not by recording real
+  playback. No real sleep, wall-clock wait or per-second timing budget decides a pass, and a cost is checked by
+  what can be counted. Where a smaller test gives the same logical coverage as an e2e, sim or integration test,
+  the smaller test carries it and the larger one is removed. Waiting on readiness for a real process or socket
+  is not a sleep.
 - **Behavior, not presence.** Assert values: the call count is 1, the delegation id matches, the spoken reply
   contains the phrase. `len(x) > 0` and "no error" are not acceptance.
 - **Tiers are enforced.** T0–T2 never touch the network. T3 uses only local fakes. T4 uses the Port OS pilot with
   simulator devices and a test principal. T5 is the operator-run hardware bench (plan section 8.1).
 - **One scenario, many drivers.** A milestone's scenario file is the same for `sim`, `cloud` and `device`; only the
   driver changes.
+  Owner exception (2026-12-04, B5): `--driver sim` runs at most 3 cycles of a `restart` step; `device` runs the
+  declared count (M1: 10) (`decisions.md`).
 - **Component T3 tests may run without echo-lab.** A crate's own socket or process tests (a fake peer, a mock
   OAuth server, the pinned `hassmic-host`) live in the crate and run under `make test-unit` or `make test-sim`. Each
   is named or documented as T3, uses only 127.0.0.1 and local processes, waits on readiness rather than fixed sleeps,

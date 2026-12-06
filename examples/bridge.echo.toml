@@ -22,26 +22,27 @@ session_idle_seconds = 120
 # time_zone = "America/Los_Angeles"
 # Provider-backed read-only search: live (default), cached, or disabled.
 web_search = "live"
-# Optional delegated runner settings. delegate_speed is standard (default), fast or ultrafast;
-# ultrafast needs gpt-6-astra or gpt-6.1-sol and costs more. Unset delegate_model selects
-# gpt-6.1-sol; gpt-6.2-* models currently refuse the direct web.run that search needs (HTTP 400).
+# Optional delegated runner settings. delegate_speed is ultrafast (default), fast or standard;
+# ultrafast is listed for gpt-6.2-sol only and costs more. Unset delegate_model selects gpt-6.2-sol.
 # delegate_model = "gpt-6-sol"
 # delegate_effort = "low"
-delegate_speed = "standard"
+delegate_speed = "ultrafast"
 # Owner skills are read from [home].dir/skills/<name>/SKILL.md. Omit or use [] to disable.
 # Skill files in the private Codex home are unsupported.
 skills = []
 # The bridge creates this home with mode 0700 and refuses one whose mode differs.
 home = "/data/local/echo-bridge/private/codex-home"
-# `make build-codex-armv7` produces a standalone app server, not the `codex` multi-tool:
-# it takes no `app-server` subcommand. Omitted, launch is "subcommand".
-binary = "/data/local/echo-bridge/codex-app-server"
-launch = "standalone"
-# The child starts with a cleared environment and the Echo has no system bundle it can find.
-# This PEM file reaches the child as SSL_CERT_FILE and supplies explicit additional
-# trust roots to the bridge's Port OS OAuth and MCP HTTPS clients.
-# Omitted, no certificate variable or additional trust roots are set.
+# The Echo has no system CA bundle. This PEM file adds trust roots for embedded
+# Codex and the bridge's Port OS OAuth and MCP HTTPS clients.
 ca_file = "/data/local/echo-bridge/cacert.pem"
+# Codex's shell and file tools (ADR 0049). Boot runs `echo-bridge exec` as the shell uid
+# in home/workspace and creates the token if missing. The paths must be exactly these;
+# [home] is required. Add `enabled = false` here to keep the tools off: an update adds this
+# table back to a config that has none.
+[codex.exec]
+listen = "127.0.0.1:16910"
+token_file = "/data/local/echo-bridge/private/exec-token.txt"
+workspace = "/data/local/echo-bridge/home/workspace"
 
 [agent]
 daily_request_cap = 500
@@ -83,7 +84,9 @@ log_dir = "/data/local/echo-bridge/private/audit"
 [home]
 dir = "/data/local/echo-bridge/home"
 agent_tools = true
-# false or [] disables local tools; ["notes"] or ["prompts"] selects one group.
+# false or [] disables local tools; ["prompts"] selects the prompt tools. "notes" is still
+# accepted but selects nothing: the notes tools retired (B6), and Codex's file tools edit
+# home/workspace/notes instead.
 # Copy examples/prompts/voice.md and runner.md into this home's prompts directory.
 # Edits apply to new conversations; missing files use built-ins, bad edits retain prior text.
 # settings.toml is reserved; the prompt loader never reads or writes it.

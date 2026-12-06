@@ -31,22 +31,6 @@ fn call(notes: &Notes, name: &str, args: &Value) -> Value {
     result.content
 }
 
-fn notes_round_trip(notes: &Notes) {
-    assert_eq!(call(notes, "notes_list", &json!({})), json!({"files":[]}));
-    assert_eq!(
-        call(notes, "notes_write", &json!({"path":"a/b.md","content":"body"})),
-        json!({"path":"a/b.md","bytes":4})
-    );
-    assert_eq!(
-        call(notes, "notes_read", &json!({"path":"a/b.md"})),
-        json!({"path":"a/b.md","bytes":4,"content":"body"})
-    );
-    let listed = call(notes, "notes_list", &json!({"directory":"a"}));
-    assert_eq!(listed["files"].as_array().unwrap().len(), 1);
-    assert_eq!(listed["files"][0]["path"], "a/b.md");
-    assert_eq!(listed["files"][0]["bytes"], 4);
-}
-
 fn prompts_round_trip(notes: &Notes, home: &Path) {
     for content in ["first", "second"] {
         assert_eq!(
@@ -63,7 +47,7 @@ fn prompts_round_trip(notes: &Notes, home: &Path) {
 }
 
 #[test]
-fn agent_tools_notes_and_prompts_work_below_search_only_ancestors() {
+fn agent_tools_prompts_work_below_search_only_ancestors() {
     let root = tempfile::tempdir().unwrap();
     let outer = root.path().join("outer");
     let home = outer.join("inner/home");
@@ -80,10 +64,11 @@ fn agent_tools_notes_and_prompts_work_below_search_only_ancestors() {
         }),
         Trace::open(&root.path().join("trace"), "api_key").unwrap(),
     );
-    notes_round_trip(&notes);
+    // `notes` selects nothing since the notes tools retired (B6).
+    assert_eq!(notes.specs().len(), 2);
     prompts_round_trip(&notes, &home);
-    assert_eq!(fs::read(home.join("notes/a/b.md")).unwrap(), b"body");
-    for path in ["notes", "notes/a", "prompts", "prompts/.history"] {
+    assert!(!home.join("notes").exists());
+    for path in ["prompts", "prompts/.history"] {
         let mode = fs::metadata(home.join(path)).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "{path}");
     }

@@ -414,3 +414,8 @@ async fn no_answer_window_restarts_at_the_last_reply_audio_and_still_ends_a_stal
     );
     assert_eq!(count(&observer, &Command::EndRun), 0);
 }
+
+#[path = "tests/quiet_handback_cases.rs"]
+mod quiet_handback_cases;
+#[path = "tests/remote_text_cases.rs"]
+mod remote_text_cases;

@@ -1,6 +1,11 @@
 //! T3 boot journey through both controller modes over one synthetic installation.
+//!
+//! The firewall writer and the supervisor run on their own threads but in lockstep on one
+//! virtual clock: each rendezvous hands the shared installation to the other side, so only one
+//! of them runs fixture commands at a time. Neither side waits on wall time. A side that stops
+//! early drops its channel ends, which fails the other side's next handoff at once.
 
-use std::{fs, sync::mpsc::sync_channel, thread, time::Duration};
+use std::{fs, sync::mpsc::sync_channel, thread};
 
 use echo_boot::{Role, Slot};
 
@@ -13,7 +18,10 @@ use super::{
 use crate::boot::{Mode, execute};
 
 const END: u64 = 270_000;
-const WAIT: Duration = Duration::from_secs(10);
+/// The writer's watch ticks, each a handoff with the supervisor. It repairs the flush at 5 s and
+/// confirms at 10 s, then sleeps through the fallback cycles, where nothing touches the firewall,
+/// and watches again across the park and the resume.
+const WRITER_TICKS: [u64; 6] = [5000, 10_000, 255_000, 260_000, 265_000, END];
 
 #[test]
 fn boot_assembled_repairs_flush_and_falls_back_then_parks_and_resumes() {
@@ -33,29 +41,41 @@ fn boot_assembled_repairs_flush_and_falls_back_then_parks_and_resumes() {
         let writer = scope.spawn(move || {
             let mut writer = Fake::new(watcher_path, END);
             writer.firewall = Some(FilterFixture::attach(root));
+            writer.jump = Some((WRITER_TICKS[1], WRITER_TICKS[2]));
             writer.synchronize = Some(Box::new(move |time| {
-                waiting.send(time).unwrap();
-                assert_eq!(tick.recv_timeout(WAIT).unwrap(), time);
+                waiting
+                    .send(time)
+                    .expect("supervisor ended before taking the writer's tick");
+                let released = tick.recv().expect("supervisor ended before releasing the writer");
+                assert_eq!(released, time);
             }));
             execute(Mode::Firewall, &mut writer).unwrap();
             assert_eq!(writer.logs, ["firewall ready"]);
         });
-        assert_eq!(next.recv_timeout(WAIT).unwrap(), 5000);
+        let first = next.recv().expect("writer ended before its first tick");
+        assert_eq!(first, WRITER_TICKS[0]);
         filter.write("time", "0");
         let mut runner = Fake::new(&path, END);
         runner.ready_current = false;
         runner.parked = Some((255_000, 260_000));
         runner.samples = vec![4999, 5000];
+        // One sample through the getprop fixture stands for the 1 Hz Wi-Fi sampling, whose
+        // resolvers never change in this journey.
+        runner.steady_network = Some(device.commands.network(&device.runtime).unwrap());
         runner.services = Some(device);
         runner.firewall = Some(filter);
         let transcript = FilterFixture::attach(root);
         runner.synchronize = Some(Box::new(move |time| {
-            if time.is_multiple_of(5000) {
-                advance.send(time).unwrap();
-                if time < END {
-                    assert_eq!(next.recv_timeout(WAIT).unwrap(), time + 5000);
-                    transcript.write("time", &time.to_string());
-                }
+            let Some(at) = WRITER_TICKS.iter().position(|&tick| tick == time) else {
+                return;
+            };
+            advance
+                .send(time)
+                .expect("writer ended before taking the supervisor's tick");
+            if let Some(&following) = WRITER_TICKS.get(at + 1) {
+                let waiting = next.recv().expect("writer ended before its next tick");
+                assert_eq!(waiting, following);
+                transcript.write("time", &time.to_string());
             }
         }));
         execute(Mode::Run, &mut runner).unwrap();

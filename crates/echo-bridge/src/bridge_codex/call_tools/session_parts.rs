@@ -6,9 +6,8 @@ use crate::{
     bridge_a2ui::{Action, CallInbox},
 };
 use echo_agent_api::ToolHost;
-use echo_delegation::codex_dispatch::DailyBudget;
 use echo_media::MediaPeer;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, oneshot, watch},
@@ -37,10 +36,11 @@ pub struct SessionRequest {
     pub reply: oneshot::Sender<echo_agent_api::ToolResult>,
 }
 
-/// Process-owned accounting shared across call and supervisor generations.
+/// Daily accounting shared by every clone across call generations. The count
+/// lives in World's tools reducer; this handle keeps only the UTC-day source.
 #[derive(Clone)]
 pub struct ToolBudget {
-    counter: Arc<Mutex<DailyBudget>>,
+    counter: crate::bridge_world::BudgetPort,
     utc_day: Arc<dyn Fn() -> Result<u64, Error> + Send + Sync>,
 }
 
@@ -48,33 +48,30 @@ impl ToolBudget {
     #[must_use]
     pub fn new(cap: u64, utc_day: impl Fn() -> Result<u64, Error> + Send + Sync + 'static) -> Self {
         Self {
-            counter: Arc::new(Mutex::new(DailyBudget::new(cap))),
+            counter: crate::bridge_world::BudgetPort::open(cap),
             utc_day: Arc::new(utc_day),
         }
     }
 
+    /// The World holding this budget; the call's tool session steps it too.
+    pub(crate) fn world(&self) -> Arc<crate::bridge_world::Controller> {
+        self.counter.world()
+    }
+
     /// Check before opening a Live call, without spending a turn allowance.
     /// # Errors
-    /// Clock failure, poisoned ownership or exhausted UTC-day allowance.
+    /// Clock failure or exhausted UTC-day allowance.
     pub fn check_call(&self) -> Result<(), Error> {
         let day = (self.utc_day)()?;
-        self.counter
-            .lock()
-            .map_err(|_| Error::Unavailable)?
-            .check(day)
-            .map_err(|_| Error::Unavailable)
+        self.counter.check(day).then_some(()).ok_or(Error::Unavailable)
     }
 
     /// Admit before a bridge-initiated turn, or interrupt an observed automatic turn.
     /// # Errors
-    /// Clock failure, poisoned ownership or exhausted UTC-day allowance.
+    /// Clock failure or exhausted UTC-day allowance.
     pub fn admit_turn(&self) -> Result<(), Error> {
         let day = (self.utc_day)()?;
-        self.counter
-            .lock()
-            .map_err(|_| Error::Unavailable)?
-            .admit(day)
-            .map_err(|_| Error::Unavailable)
+        self.counter.admit(day).then_some(()).ok_or(Error::Unavailable)
     }
 }
 
@@ -86,6 +83,8 @@ pub(crate) struct SessionWiring {
     pub(crate) muse: Option<MuseTool>,
     /// The screen's agent actions for this call; none without a screen.
     pub(crate) screen: Option<CallInbox>,
+    /// The connection tools' owner; none without a home.
+    pub(crate) connections: Option<crate::bridge_connections::ConnectionWiring>,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static> ToolSession<'_, '_, R, W, P, H> {
@@ -93,6 +92,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
         self.skills_enabled = wiring.skills_enabled;
         self.muse = wiring.muse;
         self.screen = wiring.screen;
+        self.connections = wiring
+            .connections
+            .map(|connections| crate::bridge_connections::ConnectionDriver::new(connections, self.thread.clone()));
         self.with_session(wiring.requests, wiring.run)
     }
 

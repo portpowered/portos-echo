@@ -234,7 +234,8 @@ a frame. A newer `Line` for the same `line` supersedes a queued one.
 
 **Settings.** A Captions section (Settings V2) edits `screen.captions` and `screen.caption_readings`
 through an optional `settings.screen` object; a save writes only the changed leaves to
-`settings.toml`, and the bridge applies them when it restarts at the next idle boundary.
+`settings.toml`, and the bridge applies them when it restarts at the next idle boundary. A Clock section
+beside it (owner 2026-12-04) edits `screen.clock` the same way; that one applies at once.
 
 **Layout** (960x600 CSS px):
 
@@ -363,7 +364,10 @@ installed layout at the time of the run; the checker takes the trace path as an 
   visibly (phase 7) and C2 does not start.
 
 **Prompts.** Each is a VibeVoice clip played through the Ring: "Computer." then 4 s of silence, then
-the question. Wait for the answer to finish and 5 s more before the next prompt.
+the question. Wait for the answer to finish and 5 s more before the next prompt. The wake take must
+be one utterance: any speech after the wake reaches the Live model as a turn of its own and is
+answered, which adds a `caption.reply` row and fails the count (seen on 2026-12-03 with a take that
+held a second, stray utterance 1 s after "Computer.").
 
 | # | Question | Expected answer | Phase |
 | --- | --- | --- | --- |
@@ -379,12 +383,12 @@ the question. Wait for the answer to finish and 5 s more before the next prompt.
 
 | Item | Expected |
 | --- | --- |
-| one `caption.reply` per answered prompt | count equals the prompts played |
+| one `caption.reply` per answered prompt | count equals the prompts played; a reply after the cut in P2's run answers "Stop." and is counted apart (`after_cut`) |
 | `taken` | `true` for every reply |
 | `lines` | P1 at least 2; P2 at least 1; P3 to P5 at least 1 |
 | `dropped` | 0 for every reply |
 | `lead_ms` p50 / max | p50 between 0 and 2,000, max at most 5,000 |
-| P2 cut | the reply has a barge-in cut in the same run and `cleared` includes `cut` |
+| P2 cut | the reply has a barge-in cut in the same run (the bridge writes `barge.cut` just after the cut reply's row) and `cleared` includes `cut` |
 | `lang` | P1 and P2 `und`; P3 `ja`; P4 `zh-hans`; P5 `ko` |
 | `annotated` | P1 and P2 0; P3 to P5 equal to `lines` |
 | no text | every `caption.reply` holds only the documented keys, all numbers, booleans or language tags |

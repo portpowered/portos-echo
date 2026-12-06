@@ -393,6 +393,8 @@ async fn voice_listen_cancellation_during_idle_never_reports_successful_end() {
 
 #[path = "voice_listen_barge.rs"]
 mod barge;
+#[path = "listen/voice_listen_connect.rs"]
+mod connect;
 #[path = "listen/voice_listen_goodbye.rs"]
 mod goodbye;
 #[path = "listen/voice_listen_hold.rs"]

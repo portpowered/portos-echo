@@ -1,12 +1,12 @@
 //! T3 controlled firewall commands through the Android I/O adapter.
 
-use std::{net::IpAddr, path::Path};
+use std::{fmt::Write as _, net::IpAddr, path::Path};
 
-use echo_boot::{Family, Role};
+use echo_boot::{Family, Role, firewall::CONNECT_CALLBACK_PORT};
 
 use super::{
     fake::Fake,
-    filter_fixture::{FilterFixture, GOLDEN4, GOLDEN6, STOCK, golden},
+    filter_fixture::{FilterFixture, GOLDEN4, GOLDEN6, STOCK},
     fixture_result,
 };
 use crate::boot::{Mode, execute};
@@ -14,6 +14,10 @@ use crate::boot::{Mode, execute};
 const RESTORE4: &str = "iptables-restore -w --noflush";
 const RESTORE6: &str = "ip6tables-restore -w --noflush";
 const STOCK_RULE: &str = "-A stock_net -o wlan0 -j RETURN";
+const LOCAL_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP\n";
+/// adbd's loopback listener: root-only like 5555, and second in OUTPUT.
+const SERVER_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5037 -m owner ! --uid-owner 0 -j DROP\n";
+const ADB_GUARD: &str = "-A INPUT ! -i lo -p tcp -m tcp --dport 5555 -j DROP";
 
 #[test]
 fn boot_firewall_matches_athena_golden_and_closes_network_adb() {
@@ -33,6 +37,8 @@ fn boot_firewall_matches_athena_golden_and_closes_network_adb() {
     let fixture = host.firewall.unwrap();
     assert_eq!(canonical(&fixture.read("iptables")), canonical(GOLDEN4));
     assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
+    assert_t3(&fixture.read("iptables"));
+    assert_t3(&fixture.read("ip6tables"));
     assert_eq!(fixture.restores(), [format!("0 {RESTORE4}"), format!("0 {RESTORE6}")]);
     assert_eq!(
         fixture
@@ -48,13 +54,145 @@ fn boot_firewall_matches_athena_golden_and_closes_network_adb() {
 }
 
 #[test]
-fn boot_firewall_repairs_stock_flush_at_five_seconds_and_replaces_dns_exceptions() {
+fn boot_firewall_replaces_the_legacy_egress_chain_left_by_an_earlier_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("selection.json");
+    let mut host = Fake::new(&journal, 5100);
+    let fixture = FilterFixture::new(dir.path());
+    let lan4 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"];
+    fixture.write("iptables", &legacy(GOLDEN4, &lan4, Some("192.0.2.53/32")));
+    fixture.write("ip6tables", &legacy(GOLDEN6, &["fe80::/10", "fc00::/7"], None));
+    host.firewall = Some(fixture);
+
+    execute(Mode::Firewall, &mut host).unwrap();
+
+    // The restore is --noflush, so it replaces nothing it does not name: one
+    // transaction per family flushes, unhooks and deletes the old chain.
+    let fixture = host.firewall.unwrap();
+    assert_eq!(fixture.restores(), [format!("0 {RESTORE4}"), format!("0 {RESTORE6}")]);
+    assert_eq!(canonical(&fixture.read("iptables")), canonical(GOLDEN4));
+    assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
+    assert_t3(&fixture.read("iptables"));
+    assert_t3(&fixture.read("ip6tables"));
+    assert_eq!(host.logs, ["firewall ready"]);
+}
+
+/// T3: the release before the 5037 drop wrote only the 5555 drop, and no
+/// callback port. Across a rollback this check admits that table without
+/// writing; this writer adds the 5037 drop second in OUTPUT and the IPv4
+/// callback accept.
+#[test]
+fn boot_firewall_check_admits_the_table_before_5037_and_the_writer_adds_the_drop() {
+    let previous = |golden: &str| {
+        let listing = golden.replace(SERVER_ADB, "").replace(&format!("{}\n", callback()), "");
+        assert_ne!(listing, golden);
+        listing
+    };
+    let mut done = Vec::new();
+    for mode in [Mode::Run, Mode::Firewall] {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("selection.json");
+        let mut host = Fake::new(&journal, 100);
+        let fixture = FilterFixture::new(dir.path());
+        fixture.write("iptables", &previous(GOLDEN4));
+        fixture.write("ip6tables", &previous(GOLDEN6));
+        host.firewall = Some(fixture);
+
+        execute(mode, &mut host).unwrap();
+
+        let fixture = host.firewall.take().unwrap();
+        done.push((host.times(Role::Device), fixture.restores()));
+        if matches!(mode, Mode::Firewall) {
+            assert_eq!(canonical(&fixture.read("iptables")), canonical(GOLDEN4));
+            assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
+            assert_t3(&fixture.read("iptables"));
+            assert_t3(&fixture.read("ip6tables"));
+        }
+    }
+    assert_eq!(
+        done,
+        [
+            (vec![0_u64], Vec::<String>::new()),
+            (
+                Vec::<u64>::new(),
+                vec![format!("0 {RESTORE4}"), format!("0 {RESTORE6}")]
+            )
+        ]
+    );
+}
+
+/// The listing an earlier boot's egress lock left: `echo_out` first in OUTPUT,
+/// admitting only loopback, the LAN, DNS and gid 3990.
+fn legacy(golden: &str, lan: &[&str], dns: Option<&str>) -> String {
+    let mut chain = String::from("-N echo_out\n-A OUTPUT -j echo_out\n");
+    chain.push_str("-A echo_out -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP\n");
+    chain.push_str("-A echo_out -o lo -j RETURN\n");
+    for range in lan {
+        let _ = writeln!(chain, "-A echo_out -d {range} -j RETURN");
+    }
+    if let Some(resolver) = dns {
+        for protocol in ["udp", "tcp"] {
+            let _ = writeln!(
+                chain,
+                "-A echo_out -d {resolver} -p {protocol} -m {protocol} --dport 53 -j RETURN"
+            );
+        }
+    }
+    chain.push_str("-A echo_out -m owner --gid-owner 3990 -j RETURN\n-A echo_out -j DROP\n");
+    let listing = golden.replace(&format!("{LOCAL_ADB}{SERVER_ADB}"), &chain);
+    assert_ne!(listing, golden);
+    listing
+}
+
+/// The one new inbound port: the connection sign-in callback (IPv4 only).
+fn callback() -> String {
+    format!("-A INPUT -i wlan0 -p tcp -m tcp --dport {CONNECT_CALLBACK_PORT} -j ACCEPT")
+}
+
+/// T3 of design 2026-12-02-a2ui-screen.md 6.1: no egress lock and every inbound
+/// guard. A2 has no `hassmic_in` chain of its own: Wyoming is a local socket and
+/// the INPUT policy admits nothing new from Wi-Fi but the IPv4 callback port
+/// (design 2026-12-02-mcp-connections.md), which this checks instead.
+fn assert_t3(listing: &str) {
+    assert!(!listing.contains("echo_out"), "{listing}");
+    let lines: Vec<_> = listing.lines().collect();
+    let output_drops: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("-A OUTPUT ") && l.ends_with("-j DROP"))
+        .copied()
+        .collect();
+    assert_eq!(output_drops, [LOCAL_ADB.trim_end(), SERVER_ADB.trim_end()]);
+    let output_head: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("-A OUTPUT "))
+        .take(2)
+        .copied()
+        .collect();
+    assert_eq!(output_head, output_drops, "the adb drops head OUTPUT");
+    assert!(lines.contains(&"-A OUTPUT -o wlan0 -j ACCEPT"), "{listing}");
+    assert!(lines.contains(&"-P INPUT DROP"), "{listing}");
+    assert!(lines.contains(&ADB_GUARD), "{listing}");
+    let new_inbound: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("-A INPUT -i wlan0 ") && l.ends_with("-j ACCEPT"))
+        .filter(|l| {
+            !l.contains("--state RELATED,ESTABLISHED") && !l.contains("--dport 68 ") && !l.contains("--dport 546 ")
+        })
+        .map(|l| (*l).to_owned())
+        .collect();
+    let v4 = lines.iter().any(|l| l.contains("-p icmp "));
+    let expected = if v4 { vec![callback()] } else { Vec::new() };
+    assert_eq!(new_inbound, expected, "{listing}");
+}
+
+#[test]
+fn boot_firewall_repairs_stock_flush_and_head_drift_on_five_second_ticks() {
     let dir = tempfile::tempdir().unwrap();
     let journal = dir.path().join("selection.json");
     let mut host = Fake::new(&journal, 10100);
     host.samples = vec![4999, 9999];
     let mut fixture = FilterFixture::new(dir.path());
-    fixture.events = vec![(4999, flush), (9999, renew)];
+    fixture.events = vec![(4999, flush), (9999, drift)];
     host.firewall = Some(fixture);
 
     execute(Mode::Firewall, &mut host).unwrap();
@@ -69,13 +207,11 @@ fn boot_firewall_repairs_stock_flush_at_five_seconds_and_replaces_dns_exceptions
             format!("10000 {RESTORE4}")
         ]
     );
-    let expected = GOLDEN4.replace("192.0.2.53", "198.51.100.53").replace(
-        "-A OUTPUT -j echo_out\n",
-        "-A OUTPUT -j echo_out\n-A OUTPUT -j stock_net\n",
-    );
+    let expected = GOLDEN4.replace(SERVER_ADB, &format!("{SERVER_ADB}-A OUTPUT -j stock_net\n"));
     let expected = format!("{expected}-N stock_net\n{STOCK_RULE}\n");
     assert_eq!(canonical(&fixture.read("iptables")), canonical(&expected));
     assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
+    assert_t3(&fixture.read("iptables"));
     assert_eq!(host.logs, ["firewall ready"]);
 }
 
@@ -85,7 +221,7 @@ fn flush(fixture: &FilterFixture) {
     assert_eq!(fixture.restores(), [format!("0 {RESTORE4}"), format!("0 {RESTORE6}")]);
 }
 
-fn renew(fixture: &FilterFixture) {
+fn drift(fixture: &FilterFixture) {
     assert_eq!(
         fixture.restores(),
         [
@@ -94,15 +230,10 @@ fn renew(fixture: &FilterFixture) {
             format!("5000 {RESTORE4}")
         ]
     );
-    let listing = fixture.read("iptables").replace(
-        "-A OUTPUT -j echo_out\n",
-        "-A OUTPUT -j stock_net\n-A OUTPUT -j echo_out\n-A OUTPUT -j echo_out\n",
-    );
+    let listing = fixture
+        .read("iptables")
+        .replace(LOCAL_ADB, &format!("-A OUTPUT -j stock_net\n{LOCAL_ADB}{LOCAL_ADB}"));
     fixture.write("iptables", &listing);
-    fixture.write(
-        "resolvers",
-        "[dhcp.wlan0.dns1]: [198.51.100.53]\n[net.dns2]: [2001:db8::53]\n",
-    );
 }
 
 #[test]
@@ -170,22 +301,12 @@ fn boot_firewall_retries_installed_tool_failures_without_disabling_ipv6() {
 }
 
 #[test]
-fn boot_firewall_installs_baseline_rules_when_the_resolver_read_fails() {
+fn boot_firewall_watcher_neither_reads_nor_waits_for_resolvers() {
     let dir = tempfile::tempdir().unwrap();
     let journal = dir.path().join("selection.json");
     let mut host = Fake::new(&journal, 5100);
-    let mut fixture = FilterFixture::new(dir.path());
+    let fixture = FilterFixture::new(dir.path());
     fixture.write("resolvers.fail", "");
-    fixture.events.push((4999, |fixture| {
-        for (table, golden) in [("iptables", GOLDEN4), ("ip6tables", GOLDEN6)] {
-            let expected: Vec<_> = canonical(golden)
-                .into_iter()
-                .filter(|rule| !rule.contains("--dport 53 "))
-                .collect();
-            assert_eq!(canonical(&fixture.read(table)), expected);
-        }
-        fixture.remove("resolvers.fail");
-    }));
     host.firewall = Some(fixture);
 
     execute(Mode::Firewall, &mut host).unwrap();
@@ -193,19 +314,11 @@ fn boot_firewall_installs_baseline_rules_when_the_resolver_read_fails() {
     let fixture = host.firewall.unwrap();
     assert_eq!(canonical(&fixture.read("iptables")), canonical(GOLDEN4));
     assert_eq!(canonical(&fixture.read("ip6tables")), canonical(GOLDEN6));
-    assert_eq!(
-        fixture.restores(),
-        [
-            format!("0 {RESTORE4}"),
-            format!("0 {RESTORE6}"),
-            format!("5000 {RESTORE4}"),
-            format!("5000 {RESTORE6}")
-        ]
-    );
-    assert_eq!(
-        host.logs,
-        ["firewall unhealthy: read Android resolver properties", "firewall ready"]
-    );
+    assert_eq!(fixture.restores(), [format!("0 {RESTORE4}"), format!("0 {RESTORE6}")]);
+    let commands = fixture.read("commands");
+    let reads: Vec<_> = commands.lines().filter(|l| l.ends_with(" getprop")).collect();
+    assert_eq!(reads, Vec::<&str>::new());
+    assert_eq!(host.logs, ["firewall ready"]);
 }
 
 #[test]
@@ -226,7 +339,11 @@ fn boot_firewall_run_withholds_both_roles_until_live_protection_is_confirmed() {
     assert_eq!(host.times(Role::Core), [5000]);
     assert_eq!(host.acks, [(5000, false)]);
     assert_eq!(host.logs[0], "firewall unhealthy: IPv6 firewall unconfirmed");
-    assert_eq!(host.firewall.unwrap().restores(), Vec::<String>::new());
+    let fixture = host.firewall.unwrap();
+    assert_eq!(fixture.restores(), Vec::<String>::new());
+    // The check still reads the resolvers first: Android keeps the read as its
+    // first Wi-Fi sample, so core is admitted without a settle delay.
+    assert_eq!(fixture.read("commands").lines().next(), Some("0 getprop"));
 }
 
 fn canonical(listing: &str) -> Vec<&str> {
@@ -235,79 +352,62 @@ fn canonical(listing: &str) -> Vec<&str> {
     lines
 }
 
-/// The da44354a release's writer and checker, kept as a frozen fixture.
+/// The writers and checkers of the two earlier releases, kept as frozen fixtures.
 #[path = "releases/da44354a.rs"]
 mod da44354a;
+#[path = "releases/pr436.rs"]
+mod pr436;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Release {
-    /// da44354a: writes the `echo_out` egress lock and accepts only it.
-    Da44354a,
-    /// This release: writes the same lock and also accepts the open-egress table.
+    /// #436: writes the `echo_out` lock and also accepts the open table.
     AcceptsOpen,
+    /// This release: writes the open table and also accepts the lock.
+    Open,
 }
 
 const FAMILIES: [(Family, &str); 2] = [(Family::V4, "iptables"), (Family::V6, "ip6tables")];
-const OPEN_ADB: &str = "-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP";
 
 /// T3, the update and rollback overlap (ADR 0039): init restarts the firewall
 /// writer and the supervisor from whichever `bin/boot` is installed, so either
-/// release's writer can meet either release's checker. Each writer starts from
-/// the open-egress table, which a rollback from the next release leaves behind.
+/// release's writer can meet the previous slot's checker on a device the other
+/// release last wrote. By the two-step rule that slot holds #436 or later.
 #[test]
 fn boot_firewall_writer_and_checker_pairings_across_an_update_or_rollback() {
     let mut verdicts = Vec::new();
-    for writer in [Release::Da44354a, Release::AcceptsOpen] {
-        for checker in [Release::Da44354a, Release::AcceptsOpen] {
+    for writer in [Release::AcceptsOpen, Release::Open] {
+        for checker in [Release::AcceptsOpen, Release::Open] {
             let dir = tempfile::tempdir().unwrap();
-            let fixture = FilterFixture::new(dir.path());
-            open(&fixture);
+            let other = if writer == Release::Open {
+                Release::AcceptsOpen
+            } else {
+                Release::Open
+            };
+            let fixture = write(dir.path(), other, FilterFixture::new(dir.path()));
             let fixture = write(dir.path(), writer, fixture);
-            for (_, table) in FAMILIES {
-                assert!(
-                    fixture.read(table).contains("-A echo_out -j DROP"),
-                    "{writer:?} locks egress"
-                );
-            }
+            let locked = fixture.read("iptables").contains("-A echo_out -j DROP");
+            assert_eq!(locked, writer == Release::AcceptsOpen, "{writer:?} writer egress");
             verdicts.push((writer, checker, check(dir.path(), checker, fixture)));
         }
     }
     assert_eq!(
         verdicts,
         [
-            (Release::Da44354a, Release::Da44354a, true),
-            (Release::Da44354a, Release::AcceptsOpen, true),
-            (Release::AcceptsOpen, Release::Da44354a, true),
             (Release::AcceptsOpen, Release::AcceptsOpen, true),
+            (Release::AcceptsOpen, Release::Open, true),
+            (Release::Open, Release::AcceptsOpen, true),
+            (Release::Open, Release::Open, true),
         ]
     );
-}
 
-/// T3: this release's supervisor admits the next release's open-egress table
-/// without writing, so that release's writer can run beside it. The da44354a
-/// checker rejects the table, which is why the open writer ships only over a
-/// release like this one (ADR 0039, two-step rule).
-#[test]
-fn boot_firewall_check_admits_the_open_egress_table_of_the_next_release() {
+    // Documented, not a supported path: the da44354a checker demands
+    // `-A echo_out -j DROP` last in a chain every OUTPUT packet enters first, so
+    // it rejects this writer's table. The two-step rule (ADR 0039) keeps this
+    // release from ever replacing da44354a directly.
     let dir = tempfile::tempdir().unwrap();
-    let fixture = FilterFixture::new(dir.path());
-    open(&fixture);
+    let fixture = write(dir.path(), Release::Open, FilterFixture::new(dir.path()));
     for (family, table) in FAMILIES {
         assert!(!da44354a::accepts(&fixture.read(table), family, &resolvers()));
-    }
-    assert!(check(dir.path(), Release::AcceptsOpen, fixture));
-}
-
-/// The next release's open-egress table: the goldens without `echo_out`, and
-/// the root-only adb drop as the first OUTPUT rule.
-fn open(fixture: &FilterFixture) {
-    for (family, table) in FAMILIES {
-        let mut lines: Vec<_> = golden(family)
-            .lines()
-            .filter(|line| !line.contains("echo_out"))
-            .collect();
-        lines.insert(2, OPEN_ADB);
-        fixture.write(table, &(lines.join("\n") + "\n"));
     }
 }
 
@@ -320,18 +420,19 @@ fn resolvers() -> [IpAddr; 2] {
 
 fn write(dir: &Path, release: Release, fixture: FilterFixture) -> FilterFixture {
     match release {
-        Release::Da44354a => {
+        Release::AcceptsOpen => {
             for (family, table) in FAMILIES {
                 let listing = fixture.read(table);
-                if !da44354a::accepts(&listing, family, &resolvers()) {
-                    let transaction = da44354a::transaction(&listing, family, &resolvers());
+                if let Some(transaction) = pr436::transaction(&listing, family, &resolvers()) {
+                    // #436 left the da44354a writer unchanged.
+                    assert_eq!(transaction, da44354a::transaction(&listing, family, &resolvers()));
                     fixture_result(fixture.io.restore(&fixture.runtime, family, &transaction));
                 }
-                assert!(da44354a::accepts(&fixture.read(table), family, &resolvers()));
+                assert_eq!(pr436::transaction(&fixture.read(table), family, &resolvers()), None);
             }
             fixture
         }
-        Release::AcceptsOpen => {
+        Release::Open => {
             let journal = dir.join("writer.json");
             let mut host = Fake::new(&journal, 100);
             host.firewall = Some(fixture);
@@ -344,10 +445,10 @@ fn write(dir: &Path, release: Release, fixture: FilterFixture) -> FilterFixture 
 
 fn check(dir: &Path, release: Release, fixture: FilterFixture) -> bool {
     match release {
-        Release::Da44354a => FAMILIES
+        Release::AcceptsOpen => FAMILIES
             .iter()
-            .all(|&(family, table)| da44354a::accepts(&fixture.read(table), family, &resolvers())),
-        Release::AcceptsOpen => {
+            .all(|&(family, table)| pr436::accepts(&fixture.read(table), family, &resolvers())),
+        Release::Open => {
             let journal = dir.join("checker.json");
             let restores = fixture.restores();
             let mut host = Fake::new(&journal, 100);

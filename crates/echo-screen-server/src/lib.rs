@@ -20,6 +20,7 @@ pub use camera::{
 pub use caption::{CaptionSender, CaptionSent};
 pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
+pub use screen_http::stage::{EmotePart, LAYERS_MAX, StageEvent, StageLayer, StageLook, StageReport};
 pub use screen_mouth::MouthSender;
 pub use screen_settings::{PromptKind, SettingsOperation, SettingsReply, SettingsRequest, settings_channel};
 pub use screen_stream::a2ui::{A2uiEncodeError, A2uiSender};
@@ -58,6 +59,9 @@ pub struct ScreenServer {
     /// The page's A2UI messages from `/a2ui/actions` (ADR 0044). Unread, they
     /// fill a bounded queue and the page is answered 503.
     pub a2ui_messages: mpsc::Receiver<echo_screen_contract::a2ui::ClientMessage>,
+    /// What the page says its pack stage did, from `/_screen/stage`. Unread,
+    /// they fill a bounded queue and the page is answered 503.
+    pub stage_reports: mpsc::Receiver<StageReport>,
     publication_requests: mpsc::Sender<tokio::sync::oneshot::Sender<()>>,
     core: Arc<Mutex<Core>>,
     stop: watch::Sender<bool>,
@@ -67,6 +71,25 @@ pub struct ScreenServer {
     downloads_started: bool,
     pack_files: Arc<packs::Files>,
     camera: Option<Camera>,
+}
+
+/// The emotes of the active pack, as a page last loaded the catalog. Nothing
+/// is drawn before a page loads it, or while no pack is active.
+#[derive(Clone)]
+pub struct EmoteArt {
+    core: Arc<Mutex<Core>>,
+}
+
+impl EmoteArt {
+    /// Whether the active pack has a clip for this emote.
+    pub async fn draws(&self, name: &str) -> bool {
+        self.core.lock().await.pack_emotes.borrow().contains(name)
+    }
+
+    /// Wakes each time the emotes the active pack draws change.
+    pub async fn changes(&self) -> tokio::sync::watch::Receiver<std::collections::BTreeSet<String>> {
+        self.core.lock().await.pack_emotes.subscribe()
+    }
 }
 
 /// Safe completion for one configured background download. No input URL or path.
@@ -147,6 +170,14 @@ impl ScreenServer {
         A2uiSender::new(self.core.clone())
     }
 
+    /// A handle that says which emotes the active pack draws.
+    #[must_use]
+    pub fn emotes(&self) -> EmoteArt {
+        EmoteArt {
+            core: self.core.clone(),
+        }
+    }
+
     /// Acknowledge states admitted before this call through the existing pump.
     /// Success commits the current snapshot, not delivery to existing clients.
     ///
@@ -166,6 +197,12 @@ impl ScreenServer {
         })
         .await
         .map_err(|_| ScreenServerError::Task)?
+    }
+
+    /// Show or hide the clock and date on every page, as the accepted settings
+    /// say; a Settings save changes it again without a restart.
+    pub async fn set_clock(&self, shown: bool) {
+        self.core.lock().await.set_clock(shown);
     }
 
     /// Close active streams and bar future authorization before returning.
@@ -293,6 +330,7 @@ pub async fn serve_with_wifi(
     let bound_addr = listener.local_addr().map_err(|_| ScreenServerError::Bind)?;
     let (actions_tx, actions) = mpsc::channel(32);
     let (a2ui_tx, a2ui_messages) = mpsc::channel(32);
+    let (stage_tx, stage_reports) = mpsc::channel(screen_http::stage::CAPACITY);
     let (stop, stop_rx) = watch::channel(false);
     let (drain, drain_rx) = watch::channel(None);
     let pack_files = Arc::new(packs::Files::default());
@@ -304,6 +342,7 @@ pub async fn serve_with_wifi(
         core: core.clone(),
         actions: actions_tx,
         a2ui: a2ui_tx,
+        stage: stage_tx,
         stop: stop_rx.clone(),
         drain: drain_rx.clone(),
         origin: format!("http://{bound_addr}"),
@@ -320,6 +359,7 @@ pub async fn serve_with_wifi(
         bound_addr,
         actions,
         a2ui_messages,
+        stage_reports,
         publication_requests,
         core,
         stop,
@@ -355,6 +395,7 @@ mod tests {
                 bound_addr: ([127, 0, 0, 1], 0).into(),
                 actions: mpsc::channel(1).1,
                 a2ui_messages: mpsc::channel(1).1,
+                stage_reports: mpsc::channel(1).1,
                 publication_requests,
                 core: Arc::new(Mutex::new(Core::new(&Secret::new("synthetic-screen-pair".into())))),
                 stop: watch::channel(false).0,

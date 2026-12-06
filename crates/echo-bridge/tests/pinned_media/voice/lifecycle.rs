@@ -10,10 +10,12 @@ pub(super) enum Ending {
 }
 
 impl Ending {
+    /// Only Idle needs the second wake on the held call. Kill would repeat that
+    /// same second reply with the same checks before its own kill-only checks.
     pub(super) fn runs(self) -> usize {
         match self {
-            Self::Eof => 1,
-            Self::Idle | Self::Kill => 2,
+            Self::Eof | Self::Kill => 1,
+            Self::Idle => 2,
         }
     }
 }
@@ -26,7 +28,7 @@ async fn t3_pinned_voice_reuses_one_call_for_two_played_replies_then_expires() {
 }
 
 #[tokio::test]
-async fn t3_pinned_voice_operator_kill_stops_reused_call_before_eof() {
+async fn t3_pinned_voice_operator_kill_stops_held_call_before_eof() {
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise(Ending::Kill)))
         .await
         .unwrap();
@@ -219,8 +221,7 @@ pub(super) fn setup_stages(rows: &[Value]) {
         let event = row["event"].as_str().unwrap();
         let mut expected = json!({"elapsed_ms": current, "event": event, "provider_auth_mode": "api_key"});
         if event == "call.realtime_start_sent" {
-            expected["voice"] = json!("omitted");
-            expected["voice_listed"] = json!(false);
+            expected["voice_source"] = json!("account");
         }
         assert_eq!(row, &expected);
         writeln!(

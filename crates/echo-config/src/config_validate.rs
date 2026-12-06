@@ -91,12 +91,14 @@ fn schema_field(path: &str, key: &str) -> bool {
             "instructions",
             "model",
             "skills",
+            "exec",
         ],
-        "chatgpt_auth" => crate::config_auth::FIELDS,
+        "codex.exec" => &["listen", "token_file", "workspace"],
+        "chatgpt_auth" => crate::chatgpt_auth::FIELDS,
         "echo" => &["host", "wyoming_port"],
         "live" => &["mode", "credential_file", "voice", "session_idle_seconds"],
         "agent" => &["max_tool_calls", "task_deadline_seconds", "daily_request_cap", "model"],
-        "muse" => &["url", "ca_file", "credential_file"],
+        "muse" => &["state_dir", "ca_file", "url", "credential_file"],
         "portos_endpoint" => &["enabled", "device_name", "gateway_url", "api_base", "remote_mic"],
         "camera" => &["enabled", "id"],
         "mcp" => &[
@@ -134,9 +136,9 @@ pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     config.voice.validate()?;
     crate::config_codex::validate(&config.codex)?;
     config.validate_skill_selection()?;
+    crate::config_codex::validate_exec(config)?;
     crate::config_codex::validate_voice(config)?;
     crate::config_muse::validate(config)?;
-    config.chatgpt_auth.validate()?;
     validate_mcp(&config.mcp)?;
     config.portos_endpoint.validate()?;
     crate::config_clock::validate(&config.clock)?;

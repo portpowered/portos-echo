@@ -3,17 +3,18 @@ use codex_app_server_client::{
     legacy_core::config::ConfigBuilder,
 };
 use codex_config::{CloudConfigBundleLoader, LoaderOverrides};
+use codex_exec_server::RemoteEnvironmentOptions;
 use codex_feedback::CodexFeedback;
 use codex_protocol::protocol::SessionSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cli::CliConfigOverrides;
-use echo_codex::codex_rpc::RpcError;
-use std::{path::Path, sync::Arc};
+use echo_codex::{codex_rpc::RpcError, codex_supervisor::ExecEnvironment};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub(crate) async fn start(
     home: &Path,
     cwd: &Path,
-    config_overrides: Vec<(String, String)>,
+    (config_overrides, exec): (Vec<(String, String)>, Option<ExecEnvironment>),
     capacity: usize,
 ) -> Result<InProcessAppServerClient, RpcError> {
     let cli_overrides = CliConfigOverrides {
@@ -44,7 +45,11 @@ pub(crate) async fn start(
     }
     let embedded_network_policy = EmbeddedNetworkPolicy::load(&loader_overrides).await;
     embedded_network_policy.activate(&mut config);
-    let environment_manager = Arc::new(EnvironmentManager::without_environments(config.http_client_factory()));
+    let environment_manager = EnvironmentManager::without_environments(config.http_client_factory());
+    if let Some(exec) = exec {
+        register_exec(&environment_manager, exec)?;
+    }
+    let environment_manager = Arc::new(environment_manager);
     let state_db = codex_core::init_state_db(&config).await;
     InProcessAppServerClient::start(InProcessClientStartArgs {
         required_human_approval: false,
@@ -71,4 +76,20 @@ pub(crate) async fn start(
     })
     .await
     .map_err(|_| RpcError::Disconnected)
+}
+
+/// The exec role's loopback exec-server, the one environment a thread may select.
+fn register_exec(manager: &EnvironmentManager, exec: ExecEnvironment) -> Result<(), RpcError> {
+    let options = RemoteEnvironmentOptions {
+        exec_server_url: exec.url,
+        connect_timeout: Some(Duration::from_secs(5)),
+        http_headers: HashMap::from([("Authorization".to_owned(), format!("Bearer {}", exec.bearer.expose()))]),
+    };
+    manager
+        .upsert_environment_with_options(
+            echo_codex::EXEC_ENVIRONMENT_ID.to_owned(),
+            options,
+            codex_config::ScopedSkillsConfig::default(),
+        )
+        .map_err(|_| RpcError::Malformed)
 }

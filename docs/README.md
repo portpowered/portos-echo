@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 5
 status: active; documentation index
 ---
 
@@ -13,6 +13,7 @@ status: active; documentation index
 
 - [Quickstart](quickstart.md)
 - [Configuration and voice agent access](configuration.md)
+- [Create and install a screen pack](create-screen-pack.md)
 
 ## Program
 
@@ -70,6 +71,11 @@ status: active; documentation index
 - [The Echo as a Muse gadget](design/2026-11-22-muse-direct-gadget.md)
 - [The Echo's camera through Port OS](design/2026-12-02-echo-camera-via-portos.md)
 - [Agent-driven screen content with A2UI](design/2026-12-02-a2ui-screen.md)
+- [Connections: MCP servers on the Echo, set up by voice](design/2026-12-02-mcp-connections.md)
+- [Every Echo capability as a Port OS endpoint command](design/2026-12-05-endpoint-commands.md)
+- [The look rubric for new screens](design/look-rubric.md)
+- [The A2UI render checklist](design/a2ui-render-checklist.md)
+- [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
 
 ## Checking documentation
 
@@ -91,6 +97,8 @@ make lint
 
 The default gate checks local links and anchors without external requests after provisioning.
 `make lint-docs-online` also checks external links and is reserved for explicit scheduled validation.
+`lychee.toml` excludes hosts that reject automated clients (xdaforums.com, Amazon storefronts) and expiring
+Actions artifact links; cite a hosted build by its run URL (`actions/runs/<id>`), which does not expire.
 Both modes compile every actual Mermaid block in tracked Markdown.
 Add each new tracked documentation page to this index in the same change.
 
@@ -98,8 +106,8 @@ Add each new tracked documentation page to this index in the same change.
 - [Bridge-hosted delegation runner](adr/0017-echo-delegation.md)
 - [Loopback screen transport](adr/0016-screen-server.md)
 - [Operator sign-in command library](adr/0018-signin.md)
-- [Correlated Muse core](adr/0020-muse-core.md)
-- [Authenticated Muse service](adr/0022-muse-service.md)
+- [Correlated Muse core](adr/0020-muse-core.md) (superseded by 0048)
+- [Authenticated Muse service](adr/0022-muse-service.md) (superseded by 0048)
 - [Direct Muse gadget protocol](adr/0035-muse-direct-protocol.md)
 - [A1 World composition](adr/0036-a1-world.md)
 - [A2 live call subsystem](adr/0037-a2-live-call.md)
@@ -110,6 +118,11 @@ Add each new tracked documentation page to this index in the same change.
 - [A2UI 1.0 for agent-driven screen content](adr/0044-a2ui-screen-content.md)
 - [Built-in reading dictionaries for captions](adr/0045-echo-ruby-readings.md)
 - [Shared Port OS client crates](adr/0046-shared-portos-rs-crates.md)
+- [B1 delegated tool lifecycle in World](adr/0047-b1-world-delegation.md)
+- [Muse link inside echo-bridge](adr/0048-muse-link-in-process.md)
+- [B2 exec role for Codex's shell and file tools](adr/0049-b2-exec-role.md)
+- [B2 Port OS and timers in World; the core tick](adr/0050-b2-world-portos-timers.md)
+- [QR codes on the screen page with qrcode-generator](adr/0051-screen-qr-generator.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 

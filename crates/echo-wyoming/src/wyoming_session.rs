@@ -364,6 +364,7 @@ impl<W: AsyncWrite + Unpin> Session<W> {
 
     async fn cut(&mut self) -> Result<CutStats, Error> {
         let mut stats = CutStats::default();
+        let run_open = self.router.device.view().run_open;
         if let Some(play) = &mut self.play {
             stats.dropped_frames = play.quiesce().await?;
             // Source EOF stops writes, but the device can still be playing.
@@ -372,8 +373,16 @@ impl<W: AsyncWrite + Unpin> Session<W> {
             if !play.cut {
                 play.cut = true;
                 play.stopped = true;
-                self.send(WyomingEvent::Other("hassmic-flush".into(), Value::Null), vec![])
-                    .await?;
+                if run_open {
+                    self.send(WyomingEvent::Other("hassmic-flush".into(), Value::Null), vec![])
+                        .await?;
+                } else {
+                    // A reply with no run, such as a text start's: hassmic -D
+                    // keeps a flushed one speaking and then ignores hassmic-end
+                    // and every wake. Ending it stops the audio and still
+                    // acknowledges with Played.
+                    self.end_device().await?;
+                }
             }
         }
         Ok(stats)

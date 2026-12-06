@@ -2,10 +2,12 @@ import { assertShape, readResponse, record, send, settingsUrl } from "../api";
 import type { MuseProbeReasonV2, MuseProbeResultV2 } from "../model";
 
 export const museReasons: Record<MuseProbeReasonV2, string> = {
-    unconfigured: "Muse is not configured.",
-    invalid_configuration: "Check the saved Muse URL, CA and credential.",
-    unauthorized: "Muse did not accept the saved credential.",
-    unavailable: "Muse is unavailable. Check that the service is running.",
+    unconfigured: "Muse is not paired.",
+    invalid_configuration:
+        "The Muse pairing or trust store cannot be used. Pair again on the bridge host.",
+    unauthorized:
+        "Muse did not accept the pairing. Pair again on the bridge host.",
+    unavailable: "Muse is unavailable. Try again later.",
     unexpected_response: "The server returned an unexpected Muse response.",
 };
 
@@ -24,7 +26,8 @@ export function validateMuseStatus(value: unknown) {
     const data = record(value);
     assertShape(data, ["configured", "reachability"], ["url", "reason"]);
     if (typeof data.configured !== "boolean") invalid();
-    if (data.configured ? typeof data.url !== "string" : "url" in data)
+    // The in-process link has no URL to show; an older bridge may still send one.
+    if ("url" in data && (!data.configured || typeof data.url !== "string"))
         invalid();
     if (
         !["unchecked", "reachable", "unreachable"].some(

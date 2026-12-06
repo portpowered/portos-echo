@@ -1,7 +1,11 @@
 :root {
-    /* The corner control: the gear on the home screen, Back in Settings. */
+    /* The corner control: the gear on the home screen, Back in Settings. It
+       sits in the right-edge column, --corner-edge from the edge; an open side
+       card's close button sits under it in the same column (owner 2026-12-05).
+       --corner-right is the page's own side margin. */
     --corner-top: 12px;
     --corner-right: 24px;
+    --corner-edge: 12px;
     --corner-size: 72px;
     --corner-icon: 40px;
     --corner-gap: 16px;
@@ -65,6 +69,11 @@ h1 {
     font-size: 56px;
     text-transform: capitalize;
     margin: 0 0 24px;
+}
+/* The presentation's heading is already its label (page.ts). Capitalizing it
+   would also misread a pack's date before it ("11/21/2026", then "link Code"). */
+.screen-presentation > h1 {
+    text-transform: none;
 }
 p {
     font-size: 28px;
@@ -184,12 +193,13 @@ button:disabled {
     visibility: hidden;
 }
 /* The gear and Back share one corner: a plain icon with no box, border or
-   fill, floating over any presentation without taking layout space. Quiet at
-   rest, fully visible while focused or pressed, with the focus ring. */
+   fill, floating over any presentation without taking layout space, in the
+   right-edge column. Quiet at rest, fully visible while focused or pressed,
+   with the focus ring. */
 .corner-control {
     position: fixed;
     top: var(--corner-top);
-    right: var(--corner-right);
+    right: var(--corner-edge);
     z-index: 2;
     display: flex;
     align-items: center;
@@ -380,6 +390,8 @@ main.settings-open {
 .settings-hint {
     margin: calc(-1 * var(--space-2)) 0 var(--space-3);
     font-size: 20px;
+    /* Whole pixels keep the rows below on the pixel grid. */
+    line-height: 28px;
     color: var(--color-muted-foreground);
 }
 /* A section's actions: its save button on the column's right edge, any
@@ -708,7 +720,8 @@ main.settings-open {
     z-index: -1;
 }
 .pack-stage img,
-.pack-stage video {
+.pack-stage video,
+.pack-stage canvas {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -724,12 +737,23 @@ main.settings-open {
     visibility: visible;
 }
 .pack-stage[data-lips] > video,
+.pack-stage[data-lips] > canvas,
 .pack-stage[data-lips] > img:not(.pack-mouth) {
     visibility: hidden;
 }
 .pack-clock,
 .pack-date {
     margin: 0;
+}
+/* A card that would run into the clock or date hides them (layout.ts), as an
+   open surface does; they keep their boxes and keep ticking. */
+.pack-card-over-clock > :is(.pack-clock, .pack-date) {
+    visibility: hidden;
+}
+/* Settings turned the clock and date off (owner 2026-12-04, for recordings).
+   They take no room, so the captions and the QR code need not keep clear. */
+.clock-off > :is(.pack-clock, .pack-date, .home-clock) {
+    display: none !important;
 }
 /* The agent's speech, timed to its sound: page chrome over the face, clear of
    the clock (the script places it), at most two lines with the newest at the
@@ -803,4 +827,130 @@ main.settings-open {
     .caption-strip {
         transition: none;
     }
+}
+/* A connection's sign-in: the face, the service and the countdown in a
+   left column, the QR code as large as fits on the right, under the gear's
+   row and clear of the clock (connect.ts lifts it above a clock below).
+   Nothing covers the code, captions included. */
+.screen-presentation:is(
+        [data-ui-state="connect"],
+        [data-ui-state="connect_done"]
+    ):not(.screen-pack) {
+    position: fixed;
+    inset: 0;
+    max-height: none;
+}
+.screen-presentation[data-ui-state="connect"] {
+    --connect-qr: min(
+        100dvh - 136px,
+        100vw - 540px,
+        var(--connect-qr-limit, 100dvh)
+    );
+    --connect-column: calc(100vw - var(--connect-qr) - 168px);
+    padding: calc(48px + var(--connect-column) * 0.625) 0 0 24px;
+}
+.screen-presentation[data-ui-state="connect"] > .pack-stage {
+    left: 24px !important;
+    top: 24px !important;
+    width: var(--connect-column) !important;
+    height: calc(var(--connect-column) * 0.625) !important;
+    transform: none;
+}
+.screen-presentation[data-ui-state="connect"] > :is(.details, .controls) {
+    width: var(--connect-column);
+    max-width: none;
+}
+.screen-presentation[data-ui-state="connect"] > .controls button {
+    max-width: 100%;
+}
+.connect-title {
+    margin: 0 0 8px;
+    font-size: 40px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+.screen-presentation:is(
+        [data-ui-state="connect"],
+        [data-ui-state="connect_done"]
+    )
+    :is(.details p, .controls button) {
+    margin-block: 4px;
+    font-size: 24px;
+    line-height: 1.3;
+}
+.connect-countdown {
+    font-variant-numeric: tabular-nums;
+}
+.connect-qr {
+    position: absolute;
+    top: 24px;
+    right: calc(var(--corner-right) + var(--corner-size) + var(--corner-gap));
+    width: var(--connect-qr);
+    height: var(--connect-qr);
+}
+.connect-qr svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 8px;
+}
+.screen-presentation[data-ui-state="connect"] ~ .caption-strip {
+    display: none;
+}
+/* How it ended, in one line under the face. */
+.screen-presentation[data-ui-state="connect_done"] > .details {
+    position: absolute;
+    top: 64%;
+    inset-inline: 24px;
+    max-width: none;
+    text-align: center;
+    overflow: hidden;
+}
+.screen-presentation[data-ui-state="connect_done"] .connect-result {
+    margin: 0;
+    font-size: 40px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+/* Beside a figure that fills the page (layout.ts), the line wraps in its
+   column at the size of a pack's heading. */
+.screen-presentation[data-ui-state="connect_done"]
+    > .pack-result-beside
+    .connect-result {
+    font-size: 28px;
+    white-space: normal;
+}
+/* The Port OS link code's QR: beside the words on the plain page, under
+   them in a pack's narrower card. */
+.link-qr {
+    width: min(100%, 200px);
+    margin-top: 8px;
+}
+.screen-presentation[data-ui-state="link_code"]:not(.screen-pack) > .details {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) 200px;
+    grid-template-rows: auto auto 1fr;
+    column-gap: 32px;
+    align-items: start;
+}
+.screen-presentation[data-ui-state="link_code"]:not(.screen-pack)
+    > .details
+    > p {
+    grid-column: 1;
+    margin-block: 0 24px;
+}
+.screen-presentation[data-ui-state="link_code"]:not(.screen-pack) .link-qr {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    width: 200px;
+    margin-top: 0;
+}
+.link-qr svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
 }

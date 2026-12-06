@@ -1,5 +1,7 @@
 //! T1: A2UI 1.0 envelopes, both catalogs and the send-time checks, with no transport.
-use echo_screen_contract::a2ui::page::{GalleryMoved, Media, MediaReason, MediaState, PageReport};
+use echo_screen_contract::a2ui::page::{
+    GalleryMoved, Media, MediaReason, MediaState, PageReport, Placed, PlacedAt, Placement, Shape, SlotMiss,
+};
 use echo_screen_contract::a2ui::validate::{self, Code, Offer};
 use echo_screen_contract::a2ui::{self, ClientMessage, Component, ServerMessage, component::NAMES};
 use serde::{Serialize, de::DeserializeOwned};
@@ -56,6 +58,23 @@ fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> 
     let names: BTreeSet<_> = NAMES.iter().map(|(name, _)| *name).collect();
     assert_eq!(seen, names);
     assert_eq!(names.len(), 21);
+    Ok(())
+}
+
+/// Long content (MCP connections Task 14): three heading levels and a strong
+/// line for unread mail, besides the basic catalog's caption and body.
+#[test]
+fn text_heading_variants_round_trip() -> Result<(), Box<dyn Error>> {
+    for variant in ["h1", "h2", "h3", "strong", "caption", "body"] {
+        let wire = json!({"id": "t", "component": "Text", "text": "Plan", "variant": variant});
+        let component: Component = round_trip(&wire)?;
+        assert_eq!(component.kind.name(), "Text");
+        assert_eq!(code(&create(&json!([wire])), MAP), None, "{variant}");
+    }
+    refused::<Component>(
+        json!({"id": "t", "component": "Text", "text": "x", "variant": "h4"}),
+        &["`t` (Text)", "unknown variant `h4`"],
+    );
     Ok(())
 }
 
@@ -210,6 +229,11 @@ fn send_checks_cover_surfaces_and_function_calls() -> Result<(), Box<dyn Error>>
     let unnamed = json!({"version": "1.0", "callRendererFunction": {"functionCallId": "c", "callFunction": {"@call": "gallery.next"}}});
     let unnamed: ServerMessage = serde_json::from_value(unnamed)?;
     assert_eq!(code(&unnamed, MAP), Some((Code::Function, "gallery.next".into())));
+    for name in ["surface.scrollDown", "surface.scrollUp"] {
+        let scroll = json!({"version": "1.0", "callRendererFunction": {"surfaceId": "s", "functionCallId": "c",
+            "callFunction": {"@call": name, "catalogId": a2ui::ECHO_CATALOG_ID}}});
+        assert_eq!(code(&serde_json::from_value(scroll)?, MAP), None, "{name}");
+    }
     let pointer = json!({"version": "1.0", "updateDataModel": {"surfaceId": "s", "path": "step", "value": 1}});
     assert_eq!(
         code(&serde_json::from_value(pointer)?, MAP),
@@ -233,9 +257,11 @@ fn page_reports_are_reserved_actions() {
     assert_eq!(read(report("next_step", &json!({}))), None);
     assert_eq!(
         read(report("echo.rendered", &json!({}))),
-        Some(Ok(PageReport::Rendered))
+        Some(Ok(PageReport::Rendered(Shape::default())))
     );
     assert_eq!(read(report("echo.close", &json!({}))), Some(Ok(PageReport::Close)));
+    assert_eq!(read(report("echo.scroll", &json!({}))), Some(Ok(PageReport::Scroll)));
+    assert_eq!(PageReport::Scroll.name(), "echo.scroll");
     let media = PageReport::Media(Media {
         state: MediaState::Paused,
         reason: Some(MediaReason::Listening),
@@ -256,8 +282,112 @@ fn page_reports_are_reserved_actions() {
     for (name, context) in [
         ("echo.gallery", json!({"index": -1})),
         ("echo.close", json!({"x": 1})),
+        ("echo.scroll", json!({"by": 1})),
         ("echo.later", json!({})),
     ] {
         assert!(matches!(read(report(name, &context)), Some(Err(_))), "{name}");
     }
+}
+
+/// Where a surface sits rides in A2UI's own extension slot (owner 2026-12-05):
+/// absent is auto, side, full and auto pass, anything else is refused, and
+/// other extension keys are the page's to ignore. The page answers where it
+/// put the surface as `echo.placed`.
+#[test]
+fn placement_rides_in_create_surface_metadata() {
+    let with = |metadata: Value| -> ServerMessage {
+        serde_json::from_value(json!({"version": "1.0", "createSurface": {"surfaceId": "s",
+            "catalogId": a2ui::BASIC_CATALOG_ID, "metadata": metadata}}))
+        .unwrap_or_else(|error| unreachable!("fixture: {error}"))
+    };
+    let placement = |message: &ServerMessage| match message {
+        ServerMessage::CreateSurface(create) => Placement::of(create),
+        _ => unreachable!("a createSurface"),
+    };
+    let none = with(json!({}));
+    assert_eq!(placement(&none), Ok(Placement::Auto));
+    assert_eq!(code(&none, MAP), None);
+    for (value, expected) in [
+        ("side", Placement::Side),
+        ("full", Placement::Full),
+        ("auto", Placement::Auto),
+    ] {
+        let message = with(json!({"extensions": {"echo_placement": value, "other_key": [1]}}));
+        assert_eq!(placement(&message), Ok(expected));
+        assert_eq!(expected.as_str(), value);
+        assert_eq!(code(&message, MAP), None);
+    }
+    for value in [json!("sideways"), json!(1), json!(null)] {
+        let message = with(json!({"extensions": {"echo_placement": value}}));
+        assert!(placement(&message).is_err(), "{value}");
+        assert_eq!(code(&message, MAP), Some((Code::Value, "echo_placement".into())));
+    }
+    let read = |context: &Value| match report("echo.placed", context) {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    };
+    let placed = PageReport::Placed(PlacedAt {
+        placement: Placed::Overflow,
+        ..PlacedAt::default()
+    });
+    assert_eq!(read(&json!({"placement": "overflow"})), Some(Ok(placed.clone())));
+    assert_eq!(placed.name(), "echo.placed");
+    assert_eq!(
+        placed.context(),
+        json!({"placement": "overflow"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+    );
+    assert!(matches!(read(&json!({"placement": "left"})), Some(Err(_))));
+}
+
+/// `no_slot` says why, with what the page measured, in CSS px (the Echo
+/// placed nothing on the side, 2026-12-05); an unknown reason is refused.
+#[test]
+fn placed_says_why_there_was_no_slot() {
+    let read = |context: &Value| match report("echo.placed", context) {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    };
+    let missed = json!({"placement": "no_slot", "slot_miss": "narrow", "area_w": 960,
+        "area_h": 600, "left": 672, "surface_w": 936, "surface_h": 400});
+    let Some(Ok(PageReport::Placed(at))) = read(&missed) else {
+        unreachable!("a placed report");
+    };
+    assert_eq!(
+        (at.placement, at.slot_miss.map(SlotMiss::as_str), at.left, at.surface_h),
+        (Placed::NoSlot, Some("narrow"), Some(672), Some(400))
+    );
+    assert_eq!(Value::Object(PageReport::Placed(at).context()), missed);
+    assert!(matches!(
+        read(&json!({"placement": "no_slot", "slot_miss": "tiny"})),
+        Some(Err(_))
+    ));
+}
+
+/// `echo.rendered` says what a surface is made of, structure only; the bridge
+/// keeps names and a tree that are nothing but structure.
+#[test]
+fn rendered_reports_the_shape_and_cleans_it() {
+    let sent = json!({"types": {"Column": 4, "Image": 3, "Text": 4}, "tree": "Column(Text,Column(Image,Text)x3)",
+        "images": 3, "picture_rows": 3, "dropped_icons": 0});
+    let Some(Ok(PageReport::Rendered(shape))) = (match report("echo.rendered", &sent) {
+        ClientMessage::Action(action) => PageReport::read(&action),
+        _ => None,
+    }) else {
+        unreachable!("echo.rendered reads as a shape");
+    };
+    assert_eq!((shape.images, shape.picture_rows, shape.types.len()), (3, 3, 3));
+    assert_eq!(
+        PageReport::Rendered(shape.clone()).context(),
+        sent.as_object().cloned().unwrap_or_default()
+    );
+    assert_eq!(shape.clone().clean(), shape);
+    let dirty: Shape = serde_json::from_value(json!({"types": {"Text": 1, "Noodle bar": 1, "lowercase": 1},
+        "tree": "Text(Noodle bar: 5 min)"}))
+    .unwrap_or_else(|error| unreachable!("fixture: {error}"));
+    let clean = dirty.clean();
+    assert_eq!(clean.types.keys().collect::<Vec<_>>(), ["Text"]);
+    assert_eq!(clean.tree, "");
 }

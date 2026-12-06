@@ -1,47 +1,72 @@
-import { source, type Playback } from "./player";
+import { peakTime, source, type Playback } from "./player";
+import { centroid, paints, type Layer } from "./layers";
 
 // A clip change eases the eyes from where the old clip left them to where the
 // new one starts, while the old clip fades out above the new one.
 export const GLIDE_MS = 240;
 const GLIDE_MIN_PX = 6;
+// A held face loops this far either side of its peak, in seconds.
+export const HOLD_WINDOW_S = 0.15;
 
-// Bright-pixel centroid in the source's own pixels; undefined when unreadable.
-function centroid(
-    canvas: HTMLCanvasElement,
-    image: CanvasImageSource,
-    width: number,
-    height: number,
-): { x: number; y: number } | undefined {
-    try {
-        const context = canvas.getContext("2d", { willReadFrequently: true });
-        if (!context || !width || !height) return;
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const { data } = context.getImageData(
-            0,
-            0,
-            canvas.width,
-            canvas.height,
-        );
-        let x = 0;
-        let y = 0;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-            if (data[i + 3]! < 128) continue;
-            if (Math.max(data[i]!, data[i + 1]!, data[i + 2]!) < 128) continue;
-            const pixel = i / 4;
-            x += pixel % canvas.width;
-            y += Math.floor(pixel / canvas.width);
-            count++;
-        }
-        if (!count) return;
-        return {
-            x: ((x / count + 0.5) * width) / canvas.width,
-            y: ((y / count + 0.5) * height) / canvas.height,
-        };
-    } catch {
-        return undefined;
-    }
+// How an element on the stage is drawn, for the trace: fixed words and a
+// percentage. `clip` names what a video last loaded.
+export interface Look {
+    clip?: string;
+    hidden: boolean;
+    display: string;
+    visibility: string;
+    opacity: number;
+}
+
+// What the stage did, for the bridge's trace: a pack file name, a fixed
+// word and a number at most. `requested` is a face asked for; `revealed`
+// puts a clip (or, with no clip, the still) in view; `held` stops a face on
+// its peak and says what is drawn; `failed` gives up on a clip, and the pack
+// goes with it.
+export type StageEvent =
+    | { event: "requested" | "revealed"; clip: string | null; part?: string }
+    | {
+          event: "held";
+          clip: string;
+          at_ms: number;
+          // The face's clip when it reached its peak.
+          time_ms: number;
+          ready_state: number;
+          paused: boolean;
+          // `loop`: the clip plays on between `from_ms` and `to_ms`.
+          mode: "loop";
+          from_ms: number;
+          to_ms: number;
+          pose: Look;
+          face: Look;
+          other: Look;
+      }
+    | {
+          event: "failed";
+          clip: string | null;
+          reason: string;
+          detail?: string;
+      }
+    // What paints at the face's centre (`point`, topmost first, at
+    // `point_x`, `point_y`), or every video, image, canvas and background
+    // image in the document (`media`), after a clip is revealed or held.
+    // `page_id` tells two pages apart.
+    | {
+          event: "layers";
+          clip: string;
+          probe: "point" | "media";
+          page_id: number;
+          visibility_state: string;
+          point_x?: number;
+          point_y?: number;
+          layers: Layer[];
+          dropped?: number;
+      };
+
+// A rejection's name is a word, else it is not reported.
+function named(error: unknown): string | undefined {
+    const name = error instanceof Error ? error.name : undefined;
+    return name && /^[A-Za-z0-9_]{1,40}$/.test(name) ? name : undefined;
 }
 
 export function mediaStage(
@@ -52,29 +77,39 @@ export function mediaStage(
     failed: () => void,
     // The stage has just put the requested clip, or the still, in view.
     revealed: () => void = () => {},
+    report: (event: StageEvent) => void = () => {},
 ) {
     const stage = document.createElement("div");
     stage.className = "pack-stage";
     stage.dataset.packPersistent = "";
     stage.setAttribute("aria-hidden", "true");
     still.alt = "";
-    still.onerror = failed;
-    const videos = [
-        document.createElement("video"),
-        document.createElement("video"),
-    ];
-    for (const video of videos) {
+    still.onerror = () => {
+        report({ event: "failed", clip: null, reason: "still" });
+        failed();
+    };
+    function clipElement(): HTMLVideoElement {
+        const video = document.createElement("video");
         video.muted = true;
         video.playsInline = true;
         video.preload = "auto";
         video.hidden = true;
         video.setAttribute("referrerpolicy", "no-referrer");
+        return video;
     }
-    stage.append(still, ...videos);
+    const videos = [clipElement(), clipElement()];
+    // Under reduced motion a face stands still here as a drawn frame.
+    const pose = document.createElement("canvas");
+    pose.className = "pack-pose";
+    pose.hidden = true;
+    stage.append(still, ...videos, pose);
     host.prepend(stage);
     const canvas = document.createElement("canvas");
     canvas.width = 160;
     canvas.height = 100;
+    const loaded = new Map<HTMLVideoElement, string>();
+    // Stops the loop that holds a face on a clip.
+    const loops = new Map<HTMLVideoElement, () => void>();
     let front = -1;
     let shownPath: string | undefined;
     let generation = 0;
@@ -112,6 +147,8 @@ export function mediaStage(
     // The still is visible only while no clip is: it never sits under a clip.
     function rest(): void {
         settle?.();
+        pose.hidden = true;
+        for (const stop of loops.values()) stop();
         for (const video of videos) {
             video.pause();
             video.hidden = true;
@@ -119,6 +156,61 @@ export function mediaStage(
         still.hidden = false;
         front = -1;
         shownPath = undefined;
+    }
+
+    // The clip's presented frame goes onto the pose, which takes the clip's
+    // place; false when the clip has no frame to give.
+    function freeze(video: HTMLVideoElement): boolean {
+        const { videoWidth: width, videoHeight: height } = video;
+        if (video.readyState < 2 || !width || !height) return false;
+        try {
+            pose.width = width;
+            pose.height = height;
+            const context = pose.getContext("2d");
+            if (!context) return false;
+            context.drawImage(video, 0, 0, width, height);
+        } catch {
+            return false;
+        }
+        pose.hidden = false;
+        video.hidden = true;
+        return true;
+    }
+
+    // A hidden clip lets go of its media, so no frame of it can stay up.
+    function unload(video: HTMLVideoElement): void {
+        video.pause();
+        video.removeAttribute("src");
+        delete video.dataset.clip;
+        video.load();
+        loaded.delete(video);
+    }
+
+    // A new clip plays in a new element. On the device a face clip reported
+    // as shown and playing while the screen kept the idle clip's frame
+    // (2026-12-05): an element never carries one clip's picture into the
+    // next. A loop's replay keeps the element that last played it.
+    function renew(index: number, path: string): HTMLVideoElement {
+        const old = videos[index]!;
+        loops.get(old)?.();
+        if (loaded.get(old) === path) return old;
+        unload(old);
+        const video = clipElement();
+        old.replaceWith(video);
+        videos[index] = video;
+        return video;
+    }
+
+    function look(element: HTMLElement): Look {
+        const style = getComputedStyle(element);
+        const clip = element instanceof HTMLVideoElement && loaded.get(element);
+        return {
+            ...(clip ? { clip } : {}),
+            hidden: element.hidden !== false,
+            display: style.display,
+            visibility: style.visibility,
+            opacity: Math.round(Number(style.opacity) * 100),
+        };
     }
 
     function offset(from: HTMLVideoElement, to: HTMLVideoElement) {
@@ -174,36 +266,51 @@ export function mediaStage(
         settle?.();
         const own = ++generation;
         if (stopped) return;
-        if (!playback.clip || motion.matches) {
+        const emote = playback.emote;
+        // Reduced motion shows a face as its peak frame, standing still.
+        const reduced = motion.matches;
+        if (!playback.clip || (reduced && emote?.part !== "rise")) {
             rest();
             revealed();
+            report({ event: "revealed", clip: null });
             return;
         }
         const index = front === 0 ? 1 : 0;
-        const video = videos[index]!;
-        const vp9 = !!video.canPlayType('video/webm; codecs="vp9"');
+        const vp9 = !!videos[index]!.canPlayType('video/webm; codecs="vp9"');
         const path = source(playback.clip, vp9);
         for (const clip of playback.warm ?? []) {
             const ahead = source(clip, vp9);
             if (ahead) warm(ahead);
         }
         if (!path) {
+            report({ event: "failed", clip: null, reason: "source" });
             failed();
             return;
         }
+        const video = renew(index, path);
+        const part = emote ? { part: emote.part } : {};
+        if (emote) report({ event: "requested", clip: path, ...part });
         video.pause();
         video.hidden = true;
         let frame: number | undefined;
+        let held: number | undefined;
         const valid = () => !stopped && generation === own;
         const reveal = () => {
+            video.onseeked = null;
             if (!valid()) return;
             const previous = front !== -1 && front !== index;
+            // A loop's replay is the clip already in view: it is not traced.
+            const replay = shownPath === path && !emote;
+            // A held face cuts: a fall starts on the very frame it held.
+            const posed = !pose.hidden;
             video.hidden = false;
             still.hidden = true;
+            pose.hidden = true;
             if (previous) {
                 const old = videos[front]!;
+                loops.get(old)?.();
                 // A replayed loop joins on its own seam; a new clip eases in.
-                if (shownPath !== path) ease(old, video);
+                if (shownPath !== path && !posed) ease(old, video);
                 else {
                     old.hidden = true;
                     old.pause();
@@ -212,29 +319,133 @@ export function mediaStage(
             front = index;
             shownPath = path;
             revealed();
+            if (!replay) report({ event: "revealed", clip: path, ...part });
+        };
+        // What paints over the face, when it holds or its clip fails.
+        const layers = () => {
+            for (const found of paints(stage, canvas, video))
+                report({ event: "layers", clip: path, ...found });
+        };
+        // A busy page can let the hidden clip run on before its first frame
+        // is delivered: start it over and show it once its start is ready.
+        let start = 0;
+        const rewind = () => {
+            frame = undefined;
+            if (!valid()) return;
+            video.onseeked = reveal;
+            video.currentTime = start;
+        };
+        // A rising face holds by playing on: from its peak it loops a short
+        // window around it, shown as any playing state is. On the device a
+        // paused clip, and a canvas over one, showed an older clip's frame
+        // (2026-12-05). The loop runs until the next clip is revealed.
+        const hold = (at: number) => {
+            const from = Math.max(0, at - HOLD_WINDOW_S);
+            const to = Math.min(video.duration, at + HOLD_WINDOW_S);
+            let reached = false;
+            let looping = true;
+            const check = () => {
+                held = undefined;
+                if (stopped || !looping || (!reached && !valid())) return;
+                if (!reached && video.currentTime >= at - 1 / 60) {
+                    reached = true;
+                    const taken = {
+                        time_ms: Math.round(video.currentTime * 1000),
+                        ready_state: video.readyState,
+                        paused: video.paused,
+                    };
+                    settle?.();
+                    const other = videos[1 - index]!;
+                    if (other.hidden) unload(other);
+                    report({
+                        event: "held",
+                        clip: path,
+                        at_ms: Math.round(at * 1000),
+                        ...taken,
+                        mode: "loop",
+                        from_ms: Math.round(from * 1000),
+                        to_ms: Math.round(to * 1000),
+                        pose: look(pose),
+                        face: look(video),
+                        other: look(other),
+                    });
+                    layers();
+                }
+                if (reached && video.currentTime >= to)
+                    video.currentTime = from;
+                watch();
+            };
+            const watch = () => {
+                if (video.requestVideoFrameCallback)
+                    held = video.requestVideoFrameCallback(check);
+                else video.ontimeupdate = check;
+            };
+            loops.get(video)?.();
+            loops.set(video, () => {
+                looping = false;
+                loops.delete(video);
+                if (held !== undefined) video.cancelVideoFrameCallback(held);
+                held = undefined;
+                video.ontimeupdate = null;
+            });
+            watch();
         };
         video.onloadeddata = () => {
             if (!valid()) return;
+            const peak = emote && peakTime(emote.peak, video.duration);
+            if (reduced) {
+                video.onseeked = () => {
+                    reveal();
+                    if (valid()) freeze(video);
+                };
+                video.currentTime = peak ?? 0;
+                return;
+            }
+            if (emote?.part === "fall") start = peak ?? 0;
             if (video.requestVideoFrameCallback)
-                frame = video.requestVideoFrameCallback(reveal);
-            else reveal();
-            void video.play().catch(() => {
-                if (valid()) failed();
+                frame = video.requestVideoFrameCallback(rewind);
+            else {
+                if (start) video.currentTime = start;
+                reveal();
+            }
+            if (emote?.part === "rise" && peak !== undefined) hold(peak);
+            void video.play().catch((error: unknown) => {
+                if (!valid()) return;
+                const detail = named(error);
+                report({
+                    event: "failed",
+                    clip: path,
+                    reason: "play",
+                    ...(detail ? { detail } : {}),
+                });
+                layers();
+                failed();
             });
         };
         video.onended = () => {
             if (valid()) ended(playback.ticket);
         };
         video.onerror = () => {
-            if (valid()) failed();
+            if (!valid()) return;
+            const code = video.error?.code;
+            report({
+                event: "failed",
+                clip: path,
+                reason: "error",
+                ...(code ? { detail: `${code}` } : {}),
+            });
+            layers();
+            failed();
         };
         // The clip's own URL names it, whichever copy of its bytes plays.
         video.dataset.clip = asset(path);
+        loaded.set(video, path);
         video.src = fetched.get(path) || video.dataset.clip;
         warm(path);
         video.load();
         cancel = () => {
             video.onloadeddata = video.onended = video.onerror = null;
+            video.onseeked = null;
             if (frame !== undefined) video.cancelVideoFrameCallback(frame);
         };
     }
@@ -248,6 +459,7 @@ export function mediaStage(
             stopped = true;
             ++generation;
             cancel();
+            for (const stop of loops.values()) stop();
             settle?.();
             motion.removeEventListener("change", changed);
             for (const video of videos) {

@@ -3,9 +3,16 @@ import { decodePacks, packRequest, packUrl } from "../settings/packs-api";
 import { decodeMouth } from "../decoder";
 import { Player, stateName, type Character } from "./player";
 import { Lips, mouthStills, type MouthSet } from "./mouth";
-import { mediaStage } from "./media";
-import { applyLayout, type Layout } from "./layout";
+import { mediaStage, type StageEvent } from "./media";
+import { applyLayout, drawnBox, type Layout } from "./layout";
 import type { StreamEvents } from "../transport";
+
+// `/_screen/stage` beside the paired actions URL, with the same pairing.
+export function stageUrl(actions: string): string {
+    const url = new URL(actions);
+    url.pathname = "/_screen/stage";
+    return url.href;
+}
 
 interface Manifest {
     format: 1;
@@ -29,6 +36,26 @@ export function mountPacks(
     let revision = -1;
     let refreshNeeded = false;
     let openedOnce = false;
+    // What the stage shows reaches the bridge's trace as `screen.stage`;
+    // a report the same as the last one is not sent again.
+    const stage = stageUrl(actions);
+    let reported = "";
+    function report(event: StageEvent): void {
+        const body = JSON.stringify({
+            ...event,
+            frame: state.state,
+            showing: player?.showing ?? "",
+        });
+        if (body === reported) return;
+        reported = body;
+        void fetch(stage, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+        }).catch(() => {});
+    }
     function clear() {
         const changed = host.classList.contains("screen-pack");
         cleanup?.();
@@ -110,7 +137,11 @@ export function mountPacks(
             if (controller.signal.aborted || stopped) return;
             clear();
             host.classList.add("screen-pack");
-            layout = applyLayout(host, manifest.layout);
+            layout = applyLayout(
+                host,
+                manifest.layout,
+                still && drawnBox(still),
+            );
             const ownedLayout = layout;
             const css = document.createElement("link");
             css.rel = "stylesheet";
@@ -139,6 +170,7 @@ export function mountPacks(
                         redraw();
                     },
                     () => lips?.revealed(player?.showing ?? ""),
+                    report,
                 );
                 const ownedMedia = media;
                 player = new Player(manifest.character, (value) =>
@@ -204,10 +236,9 @@ export function mountPacks(
             const reduced = matchMedia(
                 "(prefers-reduced-motion: reduce)",
             ).matches;
+            // An emote the pack lacks leaves its face on the stage as it was.
             const handled = player?.update(state, reduced) ?? false;
             lips?.state(reduced ? "" : stateName(state));
-            const stage = host.querySelector<HTMLElement>(".pack-stage");
-            if (stage) stage.hidden = state.state === "emotion" && !handled;
             return handled;
         },
         dispose() {

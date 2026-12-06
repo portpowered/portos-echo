@@ -40,7 +40,7 @@ impl<'a> Configured<'a> {
             wire::endpoint(options, &config)?
         };
         let session = runtime::session::selected(options)?;
-        let window = runtime::observation(options.live_real(), &config)?;
+        let window = runtime::observation(&config)?;
         state.clip = options.wake_clip.as_ref().map(|clip| clip.metadata.clone());
         state.configure_portos_options(options, &config)?;
         if config::setup::requested(options)? {
@@ -85,7 +85,6 @@ impl<'a> Configured<'a> {
                     self.options
                         .bridge_config
                         .as_deref()
-                        .filter(|_| self.options.live_real())
                         .map(|path| config::voice::collect(self.options).map(|settings| (path, !settings.is_empty())))
                         .transpose()?,
                 ),

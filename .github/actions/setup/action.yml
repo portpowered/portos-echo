@@ -7,6 +7,9 @@ inputs:
   sim:
     description: Provision pinned simulation dependencies
     default: 'false'
+  warm:
+    description: Populate the shared compiler cache for this profile
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -22,23 +25,125 @@ runs:
         channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
         rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
     - name: Restore the workspace's prepared Codex manifests
+      id: codex
       shell: sh
-      run: make prepare-codex-embed
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        WARM: ${{ inputs.warm }}
+        BUILD_INPUTS: ${{ hashFiles('Cargo.toml', 'crates/*/Cargo.toml', 'xtask/Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'rust-toolchain.toml', 'codex.release', 'third_party/codex/**', 'scripts/codex_release.py', 'scripts/prepare-codex-embed-armv7.sh', 'scripts/build-echo.sh') }}
+      run: |
+        make prepare-codex-embed
+        source=$(realpath .cache/codex-embed)
+        case "$BUILD_TARGET" in
+          build-echo)
+            ndk=${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}
+            revision=$(sha256sum "$ndk/source.properties" | cut -d ' ' -f 1)
+            family="embed-armv7-$revision"
+            # A fixed path: the cache version hashes the cached paths, so a path naming the build
+            # inputs hid main's cache from every branch whose inputs differ. The Android step
+            # drops restored overrides that were made from other inputs.
+            arm_cache="$RUNNER_TEMP/echo-codex-armv7"
+            printf 'arm-cache=%s\n' "$arm_cache" >> "$GITHUB_OUTPUT"
+            ;;
+          build-host|test-sim*|test-unit-rust|test-unit-screen)
+            # The trailing dash keeps the key of the cache saved when a feature list was part of it.
+            family="embed-host-"
+            ;;
+          lint-rust|test-contract|test-concurrency|coverage)
+            rust_group=$BUILD_TARGET
+            rust_save=true
+            ;;
+          *)
+            # The other gates only build xtask; they share one cache, which lint-shape saves.
+            rust_group=xtask
+            if [ "$BUILD_TARGET" = lint-shape ]; then rust_save=true; fi
+            ;;
+        esac
+        if [ -n "${family:-}" ]; then
+          printf 'family=%s\nprofile=%s-%s\n' "$family" "$family" "$BUILD_INPUTS" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "$WARM" = true ] && [ "$BUILD_TARGET" = build-host ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+          printf 'idle=true\n' >> "$GITHUB_OUTPUT"
+        fi
+        printf 'rust-group=%s\nrust-save=%s\n' "${rust_group:-}" "${rust_save:-false}" >> "$GITHUB_OUTPUT"
+        printf 'paths<<EOF\ntarget\n~/.cargo/registry\n~/.cargo/git\n%s\n%s\nEOF\n' \
+          "$source" "${arm_cache:-}" >> "$GITHUB_OUTPUT"
+        printf 'CARGO_INCREMENTAL=0\n' >> "$GITHUB_ENV"
+    # rust-cache prunes the prepared Codex path crates under the checkout. Keep
+    # the complete target and its matching sources in the two build profile caches.
+    # Each is about 1.8 GB, so only main saves them; a pull request's saves evicted main's.
+    # The warm host build only checks that its cache exists; its dependents download it. On a
+    # pull request it does nothing: it could not save, so its dependents restore main's entry.
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: >-
+        inputs.warm == 'true' && inputs.target == 'build-host' && steps.codex.outputs.profile != ''
+        && steps.codex.outputs.idle != 'true'
+      id: embedded-lookup
+      with:
+        path: ${{ steps.codex.outputs.paths }}
+        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
+        lookup-only: true
+    # A branch whose build inputs changed starts from main's newest build of the same
+    # family and recompiles only what changed, in each job. Main always builds from scratch, so
+    # its caches never carry stale artifacts.
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: >-
+        steps.codex.outputs.profile != '' && steps.embedded-lookup.outputs.cache-hit != 'true'
+        && steps.codex.outputs.idle != 'true'
+      id: embedded-cache
+      with:
+        path: ${{ steps.codex.outputs.paths }}
+        key: embedded-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.codex.outputs.profile }}
+        restore-keys: ${{ github.ref != 'refs/heads/main' && format('embedded-build-v1-{0}-{1}-{2}-', runner.os, runner.arch, steps.codex.outputs.family) || '' }}
     - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+      if: steps.codex.outputs.profile == ''
       with:
         # The virtual workspace root is absent from rust-cache's package manifests.
-        key: ${{ inputs.target }}-${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
-        # Runner image rollouts change the environment hash and split every cache in two;
-        # the pinned toolchain is in the key instead.
+        key: ${{ hashFiles('Cargo.toml', 'rust-toolchain.toml') }}
+        # One cache per group instead of one per job keeps the repository's cache under its
+        # limit, so the embedded build caches are not evicted.
+        shared-key: ${{ steps.codex.outputs.rust-group }}
+        # The pinned toolchain is in the key, independent of runner image rollouts.
         add-rust-environment-hash-key: false
-        # Preserve compiled dependencies when a cold gate reaches its time limit.
-        cache-on-failure: true
-        # Only main saves. Pull requests restore main's caches (falling back to an older lockfile's),
-        # and per-pull-request copies filled the 10 GB repository cache and evicted main's.
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ steps.codex.outputs.rust-save == 'true' && github.ref == 'refs/heads/main' }}
     - name: Locked dependency cache
+      if: steps.embedded-lookup.outputs.cache-hit != 'true' && steps.codex.outputs.idle != 'true'
       shell: sh
       run: cargo fetch --locked
+    - name: Prepare the locked Android target and Codex overrides
+      if: inputs.target == 'build-echo'
+      env:
+        ECHO_CODEX_ARMV7_CACHE: ${{ steps.codex.outputs.arm-cache }}
+      shell: sh
+      run: |
+        rustup target add armv7-linux-androideabi
+        # Restored overrides are kept only when they were made from the same inputs, as in release dists.
+        ECHO_CODEX_ARMV7_WORK_DIR=$(python3 scripts/package_cache.py armv7-dir "$ECHO_CODEX_ARMV7_CACHE")
+        export ECHO_CODEX_ARMV7_WORK_DIR
+        config=$(sh scripts/prepare-codex-embed-armv7.sh)
+        printf 'ECHO_CODEX_EMBED_ARMV7_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
+    - name: Compile the embedded build
+      if: >-
+        inputs.warm == 'true' && steps.codex.outputs.idle != 'true' && (inputs.target == 'build-echo'
+        || (steps.embedded-lookup.outputs.cache-hit != 'true' && steps.embedded-cache.outputs.cache-hit != 'true'))
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+      shell: sh
+      run: |
+        case "$BUILD_TARGET" in
+          build-host) cargo build --workspace --locked ;;
+          build-echo) make build-echo ;;
+          *) exit 2 ;;
+        esac
+    # A pull request still compiles the ARMv7 build, which build-echo checks, but never saves it.
+    - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      if: >-
+        inputs.warm == 'true' && github.ref == 'refs/heads/main'
+        && steps.embedded-lookup.outputs.cache-hit != 'true'
+        && steps.embedded-cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.codex.outputs.paths }}
+        key: ${{ steps.embedded-cache.outputs.cache-primary-key }}
     - name: Shell tools
       if: contains(fromJSON('["fmt-check","lint-scripts-web","lint-self-tests"]'), inputs.target)
       uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
@@ -71,7 +176,7 @@ runs:
         tool: cargo-nextest@0.9.152
         fallback: none
     - name: Generated screen media tools
-      if: contains(fromJSON('["test-unit-rust","test-unit-screen","e2e-a2ui"]'), inputs.target)
+      if: contains(fromJSON('["test-unit-rust","test-unit-screen"]'), inputs.target)
       uses: ./.github/actions/screen-media
     - name: Documentation link checker
       if: contains(fromJSON('["lint-docs","lint-docs-online","lint-self-tests"]'), inputs.target)

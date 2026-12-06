@@ -18,12 +18,14 @@ impl Subsystem for Empty {
     }
 }
 
-type TestWorld = World<Empty, Pacer, Empty, PausedClock, SeededRng>;
+type TestWorld = World<Empty, Pacer, Empty, Empty, Empty, PausedClock, SeededRng>;
 
 fn world() -> TestWorld {
     World {
         device: (),
         pacer: State::default(),
+        portos: (),
+        timers: (),
         trace: (),
         clock: PausedClock::new(UNIX_EPOCH),
         rng: SeededRng::new(101),

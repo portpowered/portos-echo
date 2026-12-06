@@ -1,5 +1,5 @@
 //! Collect each bridge generation's private result after the scenario reaps its children.
-use echo_bridge::world_witness::{DIRECTORY_ENV, REPORT_FILE, Report, SEED_ENV, TRACE_TICK_ENV};
+use echo_contracts::world_witness::{DIRECTORY_ENV, REPORT_FILE, Report, SEED_ENV, TRACE_TICK_ENV};
 use std::{
     cell::RefCell,
     fs::{self, DirBuilder, OpenOptions},

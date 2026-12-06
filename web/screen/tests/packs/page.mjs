@@ -65,7 +65,16 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                     // Clip bytes are fetched ahead. Unless a test serves
                     // them, each clip keeps loading from its own URL.
                     window.clipRequests = [];
+                    // What the stage reports for the bridge's trace.
+                    window.stageReports = [];
                     window.fetch = async (url, options) => {
+                        if (url.includes("/_screen/stage")) {
+                            window.stageReports.push({
+                                url,
+                                body: JSON.parse(options.body),
+                            });
+                            return { status: 204 };
+                        }
                         if (/\.(webm|mp4)\?/.test(url)) {
                             window.clipRequests.push(
                                 new URL(url).pathname.split("/").at(-1),
@@ -128,6 +137,25 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                             return this.dataset.src;
                         },
                     });
+                    // A clip has no length unless a test gives it one, and
+                    // stands where it was last put.
+                    Object.defineProperty(
+                        HTMLMediaElement.prototype,
+                        "duration",
+                        { get: () => window.clipDuration ?? NaN },
+                    );
+                    Object.defineProperty(
+                        HTMLMediaElement.prototype,
+                        "currentTime",
+                        {
+                            get() {
+                                return this.position ?? 0;
+                            },
+                            set(value) {
+                                this.position = value;
+                            },
+                        },
+                    );
                     HTMLMediaElement.prototype.canPlayType = () =>
                         vp9 ? "probably" : "";
                     HTMLMediaElement.prototype.load = function () {};
@@ -137,13 +165,24 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                             ? Promise.reject(new Error("controlled"))
                             : Promise.resolve();
                     };
+                    // `firstFrame` presents the next frame to every callback
+                    // waiting for it, as a browser does.
                     HTMLVideoElement.prototype.requestVideoFrameCallback =
                         function (callback) {
-                            this.firstFrame = callback;
-                            return 1;
+                            this.frameCallbacks = [
+                                ...(this.frameCallbacks ?? []),
+                                callback,
+                            ];
+                            this.firstFrame = () => {
+                                const due = this.frameCallbacks;
+                                this.frameCallbacks = [];
+                                for (const run of due) run();
+                            };
+                            return this.frameCallbacks.length;
                         };
                     HTMLVideoElement.prototype.cancelVideoFrameCallback =
                         function () {
+                            this.frameCallbacks = [];
                             this.firstFrame = undefined;
                         };
                 },
@@ -161,8 +200,9 @@ export const loaded = (page) =>
         );
         video.dispatchEvent(new Event("loadeddata"));
         video.firstFrame?.();
+        video.dispatchEvent(new Event("seeked"));
     });
-const end = (page) =>
+export const end = (page) =>
     page.evaluate(() =>
         document
             .querySelector("video:not([hidden]):not([data-leaving])")
@@ -178,7 +218,7 @@ export const hiddenSource = (page) =>
             .split("/")
             .at(-1),
     );
-const visible = (page) =>
+export const visible = (page) =>
     page
         .locator("video:not([hidden]):not([data-leaving])")
         .evaluate((node) => new URL(node.src).pathname.split("/").at(-1));
@@ -281,14 +321,26 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
         back.dispatchEvent(new Event("loadeddata"));
     });
     assert.equal(await visible(page), "idle.webm");
+    // A busy page may deliver that frame late, with the hidden clip already
+    // run on: it starts over and shows only once its start is ready.
+    const position = await page.evaluate(() => {
+        const back = document.querySelector("video[hidden]");
+        back.currentTime = 2;
+        back.firstFrame();
+        return back.currentTime;
+    });
+    assert.equal(position, 0);
+    assert.equal(await visible(page), "idle.webm");
     await page.evaluate(() =>
-        document.querySelector("video[hidden]").firstFrame(),
+        document
+            .querySelector("video[hidden]")
+            .dispatchEvent(new Event("seeked")),
     );
     observed.push(await visible(page));
-    // States cut at once; speaking starts after SPEAK_START_MS and the
-    // mouth closes only after SPEAK_HOLD_MS of silence.
+    // Thinking shows after THINK_START_MS of work, speaking after
+    // SPEAK_START_MS, and the mouth closes only after SPEAK_HOLD_MS of silence.
     for (const [seq, state, wait] of [
-        [3, "thinking", 0],
+        [3, "thinking", 400],
         [4, "speaking", 100],
         [5, "ready", 500],
     ]) {
@@ -330,25 +382,30 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
     await loaded(page);
     assert.equal(await visible(page), "wave.webm");
     assert.equal(await page.getByLabel("Animation frame").count(), 0);
+    // The face holds while the bridge shows it, then plays back to rest.
+    await end(page);
+    assert.equal(await visible(page), "wave.webm");
+    await send(page, 7, { state: "ready", message: "" });
+    await loaded(page);
+    assert.equal(await visible(page), "wave.webm");
     await end(page);
     await loaded(page);
     assert.equal(await visible(page), "idle.webm");
-    await send(page, 7, {
+    await send(page, 8, {
         state: "emotion",
         name: "unknown",
         frames: ["frame-a", "frame-b"],
         frame_ms: 10,
     });
-    assert.equal(
-        await page.getByLabel("Animation frame").textContent(),
-        "frame-a",
-    );
-    assert.equal(await page.locator(".pack-stage").isVisible(), false);
+    // No clip: the pack's face stays as it was, and no text face is drawn.
+    assert.equal(await page.locator(".pack-stage").isVisible(), true);
+    assert.equal(await visible(page), "idle.webm");
     await page.clock.runFor(10);
-    assert.equal(
-        await page.getByLabel("Animation frame").textContent(),
-        "frame-b",
+    assert.doesNotMatch(
+        await page.locator("main").innerText(),
+        /frame-|unknown/,
     );
+    assert.equal(await page.locator("main h1").count(), 0);
     assert.equal(await page.locator("video").count(), 2);
     // Time and date stay on screen through every state.
     assert.equal(await page.locator(".pack-clock").isVisible(), true);
@@ -363,6 +420,170 @@ test("pack page: state src sequence, first-frame handoff, urgent cuts and Emotio
         ),
     );
     console.log(`pack clip sequence: ${observed.join(" -> ")}`);
+});
+
+// An entry clip can only be pending while its first fetch is: once fetched,
+// clips replay from memory. If the state moves on first, the entry is
+// dropped: its video is pointed at the new clip, and the fetch finishing
+// later shows nothing.
+test("pack page: a pending entry clip is dropped when the state moves on", async (t) => {
+    const setup = { clip: clip("setup"), enter: clip("setup-enter") };
+    const page = await packPage(t, {
+        ...manifest,
+        character: {
+            ...character,
+            states: { ...character.states, setup },
+        },
+    });
+    await page.locator(".screen-pack").waitFor();
+    await page.evaluate(() => {
+        window.serveClips = true;
+        const fetchClip = window.fetch;
+        const held = Promise.withResolvers();
+        window.releaseEntry = held.resolve;
+        window.fetch = async (url, options) => {
+            if (/\/setup-enter\.webm\?/.test(url)) await held.promise;
+            return fetchClip(url, options);
+        };
+    });
+    const sources = () =>
+        page.evaluate(() =>
+            [...document.querySelectorAll("video")].flatMap((video) =>
+                [video.dataset.src, video.dataset.clip]
+                    .filter(Boolean)
+                    .map((url) => url.split("?")[0].split("/").at(-1)),
+            ),
+        );
+    // The clip a hidden video is loading, by its own name whichever copy of
+    // its bytes plays.
+    const named = (selector) =>
+        page.evaluate(
+            (selector) =>
+                new URL(
+                    [...document.querySelectorAll(selector)].find(
+                        (v) => v.dataset.src,
+                    ).dataset.clip,
+                ).pathname
+                    .split("/")
+                    .at(-1),
+            selector,
+        );
+    const loading = () => named("video[hidden]");
+    const shown = () => named("video:not([hidden]):not([data-leaving])");
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await loaded(page);
+    assert.equal(await visible(page), "idle.webm");
+    await send(page, 2, {
+        state: "link_code",
+        user_code: "TEST-CODE",
+        verification_uri: "https://127.0.0.1/activate",
+        expires_at_unix: 1795187160,
+    });
+    assert.equal(await loading(), "setup-enter.webm");
+    await send(page, 3, { state: "thinking", message: "" });
+    await page.clock.runFor(400);
+    assert.equal(await loading(), "thinking.webm");
+    await page.evaluate(() => window.releaseEntry());
+    await page.waitForFunction(() =>
+        window.clipRequests.includes("setup-enter.webm"),
+    );
+    await loaded(page);
+    assert.equal(await shown(), "thinking.webm");
+    await end(page);
+    await loaded(page);
+    assert.equal(await shown(), "thinking.webm");
+    assert.equal((await sources()).includes("setup-enter.webm"), false);
+    assert.equal(
+        await page.getByText("TEST-CODE", { exact: true }).isVisible(),
+        false,
+    );
+});
+
+// A playing clip costs the display the frames it codes, which
+// tests/test_companion_shown.py counts for the Companion's idle loop and
+// still poses. The page adds nothing per frame: while a clip plays it arms no
+// frame callback and no timer shorter than a second, a loop's replay arms the
+// one first-frame callback that reveals it, and no ancestor of the video puts
+// an effect on its frames.
+test("pack page: a playing clip arms nothing per frame and has no per-frame effect", async (t) => {
+    const page = await packPage(t);
+    await page.locator(".screen-pack").waitFor();
+    await page.evaluate(() => {
+        window.armed = [];
+        const counted = (target, name) => {
+            const call = target[name];
+            target[name] = function (...args) {
+                window.armed.push([
+                    name,
+                    typeof args[1] === "number" ? args[1] : 0,
+                ]);
+                return call.apply(this, args);
+            };
+        };
+        counted(window, "setTimeout");
+        counted(window, "setInterval");
+        counted(window, "requestAnimationFrame");
+        counted(HTMLVideoElement.prototype, "requestVideoFrameCallback");
+    });
+    const armed = () => page.evaluate(() => window.armed.splice(0));
+    const perFrame = (calls) =>
+        calls.filter(
+            ([name, ms]) =>
+                !["setTimeout", "setInterval"].includes(name) || ms < 1000,
+        );
+    for (const [seq, state, clip] of [
+        [1, { state: "ready", message: "Ready" }, "idle.webm"],
+        [2, { state: "error", message: "Failed", relink: false }, "error.webm"],
+        [
+            3,
+            {
+                state: "approval",
+                id: "local",
+                prompt: "Approve this action",
+                accept_label: "Allow",
+                deny_label: "Deny",
+            },
+            "approval.webm",
+        ],
+    ]) {
+        await send(page, seq, state);
+        await loaded(page);
+        assert.equal(await visible(page), clip);
+        await armed();
+        await page.clock.runFor(20_000);
+        assert.deepEqual(perFrame(await armed()), [], `${clip} plays`);
+        await end(page);
+        await loaded(page);
+        assert.equal(await visible(page), clip);
+        assert.deepEqual(
+            perFrame(await armed()),
+            [["requestVideoFrameCallback", 0]],
+            `${clip} replays`,
+        );
+        const effects = await page
+            .locator("video:not([hidden]):not([data-leaving])")
+            .evaluate((video) => {
+                const chain = [];
+                for (let node = video; node; node = node.parentElement) {
+                    const style = getComputedStyle(node);
+                    chain.push([
+                        node.className || node.tagName,
+                        style.filter,
+                        style.backdropFilter,
+                        style.mixBlendMode,
+                        style.animationName,
+                    ]);
+                }
+                return { chain, rate: video.playbackRate };
+            });
+        assert.equal(effects.rate, 1);
+        for (const [node, ...values] of effects.chain)
+            assert.deepEqual(
+                values,
+                ["none", "none", "normal", "none"],
+                `${node} adds a per-frame effect to ${clip}`,
+            );
+    }
 });
 
 test("pack page: MP4 capability fallback, idle/rest, character-only, and reduced motion", async (t) => {
@@ -472,7 +693,7 @@ test("pack page: layout clock/link coordinates, safe-area approval containment a
     await reload(page, 1);
     await page.waitForFunction(() => !document.querySelector(".screen-pack"));
     assert.equal(await page.locator(".pack-clock").count(), 0);
-    assert.equal(await page.locator("h1").textContent(), "approval");
+    assert.equal(await page.locator("h1").textContent(), "Approval");
     assert.equal(await page.locator("section").getAttribute("data-seq"), "3");
     await page.getByRole("button", { name: "Allow", exact: true }).focus();
     const requestCount = await page.evaluate(() => {

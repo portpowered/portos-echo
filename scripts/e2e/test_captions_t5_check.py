@@ -30,14 +30,24 @@ def reply(lines, lang, cleared, annotated=0, **overrides):
     return row
 
 
+RUN = {"event": "run.started", "elapsed_ms": 1}
+
+
 def c2_rows():
+    """One run per prompt, as on the device: the bridge writes `barge.cut` just after the
+    cut reply's row, and the reply to "Stop." follows in the same run."""
     return [
-        {"event": "run.started", "elapsed_ms": 1},
+        RUN,
         reply(3, ["und"], ["linger"]),
-        {"event": "barge.cut", "elapsed_ms": 2, "turn": 1, "trigger": "speech"},
+        RUN,
         reply(1, ["und"], ["cut"]),
+        {"event": "barge.cut", "elapsed_ms": 2, "turn": 1, "trigger": "user_transcript"},
+        reply(1, ["und"], ["linger"]),
+        RUN,
         reply(2, ["ja"], ["linger"], annotated=2),
+        RUN,
         reply(1, ["zh-hans"], ["linger"], annotated=1),
+        RUN,
         reply(1, ["ko"], ["linger"], annotated=1),
     ]
 
@@ -63,23 +73,30 @@ class CaptionsT5Check(unittest.TestCase):
 
     def test_rows_before_the_start_line_are_not_read(self):
         old = [reply(1, ["und"], ["end"])] * 3
-        code, output = run(c2_rows()[:4], "c1", start=3, before=old)
+        code, output = run(c2_rows()[:6], "c1", start=3, before=old)
         self.assertEqual(code, 0, output)
-        self.assertIn("PASS one caption.reply per prompt: rows=2 prompts=2", output)
+        self.assertIn("PASS one caption.reply per prompt: rows=2 prompts=2 after_cut=1", output)
+
+    def test_a_reply_to_the_wake_alone_is_an_extra_row(self):
+        rows = c2_rows()[:6]
+        rows.insert(1, reply(1, ["und"], []))
+        code, output = run(rows, "c1")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL one caption.reply per prompt: rows=3 prompts=2 after_cut=1", output)
 
     def test_text_in_a_row_fails_and_is_never_printed(self):
         rows = c2_rows()
         rows[1]["text"] = "Synthetic-secret-words"
         code, output = run(rows, "c2")
         self.assertEqual(code, 1)
-        self.assertIn("FAIL no text: rows=5 structured=4", output)
+        self.assertIn("FAIL no text: rows=6 structured=5", output)
         self.assertNotIn("Synthetic", output)
 
     def test_values_out_of_bounds_fail_their_items(self):
         rows = c2_rows()
-        rows[1]["lines"], rows[4]["dropped"] = 1, 2
-        rows[5]["lead_ms"] = {"p50": 2500, "max": 900}
-        del rows[2]
+        rows[1]["lines"], rows[7]["dropped"] = 1, 2
+        rows[9]["lead_ms"] = {"p50": 2500, "max": 900}
+        del rows[4:6]
         code, output = run(rows, "c2")
         self.assertEqual(code, 1)
         for line in ("FAIL lines: P1=1", "FAIL dropped:", "FAIL lead_ms:", "FAIL P2 cut: barge_cut=false"):

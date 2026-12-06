@@ -15,26 +15,40 @@ embedded = [
     "dep:codex-arg0",
     "dep:codex-config",
     "dep:codex-core",
+    "dep:codex-exec-server",
     "dep:codex-feedback",
+    "dep:codex-http-client",
     "dep:codex-protocol",
     "dep:codex-utils-absolute-path",
     "dep:codex-utils-cli",
+    "dep:codex-utils-pty",
+    "dep:codex-websocket-auth",
     "dep:tracing-subscriber",
 ]
 
 [dependencies]
+echo-codex = { version = "0.1.0", path = "../echo-codex" }
+echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 codex-app-server-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/app-server-client", optional = true }
 codex-app-server-protocol = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/app-server-protocol", optional = true }
 codex-arg0 = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/arg0", optional = true }
 codex-config = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/config", optional = true }
 codex-core = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/core", optional = true }
+codex-exec-server = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/exec-server", optional = true }
 codex-feedback = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/feedback", optional = true }
+codex-http-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/http-client", optional = true }
 codex-protocol = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/protocol", optional = true }
 codex-utils-absolute-path = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/utils/absolute-path", optional = true }
 codex-utils-cli = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/utils/cli", optional = true }
-echo-codex = { version = "0.1.0", path = "../echo-codex" }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1"
+codex-utils-pty = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/utils/pty", optional = true }
+codex-websocket-auth = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/websocket-auth", optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }

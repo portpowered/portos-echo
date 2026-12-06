@@ -27,14 +27,18 @@ const PAUSED = 2;
 const ENDED = 0;
 let next = 0;
 
-/** The embed URL for a video id, with the page's origin for the IFrame API. */
+/**
+ * The embed URL for a video id, with the page's origin for the IFrame API.
+ * `rel=0` keeps the end screen to the same channel; the embed never plays
+ * another video by itself, and nothing loops it.
+ */
 export function embedUrl(
     videoId: string,
     origin: string,
     autoplay: boolean,
     start?: number,
 ): string {
-    let url = `${EMBED}/embed/${encodeURIComponent(videoId)}?autoplay=${autoplay ? 1 : 0}&enablejsapi=1&origin=${origin}`;
+    let url = `${EMBED}/embed/${encodeURIComponent(videoId)}?autoplay=${autoplay ? 1 : 0}&enablejsapi=1&rel=0&origin=${origin}`;
     if (start && start > 0) url += `&start=${Math.floor(start)}`;
     return url;
 }
@@ -161,13 +165,19 @@ export class EchoWebVideo extends A2uiLitElement {
         }
     };
 
+    // Once per play-through: the embed repeats its state in every
+    // infoDelivery, so "playing" and "ended" each go out once until the
+    // other comes.
     private played(state: number): void {
         this.ready = true;
         this.state = state;
         if (state === PLAYING && !this.reported) {
             this.reported = true;
             this.media("playing");
-        } else if (state === ENDED) this.media("ended");
+        } else if (state === ENDED && this.reported) {
+            this.reported = false;
+            this.media("ended");
+        }
     }
 
     private media(state: string): void {

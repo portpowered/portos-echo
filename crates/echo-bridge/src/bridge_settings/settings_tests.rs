@@ -37,16 +37,16 @@ fn screen_settings_store_sparse_saves_preserve_siblings_base_and_effective_value
         fs::read_to_string(store.home.join("settings.toml")).unwrap(),
         "[agent]\ndaily_request_cap = 4\n"
     );
-    assert!(store.save(&patch("[codex]\nvoice='maple'")).unwrap());
+    assert!(store.save(&patch("[codex]\nweb_search='cached'")).unwrap());
     let persisted = fs::read_to_string(store.home.join("settings.toml")).unwrap();
     assert_eq!(
         persisted,
-        "[agent]\ndaily_request_cap = 4\n\n[codex]\nvoice = \"maple\"\n"
+        "[agent]\ndaily_request_cap = 4\n\n[codex]\nweb_search = \"cached\"\n"
     );
     let effective = patch(&persisted).apply_to(&store.base).unwrap();
     assert_eq!(effective, *store.effective());
     assert_eq!(effective.agent.daily_request_cap, 4);
-    assert_eq!(effective.codex_voice(), Some("maple"));
+    assert_eq!(effective.codex.web_search, echo_config::WebSearch::Cached);
     assert_eq!(effective.voice.session_listen_seconds, 15);
     assert_eq!(fs::read_to_string(root.path().join("bridge.toml")).unwrap(), BASE);
     assert_eq!(files(&store.home), ["settings.toml"]);
@@ -65,8 +65,8 @@ fn screen_settings_store_invalid_candidate_does_not_write_or_change_accepted_sta
             "agent.max_tool_calls: must be within 1..=32",
         ),
         (
-            "[codex]\nvoice='SYNTHETIC_VALUE'",
-            "codex.voice: expected default or a realtime voice name",
+            "[voice]\nsession_listen_seconds=0",
+            "voice.session_listen_seconds: must be within 3..=300",
         ),
     ] {
         assert_eq!(store.save(&patch(input)).unwrap_err().to_string(), expected);
@@ -98,6 +98,46 @@ fn screen_settings_store_noop_does_not_replace_or_request_restart() {
     assert_eq!(fs::read(store.home.join("settings.toml")).unwrap(), before);
     assert!(store.save(&patch("[voice]\nsession_listen_enabled=false")).unwrap());
     assert!(!store.effective().voice.session_listen_enabled);
+}
+
+#[test]
+fn connections_change_needs_no_restart() {
+    let (_root, mut store) = setup();
+    assert!(store.save(&patch("[agent]\ndaily_request_cap=4")).unwrap());
+    // A bridge that cannot restart still takes a connections-only change.
+    store.restart_allowed = false;
+    let effective = store.effective().clone();
+    let add =
+        patch("[[connections]]\nname='notion'\n\n[[connections]]\nname='spoof'\nurl='http://127.0.0.1:18080/mcp'\n");
+    assert!(!store.save(&add).unwrap());
+    assert_eq!(
+        fs::read_to_string(store.home.join("settings.toml")).unwrap(),
+        "[agent]\ndaily_request_cap = 4\n\n[[connections]]\nname = \"notion\"\n\n[[connections]]\nname = \"spoof\"\nurl = \"http://127.0.0.1:18080/mcp\"\n"
+    );
+    let names: Vec<_> = store.overlay.connections().iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["notion", "spoof"]);
+    assert_eq!(store.effective(), &effective);
+    assert_eq!(
+        store.overlay.without_connections(),
+        patch("[agent]\ndaily_request_cap=4")
+    );
+    let clear = SettingsOverlay::default().with_connections(Vec::new());
+    assert!(!store.save(&clear).unwrap());
+    assert_eq!(store.overlay.connections(), []);
+    // A refused name writes nothing.
+    let before = fs::read(store.home.join("settings.toml")).unwrap();
+    let portos = SettingsOverlay::default().with_connections(vec![echo_config::SettingsConnection {
+        name: "portos".into(),
+        url: None,
+        approval: None,
+        ..Default::default()
+    }]);
+    let refused = store.save(&portos).unwrap_err().to_string();
+    assert_eq!(refused, "connections.name: reserved for Port OS");
+    assert_eq!(fs::read(store.home.join("settings.toml")).unwrap(), before);
+    // Anything else still needs the restart this bridge cannot make.
+    let cap = store.save(&patch("[agent]\ndaily_request_cap=5")).unwrap_err();
+    assert!(matches!(cap, SettingsError::RestartUnavailable));
 }
 
 #[test]
@@ -270,11 +310,21 @@ fn screen_settings_store_replacements_are_owner_only_and_do_not_follow_destinati
 }
 
 #[test]
+fn screen_settings_atomic_replace_refuses_a_missing_directory_without_creating_it() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing");
+    let result = settings_atomic::replace(&missing, "voice.md", b"x", |_| Ok(()));
+    assert!(matches!(result, Err(SettingsError::Persistence)));
+    assert!(!missing.exists());
+    assert_eq!(files(root.path()), Vec::<String>::new());
+}
+
+#[test]
 fn screen_settings_store_shared_owner_serializes_sparse_concurrent_saves() {
     let (_root, store) = setup();
     let shared = std::sync::Mutex::new(store);
     std::thread::scope(|scope| {
-        for input in ["[agent]\ndaily_request_cap=4", "[codex]\nvoice='maple'"] {
+        for input in ["[agent]\ndaily_request_cap=4", "[codex]\nweb_search='cached'"] {
             let shared = &shared;
             scope.spawn(move || assert!(shared.lock().unwrap().save(&patch(input)).unwrap()));
         }
@@ -283,7 +333,7 @@ fn screen_settings_store_shared_owner_serializes_sparse_concurrent_saves() {
     let persisted = fs::read_to_string(store.home.join("settings.toml")).unwrap();
     assert_eq!(patch(&persisted).apply_to(&store.base).unwrap(), *store.effective());
     assert_eq!(store.effective().agent.daily_request_cap, 4);
-    assert_eq!(store.effective().codex_voice(), Some("maple"));
+    assert_eq!(store.effective().codex.web_search, echo_config::WebSearch::Cached);
     assert_eq!(files(&store.home), ["settings.toml"]);
 }
 
@@ -372,6 +422,54 @@ fn screen_pack_activation_confirms_its_own_replacement_after_sync_failure() {
         fs::read_to_string(store.home.join("settings.toml")).unwrap(),
         "screen_pack = \"companion@0.2.2\"\n"
     );
+    assert!(!store.uncertain);
+    assert_eq!(files(&store.home), ["settings.toml"]);
+}
+
+/// Owner, 2026-12-04: boot removes a stored `codex.voice` once, keeps every
+/// other key, drops an emptied `[codex]`, and leaves what the loader refuses.
+#[test]
+fn stored_voice_is_removed_once_and_every_other_key_stays() {
+    let (root, mut store) = setup();
+    let path = store.home.join("settings.toml");
+    assert!(!store.drop_stored_voice().unwrap());
+    let table = |text: &str| text.parse::<toml::Table>().unwrap();
+    for (stored, kept) in [
+        (
+            "[voice]\nsession_listen_seconds=42\n[codex]\nvoice='alloy'\n",
+            "[voice]\nsession_listen_seconds=42\n",
+        ),
+        (
+            "codex.voice='alloy'\ncodex.delegate_model='synthetic'\n",
+            "[codex]\ndelegate_model='synthetic'\n",
+        ),
+        (
+            "codex = { voice = 'alloy' }\n[agent]\ndaily_request_cap=3\n",
+            "[agent]\ndaily_request_cap=3\n",
+        ),
+    ] {
+        fs::write(&path, stored).unwrap();
+        assert!(store.drop_stored_voice().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(table(&text), table(kept));
+        #[cfg(unix)]
+        assert_eq!(mode(&path), 0o600);
+        assert!(!store.drop_stored_voice().unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+    fs::write(&path, "codex.voice = \n").unwrap();
+    assert!(!store.drop_stored_voice().unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "codex.voice = \n");
+    #[cfg(unix)]
+    {
+        let other = root.path().join("untouched");
+        fs::write(&other, "codex.voice = 'alloy'\n").unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(!store.drop_stored_voice().unwrap());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "codex.voice = 'alloy'\n");
+    }
+    let _ = root;
     assert!(!store.uncertain);
     assert_eq!(files(&store.home), ["settings.toml"]);
 }

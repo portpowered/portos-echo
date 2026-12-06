@@ -7,6 +7,14 @@ status: accepted
 
 # Operator sign-in command library
 
+## Deleted (A5, 2026-12-04)
+
+The legacy providers, resolver and `echo-chatgpt-auth` commands below were
+deleted with the legacy direct Live owner. `echo-signin` keeps
+`OperatorCommand`, the Codex account adapter `signin_codex` and the `api_key`
+rule, using `echo-codex`, `echo-config`, `echo-contracts` and `reqwest`. The
+bridge owns the kill switch. The rest of this ADR is the record.
+
 `echo-signin` hosts writer-based operator commands without depending on the
 bridge binary. It uses `echo-config`, `echo-chatgpt-auth`, `thiserror` and
 `tokio` already in the workspace. Runtime adapters use `echo-live`,

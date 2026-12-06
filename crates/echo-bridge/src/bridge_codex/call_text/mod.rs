@@ -1,4 +1,7 @@
 //! Bounded appendText operations on the existing call and event owner.
+mod owned;
+pub(super) use owned::Owned;
+
 use super::{Call, Error, Phase, rpc_error};
 use echo_codex::{codex_protocol::Message, codex_rpc::RpcError};
 use serde_json::json;
@@ -16,6 +19,23 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     ) -> Result<(), Error> {
         let text = crate::bridge_voice::wake_time_context(self.time_zone.as_deref())?;
         self.append_text("developer", &text, deadline, cancelled).await
+    }
+
+    /// A Port OS text start's text is the last item of the call's Live
+    /// history (`live_history`), sent with the call's creation, from which the
+    /// v3 voice begins inference. Appended text is only context to it, and a
+    /// speakable append outside a voice turn is not spoken: both were measured
+    /// on the Echo. The trace counts characters and never holds the text.
+    pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
+        let chars = self.first_text.as_deref().ok_or(Error::Input)?.chars().count();
+        self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
+        self.note_turn("call.response_requested", json!({"via": "call_start"}))
+    }
+
+    fn note_turn(&mut self, event: &str, fields: serde_json::Value) -> Result<(), Error> {
+        self.setup_trace
+            .as_mut()
+            .map_or(Ok(()), |trace| trace.record(event, None, fields))
     }
 
     pub(super) async fn append_text(
@@ -121,6 +141,33 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
+    /// Open the call with a text start's text as the user's turn.
+    pub(crate) fn open_with_text(&mut self, text: &str) {
+        self.call.first_text = Some(text.to_owned());
+    }
+
+    /// Trace the opened text turn once the call is live.
+    pub(crate) fn text_turn_opened(&mut self) -> Result<(), Error> {
+        self.call.text_turn_opened()
+    }
+
+    /// The wake time and, with a screen, what it shows now: quiet context for
+    /// the voice on a retained call, whose instructions are from call start.
+    pub(crate) async fn refresh_wake_context(
+        &mut self,
+        screen: Option<&str>,
+        deadline: Instant,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
+        let mut text = crate::bridge_voice::wake_time_context(self.call.time_zone.as_deref())?;
+        if let Some(screen) = screen {
+            text.push_str("\nScreen now: ");
+            text.push_str(screen);
+            text.push('.');
+        }
+        self.call.append_text("developer", &text, deadline, cancelled).await
+    }
+
     /// Queue a screen action's text on the running call (design 4.4).
     pub(crate) fn queue_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
         self.call.queue_text(text, deadline)
@@ -131,3 +178,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.queued_text.is_some()
     }
 }
+
+#[cfg(test)]
+mod tests;

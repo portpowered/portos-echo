@@ -13,17 +13,14 @@
 //! wall-clock watchdog expiry fail Control without a success receipt. This proves
 //! bridge clock alignment, not socket delivery timing. Independent relay/SSE
 //! observations corroborate bytes/order. Legacy `advance_clock` stays compatible.
+//! `muse_clock {unix_seconds: u64}` sets the Muse task clock, which moves only
+//! on this control, and emits `bridge.muse_clock {unix_seconds, previous}`.
 mod proxy;
 pub(crate) mod receipt;
 #[cfg(test)]
 #[path = "bridge_clock/tests.rs"]
 mod receipt_tests;
-use crate::{
-    Error,
-    bridge_input::Settings,
-    bridge_runtime::{self, Control},
-    bridge_trace::tick_fixture,
-};
+use crate::{Error, bridge_input::Settings, bridge_runtime::Control, bridge_trace::tick_fixture};
 use serde_json::{Value, json};
 use std::{
     future::Future,
@@ -37,7 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 /// # Errors
 /// Rejects malformed controls, I/O failures and the normal runtime categories.
 pub fn execute(settings: Settings) -> Result<(), Error> {
-    if !settings.sim_clock || settings.model_url.is_none() || settings.lab {
+    if !settings.sim_clock || settings.model_url.is_none() {
         return Err(Error::Input);
     }
     let epoch = settings
@@ -50,14 +47,15 @@ pub fn execute(settings: Settings) -> Result<(), Error> {
         .start_paused(true)
         .build()
         .map_err(|_| Error::Control)?;
+    let muse = epoch.map_or_else(echo_svc_muse::ControlledClock::from_host, |time| {
+        echo_svc_muse::ControlledClock::new(time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs()))
+    });
     runtime.block_on(async {
         let context = receipt::Context::new();
         let clock = epoch.map(|time| (time, tokio::time::Instant::now()));
+        let work = receipt::CURRENT.scope(context.clone(), drive(Box::pin(run(settings, commands, context))));
         crate::bridge_time::SIM_TIME
-            .scope(
-                clock,
-                receipt::CURRENT.scope(context.clone(), drive(Box::pin(run(settings, commands, context)))),
-            )
+            .scope(clock, crate::bridge_muse::SIM_CLOCK.scope(muse, work))
             .await
     })
 }
@@ -72,6 +70,7 @@ struct Advance {
 enum Action {
     Advance(Advance),
     TraceWriter { held: bool },
+    MuseClock { unix_seconds: u64 },
 }
 
 async fn run(
@@ -84,7 +83,7 @@ async fn run(
     let (stop, shutdown) = oneshot::channel();
     let (connector, world) = crate::bridge_world::connector(settings.wyoming.clone(), true)?;
     let work = async {
-        let result = bridge_runtime::execute_with_world(
+        let result = Box::pin(crate::bridge_voice::voice_entry::execute(
             settings,
             Control {
                 utc_day: std::sync::Arc::new(|| 0),
@@ -92,7 +91,7 @@ async fn run(
             },
             connector,
             Some(world.clone()),
-        )
+        ))
         .await;
         result.and(world.publish())
     };
@@ -172,6 +171,16 @@ async fn apply_control(command: Action, context: &receipt::Context) -> Result<()
     match command {
         Action::Advance(command) => advance_control(command, context).await,
         Action::TraceWriter { held } => emit(&tick_fixture::control(held)?),
+        Action::MuseClock { unix_seconds } => {
+            let previous = crate::bridge_muse::SIM_CLOCK
+                .try_with(|clock| {
+                    let previous = clock.seconds();
+                    clock.set(unix_seconds);
+                    previous
+                })
+                .map_err(|_| Error::Control)?;
+            emit(&json!({"event":"bridge.muse_clock", "unix_seconds":unix_seconds, "previous":previous}))
+        }
     }
 }
 
@@ -226,6 +235,9 @@ fn parse(bytes: &[u8]) -> Result<Action, Error> {
         Some("trace_writer_fixture") => Ok(Action::TraceWriter {
             held: value["held"].as_bool().ok_or(Error::Control)?,
         }),
+        Some("muse_clock") => Ok(Action::MuseClock {
+            unix_seconds: value["unix_seconds"].as_u64().ok_or(Error::Control)?,
+        }),
         _ => Err(Error::Control),
     }
 }
@@ -243,7 +255,12 @@ mod tests {
                 observed: false
             }))
         );
+        assert_eq!(
+            parse(br#"{"action":"muse_clock","unix_seconds":110}"#),
+            Ok(Action::MuseClock { unix_seconds: 110 })
+        );
         for text in [
+            r#"{"action":"muse_clock","unix_seconds":-1}"#,
             r#"{"action":"advance_clock","milliseconds":-1}"#,
             r#"{"action":"advance_clock","milliseconds":1.5}"#,
             r#"{"action":"unknown","milliseconds":0}"#,

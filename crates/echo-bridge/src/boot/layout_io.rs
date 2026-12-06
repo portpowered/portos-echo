@@ -244,6 +244,15 @@ pub(super) fn stopped() -> Result<bool> {
     }
 }
 
+/// Whether the installed config sets `[codex.exec]`. An unreadable or invalid
+/// config does not; the core reports that one itself.
+pub(super) fn exec_configured() -> bool {
+    fs::read_to_string(Path::new(layout::ROOT).join(layout::PRIVATE).join(layout::CONFIG))
+        .ok()
+        .and_then(|text| echo_config::BridgeConfig::from_toml_str(&text).ok())
+        .is_some_and(|config| config.codex.exec.is_some())
+}
+
 // Called only by the credential-dropped marker helper.
 pub(super) fn acknowledge(finished: bool) -> Result<()> {
     let path = marker(layout::FINISHED);

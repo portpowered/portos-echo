@@ -24,7 +24,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub struct Options {
-    pub live: Live,
     pub wake_clip: Option<super::device::pcm::Clip>,
     pub sim: bool,
     pub bridge: Option<PathBuf>,
@@ -46,17 +45,8 @@ pub struct Options {
     pub allow_quiet_hours: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Live {
-    Fake,
-    Real,
-}
-
-impl Options {
-    pub fn live_real(&self) -> bool {
-        self.live == Live::Real
-    }
-}
+/// The fake-Live device lane is retired (A5): a nominated bridge configuration runs only with real Live.
+const RETIRED: &str = "device: the fake-Live device lane is retired; use --live real with --bridge-config";
 
 fn required<'a>(flags: &'a BTreeMap<String, String>, name: &str) -> Result<&'a str, String> {
     flags
@@ -105,7 +95,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     if flags.keys().any(|key| !ALLOWED.contains(&key.as_str())) || scenarios.is_empty() {
         return Err("run: unknown option or missing scenario".into());
     }
-    let live = live_selection(&flags)?;
+    let real = live_selection(&flags)?;
     if flags.contains_key("--wake-clip") && required(&flags, "--driver")? == "sim" {
         return Err("run: --wake-clip is only supported with --driver device".into());
     }
@@ -128,19 +118,19 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         .filter(|s| !s.is_empty())
         .ok_or("run requires --ring or ECHO_LAB_RING")?;
     Ok(Options {
-        live,
         sim: false,
         wake_clip: wake_clip(&flags)?,
         operator_confirm: flags.get("--operator-confirm").map(PathBuf::from),
         bridge: device_bridge(&flags)?,
         bridge_config: flags
             .get("--bridge-config")
-            .map(|v| configuration_path(v, live == Live::Real))
+            .map(String::as_str)
+            .map(configuration_path)
             .transpose()?,
         on_device: super::device::onboard::Launcher::select(
             flags.get("--device-bridge"),
             flags.contains_key("--bridge"),
-            live == Live::Real,
+            real,
         )?,
         scenarios,
         port: explicit(required(&flags, "--port")?)?,
@@ -219,7 +209,6 @@ fn sim(scenarios: Vec<String>, flags: &BTreeMap<String, String>) -> Result<Optio
         PathBuf::from,
     );
     Ok(Options {
-        live: Live::Fake,
         sim: true,
         wake_clip: None,
         operator_confirm: None,
@@ -251,9 +240,13 @@ fn device_bridge(flags: &BTreeMap<String, String>) -> Result<Option<PathBuf>, St
     }
 }
 
-fn live_selection(flags: &BTreeMap<String, String>) -> Result<Live, String> {
+/// True for `--live real`. A device run with `--bridge-config` must name it.
+fn live_selection(flags: &BTreeMap<String, String>) -> Result<bool, String> {
     let Some(value) = flags.get("--live") else {
-        return Ok(Live::Fake);
+        if flags.get("--driver").map(String::as_str) == Some("device") && flags.contains_key("--bridge-config") {
+            return Err(RETIRED.into());
+        }
+        return Ok(false);
     };
     if value != "real" {
         return Err("device: --live accepts only real".into());
@@ -265,19 +258,15 @@ fn live_selection(flags: &BTreeMap<String, String>) -> Result<Live, String> {
     {
         return Err("device: --live real requires device/ring with --bridge and --bridge-config".into());
     }
-    Ok(Live::Real)
+    Ok(true)
 }
 
-fn configuration_path(value: &str, live_real: bool) -> Result<PathBuf, String> {
+fn configuration_path(value: &str) -> Result<PathBuf, String> {
     let path = Path::new(value);
     if !path.is_file() {
         return Err("device: --bridge-config requires a readable TOML file".into());
     }
-    if live_real {
-        return Ok(path.to_owned());
-    }
-    path.canonicalize()
-        .map_err(|_| "device: cannot resolve --bridge-config".into())
+    Ok(path.to_owned())
 }
 
 pub fn destination(path: &Path) -> Result<PathBuf, String> {
@@ -376,7 +365,7 @@ mod tests {
             ("--bridge-config".into(), "nominated.toml".into()),
             ("--live".into(), "real".into()),
         ]);
-        assert_eq!(live_selection(&flags), Ok(Live::Real));
+        assert_eq!(live_selection(&flags), Ok(true));
         for name in ["--driver", "--bench", "--bridge", "--bridge-config"] {
             let mut missing = flags.clone();
             missing.remove(name);
@@ -390,7 +379,22 @@ mod tests {
             wrong.insert("--driver".into(), driver.into());
             assert!(live_selection(&wrong).is_err());
         }
-        assert_eq!(live_selection(&BTreeMap::new()), Ok(Live::Fake));
+        assert_eq!(live_selection(&BTreeMap::new()), Ok(false));
+    }
+
+    #[test]
+    fn retired_fake_live_device_lane_is_refused_but_unconfigured_device_runs_remain() {
+        let device = BTreeMap::from([("--driver".into(), "device".into()), ("--bench".into(), "ring".into())]);
+        assert_eq!(live_selection(&device), Ok(false));
+        let mut configured = device.clone();
+        configured.insert("--bridge-config".into(), "nominated.toml".into());
+        assert_eq!(live_selection(&configured), Err(RETIRED.into()));
+        configured.insert("--bridge".into(), "nominated".into());
+        assert_eq!(live_selection(&configured), Err(RETIRED.into()));
+        assert_eq!(
+            RETIRED,
+            "device: the fake-Live device lane is retired; use --live real with --bridge-config"
+        );
     }
 
     #[test]
@@ -406,13 +410,13 @@ mod tests {
             "--ring",
             "fixture",
         ];
-        for option in ["--bridge", "--bridge-config"] {
+        for (option, error) in [
+            ("--bridge", "device: supply --bridge and --bridge-config together"),
+            ("--bridge-config", RETIRED),
+        ] {
             let mut args: Vec<String> = base.iter().map(|s| (*s).into()).collect();
             args.extend([option.into(), "./missing".into()]);
-            assert_eq!(
-                parse(&args).err().unwrap(),
-                "device: supply --bridge and --bridge-config together"
-            );
+            assert_eq!(parse(&args).err().unwrap(), error);
         }
     }
 }

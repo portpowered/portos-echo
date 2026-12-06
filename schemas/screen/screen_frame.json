@@ -4,6 +4,10 @@
   "description": "An ordered presentation. Sequence lifecycle is owned by the screen server.\nConsumers must preserve the full unsigned integer range, including in JS.",
   "type": "object",
   "properties": {
+    "hide_clock": {
+      "description": "The operator turned the clock and date off in Settings: the page shows\nneither, in any state. Absent (false) shows them.",
+      "type": "boolean"
+    },
     "seq": {
       "type": "integer",
       "format": "uint64",
@@ -117,7 +121,7 @@
           ]
         },
         {
-          "description": "Device authorization instructions; expiry is nonnegative Unix seconds.",
+          "description": "Device authorization instructions; expiry is nonnegative Unix seconds.\n`verification_uri_complete` is the issuer's address with the code in\nit, when the issuer sends one; the page draws it, else\n`verification_uri`, as a QR code beside the code.",
           "type": "object",
           "properties": {
             "expires_at_unix": {
@@ -133,6 +137,9 @@
               "type": "string"
             },
             "verification_uri": {
+              "type": "string"
+            },
+            "verification_uri_complete": {
               "type": "string"
             }
           },
@@ -280,6 +287,66 @@
             "user_code",
             "verification_uri",
             "expires_at_unix",
+            "muted"
+          ]
+        },
+        {
+          "description": "A connection's sign-in waiting for the phone. The page draws `authorization_url` only as a QR code; it\nis never shown as text. Expiry is nonnegative Unix seconds.",
+          "type": "object",
+          "properties": {
+            "attempt_id": {
+              "type": "string"
+            },
+            "authorization_url": {
+              "type": "string"
+            },
+            "expires_at_unix": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "muted": {
+              "type": "boolean"
+            },
+            "service": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "connect"
+            }
+          },
+          "required": [
+            "state",
+            "attempt_id",
+            "service",
+            "authorization_url",
+            "expires_at_unix",
+            "muted"
+          ]
+        },
+        {
+          "description": "How a connection's sign-in ended, shown briefly.",
+          "type": "object",
+          "properties": {
+            "connected": {
+              "type": "boolean"
+            },
+            "muted": {
+              "type": "boolean"
+            },
+            "service": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "connect_done"
+            }
+          },
+          "required": [
+            "state",
+            "service",
+            "connected",
             "muted"
           ]
         }

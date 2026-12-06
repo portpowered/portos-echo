@@ -16,13 +16,13 @@ use serde_json::{Value, json};
 use std::{cell::Cell, future::Future, pin::Pin, time::SystemTime};
 use tokio::{sync::watch, time::Instant};
 
+use super::account_voice::AccountVoice;
+
 struct State {
     snapshot: OpenAiAccountV2,
     queued: Option<Action>,
     /// `api_key` mode has no sign-in to start or end from Settings.
     api_key: bool,
-    /// The realtime voices the admitted app server listed, once it has.
-    voices: Option<Vec<String>>,
     recovery: Option<Recovery>,
     attempt: u64,
     /// Random per bridge lifetime, so a restarted bridge never reissues an old attempt id.
@@ -59,7 +59,7 @@ fn lifetime_token() -> u64 {
 }
 
 #[derive(Clone)]
-pub(crate) struct Account(watch::Sender<State>, Presentation, Trace);
+pub(crate) struct Account(watch::Sender<State>, Presentation, Trace, AccountVoice);
 
 tokio::task_local! {
     static CURRENT: Account;
@@ -80,7 +80,6 @@ impl Account {
                 },
                 queued: None,
                 api_key: mode == LiveMode::ApiKey,
-                voices: None,
                 recovery: None,
                 attempt: 0,
                 lifetime: lifetime_token(),
@@ -89,12 +88,19 @@ impl Account {
             })
             .0,
             presentation,
-            trace,
+            trace.clone(),
+            AccountVoice::new(Some(trace)),
         )
     }
 
-    pub fn voices(&self) -> Option<Vec<String>> {
-        self.0.borrow().voices.clone()
+    pub(crate) fn voice(&self) -> &AccountVoice {
+        &self.3
+    }
+
+    /// Only a linked `ChatGPT` sign-in has an account voice to read.
+    pub(crate) fn voice_readable(&self) -> bool {
+        let state = self.0.borrow();
+        !state.api_key && state.snapshot.link_status == LinkStatus::Linked
     }
 
     /// `api_key` comes from the settings host, which owns the configured file.
@@ -434,19 +440,9 @@ pub(crate) fn observed(result: Result<(), AccountError>) {
     });
 }
 
-/// The voice list comes from the same process generation that serves the calls.
-/// A generation that could not list keeps the last list read.
-pub(crate) fn voices_observed(voices: Option<&[String]>) {
-    let Some(voices) = voices else { return };
-    let _ = CURRENT.try_with(|account| {
-        account.0.send_if_modified(|state| {
-            let changed = state.voices.as_deref() != Some(voices);
-            if changed {
-                state.voices = Some(voices.to_vec());
-            }
-            changed
-        });
-    });
+/// The account voice this runtime's Settings and voice owner share.
+pub(crate) fn voice() -> Option<AccountVoice> {
+    CURRENT.try_with(|account| account.3.clone()).ok()
 }
 
 /// Share the settled voice boundary with settings restart without requesting exec.

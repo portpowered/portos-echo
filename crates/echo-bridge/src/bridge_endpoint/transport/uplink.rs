@@ -45,6 +45,7 @@ impl Transport {
             Delivery::Answered => ("answered", None),
             Delivery::Unrouted => ("not_waiting", Some(StatusCode::NOT_FOUND.as_u16())),
             Delivery::Expired => ("expired", None),
+            Delivery::Refused { status } => ("refused", Some(status)),
         };
         let fields = serde_json::json!({ "outcome": outcome, "code": code, "http_status": http_status });
         crate::bridge_endpoint::note(self.trace.as_ref(), "endpoint.speaker_ack", fields);

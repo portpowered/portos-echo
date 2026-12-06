@@ -13,7 +13,7 @@ mod turn;
 mod wait;
 pub use barge::{BARGE_QUIET, BARGE_WINDOW};
 use run::Run;
-pub use wait::HANDBACK_GRACE;
+pub use wait::{HANDBACK_GRACE, QUIET_HANDBACK_GRACE};
 
 #[derive(Debug)]
 pub struct State {

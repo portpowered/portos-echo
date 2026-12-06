@@ -17,7 +17,7 @@ import {
     restartWarning,
     saveSettingsV2,
 } from "./api-v2";
-import { captionsSection, openAIOptions, portosForm } from "./forms-v2";
+import { openAIOptions, portosForm, screenSections } from "./forms-v2";
 import { mountPortos, portosEndpointForm } from "./accounts/portos";
 import { mountOpenAI } from "./accounts/openai";
 import { accountRow } from "./accounts/account-buttons";
@@ -317,6 +317,8 @@ export function mountSettings(
                     );
                 if (endpointChanged && !restarting)
                     return "Saved Port OS endpoint settings.";
+                if (patch.screen?.clock !== undefined && !restarting)
+                    return "Saved. The clock changes now.";
                 return restarting
                     ? "Saved. The bridge will restart after the current reply finishes."
                     : "Saved. Changes apply to the next conversation.";
@@ -354,7 +356,7 @@ export function mountSettings(
                 settingsForm(data, saveV2, track, openAIOptions(data.settings)),
             ),
             settingsSection("Port OS permissions", permissions),
-            ...captionsSection(data.settings, saveV2, track, settingsSection),
+            ...screenSections(data.settings, saveV2, track, settingsSection),
         );
         if (data.muse) {
             muse = museForm(data.muse, actions, (work, message, keep) => {

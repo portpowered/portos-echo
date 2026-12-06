@@ -4,10 +4,6 @@ use echo_bridge::{
     bridge_codex::{HostOptions, with_host_options},
     bridge_operator::LocalRoutes,
 };
-use echo_codex::{
-    codex_protocol::{Message, RealtimeStart},
-    codex_supervisor::{Supervisor, SupervisorConfig},
-};
 use echo_config::{CodexConfig, LiveMode};
 use echo_contracts::secret::Secret;
 use std::{path::Path, process::Stdio};
@@ -21,110 +17,66 @@ mod daily;
 mod tools;
 mod voice;
 
+const PROBE_ORIGIN: &str = "http://127.0.0.1:18480";
+
+/// Launch each embedded provider witness with a private network and a
+/// launch-time proxy, without mutating the test runner's process environment.
+async fn run_isolated(module: &str, name: &str) -> bool {
+    run_isolated_with(module, name, &[]).await
+}
+
+/// `run_isolated` with extra environment for the isolated child only.
+async fn run_isolated_with(module: &str, name: &str, env: &[(&str, &std::ffi::OsStr)]) -> bool {
+    let namespace = std::fs::read_link("/proc/self/ns/net").unwrap();
+    if let Some(parent) = std::env::var_os("ECHO_PINNED_MEDIA_PARENT_NETNS") {
+        assert_ne!(namespace.as_os_str(), parent);
+        return false;
+    }
+    let (_, module) = module.split_once("::").unwrap();
+    let mut probe = Command::new("unshare");
+    probe.args([
+        "--user",
+        "--map-root-user",
+        "--net",
+        "sh",
+        "-c",
+        "ip link set lo up && exec \"$@\"",
+        "pinned-media",
+    ]);
+    probe
+        .arg(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg(format!("{module}::{name}"))
+        .arg("--nocapture");
+    probe
+        .env("ECHO_PINNED_MEDIA_PARENT_NETNS", namespace)
+        .env("ECHO_PINNED_MEDIA_PORT", "18480")
+        .env("RUST_MIN_STACK", "16777216")
+        .envs(env.iter().copied())
+        .kill_on_drop(true);
+    voice::configure_provider_environment(&mut probe, PROBE_ORIGIN);
+    let result = probe.output().await.unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "{name}: isolated embedded probe {stdout}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    true
+}
+
 #[tokio::test]
 async fn t3_pinned_codex_media_and_role_aware_transcripts() {
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(None, "cove")))
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn t3_pinned_codex_himari_negotiates_v3_media() {
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey(Some("himari"), "himari")))
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn t3_pinned_codex_lists_v3_voices() {
-    use std::io::Write as _;
-    let directory = tempfile::tempdir().unwrap();
-    let mut supervisor = Supervisor::new(SupervisorConfig::new(binary(), directory.path().join("home"))).unwrap();
-    supervisor.start().await.unwrap();
-    let io = supervisor.io().unwrap();
-    let request = io.begin_request("thread/realtime/listVoices", &json!({})).unwrap();
-    let result = io.wait_reply(&request).await.unwrap();
-    supervisor.shutdown().await.unwrap();
-    // No release is pinned, so a newer one may list more voices. The witness is
-    // the list itself (rust-v0.171.0 lists 26); the claims are the names Echo
-    // documents and the v2-only name it refuses.
-    writeln!(std::io::stdout(), "{}", json!({"v3_voices": result["voices"]["v3"]})).unwrap();
-    let listed: Vec<&str> = result["voices"]["v3"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|voice| voice.as_str().unwrap())
-        .collect();
-    for voice in echo_config::realtime_voices()
-        .filter(|voice| *voice != "default")
-        .chain(["miko", "himari", "hanul", "leher"])
-    {
-        assert!(listed.contains(&voice), "{voice} is not listed: {listed:?}");
+    if run_isolated(module_path!(), "t3_pinned_codex_media_and_role_aware_transcripts").await {
+        return;
     }
-    assert!(!listed.contains(&"alloy"), "{listed:?}");
-}
-
-#[tokio::test]
-async fn t3_pinned_codex_refuses_alloy_before_call_or_sideband() {
-    tokio::time::timeout(Duration::from_secs(25), Box::pin(refuse_alloy()))
+    tokio::time::timeout(Duration::from_secs(25), Box::pin(journey()))
         .await
         .unwrap();
-}
-
-async fn refuse_alloy() {
-    let directory = tempfile::tempdir().unwrap();
-    let config = pinned_config(directory.path());
-    let (mut provider, mut input, mut output, routes) = start_provider().await;
-    let key = Secret::new("dummy-local-only".to_owned());
-    let result = with_host_options(
-        host_options(&config, &routes, &key),
-        std::future::pending(),
-        async |io| {
-            let id = io
-                .begin_request("thread/start", &json!({"ephemeral":true,"environments":[]}))
-                .unwrap();
-            let started = io.wait_reply(&id).await.unwrap();
-            let thread_id = started["thread"]["id"].as_str().unwrap();
-            let mut params = serde_json::to_value(RealtimeStart::new(thread_id, "v=0\r\n")).unwrap();
-            params["voice"] = "alloy".into();
-            let id = io.begin_request("thread/realtime/start", &params).unwrap();
-            assert_eq!(io.wait_reply(&id).await.unwrap(), json!({}));
-            loop {
-                if let Message::Notification { method, params, .. } = io.next_event().await.unwrap() {
-                    match method.as_str() {
-                        "thread/realtime/error" => {
-                            assert_eq!(params["threadId"], thread_id);
-                            assert!(
-                                params["message"]
-                                    .as_str()
-                                    .unwrap()
-                                    .contains("realtime voice `alloy` is not supported for v3; supported voices:"),
-                                "{params}"
-                            );
-                            break;
-                        }
-                        other => assert!(
-                            !matches!(other, "thread/realtime/started" | "thread/realtime/sdp"),
-                            "alloy started: {params}"
-                        ),
-                    }
-                }
-            }
-            Ok(())
-        },
-    )
-    .await;
-    assert_eq!(result, Ok(()));
-    input.write_all(b"{\"snapshot\":true}\n").await.unwrap();
-    let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
-    assert_eq!(observed, json!({"calls":[],"sidebands":0,"external":0}));
-    drop(input);
-    assert!(provider.wait().await.unwrap().success());
 }
 
 fn pinned_config(root: &Path) -> CodexConfig {
     CodexConfig {
-        binary: Some(binary()),
         home: Some(root.join("home")),
         ..CodexConfig::default()
     }
@@ -146,13 +98,13 @@ async fn start_provider() -> (Child, ChildStdin, Lines<BufReader<ChildStdout>>, 
     (provider, input, output, routes)
 }
 
-async fn journey(voice: Option<&str>, provider_voice: &str) {
+async fn journey() {
     let directory = tempfile::tempdir().unwrap();
     let config = pinned_config(directory.path());
     let (mut provider, mut input, mut output, routes) = start_provider().await;
     let (commands, receive) = mpsc::channel(2);
     let remote = remote(&mut input, &mut output, receive);
-    let client = client(&config, &routes, commands, voice);
+    let client = client(&config, &routes, commands);
     let ((), (mut remote, echoed)) = tokio::join!(client, remote);
     remote.close();
     assert!((4..=8).contains(&echoed), "remote echoed {echoed} packets");
@@ -164,23 +116,23 @@ async fn journey(voice: Option<&str>, provider_voice: &str) {
         "path":"/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas",
         "model":"gpt-live-1.1-codex", "alpha":"quicksilver=v2"}], "sidebands":1,"external":0})
     );
-    call_session(&mut input, &mut output, provider_voice).await;
+    call_session(&mut input, &mut output).await;
     drop(input);
     assert!(provider.wait().await.unwrap().success());
-    // with_host_options has reaped its child and dropped the home lease.
-    drop(Supervisor::new(SupervisorConfig::new(config.binary.unwrap(), config.home.unwrap())).unwrap());
+    drop(voice::api_home(&config).unwrap());
 }
 
 /// What the pinned server put in the call session it sent the provider.
-async fn call_session(input: &mut ChildStdin, output: &mut Lines<BufReader<ChildStdout>>, provider_voice: &str) {
+async fn call_session(input: &mut ChildStdin, output: &mut Lines<BufReader<ChildStdout>>) {
     let mut ask = async |command: &str| -> Value {
         input.write_all(format!("{command}\n").as_bytes()).await.unwrap();
         serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
     };
-    assert_eq!(
-        ask(r#"{"call_voices":true}"#).await,
-        json!({"call_voices":[provider_voice]})
-    );
+    // The bridge sends no voice (owner, 2026-12-04): the account's voice
+    // applies. Which voice, if any, the pinned server names in the session it
+    // sends the provider is its own choice and changes across releases.
+    let voices = ask(r#"{"call_voices":true}"#).await;
+    assert_eq!(voices["call_voices"].as_array().map(Vec::len), Some(1), "{voices}");
     // The pinned server must hand the provider the Live prompt both as session
     // instructions and as the developer item that opens the Live history.
     assert_eq!(
@@ -192,10 +144,12 @@ async fn call_session(input: &mut ChildStdin, output: &mut Lines<BufReader<Child
     // for the bridge's start sets no turn detection, interruption or input
     // audio. Barge-in is the model's own judgment; a release that configures
     // it changes what the bridge's local cut sits on (ADR 0024, 2026-11-21).
-    assert_eq!(
-        ask(r#"{"turn_taking":true}"#).await,
-        json!({"turn_taking":{"paths":[], "audio":["output"]}})
-    );
+    // `audio.output` held only the voice: 0.173 sends it with its default
+    // voice, 0.174 and later leave the voice to the account and omit it.
+    let observed = ask(r#"{"turn_taking":true}"#).await;
+    assert_eq!(observed["turn_taking"]["paths"], json!([]), "{observed}");
+    let audio = observed["turn_taking"]["audio"].as_array().unwrap();
+    assert!(audio.iter().all(|key| key == "output"), "{observed}");
 }
 
 fn host_options<'a>(config: &'a CodexConfig, routes: &'a LocalRoutes, key: &'a Secret<String>) -> HostOptions<'a> {
@@ -209,7 +163,7 @@ fn host_options<'a>(config: &'a CodexConfig, routes: &'a LocalRoutes, key: &'a S
     }
 }
 
-async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Sender<bool>, voice: Option<&str>) {
+async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Sender<bool>) {
     let key = Secret::new("dummy-local-only".to_owned());
     let result = with_host_options(host_options(config, routes, &key), std::future::pending(), async |io| {
         let peer = Peer::create(PeerConfig {
@@ -223,7 +177,6 @@ async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Send
         let mut call = MediaCall::new(io, peer);
         call.start(
             &Options {
-                voice,
                 instructions: "Client audio bridge",
                 prompt: "Live voice prompt",
                 model: None,
@@ -231,6 +184,8 @@ async fn client(config: &CodexConfig, routes: &LocalRoutes, commands: mpsc::Send
                 speed: echo_config::DelegateSpeed::Standard,
                 time_zone: None,
                 web_search: echo_config::WebSearch::default(),
+                exec_cwd: None,
+                connections: None,
             },
             vec![],
             Instant::now() + Duration::from_secs(10),
@@ -268,7 +223,9 @@ async fn transcripts<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWrite +
                 | Event::ReplyHandoff(_)
                 | Event::SpeechStarted
                 | Event::SpeechStopped
-                | Event::Session(_),
+                | Event::Session(_)
+                | Event::ConnectLogin { .. }
+                | Event::ConnectionReply(_),
             ) => {
                 transcript.push(json!(["unexpected pinned-server event"]));
                 break;
@@ -331,15 +288,15 @@ async fn echo_ready(peer: &mut LivePeer) -> usize {
     echoed
 }
 
-fn binary() -> std::path::PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut command = {
-        let mut command = std::process::Command::new("sh");
-        command.arg(root.join("scripts/codex-app-server.sh"));
-        command
-    };
-    let output = command.env("ECHO_CODEX_OFFLINE", "1").output().unwrap();
-    assert!(output.status.success(), "offline pinned-binary resolution failed");
-    String::from_utf8(output.stdout).unwrap().trim().into()
+/// The runner's `show_emotion`, offered after the session tools while the bridge serves the screen.
+fn show_emotion_tool() -> Value {
+    json!({"name":"show_emotion",
+        "description":"Make a face on the Echo's screen for a moment, then the face returns. Use it sparingly, when the tone calls for it, and never instead of an answer.",
+        "inputSchema":{"type":"object","properties":{
+            "name":{"type":"string","enum":["happy","sad","angry","surprised","laughing","love","confused","sleepy","wink","thinking"]},
+            "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
+                "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
+            "required":["name"],"additionalProperties":false}})
 }
+
 mod startup;

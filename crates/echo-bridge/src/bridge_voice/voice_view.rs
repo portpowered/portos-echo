@@ -4,6 +4,8 @@ use crate::bridge_settings::openai_account::Account;
 use crate::{Error, bridge_health::Health, bridge_runtime::bridge_screen::Screen, bridge_trace::Trace};
 use echo_screen_contract::UiState;
 use serde_json::json;
+#[path = "view/voice_view_auto.rs"]
+mod auto;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Startup {
@@ -42,6 +44,8 @@ pub(super) struct View<'a> {
     connected: bool,
     pending_connected: bool,
     mouth: MouthActivity,
+    /// The runner's work shows the pack's thinking face (`emotion.auto`).
+    auto_thinking: bool,
     startup: Startup,
     account: Option<Account>,
     idle_probe: IdleProbe,
@@ -93,6 +97,7 @@ impl<'a> View<'a> {
             connected: false,
             pending_connected: false,
             mouth: MouthActivity::AwaitingReady,
+            auto_thinking: false,
             startup: Startup::Pending,
             account: None,
             idle_probe: IdleProbe::Healthy,
@@ -138,7 +143,7 @@ impl<'a> View<'a> {
                 crate::bridge_state::ready(self.trace, self.health.mcp_grant().as_deref());
                 crate::bridge_runtime::publish("bridge.ready", None)
             }
-            ServeNotice::Listening => self.begin(),
+            ServeNotice::Listening => self.begin(true),
             ServeNotice::Unanswered { reason } => {
                 let run = self.run.take();
                 self.trace
@@ -181,7 +186,9 @@ impl<'a> View<'a> {
             .record(if enabled { "kill.enabled" } else { "kill.cleared" }, None, json!({}))
     }
 
-    fn begin(&mut self) -> Result<(), Error> {
+    /// A fresh wake ends a face; the next turn of an open call leaves it be.
+    fn begin(&mut self, wake: bool) -> Result<(), Error> {
+        self.thinking_off()?;
         self.mouth = MouthActivity::AwaitingReady;
         self.sequence = self.sequence.checked_add(1).ok_or(Error::Unavailable)?;
         self.run = Some(format!("run-{}", self.sequence));
@@ -199,6 +206,9 @@ impl<'a> View<'a> {
         self.health
             .state
             .send_modify(|state| state.live = if self.connected { "connected" } else { "connecting" });
+        if wake {
+            return self.screen.wake();
+        }
         self.screen.publish(UiState::Listening)
     }
 
@@ -218,7 +228,7 @@ impl<'a> View<'a> {
                 // Initial Listening preceded negotiation. Reused calls need
                 // their own Listening, without a second Connected publication.
                 if self.run.is_none() {
-                    self.begin()?;
+                    self.begin(false)?;
                 }
                 Ok(())
             }
@@ -239,6 +249,7 @@ impl<'a> View<'a> {
             }
             SessionNotice::Run(Notice::Thinking) => self.thinking(),
             SessionNotice::Run(Notice::ReplyStarted) => {
+                self.thinking_off()?;
                 self.mouth = MouthActivity::Speaking;
                 self.screen.publish(UiState::Speaking)
             }
@@ -265,8 +276,11 @@ impl<'a> View<'a> {
         if matches!(event, echo_link::LinkEvent::StaleRemoteCapture) {
             return self.trace.record("endpoint.mic_start_stale", None, json!({}));
         }
-        if matches!(event, echo_link::LinkEvent::Mute(true)) && self.mouth == MouthActivity::ThinkingAfterEarcon {
-            self.mouth = MouthActivity::AwaitingReady;
+        if matches!(event, echo_link::LinkEvent::Mute(true)) {
+            self.thinking_off()?;
+            if self.mouth == MouthActivity::ThinkingAfterEarcon {
+                self.mouth = MouthActivity::AwaitingReady;
+            }
         }
         self.screen.observe(event, self.trace).map(|_| ())
     }
@@ -298,11 +312,6 @@ impl<'a> View<'a> {
         }
     }
 
-    fn show_thinking(&mut self) -> Result<(), Error> {
-        self.mouth = MouthActivity::Thinking;
-        self.screen.presentation.thinking()
-    }
-
     fn microphone_completed(&mut self, stats: &Stats) -> Result<(), Error> {
         let id = self.run.as_deref().ok_or(Error::Unavailable)?;
         self.trace
@@ -327,6 +336,7 @@ impl<'a> View<'a> {
     }
 
     fn completed(&mut self) -> Result<(), Error> {
+        self.thinking_off()?;
         let id = self.run.as_deref().ok_or(Error::Unavailable)?;
         self.trace.record("wyoming.run_ended", Some(id), json!({}))?;
         self.health.state.send_modify(|state| state.live = "idle");
@@ -389,6 +399,7 @@ impl<'a> View<'a> {
 
     pub fn closed(&mut self, reason: &'static str) -> Result<(), Error> {
         self.pending_connected = false;
+        self.thinking_off()?;
         self.mouth = MouthActivity::AwaitingReady;
         self.screen.presentation.clear_thinking()?;
         self.trace.tool_run(None)?;
@@ -480,3 +491,7 @@ mod tests;
 #[cfg(test)]
 #[path = "earcon/voice_reply_hold_tests.rs"]
 mod reply_hold_tests;
+
+#[cfg(test)]
+#[path = "earcon/voice_auto_tests.rs"]
+mod auto_tests;

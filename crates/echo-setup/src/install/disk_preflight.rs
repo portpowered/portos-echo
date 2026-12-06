@@ -8,7 +8,7 @@ use crate::{
 use std::{fs, future::Future, io::Read as _, path::Path, time::Duration};
 
 const MIB: u64 = 1024 * 1024;
-const MARGIN: u64 = 64 * MIB;
+pub(super) const MARGIN: u64 = 64 * MIB;
 const UNVERIFIED: Failure = Failure("device_space_unverified");
 const FILTER_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_FILTER_V1";
 const TMP_CAPABILITY: &[u8] = b"PORTOS_ECHO_A2_PRIVATE_CARRY_TMP_V2";
@@ -128,12 +128,12 @@ pub(super) fn unsigned(value: &str) -> Option<u64> {
     }
 }
 
-pub(super) async fn free(adb: &Adb, options: &Options, cancelled: &Cancellation) -> Result<()> {
+/// The free bytes on `/data`, as the device adapter reports them.
+pub(super) async fn free(adb: &Adb, options: &Options, cancelled: &Cancellation) -> Result<u64> {
     let frame = within_budget(options, cancelled, observe(adb, "install-free")).await?;
     unsigned(frame.strip_suffix('\n').ok_or(UNVERIFIED)?)
         .and_then(|kib| kib.checked_mul(1024))
-        .ok_or(UNVERIFIED)?;
-    Ok(())
+        .ok_or(UNVERIFIED)
 }
 
 pub(super) async fn check(
@@ -246,32 +246,11 @@ fn release_bytes(input: &Input, path: InstallPath, config: Option<&Path>) -> Res
         Input::Remote(release, _) => release.bytes.len() as u64,
         Input::Offline(_) => 0,
     };
-    let staged = if bundle.native {
-        members(
-            root,
-            [
-                "MANIFEST",
-                "bin/echo-bridge",
-                "bin/codex-app-server",
-                "bin/cacert.pem",
-                "examples/bridge.echo.toml",
-            ],
-        )?
-    } else {
-        tree_bytes(root)?
-    };
+    let staged = staged_bytes(bundle)?;
     let promoted = match path {
         // The host stage remains until the transaction has copied NEXT, BOOT and the shared assets.
         InstallPath::A2 => sum([
-            members(
-                root,
-                [
-                    "bin/echo-bridge",
-                    "bin/echo-bridge",
-                    "bin/codex-app-server",
-                    "bin/cacert.pem",
-                ],
-            )?,
+            members(root, ["bin/echo-bridge", "bin/echo-bridge", "bin/cacert.pem"])?,
             if bundle.native {
                 0
             } else {
@@ -294,6 +273,21 @@ fn release_bytes(input: &Input, path: InstallPath, config: Option<&Path>) -> Res
     };
     let config = config.map(file_bytes).transpose()?.unwrap_or_default();
     sum([archive, staged, promoted, config, config])
+}
+
+/// The bytes the host stage holds on the device.
+pub(super) fn staged_bytes(bundle: &crate::integrity::OfflineBundle) -> Result<u64> {
+    const NATIVE: [&str; 4] = [
+        "MANIFEST",
+        "bin/echo-bridge",
+        "bin/cacert.pem",
+        "examples/bridge.echo.toml",
+    ];
+    if bundle.native {
+        members(&bundle.root, NATIVE)
+    } else {
+        tree_bytes(&bundle.root)
+    }
 }
 
 fn members<'a>(root: &Path, names: impl IntoIterator<Item = &'a str>) -> Result<u64> {
@@ -455,8 +449,8 @@ mod tests {
             version: "0.2.0".into(),
         };
         let offline = Input::Offline(bundle);
-        assert_eq!(release_bytes(&offline, InstallPath::Legacy, None), Ok(280));
-        assert_eq!(release_bytes(&offline, InstallPath::A2, None), Ok(220));
+        assert_eq!(release_bytes(&offline, InstallPath::Legacy, None), Ok(260));
+        assert_eq!(release_bytes(&offline, InstallPath::A2, None), Ok(200));
         let Input::Offline(mut bundle) = offline else {
             return Err("expected offline fixture".into());
         };
@@ -467,7 +461,7 @@ mod tests {
         };
         bundle.native = true;
         let remote = Input::Remote(download, bundle);
-        assert_eq!(release_bytes(&remote, InstallPath::A2, None), Ok(121));
+        assert_eq!(release_bytes(&remote, InstallPath::A2, None), Ok(101));
         Ok(())
     }
 

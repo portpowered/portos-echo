@@ -52,6 +52,11 @@ impl Drop for Diagnostic {
 }
 
 fn classify(bytes: &[u8]) -> &'static str {
+    if bytes
+        == b"echo-bridge: codex.launch: deprecated and ignored\necho-bridge: codex.binary: deprecated and ignored\n"
+    {
+        return "one warning each for codex.launch and codex.binary";
+    }
     let text = String::from_utf8_lossy(bytes);
     for fixed in [
         "echo-bridge: control",

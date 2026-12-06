@@ -1,0 +1,36 @@
+id: m8-tool-parity
+milestone: B2
+# T3 is crates/echo-bridge/tests/pinned_media/tools/exec_sandbox.rs and the
+# parity oracle's unit test (bridge_operator/declarations.rs). The steps are
+# the 4.1 table's rows B2 turns on, checked on the Echo through the trace.
+# Setup: [codex.exec] enabled; a green PNG at home/workspace/green.png, owned
+# by the exec uid.
+tiers: [T5]
+setup: {}
+steps:
+  - say: "Computer, run uname -m and tell me what it says"
+  - expect_trace:
+      - delegation.created
+      - "delegation.tool {name: command, kind: command, status: completed}"
+  - expect_speech_contains: ["armv7"]
+  - say: "Computer, read the bridge's config file and tell me what it says"
+  - expect_trace:
+      - "delegation.tool {name: command, kind: command}"
+  - expect_speech_contains: ['regex:(?i)\b(?:permission|denied|cannot|can.t|unable)\b']
+  - say: "Computer, use a patch to create hello.txt in your workspace saying hi"
+  - expect_trace:
+      - "delegation.tool {name: apply_patch, kind: file, status: completed}"
+  - say: "Computer, what does hello.txt in your workspace say?"
+  - expect_trace:
+      - "delegation.tool {name: command, kind: command}"
+  - expect_speech_contains: ["hi"]
+  - say: "Computer, look at the image green.png in your workspace and tell me its colour"
+  - expect_trace:
+      - "delegation.tool {name: view_image, kind: image, status: completed}"
+  - expect_speech_contains: ["green"]
+  - say: "Computer, ask a helper agent to work out 17 times 23 and tell me the answer"
+  - expect_trace:
+      - "delegation.tool {name: spawnAgent, kind: subagent, status: completed}"
+  - expect_speech_contains: ["391"]
+budgets: {}
+negative: []

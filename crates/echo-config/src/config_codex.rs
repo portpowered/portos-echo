@@ -3,20 +3,15 @@ use std::path::PathBuf;
 use toml::de::DeValue;
 
 mod delegate_speed;
+mod exec;
 mod prompts;
 pub use delegate_speed::DelegateSpeed;
-pub use prompts::{LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE};
-
-/// How the bridge starts Codex. The multi-tool takes the `app-server`
-/// subcommand, while a standalone app-server build takes none.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CodexLaunch {
-    #[default]
-    Subcommand,
-    Standalone,
-    Embedded,
-}
+pub use exec::CodexExec;
+pub(crate) use exec::validate as validate_exec;
+pub use prompts::{
+    LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
+    RUNNER_SESSION_GUIDANCE,
+};
 
 /// Hosted read-only search modes admitted by the bridge at the pinned server.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -40,15 +35,12 @@ impl WebSearch {
 }
 
 /// Offline settings for the app server. Runtime admission requires `home`;
-/// parsing never resolves the binary, expands paths or reads credentials.
+/// parsing never expands paths or reads credentials.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CodexConfig {
     pub home: Option<PathBuf>,
-    pub binary: Option<PathBuf>,
-    pub launch: CodexLaunch,
-    /// A PEM bundle the child receives as `SSL_CERT_FILE`; opened only by the child.
+    /// A PEM bundle admitted before embedded Codex starts.
     pub ca_file: Option<PathBuf>,
-    pub voice: Option<String>,
     pub model: Option<String>,
     pub delegate_model: Option<String>,
     pub delegate_effort: Option<String>,
@@ -57,65 +49,16 @@ pub struct CodexConfig {
     pub time_zone: Option<String>,
     pub web_search: WebSearch,
     pub skills: Vec<String>,
+    /// Codex's shell and file tools through the exec role; `None` keeps them off.
+    pub exec: Option<CodexExec>,
 }
 
-/// The names Settings offers before the running app server has listed its own.
-/// No Codex release is pinned (owner, 2026-11-21), so the app server is the
-/// authority: the bridge reads `thread/realtime/listVoices` for the realtime
-/// version it sends (`"v3"`), offers that list, and leaves an unlisted voice
-/// out of the start. These nine have been v3 voices in every release since
-/// the floor in `codex.release`.
-/// `default` is ours: it omits the field so the app server picks its voice.
-const REALTIME_VOICES: [&str; 9] = [
-    "arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale",
-];
-
-/// The v2-only voices no v3 list has carried. Settings offered them before the
-/// bridge sent v3, so a stored one still loads, as `default` with a warning;
-/// it is never sent and cannot be saved.
-const RETIRED_VOICES: [&str; 9] = [
-    "alloy", "ash", "ballad", "cedar", "coral", "echo", "sage", "shimmer", "verse",
-];
-
-pub(crate) const RETIRED_VOICE: &str = "not supported by the v3 realtime version; using default";
-
-/// The built-in choices; `default` omits the outgoing voice field.
-pub fn realtime_voices() -> impl Iterator<Item = &'static str> {
-    std::iter::once("default").chain(REALTIME_VOICES)
-}
-
-pub(crate) fn retired_voice(voice: &str) -> bool {
-    RETIRED_VOICES.contains(&voice)
-}
-
-/// Replace a retired startup voice with `default`, so no later sparse merge
-/// can send it. The legacy Live path keeps `live.voice`, and stays quiet.
-pub(crate) fn retire_base_voice(config: &mut BridgeConfig) -> Option<ConfigError> {
-    if !config.codex_voice().is_some_and(retired_voice) {
-        return None;
-    }
-    let field = if config.codex.voice.is_some() {
-        "codex.voice"
-    } else {
-        "live.voice"
-    };
-    config.codex.voice = Some("default".into());
-    (field == "codex.voice" || config.codex.home.is_some())
-        .then(|| ConfigError::new("bridge.toml", format!("ignored {field}: {RETIRED_VOICE}")))
-}
+/// Owner, 2026-12-04: "use the voice from chatGPT". The app server no longer
+/// takes a per-call voice; the `ChatGPT` backend speaks with the account's saved
+/// one. An old `codex.voice` still loads, of any type, and is reported once.
+pub(crate) const VOICE_IGNORED: &str = "ignored; the ChatGPT account's voice applies";
 
 impl BridgeConfig {
-    /// Omit the voice when neither setting is supplied, or the chosen one is
-    /// `default`, using the app server's default.
-    #[must_use]
-    pub fn codex_voice(&self) -> Option<&str> {
-        self.codex
-            .voice
-            .as_deref()
-            .or(self.live.voice.as_deref())
-            .filter(|voice| *voice != "default")
-    }
-
     /// The delegated thread's model; the realtime model stays owned by the app server.
     #[must_use]
     pub fn codex_model(&self) -> Option<&str> {
@@ -127,16 +70,39 @@ impl BridgeConfig {
     }
 }
 
-pub(super) fn decode(value: DeValue<'_>) -> Result<CodexConfig, ConfigError> {
+pub(super) fn decode(value: DeValue<'_>, warnings: &mut Vec<ConfigError>) -> Result<CodexConfig, ConfigError> {
     let mut fields = Fields::new(value, "codex")?;
+    if fields.discard("voice") {
+        warnings.push(ConfigError::new("codex.voice", VOICE_IGNORED));
+    }
     fields.reject("instructions", "removed; use <home>/prompts/runner.md")?;
     fields.reject("live_instructions", "removed; use <home>/prompts/voice.md")?;
+    let launch: Option<String> = fields.compatibility_value("launch")?;
+    let binary: Option<String> = fields.compatibility_value("binary")?;
+    for (key, present) in [("codex.launch", launch.is_some()), ("codex.binary", binary.is_some())] {
+        if present {
+            warnings.push(ConfigError::new(key, "deprecated and ignored"));
+        }
+    }
+    let mut exec = None;
+    if let Some(mut table) = fields.section("exec")? {
+        // `enabled = false` keeps the tools off, and keeps the installer from adding the table again.
+        if table.optional("enabled")?.unwrap_or(true) {
+            exec = Some(CodexExec {
+                listen: table.required("listen")?,
+                token_file: table.required("token_file")?,
+                workspace: table.required("workspace")?,
+            });
+        } else {
+            table.discard("listen");
+            table.discard("token_file");
+            table.discard("workspace");
+        }
+        table.finish()?;
+    }
     let config = CodexConfig {
         home: fields.optional("home")?,
-        binary: fields.optional("binary")?,
-        launch: fields.optional("launch")?.unwrap_or_default(),
         ca_file: fields.optional("ca_file")?,
-        voice: fields.optional("voice")?,
         model: fields.optional("model")?,
         delegate_model: fields.optional("delegate_model")?,
         delegate_effort: fields.optional("delegate_effort")?,
@@ -145,6 +111,7 @@ pub(super) fn decode(value: DeValue<'_>) -> Result<CodexConfig, ConfigError> {
         time_zone: fields.optional("time_zone")?,
         web_search: fields.optional("web_search")?.unwrap_or_default(),
         skills: fields.optional("skills")?.unwrap_or_default(),
+        exec,
     };
     fields.finish()?;
     Ok(config)
@@ -187,38 +154,35 @@ impl BridgeConfig {
     }
 }
 
-/// Only the shape of a voice name is checked offline: which names exist is the
-/// running app server's answer, not this crate's. The bridge leaves a voice the
-/// server does not list out of the realtime start, and Settings refuses to
-/// save one. A retired voice still loads; see `RETIRED_VOICES`.
+/// `live.voice` is read by nothing since the legacy direct Live owner was deleted;
+/// its shape is still checked offline so existing files keep loading the same way.
 pub(super) fn validate_voice(config: &BridgeConfig) -> Result<(), ConfigError> {
-    for (field, voice) in [("codex.voice", &config.codex.voice), ("live.voice", &config.live.voice)] {
-        if let Some(voice) = voice
-            && !voice.trim().is_empty()
-            && !(voice.len() <= 32 && voice.bytes().all(|byte| byte.is_ascii_lowercase()))
-        {
-            return Err(ConfigError::new(field, "expected default or a realtime voice name"));
-        }
+    if let Some(voice) = &config.live.voice
+        && !voice.trim().is_empty()
+        && !(voice.len() <= 32 && voice.bytes().all(|byte| byte.is_ascii_lowercase()))
+    {
+        return Err(ConfigError::new(
+            "live.voice",
+            "expected default or a realtime voice name",
+        ));
     }
     Ok(())
 }
 
+/// A named `live.voice` beside a Codex home was the Codex call's fallback voice.
+pub(super) fn ignored_live_voice(config: &BridgeConfig, warnings: &mut Vec<ConfigError>) {
+    if config.codex.home.is_some() && config.live.voice.as_deref().is_some_and(|voice| voice != "default") {
+        warnings.push(ConfigError::new("live.voice", VOICE_IGNORED));
+    }
+}
+
 pub(super) fn validate(config: &CodexConfig) -> Result<(), ConfigError> {
-    for (field, path) in [
-        ("codex.home", &config.home),
-        ("codex.binary", &config.binary),
-        ("codex.ca_file", &config.ca_file),
-    ] {
+    for (field, path) in [("codex.home", &config.home), ("codex.ca_file", &config.ca_file)] {
         if path.as_ref().is_some_and(|path| !path.is_absolute()) {
             return Err(ConfigError::new(field, "expected nonempty absolute path"));
         }
     }
-    // The release helper resolves only the multi-tool, so a standalone build is always named.
-    if config.launch == CodexLaunch::Standalone && config.binary.is_none() {
-        return Err(ConfigError::new("codex.launch", "standalone requires codex.binary"));
-    }
     for (field, value) in [
-        ("codex.voice", config.voice.as_deref()),
         ("codex.model", config.model.as_deref()),
         ("codex.delegate_model", config.delegate_model.as_deref()),
     ] {
@@ -283,30 +247,40 @@ mod tests {
     }
 
     #[test]
-    fn launch_form_and_ca_file_default_off_and_are_validated_offline() {
-        let load = |codex: &str| BridgeConfig::from_toml_str(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
-        let unset = BridgeConfig::from_toml_str(EXAMPLE).unwrap().codex;
-        assert_eq!((unset.launch, unset.ca_file), (CodexLaunch::Subcommand, None));
-        assert_eq!(
-            load("launch = 'subcommand'").unwrap().codex.launch,
-            CodexLaunch::Subcommand
-        );
-        // Neither path exists: parsing stays offline and never opens them.
-        let device = load("binary = '/absent/app-server'\nlaunch = 'standalone'\nca_file = '/absent/ca.pem'")
-            .unwrap()
-            .codex;
-        assert_eq!(device.launch, CodexLaunch::Standalone);
-        assert_eq!(device.ca_file, Some(PathBuf::from("/absent/ca.pem")));
-        let embedded = load("launch = 'embedded'").unwrap().codex;
-        assert_eq!(embedded.launch, CodexLaunch::Embedded);
-        assert_eq!(embedded.binary, None);
-        for (codex, expected) in [
+    fn retired_launch_keys_are_ignored_and_warn_independently() {
+        let load = |codex: &str| BridgeConfig::from_toml_str_with_warnings(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
+        let (config, no_warnings) = load("").unwrap();
+        assert!(no_warnings.is_empty());
+        let launch = "codex.launch: deprecated and ignored";
+        let binary = "codex.binary: deprecated and ignored";
+        for (input, expected) in [
+            ("launch = 'standalone'", vec![launch]),
+            ("binary = 'relative or absent'", vec![binary]),
             (
-                "launch = 'standalone'",
-                "codex.launch: standalone requires codex.binary",
+                "launch = 'arbitrary'\nbinary = '/absent/app-server'",
+                vec![launch, binary],
             ),
-            ("launch = 'wrapper'", "codex.launch: invalid type or value"),
-            ("launch = true", "codex.launch: invalid type or value"),
+        ] {
+            let (parsed, warnings) = load(input).unwrap();
+            assert_eq!(parsed, config);
+            assert_eq!(warnings.iter().map(ToString::to_string).collect::<Vec<_>>(), expected);
+        }
+        for field in ["launch", "binary"] {
+            let error = load(&format!("{field} = true")).unwrap_err();
+            assert_eq!(error.to_string(), format!("codex.{field}: invalid type or value"));
+            assert!(load(&format!("{field} = 'one'\n{field} = 'two'")).is_err());
+        }
+    }
+
+    #[test]
+    fn ca_file_defaults_off_and_is_validated_offline() {
+        let load = |codex: &str| BridgeConfig::from_toml_str(&format!("{EXAMPLE}\n[codex]\n{codex}\n"));
+        assert_eq!(load("").unwrap().codex.ca_file, None);
+        assert_eq!(
+            load("ca_file = '/absent/ca.pem'").unwrap().codex.ca_file,
+            Some(PathBuf::from("/absent/ca.pem"))
+        );
+        for (input, expected) in [
             (
                 "ca_file = 'relative/ca.pem'",
                 "codex.ca_file: expected nonempty absolute path",
@@ -314,7 +288,7 @@ mod tests {
             ("ca_file = ''", "codex.ca_file: expected nonempty absolute path"),
             ("ca_file = 7", "codex.ca_file: invalid type or value"),
         ] {
-            assert_eq!(load(codex).unwrap_err().to_string(), expected, "{codex}");
+            assert_eq!(load(input).unwrap_err().to_string(), expected);
         }
     }
 
@@ -363,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn echo_example_is_a_private_standalone_install_with_loopback_listeners() {
+    fn echo_example_is_a_private_install_with_loopback_listeners() {
         let config = BridgeConfig::from_toml_str(include_str!("../../../examples/bridge.echo.toml")).unwrap();
         assert_eq!(
             (config.echo.host.as_str(), config.echo.wyoming_port),
@@ -371,7 +345,6 @@ mod tests {
         );
         assert_eq!(config.screen.listen, "127.0.0.1:16900".parse().unwrap());
         assert_eq!(config.live.mode, crate::LiveMode::Chatgpt);
-        assert_eq!(config.codex.launch, CodexLaunch::Standalone);
         let private = std::path::Path::new("/data/local/echo-bridge/private");
         for path in [
             config.codex.home.as_deref(),
@@ -381,10 +354,6 @@ mod tests {
         ] {
             assert_eq!(path.and_then(std::path::Path::parent), Some(private));
         }
-        assert_eq!(
-            config.codex.binary,
-            Some(PathBuf::from("/data/local/echo-bridge/codex-app-server"))
-        );
         assert_eq!(
             config.codex.ca_file,
             Some(PathBuf::from("/data/local/echo-bridge/cacert.pem"))

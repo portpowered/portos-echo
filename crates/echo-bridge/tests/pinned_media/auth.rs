@@ -1,43 +1,58 @@
 //! T3: real pinned auth manager, inert private store and refusing local refresh.
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use echo_codex::codex_supervisor::{HomeMode, Supervisor, SupervisorConfig};
-use std::path::PathBuf;
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 
 #[tokio::test]
 async fn t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_codex_invalid_and_expired_auth_use_only_local_refresh",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(exercise()))
         .await
         .unwrap();
 }
 
-// Seed the selected home with an expired fixture. No nominated API key means
-// authenticate returns before issuing account RPCs, so both refresh requests
-// originate during pinned-server startup.
+// A successful local renewal isolates startup from retries on a refused grant.
+// Without a nominated API key, the bridge denies admission before account RPCs.
 #[tokio::test]
 async fn t3_pinned_startup_refreshes_before_bridge_account_authentication() {
-    tokio::time::timeout(Duration::from_secs(25), rejection(true, LiveMode::ApiKey))
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_startup_refreshes_before_bridge_account_authentication",
+    )
+    .await
+    {
+        return;
+    }
+    tokio::time::timeout(Duration::from_secs(25), rejection(true, LiveMode::ApiKey, 1))
         .await
         .unwrap();
 }
 
-// Codex performs two startup refreshes (first measured at rust-v0.160.0); a release that changes the count fails here.
-const EXPIRED_REFRESHES: u64 = 2;
+const CHATGPT_EXPIRED_REFRESHES: u64 = 2;
 
 async fn exercise() {
-    for expired in [false, true] {
-        rejection(expired, LiveMode::Chatgpt).await;
-    }
+    rejection(false, LiveMode::Chatgpt, 0).await;
+    // Account admission makes the second refresh after embedded startup.
+    rejection(true, LiveMode::Chatgpt, CHATGPT_EXPIRED_REFRESHES).await;
 }
 
-async fn rejection(expired: bool, mode: LiveMode) {
+async fn rejection(expired: bool, mode: LiveMode, refreshes: u64) {
     let directory = tempfile::tempdir().unwrap();
     let config = pinned_config(directory.path());
-    let (home, owner) = reserve_home(&config, mode);
-    drop(owner);
+    let lease = reserve_home(&config, mode);
+    let home = lease.path().to_owned();
+    drop(lease);
     let auth = synthetic(expired);
     std::fs::write(home.join("auth.json"), &auth).unwrap();
     let (mut provider, mut input, mut output, origin) = provider().await;
+    let renewal = configure_startup_renewal(mode, &mut input, &mut output).await;
     let routes = LocalRoutes::new(&origin, &origin).unwrap();
     let mut admitted = false;
     let result = with_host_options(
@@ -59,42 +74,76 @@ async fn rejection(expired: bool, mode: LiveMode) {
     assert_eq!(result, Err(echo_bridge::Error::Authorization));
     assert!(!admitted);
     input.write_all(b"{\"snapshot\":true}\n").await.unwrap();
-    let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
+    let observed = read_receipt(&mut output).await;
     assert_eq!(observed["calls"], json!([]));
     assert_eq!(observed["external"], 0);
     assert_eq!(observed["sidebands"], 0);
-    assert_eq!(
-        observed["refreshes"].as_u64().unwrap_or(0),
-        if expired { EXPIRED_REFRESHES } else { 0 }
-    );
+    assert_eq!(observed["refreshes"].as_u64().unwrap_or(0), refreshes);
     drop(input);
     assert!(provider.wait().await.unwrap().success());
-    assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
-    drop(reserve_home(&config, mode).1);
+    check_startup_auth(&home, &auth, renewal.as_ref());
+    drop(reserve_home(&config, mode));
 }
 
-fn reserve_home(config: &CodexConfig, mode: LiveMode) -> (PathBuf, Supervisor) {
-    let base = config.home.clone().unwrap();
-    let mut supervisor = SupervisorConfig::new(config.binary.clone().unwrap(), base.clone());
-    let (home, home_mode) = match mode {
-        LiveMode::Chatgpt => (base, HomeMode::Chatgpt),
-        LiveMode::ApiKey => (base.with_file_name("home-api-key"), HomeMode::ApiKey),
-    };
-    supervisor.home_mode = home_mode;
-    (home, Supervisor::new(supervisor).unwrap())
+async fn configure_startup_renewal(
+    mode: LiveMode,
+    input: &mut ChildStdin,
+    output: &mut Lines<BufReader<ChildStdout>>,
+) -> Option<Value> {
+    if mode != LiveMode::ApiKey {
+        return None;
+    }
+    let token = synthetic_token(4_000_000_000);
+    let tokens = json!({"id_token":token,"access_token":token,"refresh_token":"synthetic-renewed"});
+    input
+        .write_all(format!("{}\n", json!({"startup_refresh":tokens})).as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(read_receipt(output).await, json!({"startup_refresh":"ready"}));
+    Some(tokens)
+}
+
+async fn read_receipt(output: &mut Lines<BufReader<ChildStdout>>) -> Value {
+    serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap()
+}
+
+fn check_startup_auth(home: &Path, original: &[u8], renewal: Option<&Value>) {
+    let observed = std::fs::read(home.join("auth.json")).unwrap();
+    if let Some(renewal) = renewal {
+        let observed: Value = serde_json::from_slice(&observed).unwrap();
+        for field in ["id_token", "access_token", "refresh_token"] {
+            assert!(
+                observed["tokens"][field] == renewal[field],
+                "renewal did not persist {field}"
+            );
+        }
+    } else {
+        assert_eq!(observed, original);
+    }
+}
+
+fn reserve_home(config: &CodexConfig, mode: LiveMode) -> LocalHome {
+    match mode {
+        LiveMode::Chatgpt => chatgpt_home(config.home.as_ref().unwrap()),
+        LiveMode::ApiKey => voice::api_home(config).unwrap(),
+    }
 }
 
 fn synthetic(expired: bool) -> Vec<u8> {
     if !expired {
         return b"malformed synthetic store".to_vec();
     }
-    let claims = json!({"exp":1,"email":"local@example.invalid",
-        "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
-    let token = format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()));
+    let token = synthetic_token(1);
     serde_json::to_vec(&json!({"auth_mode":"chatgpt","OPENAI_API_KEY":null,
         "tokens":{"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh",
             "account_id":"synthetic-local"},"last_refresh":"2000-01-01T00:00:00Z"}))
     .unwrap()
+}
+
+fn synthetic_token(expiry: u64) -> String {
+    let claims = json!({"exp":expiry,"email":"local@example.invalid",
+        "https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-local","chatgpt_plan_type":"plus"}}); // lint-rules: allow-literal inert synthetic JWT claim key
+    format!("e30.{}.synthetic", URL_SAFE_NO_PAD.encode(claims.to_string()))
 }
 
 async fn provider() -> (
@@ -158,7 +207,7 @@ async fn executable_rejection(expired: bool) {
     executable_trace(root);
     provider_closed(provider, input, output, expired).await;
     assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
-    drop(Supervisor::new(SupervisorConfig::new(binary(), home)).unwrap());
+    drop(chatgpt_home(&home));
 }
 
 fn executable_trace(root: &Path) {
@@ -186,10 +235,16 @@ fn prepare_auth(root: &Path, home: &Path, expired: bool) -> Vec<u8> {
         .unwrap()
         .replace("mode = \"api_key\"", "mode = \"chatgpt\"");
     std::fs::write(path, text).unwrap();
-    drop(Supervisor::new(SupervisorConfig::new(binary(), home.into())).unwrap());
+    let lease = chatgpt_home(home);
     let auth = synthetic(expired);
-    std::fs::write(home.join("auth.json"), &auth).unwrap();
+    std::fs::write(lease.path().join("auth.json"), &auth).unwrap();
     auth
+}
+
+pub(super) fn chatgpt_home(home: &Path) -> LocalHome {
+    let mut owner = SupervisorConfig::new(home.into());
+    owner.home_mode = HomeMode::Chatgpt;
+    LocalHome::reserve(&owner).unwrap()
 }
 
 async fn rejected_child(child: tokio::process::Child, screen: &mut tokio::io::Lines<BufReader<tokio::net::TcpStream>>) {
@@ -224,7 +279,7 @@ async fn provider_closed(
     let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
     let mut expected = json!({"calls":[], "sidebands":0, "external":0});
     if expired {
-        expected["refreshes"] = EXPIRED_REFRESHES.into();
+        expected["refreshes"] = CHATGPT_EXPIRED_REFRESHES.into();
     }
     assert_eq!(observed, expected);
     drop(input);

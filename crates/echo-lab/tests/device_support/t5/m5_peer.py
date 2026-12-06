@@ -4,16 +4,44 @@
 The delivered lab owns dispatch, correlation, replay signing, counts and cleanup.
 This peer owns external process/presentation observations and synthetic storage.
 """
-import base64
-import http.client
-import http.server
 import json
 import os
+import sys
+
+
+def call(args):
+    """The fake tool: one POST of its arguments to the serving peer, with nothing else imported,
+    since the lab runs it for every adb, bench and bridge call."""
+    import socket
+    root = os.environ["ECHO_M5_ROOT"]
+    with open(os.path.join(root, "port")) as port:
+        address = ("127.0.0.1", int(port.read()))
+    body = json.dumps(args).encode()
+    head = ("POST /fixture HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode()
+    with socket.create_connection(address, timeout=5) as connection:
+        connection.sendall(head + body)
+        chunks = []
+        while chunk := connection.recv(65536):
+            chunks.append(chunk)
+    header, _, payload = b"".join(chunks).partition(b"\r\n\r\n")
+    if header.split(b" ", 2)[1] != b"200":
+        sys.exit(1)
+    value = json.loads(payload)["output"]
+    print(value if isinstance(value, str) else json.dumps(value), end="")
+
+
+if __name__ == "__main__" and sys.argv[1:2] != ["--serve"]:
+    call(sys.argv[1:])
+    sys.exit(0)
+
+# The serving peer's imports follow the client so that a tool call never loads them.
+import base64
+import http.server
 from pathlib import Path
 import shutil
 import ssl
 import subprocess
-import sys
 import threading
 import time
 import urllib.parse
@@ -314,15 +342,4 @@ def serve(root, mode):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--serve":
-        serve(Path(sys.argv[2]), sys.argv[3])
-    else:
-        root = Path(os.environ["ECHO_M5_ROOT"])
-        connection = http.client.HTTPConnection("127.0.0.1", int((root / "port").read_text()), timeout=5)
-        connection.request("POST", "/fixture", json.dumps(sys.argv[1:]), {"Content-Type": "application/json"})
-        response = connection.getresponse()
-        result = json.loads(response.read())
-        if response.status != 200:
-            sys.exit(1)
-        value = result["output"]
-        print(value if isinstance(value, str) else json.dumps(value), end="")
+    serve(Path(sys.argv[2]), sys.argv[3])

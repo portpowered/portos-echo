@@ -215,6 +215,17 @@ impl FirewallIo {
     }
 }
 
+/// Whether `current` is another file than `own`, the running executable.
+/// Anything that cannot be inspected counts as the same release, so this
+/// process keeps writing.
+pub(super) fn other_release(current: &fs::File, own: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (current.metadata(), fs::metadata(own)) {
+        (Ok(current), Ok(own)) => current.dev() != own.dev() || current.ino() != own.ino(),
+        _ => false,
+    }
+}
+
 fn parse_resolvers(output: &str) -> Vec<IpAddr> {
     output.lines().filter_map(resolver).collect()
 }

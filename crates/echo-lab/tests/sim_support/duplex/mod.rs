@@ -128,9 +128,11 @@ fn m3_caller_cancels_overlap_and_collects_children_without_inventing_answer() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("cancelled"));
 }
 
+// `run --all --driver sim` over this same file is test-sim-scenarios' job, so only the
+// `check --milestone M3` mapping is exercised here.
 #[test]
 #[ignore = "T3 requires prebuilt echo-bridge and pinned hassmic-host"]
-fn m3_check_and_normal_discovery_execute_the_same_production_scenario() {
+fn m3_check_milestone_executes_the_production_scenario() {
     let session = Session::new();
     let root = session.0.join("tests/scenarios");
     fs::create_dir_all(&root).unwrap();
@@ -149,19 +151,4 @@ fn m3_check_and_normal_discovery_execute_the_same_production_scenario() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_echo-lab"))
-        .current_dir(&session.0)
-        .args(["run", "--all", "--driver", "sim", "--out", "suite"])
-        .output()
-        .unwrap();
-    // The suite prints each scenario's failure reason on stdout and only the
-    // summary on stderr; show both so a failure says which step failed and why.
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stdout).ends_with("executed=1 passed=1 failed=0 not_runnable=0\n"));
 }

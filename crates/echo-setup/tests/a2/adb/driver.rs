@@ -199,10 +199,7 @@ pub(crate) fn stage_child(operation: &OsStr) -> io::Result<()> {
             .ok_or_else(|| io::Error::other("missing receive path"))?;
         fs::write(root.join("receive-length"), input.len().to_string())?;
         transact(&root, &harness, &format!("receive /{path}"), Some(&input))?;
-        fs::copy(
-            root.join(path).join("bin/codex-app-server"),
-            root.join("received-app-server"),
-        )?;
+        fs::copy(root.join(path).join("bin/cacert.pem"), root.join("received-cacert"))?;
     } else if operation == "config-write" {
         fs::write(root.join("received-config"), &input)?;
         transact(&root, &harness, "config-write", Some(&input))?;
@@ -247,6 +244,8 @@ pub(crate) fn shell(root: &Path, harness: &Path, command: &str) -> io::Result<bo
     } else if command.starts_with("if test -f /data/local/echo/bin/echo-screen.apk;") {
         let legacy = root.join("data/local/echo/bin/echo-screen.apk").is_file();
         writeln!(io::stdout(), "{}", if legacy { 1 } else { 2 })?;
+    } else if let Some(staged) = super::staged_update(command) {
+        transport(root, harness, &format!("update {staged}"))?;
     } else if let Some((_, operation)) = command.split_once("/data/local/echo/bin/boot install --host ") {
         if matches!(
             operation,

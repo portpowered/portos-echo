@@ -57,18 +57,27 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
     const { aborted } = await openPage(t, browser, bridge);
     bridge.satellite.wake();
     await bridge.codex.connected();
-    // Without agent tools the runner gets its own two session tools, the
-    // three screen tools (design 4.4, amended for step 5) and read_skill for
-    // the built-in echo-screen skill (step 6); no Maps key, no maps_route.
+    assert.deepEqual(await bridge.codex.delegate("say hello", []), []);
+    // Without agent tools the runner's model gets its own two session tools,
+    // the three screen tools (design 4.4, amended for step 5) and read_skill
+    // for the built-in echo-screen skill (step 6); no Maps key, no maps_route.
+    // show_emotion follows the screen tools while the screen is served.
+    // With a home, the six connection tools come last (MCP connections Task 7).
     assert.deepEqual(bridge.codex.tools(), [
         "extend_session",
         "end_session",
         "screen_render",
         "screen_close",
         "screen_control",
+        "show_emotion",
         "read_skill",
+        "list_connections",
+        "connect_service",
+        "connect_status",
+        "cancel_connect",
+        "disconnect_service",
+        "set_connection_approval",
     ]);
-    assert.deepEqual(await bridge.codex.delegate("say hello", []), []);
     bridge.codex.speak("Hello.");
     await bridge.satellite.received("audio-stop");
     const rows = await waitForTrace(bridge, "reply.played");

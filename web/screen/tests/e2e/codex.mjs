@@ -1,235 +1,460 @@
-// The fake Codex app server, reached through codex-pipe.cjs. It plays both
-// sides the bridge talks to through Codex: the Live voice session (realtime
-// start, the media answer from live_remote, handoffs and spoken replies) and
-// the delegated runner (turns and dynamic tool calls). It records every
-// request so cases can assert what the bridge offered and answered.
+// The loopback provider behind the bridge's embedded Codex. It plays both
+// services Codex calls: the Live voice session (the call offer answered by
+// live_remote, its sideband with delegations, transcripts and appended texts)
+// and the Responses model behind the delegated runner (one function call per
+// scripted tool, then a closing message). Nothing leaves 127.0.0.1.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:net";
+import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 
-const THREAD = "e2e-thread";
+const SIDEBAND = "/v1/live/rtc_local";
+const ACCEPT = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+// The bridge's quiet wake-time snapshot reaches the call as a developer
+// text; the wire carries no role, so the fake drops it from `texts()`.
+const QUIET = "[Wake-time context:";
+// Codex's own default tools (B2) sit ahead of the bridge's catalog; `tools()`
+// reports only what the bridge declares.
+const CODEX_OWN = new Set([
+    "request_user_input",
+    "get_goal",
+    "create_goal",
+    "update_goal",
+]);
 
-export async function fakeCodex(t, remoteBinary) {
-    const requests = [];
-    // Every request the fake Codex sent the bridge, by method.
-    const sent = [];
-    const pending = new Map();
-    const listeners = [];
-    let socket;
-    let threadStart;
-    let remote;
-    // Every live_remote this call spawned: a restarted call spawns another.
-    const remotes = [];
-    let remoteReady;
-    let nextId = 0;
-    let nextTurn = 0;
-    let attached;
-    const connection = new Promise((resolve) => (attached = resolve));
+function deferred() {
+    let resolve;
+    const promise = new Promise((done) => (resolve = done));
+    return { promise, resolve };
+}
 
-    const server = createServer((peer) => {
-        socket = peer;
-        const lines = createInterface({ input: peer });
-        let first = true;
-        lines.on("line", (line) => {
-            const message = JSON.parse(line);
-            if (first) {
-                first = false;
-                attached(message.argv);
-                return;
-            }
-            handle(message);
-        });
+function body(request) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        request.on("data", (chunk) => chunks.push(chunk));
+        request.on("end", () => resolve(Buffer.concat(chunks).toString()));
+        request.on("error", reject);
     });
+}
+
+/** One unmasked server text frame. */
+function frame(opcode, data) {
+    const payload = Buffer.from(data);
+    const length = payload.length;
+    const header =
+        length < 126
+            ? Buffer.from([0x80 | opcode, length])
+            : length < 65536
+              ? Buffer.from([0x80 | opcode, 126, length >> 8, length & 255])
+              : Buffer.concat([
+                    Buffer.from([0x80 | opcode, 127]),
+                    (() => {
+                        const size = Buffer.alloc(8);
+                        size.writeBigUInt64BE(BigInt(length));
+                        return size;
+                    })(),
+                ]);
+    return Buffer.concat([header, payload]);
+}
+
+/** Parse whole client frames from `buffer`; returns the unread rest. */
+function frames(buffer, deliver) {
+    for (;;) {
+        if (buffer.length < 2) return buffer;
+        const opcode = buffer[0] & 15;
+        let length = buffer[1] & 127;
+        let offset = 2;
+        if (length === 126) {
+            if (buffer.length < 4) return buffer;
+            length = buffer.readUInt16BE(2);
+            offset = 4;
+        } else if (length === 127) {
+            if (buffer.length < 10) return buffer;
+            length = Number(buffer.readBigUInt64BE(2));
+            offset = 10;
+        }
+        const masked = (buffer[1] & 128) !== 0;
+        const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+        if (masked) offset += 4;
+        if (buffer.length < offset + length) return buffer;
+        const data = Buffer.from(buffer.subarray(offset, offset + length));
+        if (mask) for (let i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
+        deliver(opcode, data);
+        buffer = buffer.subarray(offset + length);
+    }
+}
+
+/** The runner's tool output as the bridge answered it. */
+function toolResult(output) {
+    let items = output;
+    if (typeof output === "string") {
+        try {
+            items = JSON.parse(output);
+        } catch {
+            items = null;
+        }
+    }
+    const contentItems =
+        Array.isArray(items) && items.every((item) => "text" in item)
+            ? items.map((item) => ({ text: item.text }))
+            : [{ text: String(output) }];
+    // Responses carries no success flag: the bridge's refusals answer
+    // `{"error": ...}` and its transport failures plain text.
+    let success = false;
+    try {
+        const value = JSON.parse(contentItems[0].text);
+        success = !(value && typeof value === "object" && "error" in value);
+    } catch {
+        success = false;
+    }
+    return { contentItems, success };
+}
+
+function stream(identity, items) {
+    const events = [
+        {
+            type: "response.created",
+            response: { id: identity, status: "in_progress", output: [] },
+        },
+        ...items.map((item, index) => ({
+            type: "response.output_item.done",
+            output_index: index,
+            item,
+        })),
+        {
+            type: "response.completed",
+            response: { id: identity, status: "completed", output: items },
+        },
+    ];
+    return events
+        .map(
+            (event) =>
+                `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+        )
+        .join("");
+}
+
+function liveRemote(t, remoteBinary, offer) {
+    const child = spawn(remoteBinary, [], {
+        stdio: ["pipe", "pipe", "inherit"],
+    });
+    t.after(() => child.stdin.end());
+    const events = createInterface({ input: child.stdout })[
+        Symbol.asyncIterator
+    ]();
+    child.stdin.write(JSON.stringify({ offer }) + "\n");
+    const answer = events.next().then(({ value }) => JSON.parse(value).answer);
+    const ready = (async () => {
+        await answer;
+        for (let next; !(next = await events.next()).done;)
+            if (JSON.parse(next.value).event === "remote.ready") return;
+        throw new Error("live_remote exited before media readiness");
+    })();
+    // A call the bridge abandons never becomes ready; only `live` awaits it.
+    ready.catch(() => {});
+    return { child, answer, ready };
+}
+
+export async function provider(t, remoteBinary) {
+    // Every Live call the bridge started, in order: a new run starts another.
+    const calls = [];
+    const texts = [];
+    // The quiet wake-time contexts of retained calls, in order.
+    const quiet = [];
+    const failures = [];
+    const listeners = [];
+    let tools;
+    // What the runner's model was told on its latest request.
+    let runner = [];
+    // Every tool the runner's model called, in order.
+    const called = [];
+    let current;
+    let nextDelegation = 0;
+    // Delegations the bridge ended before Codex handed back, and how to see that.
+    const ended = new Set();
+    let settle;
+    const changed = () => {
+        for (const listener of listeners.splice(0)) listener();
+    };
+    const waitFor = async (ready) => {
+        while (!ready())
+            await new Promise((resolve) => listeners.push(resolve));
+    };
+
+    function respond(response, code, data, headers = {}) {
+        response.writeHead(code, {
+            "Content-Length": Buffer.byteLength(data),
+            ...headers,
+        });
+        response.end(data);
+    }
+
+    async function startCall(request, response) {
+        const { sdp, session } = JSON.parse(await body(request));
+        const call = {
+            ...liveRemote(t, remoteBinary, sdp),
+            instructions: session?.instructions,
+            sideband: deferred(),
+        };
+        calls.push(call);
+        // A text start's text opens the call as the history's user turn.
+        for (const item of session?.initial_items ?? []) {
+            if (item.role === "user") {
+                texts.push(item.content.map((part) => part.text).join(""));
+            }
+        }
+        changed();
+        respond(response, 201, await call.answer, {
+            "Content-Type": "application/sdp",
+            Location: SIDEBAND,
+        });
+    }
+
+    function model(request, response, text) {
+        const input = JSON.parse(text);
+        const delegation = current;
+        if (!delegation) {
+            failures.push("model request without a delegation");
+            return respond(response, 400, '{"error":{"message":"no turn"}}');
+        }
+        tools = (input.tools ?? [])
+            .filter((tool) => tool.type === "function")
+            .map((tool) => tool.name)
+            .filter((name) => !CODEX_OWN.has(name));
+        runner = [
+            input.instructions,
+            ...input.input
+                .filter((item) => item.role === "developer")
+                .flatMap((item) => item.content.map((part) => part.text)),
+        ];
+        const prefix = delegation.id + "-call-";
+        const outputs = input.input.filter(
+            (item) =>
+                item.type === "function_call_output" &&
+                item.call_id.startsWith(prefix),
+        );
+        for (const output of outputs.slice(delegation.results.length))
+            delegation.results.push(toolResult(output.output));
+        const index = delegation.results.length;
+        const step = delegation.steps++;
+        // A repeated request for the same step is not another call.
+        if (index < delegation.calls.length && !delegation.issued.has(index)) {
+            delegation.issued.add(index);
+            called.push(delegation.calls[index][0]);
+        }
+        const item =
+            index < delegation.calls.length
+                ? {
+                      type: "function_call",
+                      id: "fc-" + delegation.id + "-" + index,
+                      call_id: prefix + index,
+                      name: delegation.calls[index][0],
+                      arguments: JSON.stringify(delegation.calls[index][1]),
+                      status: "completed",
+                  }
+                : {
+                      type: "message",
+                      id: "msg-" + delegation.id,
+                      role: "assistant",
+                      status: "completed",
+                      content: [
+                          {
+                              type: "output_text",
+                              text: "Done.",
+                              annotations: [],
+                          },
+                      ],
+                  };
+        respond(response, 200, stream(`${delegation.id}-${step}`, [item]), {
+            "Content-Type": "text/event-stream",
+        });
+    }
+
+    function sidebandMessage(value) {
+        if (value.type === "session.context.append") {
+            const text = value.content.map((item) => item.text).join("");
+            (text.startsWith(QUIET) ? quiet : texts).push(text);
+            changed();
+        } else if (value.type === "delegation.context.append") {
+            if (current?.id === value.delegation_item_id) {
+                const done = current;
+                current = undefined;
+                done.appended.resolve();
+            } else if (!ended.has(value.delegation_item_id))
+                failures.push("append for an unknown delegation");
+        }
+    }
+
+    function sideband(request, socket, head) {
+        const call = calls.at(-1);
+        if (request.url !== SIDEBAND || !call) {
+            failures.push("unexpected upgrade " + request.url);
+            return socket.destroy();
+        }
+        const key = createHash("sha1")
+            .update(request.headers["sec-websocket-key"] + ACCEPT)
+            .digest("base64");
+        socket.write(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+                `Connection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`,
+        );
+        const send = (value) => socket.write(frame(1, JSON.stringify(value)));
+        send({ type: "session.started", session: { id: "local-media" } });
+        let pending = Buffer.from(head);
+        socket.on("data", (chunk) => {
+            pending = frames(
+                Buffer.concat([pending, chunk]),
+                (opcode, data) => {
+                    if (opcode === 1)
+                        sidebandMessage(JSON.parse(data.toString()));
+                    else if (opcode === 9) socket.write(frame(10, data));
+                    else if (opcode === 8) socket.end(frame(8, data));
+                },
+            );
+        });
+        socket.on("error", () => {});
+        call.send = send;
+        call.sideband.resolve(send);
+    }
+
+    const server = createServer(async (request, response) => {
+        if (
+            request.method === "POST" &&
+            request.url.includes("/realtime/calls")
+        )
+            return startCall(request, response);
+        const text = await body(request);
+        if (request.method === "POST" && request.url === "/v1/responses")
+            return model(request, response, text);
+        respond(response, 403, "{}");
+    });
+    server.on("connect", (_request, socket) =>
+        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"),
+    );
+    server.on("upgrade", sideband);
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
+    const origin = `http://127.0.0.1:${server.address().port}`;
     t.after(() => {
-        for (const each of remotes) each.stdin.end();
-        socket?.destroy();
+        server.closeAllConnections();
         server.close();
+        assert.deepEqual(failures, [], "the provider saw only scripted turns");
     });
 
-    function emit(value) {
-        socket.write(JSON.stringify(value) + "\n");
-    }
-    function notify(method, params) {
-        emit({ method, params: { threadId: THREAD, ...params } });
-    }
-    function reply(request, result) {
-        emit({ id: request.id, result });
-    }
-
-    async function answer(offer) {
-        remote = spawn(remoteBinary, [], {
-            stdio: ["pipe", "pipe", "inherit"],
-        });
-        remotes.push(remote);
-        const lines = createInterface({ input: remote.stdout });
-        const events = lines[Symbol.asyncIterator]();
-        remote.stdin.write(JSON.stringify({ offer }) + "\n");
-        const { value } = await events.next();
-        remoteReady = (async () => {
-            for (let next; !(next = await events.next()).done;)
-                if (JSON.parse(next.value).event === "remote.ready") return;
-            throw new Error("live_remote exited before media readiness");
-        })();
-        return JSON.parse(value).answer;
-    }
-
-    async function handle(message) {
-        if (!("method" in message)) {
-            pending.get(message.id)?.(message);
-            pending.delete(message.id);
-            return;
-        }
-        requests.push({ method: message.method, params: message.params });
-        for (const listener of listeners.splice(0)) listener();
-        switch (message.method) {
-            case "initialize":
-                return reply(message, {});
-            case "initialized":
-                return undefined;
-            case "account/read":
-                return reply(message, {
-                    account: { type: "apiKey" },
-                    requiresOpenaiAuth: true,
-                });
-            case "account/login/start":
-                return reply(message, { type: "apiKey" });
-            case "thread/realtime/listVoices":
-                return reply(message, { voices: { v3: ["cove"] } });
-            case "thread/start":
-                threadStart = message.params;
-                return reply(message, { thread: { id: THREAD } });
-            case "thread/realtime/start": {
-                const sdp = await answer(message.params.transport.sdp);
-                notify("thread/realtime/sdp", { sdp });
-                return reply(message, {});
-            }
-            // A screen action's text, or a started session's first text.
-            case "thread/realtime/appendText":
-                return reply(message, {});
-            case "turn/interrupt":
-                reply(message, {});
-                return notify("turn/completed", {
-                    turn: { id: message.params.turnId, status: "interrupted" },
-                });
-            case "thread/realtime/stop":
-                notify("thread/realtime/closed", {});
-                return reply(message, {});
-            default:
-                throw new Error("fake Codex: unexpected " + message.method);
-        }
-    }
-
-    // A request from Codex to the bridge; resolves with the bridge's answer.
-    function request(method, params) {
-        const id = "e2e-" + nextId++;
-        sent.push(method);
-        const answered = new Promise((resolve) => pending.set(id, resolve));
-        emit({ id, method, params: { threadId: THREAD, ...params } });
-        return answered;
+    async function live() {
+        await waitFor(() => calls.length > 0);
+        const call = calls.at(-1);
+        await call.ready;
+        return call.sideband.promise;
     }
 
     return {
-        port: server.address().port,
-        connection,
-        requests,
-        sent,
-        /** Every user text the bridge appended to the call, in order. */
-        texts: () =>
-            requests
-                .filter(
-                    (request) =>
-                        request.method === "thread/realtime/appendText" &&
-                        request.params.role === "user",
-                )
-                .map((request) => request.params.text),
-        /** Resolves once the bridge has appended `count` user texts. */
-        async appended(count) {
-            while (this.texts().length < count)
-                await new Promise((resolve) => listeners.push(resolve));
-            return this.texts();
+        origin,
+        environment(home) {
+            return {
+                HOME: home,
+                CODEX_REFRESH_TOKEN_URL_OVERRIDE: origin + "/token",
+                HTTP_PROXY: origin,
+                HTTPS_PROXY: origin,
+                ALL_PROXY: origin,
+                http_proxy: origin,
+                https_proxy: origin,
+                all_proxy: origin,
+                NO_PROXY: "127.0.0.1",
+                no_proxy: "127.0.0.1",
+            };
         },
+        /** Resolves when the latest Live call has media and its sideband. */
+        async connected() {
+            await live();
+        },
+        /** The function tools the runner offered its model, last turn. */
+        tools: () => tools,
+        /** The tools the runner's model called, in order. */
+        called: () => [...called],
         /**
-         * Every instruction text the bridge sent at thread starts and Live
-         * starts, joined: what the models are told before any tool call.
+         * Every instruction text the Live calls and the runner's latest
+         * model request carried: what the models are told before a tool call.
          */
         instructions: () =>
-            requests
-                .filter((request) =>
-                    ["thread/start", "thread/realtime/start"].includes(
-                        request.method,
-                    ),
-                )
-                .map((request) =>
-                    [
-                        request.params.baseInstructions,
-                        request.params.developerInstructions,
-                        request.params.instructions,
-                        request.params.prompt,
-                    ]
-                        .filter((text) => typeof text === "string")
-                        .join("\n"),
-                )
+            [...calls.map((call) => call.instructions), ...runner]
+                .filter((text) => typeof text === "string")
                 .join("\n"),
-        /** The dynamic tools the bridge offered at thread start. */
-        tools: () => threadStart?.dynamicTools.map((tool) => tool.name),
-        /** Resolves once the bridge has sent `method`. */
-        async requested(method) {
-            while (!requests.some((request) => request.method === method))
-                await new Promise((resolve) => listeners.push(resolve));
-        },
-        /** Resolves when the Live media path is connected. */
-        async connected() {
-            await this.requested("thread/realtime/start");
-            while (!remoteReady)
-                await new Promise((resolve) => setTimeout(resolve, 10));
-            await remoteReady;
+        /** Every user text the bridge gave a call, opening or appended, in order. */
+        texts: () => [...texts],
+        /** Every quiet wake-time context the bridge appended, in order. */
+        quiet: () => [...quiet],
+        /** Resolves once the bridge has appended `count` user texts. */
+        async appended(count) {
+            await waitFor(() => texts.length >= count);
+            return [...texts];
         },
         /**
-         * The voice model hands the user's words to a delegated runner, whose
-         * turn makes each tool call in order. Returns the bridge's answers.
+         * `ended(id)` resolves once the bridge has seen delegation `id` end:
+         * to `{ completed, answers }` with the bridge's answers, so a turn the
+         * bridge interrupts (end_session) settles without a hand-back.
+         */
+        settleWith(ended) {
+            settle = ended;
+        },
+        /**
+         * The voice model delegates the user's words; the runner's model
+         * calls each tool in order, then closes the turn. Resolves with the
+         * bridge's answers once Codex appends the result to the call, or
+         * once the bridge interrupts the turn before that.
          */
         async delegate(words, calls) {
-            const turn = "e2e-turn-" + nextTurn++;
-            notify("thread/realtime/itemAdded", {
+            assert.equal(current, undefined, "one delegation at a time");
+            const send = await live();
+            const id = "delegation-" + nextDelegation++;
+            current = {
+                id,
+                calls,
+                results: [],
+                steps: 0,
+                issued: new Set(),
+                appended: deferred(),
+            };
+            const { appended, results } = current;
+            send({
+                type: "delegation.created",
                 item: {
-                    type: "handoff_request",
-                    handoff_id: "handoff-" + turn,
-                    item_id: "item-" + turn,
-                    input_transcript: words,
-                    active_transcript: [],
+                    type: "delegation",
+                    target: "client",
+                    id,
+                    content: [{ type: "input_text", text: words }],
                 },
             });
-            notify("turn/started", { turn: { id: turn } });
-            const results = [];
-            for (const [tool, args] of calls) {
-                const answered = await request("item/tool/call", {
-                    turnId: turn,
-                    callId: "call-" + results.length + "-" + turn,
-                    tool,
-                    arguments: args,
-                    namespace: null,
-                });
-                results.push(answered.result ?? answered.error);
+            // Codex clears its active hand-off before the bridge sees the turn
+            // end; a delegation sent sooner would lose its hand-off.
+            const resolved = settle ? await settle(id) : null;
+            if (resolved && !resolved.completed) {
+                if (current?.id === id) current = undefined;
+                ended.add(id);
+                assert.equal(
+                    resolved.answers.length,
+                    calls.length,
+                    "every call answered",
+                );
+                return resolved.answers;
             }
-            notify("turn/completed", {
-                turn: { id: turn, status: "completed" },
-            });
+            await appended.promise;
+            assert.equal(results.length, calls.length, "every call answered");
             return results;
         },
         /** The voice model speaks: a transcript and a short burst of audio. */
         speak(text, frames = 25) {
-            notify("thread/realtime/transcript/delta", {
-                role: "assistant",
-                delta: text,
+            const call = calls.at(-1);
+            assert.ok(call?.send, "speak on a connected call");
+            const { send } = call;
+            send({ type: "output_transcript.added", item: { text } });
+            send({
+                type: "turn.done",
+                turn: { role: "assistant", transcript: text },
             });
-            notify("thread/realtime/transcript/done", {
-                role: "assistant",
-                text,
-            });
-            remote.stdin.write(JSON.stringify({ speak: frames }) + "\n");
+            call.child.stdin.write(JSON.stringify({ speak: frames }) + "\n");
         },
     };
 }

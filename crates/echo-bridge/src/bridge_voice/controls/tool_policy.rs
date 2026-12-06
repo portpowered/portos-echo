@@ -1,7 +1,15 @@
 //! The sole canonical MCP effect boundary, independent of model intent.
+//! World's tools reducer admits each effect before the journal write,
+//! authorizes it only after a written reservation and records its
+//! completion. This service keeps the journal file, approvals and the effect.
 use super::tool_ledger::Ledger;
-use crate::{bridge_mcp::bridge_presentation::Presentation, bridge_runtime::bridge_screen::approval::Approvals};
+use crate::{
+    bridge_mcp::bridge_presentation::Presentation,
+    bridge_runtime::bridge_screen::approval::Approvals,
+    bridge_world::{Controller, EffectLease},
+};
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
+use echo_core_api::{EffectOutcome, Reservation};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -17,6 +25,7 @@ struct State<H> {
     ledger: Mutex<Ledger>,
     approvals: Approvals,
     presentation: Presentation,
+    world: Arc<Controller>,
 }
 
 impl<H> Policy<H> {
@@ -33,6 +42,7 @@ impl<H> Policy<H> {
             ledger: Mutex::new(Ledger::open(directory)?),
             approvals,
             presentation,
+            world: crate::bridge_world::current(),
         })))
     }
 }
@@ -53,17 +63,33 @@ impl<H: ToolHost + Send + Sync> ToolHost for Policy<H> {
         if !this.allowed.contains(name) || !args.is_object() {
             return Err(ToolError::Denied);
         }
-        this.ledger.lock().map_err(|_| ToolError::Transport)?.reserve(key)?;
-        if name == "test.requires_approval"
-            && !this
-                .approvals
-                .request(&this.presentation)
-                .await
-                .map_err(|_| ToolError::Denied)?
-        {
+        let mut lease = EffectLease::reserve(this.world.clone()).ok_or(ToolError::Denied)?;
+        let written = match this.ledger.lock() {
+            Ok(mut ledger) => ledger.reserve(key),
+            Err(_) => Err(ToolError::Transport),
+        };
+        let receipt = match &written {
+            Ok(()) => Reservation::Written,
+            Err(ToolError::Denied) => Reservation::Duplicate,
+            Err(_) => Reservation::Failed,
+        };
+        let run = lease.reserved(receipt);
+        written?;
+        if !run {
             return Err(ToolError::Denied);
         }
-        let result = Box::pin(this.host.call_tool(name, args, key)).await?;
+        if name == "test.requires_approval" && !this.approvals.request(&this.presentation).await.unwrap_or(false) {
+            lease.complete(EffectOutcome::Denied);
+            return Err(ToolError::Denied);
+        }
+        let result = Box::pin(this.host.call_tool(name, args, key)).await;
+        lease.complete(match &result {
+            Ok(result) if result.is_error => EffectOutcome::ToolError,
+            Ok(_) => EffectOutcome::Succeeded,
+            Err(ToolError::Denied) => EffectOutcome::Denied,
+            Err(_) => EffectOutcome::Failed,
+        });
+        let result = result?;
         if let Some((state, deadline)) =
             crate::bridge_runtime::bridge_screen::emotion::decode(name, &result.content, result.is_error)
         {

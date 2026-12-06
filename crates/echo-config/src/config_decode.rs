@@ -95,19 +95,17 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
     let mut root = Fields::new(value, "config")?;
     let home = root.table.remove("home").map(|v| home(v.into_inner())).transpose()?;
     let mut warnings = Vec::new();
+    // The Codex owner signs in itself; the legacy sign-in endpoints are read by nothing.
+    if root.discard("chatgpt_auth") {
+        warnings.push(ConfigError::new("chatgpt_auth", "deprecated and ignored"));
+    }
     let result = BridgeConfig {
         home,
         wake_earcon: root.optional("wake_earcon")?.unwrap_or(true),
         codex: root
             .table
             .remove("codex")
-            .map(|v| crate::config_codex::decode(v.into_inner()))
-            .transpose()?
-            .unwrap_or_default(),
-        chatgpt_auth: root
-            .table
-            .remove("chatgpt_auth")
-            .map(|v| crate::config_auth::decode(v.into_inner()))
+            .map(|v| crate::config_codex::decode(v.into_inner(), &mut warnings))
             .transpose()?
             .unwrap_or_default(),
         echo: echo(root.node("echo")?)?,
@@ -126,11 +124,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
             .unwrap_or_default(),
         clock: crate::config_clock::decode(root.table.remove("clock").map(Spanned::into_inner))?,
         agent: agent(root.node("agent")?, &mut warnings)?,
-        muse: root
-            .table
-            .remove("muse")
-            .map(|v| crate::config_muse::decode(v.into_inner()))
-            .transpose()?,
+        muse: crate::config_muse::decode(root.table.remove("muse").map(Spanned::into_inner), &mut warnings)?,
         mcp: mcp(root.node("mcp")?)?,
         portos_endpoint: root
             .table
@@ -148,8 +142,10 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
             .map(|v| trace(v.into_inner()))
             .transpose()?
             .unwrap_or_default(),
+        connections: crate::config_connections::decode(root.table.remove("connections").map(Spanned::into_inner))?,
     };
     root.finish()?;
+    crate::config_codex::ignored_live_voice(&result, &mut warnings);
     Ok((result, warnings))
 }
 

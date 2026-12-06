@@ -2,7 +2,6 @@
 //! diagnostics or a host temporary file; only fixed categories escape.
 use crate::{Failure, Result, adb::Adb};
 use echo_contracts::secret::Secret;
-use serde::Deserialize;
 use std::io::Read;
 use std::path::Path;
 
@@ -16,7 +15,7 @@ const RESERVED: [&str; 5] = [
     "launch.sh",
 ];
 
-/// The installed `[live] mode`, projected without its credential.
+/// The installed `[live] mode`, projected without its credential by `bridge_config`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthMode {
     Chatgpt,
@@ -31,31 +30,6 @@ impl AuthMode {
             Self::ApiKey => "api_key",
         }
     }
-}
-
-#[derive(Deserialize)]
-struct Config {
-    #[serde(default)]
-    live: Live,
-}
-
-#[derive(Deserialize, Default)]
-struct Live {
-    mode: Option<String>,
-    credential_file: Option<String>,
-}
-
-/// Project only `live.mode` and `live.credential_file` from config text.
-/// # Errors
-/// `setup_config_invalid` for malformed TOML or an unknown mode.
-pub fn project(raw: &str) -> Result<(AuthMode, Option<String>)> {
-    let config: Config = toml::from_str(raw).map_err(|_| Failure("setup_config_invalid"))?;
-    let mode = match config.live.mode.as_deref() {
-        None | Some("chatgpt") => AuthMode::Chatgpt,
-        Some("api_key") => AuthMode::ApiKey,
-        Some(_) => return Err(Failure("setup_config_invalid")),
-    };
-    Ok((mode, config.live.credential_file))
 }
 
 /// Read a local key file into `Secret`; the path and bytes never reach output.
@@ -203,22 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn modes_project_without_credentials_and_targets_stay_private_leaves() -> Result<()> {
-        let base = include_str!("../../../../examples/bridge.echo.toml");
-        assert_eq!(
-            project(base)?,
-            (
-                AuthMode::Chatgpt,
-                Some("/data/local/echo-bridge/private/live.json".into())
-            )
-        );
-        let api = base.replace("mode = \"chatgpt\"", "mode = \"api_key\"");
-        assert_eq!(project(&api)?.0, AuthMode::ApiKey);
-        assert_eq!(project("[live]\ncredential_file = 'x'\n")?.0, AuthMode::Chatgpt);
-        assert_eq!(
-            project("[live]\nmode = 'other'\n"),
-            Err(Failure("setup_config_invalid"))
-        );
+    fn targets_stay_private_leaves() -> Result<()> {
         assert_eq!(
             target(Some("/data/local/echo-bridge/private/live.json"))?,
             "/data/local/echo-bridge/private/live.json"

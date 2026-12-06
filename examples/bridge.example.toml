@@ -23,13 +23,12 @@ session_idle_seconds = 120
 # skills = ["brief"]
 # delegate_model = "fixture-model"
 # delegate_effort = "low"
-# delegate_speed = "standard" # standard, fast (priority) or ultrafast (GPT-6 Astra or GPT-6.1 Sol).
+# delegate_speed = "ultrafast" # ultrafast (the default; gpt-6.2-sol only), fast (priority) or standard.
 # Sets the operator's IANA time zone for time answers. Run `adb shell getprop persist.sys.timezone` to see the device zone.
 # time_zone = "America/Los_Angeles"
 # delegate_model selects the Codex thread model used by delegated turns.
-# Precedence: delegate_model, codex.model, agent.model, then the bridge's default, gpt-6.1-sol.
-# It does not select the realtime audio model. gpt-6.2-* models currently refuse the direct web.run
-# that search needs (HTTP 400; decisions 2026-11-21); delegate_effort = "low" is the recommended setting.
+# Precedence: delegate_model, codex.model, agent.model, then the bridge's default, gpt-6.2-sol.
+# It does not select the realtime audio model. delegate_effort = "low" is the recommended setting.
 # delegate_effort sets thread/start config.model_reasoning_effort.
 # The pin recognises none/minimal/low/medium/high/xhigh/max/ultra/persistent.
 # It also accepts custom nonempty strings; model support is checked at runtime.
@@ -37,10 +36,7 @@ session_idle_seconds = 120
 # Unknown syntax-valid names are accepted, including single-component UTC.
 # It adds the zone name and an answer-in-that-zone instruction to the UTC snapshot.
 # Unset time_zone keeps UTC wording; the bridge does not compute local time or DST.
-# launch = "standalone" starts codex.binary without the `app-server` subcommand (the armv7 app-server
-# build); it requires binary. Unset is "subcommand". ca_file = "/absolute/ca.pem" reaches the app
-# server as SSL_CERT_FILE; unset passes nothing. See examples/bridge.echo.toml for both in use.
-# Remove these new keys before rolling back to a binary that predates them.
+# ca_file = "/absolute/ca.pem" sets the PEM bundle used by embedded Codex.
 
 [agent]
 daily_request_cap = 500
@@ -63,6 +59,8 @@ pairing_token_file = "credentials/screen-pairing.txt"
 # caption_readings = "auto"
 # Milliseconds the last line stays after the reply's audio ends (0 to 60000).
 # caption_linger_ms = 2500
+# The clock and the date on the screen; false hides them in every state (for recordings).
+# clock = true
 
 # Duplex run listening after activity/reply. This differs from live.session_idle_seconds,
 # which retains the Live call between separate wake runs. Omitted table/keys use these defaults.

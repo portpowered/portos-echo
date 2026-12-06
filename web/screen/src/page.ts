@@ -1,7 +1,6 @@
 import type { ScreenFrame, UiAction, UiState } from "./model";
 import { Presentation } from "./state";
 import { endpoints, Events, postAction, watchBuild } from "./transport";
-import { animate } from "./emotion";
 import { formatExpiry } from "./expiry";
 import { mountSettings } from "./settings/view";
 import { mountPacks } from "./packs/view";
@@ -9,7 +8,9 @@ import { mouthEvents } from "./packs/mouth";
 import { captionEvents } from "./captions/captions";
 import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
-import { a2uiEvents, mountA2ui } from "./a2ui/surface";
+import { mountA2ui } from "./a2ui/surface";
+import { a2uiEvents } from "./a2ui/wire";
+import { linkQr, renderConnect, renderConnectDone } from "./connect";
 
 function text(tag: string, value: string): HTMLElement {
     const node = document.createElement(tag);
@@ -37,9 +38,9 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let errorDismiss: HTMLButtonElement | undefined;
     let disposed = false;
     let cancelPending: (() => void) | undefined;
-    let stopAnimation: (() => void) | undefined;
     let clockTimer: ReturnType<typeof setTimeout> | undefined;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopConnect: (() => void) | undefined;
     let settings: ReturnType<typeof mountSettings> | undefined;
     let packs: ReturnType<typeof mountPacks> | undefined;
     let captions: ReturnType<typeof mountCaptions> | undefined;
@@ -129,13 +130,16 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const code = text("p", state.user_code);
         const uri = text("p", state.verification_uri);
         if (state.state === "open_ai_signin") code.className = "openai-code";
-        details.append(code, uri, expiry);
+        const qr = state.state === "link_code" ? linkQr(state) : undefined;
+        details.append(code, uri, expiry, ...(qr ? [qr] : []));
         function refresh(): void {
             const { label, refreshInMs } = formatExpiry(
                 state.expires_at_unix,
                 "countdown",
             );
             expiry.textContent = label;
+            // A stale code is never left to scan.
+            if (label === "Expired") qr?.remove();
             if (label === "Expired" && onExpired) {
                 code.remove();
                 uri.remove();
@@ -150,11 +154,12 @@ export function startPage(root: HTMLElement, href: string): () => void {
     }
     function render(frame: ScreenFrame): void {
         settings?.update(frame.state);
-        stopAnimation?.();
         cancelPending?.();
         clearTimeout(clockTimer);
         clearTimeout(expiryTimer);
         expiryTimer = undefined;
+        stopConnect?.();
+        stopConnect = undefined;
         const state = frame.state;
         const recovery =
             state.state === "open_ai_relink" ||
@@ -181,16 +186,28 @@ export function startPage(root: HTMLElement, href: string): () => void {
             )
                 child.remove();
         content.dataset.uiState = state.state;
+        // Settings turned the clock and date off: no state shows them.
+        content.classList.toggle("clock-off", frame.hide_clock === true);
         // A pack's face shows the state itself; only prompts keep a heading.
         const face =
             !!content.querySelector(":scope > .pack-stage") &&
             !recovery &&
             !["link_code", "approval", "error"].includes(state.state);
+        const words = state.state.replace(/_/g, " ");
         const heading = text(
             "h1",
-            recovery ? "ChatGPT sign-in" : state.state.replace(/_/g, " "),
+            recovery
+                ? "ChatGPT sign-in"
+                : words.charAt(0).toUpperCase() + words.slice(1),
         );
-        if (!idle && !face) content.append(heading);
+        // An emote is never text: the face draws it, or nothing does. A
+        // connection's sign-in titles itself.
+        if (
+            !idle &&
+            !face &&
+            !["emotion", "connect", "connect_done"].includes(state.state)
+        )
+            content.append(heading);
         const details = document.createElement("div");
         details.className = "details";
         const controls = document.createElement("div");
@@ -283,40 +300,33 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 errorDismiss = button("Dismiss", { action: "dismiss" }, frame);
                 controls.append(errorDismiss);
                 break;
-            case "emotion":
-                details.append(text("p", state.name));
-                {
-                    const animation = text("p", "");
-                    animation.setAttribute("aria-label", "Animation frame");
-                    details.append(animation);
-                    stopAnimation = animate(
-                        state.frames,
-                        state.frame_ms,
-                        (value) => {
-                            animation.textContent = value;
-                        },
-                    );
-                }
-                controls.append(
-                    button("Dismiss", { action: "dismiss" }, frame),
+            case "connect": {
+                const attempt_id = state.attempt_id;
+                stopConnect = renderConnect(
+                    content,
+                    state,
+                    button(
+                        "Cancel",
+                        { action: "cancel_connect", attempt_id },
+                        frame,
+                    ),
                 );
                 break;
-        }
-        if (packs?.update(state) && !recovery) {
-            stopAnimation?.();
-            details.replaceChildren();
-            // The face plays the emote; a tap anywhere dismisses it, with no box.
-            const dismiss = controls.querySelector("button");
-            if (state.state === "emotion" && dismiss) {
-                dismiss.textContent = "";
+            }
+            case "connect_done":
+                renderConnectDone(content, state);
+                break;
+            case "emotion": {
+                // The pack's emote clip, else its face as it was: never a
+                // text face (owner, 2026-12-04). A tap anywhere dismisses it.
+                const dismiss = button("", { action: "dismiss" }, frame);
                 dismiss.className = "home-tap";
                 dismiss.setAttribute("aria-label", "Dismiss");
                 content.append(dismiss);
+                break;
             }
-        } else if (state.state === "emotion" && face) {
-            // An emote the pack lacks keeps the native frame animation.
-            content.insertBefore(heading, details);
         }
+        if (packs?.update(state) && !recovery) details.replaceChildren();
         a2ui?.update(state);
         if (recovery && previous !== state.state && !content.hidden) {
             heading.tabIndex = -1;
@@ -372,12 +382,16 @@ export function startPage(root: HTMLElement, href: string): () => void {
     });
     function offline(): void {
         chrome.wait();
-        if (presentation.current?.state.state === "open_ai_signin") {
+        // A sign-in code is never left up without the bridge behind it.
+        const shown = presentation.current?.state.state;
+        if (shown === "open_ai_signin" || shown === "connect") {
             presentation.clear();
             cancelPending?.();
             clearTimeout(expiryTimer);
+            stopConnect?.();
             content.querySelector(".details")?.replaceChildren();
             content.querySelector(".controls")?.replaceChildren();
+            content.querySelector(".connect-qr")?.remove();
         }
     }
     function visibility(): void {
@@ -416,10 +430,10 @@ export function startPage(root: HTMLElement, href: string): () => void {
     function dispose(): void {
         if (disposed) return;
         disposed = true;
-        stopAnimation?.();
         clearTimeout(clockTimer);
         clearTimeout(expiryTimer);
         clearTimeout(failureTimer);
+        stopConnect?.();
         settings?.dispose();
         packs?.dispose();
         captions?.dispose();

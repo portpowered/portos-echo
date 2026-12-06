@@ -1,26 +1,30 @@
 use codex_app_server_client::InProcessAppServerClient;
 use codex_app_server_protocol::ClientRequest;
 use codex_protocol::ThreadId;
-use echo_codex::{ThreadSettings, codex_rpc::RpcError};
+use echo_codex::{ThreadSettings, codex_rpc::RpcError, codex_supervisor::ExecEnvironment};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use tokio::time::timeout;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
-/// Inspect the prepared planner using an isolated, empty Codex home.
+/// Inspect the prepared planner using an isolated, empty Codex home. With
+/// `exec`, the environment is registered as on the Echo but never connected.
 ///
 /// # Errors
 /// Reports startup, projection, timeout or shutdown failure.
 pub async fn tool_declarations(
     home: &Path,
-    overrides: Vec<(String, String)>,
+    (overrides, exec): (Vec<(String, String)>, Option<ExecEnvironment>),
     settings: ThreadSettings,
     model: &str,
 ) -> Result<Vec<Value>, RpcError> {
-    let client = timeout(DEADLINE, Box::pin(crate::startup::start(home, home, overrides, 16)))
-        .await
-        .map_err(|_| RpcError::Disconnected)??;
+    let client = timeout(
+        DEADLINE,
+        Box::pin(crate::startup::start(home, home, (overrides, exec), 16)),
+    )
+    .await
+    .map_err(|_| RpcError::Disconnected)??;
     let result = timeout(DEADLINE, declarations(&client, settings, model))
         .await
         .map_err(|_| RpcError::Disconnected);

@@ -7,6 +7,13 @@ status: accepted
 
 # Independent ChatGPT credential source
 
+## Deleted (A5, 2026-12-04)
+
+The `echo-chatgpt-auth` crate was deleted with the legacy direct Live owner and
+`echo-config`'s `ChatGptAuthConfig` with it. The Codex app server signs in and
+keeps the credential. A config that still has `[chatgpt_auth]` loads with one
+warning and the table is ignored. The rest of this ADR is the record.
+
 ## Canonical cutover status (2026-11-17)
 
 Codex app-server supersedes the canonical bridge implementation of this path.

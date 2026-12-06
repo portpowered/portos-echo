@@ -3,6 +3,8 @@ use echo_screen_contract::{ScreenFrame, UiAction, UiState};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::Write as _;
 
+#[path = "screen_wire/connect.rs"]
+mod connect;
 #[path = "screen_wire/openai.rs"]
 mod openai;
 #[path = "screen_wire/screen.rs"]
@@ -41,6 +43,7 @@ fn payload_states() -> Vec<(UiState, &'static str)> {
             UiState::LinkCode {
                 user_code: "DEMO-CODE".into(),
                 verification_uri: "https://example.invalid/verify".into(), // lint-rules: allow-literal UiState wire serialization assertion fixture
+                verification_uri_complete: None,
                 expires_at_unix: 1_700_000_000,
             },
             r#"{"state":"link_code","user_code":"DEMO-CODE","verification_uri":"https://example.invalid/verify","expires_at_unix":1700000000}"#, // lint-rules: allow-literal UiState wire serialization assertion fixture
@@ -84,7 +87,7 @@ fn all_states_and_nested_frames() -> Result<(), Box<dyn Error>> {
     for (state, wire) in states().into_iter().chain(payload_states()) {
         round_trip(&state, wire)?;
         let frame_wire = format!(r#"{{"seq":7,"state":{wire}}}"#);
-        round_trip(&ScreenFrame { seq: 7, state }, &frame_wire)?;
+        round_trip(&screen::shown(7, state), &frame_wire)?;
     }
     Ok(())
 }
@@ -145,11 +148,6 @@ fn text_and_integer_boundaries() -> Result<(), Box<dyn Error>> {
         preserved(&UiAction::Approve { id: text.into() })?;
         preserved(&UiAction::Deny { id: text.into() })?;
         for n in [0, u64::MAX] {
-            preserved(&UiState::LinkCode {
-                user_code: text.into(),
-                verification_uri: text.into(),
-                expires_at_unix: n,
-            })?;
             for frames in [vec![], vec![text.into(), "last".into()]] {
                 preserved(&UiState::Emotion {
                     name: text.into(),
@@ -157,10 +155,7 @@ fn text_and_integer_boundaries() -> Result<(), Box<dyn Error>> {
                     frames,
                 })?;
             }
-            preserved(&ScreenFrame {
-                seq: n,
-                state: UiState::Muted,
-            })?;
+            preserved(&screen::shown(n, UiState::Muted))?;
         }
     }
     Ok(())

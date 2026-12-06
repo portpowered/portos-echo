@@ -1,4 +1,5 @@
 //! Caller-driven tool work shares the media owner's single process reader.
+mod connections;
 mod muse;
 mod session_parts;
 pub(crate) use muse::MuseTool;
@@ -6,9 +7,10 @@ pub(crate) use session_parts::SessionWiring;
 pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
 use super::{Event, MediaCall, MediaEvent, RetainedCall};
-use crate::{Error, bridge_voice::VoicePort};
+use crate::{Error, bridge_voice::VoicePort, bridge_world::DelegationPort};
 use echo_agent_api::ToolHost;
 use echo_codex::codex_protocol::{RequestId, ToolContent, ToolResult};
+use echo_core_api::{DelegationCommand, DelegationEvent, ToolWork};
 use echo_delegation::codex_dispatch::{Catalog, Dispatcher};
 use echo_media::{MediaPeer, PcmFrame};
 use std::{collections::VecDeque, future::Future, pin::Pin, sync::Arc, time::Duration};
@@ -26,23 +28,25 @@ type Work<H> = Pin<Box<dyn Future<Output = (Dispatcher<H>, Option<ToolResult>)>>
 /// Confirmation and MCP authorization remain exclusively at the supplied host.
 /// The caller checks daily admission before opening the call and advertises
 /// this catalog. Automatic model routing before notification cannot be undone.
+/// World's delegation reducer owns the admitted turn and the pending request;
+/// this service keeps the dispatcher, the wire request id and the work future.
 pub struct ToolSession<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H> {
     port: &'p mut MediaCall<'a, R, W, P>,
     dispatcher: Option<Dispatcher<H>>,
     work: Option<Work<H>>,
-    request: Option<RequestId>,
+    request: Option<(u64, RequestId)>,
     cancel: Option<oneshot::Sender<()>>,
-    active: Option<(String, String)>,
+    thread: String,
+    delegation: DelegationPort,
     deferred: VecDeque<Event>,
     budget: ToolBudget,
     session: Option<mpsc::Receiver<SessionRequest>>,
     skills_enabled: bool,
     run: Option<tokio::sync::watch::Sender<Option<Arc<()>>>>,
     current_run: Option<Arc<()>>,
-    session_answer_pending: bool,
     muse: Option<MuseTool>,
-    muse_pending: bool,
     screen: Option<crate::bridge_a2ui::CallInbox>,
+    connections: Option<crate::bridge_connections::ConnectionDriver>,
 }
 
 impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static>
@@ -58,31 +62,40 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         budget: ToolBudget,
     ) -> Result<Self, Error> {
         let thread = port.thread_id().ok_or(Error::Input)?.to_owned();
-        let dispatcher = Dispatcher::new(host, catalog, thread).map_err(|_| Error::Input)?;
+        let dispatcher = Dispatcher::new(host, catalog, thread.clone()).map_err(|_| Error::Input)?;
+        let delegation = DelegationPort::bind(budget.world()).ok_or(Error::Unavailable)?;
         Ok(Self {
             port,
             dispatcher: Some(dispatcher),
             work: None,
             request: None,
             cancel: None,
-            active: None,
+            thread,
+            delegation,
             deferred: VecDeque::new(),
             budget,
             session: None,
             skills_enabled: false,
             run: None,
             current_run: None,
-            session_answer_pending: false,
             muse: None,
-            muse_pending: false,
             screen: None,
+            connections: None,
         })
     }
 
     pub(crate) fn trace_deadline(&mut self) {
-        if let Some((_, turn)) = &self.active {
-            self.port.trace_timeout(turn);
+        if let Some(turn) = self.delegation.turn() {
+            self.port.trace_timeout(&turn);
         }
+    }
+
+    fn pending(&self) -> Option<echo_core_api::PendingTool> {
+        self.delegation.view().pending
+    }
+
+    fn is_active(&self, thread: &str, turn: &str) -> bool {
+        thread == self.thread && self.delegation.is_turn(turn)
     }
 
     /// Surface the composite host's session requests to the run controller.
@@ -104,7 +117,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     /// Bounded-queue overflow, invalid turn lifecycle, transport/media failure
     /// or refused output admission. The caller must await media/call cleanup.
     pub async fn next(&mut self) -> Result<MediaEvent, Error> {
-        if self.work.is_none()
+        if self.pending().is_none()
             && let Some(event) = self.deferred.pop_front()
         {
             return self.observed_control(event);
@@ -117,12 +130,16 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             },
             // The pending dispatch awaits this answer; never block it on media.
             request = requested(&mut self.session) => {
-                self.session_answer_pending = true;
+                self.delegation.send(|call| DelegationEvent::SessionRequested { call });
                 Ok(MediaEvent::control(Event::Session(request)))
             },
             // A screen action waits while the call still reads the last one's reply.
             action = session_parts::screen_action(&mut self.screen), if !self.port.text_pending() => {
                 self.deliver(action);
+                Ok(other())
+            },
+            outgoing = connections::step(&mut self.connections) => {
+                self.forward(outgoing);
                 Ok(other())
             },
             // Keep nested real-media polling off the main stack.
@@ -136,6 +153,10 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                     }
                     Ok(MediaEvent::control(Event::ReplyHandoff(id)))
                 },
+                event @ (Event::ConnectLogin { .. } | Event::ConnectionReply(_)) => {
+                    self.connection_event(event);
+                    Ok(other())
+                },
                 event => Ok(MediaEvent::control(event)),
             }),
         }
@@ -145,42 +166,25 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         // Publish lifecycle only after the dispatcher has consumed it. Deferred
         // completion must still cancel pending effects before the caller sees it.
         let observed = match &event {
-            Event::TurnStarted { thread, turn }
-                if self
-                    .active
-                    .as_ref()
-                    .is_none_or(|active| active.0 != *thread || active.1 != *turn) =>
-            {
-                Event::TurnStarted {
-                    thread: thread.clone(),
-                    turn: turn.clone(),
-                }
-            }
-            Event::Tool { call, .. } if self.active.is_none() => Event::TurnStarted {
+            Event::TurnStarted { thread, turn } if !self.is_active(thread, turn) => Event::TurnStarted {
+                thread: thread.clone(),
+                turn: turn.clone(),
+            },
+            Event::Tool { call, .. } if !self.delegation.view().turn_active => Event::TurnStarted {
                 thread: call.thread_id.clone(),
                 turn: call.turn_id.clone(),
             },
-            Event::TurnCompleted { thread, turn, answered }
-                if self
-                    .active
-                    .as_ref()
-                    .is_some_and(|active| active.0 == *thread && active.1 == *turn) =>
-            {
-                Event::TurnCompleted {
-                    thread: thread.clone(),
-                    turn: turn.clone(),
-                    answered: *answered,
-                }
-            }
+            Event::TurnCompleted { thread, turn, answered } if self.is_active(thread, turn) => Event::TurnCompleted {
+                thread: thread.clone(),
+                turn: turn.clone(),
+                answered: *answered,
+            },
             _ => Event::Other,
         };
-        let deferred = self.work.is_some();
+        let deferred = self.pending().is_some();
         self.control(event)?;
         let rejected_start = match &observed {
-            Event::TurnStarted { thread, turn } => self
-                .active
-                .as_ref()
-                .is_none_or(|active| active.0 != *thread || active.1 != *turn),
+            Event::TurnStarted { thread, turn } => !self.is_active(thread, turn),
             _ => false,
         };
         Ok(if deferred || rejected_start {
@@ -191,16 +195,17 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     }
 
     fn control(&mut self, event: Event) -> Result<(), Error> {
-        if self.work.is_some() {
+        if self.pending().is_some() {
             if self.deferred.len() == 32 {
                 return Err(Error::Unavailable);
             }
             if let Event::TurnCompleted { thread, turn, .. } = &event
-                && self.active.as_ref() == Some(&(thread.clone(), turn.clone()))
+                && self.is_active(thread, turn)
             {
-                if let Some(cancel) = self.cancel.take() {
-                    let _ = cancel.send(());
-                }
+                let command = self
+                    .delegation
+                    .send(|call| DelegationEvent::TurnCompleting { call, turn });
+                self.cancel_work(command);
                 // Retire this turn before any queued request can execute.
                 self.deferred.push_front(event);
             } else {
@@ -215,14 +220,15 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             Event::TurnCompleted { thread, turn, .. } => {
                 let dispatcher = self.dispatcher.as_mut().ok_or(Error::Unavailable)?;
                 if dispatcher.finish_turn(&thread, &turn).is_ok() {
-                    self.active = None;
+                    self.delegation
+                        .send(|call| DelegationEvent::TurnFinished { call, turn: &turn });
                     if let Some(muse) = &mut self.muse {
                         muse.finish_turn();
                     }
                 }
             }
             Event::Tool { id, mut call } => {
-                if self.active.is_none()
+                if !self.delegation.view().turn_active
                     && self
                         .dispatcher
                         .as_mut()
@@ -230,7 +236,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                         .start_turn(&call.thread_id, &call.turn_id)
                         .is_ok()
                 {
-                    self.admit_turn(&call.thread_id, &call.turn_id)?;
+                    self.admit_turn(&call.turn_id)?;
                 }
                 crate::bridge_voice::normalize_skill_arguments(&mut call, self.skills_enabled);
                 self.dispatch(id, call)?;
@@ -242,11 +248,18 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
 
     fn dispatch(&mut self, id: RequestId, call: echo_codex::codex_protocol::ToolCall) -> Result<(), Error> {
         let mut dispatcher = self.dispatcher.take().ok_or(Error::Unavailable)?;
+        let local = call.tool == crate::bridge_muse::TOOL;
+        let work = if local { ToolWork::Muse } else { ToolWork::Dispatch };
+        let Some(DelegationCommand::Dispatch { request, .. }) = self
+            .delegation
+            .send(|call| DelegationEvent::ToolRequested { call, work })
+        else {
+            self.dispatcher = Some(dispatcher);
+            return Err(Error::Unavailable);
+        };
         let (cancel, cancelled) = oneshot::channel();
-        self.request = Some(id);
+        self.request = Some((request, id));
         self.cancel = Some(cancel);
-        self.muse_pending = call.tool == crate::bridge_muse::TOOL;
-        let local = self.muse_pending;
         let invocation = self
             .muse
             .as_ref()
@@ -275,20 +288,16 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
 
     fn start_turn(&mut self, thread: &str, turn: &str) -> Result<(), Error> {
         // A first tool request may precede the matching lifecycle notification.
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.0 == thread && active.1 == turn)
-        {
+        if self.is_active(thread, turn) {
             return Ok(());
         }
         let dispatcher = self.dispatcher.as_mut().ok_or(Error::Unavailable)?;
         dispatcher.start_turn(thread, turn).map_err(|_| Error::Unavailable)?;
-        self.admit_turn(thread, turn)
+        self.admit_turn(turn)
     }
 
-    fn admit_turn(&mut self, thread: &str, turn: &str) -> Result<(), Error> {
-        self.active = Some((thread.into(), turn.into()));
+    fn admit_turn(&mut self, turn: &str) -> Result<(), Error> {
+        self.delegation.send(|call| DelegationEvent::TurnStarted { call, turn });
         if let Some(muse) = &mut self.muse {
             muse.start_turn(turn);
         }
@@ -297,20 +306,38 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             owner.send_replace(self.current_run.clone());
         }
         if self.budget.admit_turn().is_err()
+            && let Some(DelegationCommand::Interrupt { due, .. }) =
+                self.delegation.send(|call| DelegationEvent::BudgetRefused { call })
             && let Some(params) = self.dispatcher.as_mut().and_then(Dispatcher::refuse_budget)
         {
-            self.port.interrupt(&params, Instant::now() + Duration::from_secs(2))?;
+            self.port.interrupt(&params, self.delegation.deadline(due))?;
         }
         Ok(())
     }
 
+    /// Signal the pending work only when World admits its cancellation.
+    fn cancel_work(&mut self, command: Option<DelegationCommand>) {
+        if matches!(command, Some(DelegationCommand::Cancel { .. }))
+            && let Some(cancel) = self.cancel.take()
+        {
+            let _ = cancel.send(());
+        }
+    }
+
+    fn cancel_pending(&mut self) {
+        let command = self.delegation.send(|call| DelegationEvent::CancelRequested { call });
+        self.cancel_work(command);
+    }
+
     fn settle(&mut self, (dispatcher, result): (Dispatcher<H>, Option<ToolResult>)) -> Result<(), Error> {
         self.work = None;
-        self.muse_pending = false;
-        self.session_answer_pending = false;
         self.cancel = None;
         self.dispatcher = Some(dispatcher);
-        let id = self.request.take().ok_or(Error::Unavailable)?;
+        let (request, id) = self.request.take().ok_or(Error::Unavailable)?;
+        let answer = self.delegation.send(|call| DelegationEvent::Settled { call, request });
+        if !matches!(answer, Some(DelegationCommand::Answer { .. })) {
+            return Err(Error::Unavailable);
+        }
         let result = result.unwrap_or_else(|| ToolResult {
             content_items: vec![ToolContent::InputText {
                 text: "tool request cancelled".into(),
@@ -325,7 +352,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
     for ToolSession<'_, '_, R, W, P, H>
 {
     async fn refresh_wake_time(&mut self, deadline: Instant, cancelled: impl Future<Output = ()>) -> Result<(), Error> {
-        self.port.refresh_wake_time(deadline, cancelled).await
+        // The voice's instructions are from call start; the screen may have changed since.
+        let screen = match &self.screen {
+            Some(inbox) => inbox.screen_now().await,
+            None => None,
+        };
+        self.port
+            .refresh_wake_context(screen.as_deref(), deadline, cancelled)
+            .await
     }
 }
 
@@ -350,6 +384,16 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     fn retire_audio(&mut self) {
         self.port.retire_audio();
     }
+    fn connect_waiting(&self) -> bool {
+        self.connections
+            .as_ref()
+            .is_some_and(crate::bridge_connections::ConnectionDriver::waiting)
+    }
+    async fn finish_connections(&mut self) {
+        if let Some(connections) = &mut self.connections {
+            connections.finish().await;
+        }
+    }
     fn rtp_lost(&self) -> u64 {
         self.port.dropped_frames().lost
     }
@@ -369,17 +413,15 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         if let Some(muse) = &mut self.muse {
             muse.finish_run();
         }
-        if self.muse_pending {
-            if let Some(cancel) = self.cancel.take() {
-                let _ = cancel.send(());
-            }
+        if self.pending().is_some_and(|pending| pending.work == ToolWork::Muse) {
+            self.cancel_pending();
             let (dispatcher, _) = completed(&mut self.work).await;
             self.settle((dispatcher, None))?;
         }
         Ok(())
     }
     async fn flush_session_answer(&mut self) -> Result<(), Error> {
-        if self.session_answer_pending {
+        if self.pending().is_some_and(|pending| pending.session_answer) {
             let result = completed(&mut self.work).await;
             self.settle(result)?;
         }
@@ -389,9 +431,12 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             .deferred
             .iter()
             .any(|event| matches!(event, Event::TurnCompleted { .. }));
-        match self.active.clone().filter(|_| !completing) {
-            Some((thread_id, turn_id)) => {
-                let params = echo_codex::codex_protocol::TurnInterrupt { thread_id, turn_id };
+        match self.delegation.turn().filter(|_| !completing) {
+            Some(turn_id) => {
+                let params = echo_codex::codex_protocol::TurnInterrupt {
+                    thread_id: self.thread.clone(),
+                    turn_id,
+                };
                 match self
                     .port
                     .interrupt_after_end(&params, Instant::now() + Duration::from_secs(2))
@@ -405,8 +450,8 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     }
 
     async fn end_remote(&mut self) -> Result<(), Error> {
-        if let Some(cancel) = self.cancel.take() {
-            let _ = cancel.send(());
+        if self.pending().is_some_and(|pending| !pending.cancelled) {
+            self.cancel_pending();
             let (dispatcher, _) = completed(&mut self.work).await;
             self.settle((dispatcher, None))?;
         }

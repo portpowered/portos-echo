@@ -1,15 +1,16 @@
 //! Private World result used by the loopback scenario harness and its W1 child.
 use super::{Controller, State};
 use crate::Error;
+pub use echo_contracts::world_witness::{DIRECTORY_ENV, REPORT_FILE, Report, SEED_ENV, TRACE_TICK_ENV};
+use echo_contracts::world_witness::{Device, Flag, Snapshot, Trace};
 use echo_core_api::{Broken, LinkState};
 use rustix::fs::{self, Dir, Mode, OFlags};
-use serde::{Deserialize, Serialize};
 use std::{fs::File, net::SocketAddr, os::fd::OwnedFd, path::Path, sync::Arc};
 
-pub const DIRECTORY_ENV: &str = "ECHO_LAB_WORLD_CHECK_DIR";
-pub const SEED_ENV: &str = "ECHO_LAB_WORLD_SEED";
-pub const TRACE_TICK_ENV: &str = "ECHO_LAB_TRACE_TICK";
-pub const REPORT_FILE: &str = "world-check.json";
+#[cfg(test)]
+const PACER_QUIESCENT: &str = "pacer.quiescent: expected true, actual false";
+#[cfg(test)]
+const SESSION_IDLE_DEADLINE: &str = "session.idle_deadline: expected absent without active run, actual present";
 
 pub(super) struct Witness {
     directory: OwnedFd,
@@ -113,159 +114,48 @@ impl HelperWorld {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Report {
-    status: Status,
-    snapshot: Snapshot,
-    #[serde(deserialize_with = "Option::deserialize")]
-    diff: Option<String>,
+/// Builds the private result from the session World; the shape lives in echo-contracts.
+pub(super) fn report(state: &State) -> Report {
+    let device = state.world.device.current();
+    let snapshot = Snapshot {
+        device: Device {
+            connected: Flag(device.link != LinkState::Disconnected),
+            registered: Flag(device.link == LinkState::Registered),
+            run_open: Flag(device.run_open),
+            capture_open: Flag(device.capture_open),
+            mic_muted: device.privacy.mic_muted,
+            mute_latched: device.privacy.mute_latched,
+            speaker_volume: device.speaker_volume,
+            speaker_muted: device.speaker_muted,
+        },
+        trace: Trace {
+            pending_rows: state.world.trace.pending_rows(),
+            writer_failed: state.world.trace.writer_failed(),
+        },
+    };
+    let violation = state
+        .first_violation
+        .as_ref()
+        .map(render)
+        .or_else(|| state.world.check().as_ref().err().map(render));
+    Report::new(snapshot, violation, state.world.pacer.playback.quiescent())
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    Pass,
-    Fail,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Snapshot {
-    device: Device,
-    trace: Trace,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Device {
-    connected: Flag,
-    registered: Flag,
-    run_open: Flag,
-    capture_open: Flag,
-    mic_muted: bool,
-    mute_latched: bool,
-    #[serde(deserialize_with = "Option::deserialize")]
-    speaker_volume: Option<u8>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    speaker_muted: Option<bool>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(transparent)]
-struct Flag(bool);
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Trace {
-    pending_rows: usize,
-    writer_failed: bool,
-}
-
-const CAPTURE: &str = "device.capture_open: expected false, actual true";
-const VOLUME: &str = "device.speaker_volume: expected 0..=100, actual out of range";
-const DEADLINE: &str = "trace.deadline: expected present exactly while rows are pending, actual inconsistent";
-const RUN: &str = "device.run_open: expected false, actual true";
-const LINK: &str = "device.connected: expected false, actual true";
-const ROWS: &str = "trace.pending_rows: expected 0, actual nonzero";
-const WRITER: &str = "trace.writer_failed: expected false, actual true";
-const PACER_DEPTH: &str = "pacer.reply_depth: expected 0..=128, actual out of range";
-const SESSION_CLOSING: &str = "session.idle_deadline: expected absent while closing, actual present";
-const SESSION_IDLE_DEADLINE: &str = "session.idle_deadline: expected absent without active run, actual present";
-const PACER_QUIESCENT: &str = "pacer.quiescent: expected true, actual false";
-const CALL_RECEIVE_CLOSED: &str = "call.receive_state: expected no reset after close, actual reset pending";
-const CALL_UPLINK_DEPTH: &str = "call.uplink_depth: expected at most 1500 frames, actual backlog exceeds capacity";
-const CALL_UPLINK_OWNER: &str =
-    "call.uplink_owner: expected an active run owns each pending frame and offer, actual unowned backlog or offer";
-
-impl Report {
-    pub(super) fn from_state(state: &State) -> Self {
-        let device = state.world.device.current();
-        let snapshot = Snapshot {
-            device: Device {
-                connected: Flag(device.link != LinkState::Disconnected),
-                registered: Flag(device.link == LinkState::Registered),
-                run_open: Flag(device.run_open),
-                capture_open: Flag(device.capture_open),
-                mic_muted: device.privacy.mic_muted,
-                mute_latched: device.privacy.mute_latched,
-                speaker_volume: device.speaker_volume,
-                speaker_muted: device.speaker_muted,
-            },
-            trace: Trace {
-                pending_rows: state.world.trace.pending_rows(),
-                writer_failed: state.world.trace.writer_failed(),
-            },
-        };
-        let failure = state
-            .first_violation
-            .as_ref()
-            .map(render)
-            .or_else(|| state.world.check().as_ref().err().map(render))
-            .or_else(|| (!state.world.pacer.playback.quiescent()).then(|| PACER_QUIESCENT.to_owned()))
-            .or_else(|| snapshot.terminal_failure().map(str::to_owned));
-        Self {
-            status: if failure.is_none() { Status::Pass } else { Status::Fail },
-            snapshot,
-            diff: failure,
-        }
-    }
-
-    /// Returns a fixed safe diff only for a valid failed report.
-    /// # Errors
-    /// Inconsistent status, snapshot or unrecognized diagnostic.
-    pub fn verdict(&self) -> Result<Option<&'static str>, Error> {
-        match (&self.status, self.diff.as_deref()) {
-            (Status::Pass, None) if self.snapshot.terminal_failure().is_none() => Ok(None),
-            (Status::Fail, Some(diff)) => [
-                CAPTURE,
-                VOLUME,
-                DEADLINE,
-                RUN,
-                LINK,
-                ROWS,
-                WRITER,
-                PACER_DEPTH,
-                PACER_QUIESCENT,
-                SESSION_CLOSING,
-                SESSION_IDLE_DEADLINE,
-                CALL_RECEIVE_CLOSED,
-                CALL_UPLINK_DEPTH,
-                CALL_UPLINK_OWNER,
-            ]
-            .into_iter()
-            .find(|known| *known == diff)
-            .map(Some)
-            .ok_or(Error::Control),
-            _ => Err(Error::Control),
-        }
-    }
-}
-
+// The fixed-diagnostic and malformed-report cases live with the shape in echo-contracts.
 #[cfg(test)]
 #[test]
 fn pacer_world_report_accepts_only_fixed_diagnostics() {
     let controller = Controller::new();
-    let mut report = Report::from_state(&controller.state());
-    assert_eq!(report.verdict().unwrap(), None);
-    {
-        let mut state = controller.state();
-        state.world.step(
-            &mut echo_core_api::Event::Pacer(echo_core_api::PacerEvent::RunOpened {
-                lead_ms: 200,
-                adaptive: false,
-            }),
-            &mut echo_core_api::Commands::default(),
-        );
-        assert_eq!(Report::from_state(&state).verdict().unwrap(), Some(PACER_QUIESCENT));
-    }
-    report.status = Status::Fail;
-    for diff in [PACER_DEPTH, PACER_QUIESCENT] {
-        report.diff = Some(diff.to_owned());
-        assert_eq!(report.verdict().unwrap(), Some(diff));
-    }
-    report.diff = Some(format!("{PACER_DEPTH} 129"));
-    assert!(matches!(report.verdict(), Err(Error::Control)));
+    assert_eq!(report(&controller.state()).verdict().unwrap(), None);
+    let mut state = controller.state();
+    state.world.step(
+        &mut echo_core_api::Event::Pacer(echo_core_api::PacerEvent::RunOpened {
+            lead_ms: 200,
+            adaptive: false,
+        }),
+        &mut echo_core_api::Commands::default(),
+    );
+    assert_eq!(report(&state).verdict().unwrap(), Some(PACER_QUIESCENT));
 }
 
 #[cfg(test)]
@@ -279,7 +169,7 @@ async fn session_world_preserves_the_first_safe_failure_through_report_decoding(
     };
     let controller = Controller::with_witness(Some(witness));
     let mut state = controller.state();
-    assert_eq!(Report::from_state(&state).verdict().unwrap(), None);
+    assert_eq!(report(&state).verdict().unwrap(), None);
 
     // Exercise the private report with the session violation captured at step
     // time, followed by a separate failure in the final World snapshot.
@@ -296,7 +186,7 @@ async fn session_world_preserves_the_first_safe_failure_through_report_decoding(
         &mut Commands::default(),
     );
     controller.check_step(&mut state);
-    let encoded = serde_json::to_vec(&Report::from_state(&state)).unwrap();
+    let encoded = serde_json::to_vec(&report(&state)).unwrap();
     let decoded: Report = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(decoded.verdict().unwrap(), Some(SESSION_IDLE_DEADLINE));
 }
@@ -306,19 +196,4 @@ fn render(broken: &Broken) -> String {
         "{}: expected {}, actual {}",
         broken.field, broken.expected, broken.actual
     )
-}
-
-impl Snapshot {
-    fn terminal_failure(&self) -> Option<&'static str> {
-        [
-            (self.device.capture_open.0, CAPTURE),
-            (self.device.speaker_volume.is_some_and(|volume| volume > 100), VOLUME),
-            (self.device.run_open.0, RUN),
-            (self.device.connected.0 || self.device.registered.0, LINK),
-            (self.trace.pending_rows != 0, ROWS),
-            (self.trace.writer_failed, WRITER),
-        ]
-        .into_iter()
-        .find_map(|(failed, diff)| failed.then_some(diff))
-    }
 }

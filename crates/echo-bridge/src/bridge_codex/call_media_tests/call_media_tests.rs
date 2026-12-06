@@ -163,8 +163,8 @@ mod tools;
 #[path = "voice_realtime/arrival_gap.rs"]
 mod arrival_gap;
 
-#[path = "voice_notes_cases.rs"]
-mod notes;
+#[path = "voice_prompt_cases.rs"]
+mod prompts;
 
 #[tokio::test(start_paused = true)]
 async fn media_call_waits_for_connected_sends_pcm_and_preserves_generation_after_close() {

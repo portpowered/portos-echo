@@ -109,7 +109,7 @@ fn legacy_rules_keep_normal_and_build_coverage_and_skip_dev() {
     for (source, target, rule) in [
         ("echo-config", "tokio", 0),
         ("echo-audio", "echo-mcp-client", 1),
-        ("echo-agent-loop", "echo-agent-muse", 2),
+        ("echo-agent-runner", "echo-agent-muse", 2),
         ("echo-bridge", "oauth2", 3),
     ] {
         for kind in [Value::Null, json!("build")] {

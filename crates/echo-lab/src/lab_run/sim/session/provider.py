@@ -20,7 +20,7 @@ import threading
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
-from tools_provider import function_tools, read_frame
+from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
 
 answers = queue.Queue()
 commands = queue.Queue()
@@ -49,6 +49,14 @@ def frame(connection, value):
     connection.sendall(header + data)
 
 
+
+def session_tools(declared):
+    """The bridge's exact catalog. Only a world with a home (the seeded V1
+    settings) is offered the connection tools, so their presence picks which
+    exact catalog the declarations must equal."""
+    homed = any(tool.get('name') == 'list_connections' for tool in declared)
+    return homed_tools([]) if homed else function_tools([])
+
 class Script:
     """Turn i answers with turns[i]: [{'call': name, 'arguments': {...}}..., {'say': text}].
 
@@ -69,8 +77,8 @@ class Script:
         steps = self.turns[turn]
         native = steps[0].get('model', 'gpt-5.4') != 'gpt-5.4'
         assert body['model'] == steps[0].get('model', 'gpt-5.4'), 'wrong delegated model'
-        tools = self.native_tools(body) if native else body['tools']
-        assert tools == function_tools([]), 'session catalog mismatch'
+        tools = self.native_tools(body) if native else bridge_tools(body['tools'])
+        assert tools == session_tools(tools), 'session catalog mismatch'
         assert self.step < len(steps), 'unexpected model retry'
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         mine = [item for item in outputs if item['call_id'].startswith(f'session-{turn}-')]
@@ -135,8 +143,8 @@ class Script:
         callable cannot be called there. Responses Lite carries declarations
         as one input block of namespaces. With search on, the app server's
         `web.run` is declared directly too: it is the only search path there.
-        gpt-6.2-* reserve it and refuse that declaration (HTTP 400, Codex
-        0.171.0); the sim's gpt-6.1-sol, the bridge's default, accepts it.
+        The backend refuses one that declares `literature_search_query`
+        (HTTP 400), so the embedded source leaves that field out of it.
 
         No release is pinned, so the app server's own tools are not compared:
         the T3 native-extras witness shows they do nothing in a bridge thread.
@@ -145,12 +153,15 @@ class Script:
         blocks = [item['tools'] for item in body['input'] if 'tools' in item]
         assert len(blocks) == 1, 'missing or repeated native tool block'
         names = [namespace['name'] + '.' + tool['name'] for namespace in blocks[0] for tool in namespace['tools']]
-        declared = [tool['name'] for tool in function_tools([])[:-1]]
+        functions = [{'name': tool['name']} for namespace in blocks[0] if namespace['name'] == 'functions'
+                     for tool in namespace['tools']]
+        expected = session_tools(functions)
+        declared = [tool['name'] for tool in expected[:-1]]
         direct = [tool for namespace in blocks[0] if namespace['name'] == 'functions'
                   for tool in namespace['tools'] if tool['name'] in declared]
         assert [tool['name'] for tool in direct] == declared and 'web.run' in names, \
             'bridge tools are not direct declarations: ' + json.dumps(names)
-        return direct + function_tools([])[-1:]
+        return direct + expected[-1:]
 
     def begin(self, turn, request=None):
         assert turn == len(observed['delegations']), 'unexpected delegation identity'

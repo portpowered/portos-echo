@@ -22,8 +22,8 @@ pub struct Prepared {
 
 /// Parse MCP verbs without reading configuration or credentials.
 /// # Errors
-/// Rejects mixed lab inputs, duplicates and unsupported flags offline.
-pub fn parse(args: &[String], lab_present: bool) -> Result<Option<Command>, Error> {
+/// Rejects duplicates and unsupported flags offline.
+pub fn parse(args: &[String]) -> Result<Option<Command>, Error> {
     let Some(verb) = args.first().map(String::as_str) else {
         return Ok(None);
     };
@@ -33,7 +33,7 @@ pub fn parse(args: &[String], lab_present: bool) -> Result<Option<Command>, Erro
         "unlink" => Operation::Unlink,
         _ => return Ok(None),
     };
-    if lab_present || args.len() != 3 || args[1] != "--config" || args[2].is_empty() || args[2].starts_with("--") {
+    if args.len() != 3 || args[1] != "--config" || args[2].is_empty() || args[2].starts_with("--") {
         return Err(Error::Input);
     }
     Ok(Some(Command {
@@ -269,6 +269,7 @@ mod tests {
             .overlay(Some(UiState::LinkCode {
                 user_code: "STALE".into(),
                 verification_uri: "http://127.0.0.1/stale".into(),
+                verification_uri_complete: None,
                 expires_at_unix: 1,
             }))
             .unwrap();
@@ -387,11 +388,10 @@ mod tests {
     fn mcp_link_cli_rejects_invalid_arguments_before_reading_config() {
         for verb in ["link", "unlink", "--refresh-now"] {
             let args = [verb.into(), "--config".into(), "missing".into()];
-            assert!(parse(&args, false).unwrap().is_some());
-            assert_eq!(parse(&args, true).err(), Some(Error::Input));
-            assert_eq!(parse(&args[..2], false).err(), Some(Error::Input));
+            assert!(parse(&args).unwrap().is_some());
+            assert_eq!(parse(&args[..2]).err(), Some(Error::Input));
         }
-        assert!(parse(&["status".into()], false).unwrap().is_none());
+        assert!(parse(&["status".into()]).unwrap().is_none());
         assert_eq!(error("access_denied"), Ok(AuthError::AccessDenied));
         assert_eq!(error("hostile text"), Err(Error::Control));
     }

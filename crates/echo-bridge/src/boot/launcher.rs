@@ -34,13 +34,19 @@ pub(super) fn require_root() -> Result<()> {
 }
 
 pub(super) fn command(action: &str) -> Command {
-    let mut command = Command::new("/proc/self/exe");
+    let mut command = program(Path::new("/proc/self/exe"));
+    command.args(["__boot-launch", action, &std::process::id().to_string()]);
+    command
+}
+
+/// `program` with boot's fixed Android environment and nothing inherited.
+pub(super) fn program(program: &Path) -> Command {
+    let mut command = Command::new(program);
     command
         .env_clear()
         .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
         .env("ANDROID_ROOT", "/system")
-        .env("ANDROID_DATA", "/data")
-        .args(["__boot-launch", action, &std::process::id().to_string()]);
+        .env("ANDROID_DATA", "/data");
     command
 }
 
@@ -114,6 +120,7 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             let role = match action.as_str() {
                 "device" => Role::Device,
                 "core" => Role::Core,
+                "exec" => Role::Exec,
                 _ => return Err("invalid private role"),
             };
             enter(role, parse_slot(candidate)?, parent)
@@ -142,7 +149,7 @@ fn clock(parent: &str) -> Result<()> {
         parent,
     )?;
     let args = ["clock".to_owned(), "sync".to_owned()];
-    let command = clock_command::parse(&args, false)
+    let command = clock_command::parse(&args)
         .map_err(|_| "prepare clock sync")?
         .ok_or("prepare clock sync")?;
     command.execute(&mut std::io::stdout()).map_err(|_| "clock sync failed")
@@ -150,6 +157,16 @@ fn clock(parent: &str) -> Result<()> {
 
 fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {
     let (path, _) = super::layout_io::candidate(slot)?;
+    let root = Path::new(layout::ROOT);
+    // Prepared as root: the token and the workspace the dropped uid will own.
+    let exec = if role == Role::Exec {
+        Some(crate::exec_role::launch::prepare(
+            root,
+            crate::exec_role::launch::INSTALLED,
+        )?)
+    } else {
+        None
+    };
     process::setsid().map_err(|_| "create role session")?;
     let identity = role.identity();
     drop_identity(identity, parent)?;
@@ -161,16 +178,24 @@ fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {
             .map_err(|_| "set device exec context")?;
         let _error = device_command(SHELL, &path).exec();
     } else {
-        process::kill_process(process::getpid(), Signal::STOP).map_err(|_| "pause core launch")?;
-        let root = Path::new(layout::ROOT);
+        process::kill_process(process::getpid(), Signal::STOP).map_err(|_| "pause role launch")?;
         let private = root.join(layout::PRIVATE);
-        let _error = Command::new(path)
-            .env("HOME", root.join(layout::HOME))
-            .arg("--config")
-            .arg(private.join(layout::CONFIG))
-            .arg("--trace")
-            .arg(private.join(layout::TRACE))
-            .exec();
+        let mut command = Command::new(path);
+        if let Some(args) = exec {
+            let workspace = root.join(layout::HOME).join("workspace");
+            command
+                .env("HOME", &workspace)
+                .env("TMPDIR", workspace.join(crate::exec_role::TMP))
+                .args(args);
+        } else {
+            command
+                .env("HOME", root.join(layout::HOME))
+                .arg("--config")
+                .arg(private.join(layout::CONFIG))
+                .arg("--trace")
+                .arg(private.join(layout::TRACE));
+        }
+        let _error = command.exec();
     }
     Err("execute selected binary")
 }

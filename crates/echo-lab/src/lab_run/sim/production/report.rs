@@ -2,6 +2,33 @@
 use super::super::{selectors, world::World};
 use serde_json::{Value, json};
 
+/// The streamed wakes M1 completes before its restart steps; each restart cycle adds one.
+const WAKES_BEFORE_RESTARTS: u64 = 2;
+
+/// The restart cycles a run must recover, per process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Restarts {
+    pub bridge: u64,
+    pub host: u64,
+}
+
+impl Restarts {
+    /// The cycles the sim driver runs for the scenario's `restart` steps
+    /// (`super::restart::sim_cycles`); the scenario file keeps the device count.
+    pub fn sim(scenario: &Value) -> Self {
+        let mut restarts = Self::default();
+        for step in scenario["steps"].as_array().into_iter().flatten() {
+            let cycles = super::restart::sim_cycles(step["restart"]["count"].as_u64().unwrap_or(0));
+            match step["restart"]["process"].as_str() {
+                Some("bridge") => restarts.bridge += cycles,
+                Some("hassmic-host") => restarts.host += cycles,
+                _ => {}
+            }
+        }
+        restarts
+    }
+}
+
 pub fn collect(world: &World) -> Value {
     let mut wakes = Vec::new();
     let mut windows = Vec::new();
@@ -34,19 +61,23 @@ pub fn collect(world: &World) -> Value {
     result
 }
 
-pub fn check(world: &World, measured: &Value) -> Result<(), String> {
+pub fn check(world: &World, measured: &Value, expected: Restarts) -> Result<(), String> {
     if measured["ready_before_first_wake"] != 1
-        || measured["bridge_restarts"] != 10
-        || measured["hassmic_host_restarts"] != 10
+        || measured["bridge_restarts"] != expected.bridge
+        || measured["hassmic_host_restarts"] != expected.host
         || !(measured["mute_status"] == "pass" || world.mute_blocked && measured["mute_status"] == "blocked")
     {
-        return Err("M1: expected Ready=1, mute received=0/forwarded=0, bridge restarts=10, host restarts=10".into());
+        return Err(format!(
+            "M1: expected Ready=1, mute received=0/forwarded=0, bridge restarts={}, host restarts={}",
+            expected.bridge, expected.host
+        ));
     }
     let wakes = measured["streamed_wakes"]
         .as_array()
         .ok_or("M1: missing streamed wakes")?;
-    if wakes.len() != 22 {
-        return Err(format!("M1: expected 22 streamed wakes, observed {}", wakes.len()));
+    let total = WAKES_BEFORE_RESTARTS + expected.bridge + expected.host;
+    if u64::try_from(wakes.len()).ok() != Some(total) {
+        return Err(format!("M1: expected {total} streamed wakes, observed {}", wakes.len()));
     }
     let oracle = selectors::parse(&[
         json!("wyoming.run_started"),
@@ -79,6 +110,34 @@ pub fn check(world: &World, measured: &Value) -> Result<(), String> {
 mod tests {
     use super::super::super::trace::Trace;
     use super::*;
+
+    const TEN: Restarts = Restarts { bridge: 10, host: 10 };
+
+    #[test]
+    fn sim_runs_three_cycles_of_each_m1_restart_step_and_the_scenario_keeps_ten() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/scenarios/m1-hassmic-bridge.yaml"
+        );
+        let scenario = crate::lab_validate::load(path).unwrap();
+        let declared: Vec<_> = scenario["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|step| step["restart"]["count"].as_u64())
+            .collect();
+        assert_eq!(declared, [10, 10]);
+        assert_eq!(Restarts::sim(&scenario), Restarts { bridge: 3, host: 3 });
+        assert_eq!([0, 1, 3, 10].map(super::super::restart::sim_cycles), [0, 1, 3, 3]);
+    }
+
+    #[test]
+    fn check_expects_the_cycles_it_is_given() {
+        let world = observed();
+        let measured = collect(&world);
+        let error = check(&world, &measured, Restarts { bridge: 3, host: 3 }).unwrap_err();
+        assert!(error.contains("bridge restarts=3, host restarts=3"), "{error}");
+    }
 
     fn observed() -> World {
         let mut world = World::default();
@@ -126,7 +185,7 @@ mod tests {
     fn aggregate_keeps_reused_run_ids_separate_and_requires_every_restart_wake() {
         let mut world = observed();
         let measured = collect(&world);
-        assert_eq!(check(&world, &measured), Ok(()));
+        assert_eq!(check(&world, &measured, TEN), Ok(()));
         assert_eq!(measured["streamed_wakes"].as_array().unwrap().len(), 22);
         assert_eq!(measured["bridge_restarts"], 10);
         assert_eq!(measured["hassmic_host_restarts"], 10);
@@ -137,11 +196,11 @@ mod tests {
         assert_eq!(world.records(2)[1]["run_id"], "run-1");
         assert_eq!(world.records(3)[1]["run_id"], "run-1");
         world.trace.records[1]["count"] = json!(9);
-        assert!(check(&world, &collect(&world)).unwrap_err().contains("observed 0"));
+        assert!(check(&world, &collect(&world), TEN).unwrap_err().contains("observed 0"));
         world.trace.records[1]["count"] = json!(10);
         world.restarts[1] = world.restarts[0].clone();
         assert!(
-            check(&world, &collect(&world))
+            check(&world, &collect(&world), TEN)
                 .unwrap_err()
                 .contains("own complete streamed wake")
         );
@@ -158,13 +217,17 @@ mod tests {
             .unwrap()
             .remove("received_frames");
         assert_eq!(collect(&world)["mute_status"], "fail");
-        assert!(check(&world, &collect(&world)).is_err());
+        assert!(check(&world, &collect(&world), TEN).is_err());
         world.history[0].records.last_mut().unwrap()["received_frames"] = json!(0);
         world.history[2].records.swap(0, 2);
-        assert!(check(&world, &collect(&world)).unwrap_err().contains("order"));
+        assert!(check(&world, &collect(&world), TEN).unwrap_err().contains("order"));
         world.history[2].records.clear();
         assert_eq!(collect(&world)["streamed_wakes"].as_array().unwrap().len(), 21);
-        assert!(check(&world, &collect(&world)).unwrap_err().contains("observed 21"));
+        assert!(
+            check(&world, &collect(&world), TEN)
+                .unwrap_err()
+                .contains("observed 21")
+        );
     }
 
     #[test]
@@ -174,19 +237,19 @@ mod tests {
         // Missing evidence alone must fail; only an explicit unavailable
         // observation can classify the mute segment as blocked.
         assert_eq!(collect(&world)["mute_status"], "fail");
-        assert!(check(&world, &collect(&world)).is_err());
+        assert!(check(&world, &collect(&world), TEN).is_err());
         world.mute_blocked = true;
         let measured = collect(&world);
         assert_eq!(measured["mute_status"], "blocked");
         assert!(measured.get("mute_window").is_none());
-        assert_eq!(check(&world, &measured), Ok(()));
+        assert_eq!(check(&world, &measured, TEN), Ok(()));
         assert_eq!(measured["bridge_restarts"], 10);
         assert_eq!(measured["hassmic_host_restarts"], 10);
         world.trace.records[1]["count"] = json!(9);
-        assert!(check(&world, &collect(&world)).is_err());
+        assert!(check(&world, &collect(&world), TEN).is_err());
         world.trace.records[1]["count"] = json!(10);
         world.restarts.pop();
-        assert!(check(&world, &collect(&world)).is_err());
+        assert!(check(&world, &collect(&world), TEN).is_err());
         // Late faulty evidence cannot hide behind an earlier timeout.
         world
             .trace

@@ -27,7 +27,7 @@ pub struct Sim<'a> {
     expectations: Vec<(usize, Vec<selectors::Selector>, Option<String>, u64)>,
     budgets: Vec<(usize, String, f64, Option<String>, u64)>,
     deadline: tokio::time::Instant,
-    m1: bool,
+    m1: Option<production::report::Restarts>,
     wifi: bool,
     mute: production::mute::Probe,
 }
@@ -45,7 +45,10 @@ impl<'a> Sim<'a> {
             .filter_map(|path| crate::lab_validate::load(path).ok())
             .collect();
         Ok(Self {
-            m1: scenarios.iter().any(|s| s["id"] == "m1-hassmic-bridge"),
+            m1: scenarios
+                .iter()
+                .find(|s| s["id"] == "m1-hassmic-bridge")
+                .map(production::report::Restarts::sim),
             wifi: scenarios.iter().any(|s| s["id"] == production::wifi::ID),
             deadline: tokio::time::Instant::now() + run_budget(&scenarios),
             options,
@@ -82,7 +85,7 @@ impl<'a> Sim<'a> {
                     let result = observe_wifi(&mut self.world, action).await?;
                     return production::wifi::record(artifacts, action, result);
                 }
-                if self.m1 && (self.mute.skipped(step) || self.mute.observe(&mut self.world, step).await?) {
+                if self.m1.is_some() && (self.mute.skipped(step) || self.mute.observe(&mut self.world, step).await?) {
                     return Ok(());
                 }
                 execute_step(&mut self.world, step, self.options, &artifacts.root).await?;
@@ -151,7 +154,7 @@ async fn execute_step(world: &mut World, step: &Step, options: &Options, root: &
             production::restart::group(
                 world,
                 process,
-                *count,
+                production::restart::sim_cycles(*count),
                 path,
                 options.bridge.as_deref().ok_or("sim: missing bridge")?,
                 root,
@@ -250,7 +253,7 @@ impl Driver for Sim<'_> {
             let diagnostics = self.runtime.block_on(self.world.failure_diagnostics());
             return Err(format!("{error}; {diagnostics}"));
         }
-        if self.m1 && self.mute.skipped(step) {
+        if self.m1.is_some() && self.mute.skipped(step) {
             artifacts
                 .blocked
                 .insert(format!("step_{index}"), production::mute::LIMITATION.into());
@@ -315,9 +318,11 @@ impl Driver for Sim<'_> {
                 failures.push("Wi-Fi: expected zero password matches across private trace and logs".into());
             }
         }
-        if self.m1 && self.world.initial_ready.is_some() {
+        if let Some(expected) = self.m1
+            && self.world.initial_ready.is_some()
+        {
             let m1 = production::report::collect(&self.world);
-            let checked = production::report::check(&self.world, &m1);
+            let checked = production::report::check(&self.world, &m1, expected);
             artifacts
                 .checks
                 .insert("m1_counts".into(), checked.is_ok() && m1["mute_status"] == "pass");
@@ -333,10 +338,9 @@ impl Driver for Sim<'_> {
 }
 
 /// The deadline for a whole sim run: a base for the scenario's ordinary steps
-/// plus one allowance per declared restart cycle. A cycle stops a process,
-/// starts it, re-admits it and completes a wake, about 4.5 s on a quiet host
-/// and up to 6 s on a hosted runner; M1 declares twenty of them, so a fixed
-/// 120 s left it with almost no headroom there.
+/// plus one allowance per restart cycle the sim driver runs. A cycle stops a
+/// process, starts it, re-admits it and completes a wake, about 4.5 s on a quiet
+/// host and up to 6 s on a hosted runner.
 pub(super) fn run_budget(scenarios: &[Value]) -> Duration {
     const BASE: Duration = Duration::from_secs(120);
     const PER_RESTART: Duration = Duration::from_secs(10);
@@ -345,6 +349,7 @@ pub(super) fn run_budget(scenarios: &[Value]) -> Duration {
         .filter_map(|scenario| scenario["steps"].as_array())
         .flatten()
         .filter_map(|step| step["restart"]["count"].as_u64())
+        .map(production::restart::sim_cycles)
         .sum();
     BASE.saturating_add(PER_RESTART.saturating_mul(u32::try_from(cycles).unwrap_or(u32::MAX)))
 }

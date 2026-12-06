@@ -2,12 +2,17 @@
 mod commands;
 pub(crate) use commands::refusal;
 pub(crate) mod remote_start;
+#[path = "pairing/route.rs"]
+mod route;
 #[path = "pairing/sign_in.rs"]
 mod sign_in;
 mod snapshot;
 pub(crate) use snapshot::OwnCamera;
 #[cfg(test)]
 pub(crate) use snapshot::own_tests;
+#[path = "screen/commands.rs"]
+mod screen;
+pub(crate) use screen::ScreenCommands;
 #[path = "speaker/control.rs"]
 mod speaker;
 #[cfg(test)]
@@ -18,6 +23,7 @@ pub(crate) mod voice;
 use crate::bridge_mcp::Grant;
 use echo_config::{BridgeConfig, McpAuth};
 use echo_contracts::endpoint::InstallRequest;
+use echo_core_api::Backoff;
 use echo_mcp_auth::{AuthError, EndpointExchange, EndpointRegistration, EndpointTokenSource, ExchangeError};
 use portos_device::{Attempts, auth_reason};
 use std::{
@@ -31,6 +37,8 @@ use transport::{REQUEST_TIMEOUT, Transport};
 
 /// Route read-back retries: Port OS discovers the paired route asynchronously.
 const DISCOVERY_DELAYS: [u64; 6] = [0, 5, 30, 120, 600, 1800];
+/// A failing exchange is sent again after 1 s, doubling to a one-minute cap.
+const EXCHANGE_BACKOFF: Backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
 
 pub(crate) const UNAVAILABLE: &str = "Port OS endpoint connection is unavailable.";
 
@@ -110,6 +118,11 @@ impl Runtime {
     #[cfg(target_os = "android")]
     pub(crate) fn bind_camera(&mut self, exchange: echo_screen_server::Camera, id: String) {
         self.transport.camera.source = Some(Arc::new(snapshot::NativeCamera::new(exchange, id)));
+    }
+
+    /// Answer the screen's generative-ui and expression commands with these owners.
+    pub(crate) fn bind_screen(&mut self, screen: ScreenCommands) {
+        self.transport.screen = screen;
     }
 
     /// The endpoint runtime for this configuration, or the fixed reason it has none.
@@ -279,6 +292,11 @@ impl Runtime {
         let owner = sign_in::linked_owner(current_grant, &self.api_base, &self.status, trace).await;
         let pairing = owner.pairing().await.ok_or(AuthError::RelinkRequired)?;
         self.bound.set(sign_in::Since::SignIn(Some(pairing.clone())));
+        let record = route::RouteRecord::open(&self.home)?;
+        self.own.send_replace(None);
+        if let Some(status) = route::migrate(&record, store, &pairing, trace).await? {
+            return Ok(status);
+        }
         let tokens = owner.endpoint_grant(&self.api_base)?;
         if let Some(status) = self.exchange_pending(name, &pairing, store, &owner, &tokens).await? {
             return Ok(status);
@@ -288,9 +306,14 @@ impl Runtime {
         // Only a refresh after pairing mints tokens with the auth-link claim.
         tokens.refresh_installation().await?;
         let device_id = store.device_id().await;
+        let declared = transport::Declared {
+            auth_link: &install.auth_link_id,
+            device_name: &install.device_name,
+            record: &record,
+        };
         let serve = self
             .transport
-            .serve(&install.auth_link_id, &device_id, &tokens, &self.status);
+            .serve(&install.auth_link_id, &device_id, &declared, &tokens, &self.status);
         tokio::pin!(serve);
         if install.endpoint_id.is_none() {
             tokio::select! {
@@ -315,6 +338,7 @@ impl Runtime {
     ) -> Result<Option<Status>, AuthError> {
         let trace = self.transport.trace.as_ref();
         let mut failures = Attempts::default();
+        let mut backoff = EXCHANGE_BACKOFF;
         // A pending request may refer to the previous name. An accepted rename
         // follows that checkpoint rather than altering the old key's body.
         while let Some(exchange) = store.exchange(name, pairing).await? {
@@ -345,7 +369,7 @@ impl Runtime {
                 return Ok(Some(if relink { Status::Relink } else { Status::Unavailable }));
             }
             self.status.send_replace(Status::Unavailable);
-            sleep(failures.backoff()).await;
+            sleep(backoff.next_delay()).await;
         }
         self.status.send_replace(Status::Connecting);
         Ok(None)
@@ -387,11 +411,8 @@ impl Runtime {
                 Err(_) => break,
             }
         }
-        note(
-            self.transport.trace.as_ref(),
-            "endpoint.route",
-            serde_json::json!({ "result": result }),
-        );
+        let fields = serde_json::json!({ "result": result });
+        note(self.transport.trace.as_ref(), "endpoint.route", fields);
     }
 }
 
@@ -409,11 +430,8 @@ async fn observe(mut status: watch::Receiver<Status>, trace: Option<crate::bridg
     while status.changed().await.is_ok() {
         let now = status.borrow_and_update().clone();
         if now != last {
-            note(
-                trace.as_ref(),
-                "endpoint.status",
-                serde_json::json!({ "status": now.name() }),
-            );
+            let fields = serde_json::json!({ "status": now.name() });
+            note(trace.as_ref(), "endpoint.status", fields);
             last = now;
         }
     }
@@ -456,4 +474,25 @@ fn endpoint_api(config: &BridgeConfig) -> Option<String> {
         .filter(|server| server.auth == McpAuth::PortosDeviceCode)?;
     let resource = reqwest::Url::parse(&server.url).ok()?;
     (resource.scheme() == "https").then(|| resource.origin().ascii_serialization())
+}
+
+#[cfg(test)]
+mod exchange_schedule {
+    /// A failing exchange waits 1 s, doubling to a one-minute cap for as long
+    /// as it fails: the schedule `Attempts::backoff` gave before A7.
+    #[test]
+    fn exchange_retry_waits_one_second_doubling_to_a_minute() {
+        let mut failures = super::Attempts::default();
+        let mut backoff = super::EXCHANGE_BACKOFF;
+        let delays: Vec<_> = (0..200)
+            .map(|_| {
+                failures.failed("server_error");
+                let delay = backoff.next_delay();
+                assert_eq!(delay, failures.backoff());
+                delay.as_secs()
+            })
+            .collect();
+        assert_eq!(delays[..8], [1, 2, 4, 8, 16, 32, 60, 60]);
+        assert!(delays[8..].iter().all(|&delay| delay == 60));
+    }
 }

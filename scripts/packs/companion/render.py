@@ -26,8 +26,10 @@ BOB = 10
 # rectangle (x, y, w, h), so they register with each other; the renderer only
 # places, grades, sequences and cross-fades them.
 MASTER = (0, 6, 1024, 1530)
+# The show_emotion faces, each one generated edit played once (emotes.py).
+EMOTES = ("happy", "sad", "angry", "surprised", "laughing", "love", "confused", "sleepy", "wink")
 VARIANTS = ("mouth-half", "mouth-open", "blink", "listening", "connecting",
-            "thinking", "error", "happy", "setup", "approval")
+            "thinking", "error", *EMOTES, "setup", "approval")
 # An edit redraws the whole picture, so its hair, clothes and outlines sit a
 # little off the master's. While she speaks the mouth shape changes every few
 # frames, and that drift would flicker over her whole body. A mouth frame is
@@ -81,7 +83,7 @@ IDLE_STEP = FPS // IDLE_FPS
 # long as a card pose's, so it too is replayed only every ten seconds.
 FRAMES = {"idle": IDLE_LENGTH // IDLE_STEP, "connecting": 150, "listening": 240, "thinking": 240,
           "speaking": 100, "muted": 300, "setup": 60, "setup-enter": 16, "approval": 300,
-          "error": 300, "happy": 45}
+          "error": 300, **dict.fromkeys(EMOTES, 45)}
 TRANSITION = 10
 # A state pose is still between the cross-fades at its ends, and a card pose
 # is still throughout, yet the display decodes and redraws every frame it is
@@ -391,7 +393,7 @@ def timeline(role, frames):
         phase = index / (length - 1)
         if role == "muted":
             yield frames["neutral"]
-        elif role == "happy":
+        elif role in EMOTES:
             yield shift(frames[role], 0, -round(8 * math.sin(math.pi * phase) ** 2))
         elif role == "setup-enter":
             yield frames["setup"]

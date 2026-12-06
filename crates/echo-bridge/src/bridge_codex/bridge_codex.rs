@@ -7,6 +7,9 @@ mod call_media;
 mod call_text;
 mod call_tools;
 pub use call_audio::{CaptureAudio, ReplyAudio};
+use call_events::live_history;
+pub(crate) use call_events::rpc_error;
+pub(crate) use call_host::{CURATED_APPS, config_edits};
 pub use call_host::{HostOptions, with_host, with_host_options};
 pub(crate) use call_media::RetainedCall;
 pub use call_media::{MediaCall, MediaEvent};
@@ -22,7 +25,7 @@ mod call_turn_tests;
 
 use crate::Error;
 use echo_codex::{
-    DynamicTool, ThreadSettings,
+    DynamicTool,
     codex_io::RpcIo,
     codex_protocol::{Message, RealtimeStart, RequestId, ThreadStartResult, ToolCall, ToolResult, TurnInterrupt},
     codex_rpc::RpcError,
@@ -63,14 +66,21 @@ pub enum Event {
     SpeechStarted,
     SpeechStopped,
     Session(SessionRequest),
+    /// Codex ended the connection sign-in routed by `MediaCall::await_login`.
+    ConnectLogin {
+        name: String,
+        success: bool,
+    },
+    /// The reply to `MediaCall::begin_connection_request`.
+    ConnectionReply(Result<serde_json::Value, Error>),
     Closed,
     Other,
 }
 
 /// Call media and thread profile; admission consumes the zone as instruction text.
+/// No voice: the app server applies the signed-in account's own (owner, 2026-12-04).
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
-    pub voice: Option<&'a str>,
     /// The delegated thread's base instructions; never sent as the Live prompt.
     pub instructions: &'a str,
     /// The GPT-Live prompt; never sent as the delegated base instructions.
@@ -80,6 +90,9 @@ pub struct Options<'a> {
     pub speed: echo_config::DelegateSpeed,
     pub time_zone: Option<&'a str>,
     pub web_search: echo_config::WebSearch,
+    /// The exec role's workspace: Codex's shell and file tools run there. `None` keeps them off.
+    pub exec_cwd: Option<&'a str>,
+    pub connections: Option<&'a echo_config::BridgeConfig>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -104,10 +117,13 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     interrupted: Option<TurnInterrupt>,
     /// A screen action's appended text whose reply `next` still reads.
     queued_text: Option<(RequestId, Instant)>,
+    /// The connections owner's request and awaited login (`call_text/owned.rs`).
+    owned: call_text::Owned,
     handoffs: std::collections::HashSet<String>,
     answered: Option<String>,
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
     setup_trace: Option<crate::bridge_trace::Trace>,
+    first_text: Option<String>,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
@@ -121,10 +137,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             interrupt: None,
             interrupted: None,
             queued_text: None,
+            owned: call_text::Owned::default(),
             handoffs: std::collections::HashSet::new(),
             answered: None,
             tool_trace: None,
             setup_trace: None,
+            first_text: None,
         }
     }
 
@@ -187,8 +205,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
     }
 
     async fn prepare_thread(&mut self, options: &Options<'_>, tools: Vec<DynamicTool>) -> Result<(), Error> {
-        let mut params = serde_json::to_value(ThreadSettings::new(tools).with_web_search(options.web_search.as_str()))
-            .map_err(|_| Error::Decode)?;
+        let settings = call_host::thread_settings(self.io, options, tools, self.tool_trace.as_mut()).await?;
+        let mut params =
+            serde_json::to_value(settings.with_exec_environment(options.exec_cwd)).map_err(|_| Error::Decode)?;
         params["baseInstructions"] = options.instructions.into();
         if let Some(model) = options.model {
             params["model"] = model.into();
@@ -209,6 +228,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         }
         // The downgrade note is advisory: a trace failure never fails the call.
         let _ = self.record_tier(requested, response.service_tier.as_deref());
+        if options.exec_cwd.is_some() {
+            echo_codex::use_external_sandbox(self.io, &thread)
+                .await
+                .map_err(rpc_error)?;
+        }
         self.thread = Some(thread);
         self.time_zone = options.time_zone.map(str::to_owned);
         Ok(())
@@ -237,12 +261,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
     async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
         let thread = self.thread.as_deref().ok_or(Error::Input)?;
         let mut params = serde_json::to_value(RealtimeStart::new(thread, offer)).map_err(|_| Error::Decode)?;
-        let (voice, voice_listed) = call_host::admitted_voice(options.voice, self.setup_trace.as_mut())?;
-        if let Some(voice) = voice {
-            params["voice"] = voice.into();
-        }
         params["prompt"] = options.prompt.into();
-        if let Some(items) = live_history(options.prompt) {
+        if let Some(items) = live_history(options.prompt, self.first_text.as_deref()) {
             params["initialItems"] = items;
         }
         let request = self
@@ -251,11 +271,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             .map_err(rpc_error)?;
         self.io.flush().await.map_err(rpc_error)?;
         if let Some(trace) = &mut self.setup_trace {
-            trace.record(
-                "call.realtime_start_sent",
-                None,
-                json!({"voice":params["voice"].as_str().unwrap_or("omitted"),"voice_listed":voice_listed}),
-            )?;
+            trace.record("call.realtime_start_sent", None, json!({"voice_source":"account"}))?;
         }
         self.io.wait_reply(&request).await.map_err(rpc_error)?;
         let answer = self.answer().await?;
@@ -331,10 +347,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         if let Some(event) = self.early.pop_front() {
             return Ok(event);
         }
-        let read = if self.queued_text.is_some() {
-            Box::pin(self.next_message()).await
-        } else {
-            self.io.next_event().await
+        let read = match Box::pin(self.next_owned()).await {
+            Ok(read) => read,
+            Err(reply) => return Ok(*reply),
         };
         let result = match read {
             Ok(message) => self.project(message),
@@ -447,7 +462,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         .unwrap_or(Err(Error::Deadline));
         self.early.clear();
         let interrupt = self.interrupt.take().map(|(id, ..)| id);
-        for id in [interrupt, self.queued_text.take().map(|(id, _)| id)]
+        let owned = self.owned.request.take().map(|(id, _)| id);
+        for id in [interrupt, self.queued_text.take().map(|(id, _)| id), owned]
             .into_iter()
             .flatten()
         {
@@ -471,6 +487,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         self.interrupt = None;
         self.interrupted = None;
         self.queued_text = None;
+        self.owned = call_text::Owned::default();
     }
 }
 
@@ -480,20 +497,4 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Drop for Call<'_, R, W> {
             self.io.close(RpcError::Disconnected);
         }
     }
-}
-
-pub(crate) fn rpc_error(error: RpcError) -> Error {
-    match error {
-        RpcError::Deadline => Error::Deadline,
-        RpcError::Malformed => Error::Decode,
-        _ => Error::Unavailable,
-    }
-}
-
-/// The chatgpt call route was measured to drop session `instructions` on v3
-/// calls, so the prompt also opens the Live history as a developer item. The
-/// pin refuses an item past 8192 estimated tokens (four bytes each); a longer
-/// prompt is sent as `prompt` only.
-fn live_history(prompt: &str) -> Option<serde_json::Value> {
-    (!prompt.is_empty() && prompt.len() <= 32_768).then(|| json!([{"role": "developer", "text": prompt}]))
 }

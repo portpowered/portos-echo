@@ -1,0 +1,72 @@
+Why: owner decision 2026-12-05 ("Patch web.run (A)"). The delegated model is
+gpt-6.2-sol, and the bridge declares `web` as a direct-only namespace because
+the Echo has no code-mode host. The catalog lists `literature_search_query`
+for gpt-6.2-sol, so web.run carries that field, and the backend refuses that
+direct declaration with HTTP 400 "web.run is reserved". The same declaration
+without the field is accepted. Only a direct `web` namespace drops the field;
+Codex's own schema is otherwise unchanged, and a literature search call is
+then refused locally, as for a model without the capability. Applied by
+`prepare_source.py --embed` to the pinned release's embedded source only.
+
+diff --git a/codex-rs/ext/web-search/src/extension.rs b/codex-rs/ext/web-search/src/extension.rs
+--- a/codex-rs/ext/web-search/src/extension.rs
++++ b/codex-rs/ext/web-search/src/extension.rs
+@@ -27,6 +27,7 @@ use codex_protocol::config_types::WebSearchMode;
+ use codex_protocol::openai_models::ModelInfo;
+ 
+ use crate::schema::LITERATURE_SEARCH_QUERY;
++use crate::tool::WEB_NAMESPACE;
+ use crate::tool::WebSearchTool;
+ 
+ #[derive(Clone)]
+@@ -37,6 +38,8 @@ struct WebSearchExtension {
+ #[derive(Clone)]
+ struct WebSearchExtensionConfig {
+     provider_supports_search: bool,
++    /// `web` is a direct-only namespace: `web.run` is declared directly, not through code mode.
++    direct_web: bool,
+     http_client_factory: HttpClientFactory,
+     provider: ModelProviderInfo,
+     settings: SearchSettings,
+@@ -48,6 +51,11 @@ impl From<&Config> for WebSearchExtensionConfig {
+             provider_supports_search: config.model_provider.is_openai()
+                 || config.model_provider.uses_openai_actor_authorization()
+                 || config.model_provider.supports_standalone_web_search,
++            direct_web: config
++                .code_mode
++                .direct_only_tool_namespaces
++                .iter()
++                .any(|namespace| namespace == WEB_NAMESPACE),
+             http_client_factory: config.http_client_factory(),
+             provider: config.model_provider.clone(),
+             settings: search_settings(config),
+@@ -153,12 +161,15 @@ impl ToolContributor for WebSearchExtension {
+                 external_web_access: Some(external_web_access_for_mode(*mode)),
+                 ..config.settings.clone()
+             },
+-            supports_literature_search: step_store.get::<ModelInfo>().is_some_and(|model| {
+-                model
+-                    .experimental_supported_tools
+-                    .iter()
+-                    .any(|tool| tool == LITERATURE_SEARCH_QUERY)
+-            }),
++            // The backend refuses a direct `web.run` declaration that carries
++            // `literature_search_query` (HTTP 400 "web.run is reserved").
++            supports_literature_search: !config.direct_web
++                && step_store.get::<ModelInfo>().is_some_and(|model| {
++                    model
++                        .experimental_supported_tools
++                        .iter()
++                        .any(|tool| tool == LITERATURE_SEARCH_QUERY)
++                }),
+             originator: thread_store
+                 .get::<ThreadOriginator>()
+                 .map(|originator| originator.0.clone()),
+@@ -236,6 +247,7 @@ mod tests {
+         step_store.insert(WebSearchMode::Cached);
+         thread_store.insert(WebSearchExtensionConfig {
+             provider_supports_search: true,
++            direct_web: false,
+             http_client_factory: HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+             provider: ModelProviderInfo::create_openai_provider(/*base_url*/ None),
+             settings: Default::default(),

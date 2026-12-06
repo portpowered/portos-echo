@@ -9,8 +9,10 @@ import tarfile
 import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
+from dots_clips import FACES, FPS as DOTS_FPS, clips as dots_clips
+from dots_faces import render as dots_render
 
-VERSIONS = {"dots": "1.4.0", "voice-orb": "1.3.0", "meta-muse": "1.2.0", "grok-bot": "1.2.0"}
+VERSIONS = {"dots": "1.6.0", "voice-orb": "1.4.0", "meta-muse": "1.3.0", "grok-bot": "1.3.0"}
 # clock top %, date top %, clock size, weight, color, date size and color.
 CLOCKS = {
     "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
@@ -22,26 +24,42 @@ STATES = ("idle", "listening", "connecting", "thinking", "speaking", "setup", "a
 SYLLABLES = ("closed", "half", "a", "open", "e", "closed", "u", "o", "half", "i", "closed", "half")
 
 
-def clip(folder, state, draw):
-    held = state in CARD or state == "muted"
-    # One idle gesture over two seconds, then ten seconds in the neutral pose.
-    idle = state == "idle"
-    frames = 18 if idle else (3 if held else 24)
-    pixels = bytearray()
-    for i in range(frames):
-        phase = math.tau*(min(i, 16) % 16)/16 if idle else math.tau*i/frames
-        shape = SYLLABLES[i//2] if state == "speaking" else "closed"
-        pixels.extend(draw(state, phase, shape).tobytes())
+def encode(folder, name, images, mode, fps=8, held=False):
+    pixels = b"".join(image.tobytes() for image in images)
     for ext, codec in (("webm", ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "26"]),
                        ("mp4", ["-c:v", "libx264", "-bf", "0", "-crf", "18", "-movflags", "+faststart"])):
         timing = ["-vf", "setpts=if(eq(N\\,2)\\,79\\,N)", "-fps_mode", "vfr"] if held else []
-        if idle:
-            timing = ["-vf", r"setpts=if(eq(N\,17)\,95\,N)", "-fps_mode", "vfr"]
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pixel_format", "rgb24",
-                        "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", "8", "-i", "pipe:0",
+                        "-video_size", f"{SIZE[0]}x{SIZE[1]}", "-framerate", str(fps), "-i", "pipe:0",
                         *timing, "-an", "-threads", "2", *codec, "-pix_fmt", "yuv420p",
-                        str(folder/f"{state}.{ext}")], input=pixels, check=True)
-    return {"mode": "once" if state == "happy" else "loop", "mp4": state+".mp4", "webm": state+".webm"}
+                        str(folder/f"{name}.{ext}")], input=pixels, check=True)
+    return {"mode": mode, "mp4": name+".mp4", "webm": name+".webm"}
+
+
+def clip(folder, state, draw):
+    held = state in CARD or state == "muted"
+    # Idle spans one breath. Waking opens the eyes once on connection.
+    idle = state == "idle"
+    frames = 40 if idle else (4 if state == "waking" else (3 if held else 24))
+    images = []
+    for i in range(frames):
+        phase = i/(frames-1) if state == "waking" else math.tau*i/frames
+        shape = SYLLABLES[i//2] if state == "speaking" else "closed"
+        images.append(draw(state, phase, shape))
+    return encode(folder, state, images, "once" if state in ("happy", "waking") else "loop", held=held)
+
+
+def dots_faces(folder, character):
+    """Dots' ten faces, its awake idle and its thinking state: 12 fps clips that leave and return to rest."""
+    poses = dots_clips()
+    draw = {name: [dots_render(pose) for pose in frames] for name, frames in poses.items()}
+    character["emotes"] = {face: encode(folder, f"face-{face}", draw[face], "once", DOTS_FPS) for face in FACES}
+    character["states"]["wake"] = {"clip": encode(folder, "wake", draw["wake"], "loop", DOTS_FPS)}
+    character["states"]["thinking"] = {
+        "enter": encode(folder, "thinking-in", draw["thinking-in"], "once", DOTS_FPS),
+        "clip": encode(folder, "thinking-loop", draw["thinking-loop"], "loop", DOTS_FPS),
+        "exit": encode(folder, "thinking-out", draw["thinking-out"], "once", DOTS_FPS),
+    }
 
 
 def build(out, name, draw):
@@ -52,9 +70,15 @@ def build(out, name, draw):
             file = "rest.png" if shape == "closed" else f"{shape}.webp"
             mouth[shape] = file
             draw("rest", 0, shape).save(folder/file, **({"lossless": True} if shape != "closed" else {}))
-        clips = {state: clip(folder, state, draw) for state in STATES}
-        character = {"rest": "rest.png", "mouth": mouth, "emotes": {"happy": clips.pop("happy")},
+        # Dots draws its faces and thinking state from dots_clips.py instead.
+        drawn = [state for state in STATES if name != "dots" or state not in ("happy", "thinking")]
+        clips = {state: clip(folder, state, draw) for state in drawn}
+        emotes = {"happy": clips.pop("happy")} if "happy" in clips else {}
+        character = {"rest": "rest.png", "mouth": mouth, "emotes": emotes,
                      "states": {state: {"clip": value} for state, value in clips.items()}}
+        character["states"]["connecting"]["enter"] = clip(folder, "waking", draw)
+        if name == "dots":
+            dots_faces(folder, character)
         clock_y, date_y, size, weight, color, date_size, date_color = CLOCKS[name]
         layout = {"safe_area": {"x": 0, "y": 0, "width": 100, "height": 100},
                   "stage": {"anchor": {"x": 50, "y": 50}, "scale": 2, "background": "#101827"},

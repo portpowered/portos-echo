@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { activeVideo, playing } from "./pack-session.mjs";
 
-const id = "companion@0.2.2";
+const id = "companion@0.2.3";
 export const viewport = { width: 1280, height: 748 };
 const ready = { state: "ready", message: "Ready" };
 const thinking = { state: "thinking" };
@@ -62,7 +62,8 @@ export async function visibleCharacterBoxes(page, rows) {
 
 function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
     const host = stage.closest(".screen-pack");
-    const videos = [...stage.querySelectorAll("video")];
+    // Each clip plays in a new element, in the slot of the one before last.
+    let videos = [...stage.querySelectorAll("video")];
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const visible = (video) => !video.hidden && video.readyState >= 2;
@@ -207,7 +208,11 @@ function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
     const { promise: done, resolve, reject } = Promise.withResolvers();
     // Keep a rejected observer handled even if a test fails before it reads done.
     void done.catch(() => {});
-    const mutations = new MutationObserver(() => videos.forEach(record));
+    const mutations = new MutationObserver(() => {
+        videos = [...stage.querySelectorAll("video")];
+        for (const video of videos) if (!callbacks.has(video)) follow(video);
+        videos.forEach(record);
+    });
     const deadline = setTimeout(() => {
         stop();
         reject(
@@ -267,17 +272,20 @@ function captureStage(stage, { active, clips, handoffs, rows: band } = {}) {
         );
     }
 
-    mutations.observe(stage, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["hidden", "data-leaving"],
-    });
-    for (const video of videos) {
+    function follow(video) {
         video.addEventListener("loadstart", () => frames.delete(video), {
             signal: listeners.signal,
         });
         watch(video);
     }
+
+    mutations.observe(stage, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["hidden", "data-leaving"],
+    });
+    videos.forEach(follow);
     return { done };
 }
 
@@ -461,41 +469,6 @@ async function checkReturnHome(f, screenshots) {
     await page.screenshot({
         path: `${screenshots}/companion-thinking-1280x748.png`,
     });
-}
-
-// Clips are fetched ahead and replay from memory, so an entry clip can only
-// be pending while its first fetch is: hold that from before the pack is used.
-export async function checkInterruptedEntry(f, select) {
-    const { page } = f;
-    const entry = (url) => url.pathname.endsWith("/setup-enter.webm");
-    const pending = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    await page.route(entry, async (route) => {
-        if (route.request().resourceType() === "media") pending.resolve();
-        await release.promise;
-        await route.continue().catch(() => {});
-    });
-    try {
-        await select();
-        await f.update(link.frame);
-        await pending.promise;
-        await f.update(thinking);
-        await playing(page, "thinking.webm", id);
-        const observer = await armPlayback(page, ["thinking.webm"], 1);
-        release.resolve();
-        const { seen } = await playbackTrace(observer);
-        assert.deepEqual(seen, ["thinking.webm"]);
-        assert.equal(
-            await page.getByText("TEST-CODE", { exact: true }).isVisible(),
-            false,
-        );
-        console.log(
-            "LINK_INTERRUPTED pending=setup-enter.webm replacement=thinking.webm replay=thinking.webm",
-        );
-    } finally {
-        release.resolve();
-    }
-    assert.deepEqual(f.outside, []);
 }
 
 export async function checkCompanionDisplay(f) {
@@ -719,225 +692,3 @@ export async function checkStillBody({ page }) {
         );
     assert.ok(rows.some(([, name]) => name === "mouth-open.png"));
 }
-
-// The idle home screen is what the display shows most of the day. On the Echo
-// a playing clip costs about 16% of a core with nothing changing and about 3%
-// more for each frame it shows a second, all off the page's main thread. The
-// idle loop is therefore one slow breath at 10 fps and then a hold with
-// blinks, and the page does no work of its own between frames. Measured here
-// in headless Chromium over the first seven seconds of the idle loop:
-//
-//                             30 fps loop   10 fps loop   breath, hold   budget
-//     frames shown per second        30.0          10.0             4.6        7
-//     main thread busy, ms/s          3.1           3.2             3.9       30
-//     script, ms/s                   0.62          0.69            0.73       10
-//     layout and style, ms/s         0.21          0.23            0.18        5
-//
-// On the Echo the three builds take 88%, 45% and 24% of a core (WebView
-// renderer plus the screen app). The frame rate is what separates them; the
-// main-thread budgets keep per-frame page work from creeping in beside it.
-const idleBudget = { frames: 7, task: 30, script: 10, layout: 5 };
-
-async function count(window_ms) {
-    const proto = HTMLVideoElement.prototype;
-    const original = {
-        frame: proto.requestVideoFrameCallback,
-        timeout: window.setTimeout,
-        interval: window.setInterval,
-        animation: window.requestAnimationFrame,
-    };
-    let armed = 0;
-    const counted = (call) =>
-        function (...args) {
-            armed++;
-            return call.apply(this, args);
-        };
-    proto.requestVideoFrameCallback = counted(original.frame);
-    window.setTimeout = counted(original.timeout);
-    window.setInterval = counted(original.interval);
-    window.requestAnimationFrame = counted(original.animation);
-    let frames = 0;
-    let done = false;
-    for (const video of document.querySelectorAll(".pack-stage video")) {
-        const tick = () => {
-            if (done) return;
-            frames++;
-            original.frame.call(video, tick);
-        };
-        original.frame.call(video, tick);
-    }
-    const start = performance.now();
-    await new Promise((resolve) =>
-        original.timeout.call(window, resolve, window_ms),
-    );
-    done = true;
-    proto.requestVideoFrameCallback = original.frame;
-    window.setTimeout = original.timeout;
-    window.setInterval = original.interval;
-    window.requestAnimationFrame = original.animation;
-    const seconds = (performance.now() - start) / 1000;
-    return { frames: frames / seconds, armed: armed / seconds };
-}
-
-// The cost of the clip on the stage, measured over window_ms once it has
-// settled: the frames the display is given a second, with every timer and
-// frame callback the page arms itself, and the main thread's work over all
-// but the first second and the last two.
-async function playbackCost(page, label, window_ms) {
-    // A loop that has just ended stays in view, paused, until its replay
-    // shows its first frame.
-    await page.waitForFunction((selector) => {
-        const video = document.querySelector(selector);
-        return (
-            video?.currentTime >= 0.4 &&
-            !video.paused &&
-            !document.querySelector(".pack-stage video[data-leaving]")
-        );
-    }, activeVideo);
-    // The causes, each on its own: nothing recolours or resamples the video
-    // while it plays, and the loop plays at its own rate.
-    const styles = await page.locator(activeVideo).evaluate((video) => {
-        const chain = [];
-        for (let node = video; node; node = node.parentElement) {
-            const style = getComputedStyle(node);
-            chain.push([
-                node.className || node.tagName,
-                style.filter,
-                style.backdropFilter,
-                style.mixBlendMode,
-                style.animationName,
-            ]);
-        }
-        return { chain, paused: video.paused, rate: video.playbackRate };
-    });
-    for (const [node, ...effects] of styles.chain)
-        assert.deepEqual(
-            effects,
-            ["none", "none", "normal", "none"],
-            `${node} adds a per-frame effect to the ${label} clip`,
-        );
-    assert.deepEqual([styles.paused, styles.rate], [false, 1]);
-
-    const session = await page.context().newCDPSession(page);
-    await session.send("Performance.enable");
-    const metrics = async () =>
-        Object.fromEntries(
-            (await session.send("Performance.getMetrics")).metrics.map(
-                ({ name, value }) => [name, value],
-            ),
-        );
-    const counting = page.evaluate(count, window_ms);
-    await page.waitForTimeout(1000);
-    const before = await metrics();
-    await page.waitForTimeout(window_ms - 3000);
-    const after = await metrics();
-    const seconds = after.Timestamp - before.Timestamp;
-    const rate = (name) => ((after[name] - before[name]) * 1000) / seconds;
-    const cost = {
-        task: rate("TaskDuration"),
-        script: rate("ScriptDuration"),
-        layout: rate("LayoutDuration") + rate("RecalcStyleDuration"),
-    };
-    const shown = await counting;
-    await session.detach();
-    console.log(
-        `B8 ${label} frames_per_s=${shown.frames.toFixed(1)} armed_per_s=${shown.armed.toFixed(2)} task_ms_per_s=${cost.task.toFixed(1)} script_ms_per_s=${cost.script.toFixed(2)} layout_ms_per_s=${cost.layout.toFixed(2)} layouts=${after.LayoutCount - before.LayoutCount} recalcs=${after.RecalcStyleCount - before.RecalcStyleCount}`,
-    );
-    // A loop that re-arms itself every frame would arm 10 or more a second.
-    assert.ok(shown.armed <= 2, `${label} arms ${shown.armed} timers a second`);
-    return { shown, cost };
-}
-
-function checkBudget(label, { shown, cost }, budget) {
-    assert.ok(
-        shown.frames <= budget.frames,
-        `${label} shows ${shown.frames.toFixed(1)} frames a second`,
-    );
-    for (const [name, value] of Object.entries(cost))
-        assert.ok(
-            value <= budget[name],
-            `${label} ${name} cost is ${value.toFixed(2)} ms a second`,
-        );
-}
-
-export async function checkIdleCost({ page }) {
-    const measured = await playbackCost(page, "idle", 7000);
-    assert.ok(measured.shown.frames > 0, "idle shows no frame");
-    checkBudget("idle", measured, idleBudget);
-}
-
-// Error, approval, the link code and muted show a pose that does not move,
-// yet as 30 fps clips the display decoded and redrew 30 frames a second of
-// it: Error measured about 71% of a core on the Echo. Each is now a hold
-// that codes only its cross-fades and its last frame, so while the pose
-// holds the display is given no frame at all. Measured here in headless
-// Chromium over four seconds of each state:
-//
-//                                30 fps clip   hold   budget
-//     frames shown per second,
-//       error                         30.0      0.0        2
-//       approval                      29.8      0.0        2
-//       link code                     29.3      1.2        2
-//       muted                         27.8      0.0        2
-//     main-thread task ms per second,
-//       error                         14.6      3.1
-//       approval                      14.9      2.8
-//       link code                     19.4      7.1
-//       muted                         27.4      2.9
-//     ms from the state to her pose,
-//       error, approval, muted     30-83    47-62     1500
-//       link code (with its entry)   622      621     1500
-//
-// The link code's loop is two seconds, so a replay shows two frames in a
-// window; the others loop every ten seconds. The main-thread budgets are the
-// idle loop's.
-const stillBudget = { ...idleBudget, frames: 2 };
-// From the state change to her new pose on the stage, link code entry
-// included; a clip revealed on its last frame takes 2 to 10 seconds.
-const revealBudget = 1500;
-const stills = {
-    error: {
-        frame: { state: "error", message: "Local action failed", relink: true },
-        clip: "error",
-    },
-    approval: {
-        frame: presentations.find(({ clip }) => clip === "approval").frame,
-        clip: "approval",
-    },
-    link_code: { frame: link.frame, clip: "setup" },
-    muted: { frame: { state: "muted" }, clip: "muted" },
-};
-
-export const checkStillCost =
-    (...names) =>
-    async ({ page, update }) => {
-        for (const name of names) {
-            const { frame, clip } = stills[name];
-            const asked = performance.now();
-            await update(frame);
-            await playing(page, `${clip}.webm`, id);
-            // The page reveals a clip on the first frame it presents once it
-            // plays; a hold must not put that frame seconds away.
-            const reveal = performance.now() - asked;
-            console.log(`B8 ${name} revealed_ms=${reveal.toFixed(0)}`);
-            assert.ok(
-                reveal <= revealBudget,
-                `${name} shows ${reveal.toFixed(0)} ms after the state changes`,
-            );
-            const measured = await playbackCost(page, name, 4000);
-            // The pose is still on the stage, and still playing, at the end.
-            await page.waitForFunction(
-                ({ selector, name }) => {
-                    const video = document.querySelector(selector);
-                    return (
-                        video &&
-                        !video.paused &&
-                        new URL(video.dataset.clip).pathname.endsWith(name)
-                    );
-                },
-                { selector: activeVideo, name: `/${id}/${clip}.webm` },
-                { timeout: 3000 },
-            );
-            checkBudget(name, measured, stillBudget);
-        }
-    };

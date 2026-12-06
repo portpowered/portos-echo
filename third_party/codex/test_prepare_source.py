@@ -57,11 +57,52 @@ TOOL_PLAN = (
     "    let mut code_mode_tool_names = BTreeMap::new();\n"
 )
 DECLARATION_SOURCES = {
-    "codex-rs/core/src/codex_thread.rs": "    /// Resolves the model selected for future turns\n",
+    "codex-rs/core/src/codex_thread.rs": (
+        "    /// Resolves the model selected for future turns\n"
+        "    pub async fn shutdown_and_wait(&self) -> CodexResult<()> {\n"
+        "        self.io.shutdown_and_wait().await\n    }\n"
+    ),
     "codex-rs/app-server/src/in_process.rs": "impl ThreadPermissionsReader {\n",
     "codex-rs/app-server-client/src/lib.rs":
         "    /// Reads effective permissions for a thread loaded in this embedded server.\n",
 }
+REALTIME_PATH = "codex-rs/core/src/realtime_conversation.rs"
+REALTIME = (
+    "    recovery_required: AtomicBool,\n"
+    "            recovery_required: AtomicBool::new(false),\n"
+    "    let prepared_start = match prepare_realtime_start(sess, params).await {\n"
+    "    if let Err(err) = handle_start_inner(sess, &sub_id, prepared_start).await {\n"
+)
+LINUX_PROBE_PATH = "os-info/src/linux/mod.rs"
+LINUX_PROBE = """mod file_release;
+mod lsb_release;
+use crate::{architecture, bitness, Info, Type};
+pub fn current_platform() -> Info {
+    let mut info = lsb_release::get()
+        .or_else(file_release::get)
+        .unwrap_or_else(|| Info::with_type(Type::Linux));
+    info.bitness = bitness::get();
+    info.architecture = architecture::get();
+    info
+}
+"""
+WEB_SEARCH_PATH = "codex-rs/ext/web-search/src/extension.rs"
+WEB_SEARCH_PATCH = "0004-direct-web-run-literature-search.patch"
+
+
+def hunk_images(patch):
+    """The patched file's hunks before and after, joined: the context git apply looks for."""
+    before, after = [], []
+    for hunk in patch.split("\n@@ ")[1:]:
+        for line in hunk.splitlines()[1:]:
+            if line[:1] in (" ", "-"):
+                before.append(line[1:])
+            if line[:1] in (" ", "+"):
+                after.append(line[1:])
+    return "\n".join(before) + "\n", "\n".join(after) + "\n"
+
+
+WEB_SEARCH, WEB_SEARCH_PATCHED = hunk_images((SCRIPT.parent / "patches" / WEB_SEARCH_PATCH).read_text())
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -75,6 +116,9 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/core/Cargo.toml": MANIFEST,
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
             TOOL_PLAN_PATH: TOOL_PLAN,
+            LINUX_PROBE_PATH: LINUX_PROBE,
+            REALTIME_PATH: REALTIME,
+            WEB_SEARCH_PATH: WEB_SEARCH,
             **DECLARATION_SOURCES,
         }
 
@@ -107,6 +151,43 @@ class PrepareSourceTests(unittest.TestCase):
         # A refusal leaves every later file as the release shipped it.
         self.assertEqual(self.read("codex-rs/exec-server/src/no_follow/unix.rs"),
                          self.files["codex-rs/exec-server/src/no_follow/unix.rs"])
+
+    def test_embedded_platform_probe_rejects_a_changed_anchor_before_preparing(self):
+        changed = LINUX_PROBE.replace("bitness::get()", "read_bitness()")
+        result = self.prepare("--embed", **{LINUX_PROBE_PATH: changed})
+        self.assert_refused(result, "os_info Linux platform probe anchor changed")
+        self.assertEqual(self.read(LINUX_PROBE_PATH), changed)
+
+    def test_realtime_shutdown_preparation_is_scoped_to_embedded_source(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertEqual(self.read(REALTIME_PATH), REALTIME)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertIn("self.session.conversation.echo_thread_shutdown.cancel();",
+                      self.read("codex-rs/core/src/codex_thread.rs"))
+        self.assertIn("prepared_start.attachment_control.token = shutdown.child_token();",
+                      self.read(REALTIME_PATH))
+
+    def test_realtime_shutdown_anchor_changes_stop_preparation(self):
+        changed = REALTIME.replace("recovery_required: AtomicBool", "recovery_required: bool")
+        self.assert_refused(self.prepare("--embed", **{REALTIME_PATH: changed}),
+                            "embedded realtime shutdown anchor must occur exactly once in core/src/realtime_conversation.rs")
+        self.assertEqual(self.read(REALTIME_PATH), changed)
+
+    def test_direct_web_run_patch_is_embedded_only(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH_PATCHED)
+        self.assertIn("supports_literature_search: !config.direct_web", WEB_SEARCH_PATCHED)
+
+    def test_a_moved_patch_context_stops_preparation_before_writing(self):
+        changed = WEB_SEARCH.replace("provider_supports_search: bool,", "provider_supports_search: Option<bool>,")
+        result = self.prepare("--embed", **{WEB_SEARCH_PATH: changed})
+        self.assert_refused(result, f"embedded patch {WEB_SEARCH_PATCH} does not apply")
+        self.assertEqual(self.read(WEB_SEARCH_PATH), changed)
+        self.assertEqual(self.read(REALTIME_PATH), REALTIME)
 
     def test_any_release_is_prepared_by_content(self):
         result = self.prepare()

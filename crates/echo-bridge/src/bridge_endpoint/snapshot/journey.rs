@@ -126,7 +126,14 @@ async fn assert_backoff(gateway: &mut Gateway) {
 }
 
 async fn text_and_snapshot(gateway: &Gateway, mock: &Mock, fixture: &mut Fixture) {
-    let opened = begin_text(gateway, mock, &mut fixture.app, "text", false, INITIAL_TEXT).await;
+    let opened = begin_text(
+        gateway,
+        mock,
+        &mut fixture.app,
+        ("text", false, INITIAL_TEXT),
+        Duration::ZERO,
+    )
+    .await;
     let session = opened["sessionId"].as_str().unwrap();
     send(
         gateway,
@@ -193,7 +200,7 @@ async fn unknown(gateway: &Gateway, id: &str) {
 fn attempts(mock: &Mock, id: &str) -> Vec<Request> {
     receipts(mock)
         .into_iter()
-        .filter(|request| request.json.as_ref().unwrap()["payload"]["requestId"] == id)
+        .filter(|request| request.correlation_token() == Some(id))
         .collect()
 }
 
@@ -260,10 +267,11 @@ fn report_count(mock: &Mock, state: &str) -> usize {
         .iter()
         .filter(|request| {
             request.json.as_ref().is_some_and(|body| {
-                body["header"]["name"] == "report-state"
+                let report = crate::bridge_endpoint::tests::projected(body);
+                body["header"]["name"] == "attribute-report"
                     && body["target"] == json!({"type":"ROUTE","value":DEVICE})
-                    && body["payload"]["assistant"] == json!({ "state": state })
-                    && body["payload"]["speaker"].is_null()
+                    && report["assistant"] == json!({ "state": state })
+                    && report["speaker"].is_null()
             })
         })
         .count()

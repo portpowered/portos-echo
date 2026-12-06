@@ -20,20 +20,6 @@ pub(super) struct Process {
 
 impl Process {
     pub(super) fn spawn(command: &mut Command) -> Self {
-        let environment: std::collections::HashMap<_, _> = command
-            .as_std()
-            .get_envs()
-            .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value.to_owned())))
-            .collect();
-        let trace = environment
-            .get(std::ffi::OsStr::new("ECHO_LAB_TRACE_PATH"))
-            .map(PathBuf::from);
-        let port = environment
-            .get(std::ffi::OsStr::new("ECHO_LAB_WYOMING_ADDR"))
-            .and_then(|address| address.to_str())
-            .and_then(|address| address.rsplit(':').next())
-            .and_then(|port| port.parse().ok());
-        let host_capture = port.and_then(diagnostics::Capture::host);
         let name = if Path::new(command.as_std().get_program())
             .file_stem()
             .is_some_and(|name| name == "echo-bridge")
@@ -64,9 +50,9 @@ impl Process {
             child,
             capture,
             stderr_task: Some(stderr_task),
-            trace,
-            port,
-            host_capture,
+            trace: None,
+            port: None,
+            host_capture: None,
             input,
             lines,
         }

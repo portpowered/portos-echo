@@ -12,8 +12,9 @@ status: accepted
 It reuses the locked `tokio`, `serde_json` and `thiserror` dependencies;
 tests reuse `tempfile`. No external package is introduced.
 
-Configured delegation mounts the existing `echo-delegation`, `echo-agent-loop`
-and `echo-mcp-client` crates. The header adapter reuses locked `reqwest` types;
+Configured delegation mounted the existing `echo-delegation`, `echo-agent-loop`
+and `echo-mcp-client` crates; `echo-agent-loop` was deleted in A5 and
+`echo-delegation` keeps only the Codex dispatcher. The header adapter reuses locked `reqwest` types;
 component tests reuse `echo-spoof-mcp`. These add dependency edges only, with no
 new locked package. The first configured MCP server is the selected host, with
 its existing exact tool allowlist. Bearer-file auth reads only its nominated,
@@ -83,19 +84,13 @@ fixed scratch and complete 20 ms Opus frames. Reply buffering is bounded and
 evicts oldest frames. The local health listener accepts one bounded request
 at a time, with a deadline. Trace records contain fixed categories and counters.
 
-Lab mode validates all three existing lab inputs before dialing and uses only
-synthetic credentials. The echo adapter completes after ten microphone chunks
-have been converted, all packets echoed and their count acknowledged. This
-adapter does not establish real provider completion vocabulary. Unknown events
-never imply success. The coordinator's M2 gate owns real provider compatibility.
+Lab mode and its `ECHO_LAB_*` inputs, including `ECHO_LAB_SESSION_IDLE_SECONDS`,
+were deleted with the legacy direct Live owner (A5, 2026-12-04). The shipped
+bridge reads only the Wi-Fi fixture variables; `echo-lab-sim-bridge` keeps its
+own lab inputs. Loopback runs go to the Codex voice owner (ADR 0026).
 
-Optional `ECHO_LAB_SESSION_IDLE_SECONDS` selects the idle interval only when all
-three lab inputs are present. Its decimal `u64` grammar includes zero; absent
-means 120 seconds. Invalid values and any override in configured mode fail
-offline. This permits delivered-binary expiry proof within the T3 time budget
-without changing configured TOML behavior, credentials or the lab stdout protocol.
-
-Configured runs use `echo-signin` providers for Live credentials in both modes.
+Configured runs used `echo-signin` providers for Live credentials in both modes;
+A5 deleted them, and the Codex owner authenticates through `signin_codex`.
 Operator commands dispatch before run initialization; import requires an explicit
 source and leaves it unchanged. No home-directory credential discovery is used.
 

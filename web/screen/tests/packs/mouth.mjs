@@ -8,7 +8,15 @@ import {
     UNCOVER_MAX_MS,
 } from "../../dist/lib/packs/mouth.js";
 import { decodeMouth } from "../../dist/lib/decoder.js";
-import { hiddenSource, loaded, manifest, packPage, send } from "./page.mjs";
+import {
+    end,
+    hiddenSource,
+    loaded,
+    manifest,
+    packPage,
+    send,
+    visible,
+} from "./page.mjs";
 
 const batch = (sent, samples) =>
     decodeMouth(
@@ -354,8 +362,8 @@ test("pack page: a pack without a mouth set speaks with its clip exactly as befo
                 (node) => getComputedStyle(node).visibility,
             ),
         ),
-        ["visible", "visible", "visible"],
-        "two clips and the rest still",
+        ["visible", "visible", "visible", "visible"],
+        "two clips, the rest still and the pose",
     );
     // A malformed batch changes nothing either.
     await page.evaluate(() =>
@@ -472,6 +480,105 @@ test("pack page: a mouth set covers the speaking clip with the still for the sam
     await lipSync(page, run(90, "none", 20));
     await tick(page, 100);
     assert.equal((await mouth(page)).lips, false);
+});
+
+// dots 1.6.0's shape: its closed mouth is its rest still, its faces are emotes.
+const dots = {
+    ...mouthed,
+    character: {
+        ...mouthed.character,
+        emotes: {
+            angry: {
+                webm: "face-angry.webm",
+                mp4: "face-angry.mp4",
+                mode: "once",
+            },
+        },
+    },
+};
+
+test("pack page: a face asked for while she speaks shows with its first frame, not under her mouth", async (t) => {
+    const page = await packPage(t, dots);
+    await page.locator(".screen-pack").waitFor();
+    await send(page, 1, { state: "speaking" });
+    await tick(page, 100);
+    await loaded(page);
+    await lipSync(page, run(90, "none", 20));
+    await tick(page, 20);
+    assert.equal((await mouth(page)).shown, "mouth-open.png");
+    // The face goes up mid-reply: her mouth shuts over the speaking clip
+    // until the face's first frame is on the stage, then uncovers it.
+    await send(page, 2, {
+        state: "emotion",
+        name: "angry",
+        frames: ["(>_<)"],
+        frame_ms: 80,
+    });
+    assert.equal((await mouth(page)).shown, "rest.png");
+    await loaded(page);
+    assert.deepEqual(await mouth(page), {
+        lips: false,
+        stills: 4,
+        shown: null,
+    });
+    assert.equal(await visible(page), "face-angry.webm");
+    // The reply's lip sync goes on under the face and moves nothing.
+    await lipSync(page, run(90, "a", 20));
+    await tick(page, UNCOVER_MAX_MS);
+    assert.equal((await mouth(page)).lips, false);
+    assert.equal(await visible(page), "face-angry.webm");
+});
+
+// Device, 2026-12-05: the turn's frames in the bridge's order. The bridge
+// holds everything under a shown face and sends nothing more until its
+// deadline: the face stays on the stage at 2 s and 6 s, through the reply's
+// lip sync, and gives way only to the state the deadline reveals.
+test("pack page: a face asked for 8 s mid-turn holds through the reply until its deadline frame", async (t) => {
+    const page = await packPage(t, dots);
+    await page.locator(".screen-pack").waitFor();
+    await send(page, 1, { state: "listening" });
+    await loaded(page);
+    await send(page, 2, { state: "thinking" });
+    await tick(page, 400);
+    await loaded(page);
+    await send(page, 3, { state: "speaking" });
+    await tick(page, 100);
+    await loaded(page);
+    await lipSync(page, run(90, "none", 20));
+    await tick(page, 20);
+    await send(page, 4, { state: "thinking" });
+    await tick(page, 500);
+    await loaded(page);
+    assert.equal(await visible(page), "thinking.webm");
+    await send(page, 5, {
+        state: "emotion",
+        name: "angry",
+        frames: ["(>_<)"],
+        frame_ms: 80,
+    });
+    await loaded(page);
+    assert.equal(await visible(page), "face-angry.webm");
+    // The work ends and the reply speaks under the face: lip sync arrives,
+    // but the bridge sends no frame until the deadline.
+    await lipSync(page, run(90, "a", 20));
+    for (const ms of [2000, 4000]) {
+        await tick(page, ms);
+        assert.equal(await visible(page), "face-angry.webm");
+        assert.deepEqual(await mouth(page), {
+            lips: false,
+            stills: 4,
+            shown: null,
+        });
+    }
+    await tick(page, 2000);
+    // 8 s: the turn has ended, so the deadline reveals ready. The face plays
+    // back to rest, then the idle clip shows.
+    await send(page, 6, { state: "ready", message: "Echo Live ready" });
+    await loaded(page);
+    assert.equal(await visible(page), "face-angry.webm");
+    await end(page);
+    await loaded(page);
+    assert.equal(await visible(page), "idle.webm");
 });
 
 test("pack page: a mouth set whose still cannot be decoded leaves the speaking clip", async (t) => {

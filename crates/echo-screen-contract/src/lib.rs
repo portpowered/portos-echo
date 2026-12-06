@@ -38,9 +38,15 @@ pub enum UiState {
     /// Microphone muted.
     Muted,
     /// Device authorization instructions; expiry is nonnegative Unix seconds.
+    /// `verification_uri_complete` is the issuer's address with the code in
+    /// it, when the issuer sends one; the page draws it, else
+    /// `verification_uri`, as a QR code beside the code.
     LinkCode {
         user_code: String,
         verification_uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        verification_uri_complete: Option<String>,
         expires_at_unix: u64,
     },
     /// Confirmation prompt correlated by its opaque identifier.
@@ -72,6 +78,21 @@ pub enum UiState {
         expires_at_unix: u64,
         muted: bool,
     },
+    /// A connection's sign-in waiting for the phone. The page draws `authorization_url` only as a QR code; it
+    /// is never shown as text. Expiry is nonnegative Unix seconds.
+    Connect {
+        attempt_id: String,
+        service: String,
+        authorization_url: String,
+        expires_at_unix: u64,
+        muted: bool,
+    },
+    /// How a connection's sign-in ended, shown briefly.
+    ConnectDone {
+        service: String,
+        connected: bool,
+        muted: bool,
+    },
 }
 
 /// An ordered presentation. Sequence lifecycle is owned by the screen server.
@@ -80,6 +101,10 @@ pub enum UiState {
 pub struct ScreenFrame {
     pub seq: u64,
     pub state: UiState,
+    /// The operator turned the clock and date off in Settings: the page shows
+    /// neither, in any state. Absent (false) shows them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_clock: bool,
 }
 
 /// A touch intent. Consumers validate correlation and execute any action.
@@ -93,6 +118,7 @@ pub enum UiAction {
     Dismiss,
     CancelOpenAiSignin { attempt_id: String },
     RenewOpenAiSignin { attempt_id: String },
+    CancelConnect { attempt_id: String },
 }
 
 #[cfg(test)]

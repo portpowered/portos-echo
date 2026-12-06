@@ -1,13 +1,24 @@
 //! In-process Codex app-server adapter for Echo.
-#![cfg(feature = "embedded")]
+#![cfg(all(feature = "embedded", any(target_os = "linux", target_os = "android")))]
 
 mod declarations;
+mod exec_server;
 mod generation;
 mod startup;
 mod transport;
 
 pub use declarations::tool_declarations;
+pub use exec_server::{ExecServeError, helpers, serve};
 pub use generation::Embedded;
+
+/// The directory embedded Codex keeps MCP OAuth tokens (`.credentials.json`)
+/// and their locks in, by Codex's own resolution: `$CODEX_HOME`, else
+/// `~/.codex`. The home the app server is configured with does not move it.
+/// # Errors
+/// Codex's error when `CODEX_HOME` names no directory or no home is known.
+pub fn mcp_credentials_home() -> std::io::Result<std::path::PathBuf> {
+    codex_core::config::find_codex_home().map(|home| home.to_path_buf())
+}
 
 /// Write the selected Codex release's license and complete NOTICE.
 /// # Errors

@@ -68,6 +68,43 @@ export function number(
     };
 }
 
+// The ChatGPT account's voice (owner, 2026-12-04): the bridge reads it and
+// its choices, and writes the account only when a pick here is saved. While
+// it cannot be read (signed out, `api_key` mode, an error) the bridge reports
+// `default` alone and the row says so instead of offering a choice.
+const VOICE_HINT =
+    "This is your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.";
+// Inert text, not a live region: the panel's status line is the only one.
+function unavailable() {
+    const text = element("output", "Unavailable");
+    text.setAttribute("role", "none");
+    return text;
+}
+function voiceRow(snapshot: Snapshot | SnapshotV2) {
+    const current = snapshot.settings.codex.voice;
+    const hint = element("p", VOICE_HINT);
+    hint.className = "settings-hint";
+    if (current === "default" && snapshot.allowed_voices.length === 1)
+        return {
+            rows: [field("ChatGPT voice", unavailable()), hint],
+            picked: () => current,
+        };
+    const voice = element("select");
+    for (const name of snapshot.allowed_voices) {
+        const option = element(
+            "option",
+            name.charAt(0).toUpperCase() + name.slice(1),
+        );
+        option.value = name;
+        voice.append(option);
+    }
+    voice.value = current;
+    return {
+        rows: [field("ChatGPT voice", voice), hint],
+        picked: () => voice.value,
+    };
+}
+
 export function settingsForm(
     snapshot: Snapshot | SnapshotV2,
     save: Save<PatchV2>,
@@ -87,13 +124,6 @@ export function settingsForm(
         300,
         10n,
     );
-    const voice = element("select");
-    for (const name of snapshot.allowed_voices) {
-        const option = element("option", name);
-        option.value = name;
-        voice.append(option);
-    }
-    voice.value = values.codex.voice;
     const cap = element("input");
     Object.assign(cap, {
         type: "text",
@@ -102,6 +132,7 @@ export function settingsForm(
         required: true,
         value: values.agent.daily_request_cap,
     });
+    const voice = voiceRow(snapshot);
     const legacyCap =
         snapshot.version === 1 ? snapshot.settings.agent.max_tool_calls : null;
     const tools =
@@ -112,7 +143,7 @@ export function settingsForm(
         ...(extra ? [] : [element("h2", "Conversation")]),
         field("Follow-up listening", enabled),
         seconds.label,
-        field("Live voice", voice),
+        ...voice.rows,
         field("Daily request cap", stepper(cap, 0n, CAP_MAX, 10n), cap),
         ...(tools ? [tools.label] : []),
         ...(extra?.rows ?? []),
@@ -129,8 +160,8 @@ export function settingsForm(
         if (seconds.input.valueAsNumber !== values.voice.session_listen_seconds)
             (patch.voice ??= {}).session_listen_seconds =
                 seconds.input.valueAsNumber;
-        if (voice.value !== values.codex.voice)
-            patch.codex = { voice: voice.value };
+        if (voice.picked() !== values.codex.voice)
+            patch.codex = { voice: voice.picked() };
         if (cap.value !== values.agent.daily_request_cap)
             (patch.agent ??= {}).daily_request_cap = cap.value;
         // Read the saved cap now: an accepted save has already updated it.

@@ -7,8 +7,8 @@ Read [why and how it works](https://portoperatingsystem.com/blog/chatgpt-on-alex
 Say **"Computer"** and talk: ChatGPT Live answers out loud, a delegated Codex agent handles requests that need tools
 or live data, Port OS controls your home, and an animated character shows what the assistant is doing.
 
-Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app, and the Codex app server
-handles the conversation. Your PC installs and maintains the release.
+Everything runs on the Echo. `echo-bridge` owns boot, wake, audio and the screen app. Embedded Codex
+handles the conversation inside the bridge. Your PC installs and maintains the release.
 
 > [!CAUTION]
 > Rooting wipes the Echo, unlocks its bootloader and can brick it. See [Known limits](#known-limits).
@@ -43,12 +43,12 @@ If setup is interrupted or a code expires, run the same installer with `install`
 
 [athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
 
-**See it working:** [demo video on YouTube](https://youtube.com/shorts/Dgh7j3M_-kc).
+**See it working:** [demo video on YouTube](https://www.youtube.com/shorts/Dgh7j3M_-kc).
 
 ## Screenshots
 
 Captured from the Echo's own screen. For the assistant in motion, watch the
-[demo video](https://youtube.com/shorts/Dgh7j3M_-kc).
+[demo video](https://www.youtube.com/shorts/Dgh7j3M_-kc).
 
 <!-- markdownlint-disable MD033 -->
 <table>
@@ -82,7 +82,7 @@ Captured from the Echo's own screen. For the assistant in motion, watch the
 ### 1. Root your Echo and install hassmic
 
 The fork-managed route remains available with a verified format 1 release. Follow the
-[echo-dot-assist fork's README](https://github.com/portpowered/echo-dot-assist#readme) and the
+[echo-dot-assist fork's README](https://github.com/portpowered/echo-dot-assist) and the
 [Athena device guide][athena] to unlock and root, then use the fork's `scripts/setup.sh athena` to install
 `hassmic`. Skip integration with Home Assistant.
 
@@ -112,9 +112,17 @@ The [advanced quickstart](docs/quickstart.md) documents the fork's configuration
 | --- | --- |
 | `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | Native host installers |
 | `install.sh`, `install.ps1` | Bootstraps that verify and run the matching installer |
-| `echo-<version>-armv7.tar.gz` | The bridge with the embedded screen APK, Codex app server, CA bundle and examples |
-| `default-<version>.screenpack.tar.gz`, `companion-0.2.2.screenpack.tar.gz` | Character packs |
+| `echo-<version>-armv7.tar.gz` | `echo-bridge`, one executable with the hassmic satellite, Codex and the screen APK built in, plus the CA bundle, example configuration and licenses |
+| `default-<version>.screenpack.tar.gz`, `companion-0.2.3.screenpack.tar.gz` | Character packs |
+| `screenpacks.json`, `<pack>-<version>.screenpack.tar.gz`, `<pack>-<version>.preview.png` | The screen-pack gallery index with the archives and previews it lists |
 | `SHA256SUMS` | Release digests |
+
+With a format 2 release the installer owns the whole Echo setup under `/data/local/echo`: no separate hassmic
+install or configuration is needed. At boot, `echo-bridge` supervises itself: one role keeps the firewall, one
+runs the hassmic satellite in Wyoming mode with `-D`, and the core runs the conversation with Codex inside it.
+If a new release fails its first three starts, boot runs the retained previous release. The core recovers a
+broken `bridge.toml` or a refused ChatGPT sign-in from its on-device last-known-good copies
+([last-known-good state](docs/configuration.md#last-known-good-state-and-snapshots)).
 
 Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Use
 `echo-setup update --version VERSION` to install a compatible release, `echo-setup rollback` to restore a
@@ -162,6 +170,10 @@ release. These packs are published as GitHub release assets:
 
 Each asset's URL is `https://github.com/portpowered/portos-echo/releases/download/v0.1.0/<asset>`.
 
+**From the gallery.** Open **Settings > Screen packs** to browse the packs listed by the latest release's
+`screenpacks.json`, with previews, and choose **Install** on one.
+See [paired controls](docs/screen-packs.md#paired-controls).
+
 **From the Echo screen (no PC needed).** Open **Settings > Load screen packs**. Under **Add from URL**, enter the
 asset's URL and its SHA-256, then choose **Download pack**. Choose **Refresh packs** until the pack shows as installed.
 Then select it, choose **Use screen pack** and **Back**. The Echo verifies the digest before it unpacks anything.
@@ -177,7 +189,7 @@ sh scripts/echo-screen-pack.sh push orange-kitten@0.1.0
 ```
 
 The helper validates the pack before it touches the device and prints `screen-pack: pushed orange-kitten@0.1.0`.
-To make your own pack, see [screen packs](docs/screen-packs.md): the format, the validation rules and the generators.
+To make your own pack, follow [Create and install a screen pack](docs/create-screen-pack.md).
 
 ## Port OS
 
@@ -205,7 +217,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 ## Known limits
 
 - **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) on the supported Athena firmware.
-- **ChatGPT Live preview.** Voice depends on preview access through the Codex app server. Access and terms may change.
+- **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
 - **Remote volume.** Port OS volume and mute commands are acknowledged, but the current hassmic firmware does not
   apply or report the change, so the acknowledgement carries `NOT_SUPPORTED`.
@@ -217,7 +229,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 
 Building, testing and running from source is supported on Linux only; `echo-setup` also runs on Windows x86_64.
 Install Rust through rustup (`rust-toolchain.toml` pins the toolchain), then follow
-[Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo`, `make build-codex-armv7`,
+[Build from source](docs/quickstart.md#build-from-source). It covers `make build-echo` (with Codex inside the bridge),
 `make build-echo-screen` and `scripts/echo-install.sh`. `make dist DIST_VERSION=X.Y.Z` builds the release assets
 listed under [Release assets and maintenance](#release-assets-and-maintenance).
 Hosted CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) is the quality gate. Locally, run

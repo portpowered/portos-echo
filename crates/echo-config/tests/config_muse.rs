@@ -2,7 +2,8 @@ use echo_config::BridgeConfig;
 use std::path::Path;
 
 const EXAMPLE: &str = include_str!("../../../examples/bridge.example.toml");
-const MUSE: &str = "\n[muse]\nurl='https://127.0.0.1:7448'\nca_file='absent/ca.der'\ncredential_file='~/absent/muse'\n";
+const MUSE: &str = "\n[muse]\nstate_dir='/synthetic/muse'\n";
+const RETIRED: &str = "retired and ignored; pair with echo-bridge import-muse";
 
 fn selected(backend: &str) -> String {
     EXAMPLE.replace("[agent]", &format!("[agent]\nbackend={backend}"))
@@ -18,16 +19,44 @@ fn error(input: &str, expected: &str) {
     }
 }
 
+#[cfg(test)]
+fn warnings(input: &str) -> Vec<String> {
+    let (_, warnings) = BridgeConfig::from_toml_str_with_warnings(input).unwrap();
+    warnings.iter().map(ToString::to_string).collect()
+}
+
 #[test]
-fn muse_configuration_is_optional_and_does_not_open_its_files() {
+fn muse_is_off_by_default_and_on_with_a_state_dir() {
     let default = BridgeConfig::from_toml_str(EXAMPLE).unwrap();
     assert_eq!(default.muse, None);
     let config = BridgeConfig::from_toml_str(&format!("{EXAMPLE}{MUSE}")).unwrap();
     assert_eq!(config.agent, default.agent);
     let muse = config.muse.unwrap();
-    assert_eq!(muse.url, "https://127.0.0.1:7448");
-    assert_eq!(muse.ca_file, Path::new("absent/ca.der"));
-    assert_eq!(muse.credential_file, Path::new("~/absent/muse"));
+    assert_eq!(muse.state_dir, Path::new("/synthetic/muse"));
+    assert_eq!(muse.ca_file, None);
+    assert_eq!(warnings(&format!("{EXAMPLE}{MUSE}")), Vec::<String>::new());
+    let roots = format!("{EXAMPLE}{MUSE}ca_file='absent/roots.pem'\n");
+    let muse = BridgeConfig::from_toml_str(&roots).unwrap().muse.unwrap();
+    assert_eq!(muse.ca_file.as_deref(), Some(Path::new("absent/roots.pem")));
+}
+
+#[test]
+fn daemon_era_keys_load_with_one_warning_each_and_leave_muse_off() {
+    let legacy = format!(
+        "{EXAMPLE}\n[muse]\nurl='https://127.0.0.1:7448'\nca_file='absent/ca.der'\ncredential_file='~/absent/muse'\n"
+    );
+    assert_eq!(BridgeConfig::from_toml_str(&legacy).unwrap().muse, None);
+    assert_eq!(
+        warnings(&legacy),
+        [
+            format!("muse.url: {RETIRED}"),
+            format!("muse.credential_file: {RETIRED}"),
+            "muse.state_dir: missing; Muse stays off".into(),
+        ]
+    );
+    let both = format!("{EXAMPLE}{MUSE}url='https://127.0.0.1:7448'\n");
+    assert!(BridgeConfig::from_toml_str(&both).unwrap().muse.is_some());
+    assert_eq!(warnings(&both), [format!("muse.url: {RETIRED}")]);
 }
 
 #[test]
@@ -46,76 +75,27 @@ fn retired_backend_has_one_migration_diagnostic() {
 }
 
 #[test]
-fn muse_url_accepts_only_https_origins_with_nonzero_ports() {
-    for url in [
-        "https://127.0.0.1:1",
-        "https://127.0.0.1:65535/",
-        "https://[::1]:443",
-        "https://muse.example.invalid", // lint-rules: allow-literal offline Muse origin parser fixture; never dialed
-        "https://muse.example.invalid/", // lint-rules: allow-literal offline Muse origin validation fixture
-    ] {
-        let input = format!("{EXAMPLE}{}", MUSE.replace("https://127.0.0.1:7448", url));
-        assert_eq!(BridgeConfig::from_toml_str(&input).unwrap().muse.unwrap().url, url);
-    }
-    for url in [
-        "",
-        "http://127.0.0.1:7448",
-        "https:///",
-        "https://127.0.0.1:0",
-        "https://127.0.0.1:65536", // lint-rules: allow-literal offline Muse origin parser fixture; never dialed
-        "https://127.0.0.1:",
-        "https://127.0.0.1:bad", // lint-rules: allow-literal offline Muse origin parser fixture; never dialed
-        "https://127.0.0.1/path",
-        "https://127.0.0.1//",
-        "https://127.0.0.1?x",
-        "https://127.0.0.1#x",
-        "https://SYNTHETIC_VALUE@127.0.0.1",
-        "https://[::1]:0",
-        "https://[bad]", // lint-rules: allow-literal offline Muse origin parser fixture; never dialed
-        "https://[::1]suffix", // lint-rules: allow-literal offline Muse origin parser fixture; never dialed
-        "https://127.0.0.1\\path",
-        "https://bad host", // lint-rules: allow-literal offline Muse origin rejection fixture
-    ] {
+fn muse_fields_have_safe_exact_type_path_and_unknown_diagnostics() {
+    for value in ["''", "'relative/muse'", "'~/muse'"] {
         error(
-            &format!("{EXAMPLE}{}", MUSE.replace("https://127.0.0.1:7448", url)),
-            "muse.url: expected HTTPS origin without inline credentials",
+            &format!("{EXAMPLE}\n[muse]\nstate_dir={value}\n"),
+            "muse.state_dir: expected absolute path",
         );
     }
-}
-
-#[test]
-fn muse_fields_have_safe_exact_missing_type_and_unknown_diagnostics() {
-    for (field, value) in [
-        ("url", "https://127.0.0.1:7448"),
-        ("ca_file", "absent/ca.der"),
-        ("credential_file", "~/absent/muse"),
-    ] {
-        let line = format!("{field}='{value}'\n");
+    error(
+        &format!("{EXAMPLE}\n[muse]\nstate_dir=false\n"),
+        "muse.state_dir: invalid type or value",
+    );
+    for value in ["''", "'   '"] {
         error(
-            &format!("{EXAMPLE}{}", MUSE.replace(&line, "")),
-            &format!("muse.{field}: missing required field"),
-        );
-        error(
-            &format!("{EXAMPLE}{}", MUSE.replace(&line, &format!("{field}=false\n"))),
-            &format!("muse.{field}: invalid type or value"),
+            &format!("{EXAMPLE}{MUSE}ca_file={value}\n"),
+            "muse.ca_file: expected nonempty path",
         );
     }
     error(&format!("{EXAMPLE}{MUSE}SYNTHETIC_VALUE=true\n"), "muse: unknown field");
+    error(&format!("{EXAMPLE}{MUSE}enabled=false\n"), "muse: unknown field");
     error(&format!("{EXAMPLE}muse=false\n"), "audit: unknown field");
     error(&format!("muse=false\n{EXAMPLE}"), "muse: expected table");
-    for field in ["ca_file", "credential_file"] {
-        for value in ["", "   "] {
-            let original = if field == "ca_file" {
-                "absent/ca.der"
-            } else {
-                "~/absent/muse"
-            };
-            error(
-                &format!("{EXAMPLE}{}", MUSE.replace(original, value)),
-                &format!("muse.{field}: expected nonempty path"),
-            );
-        }
-    }
 }
 
 #[test]

@@ -3,15 +3,32 @@ import json
 import struct
 from copy import deepcopy
 
-# The production bridge appends its two session builtins after MCP discovery.
+# The production bridge appends its two session builtins after MCP discovery,
+# then show_emotion: every sim world serves the screen.
 SESSION_TOOLS = [
     {'name': 'extend_session', 'description': 'Extend listening for this voice session within its configured bound.',
      'inputSchema': {'type': 'object', 'properties': {'seconds': {'type': 'integer', 'minimum': 1}},
                      'required': ['seconds'], 'additionalProperties': False}},
     {'name': 'end_session', 'description': 'End this voice session now, stopping any reply and work still in progress.',
      'inputSchema': {'type': 'object', 'properties': {}, 'additionalProperties': False}},
+    {'name': 'show_emotion',
+     'description': "Make a face on the Echo's screen for a moment, then the face returns. "
+                    'Use it sparingly, when the tone calls for it, and never instead of an answer.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'name': {'type': 'string', 'enum': ['happy', 'sad', 'angry', 'surprised', 'laughing', 'love', 'confused',
+                                             'sleepy', 'wink', 'thinking']},
+         'duration_ms': {'type': 'integer', 'minimum': 500, 'maximum': 8000,
+                         'description': 'Milliseconds the face shows, 500 to 8000; default 4000.'}},
+                     'required': ['name'], 'additionalProperties': False}},
 ]
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]
+# Codex's own default tools, declared ahead of the bridge's catalog on a
+# conventional model (B2). Every other declaration is still compared exactly.
+CODEX_OWN = ('request_user_input', 'multi_agent_v1', 'get_goal', 'create_goal', 'update_goal')
+
+
+def bridge_tools(tools):
+    return [tool for tool in tools if tool.get('name') not in CODEX_OWN]
 
 
 def function_tools(tools):
@@ -19,10 +36,58 @@ def function_tools(tools):
                  # Codex closes each dynamic object schema on the wire.
                  'parameters': {**deepcopy(tool['inputSchema']), 'additionalProperties': False},
                  'strict': False} for tool in tools + SESSION_TOOLS]
-    # The same pin drops numeric minimum while lowering JSON schema to its
+    # The same pin drops numeric bounds while lowering JSON schema to its
     # tool-schema type. Assert that measured representation exactly.
-    expected[-2]['parameters']['properties']['seconds'].pop('minimum')
+    session = {tool['name']: tool['parameters']['properties'] for tool in expected[-len(SESSION_TOOLS):]}
+    session['extend_session']['seconds'].pop('minimum')
+    session['show_emotion']['duration_ms'].pop('minimum')
+    session['show_emotion']['duration_ms'].pop('maximum')
     return expected + [{'type': 'web_search', 'external_web_access': True}]
+
+
+# A world with a home also offers the six connection tools (MCP connections
+# Task 7) after the session tools. Lowering drops their string length bounds.
+CONNECTION_NAME = {'type': 'string', 'description': "The service's name, as the user said it, e.g. notion."}
+CONNECTION_EMPTY = {'type': 'object', 'properties': {}, 'additionalProperties': False}
+CONNECTION_TOOLS = [
+    {'name': 'list_connections',
+     'description': 'List the services the Echo can connect to and those already connected, each with its source '
+                    '(catalog, user or chatgpt) and state (available, connecting, connected, off, needs_sign_in or '
+                    'error).',
+     'inputSchema': CONNECTION_EMPTY},
+    {'name': 'connect_service',
+     'description': "Connect a service so its tools reach you. Shows a QR code on the Echo's screen for the user to "
+                    'scan with a phone: a ChatGPT connector is linked there in ChatGPT, any other service signs in on '
+                    "the same Wi-Fi. Give url only for a service's MCP server address that the user names.",
+     'inputSchema': {'type': 'object', 'properties': {'name': CONNECTION_NAME, 'url': {'type': 'string'}},
+                     'required': ['name'], 'additionalProperties': False}},
+    {'name': 'connect_status',
+     'description': 'Say whether a sign-in is waiting for the phone, and how long it has left.',
+     'inputSchema': CONNECTION_EMPTY},
+    {'name': 'cancel_connect',
+     'description': 'Cancel the sign-in that is waiting and clear its QR code.',
+     'inputSchema': CONNECTION_EMPTY},
+    {'name': 'disconnect_service',
+     'description': 'Disconnect a service: remove it and forget its sign-in. A ChatGPT connector is turned off on '
+                    'the Echo and stays linked in ChatGPT.',
+     'inputSchema': {'type': 'object', 'properties': {'name': CONNECTION_NAME}, 'required': ['name'],
+                     'additionalProperties': False}},
+    {'name': 'set_connection_approval',
+     'description': 'Set whether a connected service may change things: approve lets its tools run, read_only '
+                    'refuses its write tools.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'name': CONNECTION_NAME, 'mode': {'type': 'string', 'enum': ['approve', 'read_only']}},
+                     'required': ['name', 'mode'], 'additionalProperties': False}},
+]
+
+
+def homed_tools(tools):
+    """`function_tools` for a world with a home: the connection tools follow
+    the session tools, ahead of web search."""
+    expected = function_tools(tools)
+    connections = [{'type': 'function', 'name': tool['name'], 'description': tool['description'],
+                    'parameters': deepcopy(tool['inputSchema']), 'strict': False} for tool in CONNECTION_TOOLS]
+    return expected[:-1] + connections + expected[-1:]
 
 
 def response_stream(identity, item):
@@ -85,7 +150,7 @@ class Delegation:
         return expected
 
     def check_tools(self, tools):
-        assert tools == self.expected_tools(), 'model exposed tools beyond exact dynamic catalog'
+        assert bridge_tools(tools) == self.expected_tools(), 'model exposed tools beyond exact dynamic catalog'
 
     def tool_call(self):
         return ('ui_show_emotion', '{"name":"happy"}') if self.emotion else ('test_echo', '{"text":"delegated echo"}')
@@ -161,7 +226,7 @@ class ParityDelegation(Delegation):
         assert [tool for tool in functions if tool['name'] in names] == expected, 'direct M4 declarations differ'
 
     def respond(self, body):
-        assert body['model'] == 'gpt-6.1-sol', 'wrong default delegate model'
+        assert body['model'] == 'gpt-6.2-sol', 'wrong default delegate model'
         blocks = [item['tools'] for item in body['input'] if 'tools' in item]
         if not self.models:
             assert 'tools' not in body and len(blocks) == 1, 'missing native declaration block'
@@ -172,7 +237,7 @@ class ParityDelegation(Delegation):
             return self.respond_turn(body)
         assert not self.models, 'unexpected default model retry'
         assert not any(item.get('type') == 'function_call_output' for item in body['input'])
-        self.models.append({'tools': ['extend_session', 'end_session'], 'outputs': 0})
+        self.models.append({'tools': SESSION_NAMES, 'outputs': 0})
         item = {'type': 'message', 'id': 'msg-local', 'role': 'assistant', 'status': 'completed',
                 'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
         return response_stream('response-default', item)
@@ -207,7 +272,7 @@ class MuseDelegation(Delegation):
         return tools[1:-1] + tools[:1] + tools[-1:]
 
     def check_tools(self, tools):
-        assert tools == self.expected_tools(), f'Muse fixture catalog mismatch: {tools!r}'
+        assert bridge_tools(tools) == self.expected_tools(), f'Muse fixture catalog mismatch: {tools!r}'
 
     def tool_call(self):
         return ('ask_muse', json.dumps({'request': self.request}))
@@ -243,7 +308,8 @@ class McpDelegation:
 
     def respond(self, body):
         expected = function_tools(self.tools)
-        assert body['tools'] == expected and len(self.tools) == 1, 'M5 exact dynamic catalog mismatch'
+        tools = bridge_tools(body['tools'])
+        assert tools == expected and len(self.tools) == 1, 'M5 exact dynamic catalog mismatch'
         assert body['model'] == 'gpt-5.4', 'M5 wrong delegated model'
         outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
         index = len(self.models)
@@ -261,7 +327,7 @@ class McpDelegation:
         else:
             item = {'type': 'message', 'id': f'm5-msg-{index}', 'role': 'assistant', 'status': 'completed',
                     'content': [{'type': 'output_text', 'text': self.reply, 'annotations': []}]}
-        self.models.append({'tools': [tool['name'] for tool in body['tools'][:-1]], 'outputs': len(outputs)})
+        self.models.append({'tools': [tool['name'] for tool in tools[:-1]], 'outputs': len(outputs)})
         response = {'id': f'm5-response-{index}', 'status': 'completed', 'output': [item]}
         events = [{'type': 'response.created', 'response': {'id': response['id'], 'status': 'in_progress', 'output': []}},
                   {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
@@ -298,7 +364,8 @@ class PortosDelegation(McpDelegation):
 
     def respond(self, body):
         expected = function_tools(self.tools)
-        assert body['tools'] == expected, f"Port OS dynamic catalog mismatch: {body['tools']!r}"
+        tools = bridge_tools(body['tools'])
+        assert tools == expected, f"Port OS dynamic catalog mismatch: {body['tools']!r}"
         assert body['model'] == 'gpt-5.4', 'Port OS wrong delegated model'
         instructions = body.get('instructions')
         if instructions is None:
@@ -318,7 +385,7 @@ class PortosDelegation(McpDelegation):
         for i, output in enumerate(outputs):
             assert output['call_id'] == f'home-call-{i}', 'Port OS tool call mismatch'
         item = self.item(index, outputs)
-        self.models.append({'tools': [tool['name'] for tool in body['tools'][:-1]], 'outputs': index})
+        self.models.append({'tools': [tool['name'] for tool in tools[:-1]], 'outputs': index})
         key = f'home-response-{index}'
         events = [{'type': 'response.created', 'response': {'id': key, 'status': 'in_progress', 'output': []}},
                   {'type': 'response.output_item.done', 'output_index': 0, 'item': item},

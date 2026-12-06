@@ -75,11 +75,6 @@ pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPe
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a, R, W, P> {
-    pub(crate) async fn append_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
-        self.call
-            .append_text("user", text, deadline, std::future::pending())
-            .await
-    }
     pub(super) fn trace_timeout(&mut self, turn: &str) {
         if let Some(trace) = &mut self.call.tool_trace {
             trace.timeout(turn);
@@ -91,10 +86,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         trace: crate::bridge_trace::Trace,
         catalog: &echo_delegation::codex_dispatch::Catalog,
         server: Option<&str>,
+        screen: Option<crate::bridge_a2ui::Seen>,
     ) {
         self.trace = Some(trace.clone());
         let mut observer = crate::bridge_trace::ToolTrace::new(trace, catalog);
         observer.server(server);
+        observer.connector_urls(screen);
         self.call.tool_trace = Some(observer);
     }
 

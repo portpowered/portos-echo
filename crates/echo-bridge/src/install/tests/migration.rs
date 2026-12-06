@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn legacy_config() -> String {
+    CONFIG.replace(
+        "[codex]\n",
+        "[codex]\nbinary = \"/data/local/echo-bridge/codex-app-server\"\nlaunch = \"standalone\"\n",
+    )
+}
+
 #[test]
 fn t3_a2_device_install_restores_absent_host_layout_on_failure() {
     for step in [Step::Layout, Step::Slots, Step::InitHook, Step::Mounts] {
@@ -71,6 +78,8 @@ fn t3_a2_device_install_preserves_existing_wake_selection_and_model() {
 #[test]
 fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     let mut fixture = Fixture::new(true);
+    // Host boot restores this backup without a device-local CA or an executable re-entry.
+    let legacy = legacy_config().replace("ca_file = \"/data/local/echo-bridge/cacert.pem\"\n", "");
     let sets = [
         "last-good/current",
         "last-good/20231114T221320Z",
@@ -79,7 +88,7 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     for set in sets {
         fixture.write(
             &format!("data/local/echo-bridge/private/{set}/bridge.toml"),
-            CONFIG.as_bytes(),
+            legacy.as_bytes(),
         );
         fixture.write(
             &format!("data/local/echo-bridge/private/{set}/preferences"),
@@ -91,10 +100,16 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
     let private = fixture.path(format!("{START}/private"));
     for set in sets {
         let config = private.join(set).join("bridge.toml");
-        let parsed = echo_config::BridgeConfig::load(&config).unwrap();
-        assert_eq!(
-            parsed.codex.binary.as_deref(),
-            Some(Path::new("/data/local/echo/bin/codex-app-server"))
+        let (_, warnings) = echo_config::BridgeConfig::load_with_warnings(&config).unwrap();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.to_string() == "codex.binary: deprecated and ignored")
+        );
+        assert!(
+            fs::read_to_string(&config)
+                .unwrap()
+                .contains("/data/local/echo/bin/codex-app-server")
         );
         assert_eq!(files::mode(&fs::metadata(&config).unwrap()), 0o600);
         assert_eq!(
@@ -102,11 +117,11 @@ fn t3_a2_device_install_recovery_uses_migrated_backup_paths() {
             b"opaque saved data"
         );
         let old = fixture.path(format!("data/local/echo-bridge/private/{set}/bridge.toml"));
-        assert_eq!(fs::read(old).unwrap(), CONFIG.as_bytes());
+        assert_eq!(fs::read(old).unwrap(), legacy.as_bytes());
     }
     let live = private.join("bridge.toml");
     fs::write(&live, "invalid config").unwrap();
-    echo_bridge::bridge_state::boot(&["--config".to_owned(), live.to_str().unwrap().to_owned()]);
+    echo_bridge::bridge_state::boot(&["--config".to_owned(), live.to_str().unwrap().to_owned()]).unwrap();
     assert_eq!(
         fs::read(live).unwrap(),
         fs::read(private.join("last-good/current/bridge.toml")).unwrap()

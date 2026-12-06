@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 22
+last modified: 2026, december, 4
 status: proposed; needs the owner's answers in section 9 before phase B1
 ---
 
@@ -48,7 +48,7 @@ newest release read locally. Crate counts are closures over that release's `Carg
 ([echo-install.sh](../../scripts/echo-install.sh)). Then it relays the sign-in codes and waits for a wake.
 The bundle is `bin/echo-bridge`, `bin/codex-app-server`, `bin/cacert.pem`, `apk/echo-screen.apk`, scripts,
 examples and licenses. The app server is our armv7 build of the upstream release
-([build-codex-armv7.sh](../../scripts/build-codex-armv7.sh), [ADR 0028](../adr/0028-codex-armv7.md)). Rooting and
+(`build-codex-armv7.sh`, retired by B1 story 003; [ADR 0028](../adr/0028-codex-armv7.md)). Rooting and
 hassmic come from the fork's `scripts/setup.sh` and `install-system.sh`
 ([README step 1](../../README.md#1-root-your-echo-and-install-hassmic)).
 
@@ -649,7 +649,7 @@ it ever runs, follows hassmic's method.
   does so through an embedded dex as uid 1000 or through the APK with permissions granted at install is decided in
   A2. When the Echo has had no network for 30 s, the screen opens Wi-Fi setup by itself. That screen works offline,
   because the page is served on the Echo. `echo-setup wifi` over USB is the fallback.
-- **Voice and prompts.** No change: **Settings > Conversation** picks the Live voice, and **Voice instructions**
+- **Voice and prompts.** The call speaks with the ChatGPT account's voice (decision 2026-12-04), and **Voice instructions**
   and **Runner instructions** edit `home/prompts/voice.md` and `runner.md` ([configuration](../configuration.md)).
 
 ## 6. Installer

@@ -85,8 +85,10 @@ pub fn run(args: &[String], fixture: &Value) -> Result<u8, Box<dyn std::error::E
     response(&mut socket, fault)?;
     drop(socket);
     if matches!(fault, "late_wake" | "stale_wake") {
+        // The fake port writes this marker in the session root, beside the fixture.
+        let queued = std::path::PathBuf::from(std::env::var("ECHO_LAB_RUN_FIXTURE")?).with_file_name("play-queued");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !std::path::Path::new("../../play-queued").exists() {
+        while !queued.exists() {
             if std::time::Instant::now() >= deadline {
                 return Err("play never queued".into());
             }

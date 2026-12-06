@@ -1,7 +1,5 @@
 //! T3 integration: prebuilt binaries, pinned host, local fake APIs; no Cargo in tests.
 #[cfg(test)]
-mod device_support;
-#[cfg(test)]
 mod sim_support;
 use serde_json::{Value, json};
 use sim_support::{Session, records};
@@ -21,10 +19,7 @@ fn native_mute_roundtrip_uses_the_sim_control_path_and_next_wake_streams() {
         ]),
         json!({}),
     );
-    let output = session
-        .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
-        .output()
-        .unwrap();
+    let output = session.command(sim_support::SIM_BRIDGE.as_str()).output().unwrap();
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -71,7 +66,7 @@ fn w1_fixture_pass_seeded_failure_and_action_use_the_same_runner() {
                     let session = Session::new();
                     session.scenario(steps, json!({}));
                     let output = session
-                        .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
+                        .command(sim_support::SIM_BRIDGE.as_str())
                         .output()
                         .unwrap();
                     assert_eq!(
@@ -179,7 +174,7 @@ fn cancellation_and_combined_primary_cleanup_failure_never_pass_remaining_steps(
     )
     .unwrap();
     let output = cancel
-        .command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
+        .command(sim_support::SIM_SCRIPT.as_str())
         .args(["--cancel-file", "cancel"])
         .output()
         .unwrap();
@@ -223,10 +218,7 @@ fn actual_counts_survive_impossible_threshold_and_keep_runs_distinct() {
         }
         steps.push(json!({"press":"pair"}));
         session.scenario(json!(steps), json!({}));
-        let output = session
-            .command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"))
-            .output()
-            .unwrap();
+        let output = session.command(sim_support::SIM_BRIDGE.as_str()).output().unwrap();
         assert_eq!(
             output.status.code(),
             Some(expected),
@@ -327,41 +319,37 @@ fn observation_projection_excludes_private_payloads_and_preserves_explicit_zero(
     }
 }
 
-// T3: customer CLI, prebuilt production bridge, pinned host and owned local peers.
+// T3: customer CLI, explicit prebuilt production bridge, pinned host and owned local peers.
+// The unseeded M4 world runs once, in sim_support::emotion, which also asserts its observations
+// through assert_m4_report; this test keeps the seeded wrong count.
 #[test]
 #[ignore = "T3 requires the prebuilt pinned hassmic-host and echo-bridge"]
-fn m4_cli_both_cases_and_wrong_count_report_exact_results_and_cleanup() {
+fn m4_cli_wrong_count_reports_exact_failure_and_cleanup() {
     let bridge = std::path::Path::new(env!("CARGO_BIN_EXE_echo-lab")).with_file_name("echo-bridge");
-    for seeded in [false, true] {
-        let session = Session::new();
-        let original = include_str!("../../../tests/scenarios/m4-spoof-tool.yaml");
-        let scenario = if seeded {
-            original.replace("count: 1", "count: 2")
-        } else {
-            original.into()
-        };
-        std::fs::write(session.0.join("scenario.yaml"), scenario).unwrap();
-        let output = session.command(bridge.to_str().unwrap()).output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(i32::from(seeded)),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let report = session.report();
-        let (result, count) = if seeded { ("fail", 1) } else { ("pass", 2) };
-        assert_eq!(report["result"], result);
-        assert_eq!(report["checks"]["world_closed"], true);
-        assert_eq!(report["checks"]["step_1"], !seeded);
-        let observations = report["observations"].as_array().unwrap();
-        assert_eq!(observations.len(), count);
-        for (index, observation) in observations.iter().enumerate() {
-            assert_m4_case(observation, index == 1);
-        }
-        assert_m4_seed(&output, seeded);
-        assert!(!session.0.join("artifacts/private-success").exists());
-        assert!(!session.0.join("artifacts/private-http500").exists());
+    let session = Session::new();
+    let scenario = include_str!("../../../tests/scenarios/m4-spoof-tool.yaml").replace("count: 1", "count: 2");
+    std::fs::write(session.0.join("scenario.yaml"), scenario).unwrap();
+    let output = session.command(bridge.to_str().unwrap()).output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    let report = session.report();
+    assert_eq!(report["result"], "fail");
+    assert_eq!(report["checks"]["world_closed"], true);
+    assert_eq!(report["checks"]["step_1"], false);
+    assert_m4_report(&session, &report, 1);
+    assert!(error.contains("step 1:"));
+    assert!(error.contains("expected 2 occurrences, observed 1"));
+}
+
+/// The M4 cases a run observed, in order, and the removal of their private worlds.
+fn assert_m4_report(session: &Session, report: &Value, cases: usize) {
+    let observations = report["observations"].as_array();
+    assert_eq!(observations.map(Vec::len), Some(cases));
+    for (index, observation) in observations.into_iter().flatten().enumerate() {
+        assert_m4_case(observation, index == 1);
     }
+    assert!(!session.0.join("artifacts/private-success").exists());
+    assert!(!session.0.join("artifacts/private-http500").exists());
 }
 
 fn assert_m4_case(observation: &Value, negative: bool) {
@@ -386,14 +374,6 @@ fn assert_m4_case(observation: &Value, negative: bool) {
     );
 }
 
-fn assert_m4_seed(output: &std::process::Output, seeded: bool) {
-    if seeded {
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("step 1:"));
-        assert!(error.contains("expected 2 occurrences, observed 1"));
-    }
-}
-
 #[test]
 #[ignore = "T3 requires the prebuilt pinned hassmic-host"]
 fn m4_partial_startup_and_explicit_cancellation_fail_and_remove_private_worlds() {
@@ -405,7 +385,7 @@ fn m4_partial_startup_and_explicit_cancellation_fail_and_remove_private_worlds()
         )
         .unwrap();
         // The incompatible prebuilt helper fails configured-bridge readiness.
-        let mut command = session.command(env!("CARGO_BIN_EXE_echo-lab-sim-bridge"));
+        let mut command = session.command(sim_support::SIM_BRIDGE.as_str());
         if cancelled {
             std::fs::write(session.0.join("cancel"), "cancel").unwrap();
             command.args(["--cancel-file", "cancel"]);

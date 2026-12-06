@@ -161,7 +161,7 @@ fn screen_pack_overlay_refuses_paths_invalid_versions_and_unknown_fields() {
 #[test]
 fn screen_pack_sparse_merge_retains_voice_siblings_and_explicit_disable() {
     let initial = SettingsOverlay::from_toml_str("screen_pack='template@1.0.0'\n[agent]\nmax_tool_calls=4").unwrap();
-    let voice = SettingsOverlay::from_leaves(Some(false), None, None, None, None);
+    let voice = SettingsOverlay::from_leaves(Some(false), None, None, None);
     let merged = initial.merge(&voice);
     assert_eq!(merged.screen_pack(), Some("template@1.0.0"));
     let base = BridgeConfig::from_toml_str(MINIMAL).unwrap();
@@ -306,5 +306,17 @@ surface_idle_seconds={value}"
     assert_eq!(
         BridgeConfig::from_toml_str(&with("-1")).unwrap_err().to_string(),
         "screen.surface_idle_seconds: invalid type or value"
+    );
+}
+
+#[test]
+fn screen_clock_defaults_on_and_is_a_boolean() {
+    let with = |value: &str| MINIMAL.replace("[screen]", &format!("[screen]\nclock={value}"));
+    assert!(BridgeConfig::from_toml_str(MINIMAL).unwrap().screen.clock);
+    assert!(BridgeConfig::from_toml_str(&with("true")).unwrap().screen.clock);
+    assert!(!BridgeConfig::from_toml_str(&with("false")).unwrap().screen.clock);
+    assert_eq!(
+        BridgeConfig::from_toml_str(&with("'off'")).unwrap_err().to_string(),
+        "screen.clock: invalid type or value"
     );
 }

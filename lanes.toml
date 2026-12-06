@@ -81,11 +81,6 @@ path = "crates/echo-live"
 kind = "lib"
 
 [[crate]]
-name = "echo-agent-loop"
-path = "crates/echo-agent-loop"
-kind = "lib"
-
-[[crate]]
 name = "echo-mcp-client"
 path = "crates/echo-mcp-client"
 kind = "lib"
@@ -94,11 +89,6 @@ kind = "lib"
 name = "echo-spoof-mcp"
 path = "crates/echo-spoof-mcp"
 kind = "bin"
-
-[[crate]]
-name = "echo-chatgpt-auth"
-path = "crates/echo-chatgpt-auth"
-kind = "lib"
 
 [[crate]]
 name = "echo-delegation"
@@ -113,11 +103,6 @@ kind = "lib"
 [[crate]]
 name = "echo-signin"
 path = "crates/echo-signin"
-kind = "lib"
-
-[[crate]]
-name = "echo-muse-bridge"
-path = "crates/echo-muse-bridge"
 kind = "lib"
 
 [[crate]]
@@ -161,6 +146,11 @@ path = "crates/echo-sub-call"
 kind = "lib"
 
 [[crate]]
+name = "echo-sub-delegation"
+path = "crates/echo-sub-delegation"
+kind = "lib"
+
+[[crate]]
 name = "echo-sub-device"
 path = "crates/echo-sub-device"
 kind = "lib"
@@ -171,8 +161,23 @@ path = "crates/echo-sub-pacer"
 kind = "lib"
 
 [[crate]]
+name = "echo-sub-portos"
+path = "crates/echo-sub-portos"
+kind = "lib"
+
+[[crate]]
 name = "echo-sub-session"
 path = "crates/echo-sub-session"
+kind = "lib"
+
+[[crate]]
+name = "echo-sub-timers"
+path = "crates/echo-sub-timers"
+kind = "lib"
+
+[[crate]]
+name = "echo-sub-tools"
+path = "crates/echo-sub-tools"
 kind = "lib"
 
 [[crate]]

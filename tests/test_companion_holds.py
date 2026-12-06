@@ -2,6 +2,7 @@
 
 import itertools
 import operator
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,8 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import screen_fixture_packs  # noqa: E402
 import test_companion_screen_pack as screen_pack  # noqa: E402
 from test_companion_screen_pack import render  # noqa: E402
 
@@ -56,29 +59,50 @@ def coded(path):
         capture_output=True, check=True, text=True).stdout)
 
 
+def companion():
+    """The generated Companion pack the screen tests share: SCREEN_COMPANION_FIXTURE, as the
+    screen suite names it, or the cached build of this checkout."""
+    staged = os.environ.get("SCREEN_COMPANION_FIXTURE")
+    root = Path(staged) if staged else screen_fixture_packs.ensure() / "companion"
+    return root / "companion@0.2.3"
+
+
+def build_continuous(pack):
+    """Encode every held role again as the 30 fps clip it replaces, from the same frames, into
+    pack. scripts/screen_fixture_packs.py builds this beside the shared packs, keyed by the same
+    sources (this file and the Companion generator) and encoder."""
+    with tempfile.TemporaryDirectory(prefix="companion-holds-") as work:
+        render.MATCHES = Path(work)
+        frames = render.keyframes([role for role in render.HELD if role in render.VARIANTS],
+                                  breath=False)
+        pack.mkdir(parents=True)
+        render.run([*render.raw_input("pipe:0"), "-frames:v", "1", "-threads", "1",
+                    str(pack / "rest.png")], frames["neutral"])
+        with mock.patch.dict(render.FRAMES, PREVIOUS):
+            for role in render.HELD:
+                render.clip(pack, Path(work), role, frames, hold=False)
+
+
+def continuous(cls):
+    """The 30 fps clips: the shared build's, or encoded here when the held pack is staged."""
+    if not os.environ.get("SCREEN_COMPANION_FIXTURE"):
+        return screen_fixture_packs.ensure() / screen_fixture_packs.CONTINUOUS
+    directory = tempfile.TemporaryDirectory(prefix="companion-continuous-")
+    cls.addClassCleanup(directory.cleanup)
+    pack = Path(directory.name) / "continuous"
+    build_continuous(pack)
+    return pack
+
+
 class CompanionHolds(unittest.TestCase):
-    """T1: a held clip looks as the 30 fps clip it replaces did. Each held
-    clip is encoded both ways from the same frames; decoded at 30 fps, every
-    frame of the held clip is the 30 fps clip's frame of that time. Needs
-    ffmpeg only; no pack is built."""
+    """T1: a held clip looks as the 30 fps clip it replaces did. The held
+    clips are the generated pack's; each is encoded again as a 30 fps clip
+    from the same frames. Decoded at 30 fps, every frame of the held clip is
+    the 30 fps clip's frame of that time."""
 
     @classmethod
     def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory(prefix="companion-holds-")
-        cls.addClassCleanup(directory.cleanup)
-        cls.root = Path(directory.name)
-        render.MATCHES = cls.root
-        frames = render.keyframes([role for role in render.HELD if role in render.VARIANTS],
-                                  breath=False)
-        cls.packs = {"held": cls.root / "held", "continuous": cls.root / "continuous"}
-        for kind, pack in cls.packs.items():
-            pack.mkdir()
-            render.run([*render.raw_input("pipe:0"), "-frames:v", "1", "-threads", "1",
-                        str(pack / "rest.png")], frames["neutral"])
-            lengths = {} if kind == "held" else PREVIOUS
-            with mock.patch.dict(render.FRAMES, lengths):
-                for role in render.HELD:
-                    render.clip(pack, cls.root, role, frames, hold=kind == "held")
+        cls.packs = {"held": companion(), "continuous": continuous(cls)}
 
     def previous(self, role, ext):
         """The 30 fps clip's frames, looped to the held clip's length."""
@@ -120,4 +144,7 @@ class CompanionHolds(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:2] == ["--continuous"]:
+        build_continuous(Path(sys.argv[2]))
+    else:
+        unittest.main(verbosity=2)

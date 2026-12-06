@@ -1,8 +1,12 @@
 //! Bridge-owned orchestration. Real provider compatibility remains the M2 gate.
+#[cfg(not(feature = "codex-embed"))]
+compile_error!("echo-bridge requires its codex-embed feature");
+
 mod bridge_a2ui;
 pub mod bridge_audio;
 #[path = "bridge_codex/bridge_codex.rs"]
 pub mod bridge_codex;
+mod bridge_connections;
 mod bridge_endpoint;
 pub mod bridge_health;
 pub mod bridge_input;
@@ -29,6 +33,8 @@ mod bridge_world;
 #[doc(hidden)]
 pub mod device_wifi;
 #[doc(hidden)]
+pub use bridge_connections::witness as connections_witness;
+#[doc(hidden)]
 pub use bridge_world::witness as world_witness;
 
 /// Fixed diagnostics never contain input, credentials, audio or provider bodies.
@@ -44,14 +50,12 @@ pub enum Error {
     CodexHomeRequired,
     #[error("codex.home: private ownership unavailable")]
     CodexHome,
-    #[error("codex.binary: unavailable")]
-    CodexBinary,
-    #[error("codex.launch: embedded requires the codex-embed feature")]
-    CodexEmbedUnavailable,
     #[error("codex.ca_file: unavailable")]
     CodexCaFile,
     #[error("use signin with the configured Codex home")]
     CodexImport,
+    #[error("codex.exec.token_file: unavailable")]
+    CodexExecToken,
     #[error("authorization")]
     Authorization,
     #[error("audio")]
@@ -95,17 +99,6 @@ impl From<echo_link::Error> for Error {
         match error {
             echo_link::Error::Timeout => Self::Deadline,
             _ => Self::Wyoming,
-        }
-    }
-}
-impl From<echo_live::call::CallError> for Error {
-    fn from(error: echo_live::call::CallError) -> Self {
-        use echo_live::call::CallError;
-        match error {
-            CallError::Authorization => Self::Authorization,
-            CallError::Deadline => Self::Deadline,
-            CallError::Decode => Self::Decode,
-            _ => Self::Unavailable,
         }
     }
 }

@@ -40,23 +40,23 @@ fn world(negative: bool) -> World {
     ]
     .map(|state| json!({"state":state}))
     .into();
-    world.muse.calls = vec![
-        json!({"argv":["send-user-msg","--session-id","00000000-0000-4000-8000-000000000001","--wait","1",
-        "Run the test job\nContext: null\nTask ID: t-1\nWhen you are finished, call the echo.report.result command with task_id t-1, status completed or failed, and a short summary. Do not report success any other way."],"stdin":""}),
+    world.muse.prompts = vec![
+        json!({"session_id":"00000000-0000-4000-8000-000000000001","task_id":"t-1",
+        "message":"Run the test job\nContext: null\nTask ID: t-1\nWhen you are finished, call the echo.report.result command with task_id t-1, status completed or failed, and a short summary. Do not report success any other way."}),
     ];
+    world.muse.clock = Some(100);
     if !negative {
-        world
-            .muse
-            .reports
-            .push(json!({"exit":0,"stderr":"","stdout":"{\"accepted\":true,\"task_id\":\"t-1\"}"}));
+        world.muse.reports.push(
+            json!({"method":"link.result","id":"report-2","ok":true,"payload":{"accepted":true,"task_id":"t-1"}}),
+        );
     }
     world.muse.admission = json!({"task_id":"t-1","session_id":"00000000-0000-4000-8000-000000000001",
-        "deadline_unix_seconds":109,"task":{"deadline_seconds":9,"delegation_id":"d-1"}});
+        "deadline_unix_seconds":109,"state":"live","events":[]});
     let answer = if negative { DEADLINE } else { SUCCESS };
     world.dialogue = json!({"delegations":["d-1"],"appends":["d-1"],"sidebands":1,"external":0,
         "tool_output":answer,
-        "models":[{"outputs":0,"tools":["extend_session","end_session","ask_muse"]},
-                  {"outputs":1,"tools":["extend_session","end_session","ask_muse"]}],
+        "models":[{"outputs":0,"tools":["extend_session","end_session","show_emotion","ask_muse"]},
+                  {"outputs":1,"tools":["extend_session","end_session","show_emotion","ask_muse"]}],
         "transcripts":[{"role":"user","text":"Computer, ask Muse to run the test job"},
                        {"role":"assistant","text":answer}]});
     world
@@ -71,6 +71,19 @@ fn m7_success_and_deadline_join_exact_raw_observations() {
         assert_eq!(measured["reply_pcm_bytes"], 9600);
         assert_eq!(measured["completed_count"], usize::from(!negative));
         assert_eq!(measured["report_task_id"], if negative { "" } else { "t-1" });
+        assert_eq!(measured["gadget_session_id"], "00000000-0000-4000-8000-000000000001");
+        assert_eq!(measured["deadline_seconds"], 9);
+    }
+}
+
+#[test]
+fn m7_deadline_outside_the_admitted_window_is_rejected() {
+    for negative in [false, true] {
+        for clock in [None, Some(110), Some(105), Some(90)] {
+            let mut wrong = world(negative);
+            wrong.muse.clock = clock;
+            assert_eq!(observe(&wrong, negative).unwrap_err(), "m7: invalid admitted deadline");
+        }
     }
 }
 
@@ -120,16 +133,16 @@ fn m7_wrong_missing_or_stale_identity_and_extra_outcomes_are_rejected() {
                 wrong.trace.records.push(wrong.trace.records[5].clone());
             }
             6 => {
-                wrong.muse.calls.clear();
+                wrong.muse.prompts.clear();
             }
             7 => {
-                wrong.muse.calls[0]["argv"][5] = json!("wrong task prompt");
+                wrong.muse.prompts[0]["message"] = json!("wrong task prompt");
             }
             8 => {
-                wrong.muse.reports[0]["stdout"] = json!("{\"accepted\":true,\"task_id\":\"stale\"}");
+                wrong.muse.reports[0]["payload"]["task_id"] = json!("stale");
             }
             9 => {
-                wrong.muse.reports[0]["exit"] = json!(1);
+                wrong.muse.reports[0]["ok"] = json!(false);
             }
             10 => {
                 wrong.dialogue["delegations"] = json!(["stale"]);

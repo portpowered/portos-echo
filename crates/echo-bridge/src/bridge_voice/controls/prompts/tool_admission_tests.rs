@@ -131,7 +131,6 @@ async fn exercise(home: &Path, trace: &Trace, tools: &mut Tools) {
 
 const VOICE: &str = "AGENT_PROMPT_PRIVATE_MARKER voice new\n語";
 const RUNNER: &str = "runner new\n語";
-const NOTE: &str = "AGENT_NOTE_PRIVATE_MARKER";
 
 async fn remote(
     server: &mut BufReader<tokio::io::DuplexStream>,
@@ -169,6 +168,7 @@ async fn remote(
             && voice.contains("first delegate it to the background agent")
             && voice.contains(r#"A quiet "mm-hm" while the user is still talking is not a reply"#)
     );
+    assert_helper_agent_guidance(&runner, &voice);
     let advertised: Vec<_> = catalog.as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
     assert_eq!(advertised.iter().filter(|name| **name == "end_session").count(), 1);
     for method in ["thread/start", "thread/realtime/start", "thread/realtime/stop"] {
@@ -182,7 +182,7 @@ async fn remote(
         let result = prompt_result(server, &request, method, &thread, (&runner, &voice)).await;
         send(server, &json!({"id":request["id"],"result":result})).await;
         if method == "thread/realtime/start" {
-            turn(server, &thread, index, home).await;
+            turn(server, &thread, index).await;
             // After a run that wrote a prompt the call ends; the next wake opens
             // the next call, which checks both new prompt texts. Otherwise two
             // wakes reuse the call.
@@ -191,7 +191,14 @@ async fn remote(
     }
 }
 
-async fn turn(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str, index: usize, home: &Path) {
+/// A helper-agent request joins either owner file too: word for word from the
+/// voice, and as the explicit request Codex needs before `spawn_agent`.
+fn assert_helper_agent_guidance(runner: &str, voice: &str) {
+    assert!(runner.contains("the user has explicitly asked for sub-agents: use spawn_agent for that work"));
+    assert!(voice.contains("A helper agent is a background-agent task too"));
+}
+
+async fn turn(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str, index: usize) {
     send(
         server,
         &json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":"turn"}}}),
@@ -202,7 +209,7 @@ async fn turn(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str, ind
     } else if index == 1 {
         refusals(server, thread).await;
     } else {
-        notes(server, thread, home).await;
+        persisted(server, thread).await;
     }
     send(
         server,
@@ -264,17 +271,6 @@ async fn changes(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str) 
             answer(&json!({"which":which,"bytes":text.len(),"content":text}), true)
         );
     }
-    assert_eq!(
-        tool(
-            server,
-            thread,
-            "notes_write",
-            json!({"path":"house/preferences.md","content":NOTE}),
-            "note"
-        )
-        .await,
-        answer(&json!({"path":"house/preferences.md","bytes":NOTE.len()}), true)
-    );
     // A replay cannot create a second archive or another mutation.
     assert_eq!(
         tool(
@@ -315,52 +311,28 @@ async fn refusals(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str)
     );
 }
 
-async fn notes(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str, home: &Path) {
+/// A later call reads what an earlier call wrote.
+async fn persisted(server: &mut BufReader<tokio::io::DuplexStream>, thread: &str) {
     assert_eq!(
-        tool(
-            server,
-            thread,
-            "notes_read",
-            json!({"path":"house/preferences.md"}),
-            "read"
-        )
-        .await,
-        answer(
-            &json!({"path":"house/preferences.md","bytes":NOTE.len(),"content":NOTE}),
-            true
-        )
-    );
-    let modified = std::fs::metadata(home.join("notes/house/preferences.md"))
-        .unwrap()
-        .modified()
-        .unwrap()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
-    assert_eq!(
-        tool(server, thread, "notes_list", json!({}), "list").await,
-        answer(
-            &json!({"files":[{"path":"house/preferences.md","bytes":NOTE.len(),"modified_unix_ms":modified}]}),
-            true
-        )
+        tool(server, thread, "prompt_read", json!({"which":"runner"}), "read").await,
+        answer(&json!({"which":"runner","bytes":RUNNER.len(),"content":RUNNER}), true)
     );
 }
 
 fn privacy(path: &Path) {
     let text = std::fs::read_to_string(path).unwrap();
-    assert_eq!(text.matches(NOTE).count(), 0);
     assert_eq!(text.matches("AGENT_PROMPT_PRIVATE_MARKER").count(), 0);
     let rows: Vec<Value> = text
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .filter(|row| row["event"] == "agent.tool")
         .collect();
-    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.len(), 9);
     let prompt_rows: Vec<_> = rows
         .iter()
         .filter(|row| row["tool"].as_str().unwrap().starts_with("prompt_"))
         .collect();
-    assert_eq!(prompt_rows.len(), 8);
+    assert_eq!(prompt_rows.len(), 9);
     for row in prompt_rows {
         let valid = row["result"] == "ok";
         let which = if valid { row["which"].as_str().unwrap() } else { "voice" };
@@ -403,13 +375,13 @@ async fn t3_agent_tools_independent_groups_catalog_and_disabled_calls_are_inert(
         tools.open(&config, &screen, &mut trace, None).await.unwrap();
         let catalog = tools.catalog().await.unwrap();
         let names: Vec<_> = catalog.tools().iter().map(|tool| tool.name.as_str()).collect();
+        // The notes group selects nothing since the notes tools retired (B6).
         let mut expected = vec!["extend_session", "end_session"];
-        if selection.notes {
-            expected.extend(["notes_list", "notes_read", "notes_write"]);
-        }
         if selection.prompts {
             expected.extend(["prompt_read", "prompt_write"]);
         }
+        // A home also offers the connection tools (MCP connections Task 7).
+        expected.extend(crate::bridge_connections::tools::NAMES);
         assert_eq!(names, expected);
         for name in crate::bridge_notes::NAMES {
             if !names.contains(&name) {

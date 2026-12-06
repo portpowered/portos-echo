@@ -1,7 +1,11 @@
 /* The open A2UI surface (design 2026-12-02-a2ui-screen.md, section 4.3).
-   The page sets its rectangle; the face shrinks to a badge in the top-left
-   corner while it is open. The pack's colours arrive as the A2UI custom
-   properties on .pack-surface; text is at least 20 px, titles 28 px. */
+   The page sets its rectangle (place.ts). On the side (owner 2026-12-05) it
+   runs from 45% of the width to the right-edge column, over part of the face,
+   which stays where and as large as it is; its close button sits in its
+   header row, under the gear. On the whole screen the face shrinks to a
+   badge in the top-left corner. A picture, video or map takes the whole
+   screen instead (the last rules). The pack's colours arrive as the A2UI
+   custom properties on .pack-surface; text is at least 20 px, titles 28 px. */
 .pack-surface {
     --a2ui-color-background: #101827;
     --a2ui-color-on-background: #eef3ff;
@@ -18,6 +22,21 @@
     --a2ui-color-border: #3a4766;
     --a2ui-font-size: 24px;
     --a2ui-font-scale: 1.2;
+    /* web_core derives its heading sizes at the root, from a 16 px base, which
+       puts h3 under the body text; on the surface h1 to h3 step down from
+       40 px to the 28 px title size, all above the 24 px body. */
+    --a2ui-font-size-2xl: 40px;
+    --a2ui-font-size-xl: 34px;
+    --a2ui-font-size-l: 28px;
+    /* A caption (a time, a count) is the one label size: 20 px, upright, a
+       little quieter than the body. */
+    --a2ui-font-size-s: 20px;
+    --a2ui-font-size-xs: 20px;
+    --a2ui-text-caption-color: color-mix(
+        in oklab,
+        var(--a2ui-color-on-background) 80%,
+        var(--a2ui-color-background)
+    );
     /* A header picture is one of a row across the 600 px screen: tall enough
        to see, with room left for a caption. */
     --a2ui-image-header-size: 240px;
@@ -37,15 +56,43 @@
     font-size: var(--a2ui-font-size);
     text-align: start;
     pointer-events: auto;
+    /* place.ts sizes it: above the captions band while they are on. */
+    max-height: none;
 }
 .pack-surface[hidden] {
     display: none;
+}
+/* Not shown until it is placed: a side card that does not fit moves to the
+   whole screen before anyone sees it cut off. */
+.pack-surface.surface-measuring {
+    visibility: hidden;
+}
+/* The Echo's Text variants (src/a2ui/text.ts): web_core draws h1 to h3 at the
+   2xl, xl and l sizes above; strong is body text in bold, for an unread email. */
+.pack-surface .a2ui-text-strong {
+    font-weight: 700;
 }
 .pack-surface > a2ui-surface {
     display: block;
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+}
+.pack-surface .a2ui-text-caption em {
+    font-style: normal;
+}
+/* Text in a Row stays on one line and ends in an ellipsis (the echo-screen
+   skill's recipes rely on it); text in a Column wraps. */
+.pack-surface a2ui-basic-row > a2ui-basic-text > .a2ui-text,
+.pack-surface a2ui-basic-row > a2ui-basic-text > .a2ui-text > :is(h1, h2, h3) {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+/* A heading cut to one line keeps its whole glyph height inside the cut. */
+.pack-surface a2ui-basic-row > a2ui-basic-text > .a2ui-text > :is(h1, h2, h3) {
+    line-height: normal;
 }
 .pack-surface > .surface-close {
     position: absolute;
@@ -65,7 +112,7 @@
     line-height: 1;
     touch-action: manipulation;
 }
-.surface-open .pack-stage {
+.surface-open:not(.surface-side) .pack-stage {
     position: fixed !important;
     left: 12px !important;
     top: 12px !important;
@@ -74,4 +121,571 @@
     transform: none !important;
     border-radius: 12px;
     z-index: 3 !important;
+}
+/* On the whole screen tiles sit a little closer, and a tile's lines too, so
+   the Top items recipe's tiles fit above the captions band with nothing cut
+   off (owner 2026-12-05, after the Echo); a longer list scrolls. */
+.pack-surface[data-placed="full"] {
+    --a2ui-card-margin: 4px 8px;
+}
+.pack-surface[data-placed="full"] .a2ui-card {
+    --a2ui-column-gap: 2px;
+}
+/* While a surface is open the clock and the date step aside (owner
+   2026-12-04): the pack's and the page's own, on every pack. They keep their
+   boxes and keep ticking, so they are back at once, with the current time,
+   when the surface closes or a covering state steps it aside. The surface
+   takes their space (place.ts); the gear stays. */
+.surface-open:not(.surface-side) > :is(.pack-clock, .pack-date, .home-clock),
+.surface-over-clock > :is(.pack-clock, .pack-date, .home-clock) {
+    visibility: hidden !important;
+}
+/* A side card lies over the stage, above it. The face keeps its size and
+   slides left (owner 2026-12-05): into the free space beside the card, never
+   past the presentation's left edge (face.ts glides it there and back). A side card hides the clock and the date only when it
+   meets them, as a native card does (layout.ts).
+
+   A side card: a short list of tiles. Each Card is a tile with the pack's
+   surface fill, a rounded edge and even spacing. The card is as tall as its
+   tiles, up to the slot (place.ts), so five still fit the Echo's slot above
+   the captions band and three leave no empty space under them. A tile's
+   lines sit close (1.2) and are cut sideways only, so no descender is
+   clipped; with three tiles or fewer a title takes up to two lines, in a
+   longer list one (owner follow-up 2026-12-05). The close button has a
+   header row of its own (below), so nothing under it keeps clear of it. */
+.pack-surface[data-placed="side"] {
+    --a2ui-card-margin: 0;
+    --a2ui-card-padding: 4px 14px;
+    --a2ui-card-border-radius: 14px;
+    --a2ui-card-box-shadow: none;
+    --a2ui-card-border: none;
+    --a2ui-list-padding: 0;
+    --a2ui-list-gap: 6px;
+    --a2ui-column-gap: 6px;
+    --a2ui-row-gap: 12px;
+    --a2ui-icon-size: 32px;
+    --a2ui-icon-color: var(--a2ui-text-caption-color);
+    padding: 12px;
+}
+.pack-surface[data-placed="side"] .a2ui-card {
+    --a2ui-column-gap: 0;
+}
+/* A tile is a box of its own, so it enters as one (place.ts). */
+.pack-surface[data-placed="side"] a2ui-card {
+    display: block;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-card
+    :is(a2ui-basic-row, a2ui-basic-column) {
+    min-width: 0;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-card
+    a2ui-basic-row
+    > a2ui-basic-text
+    > .a2ui-text {
+    line-height: 1.2;
+    overflow-x: clip;
+    overflow-y: visible;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-list:not(:has(> :nth-child(4)))
+    > *
+    > a2ui-card
+    a2ui-basic-row
+    > a2ui-basic-text
+    > .a2ui-text-strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+/* Four or five tiles sit a little closer, so five still fit the slot above
+   the captions band under the header row: 348 of its 398 px on the Echo. */
+.pack-surface[data-placed="side"]:not([data-pictures])
+    .a2ui-list:has(> :nth-child(4)) {
+    --a2ui-list-gap: 4px;
+    --a2ui-card-padding: 2px 14px;
+}
+.pack-surface[data-placed="side"]
+    .a2ui-list:has(> :nth-child(4))
+    a2ui-card
+    a2ui-basic-row
+    > a2ui-basic-text
+    > .a2ui-text {
+    line-height: 1.1;
+}
+.surface-side > .pack-stage {
+    translate: var(--surface-face-shift, 0px) 0;
+    /* Its backdrop also fills the strip it leaves on the right. */
+    box-shadow: calc(-1 * var(--surface-face-shift, 0px)) 0 0 0
+        var(--surface-face-fill, transparent);
+}
+/* A side card's header row (owner 2026-12-05): its top 52 px hold the close
+   button, at their right, so the card keeps the slot's whole width and no
+   part ever lies under the button. The card ends on the right-edge column's
+   edge (place.ts), so a 44 px button 12 px inside the padding box is centred
+   under the gear: 948 - 2 - 12 - 22 = 912 on the Echo. A card whose first
+   part is a heading (its title) puts it on that row, left of the button, on
+   one line that ends in "…" short of it; the parts below start under the
+   row. */
+.pack-surface[data-placed="side"] {
+    padding-top: 52px;
+}
+.pack-surface[data-placed="side"] > .surface-close {
+    top: 4px;
+    right: calc(var(--corner-size) / 2 - 22px - 2px);
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    font-size: 28px;
+}
+.pack-surface[data-placed="side"]:has(
+        > a2ui-surface
+            > a2ui-basic-column
+            > a2ui-basic-text:first-child
+            > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4)
+    ) {
+    padding-top: 4px;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-basic-text:first-child
+    > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4) {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-inline-end: 56px;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-basic-text:first-child
+    > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4)
+    > * {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    /* The cut keeps the title's whole glyph height. */
+    line-height: normal;
+}
+/* A picture on a side card (owner 2026-12-05) is at most as tall as the
+   slot leaves it, under the header row and the words above it, and sits
+   centred across the card. The column hands the picture what is left, so the
+   card fits its slot and stays on the side. */
+.pack-surface[data-placed="side"]
+    > a2ui-surface:has(> a2ui-basic-column > a2ui-image) {
+    display: flex;
+    flex-direction: column;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column:has(> a2ui-image) {
+    flex: 0 1 auto;
+    min-height: 0;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-image {
+    display: flex;
+    flex: 0 1 auto;
+    justify-content: center;
+    min-height: 0;
+}
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-image
+    > img {
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 100%;
+    min-height: 0;
+    object-fit: contain;
+}
+/* Pictures in a list (owner 2026-12-05, after the Echo: "Up next"). An
+   item that pairs one picture with words, in whatever shape the model gives
+   it (a Row or a Column of an Image and Texts, in a Card, a Button or a
+   List's template), is marked by the page (basic/pictures.ts) and drawn one
+   way: the picture a 16:9 thumbnail, 288 x 162 px with 12 px corners, at the
+   left whatever its place among the parts; the words on the right from the
+   top: a 22 px regular title in up to three lines, then quieter 20 px lines,
+   up to two each; a lone Text is the title in up to five. Items have no box,
+   border or fill of their own and sit 12 px apart. A picture appears only
+   where the surface has an Image whose url resolves; one that fails keeps
+   its empty box (surface.ts marks it); an item without one keeps no box and
+   no gap; an icon or an avatar keeps its own size. Grid, not flex, so a
+   Column's parts stack on the right. */
+.pack-surface > a2ui-surface [data-pick] {
+    display: grid !important;
+    grid-template-columns: var(--echo-thumb-width, 288px) minmax(0, 1fr);
+    grid-template-rows: repeat(6, auto) 1fr;
+    column-gap: 12px;
+    row-gap: 0;
+    align-items: start;
+    justify-items: stretch;
+    min-width: 0;
+}
+.pack-surface > a2ui-surface [data-pick] > a2ui-image {
+    display: block;
+    grid-column: 1;
+    grid-row: 1 / -1;
+    box-sizing: border-box;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    overflow: hidden;
+    background: color-mix(
+        in oklab,
+        var(--a2ui-color-on-background) 12%,
+        transparent
+    );
+}
+.pack-surface > a2ui-surface [data-pick] > a2ui-image > img.a2ui-image {
+    display: block;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
+    border-radius: inherit;
+    object-fit: cover !important;
+}
+.pack-surface > a2ui-surface [data-pick] > :not(a2ui-image),
+.pack-surface > a2ui-surface [data-pick] > a2ui-basic-text > * {
+    grid-column: 2;
+    min-width: 0;
+}
+.pack-surface > a2ui-surface [data-pick] [data-line] > .a2ui-text {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2 !important;
+    overflow: hidden !important;
+    margin: 0;
+    white-space: normal !important;
+    font-size: 20px !important;
+    font-weight: 400 !important;
+    line-height: 1.25 !important;
+    color: color-mix(
+        in oklab,
+        var(--a2ui-color-on-background) 62%,
+        var(--a2ui-color-background)
+    );
+}
+.pack-surface
+    > a2ui-surface
+    [data-pick]
+    :is([data-line="title"], [data-line="only"])
+    > .a2ui-text {
+    -webkit-line-clamp: 3 !important;
+    margin-bottom: 4px;
+    font-size: 22px !important;
+    color: var(--a2ui-color-on-background);
+}
+.pack-surface > a2ui-surface [data-pick] [data-line="only"] > .a2ui-text {
+    -webkit-line-clamp: 5 !important;
+}
+.pack-surface > a2ui-surface [data-pick] [data-line] > .a2ui-text * {
+    margin: 0;
+    font: inherit;
+}
+/* No box of its own: a Card or a Button around an item is only its touch
+   area. */
+.pack-surface > a2ui-surface a2ui-card:has([data-pick]) > .a2ui-card,
+.pack-surface > a2ui-surface .a2ui-button:has([data-pick]) {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 12px;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: inherit;
+    text-align: start;
+}
+.pack-surface > a2ui-surface a2ui-basic-button:has([data-pick]) {
+    display: block;
+    align-self: stretch;
+}
+.pack-surface > a2ui-surface img.a2ui-image[data-broken] {
+    visibility: hidden;
+}
+.pack-surface > a2ui-surface a2ui-image:has(> img:not([src])) {
+    display: none;
+}
+/* A side card that holds a list with pictures (place.ts) takes the right
+   column's whole height and scrolls inside, by touch and wheel; its items
+   sit 12 px apart, its title row stays put, and while more lies below its
+   foot fades out. Captions lie over its foot (owner 2026-12-05). */
+.pack-surface[data-pictures] {
+    --a2ui-list-gap: 12px;
+    --a2ui-column-gap: 12px;
+}
+.pack-surface[data-pictures] [data-pick] {
+    --a2ui-column-gap: 0;
+}
+.pack-surface[data-pictures] > a2ui-surface {
+    /* The title row's layer stays under the close button. */
+    isolation: isolate;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+}
+.pack-surface[data-pictures]
+    > a2ui-surface
+    > a2ui-basic-column
+    > a2ui-basic-text:first-child
+    > :is(.a2ui-text-h1, .a2ui-text-h2, .a2ui-text-h3, .a2ui-text-h4) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--a2ui-color-background);
+}
+.pack-surface[data-more] > a2ui-surface {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+:root:has(.pack-surface[data-pictures]:not([hidden])) .caption-strip {
+    z-index: 4;
+}
+/* A check-mark Icon draws nothing (basic/icon.ts) and takes no room. */
+.pack-surface > a2ui-surface echo-icon:empty {
+    display: none;
+}
+/* The basic catalog's controls on the Echo (owner 2026-12-05): every part
+   fits the card's width, so a card overflows to the whole screen only when it
+   is too tall. The page's own button (screen.css: 180 px wide, 72 px tall,
+   12 px apart) is for its controls, not for A2UI's buttons, tabs and chips,
+   which keep the 44 px touch target; a tick box or a radio is touched through
+   its label, 44 px tall. Inputs take the card's type size, a 44 px row tall.
+   A word too long for a line breaks; a tab title ends in an ellipsis. A
+   named icon is drawn from its outline (basic/icon.ts), never as its name. */
+.pack-surface > a2ui-surface .a2ui-text {
+    overflow-wrap: anywhere;
+}
+.pack-surface > a2ui-surface button[class*="a2ui-"] {
+    min-width: 44px;
+    min-height: 44px;
+    max-height: none;
+    overflow: visible;
+}
+/* On the whole screen there is room: an A2UI Button is the page's own size
+   again, at least 180 px wide and 72 px tall, so a full-screen surface's
+   content fills it (design 6.2). The side card keeps the 44 px target. */
+.pack-surface:not([data-placed="side"]) > a2ui-surface button.a2ui-button {
+    min-width: 180px;
+    min-height: 72px;
+}
+.pack-surface > a2ui-surface :is(a2ui-basic-row, .a2ui-tab-bar) {
+    min-width: 0;
+}
+.pack-surface > a2ui-surface a2ui-basic-row:has(> a2ui-basic-button) {
+    flex-wrap: wrap;
+}
+.pack-surface > a2ui-surface .a2ui-tab-button {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-top: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+/* The chosen tab is named in the card's text colour, its blue line under
+   it: blue text on the card's background is too faint to read. */
+.pack-surface > a2ui-surface {
+    --a2ui-tabs-header-color-active: var(--a2ui-color-on-background);
+}
+.pack-surface > a2ui-surface .a2ui-chip {
+    margin: 0;
+}
+.pack-surface > a2ui-surface :is(.a2ui-checkbox, .a2ui-option-label) > input {
+    flex-shrink: 0;
+}
+.pack-surface > a2ui-surface input[type="range"] {
+    margin-inline: 0;
+}
+.pack-surface > a2ui-surface :is(label.a2ui-checkbox, .a2ui-option-label) {
+    min-height: 44px;
+}
+.pack-surface > a2ui-surface {
+    --a2ui-checkbox-size: 24px;
+    --a2ui-choicepicker-checkbox-size: 24px;
+    --a2ui-slider-margin: 8px 0;
+}
+.pack-surface
+    > a2ui-surface
+    :is(input:not([type="checkbox"], [type="radio"]), textarea) {
+    min-height: 44px;
+    font: inherit;
+}
+/* Type (owner review 2026-12-05): a control's label is 24 px, a tile
+   title's size, and bold; an option, a tick box's words and a picked date
+   are 24 px body text. Only a caption, a time or a count, is 20 px, a
+   tile's detail size. */
+.pack-surface > a2ui-surface {
+    --a2ui-label-font-size: var(--a2ui-font-size);
+}
+.pack-surface > a2ui-surface :is(label.a2ui-checkbox, .a2ui-option-label) {
+    font-weight: 400;
+}
+.pack-surface > a2ui-surface :is(label.a2ui-checkbox, .a2ui-option-label) {
+    gap: 12px;
+}
+/* On a side card a Row whose parts do not fit on one line wraps: a part
+   goes to the next line whole, so only a part too long for a line of its
+   own ends in "…". A tile's row (a Card's) keeps one line, as the recipes
+   draw it. */
+.pack-surface[data-placed="side"]
+    > a2ui-surface
+    a2ui-basic-row:not(a2ui-card a2ui-basic-row) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+/* A date or a time is a field like a TextField's, in words (basic/inputs.ts);
+   the native input under it only opens its picker. */
+.pack-surface > a2ui-surface echo-datetimeinput {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--a2ui-spacing-xs, 4px);
+}
+.pack-surface > a2ui-surface echo-datetimeinput > .a2ui-date-time-container {
+    display: contents;
+}
+.pack-surface > a2ui-surface .a2ui-date-time-inputs {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 44px;
+    opacity: 0;
+    pointer-events: none;
+}
+.pack-surface > a2ui-surface .echo-picks {
+    display: flex;
+    gap: var(--a2ui-spacing-s, 8px);
+}
+.pack-surface > a2ui-surface .echo-pick {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    max-height: none;
+    margin: 0;
+    border: var(--a2ui-textfield-border, var(--a2ui-border));
+    border-radius: var(--a2ui-textfield-border-radius, var(--a2ui-spacing-m));
+    padding: var(--a2ui-textfield-padding, var(--a2ui-spacing-m));
+    background-color: var(--a2ui-color-input, #fff);
+    color: var(--a2ui-color-on-input, #333);
+    font: inherit;
+    text-align: start;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.pack-surface > a2ui-surface .echo-pick[data-empty] {
+    color: var(--a2ui-text-caption-color);
+}
+/* An audio clip: its title at the body size, then a 44 px play and pause
+   button, a bar to seek and the time (basic/inputs.ts); the native controls are
+   hidden, the <audio> plays. */
+.pack-surface > a2ui-surface echo-audioplayer audio {
+    display: none;
+}
+.pack-surface > a2ui-surface .a2ui-audio-description {
+    font-size: var(--a2ui-font-size);
+    color: var(--a2ui-color-on-background);
+}
+.pack-surface > a2ui-surface .echo-audio {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.pack-surface > a2ui-surface .echo-audio-play {
+    flex: none;
+    width: 52px;
+    height: 52px;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 10px;
+    border: 0;
+    border-radius: 26px;
+    background: var(--a2ui-color-primary);
+    color: var(--a2ui-color-on-primary);
+}
+.pack-surface > a2ui-surface .echo-audio-play > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+}
+.pack-surface > a2ui-surface .echo-audio-seek {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    margin: 0;
+    accent-color: var(--a2ui-color-primary);
+}
+.pack-surface > a2ui-surface .echo-audio-time {
+    flex: none;
+    font-size: var(--a2ui-font-size-s);
+    color: var(--a2ui-text-caption-color);
+    font-variant-numeric: tabular-nums;
+}
+/* A picture, a video or a map takes the whole screen (owner request
+   2026-12-04). While one of our catalog's full-bleed components is the open
+   surface's root, the surface covers the page edge to edge, over the page's
+   inline rectangle and above every pack layer, with no frame. The face, the
+   clock, the date, every other pack overlay and the gear step aside; the
+   captions strip, the system grip and band and the page's status line stay
+   above it. A covering state (an emote, a card) removes .surface-open and a
+   closed surface leaves the page, so every part comes back as it was. Text
+   surfaces keep the badge layout above. */
+.surface-open
+    > .pack-surface:has(
+        > a2ui-surface > :is(echo-gallery, echo-web-video, echo-map)
+    ) {
+    inset: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none;
+    z-index: 10;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+}
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )
+    > :not(.pack-surface),
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )::before,
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )::after,
+.surface-open:has(
+        > .pack-surface
+            > a2ui-surface
+            > :is(echo-gallery, echo-web-video, echo-map)
+    )
+    ~ .corner-control {
+    visibility: hidden !important;
 }

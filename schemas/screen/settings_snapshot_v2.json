@@ -353,7 +353,7 @@
       ]
     },
     "ScreenValuesV2": {
-      "description": "The accepted captions values; they apply when the bridge restarts.",
+      "description": "The accepted screen values. The captions apply when the bridge restarts,\nthe clock at once.",
       "type": "object",
       "properties": {
         "caption_readings": {
@@ -361,12 +361,16 @@
         },
         "captions": {
           "type": "boolean"
+        },
+        "clock": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
       "required": [
         "captions",
-        "caption_readings"
+        "caption_readings",
+        "clock"
       ]
     },
     "SettingsValuesV2": {

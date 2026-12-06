@@ -424,3 +424,54 @@ fn model_is_optional_exact_and_has_safe_diagnostics() {
         );
     }
 }
+
+#[test]
+fn connection_names_and_urls_are_checked() {
+    use crate::{validate_connection_name as name, validate_connection_url as url};
+    for good in ["a", "notion", "docs_2", "a234567890123456789012345678901"] {
+        name(good, Some("portos_live")).unwrap();
+    }
+    let long = "a".repeat(33);
+    for bad in [
+        "",
+        "Notion",
+        "2docs",
+        "_docs",
+        "do-cs",
+        "docs ",
+        "dócs",
+        &long,
+        "portos",
+        "portos_live",
+    ] {
+        let text = name(bad, Some("portos_live")).unwrap_err().to_string();
+        assert!(text.starts_with("connections.name: "), "{text}");
+    }
+    let host = "https://mcp.example.test/"; // lint-rules: allow-literal synthetic connection fixture, never contacted
+    for good in [
+        "https://mcp.example.test/mcp", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "https://mcp.example.test:8443/mcp?team=SYNTHETIC", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "http://127.0.0.1:18080/mcp",
+        "http://[::1]:18080/mcp",
+        &format!("{host}{}", "p".repeat(512 - host.len())),
+    ] {
+        url(good).unwrap();
+    }
+    for bad in [
+        "http://mcp.example.test/mcp", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "HTTPS://mcp.example.test/mcp", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "https://user:SYNTHETIC_VALUE@mcp.example.test/mcp", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "https://mcp.example.test/mcp#SYNTHETIC_VALUE", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "https:///mcp",
+        "ftp://mcp.example.test/mcp", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "http://localhost.example.test/mcp", // lint-rules: allow-literal synthetic connection fixture, never contacted
+        "mcp.example.test/mcp",
+        &format!("{host}{}", "p".repeat(513 - host.len())),
+    ] {
+        let text = url(bad).unwrap_err().to_string();
+        assert!(
+            text.starts_with("connections.url: ") && !text.contains("SYNTHETIC"),
+            "{text}"
+        );
+    }
+}

@@ -1,5 +1,6 @@
 """T3 public make/helper process witnesses with controlled tools; no real ARM build."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ name, *args = sys.argv[1:]
 with open(os.environ['COMMAND_LOG'], 'a') as log:
     log.write(json.dumps({'name': name, 'args': args, 'env': dict(os.environ)}) + '\n')
 if name == 'cargo':
+    profile = next((a.split('=', 1)[1] for a in args if a.startswith('--profile=')), 'release')
     if os.environ.get('CARGO_FAILURE'):
         if os.environ.get('PARTIAL_BINARY'):
             binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
@@ -26,7 +28,7 @@ if name == 'cargo':
         print(os.environ['CARGO_FAILURE'], file=sys.stderr)
         sys.exit(23)
     if 'echo-bridge' in args and not os.environ.get('NO_BINARY'):
-        binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
+        binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi' / profile / 'echo-bridge'
         binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_bytes(b'controlled artifact')
 elif name == 'llvm-readelf':
@@ -47,6 +49,8 @@ elif name == 'rustc':
     print('controlled rustc version')
 elif name == 'file':
     print('controlled file: ELF 32-bit ARM EABI5')
+elif name == 'git' and args == ['rev-parse', 'HEAD']:
+    print('a' * 40)
 else:
     sys.exit('unexpected tool: ' + name)
 '''
@@ -58,7 +62,7 @@ class BuildEchoTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / 'scripts').mkdir()
-        for path in ('Makefile', 'scripts/build-echo.sh'):
+        for path in ('Makefile', 'scripts/build-echo.sh', 'scripts/verify-echo-armv7-build.sh'):
             shutil.copyfile(ROOT / path, self.root / path)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
@@ -68,24 +72,29 @@ class BuildEchoTests(unittest.TestCase):
         self.env = dict(os.environ)
         for name in ('ANDROID_NDK_HOME', 'ANDROID_NDK_LATEST_HOME', 'MAKEFLAGS',
                      'MFLAGS', 'MAKELEVEL', 'CARGO_FAILURE', 'NO_BINARY',
-                     'HEADERS', 'INSPECT_FAILURE', 'COMPILER_FAILURE', 'PARTIAL_BINARY'):
+                     'HEADERS', 'INSPECT_FAILURE', 'COMPILER_FAILURE', 'PARTIAL_BINARY',
+                     'ECHO_ARMV7_PREBUILT_DIR', 'ECHO_CARGO_PROFILE'):
             self.env.pop(name, None)
         self.env.update(COMMAND_LOG=str(self.log), WITNESS=self.witness.as_posix(),
                         CARGO_TARGET_DIR=(self.root / 'output with spaces').as_posix())
         self.env['PATH'] = str(self.bin) + os.pathsep + self.env['PATH']
         self.shell = shutil.which('sh', path=self.env['PATH'])
-        for name in ('cargo', 'rustc', 'file', 'curl', 'wget', 'rustup'):
+        for name in ('cargo', 'rustc', 'file', 'curl', 'wget', 'rustup', 'git'):
             self.tool(self.bin / name)
         self.ndk = self.make_ndk('ndk with spaces')
         self.optional('echo-bridge')
-
+        config = self.root / 'cargo overrides.toml'
+        config.touch()
+        self.env['ECHO_CODEX_EMBED_ARMV7_CONFIG'] = config.as_posix()
 
     def test_paths_and_literal_packages_are_data(self):
         packages = ['echo-bridge', 'space package', 'glob*', 'semi;colon', '$(touch sentinel)']
         result = self.run_helper(packages, ANDROID_NDK_HOME=self.ndk.as_posix())
         self.assertEqual(result.returncode, 0, result.stderr)
         cargo, = [c for c in self.commands() if c['name'] == 'cargo']
-        self.assertEqual(cargo['args'][7::2], packages)
+        self.assertEqual(cargo['args'][7:-5:2], packages)
+        self.assertEqual(cargo['args'][-5:], ['--lib', '--bin', 'echo-bridge',
+                                              '--config', self.env['ECHO_CODEX_EMBED_ARMV7_CONFIG']])
         self.assertEqual(cargo['env']['RUSTUP_AUTO_INSTALL'], '0')
         self.assertFalse((self.root / 'sentinel').exists())
 
@@ -96,6 +105,34 @@ class BuildEchoTests(unittest.TestCase):
         self.assertNotIn('binary size', result.stdout)
         self.assertEqual([c['name'] for c in self.commands()],
                          ['armv7a-linux-androideabi24-clang', 'rustc', 'cargo'])
+
+    def test_prepared_armv7_build_requires_current_source_and_intact_bytes(self):
+        stage = self.root / 'prepared arm'
+        stage.mkdir()
+        binary = self.stale_binary()
+        source = 'a' * 40
+        payload = b'checked ARMv7 artifact'
+        (stage / 'source').write_text(source + '\n')
+        (stage / 'sha256').write_text(hashlib.sha256(payload).hexdigest() + '\n')
+        (stage / 'echo-bridge').write_bytes(payload)
+        result, commands = self.run_make(ECHO_ARMV7_PREBUILT_DIR=str(stage))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'verified ARMv7 echo-bridge from {source}', result.stdout)
+        self.assertEqual(binary.read_bytes(), payload)
+        self.assertEqual([command['name'] for command in commands], ['git'])
+
+        for entry, contents, diagnostic in [
+                ('source', 'b' * 40, 'belongs to another commit'),
+                ('sha256', '0' * 64, 'digest differs')]:
+            path = stage / entry
+            original = path.read_text()
+            path.write_text(contents + '\n')
+            self.stale_binary()
+            result, _ = self.run_make(ECHO_ARMV7_PREBUILT_DIR=str(stage))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(diagnostic, result.stderr)
+            self.assertFalse(binary.exists())
+            path.write_text(original)
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -191,13 +228,9 @@ class BuildEchoTests(unittest.TestCase):
         cargo, = [c for c in commands if c['name'] == 'cargo']
         self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', '--release',
                                            '--target', 'armv7-linux-androideabi'])
-        packages = cargo['args'][7::2]
-        self.assertEqual(packages, ['echo-contracts', 'echo-config', 'echo-wyoming',
-                                   'echo-audio', 'echo-live', 'echo-chatgpt-auth',
-                                   'echo-agent-api', 'echo-agent-loop', 'echo-mcp-auth',
-                                   'echo-mcp-client', 'echo-screen-contract',
-                                   'echo-screen-server', 'echo-delegation', 'echo-signin',
-                                   'echo-bridge'])
+        # Only the shipped binary, as the release dist builds it.
+        packages = cargo['args'][7:-5:2]
+        self.assertEqual(packages, ['echo-bridge'])
         child = cargo['env']
         self.assertTrue(child['ANDROID_NDK_HOME'].endswith('/ndk with spaces'))
         for key, tool in (
@@ -214,6 +247,28 @@ class BuildEchoTests(unittest.TestCase):
         self.assertIn('binary size 19 bytes', result.stdout)
         self.assertEqual([c['name'] for c in commands],
                          ['armv7a-linux-androideabi24-clang', 'rustc', 'cargo', 'file', 'llvm-readelf'])
+
+    def test_dist_profile_builds_and_inspects_the_size_profile_binary(self):
+        release = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/release/echo-bridge'
+        release.parent.mkdir(parents=True, exist_ok=True)
+        release.write_bytes(b'per-PR release build')
+        result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE='dist')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cargo, = [c for c in commands if c['name'] == 'cargo']
+        self.assertEqual(cargo['args'][:6], ['build', '--offline', '--locked', '--profile=dist',
+                                           '--target', 'armv7-linux-androideabi'])
+        dist = Path(self.env['CARGO_TARGET_DIR']) / 'armv7-linux-androideabi/dist/echo-bridge'
+        inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
+        self.assertEqual(Path(inspector['args'][-1]), dist)
+        self.assertIn('build-echo: built echo-bridge for armv7-linux-androideabi (dist)', result.stdout)
+        self.assertIn('binary size 19 bytes', result.stdout)
+        self.assertEqual(release.read_bytes(), b'per-PR release build')
+
+    def test_unknown_profile_fails_before_any_tools(self):
+        result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk), ECHO_CARGO_PROFILE='dev')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('build-echo: ECHO_CARGO_PROFILE must be release or dist', result.stderr)
+        self.assertEqual(commands, [])
 
     def test_fallback_and_empty_primary(self):
         for primary in (None, ''):
@@ -237,13 +292,15 @@ class BuildEchoTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([c['name'] for c in commands], ['armv7a-linux-androideabi24-clang'])
 
-    def test_optional_packages_and_inspection(self):
+    def test_bridge_package_and_inspection(self):
         self.optional('echo-bridge')
         self.optional('echo-link')
         result, commands = self.run_make(ANDROID_NDK_HOME=str(self.ndk))
         self.assertEqual(result.returncode, 0, result.stderr)
         cargo, = [c for c in commands if c['name'] == 'cargo']
-        self.assertEqual(cargo['args'][-4:], ['-p', 'echo-bridge', '-p', 'echo-link'])
+        # A library crate's manifest adds no package: it builds as one of echo-bridge's dependencies.
+        self.assertEqual(cargo['args'][-7:-5], ['-p', 'echo-bridge'])
+        self.assertEqual(cargo['args'].count('-p'), 1)
         inspector, = [c for c in commands if c['name'] == 'llvm-readelf']
         self.assertEqual(inspector['args'][:3], ['-h', '-l', '-d'])
         self.assertIn('binary size 19 bytes', result.stdout)

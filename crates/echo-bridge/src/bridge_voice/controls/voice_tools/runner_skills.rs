@@ -25,8 +25,9 @@ pub(crate) fn normalize_skill_arguments(call: &mut ToolCall, skills_enabled: boo
 pub struct RunnerSkills {
     skills: Arc<[Skill]>,
     catalog: Arc<str>,
-    /// The built-in `echo-screen` skill and its catalog line, while the screen is bound.
-    screen: Option<Arc<(Skill, String)>>,
+    /// The built-in `echo-screen` skill, its catalog line with the runner's
+    /// screen rules, and the voice's screen rules, while the screen is bound.
+    screen: Option<Arc<(Skill, String, String)>>,
 }
 
 struct Skill {
@@ -78,8 +79,8 @@ impl RunnerSkills {
         self.screen = skill.map(|skill| {
             let line = format!(
                 "{SCREEN_HEADER}
-- {} — {}",
-                skill.name, skill.description
+- {} — {}{}",
+                skill.name, skill.description, skill.runner
             );
             Arc::new((
                 Skill {
@@ -87,8 +88,16 @@ impl RunnerSkills {
                     body: skill.body,
                 },
                 line,
+                skill.voice,
             ))
         });
+    }
+
+    /// The voice's screen rules, while the screen is bound.
+    pub(in crate::bridge_voice) fn append_voice(&self, prompt: &mut String) {
+        if let Some(screen) = &self.screen {
+            prompt.push_str(&screen.2);
+        }
     }
 
     pub(super) fn is_enabled(&self) -> bool {
@@ -121,7 +130,7 @@ impl RunnerSkills {
             .and_then(|name| {
                 self.skills
                     .iter()
-                    .chain(self.screen.as_deref().map(|(skill, _)| skill))
+                    .chain(self.screen.as_deref().map(|(skill, _, _)| skill))
                     .find(|skill| skill.name == name)
                     .ok_or("skill_not_enabled")
             });
@@ -360,6 +369,8 @@ mod tests {
             name: "echo-screen",
             description: "How to use the screen.".into(),
             body: "# Screen".into(),
+            runner: "\n\nRunner rule.".into(),
+            voice: "\n\nVoice rule.".into(),
         };
         skills.with_screen(Some(screen()));
         skills.with_screen(Some(screen()));
@@ -368,14 +379,20 @@ mod tests {
         skills.append_instructions(&mut prompt);
         assert_eq!(
             prompt,
-            format!("{SCREEN_HEADER}\n- echo-screen — How to use the screen.")
+            format!("{SCREEN_HEADER}\n- echo-screen — How to use the screen.\n\nRunner rule.")
         );
+        let mut voice = String::from("Voice.");
+        skills.append_voice(&mut voice);
+        assert_eq!(voice, "Voice.\n\nVoice rule.");
         assert_eq!(
             skills.read(&json!({"name":"echo-screen"})).content,
             json!({"body":"# Screen"})
         );
         skills.with_screen(None);
         assert!(!skills.is_enabled());
+        let mut voice = String::new();
+        skills.append_voice(&mut voice);
+        assert_eq!(voice, "", "a withdrawn screen leaves the voice alone");
         assert_eq!(
             skills.read(&json!({"name":"echo-screen"})).content,
             json!({"error":"skill_not_enabled"})

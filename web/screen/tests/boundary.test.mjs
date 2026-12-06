@@ -79,10 +79,12 @@ test("F14 F15: exact long Unicode, quotes, markup and u64 expiry; scrolling leav
             }),
         ),
     );
-    assert.equal(
-        await page.locator('[aria-label="Animation frame"]').textContent(),
-        "https://example.invalid/image.png",
+    // An emotion's name and frames are never page text (owner, 2026-12-04).
+    assert.doesNotMatch(
+        await page.locator("main").innerText(),
+        /example\.invalid/,
     );
+    assert.equal(await page.locator("[data-ui-state=emotion]").count(), 1);
     assert.equal(await page.locator("section img,section iframe").count(), 0);
     await bounds(page, true);
     for (const [index, state] of [
@@ -180,7 +182,7 @@ test("F17: reconnect replay keeps order; replacement/unload abort pending action
     await emit(page, frame(10, states[9]));
     await page.evaluate(() => window.streams[0].onerror());
     await emit(page, frame(9));
-    assert.equal(await page.locator("h1").textContent(), "emotion");
+    assert.equal(await page.locator("[data-ui-state=emotion]").count(), 1);
     assert.equal(
         await page.getByRole("status").textContent(),
         "Screen connection interrupted",

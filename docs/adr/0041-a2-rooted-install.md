@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 23
+last modified: 2026, december, 4
 status: proposed
 ---
 
@@ -70,10 +70,41 @@ the last stable release. `bin/boot`, the supervisor the init hook runs, is never
 second hard link to the installed release, and every update or rollback re-links it to the release that already ran
 (the retained previous slot, or the restored current one). One file exists per release, and a bad update can never be
 the supervisor that judges it. The slot checks allow a link count of two only when the other link is `boot`, `current`
-or `previous` in the same root-owned `bin` directory. The current and previous slots share the Codex executable, CA
-bundle and screen APK. Updates require those assets to match byte for byte so boot can switch slots without changing
-their dependencies. Boot owns candidate readiness and the three-tries policy. Setup checks the boot journal and
+or `previous` in the same root-owned `bin` directory. The current and previous slots share the CA bundle and, for a
+format 1 release, the screen APK. Updates require those assets to match byte for byte so boot can switch slots without
+changing their dependencies. Releases before the bridge-only release (#461) also ran `bin/codex-app-server`
+(≈ 159 MB); no release ships it now, so it is a retired asset that stays only while a release that may need it can
+still run. Boot owns candidate readiness and the three-tries policy. Setup checks the boot journal and
 observed core identity before reporting the requested version as running.
+
+Setup runs an update with the staged candidate's own installer (`STAGE/bin/echo-bridge install --host update STAGE`),
+as receive-stage and repair already do; rollback and uninstall still run the installed `bin/boot`. So an installed
+installer never has to understand a newer bundle layout. The rotation copies no release: it renames the staged
+executable into the rotation directory, then changes slots with `renameat2(RENAME_EXCHANGE)` (an update swaps the
+candidate into `current` and the old current into `previous`; a rollback swaps `previous` into `current`). `bin/current`
+names a whole release at every step, and a failed step undoes the applied swaps in reverse and returns the candidate to
+its stage. The release that leaves both slots is freed only after the receipt commits and `bin/boot` is re-linked. The
+peak extra space on `/data` is the staged release itself; setup checks that much plus a 64 MiB margin before staging.
+A filesystem without `RENAME_EXCHANGE` is refused before any slot moves.
+
+After that, still inside the committed update or rollback, the installer removes `bin/codex-app-server` when none of
+`bin/current`, `bin/previous` and `bin/boot` may need it. A slot keeps no manifest, so each release is judged by its own
+bytes: a release that carries a bridge-only marker never starts the Codex child. The marker is
+`PORTOS_ECHO_A2_BRIDGE_ONLY_RELEASE_V1` from this installer on, or the manifest refusal
+`install manifest lists a retired member` that #461 added, which update 5 carries. A release with neither (update 4
+and earlier), or one the installer cannot open as a trusted release, counts as needing the asset, so it stays for a
+pre-B1 rollback slot or supervisor. The freed bytes are recorded as `codex-app-server=BYTES` in
+`bin/.install/retired-assets`; the receipt is unchanged, because an older `bin/boot` runs rollback and uninstall and
+refuses unknown receipt fields. A crash or failure before the removal keeps the asset, and the next update or rollback
+frees it; uninstall removes it as before. On the Echo after update 5 (`current` bridge-only, `previous` = `boot` =
+update 4) the asset stays; the next update retains update 5 as `previous` and `boot`, and frees it.
+
+Last, a committed update or rollback restarts the running A2 init services while the supervisor is parked, the
+firewall writer first. Init starts them only at boot, so without this they keep running the files `bin/boot`
+named then. The restarted writer runs the rules of `bin/current`
+([ADR 0039](0039-a2-boot-supervision.md#writer-follows-current-amendment-2026-12-04)). The restart comes after
+an update's `[codex.exec]` config write, so the restarted supervisor reads the updated `bridge.toml`. A failed
+restart keeps the running services and does not undo the rotation.
 
 Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
 fork hook and hands back the latest private state and home data if the fork copy still matches its

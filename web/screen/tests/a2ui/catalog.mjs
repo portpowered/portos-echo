@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import { packPage, send } from "../packs/page.mjs";
 import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
 
-const ECHO = "urn:portos:echo:a2ui:catalog:v1";
+export const ECHO = "urn:portos:echo:a2ui:catalog:v1";
 
-async function open(t, { key } = {}) {
-    const page = await packPage(t);
+export async function open(t, { key, pack } = {}) {
+    const page = await packPage(t, pack);
     await page.evaluate((key) => {
         window.posts = [];
         window.settingsReads = 0;
@@ -36,7 +36,7 @@ async function open(t, { key } = {}) {
     return page;
 }
 
-const a2ui = (page, message) =>
+export const a2ui = (page, message) =>
     page.evaluate(
         (data) =>
             window.streams
@@ -45,7 +45,7 @@ const a2ui = (page, message) =>
         JSON.stringify({ version: "1.0", ...message }),
     );
 
-const create = (surfaceId, components, dataModel) => ({
+export const create = (surfaceId, components, dataModel) => ({
     createSurface: { surfaceId, catalogId: ECHO, components, dataModel },
 });
 
@@ -54,7 +54,7 @@ const create = (surfaceId, components, dataModel) => ({
  * paused, so waitForFunction's frame polling never runs again: this asks,
  * then lets 50 ms of page time pass, up to 10 s of page time.
  */
-async function until(page, predicate, arg) {
+export async function until(page, predicate, arg) {
     for (let i = 0; i < 200; i++) {
         if (await page.evaluate(predicate, arg)) return;
         await page.clock.runFor(50);
@@ -81,7 +81,7 @@ const call = (page, surfaceId, name, id) =>
         },
     });
 
-const picture = (colour) =>
+export const picture = (colour) =>
     "data:image/svg+xml," +
     encodeURIComponent(
         `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="${colour}"/></svg>`,
@@ -200,7 +200,7 @@ test("a2ui catalog: a YouTube embed plays, pauses for the user and resumes", asy
     await frame.waitFor();
     assert.match(
         await frame.getAttribute("src"),
-        /^https:\/\/www\.youtube-nocookie\.com\/embed\/synthetic01\?autoplay=1&enablejsapi=1&origin=.*&start=42$/,
+        /^https:\/\/www\.youtube-nocookie\.com\/embed\/synthetic01\?autoplay=1&enablejsapi=1&rel=0&origin=.*&start=42$/,
     );
     assert.equal(await frame.getAttribute("referrerpolicy"), "origin");
     // The embed answers once the page keeps asking.
@@ -211,11 +211,21 @@ test("a2ui catalog: a YouTube embed plays, pauses for the user and resumes", asy
     }
     const playing = await posted(page, (m) => m.action?.name === "echo.media");
     assert.deepEqual(playing.action.context, { state: "playing" });
-    // The user speaks: pauseVideo; the turn is over: playVideo.
+    // The user speaks: pauseVideo. A fresh call connects while they still
+    // speak and the Echo answers: the video waits, so its sound never joins
+    // their words. The answer is over: playVideo.
     await send(page, 1, { state: "ready", message: "Ready" });
     await send(page, 2, { state: "listening" });
     await until(page, () => window.commands.includes("pauseVideo"));
-    await send(page, 3, { state: "ready", message: "Ready" });
+    await send(page, 3, { state: "connected" });
+    await send(page, 4, { state: "speaking" });
+    await page.clock.runFor(1000);
+    assert.equal(
+        await page.evaluate(() => window.commands.includes("playVideo")),
+        false,
+        "no play before the answer is over",
+    );
+    await send(page, 5, { state: "connected" });
     await until(page, () => window.commands.includes("playVideo"));
     // By voice, once the embed says it plays again.
     await until(page, () => !document.querySelector("echo-web-video").paused);
@@ -229,15 +239,40 @@ test("a2ui catalog: a YouTube embed plays, pauses for the user and resumes", asy
         page,
         () => window.commands.filter((c) => c === "playVideo").length === 2,
     );
-    const reports = (await posts(page))
-        .filter((m) => m.action?.name === "echo.media")
-        .map((m) => m.action.context);
-    assert.deepEqual(reports, [
+    // It ends: one "ended", however often the embed repeats its state; a
+    // replay is a new play-through.
+    const embed = page.frames().find((f) => f.url().startsWith(EMBED));
+    const states = (...infos) =>
+        embed.evaluate((infos) => {
+            for (const info of infos)
+                parent.postMessage(
+                    JSON.stringify({
+                        event: "infoDelivery",
+                        info: { playerState: info },
+                        channel: "widget",
+                    }),
+                    "*",
+                );
+        }, infos);
+    const media = async () =>
+        (await posts(page))
+            .filter((m) => m.action?.name === "echo.media")
+            .map((m) => m.action.context);
+    await states(0, 0, 0);
+    await until(page, () =>
+        window.posts.some((m) => m.action?.context?.state === "ended"),
+    );
+    await states(1, 1, 0, 0);
+    await page.clock.runFor(500);
+    assert.deepEqual(await media(), [
         { state: "playing" },
         { state: "paused", reason: "listening" },
         { state: "resumed" },
         { state: "paused", reason: "voice" },
         { state: "playing", reason: "voice" },
+        { state: "ended" },
+        { state: "playing" },
+        { state: "ended" },
     ]);
     assert.equal(frames.length, 1);
 });

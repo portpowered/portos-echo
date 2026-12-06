@@ -317,7 +317,6 @@ impl Configured {
             voice: ServeOptions {
                 kill_path: Some(&self.kill_path),
                 call: bridge_codex::Options {
-                    voice: self.config.codex_voice(),
                     instructions: echo_config::RUNNER_INSTRUCTIONS,
                     prompt: echo_config::LIVE_INSTRUCTIONS,
                     model: Some(self.config.delegate_model()),
@@ -325,6 +324,8 @@ impl Configured {
                     speed: self.config.codex.delegate_speed,
                     time_zone: self.config.codex.time_zone.as_deref(),
                     web_search: self.config.codex.web_search,
+                    exec_cwd: self.config.codex.exec.as_ref().and_then(|exec| exec.workspace.to_str()),
+                    connections: Some(&self.config),
                 },
                 tools,
                 session: SessionOptions {

@@ -13,6 +13,14 @@ use tokio::{
     time::{Duration, Instant},
 };
 
+/// How long a Port OS start with `initialText` may take to open the call and
+/// append its text before the reply. Opening a call takes seconds; the Port OS
+/// Device gateway waits 10 s from sending the command, so this leaves room for
+/// the reply to reach it.
+pub(crate) const TEXT_START_WINDOW: Duration = Duration::from_secs(8);
+/// How long a mic-only start waits for the peer's correlated capture.
+const MIC_START_WINDOW: Duration = Duration::from_millis(2500);
+
 pub(crate) struct Start {
     pub(crate) payload: StartSession,
     pub(crate) received: Instant,
@@ -44,9 +52,9 @@ impl Start {
     pub(crate) fn reply_deadline(&self) -> Instant {
         self.received
             + self.window.unwrap_or(if self.payload.initial_text.is_some() {
-                Duration::from_secs(1)
+                TEXT_START_WINDOW
             } else {
-                Duration::from_millis(2500)
+                MIC_START_WINDOW
             })
     }
 
@@ -66,7 +74,8 @@ impl Start {
         let deadline = self.reply_deadline();
         let label = safe_reason(&self.payload.reason);
         let text = self.payload.initial_text.take();
-        let reply = if text.is_some() {
+        let typed = text.is_some();
+        let reply = if typed {
             Some(self.reply)
         } else {
             let _ = self.reply.send(Reply::StartSession(StartSessionReply::admitted(
@@ -82,6 +91,7 @@ impl Start {
             lease: self.lease,
             label,
             followup: AtomicBool::new(followup),
+            text: typed,
         }
     }
 }
@@ -93,6 +103,7 @@ pub(crate) struct Run {
     pub(crate) lease: watch::Receiver<()>,
     label: &'static str,
     followup: AtomicBool,
+    text: bool,
 }
 
 struct TextTurn {
@@ -116,6 +127,25 @@ pub(crate) fn reason() -> Option<&'static str> {
     INITIAL.try_with(|run| run.label).ok()
 }
 
+/// The run began with Port OS text, not with the device's microphone.
+pub(crate) fn text() -> bool {
+    INITIAL.try_with(|run| run.text).unwrap_or(false)
+}
+
+/// A text start's run whose text was already appended.
+#[cfg(test)]
+pub(crate) fn text_fixture() -> Run {
+    Run {
+        initial: Mutex::new(None),
+        id: "fixture-session".into(),
+        deadline: Instant::now(),
+        lease: watch::channel(()).1,
+        label: "requested",
+        followup: AtomicBool::new(false),
+        text: true,
+    }
+}
+
 pub(crate) fn take_followup() -> bool {
     INITIAL
         .try_with(|run| run.followup.swap(false, Ordering::Relaxed))
@@ -133,11 +163,22 @@ where
     W: tokio::io::AsyncWrite + Unpin,
     P: echo_media::MediaPeer,
 {
+    let text = INITIAL
+        .try_with(|run| {
+            let turn = run.initial.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            turn.as_ref().map(|turn| turn.text.clone())
+        })
+        .ok()
+        .flatten();
+    if let Some(text) = text {
+        call.open_with_text(&text);
+    }
     call.start(options, tools, deadline).await?;
-    append(call).await
+    admit_text(call)
 }
 
-async fn append<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
+/// The text went with the call's creation; once it is live, answer THINKING.
+fn admit_text<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
@@ -156,7 +197,7 @@ where
     if turn.reply.is_closed() || Instant::now() >= deadline {
         return Err(Error::Deadline);
     }
-    call.append_endpoint_text(&turn.text, deadline).await?;
+    call.text_turn_opened()?;
     turn.reply
         .send(Reply::StartSession(StartSessionReply::admitted(
             &id,

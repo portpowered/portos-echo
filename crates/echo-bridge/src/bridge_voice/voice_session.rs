@@ -60,7 +60,6 @@ impl<'o> super::ServeOptions<'o> {
     {
         ConversationOptions {
             call: crate::bridge_codex::Options {
-                voice: self.call.voice,
                 instructions: texts.0,
                 prompt: texts.1,
                 model: self.call.model,
@@ -68,6 +67,8 @@ impl<'o> super::ServeOptions<'o> {
                 speed: self.call.speed,
                 time_zone: self.call.time_zone,
                 web_search: self.call.web_search,
+                exec_cwd: self.call.exec_cwd,
+                connections: self.call.connections,
             },
             tools: self.tools.clone(),
             deadline,
@@ -280,6 +281,8 @@ where
             &mut observe,
         )
         .await;
+        // Nothing may wait for a phone once the call is gone.
+        super::VoicePort::finish_connections(&mut session).await;
         if result == Err(Error::SessionCeiling) {
             // Record the expiry before cleanup drops dispatch and closes the call.
             session.trace_deadline();
@@ -427,6 +430,7 @@ async fn wait<E: LinkEvents>(
             biased;
             () = cancelled.as_mut() => return Err(Error::Control),
             () = crate::bridge_settings::settings_restart::requested() => return Ok(None),
+            () = crate::bridge_settings::account_voice::waiting() => return Ok(None),
             () = crate::bridge_endpoint::voice::start_waiting() => return Ok(None),
             () = expiry(expires) => return Ok(None),
             result = idle_step(events, call, muted, observe) => {

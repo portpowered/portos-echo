@@ -13,6 +13,8 @@ impl SettingsOverlay {
         if let Some(value) = self.daily_cap {
             i64::try_from(value).map_err(|_| ConfigError::new("agent.daily_request_cap", "must fit a TOML integer"))?;
         }
+        // The Port OS name is checked again against the base in `apply_to`.
+        crate::resolve_connections(self, None)?;
         Ok(())
     }
 }

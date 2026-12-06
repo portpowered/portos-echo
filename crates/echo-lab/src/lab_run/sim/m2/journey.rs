@@ -1,5 +1,5 @@
 use super::super::{controlled, world::World};
-use super::{DEADLINE, auth, codex::config::Launch, oracle};
+use super::{DEADLINE, auth, oracle};
 use crate::lab_run::run_options::Options;
 use serde_json::{Value, json};
 use std::{
@@ -38,7 +38,7 @@ impl Case {
         }
     }
 
-    async fn start(&mut self, options: &Options, root: &Path, case: &str) -> Result<(), String> {
+    async fn start(&mut self, options: &Options, root: &Path) -> Result<(), String> {
         std::fs::create_dir(root).map_err(|_| "m2: cannot own case directory")?;
         self.auth = Some(auth::Auth::start().await?);
         self.world.endpoints.push(
@@ -50,10 +50,6 @@ impl Case {
                 .parse()
                 .map_err(|_| "m2: invalid auth address")?,
         );
-        self.world.m2 = Some((
-            case.into(),
-            self.auth.as_ref().ok_or("m2: missing auth")?.origin.clone(),
-        ));
         self.world
             .start(
                 &options.python,
@@ -105,29 +101,23 @@ impl Case {
     }
 }
 
-pub(super) async fn run(
-    options: &Options,
-    root: &Path,
-    case: &str,
-    utterance: &Path,
-    launch: Launch,
-) -> (Value, Result<(), String>) {
+pub(super) async fn run(options: &Options, root: &Path, case: &str, utterance: &Path) -> (Value, Result<(), String>) {
     if options
         .bridge
         .as_deref()
         .is_some_and(super::super::production::selected)
     {
         return if case == "success" {
-            super::codex::run(options, root, utterance, launch).await
+            super::codex::run(options, root, utterance).await
         } else {
-            super::codex::rejection::run(options, case, launch).await
+            super::codex::rejection::run(options, case).await
         };
     }
     let mut state = Case::new();
     let root = root.join(format!("private-{case}"));
     let work = controlled(
         async {
-            state.start(options, &root, case).await?;
+            state.start(options, &root).await?;
             state.exercise(case, utterance).await
         },
         options.cancel.as_deref(),

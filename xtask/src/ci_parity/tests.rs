@@ -59,7 +59,7 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
     for (gate, parts) in shards::SPLIT {
         let block = job(gate, gate);
         for part in parts {
-            let needs = format!("needs: [{}]", parts.join(", "));
+            let needs = format!("needs: [changes, {}]", parts.join(", "));
             let fewer = parts
                 .iter()
                 .filter(|p| *p != part)
@@ -68,7 +68,7 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
                 .join(", ");
             let check = format!("test '${{{{ needs.{part}.result }}}}' = success");
             for changed in [
-                block.replace(&needs, &format!("needs: [{fewer}]")),
+                block.replace(&needs, &format!("needs: [changes, {fewer}]")),
                 block.replace(&check, "true"),
             ] {
                 assert_job_rejected(&workflow, &block, &changed, gate);
@@ -80,6 +80,8 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
             ("    if: always()\n", "    if: success()\n"),
             ("= success", "!= failure"),
             ("= success", "= success || true"),
+            ("needs: [changes, ", "needs: ["),
+            ("outputs.code }}' = false", "outputs.code }}' != true"),
         ] {
             assert_job_rejected(&workflow, &block, &block.replace(from, to), gate);
         }
@@ -89,30 +91,10 @@ fn split_gates_require_every_part_and_fail_when_any_part_fails() {
 fn shards_cover_every_partition_exactly_once() {
     let (_, workflow) = fixture();
     for (part, from, to) in [
-        ("test-unit-rust", "shard: [1, 2, 3, 4]", "shard: [1, 2, 3]"),
         (
             "test-unit-rust",
-            "count:${{ matrix.shard }}/4",
-            "count:${{ matrix.shard }}/5",
-        ),
-        ("test-unit-rust", "      fail-fast: false\n", ""),
-        ("test-sim-host-shards", "shard: [1, 2, 3]", "shard: [1, 2]"),
-        (
-            "test-sim-host-shards",
-            "count:${{ matrix.shard }}/3",
-            "hash:${{ matrix.shard }}/3",
-        ),
-        ("test-sim-suites-parts", ", test-sim-components]", "]"),
-        ("test-sim-scenarios-shards", "shard: [1, 2]", "shard: [1]"),
-        (
-            "test-sim-scenarios-shards",
-            "SCENARIO_PARTITION=${{ matrix.shard }}/2",
-            "SCENARIO_PARTITION=${{ matrix.shard }}/3",
-        ),
-        (
-            "test-sim-suites-parts",
-            "make ${{ matrix.part }}",
-            "make ${{ matrix.part }} || true",
+            "run: make test-unit-rust\n",
+            "run: make test-unit-rust || true\n",
         ),
         (
             "test-unit-screen",
@@ -132,6 +114,25 @@ fn shards_cover_every_partition_exactly_once() {
     ] {
         let block = shards::part(part);
         assert_job_rejected(&workflow, &block, &block.replace(from, to), part);
+    }
+}
+#[test]
+fn sim_gates_run_their_whole_make_target_in_one_job() {
+    let (_, workflow) = fixture();
+    assert!(shards::single("test-sim-scenarios").is_none());
+    let (suites, host) = ("test-sim-suites", "test-sim-host");
+    for (gate, from, to) in [
+        (suites, "make -k test-sim-suites", "make test-sim-scenarios"),
+        (suites, "-k test-sim-suites", "-k test-sim-suites || true"),
+        (suites, "        run: sh scripts/screen-chromium.sh\n", ""),
+        (suites, "name: e2e-captions-evidence-", "name: other-evidence-"),
+        (suites, "needs: [warm-embedded-host]", "needs: [changes]"),
+        (host, "run: make test-sim-host", "run: make test-sim-host || true"),
+        (host, "    timeout-minutes: 20\n", "    timeout-minutes: 15\n"),
+    ] {
+        assert!(shards::parts(gate).is_none() && !workflow.contains(&format!("needs.{gate}")));
+        let block = shards::single(gate).unwrap();
+        assert_job_rejected(&workflow, &block, &block.replace(from, to), gate);
     }
 }
 #[test]
@@ -171,13 +172,9 @@ fn make_targets_of_split_gates_equal_their_parts() {
     }
 }
 #[test]
-fn codex_provisioning_cannot_be_removed_or_made_optional() {
+fn codex_namespace_cannot_be_removed_or_made_optional() {
     let (_, workflow) = fixture();
     let block = shards::part("test-unit-rust");
-    for replacement in ["", "        run: sh scripts/codex-app-server.sh || true\n"] {
-        let changed = block.replace("        run: sh scripts/codex-app-server.sh\n", replacement);
-        assert_job_rejected(&workflow, &block, &changed, "test-unit-rust");
-    }
     let namespace = "        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n";
     for replacement in [String::new(), format!("{namespace}        if: false\n")] {
         assert_job_rejected(
@@ -187,55 +184,44 @@ fn codex_provisioning_cannot_be_removed_or_made_optional() {
             "test-unit-rust",
         );
     }
-    for part in [
-        "test-sim-scenarios-shards",
-        "test-sim-suites-parts",
-        "test-sim-host-shards",
-    ] {
-        let block = shards::part(part);
-        assert_job_rejected(&workflow, &block, &block.replace("          sim: 'true'\n", ""), part);
+    for gate in ["test-sim-suites", "test-sim-host"] {
+        let block = shards::single(gate).unwrap();
+        assert_job_rejected(&workflow, &block, &block.replace("          sim: 'true'\n", ""), gate);
     }
 }
 #[test]
-fn codex_credentials_are_step_scoped_and_rust_make_reuses_the_selected_release() {
+fn rust_and_sim_jobs_use_the_embedded_codex_without_credentials() {
     let (makefile, workflow) = fixture();
     assert_eq!(evaluate(&makefile, &workflow), Ok(()));
     let block = shards::part("test-unit-rust");
-    let token = "          GH_TOKEN: ${{ github.token }}\n";
-    let provision = "      - name: Provision verified Codex\n        env:\n";
-    let make = "      - name: test-unit-rust\n        env:\n";
-    let make_env = format!(
-        "{make}{token}          CODEX_RELEASE: ${{{{ steps.codex.outputs.tag }}}}\n          ECHO_CODEX_OFFLINE: '1'\n"
-    );
-    let without_make_token = block.replace(&format!("{make}{token}"), make);
+    let sim = shared::expected_sim_action();
+    for text in [&block, &sim] {
+        assert!(
+            !text.contains("GH_TOKEN") && !text.contains("codex-app-server"),
+            "{text}"
+        );
+    }
+    let make = "      - name: test-unit-rust\n";
+    let standalone = "      - name: Provision verified Codex\n        run: sh scripts/codex-app-server.sh\n";
     for changed in [
-        block.replace(&format!("{provision}{token}"), provision),
-        without_make_token.clone(),
-        without_make_token.replace(
+        block.replace(make, &(standalone.to_owned() + make)),
+        block.replace(
+            make,
+            &(make.to_owned() + "        env:\n          GH_TOKEN: ${{ github.token }}\n"),
+        ),
+        block.replace(
             "    steps:\n",
             "    env:\n      GH_TOKEN: ${{ github.token }}\n    steps:\n",
-        ),
-        block.replace(&make_env, &make_env.replace("          ECHO_CODEX_OFFLINE: '1'\n", "")),
-        block.replace(
-            &make_env,
-            &make_env.replace("          CODEX_RELEASE: ${{ steps.codex.outputs.tag }}\n", ""),
         ),
     ] {
         assert_job_rejected(&workflow, &block, &changed, "test-unit-rust");
     }
-
-    let sim = shared::expected_sim_action();
     let setup = include_str!("../../../.github/actions/setup/action.yml");
-    let provision = "    - name: Provision verified Codex\n      env:\n";
-    let token = "        GH_TOKEN: ${{ github.token }}\n";
-    let without_token = sim.replace(&format!("{provision}{token}"), provision);
-    for changed in [
-        without_token.clone(),
-        without_token.replace("  steps:\n", "  env:\n    GH_TOKEN: ${{ github.token }}\n  steps:\n"),
-    ] {
-        let error = shared::check_setup(&changed, setup).unwrap_err();
-        assert!(error.contains("unsupported shared simulation provisioning"), "{error}");
-    }
+    let namespace = "    - name: Enable isolated Codex network namespace\n";
+    let standalone =
+        "    - name: Provision verified Codex\n      shell: sh\n      run: sh scripts/codex-app-server.sh\n";
+    let error = shared::check_setup(&sim.replace(namespace, &(standalone.to_owned() + namespace)), setup).unwrap_err();
+    assert!(error.contains("unsupported shared simulation provisioning"), "{error}");
 }
 #[test]
 fn echo_gate_requires_exact_provisioning_build_and_publication() {
@@ -247,7 +233,8 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         echo.replace("    name: build-echo", "    if: false\n    name: build-echo"),
         echo.replace("run: make build-echo", "run: make build-echo || true"),
         echo.replace("armv7-linux-androideabi", "aarch64-linux-android"),
-        echo.replace("rustup target add --toolchain", "rustup target add"),
+        echo.replace("    needs: [changes, warm-embedded-armv7]\n", ""),
+        echo.replace("prepared-echo-bridge-armv7-${{ github.sha }}", "stale-echo-bridge"),
         echo.replace("          if-no-files-found: error\n", ""),
         echo.replace("crates/echo-bridge/Cargo.toml", "crates/other/Cargo.toml"),
         echo.replace("target/armv7-linux-androideabi/release/echo-bridge", "target/stale"),
@@ -260,6 +247,16 @@ fn echo_gate_requires_exact_provisioning_build_and_publication() {
         &(echo + &job("build-host", "build-host")),
     );
     assert!(evaluate(&makefile, &reordered).is_err());
+    let sim = shared::expected_sim_action();
+    let setup = include_str!("../../../.github/actions/setup/action.yml");
+    for (from, to) in [
+        ("        rustup target add armv7-linux-androideabi\n", ""),
+        ("scripts/prepare-codex-embed-armv7.sh", "scripts/other.sh"),
+        ("        export ECHO_CODEX_ARMV7_WORK_DIR\n", ""),
+    ] {
+        let error = shared::check_setup(&sim, &setup.replace(from, to)).unwrap_err();
+        assert!(error.contains("unsupported shared Android provisioning"), "{error}");
+    }
 }
 #[test]
 fn missing_extra_duplicate_and_reordered_gates_fail() {
@@ -322,8 +319,12 @@ fn screen_provisioning_requires_exact_steps_and_unconditional_gates() {
         "          key: screen-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}\n",
         "      - name: Provision locked screen npm cache\n",
         "        run: npm --prefix web/screen ci --offline=false\n",
+        "            .cache/screen-apt\n",
+        "          key: screen-chromium-${{ runner.os }}-${{ hashFiles('web/screen/package-lock.json') }}\n",
+        "          restore-keys: screen-chromium-${{ runner.os }}-\n",
         "      - name: Provision pinned screen Chromium\n",
-        "        run: cd web/screen && npx --offline playwright install --with-deps chromium\n",
+        "        timeout-minutes: 6\n",
+        "        run: sh scripts/screen-chromium.sh\n",
         "      - name: Chromium sandbox user namespaces\n",
         "        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n",
         "          name: screen-evidence-${{ github.sha }}\n",
@@ -345,9 +346,11 @@ fn screen_provisioning_requires_exact_steps_and_unconditional_gates() {
             "npm --prefix web/screen install",
         ),
         (
-            "playwright install --with-deps chromium",
-            "playwright install --with-deps firefox",
+            "run: sh scripts/screen-chromium.sh\n",
+            "run: sh scripts/screen-chromium.sh || true\n",
         ),
+        ("timeout-minutes: 6\n", "timeout-minutes: 60\n"),
+        ("screen-chromium-${{ runner.os }}-${{", "screen-${{ runner.os }}-${{"),
         (
             "run: make test-unit-python test-unit-screen\n",
             "run: make test-unit-python test-unit-screen || true\n",
@@ -369,9 +372,6 @@ fn shared_sim_provisioning_requires_each_exact_host_step() {
         "        sudo apt-get install -f -y -o Dir::Cache::archives=\"$PWD/.cache/apt-archives\" -o APT::Keep-Downloaded-Packages=true libopus-dev zlib1g-dev\n",
         "        path: .cache/hassmic-host\n",
         "        key: hassmic-host-vendored-${{ runner.os }}-${{ hashFiles('third_party/hassmic/**', 'third_party/hassmic-stubs/**', 'hassmic.pin', 'crates/**', 'scripts/hassmic-host.sh', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}\n",
-        "    - name: Build vendored hassmic-host\n",
-        "      run: make hassmic-host\n",
-        "      run: sh scripts/codex-app-server.sh\n",
         "      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n",
     ] {
         assert_eq!(sim.matches(fragment).count(), 1, "{fragment}");
@@ -386,7 +386,6 @@ fn shared_sim_provisioning_requires_each_exact_host_step() {
         ("0057852bfaa89a56745cba8c7296529d2fc39830", "v4"),
         ("path: .cache/hassmic-host", "path: .cache"),
         ("'third_party/hassmic/**', ", ""),
-        ("run: make hassmic-host\n", "run: make hassmic-host || true\n"),
     ] {
         assert!(shared::check_setup(&sim.replace(from, to), setup).is_err());
     }
@@ -405,13 +404,15 @@ fn deferred_gates_still_run_after_any_result_of_their_anchor() {
     let (_, workflow) = fixture();
     for name in shards::DEFERRED {
         let block = job(name, GATES.iter().find(|(gate, _)| *gate == name).unwrap().1);
+        let needs = block.lines().find(|line| line.starts_with("    needs: ")).unwrap();
+        let condition = block.lines().find(|line| line.starts_with("    if: ")).unwrap();
         for (from, to) in [
-            ("    if: ${{ !cancelled() }}\n", ""),
-            ("${{ !cancelled() }}", "success()"),
-            ("[build-host-workspace]", "[test-unit]"),
-            ("    needs: [build-host-workspace]\n", ""),
+            (format!("{condition}\n"), String::new()),
+            ("!cancelled()".into(), "success()".into()),
+            ("build-host-workspace]".into(), "test-unit]".into()),
+            (format!("{needs}\n"), String::new()),
         ] {
-            assert_job_rejected(&workflow, &block, &block.replace(from, to), name);
+            assert_job_rejected(&workflow, &block, &block.replace(&from, &to), name);
         }
     }
     let lint = job("lint-rust", "lint-rust");
@@ -420,4 +421,63 @@ fn deferred_gates_still_run_after_any_result_of_their_anchor() {
         "    needs: [build-host-workspace]\n    if: ${{ !cancelled() }}\n    runs-on:",
     );
     assert_job_rejected(&workflow, &lint, &deferred, "lint-rust");
+}
+fn gate_job(name: &str) -> String {
+    job(name, GATES.iter().find(|(gate, _)| *gate == name).unwrap().1)
+}
+#[test]
+fn documentation_only_changes_skip_code_jobs_and_superseded_runs_cancel() {
+    let (makefile, workflow) = fixture();
+    for (from, to) in [
+        ("grep -qv '^docs/'", "grep -qv '^'"),
+        ("[ \"$EVENT\" = pull_request ] && ", ""),
+        ("code=true\n", "code=false\n"),
+        ("armv7=true\n", "armv7=false\n"),
+        ("|^[^/]*\\.md$", "|\\.rs$"),
+        ("      armv7: ${{ steps.filter.outputs.armv7 }}\n", ""),
+    ] {
+        let changed = shards::CHANGES.replace(from, to);
+        assert_job_rejected(&workflow, shards::CHANGES, &changed, "changes");
+    }
+    let skip = "needs.changes.outputs.code != 'false'";
+    let [host, armv7] = shards::warm_builds().map(|(_, block)| block);
+    let mut code_jobs = vec![host, shards::part("test-echo-install-parts")];
+    for name in shards::DEFERRED_CODE.iter().chain(&["lint-rust"]) {
+        code_jobs.push(gate_job(name));
+    }
+    for block in &code_jobs {
+        assert!(block.contains(skip), "{block}");
+        assert!(evaluate(&makefile, &workflow.replace(block, &block.replace(skip, "true"))).is_err());
+    }
+    // The ARMv7 build and its gate skip on their own, narrower filter.
+    let armv7_skip = "needs.changes.outputs.armv7 != 'false'";
+    for block in [armv7, gate_job("build-echo")] {
+        assert!(block.contains(armv7_skip) && !block.contains(skip), "{block}");
+        for weaker in ["true", skip] {
+            let changed = workflow.replace(&block, &block.replace(armv7_skip, weaker));
+            assert!(evaluate(&makefile, &changed).is_err());
+        }
+    }
+    for name in [
+        "format",
+        "lint-docs",
+        "lint-deps",
+        "lint-rules",
+        "lint-shape",
+        "lint-ci-parity",
+    ] {
+        assert!(!gate_job(name).contains("changes"), "{name} always runs");
+    }
+    for (from, to) in [
+        (
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+            "  cancel-in-progress: true\n",
+        ),
+        (
+            "ci-${{ github.event.pull_request.number || github.sha }}",
+            "ci-${{ github.ref }}",
+        ),
+    ] {
+        assert_failure(&makefile, &workflow.replace(from, to), "unsupported workflow header");
+    }
 }

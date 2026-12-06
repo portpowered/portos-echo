@@ -38,7 +38,7 @@ export function v2Snapshot() {
         settings: {
             ...base.settings,
             codex: {
-                voice: "marin",
+                voice: "maple",
                 web_search: "cached",
                 delegate_model: "synthetic-runner",
                 delegate_effort: "low",
@@ -103,10 +103,10 @@ export async function open(
 export const section = (page, name) =>
     page.getByText(name, { exact: true }).and(page.locator("summary"));
 
-test("paired Muse settings support keyboard save, test and clear without echoing private inputs", async (t) => {
+test("paired Muse settings support keyboard test and unpair without private inputs", async (t) => {
     const page = await open(t, {
         ...v2Snapshot(),
-        muse: { configured: false, reachability: "unchecked" },
+        muse: { configured: true, reachability: "unchecked" },
     });
     await verifyMuseSettings(page, calls);
 });
@@ -141,7 +141,7 @@ test("settings V2 displays configured options and submits only changed requested
     );
     await openai.press("Enter");
     for (const [label, value] of [
-        ["Live voice", "marin"],
+        ["ChatGPT voice", "maple"],
         ["Web search", "cached"],
         ["Delegated model", "synthetic-runner"],
         ["Delegated reasoning effort", "low"],
@@ -155,11 +155,19 @@ test("settings V2 displays configured options and submits only changed requested
             value,
         );
     }
-    for (const label of ["Follow-up listening", "notes", "prompts"])
+    for (const label of ["Follow-up listening", "prompts"])
         assert.equal(
             await page.getByLabel(label, { exact: true }).isChecked(),
             true,
         );
+    // "notes" is a no-op since the notes tools retired (B6): not offered.
+    assert.deepEqual(
+        await page
+            .getByRole("group", { name: "Local agent tools" })
+            .locator("label")
+            .allTextContents(),
+        ["prompts"],
+    );
     await openai.press("Enter");
     await portos.tap();
     await pixelSnapshot(page, "settings-v2-portos-960x480");
@@ -213,9 +221,10 @@ test("settings V2 displays configured options and submits only changed requested
             },
         ],
     );
-    // Back stays the corner control (--corner-* tokens) while saving.
+    // Back stays the corner control (--corner-* tokens) while saving, in
+    // the right-edge column 12 px from the edge.
     assert.deepEqual(await back.boundingBox(), {
-        x: 864,
+        x: 876,
         y: 12,
         width: 72,
         height: 72,
@@ -233,6 +242,73 @@ test("settings V2 displays configured options and submits only changed requested
             .evaluate((node) => node === document.activeElement),
         true,
     );
+});
+
+// Owner, 2026-12-04: the row shows the ChatGPT account's voice; a saved pick
+// is the bridge's only write of it. Unreadable, the row says so.
+test("settings V2: the ChatGPT voice row picks the account voice or reads unavailable", async (t) => {
+    const unreadable = v2Snapshot();
+    unreadable.settings.codex.voice = "default";
+    unreadable.allowed_voices = ["default"];
+    let page = await open(t, unreadable);
+    await section(page, "OpenAI").tap();
+    assert.equal(
+        await page.getByLabel("ChatGPT voice", { exact: true }).textContent(),
+        "Unavailable",
+    );
+    assert.equal(
+        await page.getByRole("combobox", { name: "ChatGPT voice" }).count(),
+        0,
+    );
+    const save = () =>
+        page.getByRole("button", { name: "Save settings", exact: true }).tap();
+    await save();
+    assert.equal(
+        await page.getByRole("status").textContent(),
+        "No settings changed",
+    );
+    page = await open(t, v2Snapshot());
+    await section(page, "OpenAI").tap();
+    await page
+        .getByLabel("ChatGPT voice", { exact: true })
+        .selectOption("cove");
+    await response(page, { version: 2, restart_pending: false });
+    await save();
+    assert.deepEqual(
+        (await calls(page)).map(({ method, body }) => ({ method, body })),
+        [
+            { method: "GET", body: undefined },
+            {
+                method: "PATCH",
+                body: '{"version":2,"settings":{"codex":{"voice":"cove"}}}',
+            },
+        ],
+    );
+});
+
+test("settings: a select's arrow is drawn like the stepper buttons", async (t) => {
+    const page = await open(t, v2Snapshot());
+    await section(page, "OpenAI").tap();
+    const search = page.getByLabel("Web search", { exact: true });
+    const look = await search.evaluate((select) => {
+        const style = getComputedStyle(select);
+        const plus = select
+            .closest(".settings-fields")
+            .querySelector(".settings-stepper button");
+        return {
+            appearance: style.appearance,
+            paddingRight: style.paddingRight,
+            background: style.backgroundImage,
+            height: select.getBoundingClientRect().height,
+            stepper: plus.getBoundingClientRect().height,
+            stepperWidth: plus.getBoundingClientRect().width,
+        };
+    });
+    assert.equal(look.appearance, "none", "no native arrow");
+    assert.equal(look.paddingRight, "84px");
+    assert.match(look.background, /^url\("data:image\/svg\+xml/);
+    assert.equal(look.height, look.stepper);
+    assert.equal(look.stepperWidth, 72);
 });
 
 test("settings V2 observes replacement without resending a successful save", async (t) => {
@@ -264,7 +340,9 @@ test("settings V2 observes replacement without resending a successful save", asy
         ],
     );
     assert.equal(
-        await page.locator(".settings-hint").textContent(),
+        await page
+            .locator(".settings-hint", { hasText: "Ultrafast" })
+            .textContent(),
         "Ultrafast needs GPT-6 Astra or GPT-6.1 Sol and costs more. Unsupported models run at standard.",
     );
     const save = page.getByRole("button", {

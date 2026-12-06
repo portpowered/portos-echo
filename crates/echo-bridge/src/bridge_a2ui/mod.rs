@@ -10,16 +10,21 @@ mod route;
 mod skill;
 mod store;
 mod tools;
+mod validate;
 
 pub(crate) use route::{Action, CallInbox};
 pub(crate) use skill::ScreenSkill;
-pub(crate) use tools::NAMES;
+pub(crate) use tools::{CLOSE, NAMES, RENDER};
+pub(crate) use validate::Seen;
 
 use crate::bridge_trace::Trace;
 use echo_screen_contract::a2ui::{ClientMessage, DeleteSurface, ServerMessage};
 use echo_screen_server::A2uiSender;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, mpsc},
     time::{Duration, Instant},
@@ -36,21 +41,36 @@ struct Inner {
     sender: A2uiSender,
     idle: Duration,
     store: AsyncMutex<store::Store>,
+    /// A surface is open, for readers that cannot wait on the store.
+    open: AtomicBool,
     trace: Mutex<Option<Trace>>,
     changed: Notify,
     routes: Mutex<route::Routes>,
     /// Google Maps, while a key is configured: `Map` and `maps_route` are offered.
     maps: Mutex<Option<Arc<maps::Maps>>>,
+    /// URLs from connection results this runner turn: never shown as pictures.
+    seen: Seen,
+}
+
+/// The open surface, for a read-back (`generative-ui/get-surface`).
+pub(crate) struct Shown {
+    pub(crate) id: String,
+    pub(crate) components: Vec<Value>,
+    pub(crate) model: serde_json::Map<String, Value>,
 }
 
 /// Why a surface closed (`a2ui.surface {reason}`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reason {
     Replaced,
     Touch,
     Voice,
     Tool,
     Idle,
+    /// Its video or song played to the end.
+    Ended,
+    /// Its media played for the whole cap.
+    MediaCap,
     RenderFailed,
     CrashLoop,
 }
@@ -63,6 +83,8 @@ impl Reason {
             Self::Voice => "voice",
             Self::Tool => "tool",
             Self::Idle => "idle",
+            Self::Ended => "ended",
+            Self::MediaCap => "media_cap",
             Self::RenderFailed => "render_failed",
             Self::CrashLoop => "crash_loop",
         }
@@ -76,10 +98,12 @@ impl A2ui {
                 sender,
                 idle: Duration::from_secs(idle_seconds.into()),
                 store: AsyncMutex::default(),
+                open: AtomicBool::new(false),
                 trace: Mutex::new(None),
                 changed: Notify::new(),
                 routes: Mutex::new(route::Routes::default()),
                 maps: Mutex::new(None),
+                seen: Seen::default(),
             }),
         }
     }
@@ -87,6 +111,12 @@ impl A2ui {
     /// Trace from now on.
     pub(crate) fn attach_trace(&self, trace: Trace) {
         *self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner) = Some(trace);
+    }
+
+    /// The URLs this runner turn's connection results held; the call's tool
+    /// observer fills it and `screen_render` refuses them as pictures.
+    pub(crate) fn seen(&self) -> Seen {
+        self.inner.seen.clone()
     }
 
     /// `a2ui.catalog`: this call is offered the screen tools. A headless
@@ -101,6 +131,42 @@ impl A2ui {
         self.inner.sender.wanted().await
     }
 
+    /// A picture, video, map or other surface covers the screen now.
+    pub(crate) fn surface_open(&self) -> bool {
+        self.inner.open.load(Ordering::Relaxed)
+    }
+
+    /// The open surface as the page holds it: id, flat components and data model.
+    pub(crate) async fn shown(&self) -> Option<Shown> {
+        let store = self.inner.store.lock().await;
+        let open = store.open()?;
+        Some(Shown {
+            id: open.id().to_owned(),
+            components: open
+                .components()
+                .iter()
+                .filter_map(|component| serde_json::to_value(component).ok())
+                .collect(),
+            model: open.model().clone(),
+        })
+    }
+
+    /// What a page opening now is replayed, as wire JSON.
+    #[cfg(test)]
+    pub(crate) async fn replay(&self) -> Vec<Value> {
+        let store = self.inner.store.lock().await;
+        store
+            .replay()
+            .iter()
+            .filter_map(|message| serde_json::to_value(message).ok())
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cover(&self, open: bool) {
+        self.inner.open.store(open, Ordering::Relaxed);
+    }
+
     /// Trace rows are best effort: a full disk never stops the screen.
     fn trace(&self, event: &str, fields: Value) {
         let trace = self.inner.trace.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -112,6 +178,7 @@ impl A2ui {
     /// Send one message with the replay it leaves behind.
     async fn send(&self, store: &store::Store, message: &ServerMessage) {
         let replay = store.replay();
+        self.inner.open.store(store.open().is_some(), Ordering::Relaxed);
         let _ = self.inner.sender.send(message, &replay).await;
         self.trace(
             "a2ui.sent",
@@ -136,6 +203,11 @@ impl A2ui {
         if let Some(catalog) = surface.catalog() {
             row["catalog_id"] = json!(catalog);
         }
+        // What was asked for; the page's `a2ui.page {report: "placed"}` row
+        // says where it went.
+        if op == "created" {
+            row["placement"] = json!(surface.placement().as_str());
+        }
         self.trace("a2ui.surface", row);
     }
 
@@ -158,8 +230,8 @@ impl A2ui {
         Some(open)
     }
 
-    /// Read the page's messages and close an untouched surface, until the
-    /// screen server drops its sender.
+    /// Read the page's messages and close a surface at its deadline (idle,
+    /// ended or capped), until the screen server drops its sender.
     pub(crate) async fn run(self, mut messages: mpsc::Receiver<ClientMessage>) {
         loop {
             let deadline = self
@@ -168,7 +240,7 @@ impl A2ui {
                 .lock()
                 .await
                 .open()
-                .map(|open| open.touched + self.inner.idle);
+                .map(|open| open.deadline(self.inner.idle).0);
             tokio::select! {
                 message = messages.recv() => match message {
                     Some(message) => self.received(message).await,
@@ -184,9 +256,10 @@ impl A2ui {
         let mut store = self.inner.store.lock().await;
         let expired = store
             .open()
-            .is_some_and(|open| Instant::now() >= open.touched + self.inner.idle);
-        if expired {
-            self.delete(&mut store, None, Reason::Idle).await;
+            .map(|open| open.deadline(self.inner.idle))
+            .filter(|(deadline, _)| Instant::now() >= *deadline);
+        if let Some((_, reason)) = expired {
+            self.delete(&mut store, None, reason).await;
         }
     }
 }

@@ -65,8 +65,9 @@ orders the first microphone observation before delegation without sorting or
 filtering the trace. Golden changes require a separately observed run and
 review of each semantic difference.
 
-`cargo build -p echo-lab --bin echo-lab-sim-bridge --locked` builds the
-test-purpose Wyoming bridge. It has no model or tool execution. Supply
+`cargo build -p echo-bridge --bin echo-lab-sim-bridge --locked` builds the
+test-purpose Wyoming bridge (an echo-bridge fixture binary, beside `echo-lab`).
+It has no model or tool execution. Supply
 `ECHO_LAB_WYOMING_ADDR=127.0.0.1:<port>` and an absolute native
 `ECHO_LAB_TRACE_PATH` naming a fresh JSONL file. Addresses are numeric IPv4
 loopback only. An existing trace is refused without changing its bytes.
@@ -468,7 +469,8 @@ M4 remains not runnable until the W2 assembled bridge and agent integration.
 
 ## Sim runner
 
-Build once with `make hassmic-host` and `cargo build -p echo-lab --bins --locked`.
+Build once with `make hassmic-host` and `cargo build -p echo-lab -p echo-bridge --bins --locked`;
+echo-bridge owns the `echo-lab-sim-bridge` and `echo-lab-sim-script` fixtures.
 The host requires the development packages documented by
 `scripts/hassmic-host.sh`; see [Linux hosts](../../docs/README.md#linux-hosts).
 The runner never builds binaries, installs packages or accesses hardware.
@@ -529,20 +531,12 @@ existing zero-second session idle policy: each wake gets a fresh FakeLive call
 whose script emits one response completion. Call reuse has separate bridge
 component coverage.
 
-The bridge's component recovery tests also exercise a peer closing its idle
-Wyoming socket after either a streamed turn or a missing-credential refusal.
-After building `echo-bridge`, run them from a POSIX shell:
+The bridge's idle-socket recovery tests drove the legacy direct Live owner and
+retired with it (A5). Host and bridge restarts are exercised by the M1
+scenario's restart steps; the full 10+10 restarts run on the device.
 
-```sh
-cargo nextest run --locked -p echo-bridge --test bridge_t3 --run-ignored only \
-  --config-file .github/nextest.toml --profile ci -E 'test(idle_socket_close)' --no-capture
-```
-
-They restore the same loopback endpoint, retain the bridge process, check
-registration and health recovery, and exercise another wake. This socket-fault
-proof does not replace the real-host M1 scenario or its 10+10 process restarts.
-
-The runner replaces these variables for each child:
+The runner sets these variables for each `echo-lab-sim-bridge` child only; the
+shipped `echo-bridge` has no lab mode and reads none of them:
 
 | Variable | Value |
 | --- | --- |
@@ -622,14 +616,14 @@ fails the case.
 
 `make test-sim` runs two halves. Both build the
 lab binaries once. `make test-sim-suites` validates scenarios, runs the
-host/Wyoming component tests and discovers all T3 scenarios. CI runs both halves
-as parallel part jobs. `run --all --partition K/N` runs every Nth T3 scenario in
+host/Wyoming component tests and discovers all T3 scenarios. CI runs each half
+as one job. `run --all --partition K/N` runs every Nth T3 scenario in
 sorted order, starting at the Kth, so partitions 1/N to N/N run each scenario once.
 `make test-sim-host` runs the ignored `sim_host` integration cases and the
 binary's ignored T3 cases, each with two workers. Discovery prints pass/fail/not-runnable
 outcomes and `executed`, `passed`, `failed`, `not_runnable` totals. A runnable
 failure or zero executed scenarios returns 1; M4 is never counted as passed.
-The test-only `echo-lab-sim-script` binary consumes explicit synthetic scripts
+The test-only `echo-lab-sim-script` binary (an echo-bridge fixture) consumes explicit synthetic scripts
 at the child-process boundary; it is never the W1 acceptance bridge.
 
 M1 uses the production bridge by default:
@@ -641,11 +635,14 @@ cargo run --locked -p echo-lab -- run tests/scenarios/m1-hassmic-bridge.yaml --d
 ```
 
 The schema-valid report's `m1` measurements include one Ready presentation before the first wake,
-all 22 streamed wakes (each at least 10 microphone frames), the real native mute window
-(received and forwarded both zero), and 10 bridge plus 10 hassmic-host restarts. Run IDs are
+all 8 streamed wakes (each at least 10 microphone frames), the real native mute window
+(received and forwarded both zero), and 3 bridge plus 3 hassmic-host restarts. The scenario declares
+10 of each, which `--driver device` runs at T5; `--driver sim` runs at most 3 cycles of each `restart`
+step (owner, 2026-12-04, B5). Run IDs are
 scoped by `bridge_generation`. Each restart stops and collects that process before replacement,
 checks the opposite process identity, reconnects on the same host endpoint, and runs the ordered
-wake oracle. The scenario has a 120 second ceiling; no real service, device or account is used.
+wake oracle. The run has a 120 second ceiling plus 10 s per restart cycle; no real service, device or account
+is used.
 If the native latch acknowledges but the real screen stream does not show Muted within two
 seconds, the runner records the mute observation as unavailable. It skips only the dependent
 privacy checks, unlatches the host, and still runs the next wake and both full restart groups.
@@ -673,15 +670,16 @@ adb forward tcp:16700 tcp:16700
 
 Copy `examples/bridge.example.toml` outside the repository. In its existing
 `[echo]` table set `host = "127.0.0.1"` and `wyoming_port = 16700`.
-The nominated configuration must use loopback screen and unauthenticated local
-MCP endpoints; it must not nominate real auth state or Muse credentials. Never
-include the operator's Codex home: any `codex.home` key is refused with
-`device: invalid or unsafe nominated bridge configuration`, even if its path
-does not exist. Remove `home` from the disposable nomination before retrying;
-leave the operator home and its `auth.json` untouched. Home-free `[codex]`
-settings may remain. The
-device journey validates it before effects and stages a private synthetic
-configuration. A LAN Echo address is refused with
+A device run with `--bridge-config` always uses real Live and needs `--live real`.
+The fake-Live device lane, which staged a credential-free projection of the
+nomination and bound a loopback fake Live, is retired (A5); without `--live real`
+the run is refused before effects with
+`device: the fake-Live device lane is retired; use --live real with --bridge-config`.
+The bridge runs the nominated configuration as written, or a private copy with
+only the scenario's voice settings overlaid. echo-lab never opens the Codex
+home, MCP state or credential files it names; the configuration and `--out`
+must lie outside them. The device journey validates the nomination before
+effects. A LAN Echo address is refused with
 `device: echo.host must be 127.0.0.1; forward the Echo's Wyoming port with adb forward`.
 
 Supply an operator WAV outside every repository worktree: PCM format 1,
@@ -690,7 +688,7 @@ wake word **Computer** and the intended utterance. No audio is committed.
 
 ```sh
 target/debug/echo-lab run tests/scenarios/m1-hassmic-bridge.yaml \
-  --driver device --bench ring --port /path/to/port --adb /path/to/adb \
+  --driver device --bench ring --live real --port /path/to/port --adb /path/to/adb \
   --stt /path/to/stt --ring "$RING_ENDPOINT" \
   --bridge /path/to/echo-bridge --bridge-config /outside/repository/bridge.toml \
   --wake-clip /outside/repository/computer.wav \
@@ -737,10 +735,10 @@ the hassmic log must still show the link. A wake that hassmic answers with
 `wake word: no Home Assistant link, nothing started` fails with
 `device: wake without a hassmic link`. The wake clip still plays through the Ring.
 
-Under `--live real` each reply, screen and trace observation waits 20 s plus twice
-the effective `voice.session_listen_seconds` (at most `voice.session_max_seconds`),
-50 s by default, because the bridge keeps the run open for a follow-up after its
-reply; fake Live keeps 20 s, and so does bridge startup.
+Each reply, screen and trace observation waits 20 s plus twice the effective
+`voice.session_listen_seconds` (at most `voice.session_max_seconds`), 50 s by
+default, because the bridge keeps the run open for a follow-up after its reply.
+Bridge startup and each wake keep 20 s.
 
 The launcher is a JSON file kept outside the repository. Every device path comes
 from it; the driver holds none.

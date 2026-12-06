@@ -1,4 +1,5 @@
-//! The session controller composes the ordered device, session, pacer, call and trace World.
+//! The session controller composes the ordered device, session, pacer, call, delegation, tools,
+//! Port OS, timers and trace World.
 use echo_core_api::{
     Broken, Clock, Command, Commands, DeviceControl, DeviceEvent, DeviceState, DeviceView, EntropyUnavailable, Event,
     Now, OsRng, PendingTrace, Rng, SeededRng, TraceDrain, TraceFailure, World,
@@ -10,14 +11,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::time::Instant;
 
 mod call;
+mod delegation;
 mod pacer;
+mod portos;
 mod session;
 mod slots;
 mod tools;
 mod voice_reducers;
 pub mod witness;
 pub(crate) use call::CallPort;
+pub(crate) use delegation::{BudgetPort, DelegationPort, EffectLease, current};
 pub(crate) use pacer::{PacerPort, scope};
+pub(crate) use portos::GrantPort;
 pub(crate) use session::{SessionPort, close_call, open_call};
 use slots::Slots;
 use voice_reducers::VoiceReducers;
@@ -55,7 +60,15 @@ impl Rng for SessionRng {
     }
 }
 
-type SessionWorld = World<Device, VoiceReducers, echo_sub_trace::Trace, BridgeClock, SessionRng>;
+type SessionWorld = World<
+    Device,
+    VoiceReducers,
+    echo_sub_portos::Portos,
+    echo_sub_timers::Timers,
+    echo_sub_trace::Trace,
+    BridgeClock,
+    SessionRng,
+>;
 
 struct State {
     world: SessionWorld,
@@ -80,6 +93,18 @@ impl Controller {
         Self::with_pacer(None, echo_sub_pacer::State::new(false))
     }
 
+    /// A fresh World on the fixed epoch and seed, as a witness run has.
+    #[cfg(test)]
+    fn seeded(seed: u64) -> Arc<Self> {
+        let world = Self::with_witness(None);
+        {
+            let mut state = world.state();
+            state.world.clock.fixed_epoch = true;
+            state.world.rng = SessionRng::Seeded(SeededRng::new(seed));
+        }
+        world
+    }
+
     fn with_witness(witness: Option<Witness>) -> Arc<Self> {
         Self::with_pacer(witness, echo_sub_pacer::State::default())
     }
@@ -95,7 +120,11 @@ impl Controller {
                         playback: pacer,
                         session: echo_sub_session::State::new(start.into_std()),
                         call: echo_sub_call::State::default(),
+                        delegation: echo_sub_delegation::State::default(),
+                        tools: echo_sub_tools::State::default(),
                     },
+                    portos: echo_sub_portos::State::default(),
+                    timers: echo_sub_timers::State::default(),
                     trace: echo_sub_trace::State::default(),
                     clock: BridgeClock {
                         start,
@@ -136,7 +165,7 @@ impl Controller {
 
     pub(crate) fn publish(&self) -> Result<(), crate::Error> {
         self.witness.as_ref().map_or(Ok(()), |witness| {
-            let report = witness::Report::from_state(&self.state());
+            let report = witness::report(&self.state());
             witness.publish(&report)
         })
     }
@@ -161,20 +190,21 @@ impl Controller {
         }
     }
 
-    pub(crate) fn trace_tick(&self) -> bool {
+    /// Run the core tick; true when the trace writer has rows to drain.
+    pub(crate) fn core_tick(&self) -> bool {
         let mut out = Commands::default();
         let mut state = self.state();
-        state.world.tick_trace(&mut out);
+        state.world.tick(&mut out);
         self.check_step(&mut state);
         out.take_trace_wake()
     }
 
-    pub(crate) fn trace_deadline(&self) -> Option<Instant> {
+    /// When the core tick runs next: the earliest core deadline, at most once per `CORE_TICK`.
+    pub(crate) fn core_deadline(&self) -> Option<Instant> {
         let state = self.state();
         let world = &state.world;
-        world
-            .trace_deadline()
-            .and_then(|deadline| world.clock.start.checked_add(deadline))
+        let due = world.timers.view().next_tick(world.core_deadline()?);
+        world.clock.start.checked_add(due)
     }
 
     pub(crate) fn close_trace(&self) {

@@ -19,11 +19,15 @@ const DEFAULT_CONFIG: &str = "examples/bridge.echo.toml";
 const HOST_CONFIG: &str = ".host-config";
 pub(super) const MANIFEST_LIMIT: u64 = 1024 * 1024;
 pub(super) const PAIRING: &str = "screen-pairing.txt";
-pub(super) const ASSETS: [(&str, &str, u32); 3] = [
-    ("bin/codex-app-server", "codex-app-server", 0o755),
+pub(super) const ASSETS: [(&str, &str, u32); 2] = [
     ("bin/cacert.pem", "cacert.pem", 0o644),
     ("apk/echo-screen.apk", layout::SCREEN_APK, 0o644),
 ];
+/// Shared assets that earlier releases installed and no release ships now. A
+/// retained previous slot may still run with one, so update and rollback leave
+/// it in place; a fresh install treats it as foreign ownership and uninstall
+/// removes it.
+pub(super) const RETIRED_ASSETS: [&str; 1] = ["codex-app-server"];
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -70,7 +74,12 @@ impl Release {
     }
 
     pub(super) fn assets(&self) -> &[(&str, &str, u32)] {
-        if self.native { &ASSETS[..2] } else { &ASSETS }
+        if self.native { &ASSETS[..1] } else { &ASSETS }
+    }
+
+    /// Every runtime file name in `bin/` a release of any age may own.
+    pub(super) fn owned_names() -> impl Iterator<Item = &'static str> {
+        ASSETS.iter().map(|(_, name, _)| *name).chain(RETIRED_ASSETS)
     }
 
     pub(super) fn prepare_slots(&self, files: &Files<'_>, work: &Path, next: &Path) -> Result<()> {
@@ -121,6 +130,12 @@ fn verify_members(
     assets: &[(&str, &str, u32)],
     hashes: &BTreeMap<String, String>,
 ) -> Result<()> {
+    if RETIRED_ASSETS
+        .iter()
+        .any(|name| hashes.contains_key(&format!("bin/{name}")))
+    {
+        return Err("install manifest lists a retired member");
+    }
     for (name, path) in assets.iter().map(|(name, _, _)| (*name, stage.join(name))).chain([
         (DEFAULT_CONFIG, stage.join(DEFAULT_CONFIG)),
         (CANDIDATE, next.to_path_buf()),
@@ -186,15 +201,12 @@ pub(super) fn prepare_private(files: &Files<'_>, release: &Release, work: &Path,
         _ if files::exists(&staged_config)? => read_text(files.trusted_file(&staged_config)?, CONFIG_LIMIT)?,
         _ => release.default_config(files)?,
     };
+    let mut config = migrate_config(&config)?;
     if release.native {
         seed_pairing(files, &private)?;
+        config = exec_table::with_exec(&config).unwrap_or(config);
     }
-    files.write(
-        &private.join(layout::CONFIG),
-        migrate_config(&config)?.as_bytes(),
-        CORE,
-        0o600,
-    )?;
+    files.write(&private.join(layout::CONFIG), config.as_bytes(), CORE, 0o600)?;
     if let Some(source) = &source {
         residue.unchanged(files, source)?;
     }
@@ -221,7 +233,7 @@ fn seed_pairing(files: &Files<'_>, private: &Path) -> Result<()> {
 
 pub(super) fn prepare_home(files: &Files<'_>, work: &Path, target: &Path) -> Result<()> {
     if files::exists(target)? {
-        return check_private_dir(files, target).map(|_| ());
+        return check_home_dir(files, target).map(|_| ());
     }
     let prepared = work.join(layout::HOME);
     match legacy_dir(files, layout::HOME)? {
@@ -244,10 +256,23 @@ pub(super) fn legacy_dir(files: &Files<'_>, name: &str) -> Result<Option<File>> 
 }
 
 pub(super) fn check_private_dir(files: &Files<'_>, path: &Path) -> Result<File> {
+    check_core_dir(files, path, &[0o700])
+}
+
+/// The home may also be 0710: the exec role, in the core's group, traverses it
+/// to the workspace it owns (ADR 0049).
+pub(super) fn check_home_dir(files: &Files<'_>, path: &Path) -> Result<File> {
+    check_core_dir(files, path, &[0o700, 0o710])
+}
+
+fn check_core_dir(files: &Files<'_>, path: &Path, modes: &[u32]) -> Result<File> {
     let dir = files::open_dir(path)?;
     let meta = dir.metadata().map_err(|_| "inspect private data")?;
     let expected_uid = if files.root_uid == 0 { CORE.0 } else { files.root_uid };
-    if meta.uid() != expected_uid || (files.root_uid == 0 && meta.gid() != CORE.1) || files::mode(&meta) != 0o700 {
+    if meta.uid() != expected_uid
+        || (files.root_uid == 0 && meta.gid() != CORE.1)
+        || !modes.contains(&files::mode(&meta))
+    {
         return Err("unsafe private data directory");
     }
     Ok(dir)
@@ -267,9 +292,11 @@ pub(super) fn validate_retained_private(files: &Files<'_>, target: &Path) -> Res
 }
 
 pub(super) fn validate_retained_home(files: &Files<'_>, target: &Path) -> Result<()> {
-    check_private_dir(files, target).map(|_| ())
+    check_home_dir(files, target).map(|_| ())
 }
 
+#[path = "payload/exec_table.rs"]
+pub(super) mod exec_table;
 #[path = "payload/private_carry.rs"]
 pub(super) mod private_carry;
 
@@ -379,18 +406,27 @@ fn map_config(source: &str, from: &str, to: &str) -> Result<String> {
             .get_mut(section)
             .and_then(toml::Value::as_table_mut)
             .and_then(|part| part.get_mut(key))
-            && let Some(old) = value
-                .as_str()
-                .and_then(|old| old.strip_prefix(from))
-                .and_then(|old| old.strip_prefix('/'))
-            && (old == path || (section == "codex" && path.strip_prefix("bin/") == Some(old)))
         {
-            let target = if to == LEGACY && section == "codex" {
-                path.strip_prefix("bin/").unwrap_or(path)
-            } else {
-                path
-            };
-            *value = toml::Value::String(format!("{to}/{target}"));
+            relocate(value, from, to, path, section == "codex");
+        }
+    }
+    let codex = table.get_mut("codex").and_then(toml::Value::as_table_mut);
+    if to == LEGACY {
+        // The legacy layout has no exec role, so a handback turns the tools off.
+        if let Some(codex) = codex {
+            codex.remove("exec");
+        }
+    } else if let Some(exec) = codex
+        .and_then(|codex| codex.get_mut("exec"))
+        .and_then(toml::Value::as_table_mut)
+    {
+        for (key, path) in [
+            ("token_file", "private/exec-token.txt"),
+            ("workspace", "home/workspace"),
+        ] {
+            if let Some(value) = exec.get_mut(key) {
+                relocate(value, from, to, path, false);
+            }
         }
     }
     let encoded = toml::to_string(&table).map_err(|_| "encode install configuration")?;
@@ -399,4 +435,22 @@ fn map_config(source: &str, from: &str, to: &str) -> Result<String> {
         return Err("A2 configuration requires the local satellite");
     }
     Ok(encoded)
+}
+
+/// Move one installed path between the legacy and the native root. Codex's
+/// assets lived beside the legacy binary, not under `bin/`.
+fn relocate(value: &mut toml::Value, from: &str, to: &str, path: &str, codex: bool) {
+    let matches = value
+        .as_str()
+        .and_then(|old| old.strip_prefix(from))
+        .and_then(|old| old.strip_prefix('/'))
+        .is_some_and(|old| old == path || (codex && path.strip_prefix("bin/") == Some(old)));
+    if matches {
+        let target = if to == LEGACY && codex {
+            path.strip_prefix("bin/").unwrap_or(path)
+        } else {
+            path
+        };
+        *value = toml::Value::String(format!("{to}/{target}"));
+    }
 }

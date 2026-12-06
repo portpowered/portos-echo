@@ -1,5 +1,6 @@
 //! T1: signaling component with in-memory JSONL IO and a paused clock.
 use super::*;
+use echo_codex::ThreadSettings;
 use serde_json::Value;
 use std::io::Write;
 use std::time::Duration;
@@ -19,7 +20,6 @@ pub(super) fn fixture() -> (Io, Server) {
 
 pub(super) fn options() -> Options<'static> {
     Options {
-        voice: Some("alloy"),
         instructions: "Client audio bridge",
         prompt: "Live prompt",
         model: Some("fixture-model"),
@@ -27,6 +27,8 @@ pub(super) fn options() -> Options<'static> {
         speed: echo_config::DelegateSpeed::Standard,
         time_zone: None,
         web_search: echo_config::WebSearch::default(),
+        exec_cwd: None,
+        connections: None,
     }
 }
 
@@ -76,7 +78,7 @@ pub(super) async fn start_with_prompt(server: &mut Server, prompt: &str) -> Valu
         json!({
             "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
             "version":"v3","includeStartupContext":false,"clientManagedHandoffs":false,
-            "voice":"alloy","prompt":prompt,
+            "prompt":prompt,
             "initialItems":[{"role":"developer","text":prompt}]
         })
     );
@@ -117,7 +119,7 @@ pub(super) async fn admitted_start(server: &mut Server, began: std::time::System
         json!({
             "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
             "version":"v3","includeStartupContext":false,"clientManagedHandoffs":false,
-            "voice":"alloy","prompt":live,"initialItems":[{"role":"developer","text":live}]
+            "prompt":live,"initialItems":[{"role":"developer","text":live}]
         })
     );
     notification(
@@ -462,12 +464,20 @@ async fn call_stop_requires_matching_closed_and_bounds_missing_confirmation() {
 
 #[test]
 fn live_history_carries_the_prompt_within_the_pinned_item_bound() {
-    assert_eq!(live_history(""), None);
+    assert_eq!(live_history("", None), None);
     assert_eq!(
-        live_history("Live prompt"),
+        live_history("Live prompt", None),
         Some(json!([{"role":"developer","text":"Live prompt"}]))
     );
     let bound = "p".repeat(32_768);
-    assert_eq!(live_history(&bound), Some(json!([{"role":"developer","text":bound}])));
-    assert_eq!(live_history(&"p".repeat(32_769)), None);
+    assert_eq!(
+        live_history(&bound, None),
+        Some(json!([{"role":"developer","text":bound}]))
+    );
+    assert_eq!(live_history(&"p".repeat(32_769), None), None);
+    // A text start's text is the user's turn that closes the history.
+    assert_eq!(
+        live_history(&"p".repeat(32_769), Some("typed")),
+        Some(json!([{"role":"user","text":"typed"}]))
+    );
 }

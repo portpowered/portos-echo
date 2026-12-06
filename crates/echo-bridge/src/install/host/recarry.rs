@@ -14,7 +14,7 @@ use echo_contracts::secret::Secret;
 use rustix::fs::{self as unix, AtFlags, FileType};
 
 use super::super::{
-    files::{self, CORE, Files},
+    files::{self, Files},
     payload, transaction,
 };
 
@@ -182,17 +182,13 @@ fn forget(a2: &File, directory: &str, leaf: &str) -> Result<()> {
 /// Writes owner-only under the installer's work directory, then renames over the A2 copy.
 fn replace(files: &Files<'_>, a2: &File, directory: &str, leaf: &str, bytes: &Secret<String>) -> Result<()> {
     let target = child_dir(a2, directory)?.ok_or("carried credential directory missing")?;
-    let work = files.path("/data/local/echo/bin/.install");
-    let root = files.protected(&work)?;
-    let temporary = work.join(TEMPORARY);
-    files::remove(&temporary)?;
-    let result = files
-        .write(&temporary, bytes.expose().as_bytes(), CORE, 0o600)
-        .and_then(|()| {
-            unix::renameat(&root, TEMPORARY, &target, leaf).map_err(|_| "replace carried credential")?;
-            target.sync_all().map_err(|_| "sync carried credential")
-        });
-    files::remove(&temporary).and(result)
+    files.replace_private(
+        TEMPORARY,
+        &target,
+        leaf,
+        bytes.expose().as_bytes(),
+        ("replace carried credential", "sync carried credential"),
+    )
 }
 
 #[cfg(test)]

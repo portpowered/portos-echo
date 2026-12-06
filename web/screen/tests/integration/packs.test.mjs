@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { archivePeer } from "./pack-peer.mjs";
@@ -219,6 +220,25 @@ async function reloads(page, revision) {
     );
 }
 
+// Settings refreshes the catalog only when asked, so wait on the bridge's own
+// job record before asking. Not page.waitForFunction: it treats the Promise an
+// async predicate returns as truthy and resolves after the first fetch.
+async function jobFailed(f, reason) {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+        const { jobs } = await f.api("/screen-packs/v1");
+        if (
+            jobs.some((job) => job.status === "failed" && job.reason === reason)
+        )
+            return;
+        assert.ok(
+            Date.now() < deadline,
+            `no job failed with ${reason}: ${JSON.stringify(jobs)}`,
+        );
+        await delay(50);
+    }
+}
+
 async function refresh(page) {
     await page
         .getByRole("button", { name: /^(Load screen packs|Refresh packs)$/ })
@@ -346,6 +366,24 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
         frame_ms: 50,
     });
     await playing(page, "happy.webm");
+    // The decoded face plays on around its peak and holds until the next
+    // state; the clip shown before it lets go of its media.
+    await page.waitForFunction(() => {
+        const face = document.querySelector(
+            ".pack-stage video:not([hidden]):not([data-leaving])",
+        );
+        const others = [...document.querySelectorAll(".pack-stage video")];
+        return (
+            face &&
+            !face.paused &&
+            new URL(face.dataset.clip).pathname.endsWith("/happy.webm") &&
+            others.every(
+                (video) => video === face || !video.hasAttribute("src"),
+            )
+        );
+    });
+    assert.equal(await playing(page, "happy.webm"), "happy.webm");
+    await f.update({ state: "ready", message: "Ready" });
     await playing(page, "idle.webm");
     await f.update({
         state: "emotion",
@@ -353,10 +391,9 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
         frames: ["fallback-frame"],
         frame_ms: 50,
     });
-    assert.equal(
-        await page.getByLabel("Animation frame").textContent(),
-        "fallback-frame",
-    );
+    // No clip: the pack's face stays on the stage, never a text face.
+    await playing(page, "idle.webm");
+    assert.doesNotMatch(await page.locator("main").innerText(), /fallback/);
     await f.update({ state: "ready", message: "Ready" });
     await playing(page, "idle.webm");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -367,17 +404,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
     await page
         .getByRole("button", { name: "Download pack", exact: true })
         .click();
-    await page.waitForFunction(async (token) => {
-        const response = await fetch(`/screen-packs/v1?token=${token}`);
-        return (
-            response.ok &&
-            (await response.json()).jobs.some(
-                (job) =>
-                    job.status === "failed" &&
-                    job.reason === "checksum_mismatch",
-            )
-        );
-    }, token);
+    await jobFailed(f, "checksum_mismatch");
     await refresh(page);
     await page.getByText(/failed \(checksum mismatch\)/).waitFor();
     assert.equal((await f.api("/screen-packs/v1")).active, id);
@@ -479,7 +506,7 @@ test("F25 generated template: production TLS install/writer/SSE, real media and 
     const frames = await page.evaluate(() => window.screenFrames);
     assert.deepEqual(
         frames.map((frame) => frame.seq),
-        Array.from({ length: 8 }, (_, i) => i + 1),
+        Array.from({ length: 9 }, (_, i) => i + 1),
     );
     console.log(
         `F25 production: ${sources.join(" -> ")}; happy once -> idle; unknown -> frames; MP4 decoded; reloads=5; restart_requests=0; checksum refused; same page/server alive`,

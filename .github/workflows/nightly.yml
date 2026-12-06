@@ -38,5 +38,5 @@ jobs:
       - run: make lint-docs-online
 # Deferred until their prerequisites merge:
 # test-cloud (nightly or cloud label): W2 services and authorized test credentials
-# mutants (nightly): echo-mcp-auth and echo-agent-loop; minimum score 70%
+# mutants (nightly): echo-mcp-auth; minimum score 70%
 # hassmic-upstream (weekly): W0 hassmic-host cache plus W1 sim driver

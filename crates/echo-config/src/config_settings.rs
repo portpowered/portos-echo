@@ -1,12 +1,11 @@
 //! The screen's sparse, non-secret overlay. Never rewrites the operator's base.
 use crate::{BridgeConfig, ConfigError, DelegateSpeed, McpAuth, SettingsEndpoint, WebSearch, config_decode::Fields};
-#[path = "config_settings/settings_muse.rs"]
-mod settings_muse;
+#[path = "config_settings/settings_connections.rs"]
+mod settings_connections;
 #[path = "config_settings/settings_screen.rs"]
 mod settings_screen;
 #[path = "config_settings/settings_validate.rs"]
 mod settings_validate;
-pub use settings_muse::SettingsMuse;
 pub use settings_screen::SettingsScreen;
 use settings_validate::{home_tools, single_server};
 use std::{collections::BTreeMap, io::Read, path::Path};
@@ -20,13 +19,13 @@ pub struct SettingsOverlay {
     screen_pack: Option<String>,
     listen_enabled: Option<bool>,
     listen_seconds: Option<u32>,
-    voice: Option<String>,
     daily_cap: Option<u64>,
     tool_cap: Option<u32>,
     options: SettingsOptions,
-    muse: Option<SettingsMuse>,
     endpoint: SettingsEndpoint,
     screen: SettingsScreen,
+    /// `None` keeps the stored list in a merge; `Some(vec![])` clears it.
+    connections: Option<Vec<crate::SettingsConnection>>,
 }
 
 /// Additional sparse leaves admitted by Settings V2.
@@ -68,7 +67,6 @@ impl SettingsOverlay {
     pub fn from_leaves(
         listen_enabled: Option<bool>,
         listen_seconds: Option<u32>,
-        voice: Option<String>,
         daily_cap: Option<u64>,
         tool_cap: Option<u32>,
     ) -> Self {
@@ -76,25 +74,18 @@ impl SettingsOverlay {
             screen_pack: None,
             listen_enabled,
             listen_seconds,
-            voice,
             daily_cap,
             tool_cap,
             options: SettingsOptions::default(),
-            muse: None,
             endpoint: SettingsEndpoint::default(),
             screen: SettingsScreen::default(),
+            connections: None,
         }
     }
 
     #[must_use]
     pub fn with_options(mut self, options: SettingsOptions) -> Self {
         self.options = options;
-        self
-    }
-
-    #[must_use]
-    pub fn with_muse(mut self, muse: Option<SettingsMuse>) -> Self {
-        self.muse = muse;
         self
     }
 
@@ -117,7 +108,7 @@ impl SettingsOverlay {
     }
 
     /// Decode only editable keys. Validation against the base is separate.
-    /// A stored v2-only voice decodes as `default`.
+    /// A stored `codex.voice` from an earlier Settings is dropped.
     ///
     /// # Errors
     /// Returns fixed field diagnostics, never submitted keys, values or paths.
@@ -125,17 +116,10 @@ impl SettingsOverlay {
         Self::decode_stored(input).map(|(overlay, _)| overlay)
     }
 
-    /// The overlay, and whether a retired stored voice was replaced.
+    /// The overlay, and whether it held a `codex.voice` that was dropped.
+    /// Earlier Settings saved the realtime voice there; the account's voice
+    /// applies now (owner, 2026-12-04), and the next save leaves it out.
     fn decode_stored(input: &str) -> Result<(Self, bool), ConfigError> {
-        let mut overlay = Self::decode(input)?;
-        let retired = overlay.voice.as_deref().is_some_and(crate::config_codex::retired_voice);
-        if retired {
-            overlay.voice = Some("default".into());
-        }
-        Ok((overlay, retired))
-    }
-
-    fn decode(input: &str) -> Result<Self, ConfigError> {
         let table =
             toml::de::DeTable::parse(input).map_err(|_| ConfigError::new("settings.toml", "invalid TOML syntax"))?;
         let value = toml::de::DeValue::Table(table.into_inner());
@@ -144,13 +128,14 @@ impl SettingsOverlay {
             screen_pack: fields.optional("screen_pack")?,
             ..Self::default()
         };
+        let mut stored_voice = false;
         if let Some(mut voice) = fields.section("voice")? {
             result.listen_enabled = voice.optional("session_listen_enabled")?;
             result.listen_seconds = voice.optional("session_listen_seconds")?;
             voice.finish()?;
         }
         if let Some(mut codex) = fields.section("codex")? {
-            result.voice = codex.optional("voice")?;
+            stored_voice = codex.discard("voice");
             result.options.web_search = codex.optional("web_search")?;
             result.options.delegate_model = codex.optional("delegate_model")?;
             result.options.delegate_effort = codex.optional("delegate_effort")?;
@@ -174,12 +159,13 @@ impl SettingsOverlay {
             mcp.finish()?;
         }
         if let Some(mut muse) = fields.section("muse")? {
-            let enabled = muse.optional("enabled")?;
-            let url = muse.optional("url")?;
-            let ca_file = muse.optional("ca_file")?;
-            let credential_file = muse.optional("credential_file")?;
+            // Daemon-era connections and clears no longer apply: Muse is on when the
+            // base names its state directory and an operator has imported a pairing.
+            muse.discard("enabled");
+            muse.discard("url");
+            muse.discard("ca_file");
+            muse.discard("credential_file");
             muse.finish()?;
-            result.muse = Some(SettingsMuse::from_fields(enabled, url, ca_file, credential_file)?);
         }
         if let Some(mut endpoint) = fields.section("portos_endpoint")? {
             result.endpoint.enabled = endpoint.optional("enabled")?;
@@ -189,11 +175,13 @@ impl SettingsOverlay {
         if let Some(mut screen) = fields.section("screen")? {
             result.screen.captions = screen.optional("captions")?;
             result.screen.caption_readings = screen.optional("caption_readings")?;
+            result.screen.clock = screen.optional("clock")?;
             screen.finish()?;
         }
+        result.connections = fields.optional("connections")?;
         fields.finish()?;
         result.validate()?;
-        Ok(result)
+        Ok((result, stored_voice))
     }
 
     /// Apply to a clone and validate the entire candidate, including cross-fields.
@@ -204,21 +192,12 @@ impl SettingsOverlay {
         if let Some(value) = self.screen_pack() {
             crate::config_screen::selection(value)?;
         }
-        if self.voice.as_deref().is_some_and(crate::config_codex::retired_voice) {
-            return Err(ConfigError::new(
-                "codex.voice",
-                "not supported by the v3 realtime version; choose default or a listed voice",
-            ));
-        }
         let mut config = base.clone();
         if let Some(value) = self.listen_enabled {
             config.voice.session_listen_enabled = value;
         }
         if let Some(value) = self.listen_seconds {
             config.voice.session_listen_seconds = value;
-        }
-        if let Some(value) = &self.voice {
-            config.codex.voice = Some(value.clone());
         }
         if let Some(value) = self.daily_cap {
             i64::try_from(value).map_err(|_| ConfigError::new("agent.daily_request_cap", "must fit a TOML integer"))?;
@@ -230,10 +209,8 @@ impl SettingsOverlay {
         self.options.apply_to(&mut config)?;
         self.endpoint.apply_to(&mut config.portos_endpoint);
         self.screen.apply_to(&mut config.screen);
-        if let Some(muse) = &self.muse {
-            config.muse = muse.resolve(base.home.as_ref().map(|home| home.dir.as_path()))?;
-        }
         crate::config_validate::validate(&config)?;
+        crate::resolve_connections(self, settings_connections::portos_name(base))?;
         Ok(config)
     }
 
@@ -244,13 +221,12 @@ impl SettingsOverlay {
             screen_pack: patch.screen_pack.clone().or_else(|| self.screen_pack.clone()),
             listen_enabled: patch.listen_enabled.or(self.listen_enabled),
             listen_seconds: patch.listen_seconds.or(self.listen_seconds),
-            voice: patch.voice.clone().or_else(|| self.voice.clone()),
             daily_cap: patch.daily_cap.or(self.daily_cap),
             tool_cap: patch.tool_cap.or(self.tool_cap),
             options: self.options.merge(&patch.options),
-            muse: patch.muse.clone().or_else(|| self.muse.clone()),
             endpoint: self.endpoint.merge(&patch.endpoint),
             screen: self.screen.merge(&patch.screen),
+            connections: patch.connections.clone().or_else(|| self.connections.clone()),
         }
     }
 
@@ -272,9 +248,6 @@ impl SettingsOverlay {
                 .or_default()
                 .insert("session_listen_seconds", value.into());
         }
-        if let Some(value) = &self.voice {
-            tables.entry("codex").or_default().insert("voice", value.clone().into());
-        }
         if let Some(value) = self.daily_cap {
             let value = i64::try_from(value)
                 .map_err(|_| ConfigError::new("agent.daily_request_cap", "must fit a TOML integer"))?;
@@ -292,9 +265,6 @@ impl SettingsOverlay {
         self.options.encode(&mut tables)?;
         self.endpoint.encode(&mut tables);
         self.screen.encode(&mut tables);
-        if let Some(muse) = &self.muse {
-            tables.insert("muse", muse.encode());
-        }
         let mut root: BTreeMap<&str, toml::Value> = tables
             .into_iter()
             .map(|(key, table)| {
@@ -307,6 +277,7 @@ impl SettingsOverlay {
         if let Some(value) = self.screen_pack() {
             root.insert("screen_pack", value.into());
         }
+        self.encode_connections(&mut root)?;
         let text = toml::to_string(&root).map_err(|_| ConfigError::new("settings.toml", "cannot encode overlay"))?;
         if text.len() as u64 > MAX_OVERLAY_BYTES {
             return Err(ConfigError::new("settings.toml", "overlay exceeds 65536 bytes"));
@@ -432,20 +403,19 @@ impl BridgeConfig {
     /// # Errors
     /// An invalid or unreadable base remains a startup error.
     pub fn load_effective(path: impl AsRef<Path>) -> Result<EffectiveConfig, ConfigError> {
-        let (mut base, deprecations) = Self::load_with_warnings(path)?;
-        let base_warning = crate::config_codex::retire_base_voice(&mut base);
+        let (base, deprecations) = Self::load_with_warnings(path)?;
         let overlay = base.home.as_ref().map_or_else(
             || Ok((SettingsOverlay::default(), false)),
             |home| read_overlay(&home.dir.join("settings.toml")),
         );
-        match overlay.and_then(|(overlay, retired)| overlay.apply_to(&base).map(|config| (overlay, config, retired))) {
-            Ok((overlay, config, retired)) => {
-                let warning = if retired {
-                    let reason = format!("ignored codex.voice: {}", crate::config_codex::RETIRED_VOICE);
-                    Some(ConfigError::new("settings.toml", reason))
-                } else {
-                    base_warning.filter(|_| overlay.voice.is_none())
-                };
+        match overlay.and_then(|(overlay, voice)| overlay.apply_to(&base).map(|config| (overlay, config, voice))) {
+            Ok((overlay, config, stored_voice)) => {
+                let warning = stored_voice.then(|| {
+                    ConfigError::new(
+                        "settings.toml",
+                        "ignored codex.voice; the ChatGPT account's voice applies",
+                    )
+                });
                 Ok(EffectiveConfig {
                     base,
                     config,

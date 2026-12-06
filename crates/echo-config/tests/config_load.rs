@@ -170,16 +170,16 @@ fn wake_earcon_rejects_types_without_echoing_values() {
 }
 
 #[test]
-fn delegate_model_defaults_to_gpt_6_1_sol_and_keeps_every_configured_key() {
-    // gpt-6.2-* refuse the direct web.run that search needs (decision 2026-11-21).
+fn delegate_model_defaults_to_gpt_6_2_sol_ultrafast_and_keeps_every_configured_key() {
+    // The owner's choice of 2026-12-05; the patched web.run keeps direct search working.
     let unset = BridgeConfig::from_toml_str(MINIMAL).unwrap();
     assert_eq!(unset.codex_model(), None);
-    assert_eq!(unset.delegate_model(), "gpt-6.1-sol");
-    assert_eq!(echo_config::DEFAULT_DELEGATE_MODEL, "gpt-6.1-sol");
+    assert_eq!(unset.delegate_model(), "gpt-6.2-sol");
+    assert_eq!(unset.codex.delegate_speed, echo_config::DelegateSpeed::Ultrafast);
     let legacy = BridgeConfig::from_toml_str(&MINIMAL.replace("[agent]", "[agent]\nmodel='legacy-model'")).unwrap();
     assert_eq!(legacy.delegate_model(), "legacy-model");
-    let configured = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n[codex]\ndelegate_model='gpt-6.2-sol'")).unwrap();
-    assert_eq!(configured.delegate_model(), "gpt-6.2-sol");
+    let configured = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n[codex]\ndelegate_model='gpt-6.1-sol'")).unwrap();
+    assert_eq!(configured.delegate_model(), "gpt-6.1-sol");
 }
 
 #[test]
@@ -189,13 +189,12 @@ fn codex_defaults_and_override_precedence_are_offline() {
     let binary = directory.0.join("missing-binary");
     let original = BridgeConfig::from_toml_str(MINIMAL).unwrap();
     assert_eq!(original.codex, echo_config::CodexConfig::default());
-    assert_eq!(original.codex_voice(), None);
     assert_eq!(original.codex_model(), None);
     let input = MINIMAL
         .replace("[live]", "[live]\nvoice='cedar'")
         .replace("[agent]", "[agent]\nmodel='legacy-model'");
     let legacy = BridgeConfig::from_toml_str(&input).unwrap();
-    assert_eq!(legacy.codex_voice(), Some("cedar"));
+    assert_eq!(legacy.live.voice.as_deref(), Some("cedar"));
     assert_eq!(legacy.codex_model(), Some("legacy-model"));
     let input = format!(
         "{input}\n[home]\ndir='{}'\n[codex]\nhome='{}'\nbinary='{}'\nvoice='marin'\nmodel='thread-model'\n",
@@ -208,8 +207,6 @@ fn codex_defaults_and_override_precedence_are_offline() {
     assert_eq!(config, BridgeConfig::from_toml_str(&input).unwrap());
     assert_eq!(config.home.as_ref().unwrap().dir, home);
     assert_eq!(config.codex.home, Some(home.clone()));
-    assert_eq!(config.codex.binary, Some(binary.clone()));
-    assert_eq!(config.codex_voice(), Some("marin"));
     assert_eq!(config.codex_model(), Some("thread-model"));
     assert!(!home.exists());
     assert!(!binary.exists());
@@ -219,51 +216,49 @@ fn codex_defaults_and_override_precedence_are_offline() {
 fn voices(live: Option<&str>, codex: Option<&str>) -> String {
     let mut input = MINIMAL.to_owned();
     if let Some(voice) = live {
-        input = input.replace(
-            "[live]",
-            &format!(
-                "[live]
-voice='{voice}'"
-            ),
-        );
+        input = input.replace("[live]", &format!("[live]\nvoice='{voice}'"));
     }
     if let Some(voice) = codex {
-        input = format!(
-            "{input}
-[codex]
-voice='{voice}'
-"
-        );
+        input = format!("{input}\n[codex]\nvoice={voice}\n");
     }
     input
 }
 
+/// `codex.voice` is ignored whatever it holds (owner, 2026-12-04); `live.voice`
+/// still feeds only the legacy direct Live path, so its shape is still checked.
 #[test]
-fn default_voice_is_omitted_and_unknown_voices_are_refused_offline() {
+fn codex_voice_is_ignored_and_live_voice_keeps_its_shape_check_offline() {
     let example = BridgeConfig::from_toml_str(EXAMPLE).unwrap();
     assert_eq!(example.live.voice.as_deref(), Some("default"));
-    assert_eq!(example.codex_voice(), None);
-    let load = |live, codex| BridgeConfig::from_toml_str(&voices(live, codex));
-    assert_eq!(load(Some("alloy"), Some("default")).unwrap().codex_voice(), None);
-    assert_eq!(load(Some("alloy"), Some("cove")).unwrap().codex_voice(), Some("cove"));
-    // A retired v2-only voice still parses; `load_effective` replaces it.
-    assert_eq!(load(None, Some("alloy")).unwrap().codex_voice(), Some("alloy"));
-    for (live, codex, field) in [
-        (Some("Default"), None, "live.voice"),
-        (Some("synthetic-voice"), None, "live.voice"),
-        (Some("alloy"), Some("alloy "), "codex.voice"),
-        (None, Some("synthetic-voice"), "codex.voice"),
+    let load = |live, codex| BridgeConfig::from_toml_str_with_warnings(&voices(live, codex));
+    for codex in [
+        "'default'",
+        "'cove'",
+        "'alloy'",
+        "'alloy '",
+        "''",
+        "'synthetic-voice'",
+        "false",
     ] {
+        let (config, warnings) = load(Some("cedar"), Some(codex)).unwrap();
+        assert_eq!(config.codex, echo_config::CodexConfig::default(), "{codex}");
+        assert_eq!(config.live.voice.as_deref(), Some("cedar"));
         assert_eq!(
-            load(live, codex).unwrap_err().to_string(),
-            format!("{field}: expected default or a realtime voice name")
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["codex.voice: ignored; the ChatGPT account's voice applies"]
+        );
+    }
+    for live in ["Default", "synthetic-voice"] {
+        assert_eq!(
+            load(Some(live), None).unwrap_err().to_string(),
+            "live.voice: expected default or a realtime voice name"
         );
     }
 }
 
 #[test]
 fn codex_rejects_bad_paths_blank_fields_types_and_inline_secrets_safely() {
-    for field in ["home", "binary"] {
+    for field in ["home", "ca_file"] {
         for value in ["''", "'relative/path'", "'~/path'", "false"] {
             let input = format!("{MINIMAL}\n[codex]\n{field}={value}");
             let error = BridgeConfig::from_toml_str(&input).unwrap_err();
@@ -280,7 +275,7 @@ fn codex_rejects_bad_paths_blank_fields_types_and_inline_secrets_safely() {
             );
         }
     }
-    for field in ["voice", "model"] {
+    for field in ["model"] {
         for value in ["''", "'   '", "false"] {
             let input = format!("{MINIMAL}\n[codex]\n{field}={value}");
             let error = BridgeConfig::from_toml_str(&input).unwrap_err();
@@ -334,19 +329,17 @@ fn minimal_config_defaults_match_both_loaders() {
 }
 
 #[test]
-fn muse_loaders_preserve_literal_paths_and_never_create_credential_files() {
+fn muse_loaders_preserve_literal_paths_and_never_create_state() {
     let directory = Directory::new().unwrap();
-    let input = format!(
-        "{MINIMAL}\n[muse]\nurl='https://127.0.0.1:7448/'\nca_file='absent/ca.der'\ncredential_file='~/absent/muse'\n"
-    );
+    let input = format!("{MINIMAL}\n[muse]\nstate_dir='/absent/muse'\nca_file='absent/roots.pem'\n");
     let path = directory.write(&input).unwrap();
     let expected = BridgeConfig::from_toml_str(&input).unwrap();
     for _ in 0..2 {
         assert_eq!(BridgeConfig::load(&path).unwrap(), expected);
     }
     let muse = expected.muse.unwrap();
-    assert_eq!(muse.ca_file, PathBuf::from("absent/ca.der"));
-    assert_eq!(muse.credential_file, PathBuf::from("~/absent/muse"));
+    assert_eq!(muse.state_dir, PathBuf::from("/absent/muse"));
+    assert_eq!(muse.ca_file, Some(PathBuf::from("absent/roots.pem")));
     assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
     assert!(!directory.0.join("absent").exists());
 }

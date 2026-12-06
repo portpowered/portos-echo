@@ -1,15 +1,14 @@
 use std::{
     collections::{HashSet, VecDeque},
     fs::File,
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use echo_contracts::{ids::TaskId, task::TaskEvent};
-use ring::rand::{SecureRandom, SystemRandom};
 use rustix::{
-    fs::{AtFlags, Mode, OFlags, fchmod, openat, renameat, unlinkat},
+    fs::{Mode, OFlags, openat},
     io::Errno,
     process::geteuid,
 };
@@ -119,29 +118,11 @@ impl Store {
         if bytes.len() as u64 > MAX_SNAPSHOT {
             return Err(ServiceError::Storage);
         }
-        let mut suffix = [0; 16];
-        SystemRandom::new()
-            .fill(&mut suffix)
-            .map_err(|_| ServiceError::Storage)?;
-        let staging = format!(".muse-tasks-{}", hex::encode(suffix));
-        let flags = pairing::private_flags() | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
-        let mut file =
-            File::from(openat(&self.directory, &staging, flags, PRIVATE).map_err(|_| ServiceError::Storage)?);
-        if self.replace(&staging, &mut file, &bytes).is_err() {
-            let _ = unlinkat(&self.directory, staging, AtFlags::empty());
-            return Err(ServiceError::Storage);
-        }
+        pairing::replace(&self.directory, ".muse-tasks-", &self.name, &bytes)?;
         // The new inode is visible after rename, so an uncertain sync must stop
         // further transactions until a fresh open can read the selected snapshot.
         self.uncertain = self.directory.sync_all().is_err();
         self.ready()
-    }
-
-    fn replace(&self, staging: &str, file: &mut File, bytes: &[u8]) -> Result<(), ServiceError> {
-        fchmod(&*file, PRIVATE).map_err(|_| ServiceError::Storage)?;
-        file.write_all(bytes).map_err(|_| ServiceError::Storage)?;
-        file.sync_all().map_err(|_| ServiceError::Storage)?;
-        renameat(&self.directory, staging, &self.directory, &self.name).map_err(|_| ServiceError::Storage)
     }
 }
 

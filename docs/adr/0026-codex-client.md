@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
+last modified: 2026, december, 5
 status: implementation in progress
 ---
 
@@ -10,12 +10,12 @@ status: implementation in progress
 The [program plan](../program/plan.md#33-the-codex-app-server) selects the
 unmodified Codex app server for call control and delegated turns. `echo-codex`
 is an additive component; the bridge and its current Live path remain unchanged.
-No release is pinned (owner, 2026-11-21; see the last section). The Linux helper
-takes the newest stable `rust-v*` release, never older than the floor in
-[codex.release](../../codex.release), and checks the musl and code-mode-host archives
-against the SHA-256 digests GitHub publishes for them before publishing an external
-cache. It retains upstream LICENSE and NOTICE and rejects corrupt warm entries.
-Where this record says "the pin", read "the app server release in use".
+[codex.release](../../codex.release) pins the release (owner, 2026-12-04; see the last
+section). The Linux helper takes that release, checks that GitHub still publishes it
+at the pinned commit with the pinned digests, and checks the musl and code-mode-host
+archives against those SHA-256 digests before publishing an external cache. It
+retains upstream LICENSE and NOTICE and rejects corrupt warm entries.
+Where this record says "the pin", read "the release `codex.release` names".
 `ECHO_CODEX_OFFLINE=1` permits only cache reads during a test.
 
 The crate uses the workspace's existing `serde`, `serde_json`, `tokio` and
@@ -526,6 +526,8 @@ still owns authentication, and device readiness still follows account admission.
 Effective Codex voice and delegated model use the existing config precedence.
 When neither voice is supplied, omit the realtime voice field so the pinned
 server chooses its default. Do not substitute a legacy voice or send null.
+(Voice superseded 2026-12-04: the field is never sent; see the account voice
+amendment at the end.)
 Preserve configured instructions, idle interval, response deadline and reply
 lead; retain the existing kill marker and caller-owned dynamic tool list.
 
@@ -574,7 +576,7 @@ no parent environment mutation, inherited provider key or new credential path
 is used. Ordinary runs receive none of these overrides. Codex simulation no
 longer constructs a legacy credential provider during input preparation.
 
-The pinned S5 fixture (`crates/echo-codex/tests/support/codex_probe.py`) is the
+The S5 fixture (`crates/echo-codex-embed/tests/support/codex_probe.py`) is the
 source of these routing settings; this does not move the pin or edit Codex.
 Controlled prebuilt-executable witnesses inspect effective child argv as parsed
 TOML, exact proxy settings, account-before-Ready and EOF/reap for both auth modes.
@@ -1208,7 +1210,8 @@ Owner: "yeah upgrade, remove all pins generally they're bad practice imo". This 
 selects the newest stable `rust-v*` release when a build or test provisions, or the one
 `CODEX_RELEASE` names, and verifies each official asset against the digest GitHub publishes for it.
 `ECHO_CODEX_OFFLINE=1` still permits only cache reads. On 2026-11-21 the selection is
-`rust-v0.171.0`, commit `ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`.
+`rust-v0.171.0`, commit `ccf9be8cc458bd6b8336fe84d68d8893f2691a5e`. (Release part superseded
+2026-12-04; see the next section.)
 
 **Tool boundary.** The bridge cannot fix the model-facing catalog of a release it has not seen, and
 it does not patch Codex. The rule is now: every tool the bridge declares is present, as a direct
@@ -1239,7 +1242,8 @@ model `gpt-6.1-sol`; see the next section.)
 and the bridge keeps that feature off, so the tool is absent. The bridge never called it and nothing
 replaces it. `end_session` is a direct bridge tool and works as before.
 
-**Voices.** After the account is admitted, the bridge asks the app server for
+**Voices.** Superseded on 2026-12-04 by the account voice amendment at the end. After the account is
+admitted, the bridge asks the app server for
 `thread/realtime/listVoices` and keeps the `v3` list, the realtime version it sends. Settings offers
 `default` plus that list and refuses to save a voice that is not on it; a call start leaves an
 unlisted configured voice out, so the app server's default speaks instead of the start failing.
@@ -1276,3 +1280,113 @@ run with live search and record `web.run` as a direct declaration.
 
 This keeps the Echo dependent on Codex code mode and on the backend's tool reservations. The debt, its exit
 plan and the trigger to act are in [technical debt](../tech-debt/README.md).
+
+(The default model and the T3 refusal above are superseded on 2026-12-05; see the next section.)
+
+## gpt-6.2-sol through a patched web.run (owner, 2026-12-05)
+
+Owner: "Patch web.run (A)", chosen over a bridge-owned search tool. Measured on the operator PC with the pinned
+Codex release: the catalog lists `literature_search_query` among gpt-6.2-sol's supported tools, so Codex adds
+that field to its `web.run` declaration (`supports_literature_search` in `ext/web-search/src/extension.rs`).
+The backend refuses that direct declaration with HTTP 400 "web.run is reserved". The same declaration without
+the field is accepted, 3 of 3, at 3.2 s per search turn against 6.4 s on gpt-6.1-sol. A hand-written schema
+is refused, so Codex's own declaration is kept and only that field is dropped.
+
+**Patch.** `third_party/codex/patches/0004-direct-web-run-literature-search.patch` makes the web-search
+extension report no literature search when `web` is in `features.code_mode.direct_only_tool_namespaces`.
+Nothing else in the schema changes, and a literature search call is refused locally as for a model without
+the capability. `prepare_source.py --embed` checks the patch with `git apply --check` before any anchored
+edit is written and applies it afterwards; the embedded source cache is keyed on the helper and the patch
+files. The catalog is not overridden with `model_catalog_json`.
+
+**Default.** `DEFAULT_DELEGATE_MODEL` is `gpt-6.2-sol` and an unset `delegate_speed` is `ultrafast`, the tier
+the catalog lists for gpt-6.2-sol only. An explicit `delegate_speed` in `bridge.toml`, or one saved in
+Settings, still wins; `examples/bridge.echo.toml` now writes `ultrafast`. A model response reports
+`service_tier` as `default` even at this tier, so the reply cannot confirm it.
+
+**T3.** The fake backend now refuses a direct `web.run` whose schema declares `literature_search_query`,
+whatever the model. `t3_pinned_tools_default_model_accepts_direct_web_run` runs `gpt-6.2-sol` with live
+search through the embedded app server and passes only while the patched declaration omits the field.
+`third_party/codex/test_prepare_source.py` proves the patch is applied by embedded preparation only and that
+a moved context stops preparation before anything is written.
+
+## Account voice (owner, 2026-12-04)
+
+Owner: "use the voice from chatGPT". The call speaks with the voice saved in the signed-in ChatGPT account.
+
+Codex `rust-v0.174.0` (openai/codex#63810) removed `voice` from the realtime start parameters: the app server
+ignores a per-call voice, ignores `realtime.voice` in its config, and its call session names no output voice.
+The account voice is read and written through the experimental `account/voiceSettings/read` and `/write`.
+
+**Start.** `thread/realtime/start` carries no `voice` field on any release. `call.realtime_start_sent`
+records `voice_source: "account"`. The bridge no longer calls `thread/realtime/listVoices`.
+
+**Settings.** The contract keeps `codex.voice` and `allowed_voices`, which older screens read. The bridge
+reports `default` and `["default"]`, accepts `default` and refuses any other voice. The screen shows no voice
+choice. A `codex.voice` stored in `settings.toml` loads with one settings warning and the next save drops it.
+
+**Configuration.** `codex.voice` in `bridge.toml`, of any value or type, loads as a deprecation. `live.voice`
+other than `default` beside `codex.home` loads as a deprecation; it keeps its shape check and still names the
+voice for the legacy direct Live path the lab sims use. An Echo with an old configuration boots.
+
+**Not done.** (Superseded the same day by the Settings pick below.) The bridge never calls
+`account/voiceSettings/write`: that would change the owner's voice in every ChatGPT client. It does not call
+`/read` either; the voice needs no bridge display.
+
+**Settings pick (owner, 2026-12-04, later).** Owner: "we should just set the cloud overall voice". Settings shows
+and changes the account's voice; an explicit Settings pick is the only write. The protocol, from the embedded
+`rust-v0.174.0` source (`app-server-protocol` v2 `account.rs`), needs ChatGPT authentication and the
+experimental capability the bridge already declares:
+
+- `account/voiceSettings/read`, no params, answers `{ "selected": string, "voices": [{ "voice": string,
+  "name": string }] }`. The app server reads `GET {chatgpt_base_url}/settings/voices?voice_mode=wingman`.
+- `account/voiceSettings/write`, params `{ "voice": string }`, answers `{}`. The app server sends
+  `PATCH {chatgpt_base_url}/settings/account_user_setting?feature=voice_name&value=<voice>`.
+
+`thread/realtime/listVoices` lists the realtime model's voices, not the account's, so the bridge does not use
+it: the read's `voices` are both the Settings choices and the check before a write. Only the voice owner holds
+the app server's IO, so Settings queues a read or a write in a shared slot and the owner serves it between
+conversations (`bridge_settings/settings_host/account_voice.rs`). A snapshot waits at most 1 second and keeps
+the last read; a pick waits 4 seconds for the owner (ending an open follow-up window), then 4 more for the
+answer, inside the screen's 10-second request. Nothing is persisted: the bridge never writes at boot, from
+configuration, on migration or on reconnect. `voice_settings.read` and `voice_settings.write` trace the
+outcome and, for a write, the chosen voice name only.
+
+**T1/T3.** `account_voice_tests.rs` drives the slot over an in-memory app-server pipe: reads are lazy, `default`,
+the current voice and an unlisted voice never reach the app server, a refusal and a missing owner are reported.
+`tool_tests/settings/account_voice.rs` boots with a stored `codex.voice`, proves no write at boot, reads once
+through `GET /settings/v2`, writes exactly once on `PATCH /settings/v2`, and the call still sends no voice.
+
+**T3.** Fake app servers assert that the start request has no `voice` key and answer no `listVoices`, so a
+call to it fails. The pinned media journeys assert only that the provider saw one call: which voice, if any,
+the pinned server names in the call session is its own choice and changed between 0.173 and 0.174. The test
+that sent `alloy` to the pinned server is removed.
+
+## Pin with auto-bump (2026-12-04)
+
+Asked "pin codex?" after `rust-v0.174.0` turned CI red mid-day, the owner chose "Pin with auto-bump".
+This supersedes the release part of the 2026-11-21 section for Codex only; other upstreams keep the no-pin
+rule. `codex.release` names the tag, its commit and the SHA-256 digests GitHub publishes for the two Linux
+app-server archives. `scripts/codex_release.py` is the only reader: `resolve` and `host` take the pinned
+release and refuse it when GitHub reports another commit or digest, the offline cache must hold the pinned
+release, and `embed` prepares the pinned commit for the embedded build. The Codex packages in `Cargo.lock`
+carry the pinned version, and `scripts/lint_codex_pin.py` (in `make lint-rules`) fails when they differ,
+when a consumer stops reading the pin, or when a workflow or build script names a release, a newest-release
+selection or a `CODEX_RELEASE` override. `CODEX_RELEASE` remains for local reproduction only.
+`.github/workflows/codex-bump.yml` runs daily; `scripts/codex_bump.py` finds the newest stable release and,
+when it is newer, rewrites the pin on `bot/codex-bump`, reconciles `Cargo.lock`, dispatches CI and the
+targeted release build, and opens or updates one pull request. Nothing merges it automatically.
+
+The pin started at `rust-v0.173.0` and moved to `rust-v0.174.0` the same day. Upstream 0.174 removed the
+per-call voice override (openai/codex#63810); the account voice section above makes the bridge send no voice on
+any release. The owner agreed to turn on the repository setting that lets the job's token open its pull
+request; until then the job fails with a compare link and the coordinator opens it.
+
+## Legacy simulator deleted (A5, 2026-12-04)
+
+The retained legacy simulator, the bridge's lab mode and the direct Live owner are deleted. `--live-loopback`
+and `--model-loopback` now reach only the Codex voice owner described in "Process-local simulation routing".
+Any run without `codex.home`, loopback and fake-clock runs included, is refused by that owner
+(`codex.home: required for Codex runtime`) before any runtime effect; the temporary guards of the cutover
+section above have no legacy path left to guard. `[chatgpt_auth]` loads with one deprecation warning and is
+ignored; `[live]` keeps its keys.

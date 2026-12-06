@@ -11,6 +11,7 @@ import "./settings/wifi/read.mjs";
 import "./settings/page-v2.mjs";
 import "./settings/codex/speed.mjs";
 import "./settings/display/captions.mjs";
+import "./settings/display/clock.mjs";
 import "./settings/accounts.mjs";
 import "./settings/codex/recovery.mjs";
 import "./settings/packs.mjs";
@@ -19,7 +20,19 @@ import "./settings/reload.mjs";
 import "./packs/player.mjs";
 import "./packs/page.mjs";
 import "./packs/mouth.mjs";
+import "./packs/clock.mjs";
+import "./packs/stage.mjs";
 import "./a2ui/catalog.mjs";
+import "./a2ui/fullscreen.mjs";
+import "./connect/page.mjs";
+import "./connect/link-code.mjs";
+import "./a2ui/text.mjs";
+import "./a2ui/clock.mjs";
+import "./a2ui/side.mjs";
+import "./a2ui/images.mjs";
+
+// A heading is its state's name as a label: "link_code" reads "Link code".
+const label = (words) => words[0].toUpperCase() + words.slice(1);
 
 test("F01 F02 F11: exact state, link and error values, semantic snapshots and reference bounds", async (t) => {
     const page = await pageFor(t);
@@ -40,12 +53,14 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
             state.state,
         );
         const heading = presentation.getByRole("heading");
-        if (["ready", "connected"].includes(state.state))
+        // An emote is never text: no heading, name or frames (owner, 2026-12-04).
+        const textless = ["ready", "connected", "emotion"];
+        if (textless.includes(state.state))
             assert.equal(await heading.count(), 0);
         else
             assert.equal(
                 await heading.textContent(),
-                state.state.replaceAll("_", " "),
+                label(state.state.replaceAll("_", " ")),
             );
         assert.equal(
             await page.locator("section").getAttribute("data-seq"),
@@ -57,7 +72,7 @@ test("F01 F02 F11: exact state, link and error values, semantic snapshots and re
                 [state.user_code, state.verification_uri, "Expires in 9 min"],
             );
         for (const key of ["message", "prompt", "name"])
-            if (key in state && state.state !== "ready")
+            if (key in state && !["ready", "emotion"].includes(state.state))
                 assert.equal(
                     await page
                         .locator(".details p")

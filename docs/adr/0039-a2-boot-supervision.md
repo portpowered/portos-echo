@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 3
+last modified: 2026, december, 4
 status: accepted for the A2 boot role
 ---
 
@@ -120,6 +120,101 @@ Two-step rule: a writer that installs the open table ships only in a release who
 nothing older than a release whose check accepts the open table, such as this one. This release must reach
 the device before the open writer does. T3 tests pair this release's writer and check with the da44354a
 release's in both directions, and run this release's check on the open table.
+
+## Firewall egress amendment (2026-12-03)
+
+Egress opens for the [A2UI screen](../design/2026-12-02-a2ui-screen.md#45-network-and-the-firewall). The
+owner asked for internet access, with firewalls only where they are necessary
+([decisions](../program/decisions.md), 2026-12-02). The writer no longer installs `echo_out`, the chain
+that dropped all output except loopback, the LAN, DNS and gid 3990. The screen's WebView, the exec role and
+Android's own clock reach the internet. Gid 3990 stays in the role identities for the device socket and
+files; it no longer opens the firewall.
+
+Every inbound guard stays: the INPUT drop policy with its loopback, established and DHCP accepts, the
+TCP/5555 drop from off-device, USB-only adbd, and IPv6 disabled when ip6tables is missing. The legacy
+fork's `hassmic_in` has no A2 twin: the device role serves Wyoming on its Unix socket, and the INPUT
+policy admits nothing new from Wi-Fi. The root-local adb rule, formerly the first `echo_out` rule, moves to
+the head of OUTPUT and is limited to loopback (`-o lo`, TCP/5555, any uid but 0, drop). It keeps local
+unprivileged processes, now including internet content in the WebView, off root adbd. It is the only
+OUTPUT drop the writer installs, besides its 5037 twin (amendment below).
+
+The writer treats a leftover `echo_out` as drift. The restore is `--noflush` and replaces only what it
+names, so the repair transaction for each family flushes `echo_out`, deletes each OUTPUT jump to it and
+deletes the chain before it puts the adb guards at the heads. With no resolver exceptions left, the watcher
+no longer reads the resolvers, and a failed read no longer marks the firewall unhealthy. The check before
+startup and resume still reads them once, because Android keeps that read as the first Wi-Fi sample. This
+replaces the text above on `echo_out` placement and the resolver baseline.
+
+Overlap: by the two-step rule in the firewall release overlap section, this release replaces only a release
+whose check accepts its open table, the first being #436. This release's check accepts both tables in turn:
+its own, and the locked table with every inbound guard, `echo_out` hooked first in OUTPUT and the root-only
+adb drop as its first rule. Only the writer insists on the open table. The da44354a check rejects the open
+table, because it requires the full `echo_out` lock ending in `-j DROP` as the first OUTPUT rule. The
+two-step rule excludes that pairing; it is documented, not supported. A T3 test runs all four writer and
+check pairings with #436 and records the da44354a rejection.
+
+## Loopback adbd 5037 amendment (2026-12-04)
+
+On the Echo, root adbd also listens on loopback TCP 5037, and `ro.adb.secure=0` means no adb key is asked.
+The 5555 drop alone left 5037 open to every uid, including the B2 exec role
+([ADR 0049](0049-b2-exec-role.md)), which could reach adbd for a root shell. The writer now heads OUTPUT
+with two root-only loopback drops, in this order:
+`-A OUTPUT -o lo -p tcp -m tcp --dport 5555 -m owner ! --uid-owner 0 -j DROP` and the same rule for
+`--dport 5037`, in both families. The off-device guard and the INPUT policy are unchanged; the policy already
+admits nothing new to 5037 from Wi-Fi.
+
+Overlap: 5555 stays the first OUTPUT rule, so the #436 check and the release before this one still accept
+this writer's table. This release's check also accepts the table of the release before it (the 5555 drop
+first, no 5037 drop), so a rollback that pairs this check with that writer keeps the product roles up. Only
+the writer insists on both drops, and repairs a table without the 5037 drop on its next tick.
+
+The risk is a Fire OS update that undoes the root. Alexa takeover disables the OTA packages
+`com.amazon.device.software.ota` and `com.amazon.device.software.ota.override`; that is the guard against
+it. The T5 egress check ([design section 6.4](../design/2026-12-02-a2ui-screen.md#64-the-device-recipe-t5))
+confirms no Amazon update host is contacted. If one is, the answer is a drop for that one uid, not the old
+lock.
+
+## Writer follows current amendment (2026-12-04)
+
+Init starts the firewall writer once per boot, from `bin/boot`, and an update re-links `bin/boot` to the
+retained release ([ADR 0041](0041-a2-rooted-install.md)), so `bin/boot` trails `bin/current` by one release.
+The 5037 drop therefore reached the Echo only after a second update and a manual
+`setprop ctl.restart portos_echo_fw`; until then the writer ran a file an earlier update had freed.
+
+`boot firewall` now hands the writer to `bin/current` whenever that passes the slot checks and is another file
+than the running executable. It runs `bin/current boot firewall` as a child and waits; the child takes the
+writer lock as before. When the child ends for any reason other than this process's own shutdown, as a writer
+that crashes does, this process takes the lock and writes with its own rules, the retained release's, until it
+is restarted. The init hook is unchanged.
+
+After a committed update or rollback the installer restarts each A2 service init reports running, while the
+supervisor is still parked: `portos_echo_fw` first, then `portos_echo`, each with `ctl.restart`. The writer
+then hands over to the new `bin/current`, and the supervisor runs the release `bin/boot` now links, so the
+check before the roles start is the retained release's. Writer and check are adjacent releases, the pairing
+the two-step rule above already requires, and never a supervisor left from an older boot. A failed or
+unknown restart keeps the processes that were running; the rotation stays committed. An installer that holds
+the boot lock because no supervisor was running does not restart the supervisor.
+
+What this keeps: the supervisor that judges an update is still the release that already ran. What it changes:
+a new release's writer runs before that release has proved itself. A writer that ends hands back as above. A
+writer that hangs, or installs a table the retained check rejects, holds the roles down until a rollback, which
+restarts the writer from the restored release. The two-step rule and its T3 pairings guard against shipping
+the second. The hand-over is code in `bin/boot`, so it starts once this release is `bin/boot`, after the next
+update. Until then the installer's restart runs the retained release's writer: a fresh process, but its rules.
+
+## Connection callback port amendment (2026-12-04)
+
+[Connections](../design/2026-12-02-mcp-connections.md) sign in from the user's phone, which returns to the
+bridge's TLS front on the Echo's Wi-Fi address. The IPv4 writer therefore appends one fixed rule after the
+established accepts: `-A INPUT -i wlan0 -p tcp -m tcp --dport 8765 -j ACCEPT` (`CONNECT_CALLBACK_PORT`). It is a
+constant because the root role cannot read `bridge.toml`. The bridge listens on 8765 only while a sign-in waits,
+so the port is closed otherwise. IPv6 gains nothing, the INPUT policy stays DROP, and Codex's own callback
+listener (`[connections] codex_callback_port`, 8766 by default) stays loopback-only with no rule. The writer
+keeps exactly one copy and deletes duplicates.
+
+Overlap: the earlier checks accept this table, since they look for their rules and allow extra accepts. This
+release's check accepts the earlier table without the rule, as it does the table before 5037. Only the writer
+insists on the rule, and adds it on its next tick.
 
 ## Deferred
 

@@ -1,8 +1,8 @@
-//! T3 CLI witnesses through prebuilt production binaries; no build in tests.
+//! T3 CLI witnesses through the prebuilt bridge and the lab's in-process Muse fake; no build in tests.
 use super::{Session, Value, json};
 
 #[test]
-#[ignore = "T3 requires Linux, openssl, prebuilt bridge/Muse binaries and pinned hassmic-host"]
+#[ignore = "T3 requires Linux, the prebuilt bridge and pinned hassmic-host"]
 fn m7_cli_both_cases_and_seeded_wrong_terminal_count_publish_exact_reports() {
     let bridge = std::path::Path::new(env!("CARGO_BIN_EXE_echo-lab")).with_file_name("echo-bridge");
     for seeded in [false, true] {
@@ -78,7 +78,7 @@ fn check(case: &Value, negative: bool) {
 fn check_native(native: &Value, case: &Value) {
     assert_eq!(native["appends"], json!([case["delegation_id"]]));
     assert_eq!(native["tool_output"], case["transcript"]);
-    let catalog = json!(["extend_session", "end_session", "ask_muse"]);
+    let catalog = json!(["extend_session", "end_session", "show_emotion", "ask_muse"]);
     assert_eq!(
         native["models"],
         json!([{"outputs":0,"tools":catalog},{"outputs":1,"tools":catalog}])
@@ -104,35 +104,6 @@ fn check_terminal(case: &Value, negative: bool) {
             "Muse test job completed"
         }
     );
-}
-
-#[test]
-#[ignore = "T3 requires prebuilt echo-lab and production bridge"]
-fn m7_cli_missing_muse_binary_fails_before_starting_private_world() {
-    let session = Session::new();
-    std::fs::write(
-        session.0.join("scenario.yaml"),
-        include_str!("../../../../tests/scenarios/m7-muse.yaml"),
-    )
-    .unwrap();
-    let lab = session.0.join("echo-lab");
-    std::fs::copy(env!("CARGO_BIN_EXE_echo-lab"), &lab).unwrap();
-    let bridge = std::path::Path::new(env!("CARGO_BIN_EXE_echo-lab")).with_file_name("echo-bridge");
-    let output = std::process::Command::new(lab)
-        .current_dir(&session.0)
-        .args(["run", "scenario.yaml", "--driver", "sim", "--bridge"])
-        .arg(bridge)
-        .args(["--out", "artifacts"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(output.stdout, b"");
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        "echo-lab: m7: missing prebuilt echo-muse-daemon; run cargo build --locked -p echo-bridge -p echo-muse-bridge -p echo-lab --bins\n"
-    );
-    assert_eq!(std::fs::read_dir(session.0.join("artifacts")).unwrap().count(), 1);
-    assert!(session.0.join("artifacts/events.jsonl").is_file());
 }
 
 fn check_audio(case: &Value) {

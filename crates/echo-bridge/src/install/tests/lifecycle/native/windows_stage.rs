@@ -17,8 +17,8 @@ fn native_bundle(fixture: &Fixture, version: &str) -> PathBuf {
         members.remove(name);
         fs::remove_file(root.join(name)).unwrap();
     }
-    fs::write(root.join("bin/codex-app-server"), TRANSFER_MEMBER).unwrap();
-    members.insert("bin/codex-app-server".to_owned(), TRANSFER_SHA.into());
+    fs::write(root.join("bin/cacert.pem"), TRANSFER_MEMBER).unwrap();
+    members.insert("bin/cacert.pem".to_owned(), TRANSFER_SHA.into());
     let mut encoded = serde_json::to_vec(&manifest).unwrap();
     encoded.resize(451_429, b' ');
     fs::write(path, encoded).unwrap();
@@ -61,11 +61,11 @@ fn t3_a2_windows_stage_update_twice_matches_linux() {
             let output = cli(&fixture, "update", &["--from-dir".as_ref(), release.as_os_str()]);
             assert_eq!(assert_result(&output, 0)["version"], "0.2.1");
             assert_eq!(fs::read_to_string(fixture.path("update-response")).unwrap(), receipt);
-            let staged = fixture.path("received-app-server");
+            let staged = fixture.path("received-cacert");
             assert_eq!(fs::read(&staged).unwrap(), TRANSFER_MEMBER);
             let sha = files::digest(File::open(staged).unwrap()).unwrap();
             assert_eq!(sha, TRANSFER_SHA);
-            let installed = fs::read(fixture.path(format!("{START}/bin/codex-app-server"))).unwrap();
+            let installed = fs::read(fixture.path(format!("{START}/bin/cacert.pem"))).unwrap();
             assert_eq!(installed, TRANSFER_MEMBER);
             assert_clean(&fixture);
             writeln!(
@@ -84,7 +84,7 @@ fn t3_a2_windows_stage_refuses_unsafe_or_corrupt_input() {
     let (fixture, _service) = installed_native();
     fixture.write("windows-text-mode", b"");
     let release = native_bundle(&fixture, "0.2.1");
-    let retained = ["bin/current", "bin/.install/receipt.json", "bin/codex-app-server"]
+    let retained = ["bin/current", "bin/.install/receipt.json", "bin/cacert.pem"]
         .map(|path| fixture.path(format!("{START}/{path}")));
     let before = retained.each_ref().map(|path| fs::read(path).unwrap());
     for (fault, diagnostic) in [

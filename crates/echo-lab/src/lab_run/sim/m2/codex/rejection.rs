@@ -1,35 +1,30 @@
 //! T3 canonical auth rejection: no device is admitted before authentication.
+use super::super::process_trace::ProcessTrace;
 use super::{config, provider, read_trace};
 use crate::lab_run::{
     run_options::Options,
     sim::{controlled, production::Screen},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use echo_codex::codex_supervisor::{Supervisor, SupervisorConfig};
+use echo_codex::codex_supervisor::{HomeMode, LocalHome, SupervisorConfig};
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-};
-use tokio::{
-    net::TcpListener,
-    process::{Child, Command},
-};
+use std::{path::Path, process::Stdio};
+use tokio::{net::TcpListener, process::Child};
 
 #[derive(Default)]
 struct Case {
     child: Option<Child>,
+    process_trace: Option<ProcessTrace>,
     provider: Option<provider::Provider>,
     root: Option<config::Root>,
     listener: Option<TcpListener>,
     screen: Option<Screen>,
     measured: Value,
-    binary: PathBuf,
     auth: Vec<u8>,
 }
 
 impl Case {
-    async fn start(&mut self, options: &Options, case: &str, launch: config::Launch) -> Result<(), String> {
+    async fn start(&mut self, options: &Options, case: &str) -> Result<(), String> {
         self.root = Some(config::Root::new()?);
         let root = &self.root.as_ref().ok_or("m2: missing root")?.0;
         self.listener = Some(
@@ -46,15 +41,10 @@ impl Case {
             .port();
         self.provider = Some(provider::Provider::start(&options.python).await?);
         let origin = &self.provider.as_ref().ok_or("m2: missing provider")?.origin;
-        let mut command = Command::new(options.bridge.as_deref().ok_or("m2: missing bridge")?);
-        config::configure(&mut command, root, port, origin, &root.join("trace"), launch)?;
-        self.binary = if launch == config::Launch::Embedded {
-            // Home provisioning uses the common lease and never launches this path.
-            root.join("unused-child")
-        } else {
-            binary().await?
-        };
-        provision(root, &self.binary, case, &mut self.auth)?;
+        let (mut command, trace) = ProcessTrace::command_for(options.bridge.as_deref().ok_or("m2: missing bridge")?)?;
+        self.process_trace = trace;
+        config::configure(&mut command, root, port, origin, &root.join("trace"), None)?;
+        provision(root, case, &mut self.auth)?;
         crate::lab_run::sim::process::witness::attach(&mut command)?;
         self.child = Some(
             command
@@ -130,9 +120,21 @@ impl Case {
 
     async fn close(&mut self) -> Result<(), String> {
         let child = self.close_child().await;
+        let observed_process = self.close_trace();
         let provider = self.close_provider().await;
         let observed = self.final_observations().await;
-        child.and(provider).and(observed)
+        child.and(observed_process).and(provider).and(observed)
+    }
+
+    fn close_trace(&mut self) -> Result<(), String> {
+        if let Some(trace) = self.process_trace.take() {
+            let children = trace.count(1)?;
+            self.measured["codex_children"] = json!(children);
+            if children != 0 {
+                return Err("m2: bridge created a child process during credential rejection".into());
+            }
+        }
+        Ok(())
     }
 
     async fn close_provider(&mut self) -> Result<(), String> {
@@ -158,24 +160,18 @@ impl Case {
             self.measured["trace"] = json!(read_trace(&root.0.join("trace"))?.records);
             self.measured["auth_unchanged"] =
                 json!(std::fs::read(root.0.join("home/auth.json")).map_err(|_| "m2: missing auth")? == self.auth);
-            let owner = Supervisor::new(SupervisorConfig::new(self.binary.clone(), root.0.join("home")))
-                .map_err(|_| "m2: ownership not released")?;
-            drop(owner);
+            drop(reserve_home(&root.0).map_err(|_| "m2: ownership not released")?);
             self.measured["home_released"] = json!(true);
         }
         Ok(())
     }
 }
 
-pub(in crate::lab_run::sim::m2) async fn run(
-    options: &Options,
-    case: &str,
-    launch: config::Launch,
-) -> (Value, Result<(), String>) {
+pub(in crate::lab_run::sim::m2) async fn run(options: &Options, case: &str) -> (Value, Result<(), String>) {
     let mut state = Case::default();
     let work = controlled(
         async {
-            state.start(options, case, launch).await?;
+            state.start(options, case).await?;
             state.observe().await
         },
         options.cancel.as_deref(),
@@ -187,7 +183,13 @@ pub(in crate::lab_run::sim::m2) async fn run(
     (state.measured.clone(), result)
 }
 
-fn provision(root: &Path, binary: &Path, case: &str, auth: &mut Vec<u8>) -> Result<(), String> {
+fn reserve_home(root: &Path) -> Result<LocalHome, echo_codex::codex_supervisor::ProcessError> {
+    let mut config = SupervisorConfig::new(root.join("home"));
+    config.home_mode = HomeMode::Chatgpt;
+    LocalHome::reserve(&config)
+}
+
+fn provision(root: &Path, case: &str, auth: &mut Vec<u8>) -> Result<(), String> {
     let path = root.join("bridge.toml");
     let text = std::fs::read_to_string(&path)
         .map_err(|_| "m2: missing config")?
@@ -195,13 +197,13 @@ fn provision(root: &Path, binary: &Path, case: &str, auth: &mut Vec<u8>) -> Resu
     std::fs::write(path, text).map_err(|_| "m2: cannot configure ChatGPT")?;
     // Screen's public observer uses this inert pairing token.
     std::fs::write(root.join("pairing"), "synthetic-local-screen").map_err(|_| "m2: pairing fixture")?;
-    drop(Supervisor::new(SupervisorConfig::new(binary.into(), root.join("home"))).map_err(|_| "m2: home provision")?);
+    let home = reserve_home(root).map_err(|_| "m2: home provision")?;
     *auth = if case == "invalid" {
         b"malformed synthetic store".to_vec()
     } else {
         synthetic()?
     };
-    std::fs::write(root.join("home/auth.json"), auth).map_err(|_| "m2: synthetic store write".into())
+    std::fs::write(home.path().join("auth.json"), auth).map_err(|_| "m2: synthetic store write".into())
 }
 
 fn synthetic() -> Result<Vec<u8>, String> {
@@ -212,25 +214,4 @@ fn synthetic() -> Result<Vec<u8>, String> {
         "tokens":{"id_token":token,"access_token":token,"refresh_token":"synthetic-refresh",
             "account_id":"synthetic-local"},"last_refresh":"2000-01-01T00:00:00Z"}))
     .map_err(|_| "m2: synthetic store encoding".into())
-}
-
-async fn binary() -> Result<PathBuf, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut command = {
-        let mut command = Command::new("sh");
-        command.arg(root.join("scripts/codex-app-server.sh"));
-        command
-    };
-    let output = command
-        .env("ECHO_CODEX_OFFLINE", "1")
-        .output()
-        .await
-        .map_err(|_| "m2: pin resolver")?;
-    if !output.status.success() {
-        return Err("m2: offline verified pin unavailable".into());
-    }
-    Ok(String::from_utf8(output.stdout)
-        .map_err(|_| "m2: invalid pin path")?
-        .trim()
-        .into())
 }

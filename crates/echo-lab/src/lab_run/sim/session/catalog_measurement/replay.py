@@ -1,10 +1,12 @@
-"""Component T3 launcher and offline replay commands for the catalog spike."""
+"""Component T3 launcher and offline replay commands for the catalog spike.
+
+The app server is the embedded one: `replay <relay>` takes the echo-codex-embed test executable
+that serves one embedded generation's JSON-RPC on stdio (tests/codex_catalog.rs)."""
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import queue
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,8 +26,10 @@ class Rpc:
         self.reader.start()
 
     def read(self):
+        # The test harness prints its own lines around the relay's JSON-RPC.
         for line in self.child.stdout:
-            self.messages.put(json.loads(line))
+            if line.startswith('{'):
+                self.messages.put(json.loads(line))
         self.messages.put(None)
 
     def send(self, value):
@@ -48,8 +52,9 @@ class Rpc:
             message = self.receive(deadline)
             if message.get('id') == self.sequence and 'method' not in message:
                 if expected_error:
-                    error = message.get('error', {})
-                    assert error.get('code') == -32600 and expected_error in error.get('message', ''), (
+                    # The embedded transport keeps the code, not the text; each refusal is paired
+                    # with an accepted request that differs only in the field it names.
+                    assert message.get('error', {}).get('code') == -32600, (
                         f'{method}: missing expected validation of {expected_error}')
                     return None
                 assert 'error' not in message, f'{method}: pin error {message.get("error", {}).get("code")}'
@@ -74,12 +79,16 @@ def environment(home, origin):
     return env
 
 
+def relay_command(relay, home, origin, config):
+    command = [str(relay), '--exact', 't3_session_tool_catalog', '--nocapture']
+    return command, dict(environment(home, origin), ECHO_CODEX_RELAY=json.dumps(config))
+
+
 @contextmanager
-def pin(binary, config, home, origin):
-    command = [str(binary), 'app-server', '--listen', 'stdio://']
-    for key in config:
-        command.extend(['-c', key])
-    with subprocess.Popen(command, env=environment(home, origin), cwd=home, text=True,
+def pin(relay, config, home, origin):
+    overrides = [key.split('=', 1) for key in config]
+    command, env = relay_command(relay, home, origin, {'home': str(home / 'client'), 'overrides': overrides})
+    with subprocess.Popen(command, env=env, cwd=home, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         rpc = Rpc(child)
         try:
@@ -105,8 +114,9 @@ def app_settings(origin):
               'model_providers.local={' + ','.join(f'{k}={json.dumps(v)}' for k, v in provider.items()) + '}',
               f'experimental_realtime_webrtc_call_base_url="{origin}/backend-api/codex"',
               f'experimental_realtime_ws_base_url="{origin}/v1"',
-              'features.skip_host_skill_discovery=true']
-    for key in ('features.plugins', 'features.recommended_plugins', 'features.remote_models', 'features.apps',
+              'features.skip_host_skill_discovery=true', 'cli_auth_credentials_store="file"']
+    # The embedded build has no code-mode host or network proxy (as in echo-codex-embed's codex_probe.py).
+    for key in ('features.code_mode_host', 'features.network_proxy.enabled', 'features.plugins', 'features.recommended_plugins', 'features.remote_models', 'features.apps',
                 'features.remote_control', 'features.skill_search', 'cloud.skills.enabled',
                 'analytics.enabled', 'feedback.enabled', 'check_for_update_on_startup'):
         config.append(f'{key}=false')
@@ -130,9 +140,14 @@ def reserved_functions(rpc, home, tool):
     params = thread_settings([tool], 'flat', MODEL, home)
     params['dynamicTools'] = [{**tool, 'deferLoading': True}]
     rpc.request('thread/start', params, 'deferred dynamic tool must include a namespace')
-    params['dynamicTools'] = [{'type': 'namespace', 'name': 'functions', 'description': 'Port OS tools.',
-                               'tools': [{'type': 'function', **tool, 'deferLoading': True}]}]
+    params['dynamicTools'] = [{**tool, 'deferLoading': False}]
+    assert rpc.request('thread/start', params)['thread']['id'], 'the same tool without deferral was refused'
+    namespace = {'type': 'namespace', 'name': 'functions', 'description': 'Port OS tools.',
+                 'tools': [{'type': 'function', **tool, 'deferLoading': True}]}
+    params['dynamicTools'] = [namespace]
     rpc.request('thread/start', params, 'reserved Responses API namespace: functions')
+    params['dynamicTools'] = [{**namespace, 'name': 'portos_catalog'}]
+    assert rpc.request('thread/start', params)['thread']['id'], 'the same deferral in another namespace was refused'
     print('F12: pin rejects deferral in the stock functions namespace')
 
 
@@ -171,10 +186,10 @@ def measure(rpc, peers, home, tools, case, variant, fault=None):
     return {'variant': variant, 'case': case.id, 'tool': selected, 'round_trips': len(turn.raw)}, turn.raw
 
 
-def schema(binary, home, origin):
+def schema(relay, home, origin):
     directory = home / 'schema'
-    subprocess.run([str(binary), 'app-server', 'generate-json-schema', '--experimental', '--out', str(directory)],
-                   env=environment(home, origin), cwd=home, check=True, timeout=5, stdout=subprocess.DEVNULL)
+    command, env = relay_command(relay, home, origin, {'schema': str(directory)})
+    subprocess.run(command, env=env, cwd=home, check=True, timeout=20, stdout=subprocess.DEVNULL)
     text = (directory / 'v2/ThreadStartParams.json').read_text(encoding='utf-8')
     markers = {'dynamicTools': '"dynamicTools":', 'deferLoading': '"deferLoading":',
                'namespace variant': '"title": "NamespaceDynamicToolSpec"'}
@@ -184,17 +199,15 @@ def schema(binary, home, origin):
         print(f'v2/ThreadStartParams.json:{",".join(lines)} {field}')
 
 
-def replay(binary):
+def replay(relay):
     tools, capture = load(os.environ)
     from peer import Peers
 
     print('catalog mode=' + ('full' if capture else 'smoke'))
     with tempfile.TemporaryDirectory(prefix='echo-tool-catalog-') as temp, Peers() as peers:
         home = Path(temp)
-        standalone = home / 'codex'
-        shutil.copy2(binary, standalone)
-        schema(standalone, home, peers.origin)
-        with pin(standalone, app_settings(peers.origin), home, peers.origin) as rpc:
+        schema(relay, home, peers.origin)
+        with pin(relay, app_settings(peers.origin), home, peers.origin) as rpc:
             rpc.request('initialize', {'clientInfo': {'name': 'echo-lab', 'version': '0.1.0'},
                                       'capabilities': {'experimentalApi': True}})
             rpc.send({'method': 'initialized'})
@@ -222,8 +235,8 @@ def replay(binary):
 
 if __name__ == '__main__':
     match sys.argv[1:]:
-        case ['replay', binary]:
-            replay(binary)
+        case ['replay', relay]:
+            replay(relay)
         case ['render', capture]:
             render(Path(capture))
         case ['unit']:
@@ -231,4 +244,4 @@ if __name__ == '__main__':
 
             unittest.main(module='test_catalog', argv=[sys.argv[0]])
         case _:
-            raise SystemExit('expected unit, replay <pin>, or render <capture>')
+            raise SystemExit('expected unit, replay <relay>, or render <capture>')

@@ -1,7 +1,7 @@
 //! Muse authority is bound to a native handoff, turn and live Wyoming run.
 use crate::{
     Error,
-    bridge_muse::{Access, Backend},
+    bridge_muse::{Access, Muse},
     bridge_runtime::bridge_muse_work,
     bridge_trace::Trace,
 };
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use tokio::{sync::oneshot, time::Instant};
 
 pub(crate) struct MuseTool {
-    backend: Arc<Backend>,
+    backend: Arc<Muse>,
     trace: Trace,
     run: Option<Run>,
     access: Option<Access>,
@@ -28,7 +28,7 @@ struct Run {
 }
 
 impl MuseTool {
-    pub(crate) fn new(backend: Arc<Backend>, trace: Trace, access: Option<Access>) -> Self {
+    pub(crate) fn new(backend: Arc<Muse>, trace: Trace, access: Option<Access>) -> Self {
         Self {
             backend,
             trace,
@@ -76,7 +76,7 @@ impl MuseTool {
         }
     }
 
-    pub(super) fn invocation(&self, turn: &str) -> Option<Invocation<Backend>> {
+    pub(super) fn invocation(&self, turn: &str) -> Option<Invocation<Muse>> {
         if self.access.as_ref().is_some_and(|access| !access.allows()) {
             return None;
         }

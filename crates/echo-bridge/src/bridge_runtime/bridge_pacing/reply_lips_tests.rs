@@ -1,16 +1,12 @@
 //! T1: lip sync from the production hand-off (`Mouth::wrote`) on a paused
 //! clock. The screen is a recording sink: taking, stalled, busy or absent.
 use super::reply_lips::{LipSink, Lips};
-use crate::{bridge_codex::ReplyAudio, bridge_runtime::bridge_pacing::LeadPacer, bridge_world::Controller};
-use echo_audio::FrameQueue;
+use crate::{bridge_codex::ReplyAudio, bridge_world::Controller};
 use echo_screen_contract::mouth::{MouthBatch, MouthSample};
 use echo_sub_pacer::LipStats;
 use std::future::Future;
-use std::{
-    num::NonZeroUsize,
-    sync::{Arc, Mutex},
-};
-use tokio::time::{Duration, Instant, advance};
+use std::sync::{Arc, Mutex};
+use tokio::time::{Duration, advance};
 
 async fn scope<F: Future>(lips: Option<Lips>, work: F) -> F::Output {
     crate::bridge_world::scope(Controller::new(), lips, work).await
@@ -230,72 +226,4 @@ async fn nothing_is_analysed_or_sent_for_a_screen_that_did_not_ask() {
     let mut mouth = ReplyAudio::mouth_fixture();
     speak(&mut mouth, &[8000; 20]).await;
     assert_eq!(mouth.settle().lip_stats, LipStats::default());
-}
-
-/// The production pacer forwarding one reply: when each frame was handed to
-/// the Echo, and when the mouth model says the reply's sound ends.
-async fn handed(lips: Option<Lips>) -> (Vec<Duration>, Option<Duration>, LipStats) {
-    scope(lips, async {
-        let mut queue = FrameQueue::new(NonZeroUsize::new(64).unwrap());
-        for index in 0..60 {
-            queue.push(frame(if index % 20 < 15 { 8000 } else { 0 }));
-        }
-        let mut pacer = LeadPacer::new(200);
-        let mut mouth = ReplyAudio::mouth_fixture();
-        let start = Instant::now();
-        let mut times = Vec::new();
-        while let Some(frame) = pacer.next_frame(&mut queue).await {
-            let now = Instant::now();
-            mouth.test_handoff(&frame);
-            times.push(now - start);
-        }
-        mouth.mouth_settle();
-        let mut end = None;
-        while let Some(due) = mouth.mouth_due() {
-            advance(due.saturating_duration_since(Instant::now())).await;
-            mouth.mouth_change();
-            end = Some(due);
-        }
-        (times, end.map(|end| end - start), mouth.settle().lip_stats)
-    })
-    .await
-}
-
-#[tokio::test(start_paused = true)]
-async fn audio_hand_off_timing_is_the_same_with_the_screen_taking_stalled_busy_or_absent() {
-    let (alone, end, none) = handed(None).await;
-    // The last audible frame is the 55th: it starts 1080 ms into the Echo's
-    // queue and is heard 80 ms later, for 20 ms.
-    assert_eq!(end, Some(Duration::from_millis(1180)));
-    // Ten frames of opening credit, then one every 20 ms.
-    assert_eq!(alone.len(), 60);
-    assert_eq!(alone[9], Duration::ZERO);
-    assert_eq!(alone[59], Duration::from_millis(1000));
-    assert_eq!(none, LipStats::default());
-
-    let (taking, sent) = lips(Some(true), true, 200);
-    let (times, heard, taken) = handed(Some(taking)).await;
-    assert_eq!((times, heard), (alone.clone(), end));
-    assert_eq!((taken.dropped, taken.late), (0, 0));
-    assert!(taken.batches >= 9 && taken.samples >= 45, "{taken:?}");
-    assert_eq!(usize::try_from(taken.batches).unwrap(), sent.lock().unwrap().len());
-
-    // A screen that is behind takes nothing: every batch is dropped, not kept.
-    let (stalled, _) = lips(Some(true), false, 200);
-    let (times, heard, dropped) = handed(Some(stalled)).await;
-    assert_eq!((times, heard), (alone.clone(), end));
-    assert_eq!(
-        dropped,
-        LipStats {
-            dropped: taken.batches,
-            ..taken
-        }
-    );
-
-    for wanted in [Some(false), None] {
-        let (absent, sent) = lips(wanted, false, 200);
-        let (times, heard, stats) = handed(Some(absent)).await;
-        assert_eq!((times, heard), (alone.clone(), end));
-        assert_eq!((stats, sent.lock().unwrap().len()), (LipStats::default(), 0));
-    }
 }

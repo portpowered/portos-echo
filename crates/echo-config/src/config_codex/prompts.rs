@@ -25,14 +25,39 @@ Delegation policy: Talk with the user yourself for small talk, opinions, explana
 /// admitted voice prompt. It is not part of the base prompt: an owner prompt
 /// file replaces that whole text and must not be able to drop the goodbye.
 /// The bridge plays backchannels during a user turn (ADR 0024), so speaking
-/// only after the delegation leaves listening sounds allowed.
-pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open.
+/// only after the delegation leaves listening sounds allowed. A request for a
+/// helper agent is delegated word for word too (device, 2026-12-04): the base
+/// prompt keeps arithmetic with the voice, and a paraphrased hand-off loses
+/// the user's explicit request that Codex needs before it spawns a sub-agent.
+/// So is a named service (device, 2026-12-05): "Check my Outlook" reached
+/// Gmail, while "Use Microsoft Outlook, not Gmail" reached Outlook.
+/// Last, each language keeps its own script (owner, 2026-12-04): the Live
+/// transcript is the caption text, and realtime v3 offers no transcription
+/// language or prompt, so a mixed Chinese and English reply came out in pinyin.
+pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words, even arithmetic or anything else you could answer yourself. When the user names an app or service, such as Outlook, Gmail, Notion or Google Calendar, delegate in the user's exact words too, every sentence that names it included: never shorten "my Outlook" to "my email" or drop it, since the background agent picks the service from those words.
 User: How far away is the Moon? You: About 384,000 kilometres. User: Hold on for two minutes. You: [delegate "Hold on for two minutes."] Sure, I'll wait.
 User: What's twelve times four? You: Forty-eight. User: End the call now. You: [delegate "End the call now."] Okay, ending the call. Goodbye!
-User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!"#;
+User: Use a helper agent to work out seventeen times twenty-three. You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment.
+User: Check my Outlook. How many unread emails do I have? You: [delegate "Check my Outlook. How many unread emails do I have?"] Sure, checking.
+User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!
+
+Your words are also written down as text, shown on the screen and passed to the background agent. Write each language in its own script, even one word inside an English sentence: Chinese in Chinese characters, never pinyin; Japanese in kana and kanji; Korean in hangul. Never romanize them or swap in an English translation.
+User: 我今天想吃 dumplings. You: 好啊, 饺子 sounds great!"#;
 
 /// The runner's half of the same guidance, appended to its admitted prompt.
-pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a command. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply."#;
+/// Below `ultra` effort Codex spawns sub-agents only on the user's explicit
+/// request, so the hand-off's user words must count as that request. A named
+/// service picks the connector, and a missing one is said, not substituted.
+pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a fixed command phrase: those words are the user's own requests, so decide from them. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply. If those latest words ask for a helper agent, a sub-agent, delegation or parallel agent work, the user has explicitly asked for sub-agents: use spawn_agent for that work, even when you could do it alone, then answer from its result. If the latest words or the recent transcript name an app or service, such as Outlook, Gmail, Notion or Google Calendar, use only that service's tools, whose namespace carries its name: Outlook mail is microsoft_outlook_email and Outlook's calendar microsoft_outlook_calendar, never gmail or google_calendar. If no tool of the named service is available, say in one short sentence that it isn't connected and stop; never answer from another service instead. When no service is named and several fit, use one and name it in your answer, such as "Gmail has three unread emails.""#;
+
+/// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
+/// tools, so it asks the runner for one with a hand-off; the bridge appends this
+/// to the admitted voice prompt only while it offers `show_emotion`.
+pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."] On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud.
+User: Make an angry face! You: [delegate "Make an angry face!"] Grr!"#;
+
+/// The runner's half of the faces guidance, appended to its admitted prompt.
+pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face on the Echo's screen for a moment. When a hand-off only asks for a face, such as make an angry face or show a happy face, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer.";
 
 /// Built-in delegated runner instructions for homes without a prompt file.
 pub const RUNNER_INSTRUCTIONS: &str = r"Client audio bridge
@@ -73,6 +98,49 @@ mod tests {
     }
 
     #[test]
+    fn emotion_guidance_is_sparing_and_never_replaces_speech() {
+        // Owner, 2026-12-04: faces like angry or a smile, as another tool.
+        for name in [
+            "happy",
+            "sad",
+            "angry",
+            "surprised",
+            "laughing",
+            "love",
+            "confused",
+            "sleepy",
+            "wink",
+            "thinking",
+        ] {
+            assert!(LIVE_EMOTION_GUIDANCE.contains(name), "voice misses {name}");
+        }
+        for phrase in [
+            "When the user asks you to make a face, delegate it with the user's words.",
+            "only now and then, when the tone really calls for it",
+            "the user's joke, good news, or mock anger when they tease you",
+            "Never on every turn, and a face never replaces speaking: still answer out loud.",
+            r#"You: [delegate "Make an angry face!"]"#,
+            r#"Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."]"#,
+        ] {
+            assert!(LIVE_EMOTION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        for phrase in [
+            "call show_emotion once with the closest name it lists, then finish with an empty reply",
+            // Device, 2026-12-05: a face asked for 8 s showed for the 4 s default.
+            "When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000.",
+            "use it sparingly",
+            "never on every turn",
+            "A face never replaces your answer.",
+        ] {
+            assert!(RUNNER_EMOTION_GUIDANCE.contains(phrase), "runner misses {phrase:?}");
+        }
+        // The base prompts stay the owner's: a prompt file replaces them whole.
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("show_emotion") && !base.contains("Faces:"));
+        }
+    }
+
+    #[test]
     fn live_session_guidance_delegates_waiting_and_ending_first() {
         // Device, 2026-11-21: after an answered question the Live voice spoke an
         // acknowledgement or a farewell and never delegated, so a hold or an end
@@ -87,7 +155,11 @@ mod tests {
         let delegate = at(LIVE_SESSION_GUIDANCE, "first delegate");
         assert!(at(LIVE_SESSION_GUIDANCE, "Speak only after the delegation") > delegate);
         assert!(!LIVE_SESSION_GUIDANCE.contains("farewell"));
-        for example in LIVE_SESSION_GUIDANCE.lines().skip(1) {
+        for example in LIVE_SESSION_GUIDANCE
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+        {
             let (before, after) = example.split_once("You: [delegate").unwrap();
             assert!(!before.to_lowercase().contains("bye") && after.contains(']'));
         }
@@ -98,6 +170,93 @@ mod tests {
                 r#"A quiet "mm-hm" while the user is still talking is not a reply"#
             ) > delegate
         );
+    }
+
+    #[test]
+    fn live_session_guidance_writes_each_language_in_its_own_script() {
+        // Owner, 2026-12-04: in a mixed Chinese and English call the captions
+        // showed the Chinese as pinyin. Codex passes the Live transcript through
+        // unchanged and v3 has no transcription settings, so only the voice's
+        // own prompt can ask for Chinese characters. It must reach owner prompt
+        // files too, so it is the bridge's guidance, not the base prompt's.
+        for phrase in [
+            "Write each language in its own script, even one word inside an English sentence",
+            "Chinese in Chinese characters, never pinyin",
+            "Japanese in kana and kanji",
+            "Korean in hangul",
+            "Never romanize them or swap in an English translation.",
+            "User: 我今天想吃 dumplings. You: 好啊, 饺子 sounds great!",
+        ] {
+            assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        // It follows the delegate-first rules and their examples.
+        assert!(at(LIVE_SESSION_GUIDANCE, "Write each language") > at(LIVE_SESSION_GUIDANCE, "Bye for now!"));
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("pinyin"));
+        }
+    }
+
+    #[test]
+    fn helper_agent_requests_reach_spawn_agent_word_for_word() {
+        // Device, 2026-12-04: "use a helper agent for 17 times 23" was answered
+        // with no tool call. The voice keeps arithmetic, and below `ultra`
+        // effort Codex spawns only on the user's explicit request.
+        for phrase in [
+            "A helper agent is a background-agent task too",
+            "when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words",
+            "even arithmetic or anything else you could answer yourself.",
+            r#"You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment."#,
+        ] {
+            assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        // The rule leads the voice prompt, ahead of the base prompt's arithmetic.
+        assert!(at(LIVE_SESSION_GUIDANCE, "A helper agent") < LIVE_SESSION_GUIDANCE.find('\n').unwrap());
+        for phrase in [
+            "those words are the user's own requests, so decide from them",
+            "ask for a helper agent, a sub-agent, delegation or parallel agent work",
+            "the user has explicitly asked for sub-agents: use spawn_agent for that work",
+            "even when you could do it alone, then answer from its result.",
+        ] {
+            assert!(RUNNER_SESSION_GUIDANCE.contains(phrase), "runner misses {phrase:?}");
+        }
+        // A hand-off is no longer "never a command": that read as "not a request".
+        assert!(!RUNNER_SESSION_GUIDANCE.contains("never a command."));
+        // The owner's base prompts stay untouched: a prompt file replaces them whole.
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("spawn_agent") && !base.contains("helper agent"));
+        }
+    }
+
+    #[test]
+    fn a_named_service_reaches_its_own_connector() {
+        // Device, 2026-12-05: "Check my Outlook. How many unread emails do I
+        // have?" called gmail.list_labels, while "Use Microsoft Outlook, not
+        // Gmail" called microsoft_outlook_email. The voice keeps the name in
+        // the hand-off; the runner routes by it and never substitutes.
+        for phrase in [
+            "When the user names an app or service, such as Outlook, Gmail, Notion or Google Calendar, delegate in the user's exact words too, every sentence that names it included",
+            r#"never shorten "my Outlook" to "my email" or drop it"#,
+            r#"You: [delegate "Check my Outlook. How many unread emails do I have?"] Sure, checking."#,
+        ] {
+            assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
+        }
+        // The rule rides the bridge's guidance, so homes seeded with an older
+        // voice.md get it too; the delegate-first rules still lead.
+        let first_line = LIVE_SESSION_GUIDANCE.find('\n').unwrap();
+        assert!(at(LIVE_SESSION_GUIDANCE, "When the user names an app or service") < first_line);
+        assert!(at(LIVE_SESSION_GUIDANCE, "Check my Outlook.") < at(LIVE_SESSION_GUIDANCE, "Bye for now!"));
+        for phrase in [
+            "If the latest words or the recent transcript name an app or service",
+            "use only that service's tools, whose namespace carries its name",
+            "Outlook mail is microsoft_outlook_email and Outlook's calendar microsoft_outlook_calendar, never gmail or google_calendar.",
+            "If no tool of the named service is available, say in one short sentence that it isn't connected and stop; never answer from another service instead.",
+            "When no service is named and several fit, use one and name it in your answer",
+        ] {
+            assert!(RUNNER_SESSION_GUIDANCE.contains(phrase), "runner misses {phrase:?}");
+        }
+        for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
+            assert!(!base.contains("Outlook"));
+        }
     }
 
     #[test]

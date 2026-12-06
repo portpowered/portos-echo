@@ -37,13 +37,18 @@ pub(super) struct Fake<'a> {
     pub firewall: Option<FilterFixture>,
     pub services: Option<DeviceIo>,
     pub service_timeline: Option<FilterFixture>,
+    /// Answers the once-a-second Wi-Fi sample in process instead of running the
+    /// getprop fixture, for journeys whose network never changes.
+    pub steady_network: Option<Vec<IpAddr>>,
     pub clock_delay: Option<u64>,
     pub clock_starts: Vec<u64>,
     pub clock_stops: Vec<u64>,
     pub synchronize: Option<Box<dyn FnMut(u64) + 'a>>,
+    /// Whether the started core asks for the exec role.
+    pub exec: bool,
     jobs: Jobs,
     active_clock: Option<u64>,
-    children: [Option<FakeChild>; 2],
+    children: [Option<FakeChild>; 3],
 }
 
 struct FakeChild {
@@ -76,13 +81,15 @@ impl<'a> Fake<'a> {
             firewall: None,
             services: None,
             service_timeline: None,
+            steady_network: None,
             clock_delay: Some(100),
             clock_starts: vec![],
             clock_stops: vec![],
             synchronize: None,
+            exec: false,
             jobs: Jobs::default(),
             active_clock: None,
-            children: [None, None],
+            children: [None, None, None],
         }
     }
 
@@ -102,7 +109,12 @@ impl<'a> Fake<'a> {
     }
 
     fn child(&mut self, role: Role) -> &mut Option<FakeChild> {
-        &mut self.children[usize::from(role == Role::Core)]
+        let index = match role {
+            Role::Device => 0,
+            Role::Core => 1,
+            Role::Exec => 2,
+        };
+        &mut self.children[index]
     }
 }
 
@@ -186,7 +198,7 @@ impl HostOps for Fake<'_> {
         if let Some(sync) = self.synchronize.as_mut() {
             sync(next);
         }
-        for role in [Role::Core, Role::Device] {
+        for role in [Role::Core, Role::Device, Role::Exec] {
             let exit = self
                 .exits
                 .iter()
@@ -357,6 +369,9 @@ impl HostOps for Fake<'_> {
     }
 
     fn network(&mut self) -> Result<Vec<IpAddr>> {
+        if let Some(resolvers) = &self.steady_network {
+            return Ok(resolvers.clone());
+        }
         match &self.services {
             Some(device) => device.commands.network(&device.runtime),
             None => self.resolvers(),
@@ -402,5 +417,9 @@ impl HostOps for Fake<'_> {
     fn write_rtc(&mut self) -> Result<()> {
         let device = self.services.as_ref().ok_or("missing fake Android services")?;
         device.commands.write_rtc(&device.runtime)
+    }
+
+    fn exec_enabled(&mut self) -> bool {
+        self.exec
     }
 }

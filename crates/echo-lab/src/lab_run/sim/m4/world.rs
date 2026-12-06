@@ -59,8 +59,6 @@ pairing_token_file = "pairing"
 session_listen_seconds = 3
 [audit]
 log_dir = "audit"
-[chatgpt_auth]
-token_endpoint = "http://127.0.0.1:1/token"
 "#,
         spoof.url()
     );
@@ -91,5 +89,6 @@ pub fn command(root: &Path, bridge: &Path, live: &str, model: &str) -> tokio::pr
     for (key, _) in std::env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("ECHO_LAB_")) {
         command.env_remove(key);
     }
+    super::super::m2::codex::config::embedded_environment(&mut command, live);
     command
 }

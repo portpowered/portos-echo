@@ -54,7 +54,8 @@ impl Provider {
     async fn cycle_result(&mut self, identity: &str, exhausted: bool, negative: bool) {
         let mut tools: Vec<_> = echo_spoof_mcp::catalog().as_array().unwrap().iter().enumerate()
             .map(|(i, t)| json!({"name":(["test_echo", "test_wait", "test_requires_approval", "ui_show_emotion"][i]),"description":t["description"],"inputSchema":t["inputSchema"]})).collect();
-        // The configured bridge appends its two session builtins after discovery.
+        // The configured bridge appends its session builtins and, with its served
+        // screen, show_emotion after discovery.
         tools.extend(session_tools());
         self.send(json!({"tools":tools,"negative":negative,"exhausted":exhausted,"identity":identity}))
             .await;
@@ -139,8 +140,10 @@ fn configure(root: &Path, spoof: &echo_spoof_mcp::Spoof, cap: u64) -> echo_confi
     config
 }
 fn rows(root: &Path, event: &str) -> Vec<Value> {
-    std::fs::read_to_string(root.join("trace"))
-        .unwrap_or_default()
+    let trace = std::fs::read_to_string(root.join("trace")).unwrap_or_default();
+    // The trace writer publishes the JSON row and its newline separately.
+    let complete = trace.rsplit_once('\n').map_or("", |(rows, _)| rows);
+    complete
         .lines()
         .map(|row| serde_json::from_str::<Value>(row).unwrap())
         .filter(|row| row["event"] == event)
@@ -167,17 +170,19 @@ async fn stopped(observer: &Observer) {
     }
 }
 fn released(config: &echo_config::BridgeConfig) {
-    drop(
-        echo_codex::codex_supervisor::Supervisor::new(echo_codex::codex_supervisor::SupervisorConfig::new(
-            config.codex.binary.clone().unwrap(),
-            config.codex.home.clone().unwrap(),
-        ))
-        .unwrap(),
-    );
+    drop(voice::api_home(&config.codex).unwrap());
 }
 
 #[tokio::test]
 async fn t3_pinned_configured_daily_cap_interrupts_matching_turn_and_resumes_next_day() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_configured_daily_cap_interrupts_matching_turn_and_resumes_next_day",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(25), Box::pin(journey()))
         .await
         .unwrap();
@@ -256,7 +261,7 @@ async fn inspect(
     refused
 }
 
-fn session_tools() -> [Value; 2] {
+fn session_tools() -> [Value; 3] {
     [
         json!({"name":"extend_session",
             "description":"Extend listening for this voice session within its configured bound.",
@@ -265,6 +270,7 @@ fn session_tools() -> [Value; 2] {
         json!({"name":"end_session",
             "description":"End this voice session now, stopping any reply and work still in progress.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        crate::pinned_media::show_emotion_tool(),
     ]
 }
 
@@ -277,8 +283,8 @@ async fn success(root: &Path, provider: &mut Provider, identity: &str) -> Value 
     assert_eq!(
         snapshot["models"],
         json!([
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":0},
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":1}
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":0},
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":1}
         ])
     );
     assert_eq!(snapshot["appends"], json!([identity]));
@@ -311,7 +317,7 @@ async fn release_refused_model(provider: &mut Provider) -> Vec<Value> {
     let ingress = released["ingress"].as_array().unwrap();
     assert!(ingress.is_empty() || ingress == &[json!("refused")]);
     vec![
-        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session"],"outputs":0});
+        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":0});
         ingress.len()
     ]
 }
@@ -353,6 +359,14 @@ fn correlated(root: &Path, completed: &Value) {
 
 #[tokio::test]
 async fn t3_pinned_configured_exhausted_call_has_zero_model_requests() {
+    if run_isolated(
+        module_path!(),
+        "t3_pinned_configured_exhausted_call_has_zero_model_requests",
+    )
+    .await
+    {
+        return;
+    }
     tokio::time::timeout(Duration::from_secs(20), Box::pin(refused()))
         .await
         .unwrap();

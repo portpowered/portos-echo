@@ -1,10 +1,10 @@
 //! What the page posts to `/a2ui/actions`: its own `echo.*` reports, the
-//! agent's actions and renderer errors. Close and gallery moves stay in the
-//! bridge; an agent action goes to a model (design 4.4).
+//! agent's actions and renderer errors. Close, gallery moves and scrolls stay
+//! in the bridge; an agent action goes to a model (design 4.4).
 use super::{A2ui, Reason};
 use echo_screen_contract::a2ui::{
     ActionReport, ClientMessage, RendererError,
-    page::{EMBED_REFUSED, MediaState, PageReport, RENDER_FAILED},
+    page::{EMBED_REFUSED, MediaState, PageReport, PlacedAt, RENDER_FAILED, Shape},
 };
 use serde_json::json;
 use tokio::time::Instant;
@@ -29,8 +29,8 @@ impl A2ui {
             .surface(id)
             .and_then(|open| open.component(&action.source_component_id));
         match report {
-            PageReport::Rendered => {
-                self.page_row("rendered", id, component, None);
+            PageReport::Rendered(shape) => {
+                self.rendered_row(id, component, shape);
                 let looping = store
                     .open_mut()
                     .filter(|open| open.id() == id)
@@ -51,6 +51,10 @@ impl A2ui {
                     .and_then(|reason| serde_json::to_value(reason).ok())
                     .and_then(|reason| reason.as_str().map(str::to_owned));
                 self.page_row(state, id, component, reason.as_deref());
+                let open = store.open_mut().filter(|open| open.id() == id);
+                if open.is_some_and(|open| open.media_changed(media.state, media.reason, Instant::now())) {
+                    self.inner.changed.notify_one();
+                }
             }
             PageReport::Close => {
                 self.action_row(&action.name, id, "bridge");
@@ -64,6 +68,15 @@ impl A2ui {
                         self.keep(&store).await;
                         self.surface_row(&store, "updated", id);
                     }
+                }
+                self.inner.changed.notify_one();
+            }
+            PageReport::Placed(placed) => self.placed_row(id, placed),
+            // A scroll by touch counts as a touch for the idle close.
+            PageReport::Scroll => {
+                self.action_row(&action.name, id, "bridge");
+                if let Some(open) = store.open_mut().filter(|open| open.id() == id) {
+                    open.touched = Instant::now();
                 }
                 self.inner.changed.notify_one();
             }
@@ -101,6 +114,25 @@ impl A2ui {
         if let Some(reason) = reason {
             row["reason"] = json!(reason);
         }
+        self.trace("a2ui.page", row);
+    }
+
+    /// `a2ui.page` for a drawn surface: what it is made of, structure only
+    /// (types, the type tree, pictures and picture rows), never a value.
+    fn rendered_row(&self, id: &str, component: Option<&str>, shape: Shape) {
+        let mut row = serde_json::to_value(shape.clean()).unwrap_or_default();
+        row["report"] = json!("rendered");
+        row["surface_id"] = json!(id);
+        row["component"] = json!(component);
+        self.trace("a2ui.page", row);
+    }
+
+    /// `a2ui.page` for where the page put a surface and what it measured (why
+    /// there was no slot, sizes in CSS px): content-free, for the trace only.
+    fn placed_row(&self, id: &str, placed: PlacedAt) {
+        let mut row = serde_json::to_value(placed).unwrap_or_default();
+        row["report"] = json!("placed");
+        row["surface_id"] = json!(id);
         self.trace("a2ui.page", row);
     }
 

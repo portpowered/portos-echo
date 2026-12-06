@@ -1,8 +1,8 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 16
-status: accepted
+last modified: 2026, december, 4
+status: superseded by ADR 0048 (Muse M2 deleted echo-muse-bridge)
 ---
 
 # ADR 0020: Correlated Muse core

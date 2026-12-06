@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 1
+last modified: 2026, december, 5
 status: current main overview; W4 deployment and in-progress changes are labelled
 ---
 
@@ -54,8 +54,10 @@ fixed failure classes. Final agent-item text may populate
 `answer`, but never changes `handback=unobserved`. Duplicate handoffs and terminal
 notifications cannot produce additional lifetimes or resolutions.
 The native observer also writes `delegation.tool` for observed search, catalogued
-dynamic tools, MCP, command and function completions. Catalogued notes/prompt
-tools have kind `agent`; session controls have kind `home`. Function outputs
+dynamic tools, MCP, command and function completions. Catalogued prompt
+tools have kind `agent`; session controls have kind `home`. Codex's own patches are kind `file`
+(name `apply_patch`, paths and change kinds only), image reads kind `image` (name `view_image`, the path) and
+subagent operations kind `subagent` (the collab tool's name and the receiving thread ids). Function outputs
 retain their reported namespace/name, with catalog aliases recovered when
 applicable. Native execution/wait/input and clock wrappers do not add rows.
 MCP server identity comes from the reported item or the configured single MCP
@@ -343,6 +345,14 @@ directory. ChatGPT uses `codex.home`. API-key mode appends `-api-key` to the con
 name and uses that sibling. Each child uses its selected home for `HOME`, credentials, model cache,
 logs database and the `work/` directory.
 
+Embedded Codex (the in-process library the bridge ships) resolves its MCP OAuth token store
+(`.credentials.json`) from the `CODEX_HOME` environment variable, not from the configured home, and falls
+back to `~/.codex`. The bridge therefore pins `CODEX_HOME` to `codex.home` in both live modes: before Codex
+can start, a process whose environment differs re-executes its own image with `CODEX_HOME` and
+`CODEX_CA_CERTIFICATE` set (`codex_host::prepare_codex_env`). Connection tokens, `disconnect_service` and
+the last-known-good `mcp_credentials` item all use `<codex.home>/.credentials.json`
+([configuration](configuration.md#codex-home-and-codex_home)).
+
 Both modes hold the configured home's installation lease. The supervisor also leases the sibling when it
 uses it or cleans it. At ChatGPT startup it removes the sibling's `auth.json` if present before spawning
 the child. Both modes refuse startup when the nominated credential resolves to that auth file. Startup
@@ -365,17 +375,19 @@ starts a fresh child after a backoff (sequence (i)); it does not replay the fail
 
 #### Language — Codex app server
 
-Rust, upstream `openai/codex`. No release is pinned: a build takes the newest stable `rust-v*` release, never
-older than the floor in [codex.release](../codex.release), and verifies it against GitHub's published digests. The
-PC uses that verified vendor binary; the [ARM build](adr/0028-codex-armv7.md) carries authorized build fixes for the
-W4 target. Where this document says "the pin", read "the app server release in use".
+Rust, upstream `openai/codex`. [codex.release](../codex.release) pins the release (owner, 2026-12-04): its tag,
+tag commit and the digests GitHub publishes, which every build and test checks. A scheduled job proposes each newer
+stable release as a pull request that moves the pin. The PC uses that verified vendor binary; the
+[ARM build](adr/0028-codex-armv7.md) carries authorized build fixes for the W4 target. Where this document says
+"the pin", read "the release `codex.release` names".
 
 #### Responsibilities — Codex app server
 
 - Own ChatGPT sign-in storage/refresh, authenticated call creation, sideband and delegated model execution.
-- Expose only bridge-supplied dynamic tools on ephemeral, read-only threads; built-in execution tools,
-  environments and app-server MCP configuration are disabled by our thread/home settings. Provider-backed read-only
-  web search is the sole exception, selected by `[codex] web_search`.
+- Expose only bridge-supplied dynamic tools on ephemeral, read-only threads; built-in execution tools and
+  environments are disabled by our thread/home settings. Provider-backed read-only web search, selected by
+  `[codex] web_search`, and the user's [connections](#connections) are the exceptions: the bridge writes the
+  connections into the app server's `mcp_servers` and `apps` config, and Codex's MCP client runs them.
 - It does not capture the Echo mic, play its speaker or hold the Port OS grant. Its media peer is in the bridge.
 
 #### Configuration — Codex app server
@@ -384,15 +396,20 @@ W4 target. Where this document says "the pin", read "the app server release in u
 selects `"live"`. Live search allows external web access; cached search sets provider
 `external_web_access` to false in both search forms; disabled omits search. The pin's `indexed` value
 is not exposed. Conventional models receive one hosted `web_search` declaration. Responses Lite models,
-including `gpt-6.1-sol`, receive the pin's standalone `web.run` extension instead, using the authenticated
+including `gpt-6.2-sol`, receive the pin's standalone `web.run` extension instead, using the authenticated
 provider search API. Neither form adds local fetch, process, browser or file authority.
 The complete bridge dynamic catalog remains unchanged; native direct tools are exactly that catalog.
-Every other built-in effect stays disabled and `mcp_servers` stays `{}`.
+Every other built-in effect stays disabled. `mcp_servers` holds only the saved device connections, and `apps` only
+the Echo's ChatGPT connector settings ([connections](#connections)); the launch no longer pins `mcp_servers = {}`,
+because that layer would mask what `config/batchWrite` writes.
 Thread settings and local overrides set `features.code_mode.direct_only_tool_namespaces=["web","functions"]`
 while search is on and `["functions"]` when it is disabled, so the bridge's own tools and `web.run` are direct
-declarations. gpt-6.2-* models reserve `web.run` and refuse a direct declaration with HTTP 400, which failed
-every delegated turn on the Echo with `rust-v0.171.0`; the bridge's default delegated model is therefore
-`gpt-6.1-sol`, which accepts it and searches (decision 2026-11-21). Every catalog model is code-mode-only, and
+declarations. Each call's thread then appends its connection namespaces (`mcp__<name>` and
+`mcp__codex_apps__<runtimeName>`), which are direct-only too. The catalog lists `literature_search_query` for
+gpt-6.2-sol, and the backend refuses a direct `web.run` that declares it with HTTP 400 "web.run is reserved".
+The embedded Codex source (`third_party/codex/patches/0004`) leaves that field out when `web` is a direct-only
+namespace, so the bridge's default delegated model is `gpt-6.2-sol` at the ultrafast tier (owner, 2026-12-05;
+it was `gpt-6.1-sol` from 2026-11-21). Every catalog model is code-mode-only, and
 `exec` needs `codex-code-mode-host`, which the Echo does not have: a tool that is only an `exec` callable
 cannot be called there. The local-fake provider opts into `supports_standalone_web_search` to reproduce
 production support.
@@ -420,7 +437,7 @@ lets us pin and supervise upstream without embedding its large dependency closur
 #### What it is — Screen client and character UI
 
 `echo-screen` is an Android WebView hosting our screen page. The current page shows status, link prompts,
-approval controls and emotion frames; the requested speaking character is being developed separately.
+approval controls and a pack's emote clips; the requested speaking character is being developed separately.
 
 #### How it works — Screen client and character UI
 
@@ -429,7 +446,8 @@ retains the last valid page URL, uses immersive display and
 retries initial page-load failures with capped backoff. [page.ts](../web/screen/src/page.ts) receives
 `ScreenFrame` via EventSource/SSE and posts correlated `UiAction` JSON for touch or keyboard clicks.
 Stale frames/actions are rejected. Current `speaking` renders a heading; it has no audio-driven mouth.
-Emotion frames use the page's animation timer. Later SSE failures show “Screen connection interrupted”.
+An `Emotion` never renders as text: the pack's emote clip plays it, or the face stays as it was (owner,
+2026-12-04). Later SSE failures show “Screen connection interrupted”.
 
 #### Language — Screen client and character UI
 
@@ -557,12 +575,20 @@ An applied `end_session` ends the run at once: the bridge drops the delegation i
 reply opened for the turn that has not spoken yet (an audible farewell plays out first) and interrupts
 the running delegated turn (best effort: a missed acknowledgement cancels the request and keeps the
 call). Only the automatic ends (no answer, idle) wait for a running turn, up to `voice.session_max_seconds`.
+When the bridge serves the screen, the runner also gets `show_emotion` (owner, 2026-12-04). It projects one
+of nine faces as `UiState::Emotion` through the presentation, with a deadline and no text frames. It
+projects a face only when the active pack has an emote clip of that name. The screen server knows that
+from the catalog the page last loaded. Otherwise the pack's face stays and the call reports `no_art`.
+The bridge then
+appends two pieces of guidance. The voice's guidance says to delegate a face request with the user's words,
+and on its own to ask for a face rarely, when the tone calls for it. The runner's guidance says to answer a
+face-only hand-off with one call and an empty reply. See [Faces](configuration.md#faces).
 
 Configure `[home] dir` with an absolute path (no tilde or environment expansion). On the Echo use
 `/data/local/echo-bridge/home`, separate from `/data/local/echo-bridge/private`, which still holds secrets.
 The bridge creates missing home/prompts directories with mode 0700 and preserves existing modes.
 The bridge user needs only search permission on the home's ancestors, as a non-root user has under `/data`;
-it owns and reads only the `prompts/` and `notes/` directories.
+it owns and reads only the `prompts/` directory; `notes/` stays from before B6 and is copied into `workspace/`.
 Copy `examples/prompts/voice.md` and `runner.md` into the home's `prompts/` directory, then edit them.
 Omitting `[home]` intentionally selects built-ins without file access. A missing configured prompt uses
 its built-in default and emits one payload-free `prompt.defaulted` per kind per runtime lifetime.
@@ -614,8 +640,8 @@ This is independent of linking Port OS.
 `chatgptDeviceCode` (or the explicit browser variant), presents the returned prompt and waits for matching
 `account/login/completed`. Normal voice startup reads the nominated home's account; it does not silently
 start interactive login. The app server stores/refreshes its auth file. API-key mode instead supplies the
-explicitly nominated key through the same account RPC boundary. Retained `echo-chatgpt-auth` adapters are
-legacy/Muse consumers, not a second sign-in owner in the configured Codex path.
+explicitly nominated key through the same account RPC boundary. The app server is the only sign-in owner;
+the old `echo-chatgpt-auth` credential source was deleted with the legacy direct Live owner (A5).
 
 #### Language — ChatGPT sign-in
 
@@ -662,7 +688,9 @@ individual device drivers are not established by this workspace.
 
 - Port OS owns remote authorization enforcement, device catalog and control effects.
 - The bridge owns its grant, local allowlist, consent policy and result correlation.
-- The cloud model and app server do not receive the Port OS grant or open MCP connections.
+- The cloud model and app server do not receive the Port OS grant or open Port OS MCP connections. Port OS is
+  never written to the app server's `mcp_servers`; "connect Port OS" starts this grant owner's own link
+  ([connections](#connections)).
 
 #### Where it runs — Port OS MCP and OAuth
 
@@ -673,6 +701,67 @@ Cloud Port OS services and connected devices today and in W4; local clients/stor
 It gives the assistant one authorized home-control API instead of per-device credentials and drivers in
 the voice stack. The separate issuer permits unlinking the home without replacing OpenAI sign-in.
 
+### Connections
+
+#### What it is — Connections
+
+The services the delegated runner reaches besides the bridge's own tools: Gmail, Notion, Port OS and others,
+connected by voice with a QR code on the home screen and the last step on a phone. The
+[connections design](design/2026-12-02-mcp-connections.md) is the source; configuration is in
+[configuration](configuration.md#connections).
+
+#### How it works — Connections
+
+[`bridge_connections`](../crates/echo-bridge/src/bridge_connections/mod.rs) owns them. Six runner dynamic tools
+(`list_connections`, `connect_service`, `connect_status`, `cancel_connect`, `disconnect_service`,
+`set_connection_approval`; [tools.rs](../crates/echo-bridge/src/bridge_connections/tools.rs)) reach a per-call
+`Connections` owner ([owner.rs](../crates/echo-bridge/src/bridge_connections/owner.rs)) through the call's tool
+session, because only the call owns the app server's IO. The owner keeps the saved list in the home overlay's
+`[[connections]]`, renders it into the app server's config (`config/batchWrite`, then
+`config/mcpServer/reload`), and holds at most one connect waiting for the phone. Each tool routes by source:
+
+| Source | Code | Connect | Tokens |
+| --- | --- | --- | --- |
+| `ChatGpt` | [chatgpt.rs](../crates/echo-bridge/src/bridge_connections/chatgpt.rs) | With ChatGPT sign-in only (`features.apps`). `app/list {forceRefetch}` finds the connector; the screen's QR is its `installUrl`; the phone links it in ChatGPT, signed in to the Echo's account; the owner checks `app/list` every 5 s until `isAccessible`, saves `apps.<id>` and refreshes the call with `app/installed {threadId, forceRefresh}`. Disconnect only sets `enabled = false` on the Echo | OpenAI |
+| `Device` | [login.rs](../crates/echo-bridge/src/bridge_connections/login.rs), [callback_front.rs](../crates/echo-bridge/src/bridge_connections/callback_front.rs) | Writes `mcp_servers.<name>` with `mcp_oauth_callback_url = https://<wifi-ipv4>:8765/callback`, opens the TLS front on 8765, calls `mcpServer/oauth/login` and shows the `authorizationUrl` as a QR. The phone returns to the front, which forwards `GET /callback` unchanged to Codex's listener on `127.0.0.1:8766`; `mcpServer/oauthLogin/completed` closes the front. Cancel and timeout send `error=access_denied` with the login's `state` to that listener | `<codex.home>/.credentials.json`, removed per server by [credentials.rs](../crates/echo-bridge/src/bridge_connections/credentials.rs) on disconnect |
+| `PortOs` | [login.rs](../crates/echo-bridge/src/bridge_connections/login.rs) | Starts the [Port OS grant owner](#port-os-mcp-and-oauth)'s device-code link, as Settings does; `link_code` shows a QR beside the code. Already linked: says so and does nothing | Port OS grant store |
+
+A spoken name resolves to Port OS, then a saved device entry or a URL (device), then ChatGPT's directory with
+ChatGPT sign-in, then the device catalog. Success is spoken through `thread/realtime/appendText` ("Notion is
+connected."), and the automatic idle end waits while a connect is pending. At each call's start
+[call_host/connections.rs](../crates/echo-bridge/src/bridge_codex/call_host/connections.rs) renders the list before
+`thread/start` and declares every catalog and saved device name's `mcp__<name>`, and the curated, saved and
+installed connectors' `mcp__codex_apps__<runtimeName>`, as direct-only namespaces. A connect during the call needs
+only a reload or a refresh; a ChatGPT connector outside the declared set gets its tools from the next call.
+
+#### Language — Connections
+
+Rust in echo-bridge, echo-codex (`codex_connections`: config edits and namespaces) and echo-config (catalog and
+overlay validation); TypeScript for the screen's QR (`web/screen/src/connect.ts`, `qrcode-generator`).
+
+#### Responsibilities — Connections
+
+- The bridge owns the list, the source choice, the screen state, the callback front and its self-signed pair
+  (`<private>/connect-tls/`), and token removal on disconnect. Codex owns OAuth, DCR, token refresh and the MCP
+  sessions; ChatGPT owns its connectors' links and tokens.
+- Tool text and trace rows carry names and states, never an install link, an authorization URL, its `state`, a
+  code or a token.
+- A connection's tool calls and `screen_render` leave content-free `delegation.tool` rows whatever
+  `trace.payloads` says ([delegation_payload.rs](../crates/echo-bridge/src/bridge_trace/delegation_payload.rs)),
+  and `screen_render` refuses an image URL that came back in a connection result this runner turn.
+- The last-good backup keeps `codex-home/.credentials.json` (`mcp_credentials`) and `connect-tls`
+  (`connect_tls`).
+
+#### Where it runs — Connections
+
+In the bridge process with embedded Codex, on the Echo or the PC. The phone reaches the Echo only on port 8765 while
+a device sign-in waits; the boot firewall admits that port on `wlan0`, and nothing listens there otherwise.
+
+#### Why we need it — Connections
+
+The owner wants services connected by voice, with no config page or PC. Reusing Codex's MCP client and ChatGPT's
+connectors avoids OAuth code of ours and a relay; Port OS keeps its own bridge-owned grant and policy.
+
 ### Optional Muse profile
 
 #### What it is — Optional Muse profile
@@ -681,12 +770,12 @@ An alternative delegated-task backend, selected explicitly instead of client/Cod
 
 #### How it works — Optional Muse profile
 
-[bridge_muse](../crates/echo-bridge/src/bridge_muse/bridge_muse.rs) uses the retained bridge runtime.
-The Unix [Muse service](../crates/echo-muse-bridge/src/service/mod.rs) admits authenticated HTTPS task
-operations, owns a leased durable store and invokes `musegadget send-user-msg`. A private Unix callback
-handler accepts the correlated `echo.report.result` command. Late/duplicate reports cannot grant consent.
+[bridge_muse](../crates/echo-bridge/src/bridge_muse/bridge_muse.rs) owns one in-process
+[Muse link](../crates/echo-svc-muse/src/lib.rs) per runtime generation. The link holds the imported pairing,
+registers `echo.report.result` with the Muse agent, sends each task as a correlated chat and keeps a durable task
+store with absolute deadlines. Late/duplicate reports cannot grant consent.
 See [plan section 7](program/plan.md#7-muse-a-wrapper-around-the-gadget-sdk) and
-[ADR 0022](adr/0022-muse-service.md). It is not part of the default Codex sequence diagrams below.
+[ADR 0048](adr/0048-muse-link-in-process.md). It is not part of the default Codex sequence diagrams below.
 
 #### Language — Optional Muse profile
 
@@ -1229,7 +1318,10 @@ The owner asked on 2026-11-23 that the bridge keep copies of its state and crede
   when that copy validates; a settings overlay that fails `check_overlay` is replaced by its copy the same way.
   The broken file stays beside it as `<name>.rejected-<stamp>`, stderr and the paired screen show
   `<file>: started from the last-known-good copy`, and the trace records `state.restored{item}`. A copy that
-  does not validate changes nothing and records `state.restore_failed{item,reason}`.
+  does not validate changes nothing and records `state.restore_failed{item,reason}`. Codex's environment
+  (`CODEX_HOME`, `CODEX_CA_CERTIFICATE`) is prepared before the repair, so its one re-exec cannot drop the
+  repair's warning. On the Echo, a connection token file an earlier build left in `~/.codex` moves into
+  `codex.home` here, once.
 - **Saving.** After each `bridge.ready`, the bridge compares the live boot state with `last-good/current` by
   SHA-256 and writes a new set only when an item changed. It also copies `auth.json` again after an admitted
   account read, since the app server rewrites it on a token refresh. The config and overlay must validate, and
@@ -1392,30 +1484,27 @@ in a crate do not imply the configured voice owner calls them.
 | Crate | Role and source/ADR | Execution location | Direct workspace dependencies |
 | --- | --- | --- | --- |
 | echo-agent-api | [Task/backend/tool traits](../crates/echo-agent-api/src/lib.rs), [0007](adr/0007-echo-agent-api.md) | In-process consumers; no runtime of its own | contracts |
-| echo-agent-loop | [Retained Responses backend](../crates/echo-agent-loop/src/lib.rs), [0013](adr/0013-echo-agent-loop.md) | PC legacy/Muse/provider consumers; superseded for configured Codex voice | agent-api, contracts, config |
 | echo-audio | [PCM conversion, Opus, queues/pacer](../crates/echo-audio/src/lib.rs), [0008](adr/0008-echo-audio.md) | Bridge host | contracts |
 | echo-boot | [Boot, firewall and startup service policy](../crates/echo-boot/src/lib.rs), [0039](adr/0039-a2-boot-supervision.md) | In-process policy with Android effects supplied by the bridge through `HostOps` | None |
-| echo-bridge | [Conversation executable and orchestration](../crates/echo-bridge/src/lib.rs), [0024](adr/0024-echo-bridge.md) | PC or Echo core; selectable Android root boot role | boot, codex, core-api, device, sub-call, sub-device, sub-pacer, media, agent-api, link, agent-loop, delegation, mcp-client, mcp-auth, audio, config, contracts, live, screen-contract, screen-server, signin, wyoming |
+| echo-bridge | [Conversation executable and orchestration](../crates/echo-bridge/src/lib.rs), [0024](adr/0024-echo-bridge.md) | PC or Echo core; selectable Android root boot role | boot, codex, core-api, device, sub-call, sub-device, sub-pacer, media, agent-api, link, delegation, mcp-client, mcp-auth, audio, config, contracts, screen-contract, screen-server, signin, wyoming |
 | echo-device | [Rust Wyoming protocol and device role](../crates/echo-device/src/lib.rs), [0034](adr/0034-vendored-device-satellite.md) | Wyoming event dispatch and publication over the existing TCP wire | echo-device-sys |
 | echo-device-sys | [C satellite build and protocol callback boundary](../crates/echo-device-sys/src/lib.rs), [0034](adr/0034-vendored-device-satellite.md) | Pinned framing and native core with Linux file audio and athena Android audio | cc (build) |
-| echo-chatgpt-auth | [Retained independent credential source](../crates/echo-chatgpt-auth/src/lib.rs), [0015](adr/0015-chatgpt-auth.md) | Legacy/Muse/sign-in adapters on bridge host | config, contracts |
 | echo-codex | [App-server JSON-RPC client/supervisor](../crates/echo-codex/src/lib.rs), [0026](adr/0026-codex-client.md) | Bridge host; child itself is upstream, not this crate | contracts, core-api |
 | echo-config | [Synchronous validated TOML](../crates/echo-config/src/lib.rs), [0005](adr/0005-echo-config.md) | Bridge and validation callers; offline | None |
 | echo-contracts | [IDs, secret wrapper and wire vocabulary](../crates/echo-contracts/src/lib.rs), [0006](adr/0006-echo-contracts.md) | Shared in-process data; no transport | None |
 | echo-core-api | [World, clock, RNG and typed subsystem boundaries](../crates/echo-core-api/src/lib.rs), [0036](adr/0036-a1-world.md) | Shared in-process interfaces | None |
-| echo-delegation | [Codex dispatcher and retained legacy runner](../crates/echo-delegation/src/lib.rs), [0017](adr/0017-echo-delegation.md), [0026](adr/0026-codex-client.md) | Bridge host | agent-api, agent-loop, config, codex, contracts, mcp-client |
+| echo-delegation | [Codex dynamic-tool dispatcher](../crates/echo-delegation/src/lib.rs), [0017](adr/0017-echo-delegation.md), [0026](adr/0026-codex-client.md) | Bridge host | agent-api, codex |
 | echo-lab | [Scenario/probe/calibration CLI and fakes](../crates/echo-lab/src/main.rs), [0003](adr/0003-echo-lab-schema-validation.md), [0019](adr/0019-touch-calibration.md), [0036](adr/0036-a1-world.md) | Workstation/CI; test-only in this diagram | contracts, codex, config, wyoming, screen-contract, spoof-mcp, live, bridge |
 | echo-link | [Protocol-neutral capture/playback traits](../crates/echo-link/src/lib.rs), [0025](adr/0025-echo-link.md) | Bridge adapters; no process/runtime of its own | None |
-| echo-live | [Retained encoded-Opus peer/provisional call API](../crates/echo-live/src/lib.rs), [0009](adr/0009-live-transport.md), [0011](adr/0011-live-call.md) | Legacy/Muse and local fake consumers; not configured Codex media | contracts |
+| echo-live | [Retained encoded-Opus peer/provisional call API](../crates/echo-live/src/lib.rs), [0009](adr/0009-live-transport.md), [0011](adr/0011-live-call.md) | echo-lab simulator and bridge test fakes; not configured Codex media | contracts |
 | echo-mcp-auth | [Port OS device grant and rotating store](../crates/echo-mcp-auth/src/lib.rs), [0010](adr/0010-mcp-auth.md) | Bridge host | contracts, core-api |
 | echo-mcp-client | [Stateless MCP ToolHost](../crates/echo-mcp-client/src/lib.rs), [0014](adr/0014-mcp-http.md) | Bridge host | agent-api, config, contracts |
 | echo-media | [Frame-based WebRTC/Opus peer](../crates/echo-media/src/lib.rs), [0027](adr/0027-echo-media.md) | Bridge host | None |
-| echo-muse-bridge | [Optional task core, Unix daemon/report binaries](../crates/echo-muse-bridge/src/lib.rs), [0020](adr/0020-muse-core.md), [0022](adr/0022-muse-service.md) | Separate Linux gadget host; optional | agent-api, contracts |
-| echo-svc-muse | [Direct Muse gadget protocol](../crates/echo-svc-muse/src/lib.rs), [0035](adr/0035-muse-direct-protocol.md) | Linux component library | agent-api, contracts |
+| echo-svc-muse | [Direct Muse gadget protocol](../crates/echo-svc-muse/src/lib.rs), [0035](adr/0035-muse-direct-protocol.md), [0048](adr/0048-muse-link-in-process.md) | Bridge library (Linux); optional | agent-api, contracts |
 | echo-ruby | [Caption readings from built-in dictionaries](../crates/echo-ruby/src/lib.rs), [0045](adr/0045-echo-ruby-readings.md) | Bridge caption task (phase 6); offline, no runtime | screen-contract |
 | echo-screen-contract | [UiState, ScreenFrame and UiAction](../crates/echo-screen-contract/src/lib.rs), [0004](adr/0004-screen-contract.md) | Bridge data boundary; schema consumed by page | None |
 | echo-screen-server | [Loopback HTTP/SSE and actions](../crates/echo-screen-server/src/lib.rs), [0016](adr/0016-screen-server.md) | Within bridge process | contracts, screen-contract |
-| echo-signin | [Writer-based commands and Codex account adapter](../crates/echo-signin/src/lib.rs), [0018](adr/0018-signin.md), [0026](adr/0026-codex-client.md) | Bridge/operator command process | codex, live, agent-loop, contracts, config, chatgpt-auth |
+| echo-signin | [Operator commands, Codex account adapter and API-key rule](../crates/echo-signin/src/lib.rs), [0018](adr/0018-signin.md), [0026](adr/0026-codex-client.md) | Bridge/operator command process | codex, contracts, config |
 | echo-spoof-mcp | [Deterministic MCP library/executable](../crates/echo-spoof-mcp/src/lib.rs), [0014](adr/0014-mcp-http.md) | Local tests/CI | contracts |
 | echo-sub-call | [Call phase, receive generation and fixed uplink backlog](../crates/echo-sub-call/src/lib.rs), [0037](adr/0037-a2-live-call.md) | Bridge session controller | core-api |
 | echo-sub-device | [Device reducer and World invariants](../crates/echo-sub-device/src/lib.rs), [0036](adr/0036-a1-world.md) | Bridge session controller | core-api |

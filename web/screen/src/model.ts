@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: dbabb449dfd098f62589ac8e7d80f1efa0310b665ba9ca0230e79ab9ec7debda
+// Schema SHA-256: 025dc9fda8b8beb3c693424dc626d183a51082f0ac148206597b6ddab26ecdc3
 export type UiState =
     | { state: "ready"; message: string }
     | { state: "connecting" }
@@ -13,6 +13,7 @@ export type UiState =
           user_code: string;
           verification_uri: string;
           expires_at_unix: bigint;
+          verification_uri_complete?: string;
       }
     | {
           state: "approval";
@@ -41,6 +42,20 @@ export type UiState =
           verification_uri: string;
           expires_at_unix: bigint;
           muted: boolean;
+      }
+    | {
+          state: "connect";
+          attempt_id: string;
+          service: string;
+          authorization_url: string;
+          expires_at_unix: bigint;
+          muted: boolean;
+      }
+    | {
+          state: "connect_done";
+          service: string;
+          connected: boolean;
+          muted: boolean;
       };
 export type UiAction =
     | { action: "tap"; target: string }
@@ -49,8 +64,9 @@ export type UiAction =
     | { action: "relink" }
     | { action: "dismiss" }
     | { action: "cancel_open_ai_signin"; attempt_id: string }
-    | { action: "renew_open_ai_signin"; attempt_id: string };
-export type ScreenFrame = { seq: bigint; state: UiState };
+    | { action: "renew_open_ai_signin"; attempt_id: string }
+    | { action: "cancel_connect"; attempt_id: string };
+export type ScreenFrame = { seq: bigint; state: UiState; hide_clock?: boolean };
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
 export type CaptionEvent = {
     sent_ms: bigint;
@@ -93,7 +109,9 @@ export const models = {
                     user_code: { type: "string" },
                     verification_uri: { type: "string" },
                     expires_at_unix: { type: "u64" },
+                    verification_uri_complete: { type: "string" },
                 },
+                optional: ["verification_uri_complete"],
             },
             {
                 fields: {
@@ -137,6 +155,24 @@ export const models = {
                     muted: { type: "boolean" },
                 },
             },
+            {
+                fields: {
+                    state: { literal: "connect" },
+                    attempt_id: { type: "string" },
+                    service: { type: "string" },
+                    authorization_url: { type: "string" },
+                    expires_at_unix: { type: "u64" },
+                    muted: { type: "boolean" },
+                },
+            },
+            {
+                fields: {
+                    state: { literal: "connect_done" },
+                    service: { type: "string" },
+                    connected: { type: "boolean" },
+                    muted: { type: "boolean" },
+                },
+            },
         ],
     },
     UiAction: {
@@ -168,10 +204,21 @@ export const models = {
                     attempt_id: { type: "string" },
                 },
             },
+            {
+                fields: {
+                    action: { literal: "cancel_connect" },
+                    attempt_id: { type: "string" },
+                },
+            },
         ],
     },
     ScreenFrame: {
-        fields: { seq: { type: "u64" }, state: { ref: "UiState" } },
+        fields: {
+            seq: { type: "u64" },
+            state: { ref: "UiState" },
+            hide_clock: { type: "boolean" },
+        },
+        optional: ["hide_clock"],
     },
     MouthBatch: {
         fields: {

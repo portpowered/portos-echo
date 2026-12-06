@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Ordering, path::Path};
+use std::{cmp::Ordering, collections::BTreeSet, path::Path};
 
 #[derive(Clone, Serialize)]
 struct Installed {
@@ -22,6 +22,9 @@ struct Installed {
     rest_url: Option<String>,
     #[serde(skip)]
     fingerprint: [u8; 32],
+    /// The emotes the character draws; `show_emotion` skips any other name.
+    #[serde(skip)]
+    emotes: BTreeSet<String>,
 }
 
 /// Safe, versioned catalog. Entries can only be created by validating local data.
@@ -47,6 +50,14 @@ impl PackCatalog {
             .iter()
             .find(|pack| Some(&pack.id) == self.active.as_ref())
             .map(|pack| (pack.id.clone(), pack.fingerprint))
+    }
+
+    /// The emotes the active pack draws; none without an active pack.
+    pub(crate) fn emotes(&self) -> BTreeSet<String> {
+        self.installed
+            .iter()
+            .find(|pack| Some(&pack.id) == self.active.as_ref())
+            .map_or_else(BTreeSet::new, |pack| pack.emotes.clone())
     }
 
     pub(crate) fn signature(&self) -> [u8; 32] {
@@ -166,8 +177,14 @@ pub(super) fn scan(root: &Path) -> Result<PackCatalog, Error> {
                     let pack = manifest::parse(&files)?;
                     let base = format!("/screen-packs/v1/{id}/");
                     let fingerprint = catalog::fingerprint(root, &id, &files)?;
+                    let emotes = pack
+                        .character
+                        .iter()
+                        .flat_map(|c| c.emotes().map(str::to_owned))
+                        .collect();
                     installed.push(Installed {
                         fingerprint,
+                        emotes,
                         id,
                         name: pack.name,
                         version: pack.version,
@@ -361,6 +378,28 @@ mod tests {
             "stage":{"anchor":{"x":50,"y":50},"scale":1,"background":"#000000"}}"##;
         let manifest = format!(r#"{{"format":1,"name":"{name}","version":"{version}","layout":{layout}}}"#);
         std::fs::write(pack.join("pack.json"), manifest).unwrap();
+    }
+
+    #[test]
+    fn pack_catalog_knows_only_the_active_packs_emotes_and_never_lists_them() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let pack = root.join("faces@1.0.0");
+        std::fs::create_dir(&pack).unwrap();
+        let manifest = r#"{"format":1,"name":"faces","version":"1.0.0","character":{"rest":"rest.png","emotes":{
+            "happy":{"webm":"happy.webm","mode":"once"},"angry":{"webm":"angry.webm","mode":"once"}}}}"#;
+        std::fs::write(pack.join("pack.json"), manifest).unwrap();
+        for file in ["rest.png", "happy.webm", "angry.webm"] {
+            std::fs::write(pack.join(file), "generated").unwrap();
+        }
+        install(root, "plain@1.0.0", "plain", "1.0.0");
+        let names = |selection| Vec::from_iter(scan(root).unwrap().with_selection(selection).emotes());
+        assert_eq!(names(Some("faces@1.0.0")), ["angry", "happy"]);
+        // A pack with no character, or no pack, draws no emote.
+        assert_eq!(names(Some("plain@1.0.0")), Vec::<String>::new());
+        assert_eq!(names(Some("")), Vec::<String>::new());
+        let page = serde_json::to_string(&scan(root).unwrap().with_selection(Some("faces@1.0.0"))).unwrap();
+        assert!(!page.contains("emotes") && !page.contains("angry"), "{page}");
     }
 
     #[test]

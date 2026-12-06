@@ -20,7 +20,7 @@ mod command;
 mod layout;
 pub(crate) mod portos;
 mod restore;
-mod store_io;
+pub(crate) mod store_io;
 #[cfg(test)]
 mod tests;
 
@@ -72,6 +72,19 @@ pub(crate) fn admitted() {
     {
         save(store, "admission", Some(Item::ChatgptAuth), None);
     }
+}
+
+/// Copy the boot state after a connection was signed in or removed: the
+/// saved list, its tokens and the callback front's TLS pair.
+pub(crate) fn connection(trace: Option<&mut Trace>) {
+    if let Some(store) = STORE.get() {
+        save(store, "connection", None, trace);
+    }
+}
+
+/// The private directory beside the config, once the store is open.
+pub(crate) fn private_dir() -> Option<std::path::PathBuf> {
+    STORE.get().map(|store| store.layout.private.clone())
 }
 
 /// Drop a credential the owner deliberately removed from every last-good set,

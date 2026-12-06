@@ -1,6 +1,6 @@
 //! Full-stack stdin driver: the far end of one Live WebRTC call, on loopback.
 //!
-//! The A2UI end-to-end test (`make e2e-a2ui`) fakes the Codex app server and
+//! The A2UI end-to-end test (`make e2e-a2ui`) fakes the Live provider and
 //! hands this process the bridge's SDP offer. It answers, keeps the media
 //! connection alive and, when told, speaks a short synthetic reply, so the real
 //! bridge plays real decoded audio to its satellite. Input lines:

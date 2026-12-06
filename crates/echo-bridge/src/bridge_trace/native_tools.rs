@@ -1,8 +1,13 @@
 //! Observed pinned item shapes; wrapper items never imply nested effects.
+//! A connection's tool and `screen_render` keep structure only.
+use super::delegation_payload::{content_free, is_connection_namespace};
 use crate::Error;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tokio::time::Instant;
+
+/// The runner tool whose arguments can carry a connected service's content.
+const SCREEN_RENDER: &str = "screen_render";
 
 #[derive(Default)]
 pub(super) struct Tools {
@@ -16,7 +21,13 @@ impl Tools {
         identity(item, names).is_some()
     }
 
-    pub fn observe(&mut self, method: &str, item: &Value, names: &[(String, String)]) -> Result<Option<Value>, Error> {
+    pub fn observe(
+        &mut self,
+        method: &str,
+        item: &Value,
+        names: &[(String, String)],
+        connections: &BTreeSet<String>,
+    ) -> Result<Option<Value>, Error> {
         let Some(id) = item["id"].as_str().filter(|id| valid(id)) else {
             return Ok(None);
         };
@@ -45,7 +56,15 @@ impl Tools {
         }) {
             fields["duration_ms"] = duration.into();
         }
-        payloads(&mut fields, item);
+        if let Some(namespace) = connection(item, connections) {
+            let (arguments, result) = parts(item);
+            content_free(&mut fields, Some(&namespace), arguments, result);
+        } else if name == SCREEN_RENDER {
+            let (arguments, result) = parts(item);
+            content_free(&mut fields, None, arguments, result);
+        } else {
+            payloads(&mut fields, item);
+        }
         if kind == "mcp"
             && let Some(server) = item["server"].as_str().filter(|server| valid(server))
         {
@@ -73,6 +92,11 @@ fn identity(item: &Value, names: &[(String, String)]) -> Option<(&'static str, S
         }
         "mcpToolCall" => Some(("mcp", item["tool"].as_str().filter(|name| valid(name))?.into())),
         "commandExecution" => Some(("command", "command".into())),
+        // Codex's own tools from the 4.1 table (B2): a patch, an image read
+        // through the exec role, and a subagent operation by its tool name.
+        "fileChange" => Some(("file", "apply_patch".into())),
+        "imageView" => Some(("image", "view_image".into())),
+        "collabAgentToolCall" => Some(("subagent", item["tool"].as_str().filter(|name| valid(name))?.into())),
         _ => None,
     }
 }
@@ -99,6 +123,32 @@ fn function_identity(item: &Value, names: &[(String, String)]) -> Option<(&'stat
     Some(("function", qualified))
 }
 
+/// The connection namespace an item's tool belongs to: an `mcpToolCall`'s
+/// server as `mcp__<server>`, or a function output's own namespace.
+pub(super) fn connection(item: &Value, connections: &BTreeSet<String>) -> Option<String> {
+    let namespace = match item["type"].as_str()? {
+        "mcpToolCall" => format!("mcp__{}", item["server"].as_str().filter(|server| valid(server))?),
+        "functionCallOutput" => item["namespace"]
+            .as_str()
+            .filter(|namespace| valid(namespace))?
+            .to_owned(),
+        _ => return None,
+    };
+    is_connection_namespace(&namespace, connections).then_some(namespace)
+}
+
+/// An item's arguments and its result (or its error, when it has no result).
+pub(super) fn parts(item: &Value) -> (&Value, &Value) {
+    let result = match item["type"].as_str() {
+        Some("mcpToolCall") if item["result"].is_null() => &item["error"],
+        Some("mcpToolCall") => &item["result"],
+        Some("dynamicToolCall") => &item["contentItems"],
+        Some("functionCallOutput") => &item["output"],
+        _ => &Value::Null,
+    };
+    (&item["arguments"], result)
+}
+
 fn wrapper(name: &str) -> bool {
     matches!(
         name.strip_prefix("functions.").unwrap_or(name),
@@ -111,8 +161,10 @@ fn wrapper(name: &str) -> bool {
 
 fn local_kind(name: &str) -> &'static str {
     match name {
-        "notes_read" | "notes_write" | "notes_list" | "prompt_read" | "prompt_write" | "ask_muse" => "agent",
-        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" => "home",
+        "prompt_read" | "prompt_write" | "ask_muse" => "agent",
+        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion" => {
+            "home"
+        }
         _ => "mcp",
     }
 }
@@ -123,7 +175,13 @@ fn status(item: &Value) -> Option<&'static str> {
         Some("completed") => Some("completed"),
         Some("failed") => Some("failed"),
         Some("declined") => Some("declined"),
-        None if item["type"] == "webSearch" || item["type"] == "functionCallOutput" => Some("completed"),
+        None if matches!(
+            item["type"].as_str(),
+            Some("webSearch" | "functionCallOutput" | "imageView")
+        ) =>
+        {
+            Some("completed")
+        }
         _ => None,
     }
 }
@@ -155,6 +213,21 @@ fn payloads(fields: &mut Value, item: &Value) {
                 fields["request"] = arguments.clone();
             }
         }
+        // Paths and change kinds only: a patch's diff is file content.
+        Some("fileChange") => {
+            let changes = item["changes"].as_array().map_or_else(Vec::new, |changes| {
+                changes
+                    .iter()
+                    .map(|change| json!({"path":change["path"],"kind":change["kind"]["type"]}))
+                    .collect()
+            });
+            fields["request"] = json!({"changes":changes});
+        }
+        Some("imageView") => fields["request"] = json!({"path":item["path"]}),
+        Some("collabAgentToolCall") => {
+            fields["request"] = json!({"model":item["model"]});
+            fields["response"] = json!({"receiver_thread_ids":item["receiverThreadIds"]});
+        }
         _ => {}
     }
 }
@@ -167,8 +240,9 @@ mod tests {
     async fn delegation_trace_tools_keep_status_duration_aliases_and_exact_counts() {
         let names = vec![
             ("test_echo__c1".into(), "test.echo".into()),
-            ("notes_read".into(), "notes_read".into()),
+            ("prompt_read".into(), "prompt_read".into()),
         ];
+        let none = BTreeSet::new();
         let mut tools = Tools::default();
         let cases = [
             (
@@ -178,9 +252,9 @@ mod tests {
                 "failed",
             ),
             (
-                json!({"type":"dynamicToolCall","tool":"notes_read","status":"completed","success":true}),
+                json!({"type":"dynamicToolCall","tool":"prompt_read","status":"completed","success":true}),
                 "agent",
-                "notes_read",
+                "prompt_read",
                 "completed",
             ),
             (
@@ -204,9 +278,9 @@ mod tests {
         ];
         for (index, (mut item, kind, name, status)) in cases.into_iter().enumerate() {
             item["id"] = format!("item-{index}").into();
-            assert!(tools.observe("item/started", &item, &names).unwrap().is_none());
+            assert!(tools.observe("item/started", &item, &names, &none).unwrap().is_none());
             tokio::time::advance(std::time::Duration::from_millis(7)).await;
-            let row = tools.observe("item/completed", &item, &names).unwrap().unwrap();
+            let row = tools.observe("item/completed", &item, &names, &none).unwrap().unwrap();
             assert_eq!(row["kind"], kind);
             assert_eq!(row["name"], name);
             assert_eq!(row["status"], status);
@@ -215,7 +289,7 @@ mod tests {
                 assert_eq!(row["server"], "spoof");
                 assert_eq!(row["response"]["error"]["message"], "seed failure");
             }
-            assert!(tools.observe("item/completed", &item, &names).unwrap().is_none());
+            assert!(tools.observe("item/completed", &item, &names, &none).unwrap().is_none());
         }
         assert_eq!(
             serde_json::to_value(tools.counts).unwrap(),
@@ -224,7 +298,48 @@ mod tests {
     }
 
     #[test]
+    fn delegation_trace_codex_tools_keep_paths_and_threads_without_content() {
+        let none = BTreeSet::new();
+        let mut tools = Tools::default();
+        let patch = json!({"id":"p","type":"fileChange","status":"completed","changes":[
+            {"path":"/home/workspace/hello.txt","kind":{"type":"add"},"diff":"+synthetic content"}]});
+        let row = tools.observe("item/completed", &patch, &[], &none).unwrap().unwrap();
+        assert_eq!(
+            row,
+            json!({"item_id":"p","kind":"file","name":"apply_patch","status":"completed",
+                "request":{"changes":[{"path":"/home/workspace/hello.txt","kind":"add"}]}})
+        );
+        let image = json!({"id":"i","type":"imageView","path":"/home/workspace/pixel.png"});
+        let row = tools.observe("item/completed", &image, &[], &none).unwrap().unwrap();
+        assert_eq!(
+            row,
+            json!({"item_id":"i","kind":"image","name":"view_image","status":"completed",
+                "request":{"path":"/home/workspace/pixel.png"}})
+        );
+        let spawn = json!({"id":"s","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed",
+            "senderThreadId":"parent","receiverThreadIds":["child"],"prompt":"synthetic prompt",
+            "model":"gpt-6.1-sol","agentsStates":{}});
+        let row = tools.observe("item/completed", &spawn, &[], &none).unwrap().unwrap();
+        assert_eq!(
+            row,
+            json!({"item_id":"s","kind":"subagent","name":"spawnAgent","status":"completed",
+                "request":{"model":"gpt-6.1-sol"},"response":{"receiver_thread_ids":["child"]}})
+        );
+        let failed = json!({"id":"f","type":"fileChange","status":"failed","changes":[]});
+        let row = tools.observe("item/completed", &failed, &[], &none).unwrap().unwrap();
+        assert_eq!(row["status"], "failed");
+        assert_eq!(row["request"], json!({"changes":[]}));
+        let running = json!({"id":"r","type":"collabAgentToolCall","tool":"wait","status":"inProgress"});
+        assert!(tools.observe("item/completed", &running, &[], &none).unwrap().is_none());
+        assert_eq!(
+            serde_json::to_value(tools.counts).unwrap(),
+            json!({"file":2,"image":1,"subagent":1})
+        );
+    }
+
+    #[test]
     fn delegation_trace_tools_do_not_invent_wrappers_counts_durations_or_sources() {
+        let none = BTreeSet::new();
         let mut tools = Tools::default();
         for item in [
             json!({"id":"a","type":"dynamicToolCall","tool":"functions.exec","status":"completed"}),
@@ -232,7 +347,7 @@ mod tests {
             json!({"id":"c","type":"webSearch","status":"inProgress"}),
             json!({"id":"unsafe\nid","type":"webSearch"}),
         ] {
-            assert!(tools.observe("item/completed", &item, &[]).unwrap().is_none());
+            assert!(tools.observe("item/completed", &item, &[], &none).unwrap().is_none());
         }
         assert_eq!(tools.counts.len(), 0);
         let row = tools
@@ -240,6 +355,7 @@ mod tests {
                 "item/completed",
                 &json!({"id":"s","type":"webSearch","query":"seed"}),
                 &[],
+                &none,
             )
             .unwrap()
             .unwrap();
@@ -255,14 +371,17 @@ mod tests {
     fn delegation_trace_function_outputs_recover_local_identity_and_exclude_wrappers() {
         let names = [
             ("test_echo__c1".into(), "test.echo".into()),
-            ("notes_read".into(), "notes_read".into()),
+            ("prompt_read".into(), "prompt_read".into()),
             ("end_session".into(), "end_session".into()),
+            ("show_emotion".into(), "show_emotion".into()),
         ];
+        let none = BTreeSet::new();
         let mut tools = Tools::default();
         for (index, (name, namespace, kind, original)) in [
             ("test_echo__c1", "functions", "mcp", "test.echo"),
-            ("notes_read", "functions", "agent", "notes_read"),
+            ("prompt_read", "functions", "agent", "prompt_read"),
             ("end_session", "functions", "home", "end_session"),
+            ("show_emotion", "functions", "home", "show_emotion"),
             ("run", "web", "web_search", "web.run"),
             ("fixture_function", "fixture", "function", "fixture.fixture_function"),
         ]
@@ -271,13 +390,13 @@ mod tests {
         {
             let item = json!({"type":"functionCallOutput","id":format!("item-{index}"),
                 "name":name,"namespace":namespace,"output":"synthetic-output"});
-            let row = tools.observe("item/completed", &item, &names).unwrap().unwrap();
+            let row = tools.observe("item/completed", &item, &names, &none).unwrap().unwrap();
             assert_eq!(row["kind"], kind);
             assert_eq!(row["name"], original);
             assert_eq!(row["response"], item["output"]);
             assert_eq!(row["status"], "completed");
             assert!(row.get("request").is_none());
-            assert!(tools.observe("item/completed", &item, &names).unwrap().is_none());
+            assert!(tools.observe("item/completed", &item, &names, &none).unwrap().is_none());
         }
         for (name, namespace) in [
             ("exec", "functions"),
@@ -288,11 +407,11 @@ mod tests {
         ] {
             let item = json!({"id":format!("{namespace}-{name}"),"type":"functionCallOutput",
                 "name":name,"namespace":namespace,"output":{}});
-            assert!(tools.observe("item/completed", &item, &names).unwrap().is_none());
+            assert!(tools.observe("item/completed", &item, &names, &none).unwrap().is_none());
         }
         assert_eq!(
             serde_json::to_value(tools.counts).unwrap(),
-            json!({"mcp":1,"agent":1,"home":1,"web_search":1,"function":1})
+            json!({"mcp":1,"agent":1,"home":2,"web_search":1,"function":1})
         );
     }
 }

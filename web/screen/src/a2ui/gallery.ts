@@ -1,4 +1,5 @@
-// `Gallery` (our catalog): full-surface pictures, the caption and the source
+// `Gallery` (our catalog): full-screen pictures, cover-fit unless the agent
+// asks for `contain`, the caption and the source
 // host at the top (the captions strip covers the bottom), "n of m", swipe and
 // Next/Back. A move stays in the page: it sets the bound index and tells the
 // page, which reports `echo.gallery` so the bridge keeps the data model.
@@ -92,7 +93,8 @@ export class EchoGallery extends A2uiLitElement {
         const current = images[this.shown];
         if (!current) return nothing;
         const source = host(current.source);
-        const fit = props?.fit === "cover" ? "cover" : "contain";
+        // The picture fills the screen; the agent may ask for all of it.
+        const fit = props?.fit === "contain" ? "contain" : "cover";
         return html`<figure
             class="echo-gallery"
             @pointerdown=${this.down}

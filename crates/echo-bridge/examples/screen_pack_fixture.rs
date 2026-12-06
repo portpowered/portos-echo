@@ -4,14 +4,16 @@ use echo_config::{BridgeConfig, HomeConfig, SettingsOverlay};
 use echo_contracts::secret::Secret;
 use echo_screen_contract::{
     UiState,
+    mouth::MouthBatch,
     settings_v1::{LinkStatusV1, PromptTextsV1},
 };
 use echo_screen_server::{ScreenServer, WifiRelay, serve_with_wifi};
 use serde_json::{Value, json};
-use std::{error::Error, io::Write, path::PathBuf};
+use std::{error::Error, io::Write, path::PathBuf, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     sync::mpsc,
+    time::Instant,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
@@ -106,6 +108,22 @@ fn wifi(body: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&json!({"type":"wifi-result","data":data})).ok()
 }
 
+/// `send` never waits: an instant when another request holds the server's
+/// core also reads 0. The bridge's next batch follows within milliseconds;
+/// here the one batch is offered again until a stream takes it. No stream
+/// asking for lip sync is a real 0 and answers at once.
+async fn offer_mouth(server: &ScreenServer, batch: &MouthBatch) -> usize {
+    let sender = server.mouth();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let taken = sender.send(batch);
+        if taken > 0 || sender.wanted() == Some(false) || Instant::now() >= deadline {
+            return taken;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: &mut Input) -> Result {
     loop {
         tokio::select! {
@@ -131,7 +149,7 @@ async fn drive(server: &mut ScreenServer, states: mpsc::Sender<UiState>, input: 
                 }
                 if let Some(batch) = command.get("mouth") {
                     // A lip-sync batch, as the bridge offers one: how many streams took it.
-                    let taken = server.mouth().send(&serde_json::from_value(batch.clone())?);
+                    let taken = offer_mouth(server, &serde_json::from_value(batch.clone())?).await;
                     emit(&json!({"mouth":taken}))?;
                     continue;
                 }

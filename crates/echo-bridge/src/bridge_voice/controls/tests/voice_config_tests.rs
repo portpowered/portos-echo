@@ -49,7 +49,7 @@ fn settings_cli_handoff_retains_single_startup_read() {
             "--trace".into(),
             directory.path().join("trace").to_str().unwrap().into(),
         ];
-        let settings = crate::bridge_input::parse(&args, [None, None, None]).unwrap().unwrap();
+        let settings = crate::bridge_input::parse(&args).unwrap().unwrap();
         // Any accidental second config/overlay read must fail or see 1.
         std::fs::write(&path, "invalid").unwrap();
         std::fs::write(home.join("settings.toml"), "[agent]\nmax_tool_calls=1\n").unwrap();
@@ -129,7 +129,6 @@ async fn configured_call_options_include_context_and_preserve_policy() {
             echo_config::RUNNER_INSTRUCTIONS
         )
     );
-    assert_eq!(call.call.voice, options.voice.call.voice);
     assert_eq!(call.call.model, options.voice.call.model);
     assert_eq!(call.tools, [tool]);
     assert_eq!(call.session.idle, options.voice.session.idle);
@@ -179,12 +178,13 @@ pub(in crate::bridge_voice) fn admission_options() -> ServeOptions<'static> {
     ServeOptions {
         kill_path: None,
         call: bridge_codex::Options {
-            voice: Some("cedar"),
             model: Some("fixture-model"),
             effort: Some("low"),
             speed: echo_config::DelegateSpeed::Standard,
             time_zone: Some("Europe/Berlin"),
             web_search: echo_config::WebSearch::default(),
+            exec_cwd: None,
+            connections: None,
             instructions: "configured\n\u{8a9e} \n",
             prompt: "live\n\u{8a9e} \n",
         },
@@ -250,7 +250,7 @@ fn check_thread_context(params: &serde_json::Value, expected: &str) {
 }
 fn check_realtime_context(params: &serde_json::Value, expected: &str) {
     assert_eq!(params["prompt"], expected);
-    assert_eq!(params["voice"], "cedar");
+    assert_eq!(params.get("voice"), None);
     for field in ["model", "model_reasoning_effort", "time_zone"] {
         assert_eq!(params.get(field), None);
     }

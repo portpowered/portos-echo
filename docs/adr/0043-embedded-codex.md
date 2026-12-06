@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 2
+last modified: 2026, december, 4
 status: proposed
 ---
 
@@ -9,14 +9,15 @@ status: proposed
 
 B0 prepares the same Codex release family as the standalone ARM build.
 `make prepare-codex-embed` restores the commit recorded in
-[embedded-source.toml](../../third_party/codex/embedded-source.toml). The helper
+[codex.release](../../codex.release), the one Codex pin (owner, 2026-12-04). The helper
 verifies the fetched commit and workspace version, then applies the
 [Codex ARM source preparation](0028-codex-armv7.md) and exact version
 requirements for private Cargo paths. The prepared checkout is disposable.
 Its cache key includes the commit and the preparation script digest.
-`CODEX_EMBED_REFRESH=1 make prepare-codex-embed` stages the newest permitted
-stable release for reconciliation. Publish its source identity and the
-reconciled Cargo lock together after verifying both target graphs.
+A newer release arrives as a pull request from `.github/workflows/codex-bump.yml`,
+which moves the pin and reconciles the Cargo lock together; `make lint-rules`
+fails when the lock's Codex packages and the pin disagree. Verify both target
+graphs before merging it.
 
 The prepared source carries the upstream Apache-2.0 license and complete
 NOTICE. Both are included in `echo-bridge notices` on builds with
@@ -43,7 +44,7 @@ checking across every package.
 
 | Reviewed Git source | Locked packages | Commit | Consuming edge |
 | --- | --- | --- | --- |
-| [Helix Nucleo](https://github.com/helix-editor/nucleo.git) | `nucleo 0.5.0`, `nucleo-matcher 0.3.1` | `4253de9faabb4e5c6d81d946a5e35a90f87347ee` | Codex file search, first coordinator ruling |
+| [Helix Nucleo](https://github.com/helix-editor/nucleo) | `nucleo 0.5.0`, `nucleo-matcher 0.3.1` | `4253de9faabb4e5c6d81d946a5e35a90f87347ee` | Codex file search, first coordinator ruling |
 | [MCP Rust SDK](https://github.com/modelcontextprotocol/rust-sdk) | `rmcp 3.6.0`, `rmcp-macros 3.6.0` | `b11a40d889e022087d7f2b8cd23aa28e19ceaf5b` | Codex app-server protocol and MCP client |
 | [SQLx](https://github.com/transact-rs/sqlx) | `sqlx-core 0.9.0`, `sqlx-sqlite 0.9.0` | `10462fa4414c6c7f1ed1d39bb31678e3b726878c` | Codex SQLite state |
 | [Tokio Tungstenite](https://github.com/openai-oss-forks/tokio-tungstenite) | `tokio-tungstenite 0.28.0` | `7a920470d62138955446b64220c7609e46ad770e` | Codex realtime and app-server transports |
@@ -82,49 +83,51 @@ their revisions and consuming edges.
 Echo owns `echo-codex-embed 0.1.0`. The other local packages come from the
 prepared Codex release identified above.
 
-- `codex-agent-graph-store 0.173.0`, `codex-agent-identity 0.173.0`, `codex-agent-message-board-client 0.173.0`,
-  `codex-agent-message-board-extension 0.173.0`, `codex-agent-message-board-host 0.173.0`,
-  `codex-agent-roles 0.173.0`, `codex-analytics 0.173.0`, `codex-api 0.173.0`, `codex-app-server 0.173.0`,
-  `codex-app-server-client 0.173.0`, `codex-app-server-daemon 0.173.0`, `codex-app-server-protocol 0.173.0`,
-  `codex-app-server-protocol-noop-macros 0.173.0`, `codex-app-server-remote-client 0.173.0`,
-  `codex-app-server-transport 0.173.0`, `codex-apply-patch 0.173.0`, `codex-arg0 0.173.0`,
-  `codex-async-utils 0.173.0`, `codex-attachment-store 0.173.0`, `codex-aws-auth 0.173.0`,
-  `codex-backend-client 0.173.0`, `codex-backend-openapi-models 0.173.0`, `codex-build-info 0.173.0`,
-  `codex-chatgpt 0.173.0`, `codex-client 0.173.0`, `codex-cloud-client 0.173.0`, `codex-cloud-config 0.173.0`,
-  `codex-code-mode 0.173.0`, `codex-code-mode-protocol 0.173.0`, `codex-collaboration-mode-templates 0.173.0`,
-  `codex-config 0.173.0`, `codex-connectors 0.173.0`, `codex-connectors-extension 0.173.0`,
-  `codex-context-fragments 0.173.0`, `codex-core 0.173.0`, `codex-core-plugin-common 0.173.0`,
-  `codex-core-plugins 0.173.0`, `codex-diagnostics 0.173.0`, `codex-direct-tool-timing 0.173.0`,
-  `codex-exec-server 0.173.0`, `codex-exec-server-protocol 0.173.0`, `codex-execpolicy 0.173.0`,
-  `codex-execpolicy-rules 0.173.0`, `codex-experimental-api-macros 0.173.0`, `codex-extension-api 0.173.0`,
-  `codex-extension-items 0.173.0`, `codex-external-agent-migration 0.173.0`, `codex-features 0.173.0`,
-  `codex-feedback 0.173.0`, `codex-file-search 0.173.0`, `codex-file-system 0.173.0`, `codex-file-watcher 0.173.0`,
-  `codex-git-attribution 0.173.0`, `codex-git-utils 0.173.0`, `codex-goal-extension 0.173.0`,
-  `codex-guardian-context 0.173.0`, `codex-guardian-reviewer 0.173.0`, `codex-guardian-v2 0.173.0`,
-  `codex-guardian-v3 0.173.0`, `codex-history 0.173.0`, `codex-history-notes-extension 0.173.0`,
-  `codex-home 0.173.0`, `codex-hooks 0.173.0`, `codex-http-client 0.173.0`, `codex-http-headers-helper 0.173.0`,
-  `codex-image-generation-extension 0.173.0`, `codex-install-context 0.173.0`, `codex-keyring-store 0.173.0`,
-  `codex-linux-sandbox 0.173.0`, `codex-login 0.173.0`, `codex-mcp 0.173.0`, `codex-mcp-extension 0.173.0`,
-  `codex-memories-extension 0.173.0`, `codex-memories-read 0.173.0`, `codex-memories-write 0.173.0`,
-  `codex-message-board 0.173.0`, `codex-message-board-mcp 0.173.0`, `codex-model-provider 0.173.0`,
-  `codex-model-provider-info 0.173.0`, `codex-models-manager 0.173.0`, `codex-multi-env-copy-file 0.173.0`,
-  `codex-mxc-sandbox 0.173.0`, `codex-network-proxy 0.173.0`, `codex-otel 0.173.0`, `codex-plugin 0.173.0`,
-  `codex-process-hardening 0.173.0`, `codex-prompts 0.173.0`, `codex-protocol 0.173.0`,
-  `codex-queue-extension 0.173.0`, `codex-response-debug-context 0.173.0`, `codex-rmcp-client 0.173.0`,
-  `codex-rollout 0.173.0`, `codex-rollout-trace 0.173.0`, `codex-runtime-agent-instance 0.173.0`,
-  `codex-sandboxing 0.173.0`, `codex-secrets 0.173.0`, `codex-shell-command 0.173.0`, `codex-skills 0.173.0`,
-  `codex-skills-extension 0.173.0`, `codex-state 0.173.0`, `codex-terminal-detection 0.173.0`,
-  `codex-thread-context-ids 0.173.0`, `codex-thread-store 0.173.0`, `codex-tools 0.173.0`, `codex-uds 0.173.0`,
-  `codex-user-input 0.173.0`, `codex-user-verification 0.173.0`, `codex-utils-absolute-path 0.173.0`,
-  `codex-utils-audio 0.173.0`, `codex-utils-cache 0.173.0`, `codex-utils-cli 0.173.0`,
-  `codex-utils-critical-path 0.173.0`, `codex-utils-git-discovery 0.173.0`, `codex-utils-head-tail-buffer 0.173.0`,
-  `codex-utils-home-dir 0.173.0`, `codex-utils-image 0.173.0`, `codex-utils-json-to-toml 0.173.0`,
-  `codex-utils-model-facing-id 0.173.0`, `codex-utils-output-truncation 0.173.0`, `codex-utils-path 0.173.0`,
-  `codex-utils-path-uri 0.173.0`, `codex-utils-plugins 0.173.0`, `codex-utils-process 0.173.0`,
-  `codex-utils-pty 0.173.0`, `codex-utils-redacted-string 0.173.0`, `codex-utils-rustls-provider 0.173.0`,
-  `codex-utils-stream-parser 0.173.0`, `codex-utils-string 0.173.0`, `codex-utils-template 0.173.0`,
-  `codex-web-search-extension 0.173.0`, `codex-websocket-auth 0.173.0`, `codex-websocket-client 0.173.0`,
-  `codex-windows-sandbox 0.173.0`, `codex-workload-identity 0.173.0`.
+- `codex-agent-graph-store 0.174.0`, `codex-agent-identity 0.174.0`, `codex-agent-message-board-client 0.174.0`,
+  `codex-agent-message-board-extension 0.174.0`, `codex-agent-message-board-host 0.174.0`,
+  `codex-agent-roles 0.174.0`, `codex-analytics 0.174.0`, `codex-api 0.174.0`, `codex-app-server 0.174.0`,
+  `codex-app-server-client 0.174.0`, `codex-app-server-daemon 0.174.0`, `codex-app-server-protocol 0.174.0`,
+  `codex-app-server-protocol-noop-macros 0.174.0`, `codex-app-server-remote-client 0.174.0`,
+  `codex-app-server-transport 0.174.0`, `codex-apply-patch 0.174.0`, `codex-arg0 0.174.0`,
+  `codex-async-utils 0.174.0`, `codex-attachment-store 0.174.0`, `codex-aws-auth 0.174.0`,
+  `codex-backend-client 0.174.0`, `codex-backend-openapi-models 0.174.0`, `codex-build-info 0.174.0`,
+  `codex-chatgpt 0.174.0`, `codex-client 0.174.0`, `codex-cloud-client 0.174.0`, `codex-cloud-config 0.174.0`,
+  `codex-code-mode 0.174.0`, `codex-code-mode-protocol 0.174.0`, `codex-collaboration-mode-templates 0.174.0`,
+  `codex-config 0.174.0`, `codex-connectors 0.174.0`, `codex-connectors-extension 0.174.0`,
+  `codex-context-fragments 0.174.0`, `codex-core 0.174.0`, `codex-core-plugin-common 0.174.0`,
+  `codex-core-plugins 0.174.0`, `codex-diagnostics 0.174.0`, `codex-direct-tool-timing 0.174.0`,
+  `codex-exec-server 0.174.0`, `codex-exec-server-protocol 0.174.0`, `codex-execpolicy 0.174.0`,
+  `codex-execpolicy-rules 0.174.0`, `codex-experimental-api-macros 0.174.0`, `codex-extension-api 0.174.0`,
+  `codex-extension-items 0.174.0`, `codex-external-agent-migration 0.174.0`, `codex-features 0.174.0`,
+  `codex-feedback 0.174.0`, `codex-file-search 0.174.0`, `codex-file-system 0.174.0`, `codex-file-watcher 0.174.0`,
+  `codex-git-attribution 0.174.0`, `codex-git-utils 0.174.0`, `codex-goal-extension 0.174.0`,
+  `codex-guardian-context 0.174.0`, `codex-guardian-reviewer 0.174.0`, `codex-guardian-v2 0.174.0`,
+  `codex-guardian-v3 0.174.0`, `codex-history 0.174.0`, `codex-history-notes-extension 0.174.0`, `codex-home 0.174.0`,
+  `codex-hooks 0.174.0`, `codex-http-client 0.174.0`, `codex-http-headers-helper 0.174.0`,
+  `codex-image-generation-extension 0.174.0`, `codex-install-context 0.174.0`, `codex-keyring-store 0.174.0`,
+  `codex-linux-sandbox 0.174.0`, `codex-login 0.174.0`, `codex-mcp 0.174.0`, `codex-mcp-extension 0.174.0`,
+  `codex-memories-extension 0.174.0`, `codex-memories-read 0.174.0`, `codex-memories-write 0.174.0`,
+  `codex-message-board 0.174.0`, `codex-message-board-mcp 0.174.0`, `codex-model-provider 0.174.0`,
+  `codex-model-provider-info 0.174.0`, `codex-models-manager 0.174.0`, `codex-multi-env-copy-file 0.174.0`,
+  `codex-mxc-sandbox 0.174.0`, `codex-network-policy-types 0.174.0`, `codex-network-proxy 0.174.0`,
+  `codex-otel 0.174.0`, `codex-plugin 0.174.0`, `codex-plugin-archive-verification 0.174.0`,
+  `codex-process-hardening 0.174.0`, `codex-prompts 0.174.0`, `codex-protocol 0.174.0`,
+  `codex-queue-extension 0.174.0`, `codex-response-debug-context 0.174.0`, `codex-rmcp-client 0.174.0`,
+  `codex-rollout 0.174.0`, `codex-rollout-trace 0.174.0`, `codex-runtime-agent-instance 0.174.0`,
+  `codex-sandboxing 0.174.0`, `codex-secrets 0.174.0`, `codex-shell-command 0.174.0`, `codex-skills 0.174.0`,
+  `codex-skills-extension 0.174.0`, `codex-state 0.174.0`, `codex-statsig 0.174.0`,
+  `codex-terminal-detection 0.174.0`, `codex-thread-context-ids 0.174.0`, `codex-thread-store 0.174.0`,
+  `codex-tool-call-id 0.174.0`, `codex-tools 0.174.0`, `codex-turn-milestones 0.174.0`, `codex-uds 0.174.0`,
+  `codex-user-input 0.174.0`, `codex-user-verification 0.174.0`, `codex-utils-absolute-path 0.174.0`,
+  `codex-utils-audio 0.174.0`, `codex-utils-cache 0.174.0`, `codex-utils-cached-str 0.174.0`,
+  `codex-utils-cli 0.174.0`, `codex-utils-critical-path 0.174.0`, `codex-utils-git-discovery 0.174.0`,
+  `codex-utils-head-tail-buffer 0.174.0`, `codex-utils-home-dir 0.174.0`, `codex-utils-image 0.174.0`,
+  `codex-utils-json-to-toml 0.174.0`, `codex-utils-model-facing-id 0.174.0`, `codex-utils-output-truncation 0.174.0`,
+  `codex-utils-path 0.174.0`, `codex-utils-path-uri 0.174.0`, `codex-utils-plugins 0.174.0`,
+  `codex-utils-process 0.174.0`, `codex-utils-pty 0.174.0`, `codex-utils-redacted-string 0.174.0`,
+  `codex-utils-rustls-provider 0.174.0`, `codex-utils-stream-parser 0.174.0`, `codex-utils-string 0.174.0`,
+  `codex-utils-template 0.174.0`, `codex-web-search-extension 0.174.0`, `codex-websocket-auth 0.174.0`,
+  `codex-websocket-client 0.174.0`, `codex-windows-sandbox 0.174.0`, `codex-workload-identity 0.174.0`.
 
 ### Registry packages
 
@@ -221,32 +224,33 @@ These additions resolve from the crates.io registry.
 - `managed 0.8.0`, `maplit 1.0.2`, `matchit 0.9.1`, `md-5 0.11.0`, `md5 0.8.0`, `memchr 2.8.1`, `memmap2 0.9.11`,
   `mime 0.3.17`, `mime_guess 2.0.5`, `miniz_oxide 0.8.9`, `mio 1.2.4`, `ml-kem 0.2.3`, `moka 0.12.13`,
   `moxcms 0.7.11`, `multimap 0.10.1`.
-- `native-tls 0.2.14`, `ndk-context 0.1.1`, `nibble_vec 0.1.0`, `nix 0.28.0`, `nix 0.29.0`, `nix 0.30.1`,
-  `nix 0.31.3`, `nom 8.0.0`, `nonempty 0.12.0`, `notify 8.2.0`, `notify-types 2.1.0`, `num-bigint 0.4.6`,
-  `num-integer 0.1.46`, `num-iter 0.1.45`, `num_threads 0.1.7`.
-- `oauth2 5.0.0`, `objc2 0.6.3`, `objc2-app-kit 0.3.2`, `objc2-cloud-kit 0.3.2`, `objc2-core-data 0.3.2`,
-  `objc2-core-foundation 0.3.2`, `objc2-core-graphics 0.3.2`, `objc2-core-image 0.3.2`, `objc2-core-location 0.3.2`,
-  `objc2-core-text 0.3.2`, `objc2-encode 4.1.0`, `objc2-foundation 0.3.2`, `objc2-io-surface 0.3.2`,
-  `objc2-local-authentication 0.3.2`, `objc2-quartz-core 0.3.2`, `objc2-security 0.3.2`, `objc2-ui-kit 0.3.2`,
-  `objc2-user-notifications 0.3.2`, `object 0.37.3`, `once_cell_polyfill 1.70.2`, `opaque-debug 0.3.1`,
-  `openssl 0.10.82`, `openssl-macros 0.1.1`, `openssl-probe 0.1.6`, `openssl-probe 0.2.1`,
-  `openssl-src 300.6.1+3.6.3`, `openssl-sys 0.9.118`, `opentelemetry 0.31.0`,
-  `opentelemetry-appender-tracing 0.31.1`, `opentelemetry-http 0.31.0`, `opentelemetry-otlp 0.31.0`,
-  `opentelemetry-proto 0.31.0`, `opentelemetry-semantic-conventions 0.31.0`, `opentelemetry_sdk 0.31.0`,
-  `option-ext 0.2.0`, `opusic-sys 0.7.5`, `ordered-stream 0.2.0`, `os_info 3.14.0`, `owo-colors 4.3.0`.
+- `native-tls 0.2.14`, `ndk-context 0.1.1`, `new_debug_unreachable 1.0.6`, `nibble_vec 0.1.0`, `nix 0.28.0`,
+  `nix 0.29.0`, `nix 0.30.1`, `nix 0.31.3`, `nom 8.0.0`, `nonempty 0.12.0`, `notify 8.2.0`, `notify-types 2.1.0`,
+  `num-bigint 0.4.6`, `num-integer 0.1.46`, `num-iter 0.1.45`, `num_threads 0.1.7`.
+- `oai-statsig-rust-client 0.1.1`, `oauth2 5.0.0`, `objc2 0.6.3`, `objc2-app-kit 0.3.2`, `objc2-cloud-kit 0.3.2`,
+  `objc2-core-data 0.3.2`, `objc2-core-foundation 0.3.2`, `objc2-core-graphics 0.3.2`, `objc2-core-image 0.3.2`,
+  `objc2-core-location 0.3.2`, `objc2-core-text 0.3.2`, `objc2-encode 4.1.0`, `objc2-foundation 0.3.2`,
+  `objc2-io-surface 0.3.2`, `objc2-local-authentication 0.3.2`, `objc2-quartz-core 0.3.2`, `objc2-security 0.3.2`,
+  `objc2-ui-kit 0.3.2`, `objc2-user-notifications 0.3.2`, `object 0.37.3`, `once_cell_polyfill 1.70.2`,
+  `opaque-debug 0.3.1`, `openssl 0.10.82`, `openssl-macros 0.1.1`, `openssl-probe 0.1.6`, `openssl-probe 0.2.1`,
+  `openssl-src 300.6.1+3.6.3`, `openssl-sys 0.9.118`, `opentelemetry 0.31.0`, `opentelemetry-appender-tracing 0.31.1`,
+  `opentelemetry-http 0.31.0`, `opentelemetry-otlp 0.31.0`, `opentelemetry-proto 0.31.0`,
+  `opentelemetry-semantic-conventions 0.31.0`, `opentelemetry_sdk 0.31.0`, `option-ext 0.2.0`, `opusic-sys 0.7.5`,
+  `ordered-stream 0.2.0`, `os_info 3.14.0`, `owo-colors 4.3.0`.
 - `p256 0.13.2`, `pagable 0.4.1`, `pagable_derive 0.4.1`, `paste 1.0.15`, `pastey 0.2.1`, `pathdiff 0.2.3`,
-  `pbkdf2 0.12.2`, `pbkdf2 0.13.0`, `pem-rfc7468 0.7.0`, `petgraph 0.8.3`, `pin-project 1.1.10`,
+  `pbkdf2 0.12.2`, `pbkdf2 0.13.0`, `pem-rfc7468 0.7.0`, `petgraph 0.8.3`, `phf_shared 0.14.0`, `pin-project 1.1.10`,
   `pin-project-internal 1.1.10`, `pin-project-lite 0.2.16`, `pin-utils 0.1.0`, `piper 0.2.4`, `pkcs8 0.10.2`,
   `pkg-config 0.3.32`, `png 0.18.1`, `polling 3.11.0`, `poly1305 0.8.0`, `polyval 0.6.2`, `portable-atomic 1.13.1`,
   `portable-atomic-util 0.2.5`, `portable-pty 0.9.0`, `postcard 1.1.3`, `potential_utf 0.1.4`, `powerfmt 0.2.0`,
-  `prettyplease 0.2.37`, `primeorder 0.13.6`, `proc-macro-crate 3.4.0`, `proc-macro-error-attr3 3.1.1`,
-  `proc-macro-error3 3.1.1`, `proc-macro2 1.0.106`, `process-wrap 10.0.0`, `prodash 31.0.1`, `proptest 1.9.0`,
-  `prost 0.14.3`, `prost-build 0.14.3`, `prost-derive 0.14.3`, `prost-types 0.14.3`, `protoc-bin-vendored 3.2.0`,
-  `protoc-bin-vendored-linux-aarch_64 3.2.0`, `protoc-bin-vendored-linux-ppcle_64 3.2.0`,
-  `protoc-bin-vendored-linux-s390_64 3.2.0`, `protoc-bin-vendored-linux-x86_32 3.2.0`,
-  `protoc-bin-vendored-linux-x86_64 3.2.0`, `protoc-bin-vendored-macos-aarch_64 3.2.0`,
-  `protoc-bin-vendored-macos-x86_64 3.2.0`, `protoc-bin-vendored-win32 3.2.0`, `psl 2.1.184`, `psl-types 2.0.11`,
-  `publicsuffix 2.3.0`, `pulldown-cmark 0.10.3`, `pxfm 0.1.27`.
+  `precomputed-hash 0.1.1`, `prettyplease 0.2.37`, `primeorder 0.13.6`, `proc-macro-crate 3.4.0`,
+  `proc-macro-error-attr3 3.1.1`, `proc-macro-error3 3.1.1`, `proc-macro2 1.0.106`, `process-wrap 10.0.0`,
+  `prodash 31.0.1`, `proptest 1.9.0`, `prost 0.14.3`, `prost-build 0.14.3`, `prost-derive 0.14.3`,
+  `prost-types 0.14.3`, `protoc-bin-vendored 3.2.0`, `protoc-bin-vendored-linux-aarch_64 3.2.0`,
+  `protoc-bin-vendored-linux-ppcle_64 3.2.0`, `protoc-bin-vendored-linux-s390_64 3.2.0`,
+  `protoc-bin-vendored-linux-x86_32 3.2.0`, `protoc-bin-vendored-linux-x86_64 3.2.0`,
+  `protoc-bin-vendored-macos-aarch_64 3.2.0`, `protoc-bin-vendored-macos-x86_64 3.2.0`,
+  `protoc-bin-vendored-win32 3.2.0`, `psl 2.1.184`, `psl-types 2.0.11`, `publicsuffix 2.3.0`, `pulldown-cmark 0.10.3`,
+  `pxfm 0.1.27`.
 - `quick-error 2.0.1`, `quick-xml 0.41.0`, `quickcheck 1.1.0`, `quinn 0.11.9`, `quote 1.0.45`.
 - `radix_trie 0.2.1`, `radix_trie 0.3.0`, `rama-core 0.3.0-alpha.4`, `rama-dns 0.3.0-alpha.4`,
   `rama-error 0.3.0-alpha.4`, `rama-http 0.3.0-alpha.4`, `rama-http-backend 0.3.0-alpha.4`,
@@ -275,15 +279,15 @@ These additions resolve from the crates.io registry.
   `serde_yaml 0.9.34+deprecated`, `serial2 0.2.33`, `sha1 0.10.6`, `sha1 0.11.0`, `sha1_smol 1.0.1`, `sha1dc 0.1.5`,
   `sha2 0.10.9`, `sha2 0.11.0`, `sha3 0.10.9`, `shared_library 0.1.9`, `shell-words 1.1.1`, `shlex 1.3.0`,
   `signal-hook 0.3.18`, `signature 2.2.0`, `simd-adler32 0.3.8`, `simd_cesu8 1.2.0`, `similar 2.7.0`,
-  `simple_asn1 0.6.4`, `smallvec 1.15.1`, `smol_str 0.3.5`, `smoltcp 0.14.0`, `socket2 0.5.10`, `socket2 0.6.3`,
-  `socks5-protocol 0.3.5`, `sorted_vector_map 0.2.1`, `spiffe 0.18.0`, `spin 0.9.8`, `spki 0.7.3`, `sqlx 0.9.0`,
-  `sqlx-macros 0.9.0`, `sqlx-macros-core 0.9.0`, `sqlx-mysql 0.9.0`, `sqlx-postgres 0.9.0`, `sse-stream 0.2.5`,
-  `starlark 0.14.2`, `starlark_derive 0.14.2`, `starlark_map 0.14.2`, `starlark_syntax 0.14.2`,
+  `simple_asn1 0.6.4`, `siphasher 1.0.4`, `smallvec 1.15.1`, `smol_str 0.3.5`, `smoltcp 0.14.0`, `socket2 0.5.10`,
+  `socket2 0.6.3`, `socks5-protocol 0.3.5`, `sorted_vector_map 0.2.1`, `spiffe 0.18.0`, `spin 0.9.8`, `spki 0.7.3`,
+  `sqlx 0.9.0`, `sqlx-macros 0.9.0`, `sqlx-macros-core 0.9.0`, `sqlx-mysql 0.9.0`, `sqlx-postgres 0.9.0`,
+  `sse-stream 0.2.5`, `starlark 0.14.2`, `starlark_derive 0.14.2`, `starlark_map 0.14.2`, `starlark_syntax 0.14.2`,
   `static_assertions 1.1.0`, `static_interner 0.1.2`, `stop-words 0.9.0`, `streaming-iterator 0.1.9`,
-  `stringprep 0.1.5`, `strong_hash 0.1.0`, `strong_hash_derive 0.1.0`, `strsim 0.10.0`, `strsim 0.11.1`,
-  `strum 0.27.2`, `strum_macros 0.27.2`, `strum_macros 0.28.0`, `supports-color 2.1.0`, `supports-color 3.0.2`,
-  `symphonia 0.6.0`, `symphonia-bundle-mp3 0.6.0`, `symphonia-common 0.6.0`, `symphonia-core 0.6.0`,
-  `symphonia-format-isomp4 0.6.0`, `symphonia-format-mkv 0.6.0`, `symphonia-format-ogg 0.6.0`,
+  `string_cache 0.11.0`, `stringprep 0.1.5`, `strong_hash 0.1.0`, `strong_hash_derive 0.1.0`, `strsim 0.10.0`,
+  `strsim 0.11.1`, `strum 0.27.2`, `strum_macros 0.27.2`, `strum_macros 0.28.0`, `supports-color 2.1.0`,
+  `supports-color 3.0.2`, `symphonia 0.6.0`, `symphonia-bundle-mp3 0.6.0`, `symphonia-common 0.6.0`,
+  `symphonia-core 0.6.0`, `symphonia-format-isomp4 0.6.0`, `symphonia-format-mkv 0.6.0`, `symphonia-format-ogg 0.6.0`,
   `symphonia-format-riff 0.6.0`, `symphonia-metadata 0.6.0`, `syn 1.0.109`, `syn 2.0.117`, `syn 3.0.3`,
   `sys-locale 0.3.2`, `system-configuration 0.7.0`, `system-configuration-sys 0.6.0`.
 - `tagptr 0.2.0`, `take_mut 0.2.2`, `tar 0.4.45`, `terminal_size 0.4.3`, `textwrap 0.11.0`, `thiserror 2.0.18`,
@@ -361,22 +365,23 @@ OpenSSL edits. Once Cargo has fetched the combined lock,
 `scripts/prepare-codex-embed-armv7.sh` makes its existing pagable and MXC
 compile fixes available through a private Cargo paths configuration. Pass the
 printed path as `ECHO_CODEX_EMBED_ARMV7_CONFIG` to
-`make build-echo ECHO_CARGO_FEATURES=echo-bridge/codex-embed`. The path
+`make build-echo`. The path
 overrides preserve the lock and apply only to this Android embedded build.
 The preparation helper stages them outside Echo's Cargo workspace so the MXC
 manifest inherits from its own workspace.
 
-On Linux, pass `ECHO_CARGO_FEATURES=echo-bridge/codex-embed` to `make lint`,
-`make test-unit`, and `make test-sim` to check the feature-enabled build with
-the existing suites. The default selection is feature-off. The targeted M2
-witness sets `ECHO_LAB_M2_CODEX_LAUNCH=embedded` to select the embedded
-transport. Unset selects the child. M2 simulation rejects other values.
+The bridge builds with embedded Codex by default and owns the only configured
+Codex generation. Existing launch and binary string keys warn once each during
+the compatibility release. The T3 M2 witness follows process creation through
+teardown with `ECHO_LAB_M2_TRACE_PROCESS=1`.
 
 ## Runtime boundary
 
 | Embedded preparation | Exact upstream anchor | Reason | Removal trigger |
 | --- | --- | --- | --- |
 | `codex-rs/core/src/tools/spec_plan.rs` | `register_code_mode_executors`' mode check immediately before `let mut code_mode_tool_names = BTreeMap::new();` | With `features.code_mode_host = false`, omit the generated `exec` and `wait` wrappers while preserving the model's mode and its remaining direct declarations. The standalone source does not receive this edit. | Upstream adds a supported wrapper-suppression option, or the facade accepts a per-thread `ToolPolicy`. |
+| Locked `os_info` Linux module | The `lsb_release`, bitness and architecture calls in `src/linux/mod.rs` | Linux platform metadata uses the existing release file reader, Rust's pointer width and the native `uname` syscall. The source cache verifies the registry checksum before applying the edit and Cargo keeps the locked graph. | Upstream provides a Linux platform probe that runs without child processes. |
+| Pending realtime startup during thread shutdown | `CodexThread::shutdown_and_wait` and the realtime start handler | Signal the thread's cancellation token before waiting on the submission queue. The existing cancellable provider setup unwinds so the thread can process shutdown and release its home. | Upstream thread shutdown cancels pending realtime setup before joining the session. |
 
 The child remains the default. The optional in-process app server uses the
 same bridge RPC lifecycle and an exclusive home lease for its generation.

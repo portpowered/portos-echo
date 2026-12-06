@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 1
+last modified: 2026, december, 5
 status: active; accepted bridge configuration reference
 ---
 
@@ -9,14 +9,18 @@ status: active; accepted bridge configuration reference
 
 Use the [quickstart](quickstart.md) for installation and the first sign-in.
 This reference describes accepted TOML from `echo-config` and the current Codex voice backend.
+No key chooses the Codex release: the repository's `codex.release` pins it for every build and test, and a
+scheduled pull request moves the pin when upstream publishes a newer stable release
+([plan section 3.3](program/plan.md#33-the-codex-app-server)).
 Parsing accepts some legacy fields that this backend does not use; those are identified below.
 Paths are literal: no tilde or environment expansion and no automatic credential discovery.
 
 ## Files, ownership and precedence
 
-The installer root is `/data/local/echo-bridge`. Root owns `bin/` (0755); its executables are 0755 and
+A release (format 2) install uses the root `/data/local/echo`; a fork-managed install uses `/data/local/echo-bridge`.
+Root owns `bin/` (0755); its executables are 0755 and
 `bin/cacert.pem` is 0644. The bridge runs as `nobody` (9999:9999), groups `3990,inet,input`.
-It and the child share that identity. Other processes using `nobody` share its filesystem privileges;
+Other processes using `nobody` share the bridge's filesystem privileges;
 this is not a dedicated per-agent sandbox. The screen app receives public state and pairing access, not raw tokens.
 
 | File or directory under the install root | Purpose and access |
@@ -24,7 +28,7 @@ this is not a dedicated per-agent sandbox. The screen app receives public state 
 | `private/bridge.toml` | Base config selected by `--config`; installer writes 0600 inside `private/` (0700), owned by the bridge user. No automatic search path. |
 | `home/` | Non-secret agent home (0700), distinct from Codex home. The installer seeds `prompts/voice.md` and `prompts/runner.md` (0600) only if absent. |
 | `home/settings.toml` | Sparse screen-owned overlay, private atomic writes (0600); never rewrites base. Optional when `[home]` exists. |
-| `private/codex-home/` | `codex.home`, created/required 0700. App server stores ChatGPT sign-in in `auth.json` (file credential store, private 0600). Home lease allows one supervisor. |
+| `private/codex-home/` | `codex.home`, created/required 0700. App server stores ChatGPT sign-in in `auth.json` (file credential store, private 0600) and, in both live modes, connection (MCP OAuth) tokens in `.credentials.json` (0600); the bridge sets `CODEX_HOME` to this directory ([Codex home](#codex-home-and-codex_home)). Home lease allows one supervisor. |
 | `private/live.json` | Nominated legacy Live credential path; current ChatGPT backend uses Codex home instead. In `api_key` mode the nominated file supplies the key; provision it privately, 0600. |
 | `private/portos/grant.json` | Port OS grant/DPoP state (0600 in 0700 state directory); grant owner rotates and persists it. Not ChatGPT credentials. |
 | `private/screen-pairing.txt` | Screen/control pairing credential, private 0600. Never embed it in a public guide or share a paired URL. |
@@ -33,28 +37,33 @@ this is not a dedicated per-agent sandbox. The screen app receives public state 
 | `private/last-good/` | Last-known-good copies of the boot state (0700, files 0600) the bridge writes after each ready; `current/` plus two dated generations. See [last-known-good state](#last-known-good-state-and-snapshots). |
 | `private/snapshots/` | Operator snapshots from `echo-bridge state snapshot`, same modes and layout. |
 | `private/bridge.run.lock` | Held by a running bridge; `state restore` refuses while it is held. |
-| `home/notes/` | Optional local notes exposed through the bridge's scoped home tools; keep credentials out. |
+| `home/notes/` | Household notes from before B6; kept in place and copied once into `home/workspace/notes/`, where Codex's file tools edit them. Keep credentials out. |
 | `home/skills/` | Optional owner skills exposed to the delegated runner through its `read_skill` tool. |
 
 For a manual host placement, nominate equivalent paths outside the repository and preserve the same private modes.
-The installer does not rewrite the old binary/CA paths in the Echo example; use the corrected `bin/` paths in
-the quickstart. It rejects unsafe paths and migrates retained private state to the fixed non-root owner.
+A release install maps the installer-owned `/data/local/echo-bridge` paths in your config to `/data/local/echo`.
+The fork-managed installer does not rewrite the old binary/CA paths in the Echo example; use the corrected `bin/`
+paths in the quickstart. It rejects unsafe paths and migrates retained private state to the fixed non-root owner.
 
 The base must validate first. If `[home]` is configured, `BridgeConfig::load_effective` then reads that home's
 optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leaves:
 
 - Voice and OpenAI use `voice.session_listen_enabled`, `voice.session_listen_seconds`,
-  `codex.voice`, `codex.web_search`, `codex.delegate_model`, `codex.delegate_effort` and `codex.delegate_speed`
+  `codex.web_search`, `codex.delegate_model`, `codex.delegate_effort` and `codex.delegate_speed`
   (a stored legacy `codex.delegate_fast` still loads; the next save writes `delegate_speed`).
+  A `codex.voice` an earlier release saved still loads and is ignored with one settings warning; the bridge
+  then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
 - Agent settings include `agent.daily_request_cap`
-  and the `notes` and `prompts` groups in `home.agent_tools`. An empty group list disables both groups.
+  and the `prompts` group in `home.agent_tools`. `notes` is still accepted but selects nothing since the notes
+  tools retired (B6). An empty group list disables the prompt tools.
 - Port OS permissions use `mcp.scopes` and the `allow_tools` list under `[[mcp.server]]`, bound to the configured
   Port OS server by its `name`. An empty tool list disables all Port OS tools.
 - Port OS endpoint Settings stores `portos_endpoint.enabled` and `portos_endpoint.device_name`.
-- Muse Settings stores an HTTPS origin and references to its private CA and credential files in `[muse]`.
+- Muse Settings stores nothing; it shows the link, tests it and unpairs it.
 - The root `screen_pack` selects installed screen packs.
-- Captions Settings stores `screen.captions` and `screen.caption_readings`; no other `[screen]` key is accepted.
+- Captions Settings stores `screen.captions` and `screen.caption_readings`; Clock Settings stores `screen.clock`.
+  No other `[screen]` key is accepted.
 
 Missing leaves retain base values. The Port OS server identity and URL are read-only in the panel.
 Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link either account, open the displayed
@@ -63,7 +72,8 @@ account's stored sign-in. OpenAI account changes wait for the current conversati
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
-and puts Template eyes first. Omitting `screen_pack` uses the installed template.
+and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
+then the built-in look.
 Unknown keys, bad types, unreadable/oversized files or invalid effective values reject the **whole overlay**;
 the validated base remains active. The startup warning appears on the paired screen and on stderr
 (`private/bridge.log` with the installer launcher). `private/bridge.trace` records `settings.ignored`.
@@ -123,7 +133,9 @@ after one refreshed retry, and 4409 stops. Snapshot replies are always inline ba
 with the capture time.
 
 Remote and wake sessions share one voice slot. A text start can speak a reply without opening
-device capture. Set `remote_mic = true` only for a Wyoming peer that acknowledges the correlated
+device capture. It answers with the session id and `THINKING` once its text is appended to the
+opened call, and returns `NOT_READY` if that takes 8 s, inside the gateway's 10 s reply window.
+Set `remote_mic = true` only for a Wyoming peer that acknowledges the correlated
 capture request. A mic-only start then waits up to two seconds for the peer and returns `NOT_READY`
 if it does not answer; without `remote_mic` it returns `NOT_SUPPORTED`. A text start that
 requests follow-up tries capture after its first reply has played. An explicit remote end cancels
@@ -140,10 +152,10 @@ route exists, is sent again once the route is found. Each route read-back is tra
 
 Port OS speaker commands request absolute volume, a relative change from the last reported volume,
 or output mute. They are synchronous: the bridge acks every one, even when the caller does not wait,
-with one report carrying the frame's id as `requestId` and no other reply. After sending the change
+with one attribute report whose `correlationToken` is the frame's id. After sending the change
 it waits up to 3 s from receipt for the speaker state the device reports, and the ack carries that
-state as `speaker` (`volume` and `muted`) with `sampledAtMs`. Otherwise the ack carries `error`
-instead of `speaker`: `INVALID_REQUEST` for a bad body; `NOT_SUPPORTED` when the device reports no
+state as the `volume` and `muted` attributes with their sample time. Otherwise the ack is an
+`error-dispatch` with the reason code: `INVALID_REQUEST` for a bad body; `NOT_SUPPORTED` when the device reports no
 speaker state (a hassmic older than the fork's speaker-state change, portpowered/echo-dot-assist#13,
 applies neither and reports neither), and for a relative change with no reported base volume;
 `NOT_READY` when no voice session holds a speaker link, the
@@ -153,7 +165,7 @@ waiting (fire-and-forget, or past Port OS's 60 s) Port OS still applies the stat
 delivery `outcome` (`answered`, `not_waiting` or `expired`), its `code` (`OK` or the refusal) and
 `http_status` (404 for `not_waiting`). A command that reaches no device is also traced as
 `endpoint.speaker_dropped` with a fixed `reason` (`volume_unknown`, `no_speaker_link` or `busy`).
-The audit row's code is the ack's. Speaker state reports without `requestId` stay plain state.
+The audit row's code is the ack's. Speaker state reports without a correlation token stay plain state.
 Volume and output mute are unknown until the device reports them. Microphone privacy continues to
 control the assistant's muted state independently.
 
@@ -175,18 +187,77 @@ returns `CAMERA_BUSY`. The settings trace records each stream change as `endpoin
 `session` (`attached` or `detached`) and the fixed reason of the latest refused attach in
 `refused` (`forbidden`, `unauthorized` or `conflict`).
 
+The Echo is a generic Port OS Device route (design `docs/design/2026-12-05-endpoint-commands.md`).
+After pairing, the bridge declares the route once: a `route-discovery-report` on `POST /messages`
+with an `Idempotency-Key`. The route's id and `externalId` are the pairing deviceId, its profile is
+the generic `device`, its type `VOICE_ASSISTANT`, and it names its interfaces by canonical id at
+version 1.0 (`speaker`, `snapshot`, `assistant-session`, `generative-ui` and `facial-expression`
+with a screen, and `connectivity`). Only `generative-ui` (the screen, at arm's length) and
+`facial-expression` (the faces the active screen pack draws) carry a configuration. It sends the
+declaration again only when it changes, and keeps the hash of the accepted one in
+`portos-endpoint/route.json` next to `registration.json`. Each command is answered with its
+interface's declared response (or `control-routes-provider/error-dispatch`) carrying
+`context.correlationToken`, the frame's id. State goes out as uncorrelated attribute reports, and a
+session's end as `assistant-session/session-ended`.
+
+An Echo paired for the retired echo-show plugin is migrated on start: the bridge copies
+`portos-endpoint/registration.json` to `registration.echo-show.json` (never deleted), clears the
+installation but keeps its deviceId, and shows **Link** until the owner approves a fresh sign-in.
+The same sign-in cannot pair the new route. To roll back, reinstall the previous bundle and
+restore the state snapshot taken before the install.
+
+The screen's surfaces and faces can be driven over the gateway without a voice turn. A headless
+bridge refuses these commands `NOT_READY`:
+
+- `generative-ui/show-surface` `{surfaceId, a2ui}` replaces the open surface. `a2ui` starts with its
+  one `createSurface`, then `updateComponents` and `updateDataModel` items, all for `surfaceId`.
+- `generative-ui/update-surface` `{surfaceId, a2ui}` carries only `updateComponents` and
+  `updateDataModel`.
+- `generative-ui/close-surface` `{surfaceId}` deletes the surface; the face returns.
+- `generative-ui/get-surface` `{surfaceId?}` reads the open surface back.
+- `generative-ui/get-components` `{}` answers every component descriptor of the catalogs; the
+  declaration lists only their names.
+- `facial-expression/show-expression` `{expression, durationMs?}` shows a face (`HAPPY`, `SAD`,
+  `ANGRY`, `SURPRISED`, `LAUGHING`, `LOVE`, `CONFUSED`, `SLEEPY`, `WINK`, `THINKING`) for 500 to
+  8000 ms, 4000 by default. `NEUTRAL` ends the face early and returns to the live assistant state.
+
+The four surface commands answer `get-surface-response` `{surfaceId, visible, sequence, components,
+dataModel?, display}`: the surface the command left (a close answers the closed id with `visible`
+false and no components; with nothing open `surfaceId` is null and `sequence` 0). `show-expression`
+answers a correlated attribute report `expression` `{"value": ...}`. When a face a command showed
+times out, the bridge sends an uncorrelated attribute report `expression` `{"value": "NEUTRAL"}`.
+Refusals carry the bridge's reason `code`, mapped to a dispatch `type` and `family` by one table:
+`INVALID_REQUEST` (with the refused field's JSON Pointer as `message`, such as
+`/a2ui/1/updateComponents/components/2`, where the check knows it), `NOT_FOUND` for a surface that
+is not open, `NOT_SUPPORTED` for a face the active pack does not draw, `BUSY` while a card or mute
+holds the face, and `NOT_READY` without a screen.
+
+Surface commands run `screen_render` and `screen_close`, and a face runs `show_emotion`, so their
+trace rows (`a2ui.tool`, `a2ui.surface`, `a2ui.sent`, `emotion.shown`, `emotion.skipped`,
+`emotion.cleared`) and what the page shows match a voice turn's. Every command is audited as
+`endpoint.command` with its name and code, and each declaration as `endpoint.declared` with its
+`outcome` (`accepted`, `unchanged`, `refused`, `unsaved`, `unrouted` or `expired`).
+
 To downgrade, remove this section from the base file and Settings overlay.
 
 ### Muse
 
-In the paired Muse section, enter the bridge origin, the CA as base64-encoded DER and the Muse service
-credential. Saving a new origin requires both private inputs. At the same origin, leave a private input blank
-to preserve it. Settings stores the inputs in owner-only files under `home/muse/` and returns only the accepted
-origin and connection status. Test connection checks the saved origin once with an authenticated request
-and submits no task. Changes apply after the idle restart. Clear Muse immediately withdraws `ask_muse`
-even if replacement fails, and saves `[muse] enabled = false` to mask any inherited base connection.
-To restore a prior connection, stop the bridge and restore its overlay and matching files together.
-Before downgrading to a bridge without Muse Settings support, remove the overlay's `[muse]` section.
+The bridge is the Muse gadget ([ADR 0048](adr/0048-muse-link-in-process.md)). Set `[muse] state_dir` to a
+private directory, pair once with the upstream Muse gadget service on any Linux machine, then stop the bridge and
+import that service's `pairing.json`:
+
+```sh
+echo-bridge import-muse --config <bridge.toml> --path <pairing.json>
+```
+
+The import writes `<state_dir>/pairing.json` with owner-only permissions. Delete the source copy and stop the
+upstream service afterwards; one pairing must not run in two places. Restart the bridge; `ask_muse` is offered
+once the link starts. The SDK token stays with the upstream pairing and never reaches the bridge.
+
+In Settings, the Muse section shows whether Muse is paired and connected. Test connection waits for the link
+to settle and submits no task. Unpair Muse withdraws `ask_muse` at once and removes the pairing; pair and import
+again to restore it. Settings accepts no URL, CA or credential. A Settings overlay `[muse]` section from an
+earlier release is ignored.
 
 Prompts are separate UTF-8 files, not TOML keys: `prompts/voice.md` guides the conversation and
 `prompts/runner.md` guides delegated turns. Reloads apply at new call/thread boundaries, not mid-turn.
@@ -216,6 +287,39 @@ back to an older bridge binary.
 The encoded catalog may use up to half of the Codex RPC frame (512 KiB). The rest is available for the
 runner prompt, settings, and tool declarations. An oversized selection reports `codex.skills` at startup.
 
+### Faces
+
+When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
+`show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
+`angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy`, `wink` or `thinking`. It also takes an optional
+`duration_ms`, which defaults to 4000 and is clamped to 500–8000. The active pack's emote of that name
+plays to its peak and holds it for the whole duration, then plays back to rest. Speaking, thinking and
+the other states the call moves through wait under the face, and the latest one shows when it ends. Mute,
+OpenAI recovery, a card, an error, an approval, a setup screen or a fresh wake ends the face at once. There
+are no text faces. When the active pack has no emote of that
+name, or no page has loaded a pack yet, the screen keeps the pack's normal face. The result is then
+`{"skipped": name, "reason": "no_art"}`. While the screen is muted or a card is up, it is the same with
+`"reason": "screen_busy"`. A skip is not an error, so the call goes on.
+
+An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
+face writes one `emotion.shown` trace row carrying `name`, the `duration_ms` it shows for, and the
+`requested_ms` the call asked for (null when it named none and got the default). Each skipped face writes one
+`emotion.skipped` row carrying only `name` and `reason`. What the page then puts on screen is in the
+`screen.stage` rows (see [screen packs](screen-packs.md#stage-reports)). The Live voice has no function tools at the
+pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
+the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
+place of speaking. The voice keeps how long the user asked for in its hand-off, and the runner passes it as
+`duration_ms`. A headless bridge offers no faces.
+
+While the runner works on a handed-off request, the screen shows the active pack's `thinking` state
+(owner, 2026-12-04). It is the existing Thinking presentation, not a separate face. The page draws it only
+once the work has lasted 400 ms, so quick work never flickers it. The pack's `enter` clip eases into it,
+its loop holds while the work runs, and its `exit` clip eases back out when the reply starts or the run
+ends. A pack without a `thinking` state keeps its idle face. While a picture, video, map or other agent
+surface is open, the screen stays as it is. A `show_emotion` face shown during the work wins, and Thinking
+comes back when it ends. Each start and end writes one `emotion.auto` trace row carrying only
+`"name": "thinking"` and `on` (`true` or `false`).
+
 ## Voice agent access and what it may do
 
 The `chatgpt` voice path and the delegated Codex runner use the **same app-server ChatGPT sign-in**, kept in
@@ -229,9 +333,11 @@ The repository has no established subscription-tier guarantee for Live. Third-pa
 terms and account entitlement remain open under [plan section 4.5](program/plan.md#45-risks-the-operator-accepts-with-the-chatgpt-mode).
 Do not assume that a particular paid plan, API subscription or a working Codex login guarantees Live eligibility.
 The pinned server owns its realtime model; `codex.delegate_model` chooses the runner model, not the voice model.
-Unset, the runner uses `gpt-6.1-sol`. gpt-6.2-* models currently refuse the direct `web.run` that search needs.
+Unset, the runner uses `gpt-6.2-sol` (owner, 2026-12-05). Search works with it because the embedded Codex source
+leaves `literature_search_query` out of a direct `web.run` declaration; the backend refuses that field there.
 
-`codex.delegate_speed` chooses the runner's service tier: `standard` (default), `fast` or `ultrafast`.
+`codex.delegate_speed` chooses the runner's service tier: `ultrafast` (default), `fast` or `standard`.
+An explicit value in `bridge.toml` or a saved Settings value always wins over the default.
 In paired Settings, open OpenAI, choose **Delegated speed**, and choose **Save settings**. Wait for
 Settings to report that the saved values are active. The next runner thread starts with the saved tier.
 The bridge sends it as `thread/start` `serviceTier`: a present null for standard (which also clears a tier the
@@ -240,9 +346,10 @@ The Live voice uses its own start parameters.
 
 - **Fast** requests priority processing. The pin's bundled catalog advertises priority for `gpt-6-astra`,
   `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5`.
-- **Ultrafast** needs a runner model whose catalog lists the tier: `gpt-6-astra` or `gpt-6.1-sol`
-  (also `gpt-6.2-astra` and `gpt-6.2-sol`, which currently refuse search) and the app server's
-  `ultrafast_mode` feature, which is on by default. It costs about six times the standard API price;
+- **Ultrafast** needs a runner model whose catalog lists the tier. The catalog lists it for `gpt-6.2-sol`
+  only, the default runner model. It also needs the app server's `ultrafast_mode` feature, which is on by
+  default. A model response reports `service_tier` as `default` even then, so it cannot confirm the tier.
+  It costs about six times the standard API price;
   ChatGPT plans meter it at higher multipliers. The bridge does not refuse other models.
 
 The provider controls eligibility, cost and speed. When the model or account cannot use the requested tier, the
@@ -266,7 +373,7 @@ for a browser-capable host. `api_key` is an alternate credential mode: the bridg
 mode. Never put a key or token in TOML, prompt text or command-line arguments.
 
 With an OpenAI API key, voice and delegated runner usage is billed to that key at API token rates, not to a ChatGPT
-plan. The Ultrafast speed tier (`codex.delegate_speed`) needs the runner model `gpt-6-astra` or `gpt-6.1-sol` and is
+plan. The Ultrafast speed tier (`codex.delegate_speed`, the default) needs the runner model `gpt-6.2-sol` and is
 billed at API rates, about six times the standard rate.
 
 To install in this mode, set `[live] mode = "api_key"` and keep `live.credential_file` a plain file directly in
@@ -302,7 +409,31 @@ recover a missing one: run the installer with `--openai-api-key-file` instead.
 Keep `live.credential_file` in a private location outside both app-server homes. ChatGPT keeps its
 sign-in in `<codex.home>/auth.json`. For example, with `codex.home = "/srv/echo/private/codex-home"`,
 API-key mode uses `/srv/echo/private/codex-home-api-key`. Each home keeps its own model cache, logs
-database and working directory.
+database and working directory. Connection tokens are the exception: both modes keep them in
+`<codex.home>/.credentials.json` (see [Codex home](#codex-home-and-codex_home)).
+
+### Codex home and `CODEX_HOME`
+
+Embedded Codex reads two things from the process environment rather than from the home it is configured
+with: its MCP OAuth token store, `$CODEX_HOME/.credentials.json`, with that store's lock files, and the
+`CODEX_CA_CERTIFICATE` trust bundle. Without `CODEX_HOME` Codex falls back to `~/.codex`, which on the Echo is
+not the bridge's private home and on a PC is the operator's own Codex home. The contract:
+
+- `CODEX_HOME` is exactly `codex.home`, in both live modes. API-key mode runs the app server in the
+  `-api-key` sibling (that suffix is the bridge's, not Codex's), but its connection tokens stay in
+  `codex.home`, so switching modes keeps connections.
+- The bridge sets it itself. Before the voice runtime, the last-known-good boot repair and the operator's
+  `status` and ChatGPT `signin` start Codex, a process whose `CODEX_HOME` or `CODEX_CA_CERTIFICATE` differs
+  from the config re-executes its own image once with both set (same PID, arguments and stdin; no child
+  process). A value already in the environment is replaced. Launchers do not need to set it.
+- Connect, disconnect (`disconnect_service` removes the server's entries), sign-in cleanup and the
+  last-known-good `mcp_credentials` item all use `<codex.home>/.credentials.json`.
+- A `codex.home` whose parent directory does not exist is left unset; the supervisor refuses such a home
+  anyway (`codex.home: private ownership unavailable`).
+- Upgrading on the Echo: builds before this contract let Codex write tokens to the bridge user's
+  `~/.codex/.credentials.json`. At startup, if that file exists and `codex.home` exists without one, the
+  bridge moves it in (0600) once and prints `connection tokens moved into codex.home`. On a PC nothing is
+  moved: `~/.codex` there belongs to the operator's own Codex, so sign in to the connection again instead.
 
 To switch modes, stop the bridge, change `live.mode`, and start it again. On ChatGPT startup the bridge
 removes the app-server copy of the API key from the sibling's `auth.json`, if present. The nominated key
@@ -326,8 +457,9 @@ owner to revoke its grant; it does not remove the ChatGPT login.
 
 The voice model answers conversation, explanations and general knowledge directly. It delegates when a request
 needs an effect or unavailable live/personal data. The runner gets bridge-declared tools, with native shell,
-unified execution and independent Codex MCP discovery disabled. Provider-backed read-only web search is the sole
-exception: `codex.web_search` defaults to `live`, accepts `cached` or `disabled`, and adds no local authority.
+unified execution and independent Codex MCP discovery disabled; the user's [connections](#connections) are the
+only MCP servers in Codex's config. Provider-backed read-only web search is the other exception:
+`codex.web_search` defaults to `live`, accepts `cached` or `disabled`, and adds no local authority.
 Conventional models use hosted search; native Responses Lite models use the pin's provider-backed `web.run`,
 which runs behind `exec` and so is unavailable on the Echo until `codex-code-mode-host` is built for it.
 Cached sets `external_web_access` false for both forms; disabled omits search.
@@ -336,7 +468,7 @@ guide behavior; allowlists and caps enforce the available effect surface.
 
 For each MCP server, `allow_tools` names exact permitted tools; an empty list exposes none. Discovered tools
 are filtered before exposure. The bridge executes effects, not the remote voice service. Local home tool groups
-are controlled separately by `home.agent_tools`; notes/prompts access does not grant arbitrary host filesystem
+are controlled separately by `home.agent_tools`; prompts access does not grant arbitrary host filesystem
 or shell access. Disable groups you do not need.
 
 The screen supports approve/deny for supported tool approval requests; denial/cancellation does not authorize
@@ -363,6 +495,77 @@ Settings > Accounts > Port OS advises relinking when the current grant uses the 
 installation set `mcp.client_id` to that client, remove the line and restart the bridge before relinking. The
 existing grant keeps its original client until you approve a replacement link or remove the link.
 
+### Connections
+
+Connections are the services the runner reaches through Codex's MCP client, set up by voice ("connect Notion",
+"connect Gmail", "connect Port OS") with a QR code on the home screen and the last step on a phone. See the
+[connections design](design/2026-12-02-mcp-connections.md) and [architecture](architecture.md#connections). Three
+sources sit behind the same six runner tools:
+
+- `chatgpt`: the connectors linked to the Echo's ChatGPT account. They need ChatGPT sign-in: `features.apps` is
+  on only with `live.mode = "chatgpt"`, so in API-key mode this source lists nothing. The phone that scans the QR
+  must use the same ChatGPT account as the Echo. Linking happens in ChatGPT; the Echo keeps only its own settings.
+- `device`: the shipped catalog (`notion` today) and MCP URLs the user names, signed in on the phone through the
+  Echo's HTTPS callback on port 8765. The phone must be on the Echo's Wi-Fi and accepts one certificate warning.
+- `portos`: the existing Port OS device-code link. Nothing about it is written to Codex's config.
+
+Base `bridge.toml` keeps the optional `[connections]` table (`codex_callback_port`, `login_timeout_secs`). The
+home `settings.toml` overlay keeps the saved list as `[[connections]]` entries; the tools write it, and a change
+takes effect at the next call or, through a tool, at once, with no restart:
+
+```toml
+[[connections]]
+name = "notion"              # a catalog name: no url
+
+[[connections]]
+name = "docs"                # a user connection
+url = "https://mcp.example.test/mcp"
+approval = "read_only"
+
+[[connections]]
+source = "chatgpt"
+name = "connector_example"   # the ChatGPT app id
+display_name = "Gmail"       # the connector's runtimeName
+enabled = false              # off on the Echo; still linked in ChatGPT
+approval = "approve"
+```
+
+A ChatGPT entry carries `name` (the app id), `display_name`, `enabled` and `approval`, and must have no `url`.
+A device entry may carry `source = "device"`; any saved device entry pins its service to the Echo's own sign-in,
+even one ChatGPT's directory also offers.
+
+The bridge writes Codex's config itself; never edit these keys by hand. At each call's start, and after each tool
+that changes the list, it sends one `config/batchWrite` and then `config/mcpServer/reload`:
+
+| Codex key | Written as |
+| --- | --- |
+| `mcp_servers.<name>` | Each saved device entry: `url`, `default_tools_approval_mode` (`approve`, or `writes` for `read_only`), and `scopes`, `enabled_tools` and `oauth.client_id` when the catalog has them. Replaced whole; empty when none is saved |
+| `mcp_oauth_credentials_store` | `"file"`: tokens in `<codex.home>/.credentials.json` ([Codex home](#codex-home-and-codex_home)) |
+| `mcp_oauth_callback_port` | `connections.codex_callback_port` (default `8766`), Codex's own loopback listener |
+| `mcp_oauth_callback_url` | `https://<echo-wifi-ipv4>:8765/callback`, only while a device sign-in waits |
+| `apps.<id>` | ChatGPT mode only: each saved ChatGPT entry's `enabled` and `default_tools_approval_mode`. Replaced whole |
+
+The embedded launch adds, in ChatGPT mode only, `features.apps = true` and
+`apps._default.default_tools_approval_mode = "approve"`, so every linked connector's tools run without asking.
+API-key mode keeps `features.apps = false`. Plugins, skill search and remote control stay off in both modes.
+
+Each delegated thread declares its connection namespaces direct in
+`features.code_mode.direct_only_tool_namespaces`, after `web` and `functions`: `mcp__<name>` for every catalog and
+saved device name, and `mcp__codex_apps__<runtimeName>` for the curated connectors (Gmail, Google Calendar, Google
+Drive, Notion), the saved enabled ones and those `app/installed` reports. The match is exact, so a connector
+linked mid-call outside that set gets its tools only from the next call. With ChatGPT sign-in the call's start
+writes one `call.apps_declared` trace row: `apps` lists the declared connector namespaces once each, names only and
+spelled as the runner's tool rows spell them (`gmail`, `microsoft_outlook_email`), at most 64, and `count` the total.
+
+A service the user names picks the connector. The bridge's own session guidance, which joins any admitted prompt
+file, tells the voice to delegate a sentence naming an app or service in the user's exact words ("Check my Outlook"
+stays Outlook, not "email"), and the runner to use only that service's tools and to say it is not connected, rather
+than answer from another service, when none of its tools is available.
+
+Disconnecting a device connection removes its entry and its tokens. Disconnecting a ChatGPT connector only turns it
+off on the Echo (`enabled = false`); it stays linked in ChatGPT until it is removed in ChatGPT's settings. The
+approval modes are `approve` (default) and `read_only`; an "ask me first" mode is not built.
+
 ## Configuration reference
 
 Each row is a canonical accepted full path used by the docs gate, derived from production `Fields` decoders,
@@ -373,21 +576,22 @@ Defaults are decoder defaults, **not** necessarily the installed example values.
 In the last column, **restart / no** means restart after a base edit and no screen editor.
 **boundary / yes** means the screen can save an overlay and apply it at the safe boundary described above;
 a manual base edit still needs reload/restart. **restart / yes** means the screen can save an overlay that applies
-when the bridge restarts at the next idle boundary. Prompt editing is independent of these rows.
+when the bridge restarts at the next idle boundary. **at once / yes** means the screen can save an overlay that
+applies at once, with no restart. Prompt editing is independent of these rows.
 
 | Key | Meaning, default or required status, allowed values | Apply / screen |
 | --- | --- | --- |
 | `wake_earcon` | Wake sound; boolean, default true. | restart / no |
 | `home` | Optional agent-home table; absent disables home-backed settings/tools/prompts. | restart / no |
 | `home.dir` | Required when home present; nonempty absolute directory path. | restart / no |
-| `home.agent_tools` | Default true (notes and prompts); false or [] disables, or array containing unique `notes` and/or `prompts`. | boundary / yes |
+| `home.agent_tools` | Default true (prompts); false or [] disables, or array containing unique `notes` and/or `prompts`. `notes` selects nothing since B6. | boundary / yes |
 | `echo` | Required Wyoming table. | restart / no |
 | `echo.host` | Required string host; use literal loopback on device. No additional hostname validation in decoder. | restart / no |
 | `echo.wyoming_port` | Port integer 1–65535, default 16700. | restart / no |
 | `live` | Required credential/Live policy table. | restart / no |
 | `live.mode` | `chatgpt` (default) or `api_key`. `api_key` skips ChatGPT sign-in; usage is billed to the key at API rates. | restart / no |
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
-| `live.voice` | Optional legacy voice fallback when codex.voice absent; pinned voice list below. | restart / no |
+| `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
 | `voice.session_listen_enabled` | Boolean, default true; keep listening after reply. | boundary / yes |
@@ -404,11 +608,10 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `agent.backend` | Removed. Delete this key and configure the optional `[muse]` table to enable Muse. | rejected |
 | `agent.daily_request_cap` | Unsigned 64-bit integer, default 500; UTC-day delegated-request cap. Overlay must also fit signed TOML integer. | boundary / yes |
 | `agent.model` | Optional nonblank runner-model alias, lowest precedence. | restart / no |
-| `muse` | Optional connection for the Codex voice tool `ask_muse`. The bridge advertises it after loading a usable CA and credential. Tasks use the remaining Wyoming run time. | restart / yes |
-| `muse.url` | Required HTTPS origin without credentials, query, fragment or non-root path; optional valid u16 port. | restart / yes |
-| `muse.ca_file` | Required nonblank literal CA path. | restart / no |
-| `muse.credential_file` | Required nonblank literal credential path. | restart / no |
-| `muse.enabled` | Settings overlay only. A lone `false` masks the base Muse connection and immediately withdraws the tool. | withdraw immediately / yes |
+| `muse` | Optional in-process Muse link for the Codex voice tool `ask_muse`. The bridge advertises the tool while the imported pairing is in use. Tasks use the remaining Wyoming run time. | restart / no |
+| `muse.state_dir` | Required absolute path of the private directory holding `pairing.json` and `tasks.json`. Without it Muse stays off with a warning. | restart / no |
+| `muse.ca_file` | Optional nonblank PEM roots for the Muse API and VM. Default: `codex.ca_file`, then the system roots. | restart / no |
+| `muse.url`, `muse.credential_file` | Retired with the separate Muse daemon; loaded with a warning and ignored. | ignored |
 | `mcp` | Required server/grant table. | restart / no |
 | `mcp.state_dir` | Optional nonempty path; runtime Port OS requires private state outside a repository, no parent traversal. | restart / no |
 | `mcp.client_id` | Optional override for an already registered public client. Omit it to register this Echo when you link Port OS. Accepts nonblank text without control characters. | restart / no |
@@ -431,79 +634,121 @@ when the bridge restarts at the next idle boundary. Prompt editing is independen
 | `camera` | Optional camera table for snapshots from the native Echo screen app. | see individual keys |
 | `camera.enabled` | Boolean, default true on Android and false on Linux. Linux always reports the production camera as unavailable. | restart / no |
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
+| `connections` | Optional table for connection sign-ins (user MCP servers; see the [connections design](design/2026-12-02-mcp-connections.md)). Unknown keys are rejected. In `settings.toml` the same name is the `[[connections]]` list below, not this table. | restart / no |
+| `connections.codex_callback_port` | Integer 1024 to 65535, default `8766`: the loopback port of the app server's own OAuth listener. Never `8765`, the phone-facing callback port. | restart / no |
+| `connections.login_timeout_secs` | Integer 30 to 600, default `300`: how long a connection sign-in waits for the phone. | restart / no |
+| `connections[]` (`settings.toml` only) | The saved connections, in order. Each entry has `name` (`^[a-z][a-z0-9_]{0,31}$`, unique, never `portos` or the Port OS server's name), an optional `url` (HTTPS without credentials or fragment, at most 512 bytes; omitted for a catalog name such as `notion`, required otherwise) and an optional `approval` (`approve`, the default, or `read_only`). An entry with `source = "device"` pins its service to the Echo's own sign-in. An entry with `source = "chatgpt"` holds the Echo's settings for one ChatGPT connector (ChatGPT sign-in only): `name` is the connector's app id (letters, digits, `_` or `-`, at most 128 bytes), `display_name` its name (1 to 64 characters), optional `enabled` (`false` turns it off on the Echo only) and optional `approval`; it takes no `url`. A change needs no restart; each call reads the list again. | next call / no |
 | `screen` | Required screen transport table. | restart / no |
 | `screen.listen` | Socket address; decoder defaults to all IPv4 interfaces on port 16900. Runtime device config must use 127.0.0.1:16900. | restart / no |
 | `screen.pairing_token_file` | Required literal private token-file path. | restart / no |
-| `screen.packs` | Optional pinned screen archive list, default `[]`; each entry has exactly HTTPS `url` and 64-hex `sha256`. Requires home when nonempty; background installation uses only `codex.ca_file` roots. See [screen packs](screen-packs.md). | restart / no |
+| `screen.packs` | Optional pinned screen archive list, default `[]`; each entry has exactly HTTPS `url` and 64-hex `sha256`. Requires home when nonempty; background installation uses only `codex.ca_file` roots. See the [installation guide](create-screen-pack.md#3-install-the-pack). | restart / no |
 | `screen.mouth_delay_ms` | Integer 0 to 1000, default `40`: milliseconds from a reply frame's place in the Echo's queue until the page should start drawing it (the Echo's output latency, measured at about 85 ms, less the page's drawing time of about 35 ms, with the picture left about 15 ms early). Lip-sync samples are stamped this far after the hand-off. Raise it when the mouth leads the voice, lower it when the mouth trails. See [screen packs](screen-packs.md). | restart / no |
 | `screen.captions` | Boolean, default `true`: show the agent's speech in a strip at the bottom of the screen, timed to the audio like lip sync. `false` sends no caption events. Caption text never reaches the trace. See [captions](design/2026-12-02-agent-captions.md). | restart / yes |
 | `screen.caption_readings` | `"auto"` (default) or `"off"`: whether Chinese, Japanese and Korean captions carry ruby readings (pinyin, hiragana, Revised Romanization). | restart / yes |
+| `screen.clock` | Boolean, default `true`: show the clock and the date, on every screen pack and on the page without one. `false` shows neither, in any state (handy for recordings); the screen server marks every frame with `hide_clock` and republishes the current one at once. | at once / yes |
 | `screen.caption_linger_ms` | Integer 0 to 60000, default `2500`: how long the last caption stays after the reply's audio ends. A barge-in cut, mute, run end or a screen that hides the face clears it at once. | restart / no |
 | `screen.surface_idle_seconds` | Integer 1 to 4294967295, default `300`: an agent screen surface (A2UI) that nobody touched for this many seconds is closed and the face returns. A tap, a gallery move or a page action counts as a touch. | restart / no |
 | `maps` | Optional table: Google Maps for the screen's `Map` component and the runner's `maps_route` tool (design 2026-12-02-a2ui-screen.md, 4.2 and 4.4). Absent or without a key, neither is offered, the screen skill does not mention maps and a `Map` render is refused. | restart / no |
 | `maps.google_api_key` | Optional string of letters, digits, `-` and `_`, at most 128: a Google Maps Platform key with the Maps JavaScript API and the Routes API enabled. Keep it in `private/bridge.toml` only. The bridge sends it to the Routes API in the `X-Goog-Api-Key` header, never in a URL, and to the paired screen page only through the token-checked `/a2ui/settings` endpoint, which loads the Maps JavaScript API with it. It is never traced, logged or shown in a diagnostic. Restrict the key to those two APIs; a referrer restriction does not work because the screen page sends no referrer. Empty means no key. | restart / no |
 | `maps.home` | Optional string, at most 200 bytes without control characters: where `maps_route` starts when the user names no origin, as `"lat,lng"` (for example `"52.52,13.40"`) or an address. Never traced. | restart / no |
 | `maps.routes_url` | Optional origin, default `"https://routes.googleapis.com"`: the Routes API origin `maps_route` calls. `https:` anywhere, `http:` only on a loopback address, which is for tests with a fake Routes server. | restart / no |
-| `screen_pack` | Sparse settings.toml root only: omitted chooses highest installed template, empty string disables packs, exact local name or name@version selects installed data. Never triggers a voice restart. | selection save / no |
+| `screen_pack` | Sparse settings.toml root only: omitted prefers newest installed default, then legacy template, empty string disables packs, exact local name or name@version selects installed data. Never triggers a voice restart. | selection save / no |
 | `audit` | Required audit table. | restart / no |
 | `audit.log_dir` | Required literal directory path; runtime creates private audit files. | restart / no |
 | `trace` | Optional private trace table. Omission or an empty table uses defaults. | restart / no |
 | `trace.payloads` | Boolean, default `true`; `false` disables task/request/response/answer capture while retaining lifecycle metadata. Credentials and account/installation identifiers are redacted; captured objects are capped at 64 KiB. Invalid types and unknown trace keys fail offline with sanitized diagnostics. | restart / no |
 | `trace.max_file_mib` | Positive integer per file, default 16 MiB. Its byte equivalent must fit in an unsigned 64-bit integer. The bridge keeps up to two rotated files. | restart / no |
-| `chatgpt_auth` | Optional legacy endpoint table, all defaults from config_auth.rs; current app-server ChatGPT path owns its own endpoints and ignores these overrides. | restart / no |
-| `chatgpt_auth.issuer` | Default `https://auth.openai.com`; safe endpoint URL as below. | restart / no |
-| `chatgpt_auth.client_id` | Default `app_EMoamEEZ73f0CkXaXp7hrann` (public Codex OAuth client); nonblank text, no controls. Not an account identifier or secret. | restart / no |
-| `chatgpt_auth.scopes` | Default `openid profile email offline_access`; nonblank text, no controls. | restart / no |
-| `chatgpt_auth.usercode_endpoint` | Default `https://auth.openai.com/api/accounts/deviceauth/usercode`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.device_token_endpoint` | Default `https://auth.openai.com/api/accounts/deviceauth/token`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.token_endpoint` | Default `https://auth.openai.com/oauth/token`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.authorization_endpoint` | Default `https://auth.openai.com/oauth/authorize`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.verification_url` | Default `https://auth.openai.com/codex/device`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.device_redirect_uri` | Default `https://auth.openai.com/deviceauth/callback`; safe endpoint URL. | restart / no |
-| `chatgpt_auth.browser_redirect_uri` | Default `http://localhost:1455/auth/callback`; HTTP loopback (`localhost` or literal IPv4 loopback), path exactly /auth/callback. | restart / no |
+| `chatgpt_auth` | Deprecated and ignored: a loader warns `chatgpt_auth: deprecated and ignored` and discards the table. The embedded Codex owner signs in with its own endpoints. Secret-named keys inside it are still rejected. | restart / no |
 | `codex` | Optional app-server table in decoder; current voice runtime requires home. | restart / no |
-| `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. | restart / no |
-| `codex.binary` | Default unset (pinned host helper resolves multi-tool); if set absolute path. Device must name installed standalone app server. | restart / no |
-| `codex.launch` | `subcommand` default (`app-server --listen stdio://`), `standalone` (`--listen stdio://`, requires binary), or `embedded` (requires a build with `codex-embed`, uses the private home in the bridge process). | restart / no |
-| `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. Child launches receive it as `SSL_CERT_FILE`. For embedded launch, set `CODEX_CA_CERTIFICATE` to the same path in the bridge launch environment. | restart / no |
+| `codex.home` | Default unset; absolute private directory, required at runtime, mode exactly 0700. API-key mode uses a sibling named with the `-api-key` suffix. The bridge sets `CODEX_HOME` to this directory in both modes, so connection tokens live here ([Codex home](#codex-home-and-codex_home)). | restart / no |
+| `codex.ca_file` | Default unset. An absolute PEM path adds trust roots for bridge Port OS OAuth/MCP. The bridge applies it as `CODEX_CA_CERTIFICATE` before embedded Codex starts. An unset path leaves the launch environment's trust configuration in effect. | restart / no |
 | `codex.web_search` | `live` default (also with table/key omitted), `cached` or `disabled`. Provider-backed search only (hosted or native `web.run`); all other tool restrictions stay intact. Invalid type/value: `codex.web_search: invalid type or value`, exit 2 before runtime effects. Set disabled and restart to turn off; remove key before restoring an older binary. | boundary / yes |
-| `codex.voice` | Default unset; overrides live.voice. `default` omits outgoing field; other choices below, nonblank. | boundary / yes |
+| `codex.voice` | Deprecated and ignored, any value or type: loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `codex.model` | Optional nonblank legacy runner-model alias; overrides agent.model. | restart / no |
-| `codex.delegate_model` | Optional nonblank runner model; overrides both older model keys. Unset everywhere, the bridge selects `gpt-6.1-sol`. An empty screen override selects that default even when a legacy model key is set. gpt-6.2-* models currently refuse the direct `web.run` that search needs (HTTP 400, decision 2026-11-21), so every delegated turn fails with them while search is on. | boundary / yes |
+| `codex.delegate_model` | Optional nonblank runner model; overrides both older model keys. Unset everywhere, the bridge selects `gpt-6.2-sol` (owner, 2026-12-05). An empty screen override selects that default even when a legacy model key is set. Search works with gpt-6.2-* because the embedded Codex source leaves `literature_search_query` out of the direct `web.run` (third_party/codex/patches/0004). | boundary / yes |
 | `codex.delegate_effort` | Optional nonempty string sent to runner; decoder imposes no enum, pinned app server validates supported effort. | boundary / yes |
-| `codex.delegate_speed` | `standard` default, `fast` (priority) or `ultrafast`. Ultrafast needs `gpt-6-astra` or `gpt-6.1-sol` and costs more; an unsupported tier is served as standard and traced as `call.service_tier_downgraded`. Invalid type/value: `codex.delegate_speed: invalid type or value`. | boundary / yes |
+| `codex.delegate_speed` | `ultrafast` default, `fast` (priority) or `standard`. Ultrafast is listed for `gpt-6.2-sol` only and costs more; an unsupported tier is served as standard and traced as `call.service_tier_downgraded`. Invalid type/value: `codex.delegate_speed: invalid type or value`. | boundary / yes |
 | `codex.delegate_fast` | Legacy boolean read when `delegate_speed` is absent: true is `fast`, false is `standard`. Both set to different tiers: `codex.delegate_speed: conflicts with codex.delegate_fast; remove delegate_fast`. Settings no longer writes it. | boundary / yes |
 | `codex.time_zone` | Default unset; IANA-name syntax (nonempty slash components using ASCII letters/digits/underscore/plus/minus). Not a lookup validating that zone exists. | restart / no |
 | `codex.skills` | Default []; ordered list of distinct owner skill names under `home.dir/skills`. Nonempty requires the configured Codex client runner and agent home. | restart / no |
+| `codex.exec` | Unset: Codex's shell, file and image (`view_image`) tools stay off. Set, the delegated thread runs them in the `echo-bridge exec` role ([ADR 0049](adr/0049-b2-exec-role.md)), as the `shell` uid inside the workspace, under the external sandbox policy with network on. Requires `codex.home` and `[home]`. The Echo example sets it, and `echo-bridge install` and updates append it to an installed config that has no `[codex.exec]`, leaving every other line as it was. A handback to the legacy layout drops it. | restart / no |
+| `codex.exec.enabled` | Default true. `false` turns the tools off and keeps them off across updates; the other keys may then be omitted. Otherwise all three keys below are required. | restart / no |
+| `codex.exec.listen` | Loopback address with a nonzero port the exec role serves and the core connects to. | restart / no |
+| `codex.exec.token_file` | Absolute path of the 64-hex capability token the core presents. On the Echo exactly `<root>/private/exec-token.txt`; boot creates it (0600) when missing. The exec role sees only its SHA-256. | restart / no |
+| `codex.exec.workspace` | Absolute working directory for the tools. On the Echo exactly `<root>/home/workspace`; boot creates it 0700 for the exec uid and sets the home to 0710. An update's handback leaves it behind. | restart / no |
 
-On builds with `codex-embed`, `echo-bridge codex tools --json` prints the model-facing tool declarations
-for the default Echo policy as a JSON array. The command takes no configuration input and runs no turn.
+Codex runs inside the bridge. For one release, existing string values for `codex.launch` and
+`codex.binary` still load and each present key emits one deprecation warning. Remove those keys
+when updating the config.
+
+The bridge starts embedded Codex with a fixed set of off switches that `bridge.toml` cannot change: plugins,
+apps, remote models, model discovery, analytics, feedback, the update check and the tools the Echo does not
+use yet ([codex_routes.rs](../crates/echo-bridge/src/bridge_operator/codex_routes.rs) `restrictions`); the
+exec role lifts the shell pair. Codex
+`rust-v0.174.0` added automatic model discovery for API-key providers on an `https` base URL: it requests
+`{base_url}/models` before the first turn. The bridge sets `features.api_key_model_discovery = false`, so
+Codex uses its bundled model list and sends no such request, as on 0.173.
+
+`echo-bridge codex tools --json` prints the model-facing tool declarations
+for the default Echo policy as a JSON array: the Echo example's settings, with the exec role's environment
+registered but never connected. The command takes no configuration input and runs no turn.
 
 Set `codex.time_zone` to the operator's IANA time zone for time answers.
 Run `adb shell getprop persist.sys.timezone` to see the device zone.
 
-Safe legacy endpoint URLs use HTTPS or literal IPv4 loopback HTTP, with no inline credentials, query or fragment.
-Defaults are independent constants: changing issuer alone does not derive new defaults for other endpoints.
-The public client defaults are defined in
-[config_auth.rs](../crates/echo-config/src/config_auth.rs) and [lib.rs](../crates/echo-config/src/lib.rs).
+A `[chatgpt_auth]` table is no longer decoded: the config loads with one warning and the table is ignored.
+The old sign-in crates are deleted; only the table's old field names remain in
+[chatgpt_auth.rs](../crates/echo-config/src/chatgpt_auth.rs), so a secret-shaped key under it is still refused.
 
-Realtime voices: `default` plus every voice the running Codex app server lists for the realtime version the bridge
-sends (`v3`). The bridge reads that list after sign-in, so Settings follows the bundled Codex release; `miko`,
-`himari`, `hanul` and `leher` are among the 26 voices `rust-v0.171.0` lists. Until the list has been read, Settings
-offers `arbor`, `breeze`, `cove`, `ember`, `juniper`, `maple`, `sol`, `spruce` and `vale`. Settings refuses to save a
-voice that is not listed. A configured voice absent from the app server's usable list is left out of the call,
-with one line on stderr, and the app server's default voice speaks. The v2-only voices earlier builds offered (`alloy`,
-`ash`, `ballad`, `cedar`, `coral`, `echo`, `sage`, `shimmer`, `verse`) still load from an existing `bridge.toml` or
-`settings.toml`, as `default` with one settings warning; they are never offered or saved.
-Offline, only the shape of a voice name is checked: lowercase ASCII letters, at most 32.
-`live.voice` is a legacy fallback; use `codex.voice` for the screen editor.
+### Call voice
 
-In `private/bridge.trace`, `call.realtime_start_sent` records `voice` as the name sent in
-`thread/realtime/start`, or `"omitted"` when the request leaves the choice to the server. `voice_listed`
-is `true` for a named match, `false` for a miss or default selection with a usable V3 list, and `null`
-when no usable V3 list was returned. When a usable list rejects a named voice, `call.voice_dropped`
-records `configured_voice` and `listed_count` before the start marker. These events describe the request
-that left the bridge.
+The call speaks with the voice saved in the signed-in ChatGPT account (owner decisions, 2026-12-04). The bridge
+sends no `voice` in `thread/realtime/start`; Codex `rust-v0.174.0` and later ignore a per-call voice. Change the
+voice in Settings or in ChatGPT; the next call uses it. In API-key mode the app server chooses the voice.
+
+Settings shows the account's voice as **ChatGPT voice**, with one line under it: "This is your ChatGPT voice.
+Changing it here changes it in ChatGPT everywhere." The bridge reads the voice and its choices with the app
+server's `account/voiceSettings/read` when Settings opens (at most once every 30 seconds) and writes a pick with
+`account/voiceSettings/write` only when a Settings save carries a different voice. It never writes the voice at
+boot, from `bridge.toml` or `settings.toml`, on migration or on reconnect. Reads and writes wait for the
+conversation to end: a pick made during a call is refused with
+`codex.voice: the voice can change between conversations; try again`, and a pick also ends a follow-up window
+that is still open.
+
+Existing configurations still boot. Each line below goes to stderr once at startup and appears in Settings
+warnings:
+
+- `codex.voice` in `bridge.toml`, of any value or type: `codex.voice: ignored; the ChatGPT account's voice applies`.
+- `live.voice` other than `default` beside `codex.home`:
+  `live.voice: ignored; the ChatGPT account's voice applies`.
+- `codex.voice` in `settings.toml`: `settings.toml: ignored codex.voice; the ChatGPT account's voice applies`.
+  The loader never writes. At that boot the Settings host removes `codex.voice` from `settings.toml` with the
+  same atomic, owner-only replacement as a Settings save, keeps every other setting (formatting and comments
+  are not kept) and drops a `[codex]` table it leaves empty. The next boot neither warns nor writes. A
+  `settings.toml` the loader refuses, or a symlink, is left as it is. Removing the stored value never writes
+  the account's voice. `live.voice` in `bridge.toml` is not touched; the legacy direct Live path still reads it.
+
+The Settings wire carries the account's voice in `codex.voice` and its choices in `allowed_voices`; the
+current voice is always among them. While the voice cannot be read (signed out, API-key mode, or the app server
+refused) the bridge reports `default` and `["default"]`, and the screen shows the row as unavailable. A save of
+`default` is a no-op. A save of another voice is refused, and nothing else in that save is applied, when:
+
+- the voice cannot be read: `codex.voice: the ChatGPT account's voice is unavailable; sign in to ChatGPT and
+  open Settings again`;
+- it is not one of the account's voices: `codex.voice: not one of the ChatGPT account's voices`;
+- a conversation holds the app server: `codex.voice: the voice can change between conversations; try again`;
+- ChatGPT refuses it or does not answer within 4 seconds: `codex.voice: ChatGPT did not accept the voice
+  change`.
+
+Without a voice owner (the Settings host alone, as in tests) only `default` is accepted, with
+`codex.voice: the ChatGPT account's voice applies; only default is accepted`.
+
+In `private/bridge.trace`, `call.realtime_start_sent` records `voice_source` as `"account"`: the request that
+left the bridge named no voice. `voice_settings.read` records `outcome` (`ok` with the `listed` count, or
+`failed` with a `reason` of `refused`, `timeout`, `unavailable` or `malformed`); `voice_settings.write` records
+`outcome`, the chosen `voice` name and, when it failed, the `reason`. Neither records an account id or token.
+`settings.voice_removed` records, once and with no value, that boot removed a stored `codex.voice` from
+`settings.toml`.
 
 ## Private trace files
 
@@ -544,8 +789,9 @@ holds the image in memory and the full request expires after three seconds.
 ## Last-known-good state and snapshots
 
 After each ready, the bridge copies its boot state into `private/last-good/current/`: `bridge.toml`,
-`launch.sh`, the screen pairing file, `codex-home/auth.json` and `installation_id`,
-the `live.credential_file` (API-key mode only), and `home/settings.toml` and `home/prompts/`. It writes only when
+`launch.sh`, the screen pairing file, `codex-home/auth.json` and `installation_id`, the connection tokens in
+`codex-home/.credentials.json` (the `CODEX_HOME` file, in both live modes), the `live.credential_file`
+(API-key mode only), and `home/settings.toml` and `home/prompts/`. It writes only when
 something changed, atomically, keeps the two previous sets as dated generations, and copies `auth.json` again
 after an account read in which the app server refreshed it. It copies the Port OS grant after approved pairing
 and each successful rotation. A broken `bridge.toml` or overlay and a refused ChatGPT sign-in can recover from

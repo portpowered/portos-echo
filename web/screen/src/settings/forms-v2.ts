@@ -1,4 +1,4 @@
-import { groups, readingModes, searchModes, speeds } from "./api-v2";
+import { readingModes, searchModes, shownGroups, speeds } from "./api-v2";
 import { actions, element, field } from "./forms";
 import type { Save, Track } from "./forms";
 import type { PatchV2, SnapshotV2 } from "./api";
@@ -61,7 +61,7 @@ export function openAIOptions(settings: SnapshotV2["settings"]) {
     const speedHint = element("p", SPEED_HINT);
     speedHint.className = "settings-hint";
     const local =
-        home && choices("Local agent tools", groups, home.agent_tools);
+        home && choices("Local agent tools", shownGroups, home.agent_tools);
     return {
         rows: [
             field("Web search", search),
@@ -152,7 +152,7 @@ const CAPTIONS_HINT =
 
 // The agent's speech captions, when the bridge reports them. Only the leaves
 // the operator changed are sent; an accepted save becomes the new baseline.
-export function captionsSection(
+function captionsSection(
     settings: SnapshotV2["settings"],
     save: Save<PatchV2>,
     track: Track,
@@ -179,8 +179,8 @@ export function captionsSection(
         hint,
         actions(element("button", "Save captions")),
     );
-    function edits(): NonNullable<PatchV2["screen"]> {
-        const patch: NonNullable<PatchV2["screen"]> = {};
+    function edits(): ScreenPatch {
+        const patch: ScreenPatch = {};
         if (shown.checked !== saved.captions) patch.captions = shown.checked;
         const mode = readingModes.find((mode) => mode === readings.value);
         if (mode && mode !== saved.caption_readings)
@@ -201,4 +201,54 @@ export function captionsSection(
     });
     track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
     return [wrap("Captions", form)];
+}
+
+type ScreenPatch = NonNullable<PatchV2["screen"]>;
+const CLOCK_HINT =
+    "Turn the clock and date off for recordings. The screen changes at once.";
+
+// The clock and date, shown on every screen unless the operator turned them
+// off. The bridge applies a save at once, with no restart.
+function clockSection(
+    settings: SnapshotV2["settings"],
+    save: Save<PatchV2>,
+    track: Track,
+    wrap: (title: string, body: HTMLElement) => HTMLElement,
+) {
+    if (!settings.screen) return [];
+    const saved = { ...settings.screen };
+    const form = element("form");
+    const shown = element("input");
+    shown.type = "checkbox";
+    shown.checked = saved.clock;
+    const hint = element("p", CLOCK_HINT);
+    hint.className = "settings-hint";
+    form.append(
+        field("Show clock and date", shown),
+        hint,
+        actions(element("button", "Save clock")),
+    );
+    const edits = (): ScreenPatch =>
+        shown.checked === saved.clock ? {} : { clock: shown.checked };
+    async function submit() {
+        const patch = edits();
+        const accepted = await save(
+            Object.keys(patch).length ? { screen: patch } : {},
+        );
+        if (accepted) Object.assign(saved, patch);
+        return accepted;
+    }
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void submit();
+    });
+    track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
+    return [wrap("Clock", form)];
+}
+
+// The screen's own options: captions, then the clock.
+export function screenSections(
+    ...section: Parameters<typeof captionsSection>
+): HTMLElement[] {
+    return [...captionsSection(...section), ...clockSection(...section)];
 }

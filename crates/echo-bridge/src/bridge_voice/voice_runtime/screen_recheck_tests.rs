@@ -1,0 +1,127 @@
+//! T3: paired relink and the independent account read after successful sign-in.
+use super::super::test_observers::{Screen, screen_address, screen_state, screen_stream};
+use super::startup_transport::{CODE, VERIFY};
+use super::*;
+use std::time::UNIX_EPOCH;
+
+const EPOCH: u64 = 1_800_000_000;
+
+#[tokio::test(start_paused = true)]
+async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() {
+    let _clock = Clock::hold();
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path().join("codex-home");
+    let fixture = Fixture {
+        trace: directory.path().join("trace"),
+        observer: Observer::default(),
+        backend: Backend::new(Reply::SignInWithoutAccount),
+    };
+    let owner = Configured::from_effective(
+        startup(directory.path(), &home),
+        fixture.trace.clone(),
+        ([127, 0, 0, 1], 0).into(),
+    )
+    .unwrap();
+    let (stop, stopping) = oneshot::channel();
+    let run = owner.execute_with_settings(
+        FakeConnector::new(fixture.observer.clone()),
+        async || -> Result<echo_media::Peer, Error> { unreachable!("signed-out voice never wakes") },
+        vec![],
+        async { stopping.await.unwrap() },
+    );
+    let anchor = Some((UNIX_EPOCH + Duration::from_secs(EPOCH), tokio::time::Instant::now()));
+    let work = fixture.backend.scope(crate::bridge_time::SIM_TIME.scope(anchor, run));
+    let inspect = async {
+        observe_recheck(&fixture).await;
+        stop.send(()).unwrap();
+    };
+    let (result, ()) = Box::pin(async { tokio::join!(work, inspect) }).await;
+    assert!(matches!(result, Err(Error::Authorization)));
+    assert_eq!(fixture.backend.started.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.backend.joined.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.observer.commands(), []);
+    let mut owner = SupervisorConfig::new(home);
+    owner.home_mode = HomeMode::Chatgpt;
+    let lease = LocalHome::reserve(&owner).unwrap();
+    assert!(!lease.path().join("auth.json").exists());
+    let rows = fixture.rows();
+    assert_eq!(count(&rows, "bridge.ready"), 0);
+    let completed: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "auth.signin_completed")
+        .collect();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0]["reason"], Value::Null);
+    let trace = std::fs::read_to_string(&fixture.trace).unwrap();
+    assert!(!trace.contains(CODE));
+    assert!(!trace.contains(VERIFY));
+    assert_presentation_released(&rows);
+}
+
+fn startup(root: &Path, home: &Path) -> echo_config::EffectiveConfig {
+    let mut config = config(root, home);
+    let dir = root.join("agent-home");
+    std::fs::create_dir(&dir).unwrap();
+    config.home = Some(echo_config::HomeConfig {
+        dir,
+        agent_tools: echo_config::AgentTools::default(),
+    });
+    echo_config::EffectiveConfig {
+        base: config.clone(),
+        config,
+        overlay: echo_config::SettingsOverlay::default(),
+        warning: None,
+        deprecations: Vec::new(),
+    }
+}
+
+async fn observe_recheck(fixture: &Fixture) {
+    let address = screen_address(&fixture.trace, 0).await;
+    let mut screen = screen_stream(address).await;
+    expect_relink(&mut screen, "Relink to sign in to ChatGPT.").await;
+    let mut url = reqwest::Url::parse("http://127.0.0.1/actions?token=synthetic-screen-pair").unwrap();
+    url.set_port(Some(address.port())).unwrap();
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(url)
+        .json(&json!({"action":"relink"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    expect_signin(&mut screen).await;
+    assert_eq!(fixture.backend.login_requests.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.health().await["relink_required"], true);
+    fixture.backend.complete_login.notify_one();
+    expect_relink(&mut screen, "ChatGPT still needs sign-in. Relink to try again.").await;
+    assert_eq!(fixture.health().await["relink_required"], true);
+}
+
+async fn expect_signin(screen: &mut Screen) {
+    let mut state = loop {
+        let state = screen_state(screen).await;
+        if state["state"] == "open_ai_signin" {
+            break state;
+        }
+    };
+    let attempt = state["attempt_id"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("attempt-1-")
+        .unwrap();
+    assert_eq!(attempt.len(), 16);
+    assert!(attempt.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    state["attempt_id"] = json!("attempt-1");
+    assert_eq!(
+        state,
+        json!({"state":"open_ai_signin","attempt_id":"attempt-1","user_code":CODE,
+        "verification_uri":VERIFY,"expires_at_unix":EPOCH + 300,"muted":false})
+    );
+}
+
+async fn expect_relink(screen: &mut Screen, message: &str) {
+    let expected = json!({"state":"open_ai_relink","message":message,"starting":false,"muted":false});
+    while screen_state(screen).await != expected {}
+}

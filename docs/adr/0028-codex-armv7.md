@@ -1,11 +1,16 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 21
-status: proposed; Android build evidence pending
+last modified: 2026, december, 3
+status: superseded by in-process Codex (B1); the standalone build is retired
 ---
 
 # Codex Android ARM build
+
+> **Retired (B1 story 003, 2026-12-03).** Codex now runs inside `echo-bridge`, and releases ship no
+> `codex-app-server`. `scripts/build-codex-armv7.sh` and `make build-codex-armv7` are gone, and the ARMv7
+> workflow builds and inspects `echo-bridge` alone. The pagable layout patch below still applies to the embedded
+> build through `scripts/prepare-codex-embed-armv7.sh`. The rest of this record is history.
 
 The owner's W2d decision authorizes building OpenAI Codex for the W4 deployment.
 No release is pinned (owner, 2026-11-21): the build takes the newest stable
@@ -20,6 +25,11 @@ This target builds the standalone
 The [research brief](../spikes/codex-app-server.md) describes an older main;
 the selected release wins. The Android
 helper selects Rust 1.100.0 and NDK 27.3.13750724, API 24.
+
+**Pinned again (owner, 2026-12-04).** [codex.release](../../codex.release) now names
+the exact release, its commit and its published digests, and the build takes that
+release. `.github/workflows/codex-bump.yml` proposes newer releases as a pull
+request. The no-pin wording above is history.
 
 ## Source preparation
 

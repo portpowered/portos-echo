@@ -2,9 +2,24 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+/// echo-bridge owns the sim fixtures; `cargo build -p echo-bridge --bins` puts them beside echo-lab.
+pub static SIM_SCRIPT: LazyLock<String> = LazyLock::new(|| bridge_fixture("echo-lab-sim-script"));
+pub static SIM_BRIDGE: LazyLock<String> = LazyLock::new(|| bridge_fixture("echo-lab-sim-bridge"));
+
+fn bridge_fixture(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_BIN_EXE_echo-lab"))
+        .with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        path.is_file(),
+        "{} is missing; run cargo build -p echo-bridge --bins --locked",
+        path.display()
+    );
+    path.to_str().unwrap().to_owned()
+}
 mod cli_owner;
 mod duplex;
 mod emotion;
@@ -44,7 +59,7 @@ impl Session {
         let mut command = Command::new(cli_owner::cli(&self.0));
         command
             .current_dir(&self.0)
-            .args(["run", "--python", env!("CARGO_BIN_EXE_echo-lab-sim-script")])
+            .args(["run", "--python", SIM_SCRIPT.as_str()])
             .env(
                 "ECHO_LAB_TEST_HOST_DIRECTORY",
                 std::path::Path::new(self.1.python())
@@ -88,7 +103,7 @@ impl Session {
                 "--out",
                 "artifacts",
                 "--python",
-                env!("CARGO_BIN_EXE_echo-lab-sim-script"),
+                SIM_SCRIPT.as_str(),
             ])
             .env("ECHO_LAB_TEST_RUNTIME_OWNERS", self.0.join("runtime-owners.json"))
             .env(
@@ -142,9 +157,7 @@ impl Session {
 
     pub fn script(&self, script: &Value) -> Output {
         fs::write(self.0.join("script.json"), script.to_string()).unwrap();
-        self.command(env!("CARGO_BIN_EXE_echo-lab-sim-script"))
-            .output()
-            .unwrap()
+        self.command(SIM_SCRIPT.as_str()).output().unwrap()
     }
 
     pub fn report(&self) -> Value {

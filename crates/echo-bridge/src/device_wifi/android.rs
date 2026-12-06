@@ -1,28 +1,45 @@
-use super::wire::{self, Error, RESULT_LIMIT, Reading, Request};
+use super::{
+    helper_dir::{self, HelperDir},
+    status_cache::StatusCache,
+    wire::{self, Error, RESULT_LIMIT, Reading, Request},
+};
 use echo_device::wifi::{self, Join, Status};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     ffi::OsStr,
-    fs::{self, DirBuilder, OpenOptions},
     io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
-    os::{
-        fd::OwnedFd,
-        unix::{
-            fs::{DirBuilderExt, OpenOptionsExt},
-            net::UnixStream,
-        },
-    },
-    path::{Path, PathBuf},
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{Mutex, Once},
     time::Duration,
 };
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+static SWEEP: Once = Once::new();
+static STATUS: Mutex<StatusCache> = Mutex::new(StatusCache::EMPTY);
 
+/// Run one request; the caller holds the radio lock, so the cache is uncontended.
 pub(super) fn operate(socket: &Path, request: Request) -> Result<Vec<u8>, Error> {
+    let mut cache = STATUS.lock().map_err(|_| Error::Unavailable)?;
+    match request {
+        Request::Status => (),
+        Request::Scan => return exchange(socket, request),
+        Request::Join { .. } | Request::Forget { .. } => {
+            cache.clear();
+            return exchange(socket, request);
+        }
+    }
+    if let Some(reply) = cache.get((super::HANDLER.monotonic)()) {
+        return Ok(reply);
+    }
+    let reply = exchange(socket, request)?;
+    cache.store((super::HANDLER.monotonic)(), reply.clone());
+    Ok(reply)
+}
+
+fn exchange(socket: &Path, request: Request) -> Result<Vec<u8>, Error> {
     let op = request.operation();
     let mut radio = Radio::start(socket, matches!(request, Request::Join { .. })).map_err(|_| Error::Unavailable)?;
     if let Request::Join { ssid, password } = request {
@@ -47,19 +64,28 @@ pub(super) fn operate(socket: &Path, request: Request) -> Result<Vec<u8>, Error>
 
 struct Radio {
     pipe: BufReader<UnixStream>,
-    _dex: Helper,
+    _dex: HelperDir,
 }
 
 impl Radio {
     fn start(socket: &Path, join: bool) -> io::Result<Self> {
-        let dex = Helper::new(socket.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let parent = socket.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        SWEEP.call_once(|| {
+            // Earlier bridge processes may have left helper dirs; removing
+            // thousands of them must not delay this first request.
+            let parent = parent.to_owned();
+            let _ = std::thread::Builder::new()
+                .name("wifi-sweep".into())
+                .spawn(move || helper_dir::sweep(&parent, std::process::id()));
+        });
+        let dex = HelperDir::create(parent, echo_device::WIFI_DEX)?;
         let (local, child) = UnixStream::pair()?;
         local.set_read_timeout(Some(Duration::from_secs(if join { 62 } else { 9 })))?;
         local.set_write_timeout(Some(Duration::from_secs(1)))?;
         // The native satellite ignores SIGCHLD and the kernel reaps its children.
         // The helper watchdog closes this private pipe if a framework call hangs.
         Command::new("/system/bin/app_process")
-            .env("CLASSPATH", dex.path())
+            .env("CLASSPATH", dex.dex())
             .args(["/", "EchoWifi"])
             .args(join.then_some(OsStr::new("join")))
             .stdin(Stdio::from(OwnedFd::from(child.try_clone()?)))
@@ -112,34 +138,5 @@ fn as_status(reading: Reading) -> Option<Status> {
     match reading.project() {
         Reading::Status { ssid, reachable } => Some(Status { ssid, reachable }),
         Reading::Scan { .. } => None,
-    }
-}
-
-struct Helper(PathBuf);
-
-impl Helper {
-    fn new(parent: &Path) -> io::Result<Self> {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(".wifi-{}-{id}", std::process::id()));
-        DirBuilder::new().mode(0o700).create(&path)?;
-        let helper = Self(path);
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o400)
-            .open(helper.path())?
-            .write_all(echo_device::WIFI_DEX)?;
-        Ok(helper)
-    }
-
-    fn path(&self) -> PathBuf {
-        self.0.join("helper.dex")
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(self.path());
-        let _ = fs::remove_dir(&self.0);
     }
 }

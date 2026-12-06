@@ -1,6 +1,6 @@
 //! The boot state a set holds, and where each item lives on disk. A set keeps
 //! each item at a fixed relative key: the files the private directory holds at
-//! their relative paths, plus `codex-home/` and `home/` subfolders. Anything
+//! their relative paths, plus `codex-home/`, `home/` and `connect-tls/` subfolders. Anything
 //! else in a set directory, such as an `echo-bridge.bin`, is never read.
 use echo_config::{BridgeConfig, LiveMode};
 use std::path::{Component, Path, PathBuf};
@@ -17,6 +17,10 @@ pub enum Item {
     LiveCredential,
     Settings,
     Prompts,
+    /// Codex's MCP OAuth token store; it appears after the first connect.
+    McpCredentials,
+    /// The phone-facing TLS pair of the connection callback front.
+    ConnectTls,
 }
 
 impl Item {
@@ -32,15 +36,18 @@ impl Item {
             Self::LiveCredential => "live_credential",
             Self::Settings => "settings",
             Self::Prompts => "prompts",
+            Self::McpCredentials => "mcp_credentials",
+            Self::ConnectTls => "connect_tls",
         }
     }
 
     /// Directory items hold every regular file below their key.
     pub(crate) fn directory(self) -> bool {
-        matches!(self, Self::PortosGrant | Self::Prompts)
+        matches!(self, Self::PortosGrant | Self::Prompts | Self::ConnectTls)
     }
 
-    /// The mode a restored live copy gets. Everything is owner-only.
+    /// The mode a restored live copy gets. Everything is owner-only; the
+    /// directories a restore creates are 0700.
     pub(crate) fn live_mode(self) -> u32 {
         if self == Self::Launch { 0o700 } else { 0o600 }
     }
@@ -61,8 +68,10 @@ pub(crate) struct Layout {
     pub(super) portos: Option<super::portos::Binding>,
 }
 
-/// Keys the bridge owns inside the private directory and inside a set.
-const RESERVED: [&str; 7] = [
+/// Keys the bridge owns inside the private directory and inside a set. A live
+/// file elsewhere in the private directory never takes one of these keys, so
+/// `connect-tls` stays here now that it is an item of its own.
+const RESERVED: [&str; 8] = [
     "bridge.toml",
     "launch.sh",
     "codex-home",
@@ -70,6 +79,7 @@ const RESERVED: [&str; 7] = [
     "last-good",
     "snapshots",
     "bridge.run.lock",
+    "connect-tls",
 ];
 
 impl Layout {
@@ -101,6 +111,13 @@ impl Layout {
                 "codex-home/installation_id".into(),
                 installation,
             ));
+            // Codex keeps connection tokens under CODEX_HOME, which the bridge sets to
+            // this home in both live modes (`codex_host::codex_env`).
+            entries.push(entry(
+                Item::McpCredentials,
+                "codex-home/.credentials.json".into(),
+                crate::bridge_connections::credentials::file(home),
+            ));
         }
         if config.live.mode == LiveMode::ApiKey {
             let credential = &config.live.credential_file;
@@ -118,6 +135,11 @@ impl Layout {
             ));
             entries.push(entry(Item::Prompts, "home/prompts".into(), home.dir.join("prompts")));
         }
+        entries.push(entry(
+            Item::ConnectTls,
+            "connect-tls".into(),
+            private.join("connect-tls"),
+        ));
         Self {
             private,
             mode: config.live.mode,
@@ -200,4 +222,17 @@ pub(crate) fn chatgpt_shaped(bytes: &[u8]) -> bool {
         .as_str()
         .is_some_and(|mode| mode.to_ascii_lowercase().contains("api"));
     value.is_object() && !api_mode && value["OPENAI_API_KEY"].is_null()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connect_tls_is_a_key_the_bridge_owns() {
+        let private = Path::new("/private");
+        let tls = private.join("connect-tls/cert.pem");
+        assert_eq!(key(private, &tls, "fallback"), "fallback");
+        assert_eq!(key(private, &private.join("pairing.txt"), "fallback"), "pairing.txt");
+    }
 }

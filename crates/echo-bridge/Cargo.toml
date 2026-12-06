@@ -9,24 +9,28 @@ publish = false
 workspace = true
 
 [features]
-codex-embed = ["dep:echo-codex-embed", "echo-codex-embed/embedded", "dep:tempfile"]
+default = ["codex-embed"]
+codex-embed = ["echo-codex-embed/embedded"]
 
 [dependencies]
 echo-boot = { version = "0.1.0", path = "../echo-boot" }
 echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
 echo-sub-call = { version = "0.1.0", path = "../echo-sub-call" }
+echo-sub-delegation = { version = "0.1.0", path = "../echo-sub-delegation" }
 echo-sub-device = { version = "0.1.0", path = "../echo-sub-device" }
 echo-sub-pacer = { version = "0.1.0", path = "../echo-sub-pacer" }
+echo-sub-portos = { version = "0.1.0", path = "../echo-sub-portos" }
 echo-sub-session = { version = "0.1.0", path = "../echo-sub-session" }
+echo-sub-timers = { version = "0.1.0", path = "../echo-sub-timers" }
+echo-sub-tools = { version = "0.1.0", path = "../echo-sub-tools" }
 echo-sub-trace = { version = "0.1.0", path = "../echo-sub-trace" }
 echo-svc-trace = { version = "0.1.0", path = "../echo-svc-trace" }
 echo-codex = { version = "0.1.0", path = "../echo-codex" }
-echo-codex-embed = { version = "0.1.0", path = "../echo-codex-embed", optional = true }
+echo-codex-embed = { version = "0.1.0", path = "../echo-codex-embed" }
 echo-device = { version = "0.1.0", path = "../echo-device" }
 echo-media = { version = "0.1.0", path = "../echo-media" }
 echo-agent-api = { version = "0.1.0", path = "../echo-agent-api" }
 echo-link = { version = "0.1.0", path = "../echo-link" }
-echo-agent-loop = { version = "0.1.0", path = "../echo-agent-loop" }
 echo-delegation = { version = "0.1.0", path = "../echo-delegation" }
 echo-mcp-client = { version = "0.1.0", path = "../echo-mcp-client" }
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth" }
@@ -35,14 +39,14 @@ echo-audio = { version = "0.1.0", path = "../echo-audio" }
 echo-camera = { version = "0.1.0", path = "../echo-camera" }
 echo-config = { version = "0.1.0", path = "../echo-config" }
 echo-contracts = { version = "0.1.0", path = "../echo-contracts" }
-echo-live = { version = "0.1.0", path = "../echo-live" }
 echo-ruby = { version = "0.1.0", path = "../echo-ruby" }
 echo-screen-contract = { version = "0.1.0", path = "../echo-screen-contract" }
 echo-screen-server = { version = "0.1.0", path = "../echo-screen-server" }
 echo-signin = { version = "0.1.0", path = "../echo-signin" }
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse" }
 echo-wyoming = { version = "0.1.0", path = "../echo-wyoming" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 toml = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"] }
 thiserror = "2"
@@ -50,19 +54,25 @@ tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time", "
 rustix = { version = "=1.1.6", features = ["fs", "mount", "process", "thread", "time"] }
 base64 = "0.23"
 sha2 = "0.11"
+hex = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 # The configured CA bundle for the endpoint gateway: already in the tree through tokio-tungstenite and reqwest.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
-tempfile = { version = "3", optional = true }
+# The phone-facing connection callback front (MCP connections Task 5): the screen server's HTTP stack behind TLS.
+axum = "0.8"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tempfile = "3"
 
 [build-dependencies]
 sha2 = "0.11"
 
 [dev-dependencies]
 allocation-counter = "0.8"
-hex = "0.4"
 hmac = "0.13"
 echo-lab = { version = "0.1.0", path = "../echo-lab" }
 p256 = { version = "0.14", features = ["ecdsa"] }
@@ -70,5 +80,24 @@ echo-link = { version = "0.1.0", path = "../echo-link", features = ["fake"] }
 echo-mcp-auth = { version = "0.1.0", path = "../echo-mcp-auth", features = ["mock"] }
 echo-spoof-mcp = { version = "0.1.0", path = "../echo-spoof-mcp" }
 echo-live = { version = "0.1.0", path = "../echo-live", features = ["fake"] }
-tempfile = "3"
+echo-svc-muse = { version = "0.1.0", path = "../echo-svc-muse", features = ["fake"] }
 tokio = { version = "1", features = ["test-util", "process"] }
+x509-parser = "0.18"
+
+# The bridge is the only shipped binary. These fixtures drive the bridge's private World witness
+# (HelperWorld) for echo-lab's sim driver and T3 tests; echo-lab finds them beside its own binary.
+# build-echo builds only the echo-bridge binary for the Echo.
+[[bin]]
+name = "echo-bridge"
+path = "src/main.rs"
+
+[[bin]]
+name = "echo-lab-sim-bridge"
+path = "tests/fixtures/lab_sim_bridge/main.rs"
+bench = false
+
+[[bin]]
+name = "echo-lab-sim-script"
+path = "tests/fixtures/lab_sim_script.rs"
+test = false
+bench = false

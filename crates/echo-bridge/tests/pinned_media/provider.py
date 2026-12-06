@@ -3,18 +3,21 @@ import base64
 import hashlib
 import http.server
 import json
+import os
 import queue
 import select
 import socket
 import struct
 import sys
 import threading
+import exec_provider
 import tools_provider
 
 answers = queue.Queue()
 transcript_input, transcript_output = socket.socketpair()
 transcript_count = 0
 observed = {'calls': [], 'sidebands': 0, 'external': 0}
+startup_refresh = None
 call_voices = []
 output_lock = threading.Lock()
 delegation = None
@@ -22,6 +25,26 @@ manual_cases = {}
 session = None
 turn_taking = None
 TURN_KEYS = ('turn_detection', 'interrupt_response', 'create_response', 'eagerness', 'noise_reduction')
+
+
+class BrowserTurn(tools_provider.DelegateSpeed):
+    """One scripted runner answer for the paired screen journey."""
+
+    def __init__(self, prompt):
+        super().__init__()
+        self.identity = 'browser-turn'
+        self.prompt = prompt
+        self.reply = 'Hello.'
+        self.declared = []
+
+    def respond(self, body):
+        assert body['model'] == 'gpt-5.4'
+        assert any(self.prompt in content.get('text', '')
+                   for item in body['input'] if item.get('role') == 'user'
+                   for content in item['content']), 'browser handoff did not reach the runner'
+        self.declared = [tool['name'] for tool in body['tools']]
+        assert not any(item.get('type') == 'function_call_output' for item in body['input'])
+        return super().respond(body)
 
 
 def turn_paths(value, path=''):
@@ -60,6 +83,8 @@ def observe_append(connection, value):
         return
     if manual_cases:
         emit({'append': identity})
+    elif isinstance(case, BrowserTurn):
+        emit({'append': identity, 'tools': case.declared, 'content': value['content']})
     else:
         connection.transcripts(case.reply)
 
@@ -101,6 +126,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             held = isinstance(case, tools_provider.EndCall) and len(case.models) == 2
             if case.release is not None:
+                if isinstance(case, tools_provider.SettingsTurn):
+                    emit({'held': case.identity})
                 assert case.release.wait(timeout=20), 'interrupted model release deadline'
             elif held:
                 # The bridge's interrupt closes this stream before release.
@@ -142,7 +169,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             assert body['refresh_token'] == 'synthetic-refresh'
             observed['refreshes'] = observed.get('refreshes', 0) + 1
             self.close_connection = True
-            self.respond(401, b'{"error":{"code":"refresh_token_expired"}}')
+            if startup_refresh is None:
+                self.respond(401, b'{"error":{"code":"refresh_token_expired"}}')
+            else:
+                self.respond(200, json.dumps(startup_refresh).encode())
             return
         if not self.path.startswith('/backend-api/codex/realtime/calls?'):
             observed['external'] += 1
@@ -190,10 +220,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if value.get('type') == 'delegation.context.append':
                             observe_append(self, value)
                 if transcript_input in readable:
-                    assert transcript_input.recv(1) == b't'
-                    if delegation is None:
+                    signal = transcript_input.recv(1)
+                    if signal == b'r':
+                        self.transcripts(delegation.reply)
+                    elif delegation is None:
+                        assert signal == b't'
                         self.transcripts('echo-ok')
                     else:
+                        assert signal == b't'
                         frame(self.connection, delegation.begin())
                     transcript_count += 1
         except (OSError, EOFError):
@@ -210,7 +244,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             frame(self.connection, {'type': 'turn.done', 'turn': {'role': role, 'transcript': text}})
 
 
-server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+server = http.server.ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('ECHO_PINNED_MEDIA_PORT', '0'))), Handler)
 server.daemon_threads = True
 threading.Thread(target=server.serve_forever, daemon=True).start()
 emit({'origin': f'http://127.0.0.1:{server.server_port}'})
@@ -219,12 +253,18 @@ try:
         command = json.loads(line)
         if 'answer' in command:
             answers.put(command['answer'])
+        elif 'startup_refresh' in command:
+            startup_refresh = command['startup_refresh']
+            emit({'startup_refresh': 'ready'})
         elif 'tools' in command:
             identity = command.get('identity')
             assert delegation is None or (identity and identity not in manual_cases)
             history = [] if delegation is None else delegation.history + delegation.outputs
             if 'native_extras' in command:
                 delegation = tools_provider.NativeExtras(command['tools'], command['native_extras'])
+                continue
+            if 'exec_sandbox' in command:
+                delegation = exec_provider.ExecSandbox(command['tools'], command['exec_sandbox'])
                 continue
             if command.get('page_open'):
                 delegation = tools_provider.PageOpen(command['tools'], command['model'], command['web_search'])
@@ -237,7 +277,8 @@ try:
                 emit({'initialized': identity})
         elif 'runner_skills' in command:
             assert delegation is None
-            delegation = tools_provider.RunnerSkills(command['runner_skills'], command.get('skills_mcp'))
+            delegation = tools_provider.RunnerSkills(
+                command['runner_skills'], command['skills_enabled'], command.get('skills_mcp'))
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
         elif 'end_call' in command:
@@ -245,11 +286,28 @@ try:
             delegation = tools_provider.EndCall(command['end_call'])
             manual_cases[delegation.identity] = delegation
             emit({'initialized': delegation.identity})
+        elif command == {'settings_turn': True}:
+            assert delegation is None
+            delegation = tools_provider.SettingsTurn()
+            manual_cases[delegation.identity] = delegation
+            emit({'initialized': delegation.identity})
+        elif command == {'delegate_speed': True}:
+            assert delegation is None
+            delegation = tools_provider.DelegateSpeed()
+            manual_cases[delegation.identity] = delegation
+            emit({'initialized': delegation.identity})
+        elif 'browser_turn' in command:
+            assert delegation is None
+            delegation = BrowserTurn(command['browser_turn'])
+            transcript_output.sendall(b't')
         elif command == {'release_end': True}:
             delegation.held.set()
             emit({'models': len(delegation.models)})
         elif command == {'transcripts': True}:
             transcript_output.sendall(b't')
+        elif 'browser_reply' in command:
+            assert isinstance(delegation, BrowserTurn) and delegation.appends == [delegation.identity]
+            transcript_output.sendall(b'r')
         elif command == {'transcript_count': True}:
             emit({'transcripts': transcript_count})
         elif command == {'append_receipts': True}:

@@ -46,7 +46,7 @@ def device_archive(box, kind):
     stage = box.root / "remote/tmp/echo-setup-1-2"
     stage.mkdir(parents=True, mode=0o700)
     payload = dict.fromkeys(("MANIFEST", "LICENSE", "NOTICE", "bin/echo-bridge",
-                            "bin/codex-app-server", "bin/cacert.pem", "apk/echo-screen.apk",
+                            "bin/cacert.pem", "apk/echo-screen.apk",
                             "examples/bridge.echo.toml", "examples/prompts/voice.md",
                             "examples/prompts/runner.md", "licenses/codex/LICENSE",
                             "licenses/codex/NOTICE", "licenses/ca/MPL-2.0.txt",
@@ -214,6 +214,10 @@ def release_cases():
                                     capture_output=True, timeout=15)
             require(result.returncode == code, "unexpected install outcome: " + result.stderr.decode())
         install("0.1.0")
+        # Release A's matched installer also shipped the Codex executable; B leaves it for A's rollback.
+        codex = box.device / "bin/codex-app-server"
+        codex.write_bytes(b"release A codex-app-server")
+        codex.chmod(0o755)
         original = payload_bytes(box.device)
         box.run(["rollback"], 1)
         require(payload_bytes(box.device) == original, "first rollback changed active release")
@@ -222,10 +226,11 @@ def release_cases():
             path = box.device / name
             path.write_text(value)
             set_owner(box.root, path, "9999:9999")
-        for name in ("bin/echo-bridge", "bin/codex-app-server", "bin/cacert.pem", "apk/echo-screen.apk", "MANIFEST"):
+        for name in ("bin/echo-bridge", "bin/cacert.pem", "apk/echo-screen.apk", "MANIFEST"):
             (bundle / name).write_text("version B: " + name)
         install("0.2.0")
         current = payload_bytes(box.device)
+        require(current["bin/codex-app-server"] == b"release A codex-app-server", "update changed the retired asset")
         install("0.2.0")
         require(payload_bytes(box.device) == current, "same-version retry changed the active payload")
         pending = box.device / "releases/pending"
@@ -266,6 +271,7 @@ def release_cases():
         (previous / "bin/echo-bridge").write_bytes(saved)
         box.run(["rollback"])
         require(payload_bytes(box.device) == original, "rollback did not restore every public file")
+        require(codex.stat().st_mode & 0o777 == 0o755, "rollback lost the retired asset's mode")
         require_release(box, "0.1.0", None)
         for name, value in private.items():
             require((box.device / name).read_text() == value, "rollback changed private/home bytes")
