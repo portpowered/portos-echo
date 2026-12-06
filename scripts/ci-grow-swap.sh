@@ -10,6 +10,6 @@ sudo swapoff -a
 sudo rm -f /swapfile /mnt/swapfile
 sudo fallocate -l "${size}G" /swapfile
 sudo chmod 600 /swapfile
-sudo mkswap /swapfile > /dev/null
+sudo mkswap /swapfile >/dev/null
 sudo swapon /swapfile
 free -m
