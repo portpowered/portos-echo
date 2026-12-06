@@ -126,7 +126,7 @@ fn install_fix(error: &str) -> &'static str {
             "The release's screen app is signed with a different key than the installed one. Nothing changed. Use a release signed with the installed screen key."
         }
         "a2_retirement_reboot_pending" => {
-            "The Echo still runs the A2 boot services after the reboot. If /system/etc/init/portos-echo.retiring exists, move it out of /system/etc/init. Reboot, then run /data/local/echo/bin/boot install --host finish-retirement as root."
+            "The Echo still ran the A2 boot services after rebooting. If /system/etc/init/portos-echo.retiring exists, move it out of /system/etc/init as root. Then run the same echo-setup command again; it reboots and finishes the retirement."
         }
         "a2_owner_active" => "Roll back or uninstall the active A2 installation before selecting legacy.",
         "a2_owner_unverified" => "Inspect the A2 installer recovery record before retrying.",

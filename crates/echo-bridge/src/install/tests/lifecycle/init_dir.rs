@@ -35,6 +35,31 @@ fn t3_a2_device_lifecycle_finish_hides_a_retiring_hook_left_where_init_loads_it(
     }
 }
 
+/// echo-setup resumes a retirement only when its command matches the pending
+/// receipt, by these exact bytes (`install::a2::retirement::PROBE`).
+#[test]
+fn t3_a2_device_lifecycle_pending_retirement_receipt_matches_the_host_probe() {
+    let head = r#""phase":"applying","operation":"#;
+    for (operation, expected, tail) in [
+        (Action::Uninstall { purge: false }, "uninstall", "}}}"),
+        (Action::Uninstall { purge: true }, "uninstall", r#","purge":true}"#),
+        (Action::Rollback, "rollback", "}}}"),
+    ] {
+        let mut fixture = Fixture::new(true);
+        assert_eq!(fixture.call(false), Ok("installed"));
+        assert_eq!(
+            action(&mut fixture, operation),
+            Ok("reboot to finish retirement".to_owned())
+        );
+        let receipt = fs::read_to_string(fixture.path(format!("{START}/bin/.install/receipt.json"))).unwrap();
+        assert!(
+            receipt.contains(&format!(r#"{head}"{expected}","in_flight":"retire","#)),
+            "{receipt}"
+        );
+        assert!(receipt.ends_with(tail), "{receipt}");
+    }
+}
+
 pub(super) fn restored_init(has_fork: bool) -> Vec<String> {
     if has_fork {
         vec!["hassmic.rc".to_owned()]
@@ -59,7 +84,8 @@ pub(super) fn init_files(fixture: &Fixture) -> Vec<String> {
     names
 }
 
-/// Boots the fake device: init runs exactly the A2 services its files declare.
+/// Boots the fake device: init runs exactly the A2 services its files declare,
+/// and a running A2 supervisor takes over the Android effects.
 pub(super) fn boot_init(fixture: &mut Fixture) {
     let declared = init_files(fixture)
         .into_iter()
@@ -74,5 +100,8 @@ pub(super) fn boot_init(fixture: &mut Fixture) {
         } else {
             fixture.host.services.remove(name);
         }
+    }
+    if fixture.host.services.contains_key("portos_echo") {
+        super::boot_effects::take_over(fixture);
     }
 }

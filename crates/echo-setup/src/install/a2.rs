@@ -18,7 +18,10 @@ const ROOTED: &str = "id -ru && id -u";
 const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 const WAIT: Duration = Duration::from_millis(250);
 
+mod retirement;
 mod update;
+use retirement::installer_failure;
+pub(crate) use retirement::{lifecycle, resume_retirement};
 pub(super) use update::update;
 
 pub(super) async fn install(
@@ -270,63 +273,6 @@ async fn run_installer(adb: &Adb, stage: &str) -> Result<()> {
         return Ok(());
     }
     Err(Failure("a2_install_failed"))
-}
-
-pub(crate) async fn lifecycle(adb: &mut Adb, options: &Options, operation: &str) -> Result<()> {
-    require_root(adb).await?;
-    let deadline = deadline(options)?;
-    let before = boot_id(adb).await?;
-    let failure = if operation == "rollback" {
-        Failure("rollback_failed")
-    } else {
-        Failure("uninstall_failed")
-    };
-    let (success, output, diagnostic) = adb.shell_diagnosed(&crate::adb::a2_command(operation)).await?;
-    if !success {
-        return Err(installer_failure([&output, &diagnostic], failure));
-    }
-    if let Some(version) = output.strip_prefix("parked ").and_then(|line| line.strip_suffix('\n')) {
-        if operation != "rollback" || crate::version::normalized(version).as_deref() != Some(version) {
-            return Err(failure);
-        }
-        resume_supervisor(adb).await?;
-        return started(adb, version, deadline).await;
-    }
-    if output != "reboot to finish retirement\n" {
-        return Err(failure);
-    }
-    let _ = tokio::time::timeout(Duration::from_secs(10), adb.shell("reboot")).await;
-    rebooted(adb, &before, deadline).await?;
-    let (success, receipt, diagnostic) = adb
-        .shell_diagnosed(&crate::adb::a2_command("finish-retirement"))
-        .await?;
-    if !success || receipt != "retired\n" {
-        return Err(installer_failure([&receipt, &diagnostic], failure));
-    }
-    if adb.installed_owner().await? != InstallPath::Legacy {
-        return Err(failure);
-    }
-    Ok(())
-}
-
-/// Maps the native installer's last diagnostic line, on either stream, to a
-/// fixed category when the owner can act on it; anything else is `fallback`.
-fn installer_failure(streams: [&str; 2], fallback: Failure) -> Failure {
-    for stream in streams {
-        match stream.lines().last().map(str::trim_end) {
-            Some("echo-bridge install: incompatible screen APK signer") => {
-                return Failure("a2_screen_signer_incompatible");
-            }
-            Some(
-                "echo-bridge install: reboot into the restored install before finishing"
-                | "echo-bridge install: init loaded the retiring A2 hook; reboot again before finishing",
-            ) => {
-                return Failure("a2_retirement_reboot_pending");
-            }
-            _ => (),
-        }
-    }
-    fallback
 }
 
 fn deadline(options: &Options) -> Result<Instant> {

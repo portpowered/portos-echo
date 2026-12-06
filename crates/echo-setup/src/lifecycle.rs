@@ -10,10 +10,7 @@ use std::collections::BTreeMap;
 pub async fn execute(options: &Options) -> Result<Value> {
     let mut adb = Adb::discover(options.adb.as_deref())?;
     adb.select_ready(options.serial.as_deref()).await?;
-    let owner = adb.installed_owner().await?;
-    if owner == InstallPath::Legacy {
-        adb.require_legacy().await?;
-    }
+    let owner = adb.installed_owner().await;
     let operation = match options.command.as_str() {
         "status" => "status",
         "rollback" => "rollback",
@@ -21,6 +18,18 @@ pub async fn execute(options: &Options) -> Result<Value> {
         "uninstall" => "uninstall",
         _ => return Err(Failure("command_not_implemented")),
     };
+    let owner = match owner {
+        // A pending receipt refuses the owner query; the same command resumes
+        // its own unfinished retirement.
+        Err(Failure("a2_owner_unverified")) if operation != "status" => {
+            crate::install::a2::resume_retirement(&mut adb, options, operation).await?;
+            return Ok(lifecycle_result(options));
+        }
+        owner => owner?,
+    };
+    if owner == InstallPath::Legacy {
+        adb.require_legacy().await?;
+    }
     if owner == InstallPath::A2 && operation != "status" {
         crate::install::a2::lifecycle(&mut adb, options, operation).await?;
         return Ok(lifecycle_result(options));

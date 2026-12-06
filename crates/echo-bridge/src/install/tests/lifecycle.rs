@@ -3,6 +3,7 @@ use super::*;
 use echo_boot::layout;
 use std::process::ExitCode;
 
+mod boot_effects;
 mod bridge_only;
 mod device_roles;
 mod init_dir;
@@ -48,9 +49,8 @@ impl Lifecycle for Fake {
         files::remove(&run.join(layout::FINISHED))
     }
 
-    fn restore_boot_effects(&mut self, _files: &Files<'_>) -> Result<()> {
-        self.calls.push("restored boot effects".to_owned());
-        Ok(())
+    fn restore_boot_effects(&mut self, files: &Files<'_>) -> Result<()> {
+        boot_effects::restore(self, files)
     }
 }
 
@@ -449,7 +449,7 @@ fn t3_a2_device_lifecycle_uninstall_restores_before_purge() {
                 Err("no verified rollback target")
             );
         }
-        fixture.host.services.insert("portos_echo", Service::Running);
+        boot_init(&mut fixture);
         assert_eq!(
             action(&mut fixture, Action::Uninstall { purge }),
             Ok("reboot to finish retirement".to_owned())
@@ -482,7 +482,7 @@ fn check_retired_tree(fixture: &Fixture, has_fork: bool, purge: bool) {
         has_fork
     );
     assert!(!fixture.path(format!("{START}/bin/.install")).exists());
-    assert!(fixture.host.calls.contains(&"restored boot effects".to_owned()));
+    boot_effects::check_restored(fixture);
     if has_fork {
         assert_eq!(
             fs::read(fixture.path("system/etc/init/hassmic.rc")).unwrap(),

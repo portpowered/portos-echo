@@ -97,3 +97,47 @@ async fn t3_c1_update_requires_an_installed_native_owner_before_staging() -> Tes
     assert!(calls[1][3].starts_with("for p in /data/local/echo/bin/.install "));
     Ok(())
 }
+
+#[tokio::test]
+async fn t3_a2_lifecycle_resumes_only_its_own_pending_retirement() -> Test {
+    for (command, pending, rebooted, outcome) in [
+        ("uninstall", "uninstall", false, Ok(1)),
+        ("rollback", "rollback", true, Ok(0)),
+        (
+            "uninstall",
+            "uninstall --purge",
+            false,
+            Err(Failure("a2_owner_unverified")),
+        ),
+        ("uninstall", "rollback", true, Err(Failure("a2_owner_unverified"))),
+    ] {
+        let parsed = Options::parse([command].map(std::ffi::OsString::from)).map_err(|_| "invalid invocation")?;
+        let (root, options) = fixture_for(parsed)?;
+        fs::write(root.0.join("a2-installed"), "0.2.0\n")?;
+        fs::write(root.0.join("retirement-pending"), pending)?;
+        if rebooted {
+            fs::write(root.0.join("rebooted"), "")?;
+        }
+        let result = crate::lifecycle::execute(&options).await;
+        let ledger = fs::read_to_string(root.0.join("ledger"))?;
+        let reboots = ledger.lines().filter(|line| line.ends_with(r#""reboot"]"#)).count();
+        match outcome {
+            Ok(expected) => {
+                assert_eq!(
+                    result.map(|value| value["ok"] == true),
+                    Ok(true),
+                    "{command} after {pending}"
+                );
+                assert_eq!(reboots, expected);
+                assert!(!root.0.join("a2-installed").exists());
+            }
+            Err(failure) => {
+                assert_eq!(result, Err(failure));
+                assert_eq!(reboots, 0);
+                assert!(!ledger.contains("finish-retirement"));
+                assert!(root.0.join("retirement-pending").exists());
+            }
+        }
+    }
+    Ok(())
+}
