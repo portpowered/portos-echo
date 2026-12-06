@@ -163,8 +163,6 @@ export async function provider(t, remoteBinary) {
     const texts = [];
     // The quiet wake-time contexts of retained calls, in order.
     const quiet = [];
-    // Speakable appends (appendSpeech), in order.
-    const spoken = [];
     const failures = [];
     const listeners = [];
     let tools;
@@ -201,6 +199,12 @@ export async function provider(t, remoteBinary) {
             sideband: deferred(),
         };
         calls.push(call);
+        // A text start's text opens the call as the history's user turn.
+        for (const item of session?.initial_items ?? []) {
+            if (item.role === "user") {
+                texts.push(item.content.map((part) => part.text).join(""));
+            }
+        }
         changed();
         respond(response, 201, await call.answer, {
             "Content-Type": "application/sdp",
@@ -271,10 +275,7 @@ export async function provider(t, remoteBinary) {
     function sidebandMessage(value) {
         if (value.type === "session.context.append") {
             const text = value.content.map((item) => item.text).join("");
-            // appendSpeech arrives on the speakable channel: a request that
-            // the voice speak, not a text the user appended.
-            if (value.channel === "speakable") spoken.push(text);
-            else (text.startsWith(QUIET) ? quiet : texts).push(text);
+            (text.startsWith(QUIET) ? quiet : texts).push(text);
             changed();
         } else if (value.type === "delegation.context.append") {
             if (current?.id === value.delegation_item_id) {
@@ -381,12 +382,10 @@ export async function provider(t, remoteBinary) {
             [...calls.map((call) => call.instructions), ...runner]
                 .filter((text) => typeof text === "string")
                 .join("\n"),
-        /** Every user text the bridge appended to a call, in order. */
+        /** Every user text the bridge gave a call, opening or appended, in order. */
         texts: () => [...texts],
         /** Every quiet wake-time context the bridge appended, in order. */
         quiet: () => [...quiet],
-        /** Every speakable text the bridge asked the voice to say, in order. */
-        spoken: () => [...spoken],
         /** Resolves once the bridge has appended `count` user texts. */
         async appended(count) {
             await waitFor(() => texts.length >= count);

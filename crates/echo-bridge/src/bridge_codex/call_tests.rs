@@ -464,12 +464,20 @@ async fn call_stop_requires_matching_closed_and_bounds_missing_confirmation() {
 
 #[test]
 fn live_history_carries_the_prompt_within_the_pinned_item_bound() {
-    assert_eq!(live_history(""), None);
+    assert_eq!(live_history("", None), None);
     assert_eq!(
-        live_history("Live prompt"),
+        live_history("Live prompt", None),
         Some(json!([{"role":"developer","text":"Live prompt"}]))
     );
     let bound = "p".repeat(32_768);
-    assert_eq!(live_history(&bound), Some(json!([{"role":"developer","text":bound}])));
-    assert_eq!(live_history(&"p".repeat(32_769)), None);
+    assert_eq!(
+        live_history(&bound, None),
+        Some(json!([{"role":"developer","text":bound}]))
+    );
+    assert_eq!(live_history(&"p".repeat(32_769), None), None);
+    // A text start's text is the user's turn that closes the history.
+    assert_eq!(
+        live_history(&"p".repeat(32_769), Some("typed")),
+        Some(json!([{"role":"user","text":"typed"}]))
+    );
 }

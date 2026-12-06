@@ -11,12 +11,6 @@ use tokio::{
     time::Instant,
 };
 
-/// What a text start asks the voice to say: its reply to the typed text.
-pub(super) const TEXT_REPLY_CUE: &str = concat!(
-    "The user typed their last message instead of speaking it. ",
-    "Answer that message out loud now, as if they had said it. Do not read this note aloud."
-);
-
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     pub(super) async fn refresh_wake_time(
         &mut self,
@@ -27,35 +21,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.append_text("developer", &text, deadline, cancelled).await
     }
 
-    pub(super) async fn append_text(
-        &mut self,
-        role: &str,
-        text: &str,
-        deadline: Instant,
-        cancelled: impl Future<Output = ()>,
-    ) -> Result<(), Error> {
-        let params = json!({"threadId":self.thread, "role":role, "text":text});
-        self.realtime_request("thread/realtime/appendText", &params, deadline, cancelled)
-            .await
-    }
-
-    /// A text start's first turn. Appended text is only context to the
-    /// realtime v3 voice (`session.context.append`): it answers what it hears,
-    /// so typed text with silence on the uplink never gets a reply. After the
-    /// text, the call asks the voice to speak (`appendSpeech`: v3's speakable
-    /// channel; v2's item and `response.create`). The trace counts characters.
-    pub(super) async fn begin_text_turn(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
-        self.append_text("user", text, deadline, std::future::pending()).await?;
-        self.note_turn("call.text_sent", json!({"chars": text.chars().count()}))?;
-        let params = json!({"threadId":self.thread, "text":TEXT_REPLY_CUE});
-        self.realtime_request(
-            "thread/realtime/appendSpeech",
-            &params,
-            deadline,
-            std::future::pending(),
-        )
-        .await?;
-        self.note_turn("call.response_requested", json!({}))
+    /// A Port OS text start's text is the last item of the call's Live
+    /// history (`live_history`), sent with the call's creation, from which the
+    /// v3 voice begins inference. Appended text is only context to it, and a
+    /// speakable append outside a voice turn is not spoken: both were measured
+    /// on the Echo. The trace counts characters and never holds the text.
+    pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
+        let chars = self.first_text.as_deref().ok_or(Error::Input)?.chars().count();
+        self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
+        self.note_turn("call.response_requested", json!({"via": "call_start"}))
     }
 
     fn note_turn(&mut self, event: &str, fields: serde_json::Value) -> Result<(), Error> {
@@ -64,10 +38,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             .map_or(Ok(()), |trace| trace.record(event, None, fields))
     }
 
-    async fn realtime_request(
+    pub(super) async fn append_text(
         &mut self,
-        method: &str,
-        params: &serde_json::Value,
+        role: &str,
+        text: &str,
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
@@ -75,7 +49,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         if self.phase != Phase::Active {
             return Err(Error::Unavailable);
         }
-        let id = self.io.begin_request(method, params).map_err(rpc_error)?;
+        let params = json!({"threadId":self.thread, "role":role, "text":text});
+        let id = self
+            .io
+            .begin_request("thread/realtime/appendText", &params)
+            .map_err(rpc_error)?;
         let mut replied = false;
         let result = tokio::select! {
             biased;
@@ -163,9 +141,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
-    /// A Port OS text start's first turn: its text, then a request for the reply.
-    pub(crate) async fn append_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
-        self.call.begin_text_turn(text, deadline).await
+    /// Open the call with a text start's text as the user's turn.
+    pub(crate) fn open_with_text(&mut self, text: &str) {
+        self.call.first_text = Some(text.to_owned());
+    }
+
+    /// Trace the opened text turn once the call is live.
+    pub(crate) fn text_turn_opened(&mut self) -> Result<(), Error> {
+        self.call.text_turn_opened()
     }
 
     /// The wake time and, with a screen, what it shows now: quiet context for

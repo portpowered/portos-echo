@@ -175,7 +175,15 @@ pub(crate) fn rpc_error(error: RpcError) -> Error {
 /// The chatgpt call route was measured to drop session `instructions` on v3
 /// calls, so the prompt also opens the Live history as a developer item. The
 /// pin refuses an item past 8192 estimated tokens (four bytes each); a longer
-/// prompt is sent as `prompt` only.
-pub(super) fn live_history(prompt: &str) -> Option<serde_json::Value> {
-    (!prompt.is_empty() && prompt.len() <= 32_768).then(|| json!([{"role": "developer", "text": prompt}]))
+/// prompt is sent as `prompt` only. A Port OS text start's text closes the
+/// history as the user's turn: the call is created with it, and the Live voice
+/// begins inference as the peer connects.
+pub(super) fn live_history(prompt: &str, first_text: Option<&str>) -> Option<serde_json::Value> {
+    let developer =
+        (!prompt.is_empty() && prompt.len() <= 32_768).then(|| json!({"role": "developer", "text": prompt}));
+    let items: Vec<_> = developer
+        .into_iter()
+        .chain(first_text.map(|text| json!({"role": "user", "text": text})))
+        .collect();
+    (!items.is_empty()).then(|| json!(items))
 }

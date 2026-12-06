@@ -169,7 +169,7 @@ async fn mic_start(
 }
 
 async fn finish_capture(app: &mut BufReader<DuplexStream>, device: &mut Device) {
-    app_start(app).await;
+    app_open(app, Duration::ZERO).await;
     play_reply(app, device, "fixture reply").await;
     device.receive("hassmic-end").await;
     app_stop(app).await;
@@ -223,14 +223,9 @@ pub(super) async fn begin_text(
         ),
     )
     .await;
-    app_start(app).await;
-    let append = rpc(app, "thread/realtime/appendText").await;
-    assert_eq!(append["params"]["text"], text);
-    advance(setup).await;
-    answer(app, &append, json!({})).await;
-    // Appended text is only context; the call then asks the voice to reply.
-    let speech = rpc(app, "thread/realtime/appendSpeech").await;
-    answer(app, &speech, json!({})).await;
+    // The text is the user's turn that closes the call's Live history.
+    let start = app_open(app, setup).await;
+    assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
     assert!(at.elapsed() < crate::bridge_endpoint::remote_start::TEXT_START_WINDOW);
@@ -273,7 +268,7 @@ pub(super) async fn play_reply(app: &mut BufReader<DuplexStream>, device: &mut D
 
 async fn wake_and_end(gateway: &Gateway, mock: &Mock, app: &mut BufReader<DuplexStream>, device: &mut Device) {
     device.pipeline(None).await;
-    app_start(app).await;
+    app_open(app, Duration::ZERO).await;
     device.receive("audio-start").await;
     start_delegation(app, device).await;
     advance(Duration::from_millis(250)).await;
@@ -391,16 +386,19 @@ pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Val
     }
 }
 
-async fn app_start(app: &mut BufReader<DuplexStream>) {
+/// Open a call whose answer takes `setup`; the realtime start request.
+async fn app_open(app: &mut BufReader<DuplexStream>, setup: Duration) -> Value {
     let thread = rpc(app, "thread/start").await;
     answer(app, &thread, json!({"thread":{"id":"test-thread"}})).await;
     let start = rpc(app, "thread/realtime/start").await;
+    advance(setup).await;
     write(
         app,
         &json!({"method":"thread/realtime/sdp","params":{"threadId":"test-thread","sdp":"fixture-answer"}}),
     )
     .await;
     answer(app, &start, json!({})).await;
+    start
 }
 
 pub(super) async fn app_stop(app: &mut BufReader<DuplexStream>) {

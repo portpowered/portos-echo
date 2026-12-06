@@ -163,11 +163,22 @@ where
     W: tokio::io::AsyncWrite + Unpin,
     P: echo_media::MediaPeer,
 {
+    let text = INITIAL
+        .try_with(|run| {
+            let turn = run.initial.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            turn.as_ref().map(|turn| turn.text.clone())
+        })
+        .ok()
+        .flatten();
+    if let Some(text) = text {
+        call.open_with_text(&text);
+    }
     call.start(options, tools, deadline).await?;
-    append(call).await
+    admit_text(call)
 }
 
-async fn append<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
+/// The text went with the call's creation; once it is live, answer THINKING.
+fn admit_text<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
@@ -186,7 +197,7 @@ where
     if turn.reply.is_closed() || Instant::now() >= deadline {
         return Err(Error::Deadline);
     }
-    call.append_endpoint_text(&turn.text, deadline).await?;
+    call.text_turn_opened()?;
     turn.reply
         .send(Reply::StartSession(StartSessionReply::admitted(
             &id,

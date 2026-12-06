@@ -123,6 +123,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     answered: Option<String>,
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
     setup_trace: Option<crate::bridge_trace::Trace>,
+    first_text: Option<String>,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
@@ -141,6 +142,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             answered: None,
             tool_trace: None,
             setup_trace: None,
+            first_text: None,
         }
     }
 
@@ -260,7 +262,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         let thread = self.thread.as_deref().ok_or(Error::Input)?;
         let mut params = serde_json::to_value(RealtimeStart::new(thread, offer)).map_err(|_| Error::Decode)?;
         params["prompt"] = options.prompt.into();
-        if let Some(items) = live_history(options.prompt) {
+        if let Some(items) = live_history(options.prompt, self.first_text.as_deref()) {
             params["initialItems"] = items;
         }
         let request = self
