@@ -199,6 +199,12 @@ export async function provider(t, remoteBinary) {
             sideband: deferred(),
         };
         calls.push(call);
+        // A text start's text opens the call as the history's user turn.
+        for (const item of session?.initial_items ?? []) {
+            if (item.role === "user") {
+                texts.push(item.content.map((part) => part.text).join(""));
+            }
+        }
         changed();
         respond(response, 201, await call.answer, {
             "Content-Type": "application/sdp",
@@ -376,7 +382,7 @@ export async function provider(t, remoteBinary) {
             [...calls.map((call) => call.instructions), ...runner]
                 .filter((text) => typeof text === "string")
                 .join("\n"),
-        /** Every user text the bridge appended to a call, in order. */
+        /** Every user text the bridge gave a call, opening or appended, in order. */
         texts: () => [...texts],
         /** Every quiet wake-time context the bridge appended, in order. */
         quiet: () => [...quiet],
