@@ -102,12 +102,12 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
     }
 }
 
-/// The reply rules of hassmic -D (third_party/hassmic/src/hassmic/main.c).
+/// The reply rules of hassmic -D (`third_party/hassmic/src/hassmic/main.c`).
 /// audio-start speaks. hassmic-flush aborts the audio, but outside a run the
-/// Echo stays SPEAKING (playback_thread, Q_ABORT). hassmic-end and audio-stop
-/// finish only a reply still live (core_duplex_end, core_tts_end), and
-/// pause-satellite finishes any (core_link_pause). A wake while SPEAKING is
-/// left to the client and starts no run (trigger).
+/// Echo stays SPEAKING (`playback_thread`, `Q_ABORT`). hassmic-end and audio-stop
+/// finish only a reply still live (`core_duplex_end`, `core_tts_end`), and
+/// pause-satellite finishes any (`core_link_pause`). A wake while SPEAKING is
+/// left to the client and starts no run (`trigger`).
 struct Satellite {
     wire: TcpStream,
     decoder: Decoder,
