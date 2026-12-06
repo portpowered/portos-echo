@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 6
 status: active; the program plan. It wins over the drafts in docs/design/
 ---
 
@@ -587,7 +587,7 @@ them in one table-driven module.
 | Hold ordering | after a play without `--listen`, no other command on the hold until `playEndedAt` passes: a snapshot during playback cuts the clip |
 | Ear only | `port message record --lease <l> --audio-only` (to be pinned against the source before echo-lab uses it) |
 | Eye | `port message snapshot <ring> --lease <l> --output <frame.jpg> --json`, from the held camera with no new session. Frames are JPEG and stay JPEG; PTZ to aim |
-| Quiet hours | audio commands refuse before 09:00 local unless `--allow-quiet-hours`; `echo-lab run` passes it on to `port play-audio` only when given it (owner waiver, `decisions.md` 2026-11-17) |
+| Quiet hours | none: the owner removed the rule (`decisions.md` 2026-12-06). `port play-audio` still refuses before 09:00 local by default, so `echo-lab run` passes `--allow-quiet-hours` to every play; its own `--allow-quiet-hours` is accepted and ignored |
 
 Harness rules:
 

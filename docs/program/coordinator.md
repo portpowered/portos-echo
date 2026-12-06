@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, november, 18
+last modified: 2026, december, 6
 status: active; how work runs in this repository
 ---
 
@@ -167,7 +167,6 @@ Only the coordinator touches the Echo Show, the Ring camera or real accounts, an
 8.1) that the operator has started. Factory workers run tiers T0–T4 only, and no payload names the device, the Ring
 or a real account.
 
-- Check the clock first. No audio on household devices before 09:00 local time.
 - Runs are serialized: one Echo, one Ring, and Ring locks out after repeated sessions.
 - Installing or removing hassmic writes `/system` and needs the owner's go-ahead each time.
 - Never change partitions, the bootloader or firmware without the owner's explicit go-ahead.

@@ -246,21 +246,6 @@ fn ordinary_failure_or_untrusted_preemption_status_never_retries() {
 }
 
 #[test]
-fn renewal_and_retry_recheck_quiet_hours_without_repeating_chirp() {
-    for fixture in [
-        json!({"times":[0,600_000,625_000],"hours":[9,9,8]}),
-        json!({"preemptions":1,"hours":[9,9,8]}),
-    ] {
-        let session = Session::new(&fixture);
-        failed(&session.run(&[]), "before 09:00"); // lint-rules: allow-literal expected renewal/retry quiet-hours diagnostic
-        assert_eq!(session.operations().iter().filter(|s| *s == "hold").count(), 1);
-        assert_eq!(session.operations().iter().filter(|s| *s == "chirp").count(), 0);
-        assert_eq!(session.operations().iter().filter(|s| *s == "release").count(), 1);
-        assert_eq!(session.report()["result"], "fail");
-    }
-}
-
-#[test]
 fn failed_rotation_release_never_reopens_or_claims_cleanup_success() {
     let session = Session::new(&json!({"times":[0,600_000],"fail":"release"}));
     failed(&session.run(&[]), "release failed");

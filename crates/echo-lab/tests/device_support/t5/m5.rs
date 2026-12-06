@@ -89,7 +89,6 @@ impl Peer {
                 "wake.wav",
                 "--cancel-file",
                 "cancel",
-                "--allow-quiet-hours",
                 "--out",
                 "artifacts",
             ])

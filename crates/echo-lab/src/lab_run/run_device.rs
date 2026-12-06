@@ -70,23 +70,18 @@ impl<'a> Device<'a> {
         serde_json::from_slice(&data).map_err(|_| "host: malformed JSON".into())
     }
 
-    fn audio_allowed(&mut self) -> Result<(), String> {
+    /// Reads the host's monotonic clock before audio so the lease budget stays current.
+    fn observe_clock(&mut self) -> Result<(), String> {
         let clock = self.host("clock", &[]).map_err(|error| format!("clock: {error}"))?;
         self.clock
-            .observe(clock["monotonic_ms"].as_u64().ok_or("clock: missing monotonic time")?)?;
-        match clock["hour"].as_u64() {
-            Some(9..=23) => Ok(()),
-            Some(0..=8) if self.options.allow_quiet_hours => Ok(()),
-            Some(0..=8) => Err("quiet hours: audio refused before 09:00 local time".into()),
-            _ => Err("clock: invalid local hour".into()),
-        }
+            .observe(clock["monotonic_ms"].as_u64().ok_or("clock: missing monotonic time")?)
     }
 
     fn open(&mut self, artifacts: &mut Artifacts) -> Result<(), String> {
         if self.hold.is_some() {
             return Ok(());
         }
-        self.audio_allowed()?;
+        self.observe_clock()?;
         self.clock.start();
         let result = self
             .port("hold", &[("{ring}", &self.options.ring)], false)
@@ -159,7 +154,8 @@ impl<'a> Device<'a> {
         self.playback_end.borrow_mut().pending = None;
         let playing = matches!(operation, "file" | "text" | "file_only" | "text_only");
         let mut args = argv(operation, values)?;
-        if playing && self.options.allow_quiet_hours {
+        if playing {
+            // The quiet-hours rule is removed (decisions.md, 2026-12-06): audio may play at any hour.
             args.push("--allow-quiet-hours".into());
         }
         let child = super::run_command::Pending::start(
@@ -194,10 +190,10 @@ impl<'a> Device<'a> {
         path: &Path,
         artifacts: &mut Artifacts,
     ) -> Result<(), String> {
-        self.audio_allowed()?;
+        self.observe_clock()?;
         if self.clock.renew() {
             self.rotate(artifacts)?;
-            self.audio_allowed()?;
+            self.observe_clock()?;
         }
         let (_, lease) = self.hold.as_ref().ok_or("play: no held session")?;
         let lease = lease.clone();
@@ -290,7 +286,7 @@ impl Device<'_> {
             return Ok(());
         }
         self.deferred_reply = false;
-        self.audio_allowed()?;
+        self.observe_clock()?;
         let (_, lease) = self.hold.as_ref().ok_or("record: no held session")?;
         let path = self.reply.as_ref().ok_or("record: missing reply path")?;
         self.pending = Some(

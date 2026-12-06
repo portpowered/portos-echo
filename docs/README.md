@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 6
 status: active; documentation index
 ---
 
@@ -154,7 +154,7 @@ Authorized local builds/tests source `/opt/pe-ci-env.sh`, hold
 Use relative worktree gitdir links when sharing a checkout with the host OS.
 
 Coordinator device runs also execute from Linux pe-ci with explicit Linux
-`adb` and `port` paths and the existing forwarding, firmware, quiet-hours and
+`adb` and `port` paths and the existing forwarding, firmware and
 session safeguards. No networking or device configuration is changed by the
 platform removal. Physical reachability and acoustic proof remain coordinator
 T5 work; workers use explicit local fake adb/port binaries only.

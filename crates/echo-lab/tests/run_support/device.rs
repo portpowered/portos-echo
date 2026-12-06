@@ -323,7 +323,7 @@ fn wake_clip_unreadable_and_repository_inputs_fail_closed() {
 #[test]
 fn wake_clip_failures_keep_caller_input_and_remove_staging_with_audio_retention() {
     for fixture in [
-        json!({"real_config":true,"hour":8}),
+        json!({"real_config":true,"fail":"hold"}),
         json!({"real_config":true,"fail":"play"}),
         json!({"real_config":true,"cancel_on":"play"}),
     ] {
@@ -341,8 +341,8 @@ fn wake_clip_failures_keep_caller_input_and_remove_staging_with_audio_retention(
         assert_eq!(std::fs::read(session.0.join("wake.wav")).unwrap(), bytes);
         assert!(!session.0.join("artifacts/configured.private").exists());
         assert_eq!(session.report()["m1"]["plays"], json!([]));
-        if fixture["hour"] == 8 {
-            failed(&result, "quiet hours: audio refused");
+        if fixture["fail"] == "hold" {
+            failed(&result, "hold:");
             assert!(session.operations().iter().all(|op| op != "play"));
         }
     }

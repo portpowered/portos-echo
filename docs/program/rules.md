@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 6
 status: active; every change follows these rules
 ---
 
@@ -98,7 +98,6 @@ check exists, the coordinator checks it by hand.
 - Only the coordinator runs against the Echo, the Ring or real accounts, and only when the operator has started a
   T5 run (`docs/program/coordinator.md`). Factory workers run tiers T0–T4 only.
 - Installing or uninstalling hassmic on the Echo writes `/system`; it needs the owner's go-ahead each time.
-- No audio on household devices before 09:00 local time; check the clock right before each run.
 - Never change partitions, the bootloader or firmware without the operator's explicit go-ahead.
 - The `device` driver does not run against a firmware build that has not been probed (`docs/program/baselines.md`
   lists the probed builds).

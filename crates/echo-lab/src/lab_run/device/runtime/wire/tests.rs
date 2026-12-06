@@ -26,7 +26,6 @@ fn options(root: &std::path::Path) -> Options {
         speech: None,
         cancel: None,
         operator_confirm: None,
-        allow_quiet_hours: false,
     }
 }
 
