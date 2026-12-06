@@ -129,6 +129,21 @@ Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Use
 verified previous slot, and `echo-setup uninstall` to remove the runtime. Add `--purge` to delete private data
 during uninstall. The [installer ADR](docs/adr/0041-a2-rooted-install.md) describes compatibility and recovery.
 
+Releases sign the screen app with one persistent release key. `update` and `rollback` refuse a release whose screen
+app is signed with a different key than the installed one, and leave the Echo unchanged. An Echo that runs a screen
+app you built from source, or one from a test build, therefore cannot `update` to a published release. Run
+`echo-setup uninstall`, then remove the old screen app with `adb shell pm uninstall org.portos.echoscreen`, and run
+the release's `install`. Android does not finish booting without an enabled home app, and uninstall leaves the fork's
+home app disabled: first run `adb shell pm enable org.hassmic.home` on an Echo that had the fork. Your ChatGPT
+and Port OS credentials stay in the Echo's private files, so `install` keeps them.
+
+On v0.2.0, `uninstall` and a `rollback` to the fork stop with `uninstall_failed` or `rollback_failed` after their
+reboot: the installer parks the retired hook as `/system/etc/init/portos-echo.retiring`, and Android init loads
+every file in that directory, so the Port OS services start again. To finish, move that file out of
+`/system/etc/init` as root (remount `/` read-write first), reboot, and run
+`/data/local/echo/bin/boot install --host finish-retirement` as root; it prints `retired`. Later releases keep
+the retired hook outside the directory init reads.
+
 ### Or use an OpenAI API key
 
 Instead of a ChatGPT sign-in, the Echo can use an OpenAI API key. Usage is then billed to the key at API token rates.
@@ -161,14 +176,21 @@ again. The [configuration guide](docs/configuration.md) has the details.
 Character packs are downloadable layouts and animated characters for the screen. The default pack installs with the
 release. These packs are published as GitHub release assets:
 
-| Pack | Asset (in [v0.1.0](https://github.com/portpowered/portos-echo/releases/tag/v0.1.0)) | SHA-256 |
+| Pack | Asset (in [v0.2.0](https://github.com/portpowered/portos-echo/releases/tag/v0.2.0)) | SHA-256 |
 | --- | --- | --- |
-| default 0.1.0 | `default-0.1.0.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
-| companion 0.2.2 | `companion-0.2.2.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
-| orange-kitten 0.1.0 | `orange-kitten-0.1.0.screenpack.tar.gz` | `6707445a222aec37f222018e9bd94819a596c893dd51bc9882c7af874384a7b2` |
-| junco-bird 0.1.0 | `junco-bird-0.1.0.screenpack.tar.gz` | `2e750126cabacc7cc0c790d48694848d1cf94b21a30878f1db3f2bc072ff73f5` |
+| default 0.2.0 | `default-0.2.0.screenpack.tar.gz` | `27d415d8f7ac11091ed1b613cb73c64c5380b6e88dd345d512538bf21d7732ea` |
+| companion 0.2.3 | `companion-0.2.3.screenpack.tar.gz` | `f7b8cf3653643aae2376b509c79d808e8a74543aaf79ce12413f01b86a06bcb6` |
+| dots 1.6.0 | `dots-1.6.0.screenpack.tar.gz` | `fa54c9dfc4f1a20ace59736df623f89d80fc823034bde3748a40fc9b5259476f` |
+| grok-bot 1.3.0 | `grok-bot-1.3.0.screenpack.tar.gz` | `2a8426b82c620945fbd30eb1166c24247f3fbd309271806c9ff6df73270ba2b8` |
+| meta-muse 1.3.0 | `meta-muse-1.3.0.screenpack.tar.gz` | `753758a92e279909232665aa7f3fcbd6eb39a12b28022577bd58d266d6be4826` |
+| portrait-redhair 0.1.5 | `portrait-redhair-0.1.5.screenpack.tar.gz` | `bc51d76933c7f716d217e78faa617e5552ad2bc4d958be2a7ca7b77cd43a8dc1` |
+| voice-orb 1.4.0 | `voice-orb-1.4.0.screenpack.tar.gz` | `1d0bf7e99c0edb55f169eb3b2335a4f09312811c5e5fd641126ce74fb269743b` |
 
-Each asset's URL is `https://github.com/portpowered/portos-echo/releases/download/v0.1.0/<asset>`.
+Each asset's URL is `https://github.com/portpowered/portos-echo/releases/download/v0.2.0/<asset>`. The same digests
+are in the release's `SHA256SUMS` and `screenpacks.json`. The older orange-kitten 0.1.0 and junco-bird 0.1.0 packs
+stay in [v0.1.0](https://github.com/portpowered/portos-echo/releases/tag/v0.1.0) with SHA-256
+`6707445a222aec37f222018e9bd94819a596c893dd51bc9882c7af874384a7b2` and
+`2e750126cabacc7cc0c790d48694848d1cf94b21a30878f1db3f2bc072ff73f5`.
 
 **From the gallery.** Open **Settings > Screen packs** to browse the packs listed by the latest release's
 `screenpacks.json`, with previews, and choose **Install** on one.
