@@ -201,7 +201,7 @@ impl Adb {
     }
 
     async fn execute(&self, arguments: &[OsString], input: Option<&[u8]>, budget: Duration) -> Result<(bool, String)> {
-        let (success, output, _) = self.run(arguments, input, budget, false).await?;
+        let (success, output, _) = Box::pin(self.run(arguments, input, budget, false)).await?;
         Ok((success, output))
     }
 
@@ -209,7 +209,7 @@ impl Adb {
     /// the native installer's fixed diagnostics; it is never printed.
     pub(crate) async fn shell_diagnosed(&self, command: &str) -> Result<(bool, String, String)> {
         let arguments = [OsString::from("shell"), OsString::from(command)];
-        self.run(&arguments, None, Duration::from_secs(600), true).await
+        Box::pin(self.run(&arguments, None, Duration::from_secs(600), true)).await
     }
 
     async fn run(

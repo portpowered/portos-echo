@@ -313,32 +313,6 @@ impl Plan {
     }
 }
 
-impl Paths {
-    fn check_fresh(&self) -> Result<()> {
-        let [system_backup, vendor_backup] = self.backup_directories()?;
-        for path in [
-            self.hook.clone(),
-            self.hook.with_extension("new"),
-            self.stale_retiring_hook.clone(),
-            self.next_policy.clone(),
-            system_backup.to_path_buf(),
-            vendor_backup.to_path_buf(),
-            self.bin.join(layout::BOOT),
-            self.bin.join(layout::CURRENT),
-            self.bin.join(layout::PREVIOUS),
-            self.bin.join(layout::BOOT_STATE),
-        ]
-        .into_iter()
-        .chain(Release::owned_names().map(|name| self.bin.join(name)))
-        {
-            if files::exists(&path)? {
-                return Err("conflicting install ownership");
-            }
-        }
-        Ok(())
-    }
-}
-
 impl Fork {
     fn inspect(files: &Files<'_>, ops: &mut impl System, paths: &Paths) -> Result<Self> {
         let hook_present = files::exists(&paths.legacy_hook)?;
