@@ -112,9 +112,17 @@ The [advanced quickstart](docs/quickstart.md) documents the fork's configuration
 | --- | --- |
 | `echo-setup-<version>-linux-x86_64`, `echo-setup-<version>-windows-x86_64.exe` | Native host installers |
 | `install.sh`, `install.ps1` | Bootstraps that verify and run the matching installer |
-| `echo-<version>-armv7.tar.gz` | The bridge with the embedded screen APK, Codex app server, CA bundle and examples |
+| `echo-<version>-armv7.tar.gz` | `echo-bridge`, one executable with the hassmic satellite, Codex and the screen APK built in, plus the CA bundle, example configuration and licenses |
 | `default-<version>.screenpack.tar.gz`, `companion-0.2.3.screenpack.tar.gz` | Character packs |
+| `screenpacks.json`, `<pack>-<version>.screenpack.tar.gz`, `<pack>-<version>.preview.png` | The screen-pack gallery index with the archives and previews it lists |
 | `SHA256SUMS` | Release digests |
+
+With a format 2 release the installer owns the whole Echo setup under `/data/local/echo`: no separate hassmic
+install or configuration is needed. At boot, `echo-bridge` supervises itself: one role keeps the firewall, one
+runs the hassmic satellite in Wyoming mode with `-D`, and the core runs the conversation with Codex inside it.
+If a new release fails its first three starts, boot runs the retained previous release. The core recovers a
+broken `bridge.toml` or a refused ChatGPT sign-in from its on-device last-known-good copies
+([last-known-good state](docs/configuration.md#last-known-good-state-and-snapshots)).
 
 Run `echo-setup status` or `echo-setup doctor` to inspect the installation. Use
 `echo-setup update --version VERSION` to install a compatible release, `echo-setup rollback` to restore a
@@ -156,11 +164,15 @@ release. These packs are published as GitHub release assets:
 | Pack | Asset (in [v0.1.0](https://github.com/portpowered/portos-echo/releases/tag/v0.1.0)) | SHA-256 |
 | --- | --- | --- |
 | default 0.1.0 | `default-0.1.0.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
-| companion 0.2.3 | `companion-0.2.3.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
+| companion 0.2.2 | `companion-0.2.2.screenpack.tar.gz` | listed in the release's `SHA256SUMS` |
 | orange-kitten 0.1.0 | `orange-kitten-0.1.0.screenpack.tar.gz` | `6707445a222aec37f222018e9bd94819a596c893dd51bc9882c7af874384a7b2` |
 | junco-bird 0.1.0 | `junco-bird-0.1.0.screenpack.tar.gz` | `2e750126cabacc7cc0c790d48694848d1cf94b21a30878f1db3f2bc072ff73f5` |
 
 Each asset's URL is `https://github.com/portpowered/portos-echo/releases/download/v0.1.0/<asset>`.
+
+**From the gallery.** Open **Settings > Screen packs** to browse the packs listed by the latest release's
+`screenpacks.json`, with previews, and choose **Install** on one.
+See [paired controls](docs/screen-packs.md#paired-controls).
 
 **From the Echo screen (no PC needed).** Open **Settings > Load screen packs**. Under **Add from URL**, enter the
 asset's URL and its SHA-256, then choose **Download pack**. Choose **Refresh packs** until the pack shows as installed.
@@ -177,7 +189,7 @@ sh scripts/echo-screen-pack.sh push orange-kitten@0.1.0
 ```
 
 The helper validates the pack before it touches the device and prints `screen-pack: pushed orange-kitten@0.1.0`.
-To make your own pack, see [screen packs](docs/screen-packs.md): the format, the validation rules and the generators.
+To make your own pack, follow [Create and install a screen pack](docs/create-screen-pack.md).
 
 ## Port OS
 
@@ -205,7 +217,7 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 ## Known limits
 
 - **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) on the supported Athena firmware.
-- **ChatGPT Live preview.** Voice depends on preview access through the Codex app server. Access and terms may change.
+- **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
 - **Remote volume.** Port OS volume and mute commands are acknowledged, but the current hassmic firmware does not
   apply or report the change, so the acknowledgement carries `NOT_SUPPORTED`.

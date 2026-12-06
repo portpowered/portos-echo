@@ -1,31 +1,36 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: active; Windows/Linux installer and Linux source guide
 ---
 
 # Run Echo on your Echo Show
 
-Echo uses the rooted Echo Show 8 (2nd gen, `athena`) as a voice assistant. hassmic handles the microphone,
-speaker and wake word; `echo-bridge`, with the pinned Codex running inside it, runs beside it on the Echo.
-A Windows or Linux x86_64 PC installs and maintains them. It need not stay in the audio path.
+Echo uses the rooted Echo Show 8 (2nd gen, `athena`) as a voice assistant. On the Echo, `echo-bridge` is one
+executable: its hassmic satellite role handles the microphone, speaker and wake word, and its core role runs the
+conversation with the pinned Codex inside it. A Windows or Linux x86_64 PC installs and maintains it. It need not
+stay in the audio path.
 Start with the [configuration guide](configuration.md), especially voice access and permissions.
 
 ## Before installing
 
-You need a probed, rooted Echo with the project's [hassmic fork](https://github.com/portpowered/echo-dot-assist)
-already installed, Wyoming mode with `-D`, and working root adb access. This guide does not unlock the device,
-change firmware or install hassmic. Follow the fork's own installation procedure first, as summarized in
+You need a probed, rooted Echo with working root adb access. A format 2 release takes over the whole device
+setup under `/data/local/echo`: the hassmic satellite in Wyoming mode with `-D`, the firewall and boot startup.
+You do not install or configure hassmic yourself. A fork-managed install (a verified format 1 release, or the
+source install below) instead needs the project's [hassmic fork](https://github.com/portpowered/echo-dot-assist)
+already installed in Wyoming mode with `-D`, as summarized in
 [step 1 of the README](../README.md#1-root-your-echo-and-install-hassmic), including its `hassmic.conf` lines.
+This guide does not unlock the device or change firmware.
 The configured wake word is **Computer**; the [baselines](program/baselines.md) record the supported device facts.
 Keep Wyoming restricted to loopback for this placement.
 
 Install Android platform-tools (`adb`) and connect exactly one ready adb device. The native installer looks
 for adb on PATH and in the platform's default Android SDK locations. Use `--adb PATH` for a custom location
 or `--serial DEVICE` to select a device when multiple are connected.
-Root is used to prepare files; the bridge runs as `nobody` (uid 9999)
-with groups `3990,inet,input`, through `/data/local/hassmic/runas`. Do not run the bridge as root.
+Root is used to prepare files and to run the boot supervisor; the bridge core runs as `nobody` (uid 9999)
+with groups `3990,inet,input`. A release install starts it from `echo-bridge boot run`; a fork-managed
+install starts it through `/data/local/hassmic/runas`. Do not run the bridge as root.
 The shared `nobody` identity is not a separate runner sandbox.
 
 Usable ChatGPT access is required before normal startup. Successful sign-in does not establish Live entitlement;
@@ -84,9 +89,11 @@ and `--release-base URL` you used) and device options (`--adb PATH`, `--serial D
 resume with the installed base config.
 
 `status --json` shows the installed version and runtime identity. `update --version VERSION` installs
-another release, retains the installed base config and prompts, and keeps the previous public files for
-`rollback`. `uninstall` retains credentials and settings. Use `uninstall --purge` to remove
-them as well. The installer uses the bundled shell to maintain the device and reuses an installed screen APK.
+another release, retains the installed base config and prompts, and keeps the running release as the previous
+slot for `rollback`. Boot also returns to that slot by itself when the new release fails its first three starts.
+`uninstall` retains credentials and settings. Use `uninstall --purge` to remove them as well. A format 2
+release maintains the device with its own `echo-bridge install`; a format 1 release uses its bundled shell.
+Existing screen app installs are retained.
 
 ### Build from source
 
@@ -139,7 +146,9 @@ or stale staging file or lock needs coordinator recovery first. Keep the backups
 ## Prepare and install configuration
 
 Copy [the Echo example](../examples/bridge.echo.toml) to a private local `bridge.toml` and edit it.
-The example's CA path predates the installer's `bin/` layout: change it to:
+Keep its `/data/local/echo-bridge` paths: a release install maps the installer-owned paths to `/data/local/echo`
+when it writes the config. For a fork-managed install, the example's CA path predates the installer's `bin/`
+layout: change it to:
 
 ```toml
 [codex]
@@ -163,7 +172,7 @@ An existing grant keeps its granted permissions until you explicitly link again.
 subscription permissions but do not start an event subscription consumer. Real-light control is authorized for
 installed use; factory validation uses local synthetic devices and never acts on real lamps.
 
-For source builds, from the checkout:
+For source builds on a fork-managed Echo, from the checkout:
 
 ```sh
 sh scripts/echo-install.sh install --config ./bridge.toml \
@@ -176,14 +185,16 @@ Expected install success: `echo-install: installed`; screen success: `echo-scree
 The installer copies files and seeds missing prompt files; it does not validate or rewrite TOML.
 It retains an existing `bridge.toml` unless given `--force`, and always retains existing prompts.
 It creates private/home directories with mode 0700 and configuration/prompts with mode 0600.
-On reboot, the [updated hassmic fork's satellite service](program/decisions.md#decided) starts the
+On a fork-managed install, on reboot the
+[updated hassmic fork's satellite service](program/decisions.md#decided) starts the
 bridge as `nobody` when both `private/launch.sh` and `private/bridge.toml` are present under
 `/data/local/echo-bridge`. Update older fork scripts through the fork's own update procedure for boot
 startup. Check `status` after reboot.
 
 ## Sign in, start, link and speak
 
-Stop before ChatGPT sign-in: the bridge and operator command cannot own the Codex home simultaneously.
+A release install runs these steps through `echo-setup` as shown above. For a fork-managed source install,
+stop before ChatGPT sign-in: the bridge and operator command cannot own the Codex home simultaneously.
 Run the sign-in as the same non-root identity, with an interactive adb session:
 
 ```sh
@@ -194,7 +205,7 @@ adb shell -t /data/local/hassmic/runas nobody 3990,inet,input /data/local/echo-b
 The terminal and screen show a URL and device code. Open that URL on a phone or computer, sign into the intended
 ChatGPT account and authorize the code. Wait for `signed in` before leaving the command. The command has a
 five-minute deadline. On denial, expiry or failure, repeat sign-in for a fresh code; do not reuse an expired code.
-The app server keeps the credential in its private home. Importing a desktop credential with `import-codex`
+Codex keeps the credential in its private home (`codex.home`). Importing a desktop credential with `import-codex`
 is deliberately unsupported in this backend. `signin --browser` exists for browser-capable hosts;
 the device-code flow is appropriate on the Echo.
 
@@ -239,7 +250,7 @@ On Linux run:
 Include the release source and device options you used for the original install. The installer stops
 the bridge, replaces `private/bridge.toml`, and guides startup and setup. Existing prompts, the saved
 settings overlay, credentials and grants are retained. A saved overlay still wins for its five keys.
-Native `rollback` restores the previous verified public files and starts the bridge. Restore a previous
+Native `rollback` returns to the previous verified release and starts the bridge. Restore a previous
 base config separately from its private backup.
 
 For a Linux source build, run the following from the checkout. Continue after each command succeeds.
@@ -287,7 +298,7 @@ Neither bridge uninstall nor screen uninstall removes hassmic.
 | Process not found by name | Lifecycle uses `ps -A -o PID,NAME` and exact `echo-bridge`, then checks uid. A renamed process is not a safe lifecycle match. Use installed binary paths and the supplied launcher; do not bypass a failed identity check. |
 | SIGTERM around 17 seconds after an adb-launched start | The recorded attached-shell launch died with its adb session. Use the installer start path: `setsid` detaches and the launcher holds stdin open. Redirecting stdin to EOF also stops the bridge. |
 | Network deadline despite working root networking | The non-root launch needs Android network group 3990 as well as inet. Use `runas nobody 3990,inet,input`; do not switch to root to hide the error. |
-| TLS/certificate failure | The child has a cleared environment and cannot discover the Echo's system CA bundle. Set absolute `codex.ca_file` to the installed PEM bundle; it also supplies bridge OAuth/MCP trust roots. |
+| TLS/certificate failure | The Echo has no system CA store the bridge can use. Set absolute `codex.ca_file` to the installed PEM bundle; it also supplies bridge OAuth/MCP trust roots. |
 | Echo asks to link Port OS again, or `/healthz` shows `"mcp":"relink_for_scope"` | The current grant lacks a permission required by a called tool. Run the link command above and review the requested permissions. Then ask for the action again. |
 | Native `start_failed` | Installed files remain available. Use the same installer and device options with `doctor` to diagnose startup and `status --json` to check runtime identity and version. After fixing the prerequisite, repeat the original `install` with the same release source and device options and omit `--force`. If the installed base config is invalid, correct your local file and use the [forced reinstall](#change-settings-update-or-remove) to replace it. |
 | Home already owned / second start refused | Stop the existing owner and wait for cleanup before sign-in/start. Do not delete the lease or blindly kill an unknown process. |

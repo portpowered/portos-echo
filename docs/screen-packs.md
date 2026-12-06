@@ -1,11 +1,13 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
 # Screen packs
+
+For a first pack, follow [Create and install a screen pack](create-screen-pack.md).
 
 Screen packs are downloadable layout and character data for the bridge's screen page.
 The bridge owns their installation and rendering. No pack code or character art belongs
@@ -88,7 +90,7 @@ their own bounded decoding budget. Only json/css/png/webp/webm/mp4 files are
 accepted. Validation stages files under `screens` before an atomic directory
 rename to `<home>/screens/<name>@<version>/`; an existing conflicting identity is
 retained. Paired installation is available from the settings panel.
-An installed template activates automatically when selection is omitted.
+Omitting selection uses the newest installed `default`, then the newest legacy `template`, then the built-in look.
 
 ## Paired controls
 
@@ -214,11 +216,10 @@ screen_pack = "template@0.1.0"
 session_listen_enabled = true
 ```
 
-- Omitted: the screen owner chooses an installed template automatically, otherwise
-  the built-in page.
+- Omitted: choose the newest installed `default`, then the newest `template`, then the built-in page.
 - Empty string: explicitly disable packs.
-- A bare name: select an exact local name, with `template` reserved for automatic
-  template version resolution.
+- A bare name: select an exact local name, with `default` and `template` reserved for automatic
+  default pack resolution.
 - `name@version`: select an exact installed version.
 
 Names start with a lowercase ASCII letter, contain only lowercase letters, digits and
@@ -242,8 +243,8 @@ relative to the screen server and contain no token. Append the pairing token
 when requesting a manifest or preview. A layout-only pack has `rest_url: null`.
 
 The snapshot's `active` is resolved from the existing settings owner's accepted
-overlay. Omitted selection defaults to `template`; automatic template selection
-chooses the highest installed version, comparing release components numerically,
+overlay. Omitted selection prefers `default` and falls back to legacy `template`. Within either name
+automatic selection chooses the highest installed version, comparing release components numerically,
 then prerelease identifiers (numeric before alphabetic, stable after prerelease).
 Equal versions use the directory identity as a deterministic lexical tie break.
 Other bare names select only an exact local directory. Invalid persisted choices
@@ -718,7 +719,7 @@ For example, `adb transfer failed: Permission denied`.
 Other stderr is redacted to protect serial numbers and paths. Cleanup errors
 appear separately after any original failure. Push does not write settings or
 restart the bridge. Select the installed identity from the paired Settings page. Omitted
-selection automatically adopts an installed template; an explicitly empty
+selection automatically adopts an installed default or legacy template pack; an explicitly empty
 selection keeps the built-in appearance. Select **Disable screen packs** to roll
 back without deleting downloaded data.
 
