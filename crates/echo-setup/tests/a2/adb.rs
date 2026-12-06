@@ -36,11 +36,6 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
         writeln!(io::stdout(), "{owner}")?;
         return Ok(true);
     }
-    if command.starts_with("r=/data/local/echo/bin/.install/receipt.json; ") {
-        let pending = fs::read_to_string(root.join("retirement-pending")).unwrap_or_else(|_| "none".to_owned());
-        writeln!(io::stdout(), "{pending}")?;
-        return Ok(true);
-    }
     if command == "id -ru && id -u" {
         let effective = if root.join("not-root").exists() { 2000 } else { 0 };
         writeln!(io::stdout(), "0\n{effective}")?;
@@ -59,7 +54,7 @@ pub(super) fn shell(root: &Path, command: &str) -> io::Result<bool> {
         writeln!(io::stdout(), "1")?;
         return Ok(true);
     }
-    if repair(root, command)? {
+    if repair(root, command)? || pending_retirement(root, command)? {
         return Ok(true);
     }
     if command.contains(" install --magiskpolicy ") {
@@ -213,6 +208,16 @@ fn installed(root: &Path, operation: &str) -> io::Result<()> {
         }
         _ => Err(io::Error::other("unknown A2 operation")),
     }
+}
+
+/// The retirement probe names the pending operation, if any.
+fn pending_retirement(root: &Path, command: &str) -> io::Result<bool> {
+    if !command.starts_with("r=/data/local/echo/bin/.install/receipt.json; ") {
+        return Ok(false);
+    }
+    let pending = fs::read_to_string(root.join("retirement-pending")).unwrap_or_else(|_| "none".to_owned());
+    writeln!(io::stdout(), "{pending}")?;
+    Ok(true)
 }
 
 /// A pending retirement finishes only on a boot after the one that retired it.

@@ -134,8 +134,8 @@ app is signed with a different key than the installed one, and leave the Echo un
 app you built from source, or one from a test build, therefore cannot `update` to a published release. Run
 `echo-setup uninstall`, then remove the old screen app with `adb shell pm uninstall org.portos.echoscreen`, and run
 the release's `install`. Android does not finish booting without an enabled home app, and an uninstall that v0.2.0
-ran can leave the fork's home app disabled: first run `adb shell pm enable org.hassmic.home` on an Echo that had the fork. Your ChatGPT
-and Port OS credentials stay in the Echo's private files, so `install` keeps them.
+ran can leave the fork's home app disabled: first run `adb shell pm enable org.hassmic.home` on an Echo that had
+the fork. Your ChatGPT and Port OS credentials stay in the Echo's private files, so `install` keeps them.
 
 On v0.2.0, `uninstall` and a `rollback` to the fork stop with `uninstall_failed` or `rollback_failed` after their
 reboot: the installer parks the retired hook as `/system/etc/init/portos-echo.retiring`, and Android init loads
