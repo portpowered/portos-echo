@@ -5,10 +5,12 @@ use std::process::ExitCode;
 
 mod bridge_only;
 mod device_roles;
+mod init_dir;
 mod native;
 mod recarry;
 mod repair;
 mod slot_moves;
+use init_dir::{boot_init, init_files, restored_init};
 use slot_moves::{boot_links, slot_bytes};
 
 impl Lifecycle for Fake {
@@ -256,6 +258,7 @@ fn t3_a2_device_lifecycle_public_uninstall_finishes_after_reboot_with_matching_p
             "echo-bridge install: reboot into the restored install before finishing\n",
         );
         fixture.write(boot, b"00000000-0000-0000-0000-000000000002\n");
+        boot_init(&mut fixture);
         assert_eq!(
             public_action(&mut fixture, Action::Uninstall { purge: false }, false),
             Err("repeat the same install command to finish retirement")
@@ -412,6 +415,8 @@ fn t3_a2_device_lifecycle_fork_handback_refuses_divergence_and_preserves_config(
         action(&mut fixture, Action::Rollback),
         Ok("reboot to finish retirement".to_owned())
     );
+    assert_eq!(init_files(&fixture), ["hassmic.rc"]);
+    boot_init(&mut fixture);
     assert_eq!(action(&mut fixture, Action::FinishRetirement), Ok("retired".to_owned()));
     assert_eq!(
         fs::read(fixture.path("data/local/echo-bridge/private/preferences")).unwrap(),
@@ -450,11 +455,12 @@ fn t3_a2_device_lifecycle_uninstall_restores_before_purge() {
             Ok("reboot to finish retirement".to_owned())
         );
         assert!(fixture.path(format!("{START}/private/bridge.toml")).exists());
+        assert_eq!(init_files(&fixture), restored_init(has_fork));
         assert_eq!(
             action(&mut fixture, Action::FinishRetirement),
             Err("reboot into the restored install before finishing")
         );
-        fixture.host.services.remove("portos_echo");
+        boot_init(&mut fixture);
         assert_eq!(action(&mut fixture, Action::FinishRetirement), Ok("retired".to_owned()));
         check_retired_tree(&fixture, has_fork, purge);
     }
@@ -463,6 +469,8 @@ fn t3_a2_device_lifecycle_uninstall_restores_before_purge() {
 fn check_retired_tree(fixture: &Fixture, has_fork: bool, purge: bool) {
     assert_eq!(fixture.path("system/etc/init/hassmic.rc").exists(), has_fork);
     assert!(!fixture.path("system/etc/init/portos-echo.rc").exists());
+    assert!(!fixture.path("system/etc/init/.portos-echo").exists());
+    assert_eq!(init_files(fixture), restored_init(has_fork));
     assert_eq!(
         fs::read(fixture.path("vendor/etc/selinux/precompiled_sepolicy")).unwrap(),
         b"original policy"

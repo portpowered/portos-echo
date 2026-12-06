@@ -1,8 +1,8 @@
 use std::{fs, path::Path};
 
-use echo_boot::Result;
+use echo_boot::{Result, layout};
 
-use super::{Files, HOOK, Paths, Plan, ROOT, Service, Services, System, Volume, files, policy};
+use super::{Files, HOOK, Paths, Plan, ROOT, Release, Service, Services, System, Volume, files, policy};
 
 pub(super) fn install_policy(files: &Files<'_>, ops: &mut impl System, p: &Paths, tool: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -149,4 +149,30 @@ pub(super) fn create_layout(files: &Files<'_>, missing: &[&Path]) -> Result<()> 
         files.directory(path, ROOT, 0o755)?;
     }
     Ok(())
+}
+
+impl Paths {
+    pub(super) fn check_fresh(&self) -> Result<()> {
+        let [system_backup, vendor_backup] = self.backup_directories()?;
+        for path in [
+            self.hook.clone(),
+            self.hook.with_extension("new"),
+            self.stale_retiring_hook.clone(),
+            self.next_policy.clone(),
+            system_backup.to_path_buf(),
+            vendor_backup.to_path_buf(),
+            self.bin.join(layout::BOOT),
+            self.bin.join(layout::CURRENT),
+            self.bin.join(layout::PREVIOUS),
+            self.bin.join(layout::BOOT_STATE),
+        ]
+        .into_iter()
+        .chain(Release::owned_names().map(|name| self.bin.join(name)))
+        {
+            if files::exists(&path)? {
+                return Err("conflicting install ownership");
+            }
+        }
+        Ok(())
+    }
 }
