@@ -126,7 +126,14 @@ async fn assert_backoff(gateway: &mut Gateway) {
 }
 
 async fn text_and_snapshot(gateway: &Gateway, mock: &Mock, fixture: &mut Fixture) {
-    let opened = begin_text(gateway, mock, &mut fixture.app, "text", false, INITIAL_TEXT).await;
+    let opened = begin_text(
+        gateway,
+        mock,
+        &mut fixture.app,
+        ("text", false, INITIAL_TEXT),
+        Duration::ZERO,
+    )
+    .await;
     let session = opened["sessionId"].as_str().unwrap();
     send(
         gateway,

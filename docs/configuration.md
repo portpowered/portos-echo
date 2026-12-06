@@ -130,7 +130,9 @@ after one refreshed retry, and 4409 stops. Snapshot replies are always inline ba
 with the capture time.
 
 Remote and wake sessions share one voice slot. A text start can speak a reply without opening
-device capture. Set `remote_mic = true` only for a Wyoming peer that acknowledges the correlated
+device capture. It answers with the session id and `THINKING` once its text is appended to the
+opened call, and returns `NOT_READY` if that takes 8 s, inside the gateway's 10 s reply window.
+Set `remote_mic = true` only for a Wyoming peer that acknowledges the correlated
 capture request. A mic-only start then waits up to two seconds for the peer and returns `NOT_READY`
 if it does not answer; without `remote_mic` it returns `NOT_SUPPORTED`. A text start that
 requests follow-up tries capture after its first reply has played. An explicit remote end cancels

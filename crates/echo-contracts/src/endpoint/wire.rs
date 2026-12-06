@@ -32,22 +32,90 @@ pub const MANUFACTURER: &str = "Amazon";
 /// Port OS refuses a larger route declaration.
 pub const MAX_DECLARATION_BYTES: usize = 65_536;
 
-/// Each reason code as Port OS's dispatch error `(code, type, family)`. A
-/// code missing here is reported as a provider internal error.
-pub const ERRORS: [(&str, &str, &str); 12] = [
-    ("BUSY", "ENDPOINT_BUSY", "ENDPOINT_STATE_CONFLICT"),
-    ("CAMERA_BUSY", "ENDPOINT_BUSY", "ENDPOINT_STATE_CONFLICT"),
-    ("MUTED", "NOT_SUPPORTED_IN_CURRENT_MODE", "ENDPOINT_STATE_CONFLICT"),
-    ("DISABLED", "NOT_SUPPORTED_IN_CURRENT_MODE", "ENDPOINT_STATE_CONFLICT"),
-    ("SHUTTERED", "NOT_SUPPORTED_IN_CURRENT_MODE", "ENDPOINT_STATE_CONFLICT"),
-    ("NOT_READY", "PROVIDER_SERVICE_UNAVAILABLE", "ENDPOINT_UNAVAILABLE"),
-    ("INVALID_REQUEST", "INVALID_VALUE", "REQUEST_INVALID"),
-    ("NOT_FOUND", "ENDPOINT_UNREACHABLE", "ENDPOINT_NOT_FOUND"),
-    ("NOT_SUPPORTED", "INVALID_DIRECTIVE", "REQUEST_INVALID"),
-    ("UNSUPPORTED_COMMAND", "INVALID_DIRECTIVE", "REQUEST_INVALID"),
-    ("TIMEOUT", "PROVIDER_TIMEOUT", "PROVIDER_TIMEOUT"),
-    ("CAMERA_ERROR", "PROVIDER_INTERNAL_ERROR", "PROVIDER_BAD_RESPONSE"),
+/// Each reason code as Port OS's dispatch error `(code, type, family, message)`.
+/// Port OS rejects a dispatch error without a non-empty `message` as an
+/// invalid provider response, so every code carries a fixed one; it never
+/// holds user content. A code missing here is reported as [`UNKNOWN_ERROR`].
+pub const ERRORS: [(&str, &str, &str, &str); 12] = [
+    (
+        "BUSY",
+        "ENDPOINT_BUSY",
+        "ENDPOINT_STATE_CONFLICT",
+        "The Echo is busy with another session; try again when it ends.",
+    ),
+    (
+        "CAMERA_BUSY",
+        "ENDPOINT_BUSY",
+        "ENDPOINT_STATE_CONFLICT",
+        "The Echo's camera is busy; try again shortly.",
+    ),
+    (
+        "MUTED",
+        "NOT_SUPPORTED_IN_CURRENT_MODE",
+        "ENDPOINT_STATE_CONFLICT",
+        "The Echo's microphone is muted; unmute it and try again.",
+    ),
+    (
+        "DISABLED",
+        "NOT_SUPPORTED_IN_CURRENT_MODE",
+        "ENDPOINT_STATE_CONFLICT",
+        "The Echo's voice assistant is turned off; turn it on in Settings.",
+    ),
+    (
+        "SHUTTERED",
+        "NOT_SUPPORTED_IN_CURRENT_MODE",
+        "ENDPOINT_STATE_CONFLICT",
+        "The Echo's camera shutter is closed; open it and try again.",
+    ),
+    (
+        "NOT_READY",
+        "PROVIDER_SERVICE_UNAVAILABLE",
+        "PROVIDER_UNAVAILABLE",
+        "The Echo is not ready for this command; try again shortly.",
+    ),
+    (
+        "INVALID_REQUEST",
+        "INVALID_VALUE",
+        "REQUEST_INVALID",
+        "The command body is invalid; fix the request.",
+    ),
+    (
+        "NOT_FOUND",
+        "ENDPOINT_UNREACHABLE",
+        "ENDPOINT_NOT_FOUND",
+        "The Echo has no such target; refresh and retry.",
+    ),
+    (
+        "NOT_SUPPORTED",
+        "INVALID_DIRECTIVE",
+        "REQUEST_INVALID",
+        "The Echo does not support this request.",
+    ),
+    (
+        "UNSUPPORTED_COMMAND",
+        "INVALID_DIRECTIVE",
+        "REQUEST_INVALID",
+        "The Echo does not support this command.",
+    ),
+    (
+        "TIMEOUT",
+        "PROVIDER_TIMEOUT",
+        "PROVIDER_TIMEOUT",
+        "The Echo did not answer in time; try again.",
+    ),
+    (
+        "CAMERA_ERROR",
+        "PROVIDER_INTERNAL_ERROR",
+        "PROVIDER_BAD_RESPONSE",
+        "The Echo's camera failed; try again or check the device.",
+    ),
 ];
+/// The dispatch error `(type, family, message)` of a code missing from [`ERRORS`].
+pub const UNKNOWN_ERROR: (&str, &str, &str) = (
+    "PROVIDER_INTERNAL_ERROR",
+    "PROVIDER_BAD_RESPONSE",
+    "The Echo could not handle the command; report the issue.",
+);
 
 /// One generic route message.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -137,24 +205,22 @@ fn reply_message(route: &str, token: Option<&str>, reply: &Reply, sampled: Optio
         Reply::Surface(surface) => (GENERATIVE_UI, "get-surface-response", json!(surface)),
         Reply::Components(components) => (GENERATIVE_UI, "get-components-response", json!(components)),
         Reply::Error(error) => {
-            let (kind, family) = dispatch(error.code);
-            let mut body = json!({ "type": kind, "family": family, "code": error.code });
-            if let Some(message) = error.message() {
-                body["message"] = json!(message);
-            }
+            let (kind, family, fixed) = dispatch(error.code);
+            let message = error.message().unwrap_or_else(|| fixed.into());
+            let body = json!({ "type": kind, "family": family, "code": error.code, "message": message });
             (CONTROL_ROUTES_PROVIDER, ERROR_DISPATCH, json!({ "error": body }))
         }
     };
     Message::new(route, interface, name, token, payload)
 }
 
-/// A reason code's dispatch error `(type, family)`.
+/// A reason code's dispatch error `(type, family, message)`.
 #[must_use]
-pub fn dispatch(code: &str) -> (&'static str, &'static str) {
-    ERRORS.iter().find(|(known, ..)| *known == code).map_or(
-        ("PROVIDER_INTERNAL_ERROR", "PROVIDER_BAD_RESPONSE"),
-        |(_, kind, family)| (*kind, *family),
-    )
+pub fn dispatch(code: &str) -> (&'static str, &'static str, &'static str) {
+    ERRORS
+        .iter()
+        .find(|(known, ..)| *known == code)
+        .map_or(UNKNOWN_ERROR, |(_, kind, family, message)| (*kind, *family, *message))
 }
 
 fn snapshot_response(snapshot: &SnapshotReply, sampled: Option<&str>) -> Value {
