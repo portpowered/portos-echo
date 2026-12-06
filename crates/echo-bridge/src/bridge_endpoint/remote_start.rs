@@ -74,7 +74,8 @@ impl Start {
         let deadline = self.reply_deadline();
         let label = safe_reason(&self.payload.reason);
         let text = self.payload.initial_text.take();
-        let reply = if text.is_some() {
+        let typed = text.is_some();
+        let reply = if typed {
             Some(self.reply)
         } else {
             let _ = self.reply.send(Reply::StartSession(StartSessionReply::admitted(
@@ -90,6 +91,7 @@ impl Start {
             lease: self.lease,
             label,
             followup: AtomicBool::new(followup),
+            text: typed,
         }
     }
 }
@@ -101,6 +103,7 @@ pub(crate) struct Run {
     pub(crate) lease: watch::Receiver<()>,
     label: &'static str,
     followup: AtomicBool,
+    text: bool,
 }
 
 struct TextTurn {
@@ -122,6 +125,25 @@ pub(crate) fn remote() -> bool {
 
 pub(crate) fn reason() -> Option<&'static str> {
     INITIAL.try_with(|run| run.label).ok()
+}
+
+/// The run began with Port OS text, not with the device's microphone.
+pub(crate) fn text() -> bool {
+    INITIAL.try_with(|run| run.text).unwrap_or(false)
+}
+
+/// A text start's run whose text was already appended.
+#[cfg(test)]
+pub(crate) fn text_fixture() -> Run {
+    Run {
+        initial: Mutex::new(None),
+        id: "fixture-session".into(),
+        deadline: Instant::now(),
+        lease: watch::channel(()).1,
+        label: "requested",
+        followup: AtomicBool::new(false),
+        text: true,
+    }
 }
 
 pub(crate) fn take_followup() -> bool {
