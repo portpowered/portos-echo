@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: implementation in progress
 ---
 
@@ -1280,6 +1280,35 @@ run with live search and record `web.run` as a direct declaration.
 
 This keeps the Echo dependent on Codex code mode and on the backend's tool reservations. The debt, its exit
 plan and the trigger to act are in [technical debt](../tech-debt/README.md).
+
+(The default model and the T3 refusal above are superseded on 2026-12-05; see the next section.)
+
+## gpt-6.2-sol through a patched web.run (owner, 2026-12-05)
+
+Owner: "Patch web.run (A)", chosen over a bridge-owned search tool. Measured on the operator PC with the pinned
+Codex release: the catalog lists `literature_search_query` among gpt-6.2-sol's supported tools, so Codex adds
+that field to its `web.run` declaration (`supports_literature_search` in `ext/web-search/src/extension.rs`).
+The backend refuses that direct declaration with HTTP 400 "web.run is reserved". The same declaration without
+the field is accepted, 3 of 3, at 3.2 s per search turn against 6.4 s on gpt-6.1-sol. A hand-written schema
+is refused, so Codex's own declaration is kept and only that field is dropped.
+
+**Patch.** `third_party/codex/patches/0004-direct-web-run-literature-search.patch` makes the web-search
+extension report no literature search when `web` is in `features.code_mode.direct_only_tool_namespaces`.
+Nothing else in the schema changes, and a literature search call is refused locally as for a model without
+the capability. `prepare_source.py --embed` checks the patch with `git apply --check` before any anchored
+edit is written and applies it afterwards; the embedded source cache is keyed on the helper and the patch
+files. The catalog is not overridden with `model_catalog_json`.
+
+**Default.** `DEFAULT_DELEGATE_MODEL` is `gpt-6.2-sol` and an unset `delegate_speed` is `ultrafast`, the tier
+the catalog lists for gpt-6.2-sol only. An explicit `delegate_speed` in `bridge.toml`, or one saved in
+Settings, still wins; `examples/bridge.echo.toml` now writes `ultrafast`. A model response reports
+`service_tier` as `default` even at this tier, so the reply cannot confirm it.
+
+**T3.** The fake backend now refuses a direct `web.run` whose schema declares `literature_search_query`,
+whatever the model. `t3_pinned_tools_default_model_accepts_direct_web_run` runs `gpt-6.2-sol` with live
+search through the embedded app server and passes only while the patched declaration omits the field.
+`third_party/codex/test_prepare_source.py` proves the patch is applied by embedded preparation only and that
+a moved context stops preparation before anything is written.
 
 ## Account voice (owner, 2026-12-04)
 

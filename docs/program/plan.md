@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: active; the program plan. It wins over the drafts in docs/design/
 ---
 
@@ -228,8 +228,9 @@ need, since the Echo's disk is small.
   Echo's armv7 install does not have, so a tool that is only an `exec` callable cannot be called on the Echo
   (decision 2026-11-20). Both configuration paths set
   `features.code_mode.direct_only_tool_namespaces=["web","functions"]` while search is on and `["functions"]` when
-  it is disabled. gpt-6.2-* models refuse a direct `web.run`, so the default delegated model is `gpt-6.1-sol`
-  (decision 2026-11-21; debt in `docs/tech-debt/README.md`). "Only the bridge's tools" means the
+  it is disabled. The embedded Codex source leaves `literature_search_query` out of a direct `web.run`, which
+  the backend would refuse, so the default delegated model is `gpt-6.2-sol` at the ultrafast tier (owner,
+  2026-12-05; debt in `docs/tech-debt/README.md`). "Only the bridge's tools" means the
   effect surface: the only callable effects are the bridge's declared tools, search and, inside `exec`,
   `clock__curr_time`. T3 (`pinned_media/tools_provider.py`) fails if either list widens (decision 2026-11-17)
   and proves a direct call with no code-mode host beside the app server.

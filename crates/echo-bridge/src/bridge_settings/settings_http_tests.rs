@@ -402,12 +402,13 @@ async fn t3_settings_v2_http_failed_rename_retains_effective_and_v1_shape() {
     let v1 = fixture.snapshot().await;
     let url = fixture.url("/settings/v2");
     let before = snapshot_v2(&fixture, &url).await;
-    assert_eq!(before["settings"]["codex"]["delegate_speed"], "standard");
+    // Unset in the fixture: the default tier.
+    assert_eq!(before["settings"]["codex"]["delegate_speed"], "ultrafast");
     let base = fixture.root.path().join("bridge.toml");
     let original_base = fs::read(&base).unwrap();
     let path = fixture.path("settings.toml");
     fs::create_dir(&path).unwrap();
-    let fields = json!({"version":2,"settings":{"codex":{"web_search":"cached","delegate_model":"synthetic-runner","delegate_speed":"ultrafast"},"agent":{"daily_request_cap":"6","max_tool_calls":6,"task_deadline_seconds":45}}});
+    let fields = json!({"version":2,"settings":{"codex":{"web_search":"cached","delegate_model":"synthetic-runner","delegate_speed":"fast"},"agent":{"daily_request_cap":"6","max_tool_calls":6,"task_deadline_seconds":45}}});
     let response = fixture.client.patch(&url).json(&fields).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let body: Value = response.json().await.unwrap();
@@ -426,7 +427,7 @@ async fn t3_settings_v2_http_failed_rename_retains_effective_and_v1_shape() {
         json!({"version":2,"restart_pending":true})
     );
     let data = snapshot_v2(&fixture, &url).await;
-    assert_eq!(data["settings"]["codex"]["delegate_speed"], "ultrafast");
+    assert_eq!(data["settings"]["codex"]["delegate_speed"], "fast");
     assert_eq!(data["restart_pending"], true);
     assert_eq!(data["settings"]["agent"], json!({"daily_request_cap":"6"}));
     assert_eq!(data["settings"]["codex"]["delegate_model"], "synthetic-runner");

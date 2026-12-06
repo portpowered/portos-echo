@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 5
 status: active; accepted technical debt
 ---
 
@@ -23,8 +23,12 @@ Recorded in [decisions](../program/decisions.md) and
   `functions.exec`, which runs in `codex-code-mode-host` (V8). That host is not built for the Echo's armv7.
 - The backend reserves `web.run` on gpt-6.2-* models. It answers a client declaration that does not match its own
   schema with HTTP 400.
-- So the Echo is pinned to `gpt-6.1-sol` as the default delegated model, with `web` and `functions` declared
+- So the Echo was pinned to `gpt-6.1-sol` as the default delegated model, with `web` and `functions` declared
   directly (`features.code_mode.direct_only_tool_namespaces`).
+- Since 2026-12-05 (owner: "Patch web.run (A)") the default is `gpt-6.2-sol` at the ultrafast tier. The direct
+  declaration is refused only for its `literature_search_query` field, so the embedded Codex source carries
+  `third_party/codex/patches/0004`, which leaves that field out when `web` is direct-only. The patch is checked
+  against each pinned release by `make prepare-codex-embed`, which stops when its context moves.
 - Codex releases and backend changes that we do not control have broken the Echo twice: the HTTP 400 that PR 323
   worked around, and then search vanishing without an error.
 
@@ -37,5 +41,5 @@ that, no Codex binary and no code mode run on the Echo.
 
 - Alternative: build `codex-code-mode-host` for armv7. This is heavy because of V8.
 
-**Trigger to act.** Any one of these: `gpt-6.1-sol` is retired, `gpt-6.1-sol` starts reserving `web.run`, or another
-Codex release breaks the Echo.
+**Trigger to act.** Any one of these: patch 0004 stops applying to a Codex release, the backend refuses the patched
+`web.run` for `gpt-6.2-sol`, or another Codex release breaks the Echo.

@@ -170,16 +170,16 @@ fn wake_earcon_rejects_types_without_echoing_values() {
 }
 
 #[test]
-fn delegate_model_defaults_to_gpt_6_1_sol_and_keeps_every_configured_key() {
-    // gpt-6.2-* refuse the direct web.run that search needs (decision 2026-11-21).
+fn delegate_model_defaults_to_gpt_6_2_sol_ultrafast_and_keeps_every_configured_key() {
+    // The owner's choice of 2026-12-05; the patched web.run keeps direct search working.
     let unset = BridgeConfig::from_toml_str(MINIMAL).unwrap();
     assert_eq!(unset.codex_model(), None);
-    assert_eq!(unset.delegate_model(), "gpt-6.1-sol");
-    assert_eq!(echo_config::DEFAULT_DELEGATE_MODEL, "gpt-6.1-sol");
+    assert_eq!(unset.delegate_model(), "gpt-6.2-sol");
+    assert_eq!(unset.codex.delegate_speed, echo_config::DelegateSpeed::Ultrafast);
     let legacy = BridgeConfig::from_toml_str(&MINIMAL.replace("[agent]", "[agent]\nmodel='legacy-model'")).unwrap();
     assert_eq!(legacy.delegate_model(), "legacy-model");
-    let configured = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n[codex]\ndelegate_model='gpt-6.2-sol'")).unwrap();
-    assert_eq!(configured.delegate_model(), "gpt-6.2-sol");
+    let configured = BridgeConfig::from_toml_str(&format!("{MINIMAL}\n[codex]\ndelegate_model='gpt-6.1-sol'")).unwrap();
+    assert_eq!(configured.delegate_model(), "gpt-6.1-sol");
 }
 
 #[test]
