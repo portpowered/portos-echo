@@ -20,12 +20,14 @@ import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
 import { pauseAll, playAll, resume, watch, type Playable } from "./media";
-import { facer, slide } from "./layout/face";
+import { facer } from "./layout/face";
 import { capture, glide, reveal, type Before } from "./layout/motion";
 import {
     asked,
     measure,
     placer,
+    theme,
+    unlay,
     type Placed,
     type Placing,
 } from "./layout/place";
@@ -58,6 +60,9 @@ const COVERED = new Set([
     "connect",
     "connect_done",
 ]);
+/** ChatGPT's sign-in: a side card of the page's own (page.ts), laid in the
+ *  same slot as a side surface, with the face beside it. */
+export const SIGNIN = new Set(["open_ai_relink", "open_ai_signin"]);
 const IDLE = new Set(["ready", "connected"]);
 const REDUCED = "(prefers-reduced-motion: reduce)";
 const GALLERY_TAG = "echo-gallery";
@@ -196,30 +201,14 @@ export function mountA2ui(
         if (before)
             current.resize = glide(current.node, current.view, before, still);
     }
-    // The surface wears the pack's colours: its stage background and its
-    // clock's text colour. A page with no pack keeps the screen's own. The
-    // clock is hidden while the surface is open, but keeps its colour.
-    function theme(node: HTMLElement): void {
-        const stage = host.querySelector<HTMLElement>(".pack-stage");
-        const clock = host.querySelector(".pack-clock");
-        const background = stage?.style.backgroundColor;
-        if (background)
-            node.style.setProperty("--a2ui-color-background", background);
-        if (clock)
-            node.style.setProperty(
-                "--a2ui-color-on-background",
-                getComputedStyle(clock).color,
-            );
-    }
     function shown(): void {
         face(() => {
             const covered = COVERED.has(state);
             host.classList.toggle("surface-open", !!open && !covered);
             if (open) open.node.hidden = covered;
-            if (!open || covered) {
-                host.classList.remove("surface-side", "surface-over-clock");
-                slide(host);
-            }
+            // The page's own side card holds the side (page.ts).
+            if (SIGNIN.has(state)) return;
+            if (!open || covered) unlay(host);
             relayout();
         });
     }
@@ -339,7 +328,8 @@ export function mountA2ui(
         );
         listen(node, id);
         node.append(view, close);
-        theme(node);
+        // The surface wears the pack's colours (place.ts).
+        theme(host, node);
         const wants = asked(surface.metadata);
         open = {
             id,

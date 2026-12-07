@@ -992,3 +992,98 @@ test("a2ui side: every catalog component fits the side card, clear of the close 
             assert.match(seen.words, /Pick a date\s+Pick a time/);
     }
 });
+
+// ChatGPT's sign-in (owner 2026-12-07) is a side card of the page's own, laid
+// as an A2UI side card is: first its prompt, then its code.
+const RELINK = {
+    state: "open_ai_relink",
+    message: "Sign in to ChatGPT.",
+    starting: false,
+    muted: false,
+};
+const SIGNIN = {
+    state: "open_ai_signin",
+    attempt_id: "attempt-1",
+    user_code: "DEMO-CODE",
+    verification_uri: "https://example.invalid/verify",
+    expires_at_unix: 1_800_000_300,
+    muted: false,
+};
+const signinCard = (page) =>
+    page.evaluate(() => {
+        const box = (node) => {
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round);
+        };
+        const card = document.querySelector(".signin-card");
+        return {
+            card: box(card),
+            gear: box(document.querySelector(".corner-control")),
+            clock: getComputedStyle(document.querySelector(".pack-clock"))
+                .visibility,
+        };
+    });
+
+test("a2ui side: ChatGPT's sign-in card takes the side slot, the face glides beside it, stays as the prompt becomes the code, and glides back", async (t) => {
+    const page = await sidePage(t, SMALL_FACE);
+    const face = await stageBox(page);
+    await send(page, 1, RELINK);
+    await page.locator("[data-ui-state=open_ai_relink]").waitFor();
+    const open = await glided(page);
+    assert.equal(open.moves, 1);
+    assert.deepEqual(open.end, [0, 150, 480, 300]);
+    const prompt = await signinCard(page);
+    assert.deepEqual(prompt.card.slice(0, 3), [432, 96, 516]);
+    assert.equal(meet(prompt.card, prompt.gear), false);
+    await send(page, 2, SIGNIN);
+    await page.locator("[data-ui-state=open_ai_signin]").waitFor();
+    assert.deepEqual(await glided(page), {
+        moves: 0,
+        mid: [0, 150, 480, 300],
+        end: [0, 150, 480, 300],
+    });
+    // The card keeps clear of the gear; the clock it meets steps aside, as
+    // under any side card, and is back when the card goes.
+    const code = await signinCard(page);
+    assert.deepEqual(code.card, [432, 96, 516, 492]);
+    assert.equal(meet(code.card, code.gear), false);
+    assert.equal(code.clock, "hidden");
+    await send(page, 3, { state: "ready", message: "Ready" });
+    await page.locator("[data-ui-state=ready]").waitFor();
+    const back = await glided(page);
+    assert.equal(back.moves, 1);
+    assert.deepEqual(back.end, face);
+    assert.equal(await page.locator(".signin-card").count(), 0);
+    assert.equal(
+        await page
+            .locator(".pack-clock")
+            .evaluate((node) => getComputedStyle(node).visibility),
+        "visible",
+    );
+});
+
+test("a2ui side: an open side surface steps aside for ChatGPT's sign-in card and comes back after it", async (t) => {
+    const page = await sidePage(t, SMALL_FACE);
+    await a2ui(page, top(ITEMS.slice(0, 3)));
+    await rendered(page);
+    await glided(page);
+    await send(page, 1, RELINK);
+    await page.locator("[data-ui-state=open_ai_relink]").waitFor();
+    assert.equal((await rested(page)).hidden, true);
+    assert.deepEqual((await glided(page)).end, [0, 150, 480, 300]);
+    assert.deepEqual((await signinCard(page)).card.slice(0, 3), [432, 96, 516]);
+    // A surface that opens under the sign-in waits; the face stays.
+    const next = top(ITEMS.slice(1, 4));
+    next.createSurface.surfaceId = "next";
+    await a2ui(page, next);
+    await rendered(page, 2);
+    assert.equal((await rested(page)).hidden, true);
+    assert.deepEqual((await glided(page)).end, [0, 150, 480, 300]);
+    await send(page, 2, { state: "ready", message: "Ready" });
+    await page.locator("[data-ui-state=ready]").waitFor();
+    const back = await rested(page);
+    assert.equal(back.hidden, false);
+    assert.equal(back.placed, "side");
+    assert.equal(back.side, true);
+    assert.deepEqual(back.stage, [0, 150, 480, 300]);
+});

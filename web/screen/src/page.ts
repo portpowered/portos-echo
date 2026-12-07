@@ -8,9 +8,13 @@ import { mouthEvents } from "./packs/mouth";
 import { captionEvents } from "./captions/captions";
 import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
-import { mountA2ui } from "./a2ui/surface";
+import { mountA2ui, SIGNIN } from "./a2ui/surface";
 import { a2uiEvents } from "./a2ui/wire";
 import { linkQr, renderConnect, renderConnectDone } from "./connect";
+import { facer } from "./a2ui/layout/face";
+import { lay, signinSlot, theme, unlay } from "./a2ui/layout/place";
+
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function text(tag: string, value: string): HTMLElement {
     const node = document.createElement(tag);
@@ -46,6 +50,19 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let captions: ReturnType<typeof mountCaptions> | undefined;
     let a2ui: ReturnType<typeof mountA2ui> | undefined;
     let failureTimer: ReturnType<typeof setTimeout> | undefined;
+    // ChatGPT's sign-in card (owner 2026-12-07): laid in the side slot as an
+    // A2UI side card is, the face gliding beside it (a2ui/layout).
+    let card: HTMLElement | undefined;
+    const glides = facer(content);
+    function placeCard(): void {
+        const rect = card?.isConnected ? signinSlot(content) : undefined;
+        // With its QR it takes the slot's height, which the QR fills.
+        if (card && rect)
+            lay(content, card, rect, !card.querySelector(".link-qr"));
+    }
+    // Back from Settings, or a new window size: the card is laid again.
+    const watch = new ResizeObserver(() => placeCard());
+    watch.observe(content);
     const FAILURE = "Action could not be sent";
     // Only a failed action reports, and the report clears itself: the ready
     // state emits no newer frame that would clear it.
@@ -132,7 +149,11 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const openai = state.state === "open_ai_signin";
         if (openai) code.className = "openai-code";
         const qr = linkQr(state, openai ? "ChatGPT sign-in code" : undefined);
-        details.append(code, uri, expiry, ...(qr ? [qr] : []));
+        // ChatGPT's QR is its card's main part, its words under it (owner
+        // 2026-12-07); Port OS's code keeps its QR after its words.
+        if (qr && openai) details.append(qr);
+        details.append(code, uri, expiry);
+        if (qr && !openai) details.append(qr);
         function refresh(): void {
             const { label, refreshInMs } = formatExpiry(
                 state.expires_at_unix,
@@ -162,14 +183,12 @@ export function startPage(root: HTMLElement, href: string): () => void {
         stopConnect?.();
         stopConnect = undefined;
         const state = frame.state;
-        const recovery =
-            state.state === "open_ai_relink" ||
-            state.state === "open_ai_signin";
+        // ChatGPT's sign-in, first its prompt, then its code: one side card.
+        const recovery = SIGNIN.has(state.state);
         const previous = content.dataset.uiState;
+        const leftCard = !recovery && SIGNIN.has(previous ?? "");
         const leftRecovery =
-            !recovery &&
-            (previous === "open_ai_relink" || previous === "open_ai_signin") &&
-            content.contains(document.activeElement);
+            leftCard && content.contains(document.activeElement);
         const idle = state.state === "ready" || state.state === "connected";
         const restoreDismissFocus =
             state.state === "ready" &&
@@ -192,28 +211,35 @@ export function startPage(root: HTMLElement, href: string): () => void {
         // A pack's face shows the state itself; only prompts keep a heading.
         const face =
             !!content.querySelector(":scope > .pack-stage") &&
-            !recovery &&
             !["link_code", "approval", "error"].includes(state.state);
         const words = state.state.replace(/_/g, " ");
-        const heading = text(
-            "h1",
-            recovery
-                ? "ChatGPT sign-in"
-                : words.charAt(0).toUpperCase() + words.slice(1),
-        );
         // An emote is never text: the face draws it, or nothing does. A
-        // connection's sign-in titles itself.
+        // connection's sign-in titles itself, and ChatGPT's needs no title:
+        // its card is the QR and the words under it (owner 2026-12-07).
         if (
             !idle &&
             !face &&
+            !recovery &&
             !["emotion", "connect", "connect_done"].includes(state.state)
         )
-            content.append(heading);
+            content.append(
+                text("h1", words.charAt(0).toUpperCase() + words.slice(1)),
+            );
         const details = document.createElement("div");
         details.className = "details";
         const controls = document.createElement("div");
         controls.className = "controls";
-        content.append(details, controls);
+        card = undefined;
+        if (recovery) {
+            // The same card, its words changed, from the prompt to the code.
+            card = document.createElement("section");
+            card.className = "signin-card";
+            card.setAttribute("aria-label", "ChatGPT sign-in");
+            card.tabIndex = -1;
+            card.append(details, controls);
+            theme(content, card);
+            content.append(card);
+        } else content.append(details, controls);
         content.dataset.seq = frame.seq.toString();
         clearFailure();
         diagnostic.textContent = "";
@@ -241,7 +267,6 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 renderLinkCode(details, state);
                 break;
             case "open_ai_signin": {
-                if (state.muted) details.append(text("p", "Microphone muted"));
                 const attempt_id = state.attempt_id;
                 controls.append(
                     button(
@@ -255,16 +280,18 @@ export function startPage(root: HTMLElement, href: string): () => void {
                         frame,
                     ),
                 );
-                renderLinkCode(details, state, () =>
-                    controls.replaceChildren(),
-                );
+                renderLinkCode(details, state, () => {
+                    controls.replaceChildren();
+                    placeCard();
+                });
+                if (state.muted) details.append(text("p", "Microphone muted"));
                 break;
             }
             case "open_ai_relink": {
-                if (state.muted) details.append(text("p", "Microphone muted"));
                 const status = text("p", state.message);
                 status.setAttribute("aria-live", "polite");
                 details.append(status);
+                if (state.muted) details.append(text("p", "Microphone muted"));
                 if (!state.starting) {
                     const relink = button(
                         "Sign in to ChatGPT",
@@ -328,10 +355,13 @@ export function startPage(root: HTMLElement, href: string): () => void {
             }
         }
         if (packs?.update(state) && !recovery) details.replaceChildren();
+        // The face glides back from beside the card before an open surface
+        // takes the side again, and to it once the surface steps aside.
+        if (leftCard) glides(() => unlay(content), reduced());
         a2ui?.update(state);
-        if (recovery && previous !== state.state && !content.hidden) {
-            heading.tabIndex = -1;
-            if (!controls.contains(document.activeElement)) heading.focus();
+        if (card) glides(placeCard, reduced());
+        if (card && previous !== state.state && !content.hidden) {
+            if (!controls.contains(document.activeElement)) card.focus();
         } else if (leftRecovery && !content.hidden) {
             const target = content.querySelector("button") ?? content;
             if (target === content) content.tabIndex = -1;
@@ -393,6 +423,11 @@ export function startPage(root: HTMLElement, href: string): () => void {
             content.querySelector(".details")?.replaceChildren();
             content.querySelector(".controls")?.replaceChildren();
             content.querySelector(".connect-qr")?.remove();
+            if (card) {
+                card.remove();
+                card = undefined;
+                glides(() => unlay(content), reduced());
+            }
         }
     }
     function visibility(): void {
@@ -435,6 +470,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         clearTimeout(expiryTimer);
         clearTimeout(failureTimer);
         stopConnect?.();
+        watch.disconnect();
         settings?.dispose();
         packs?.dispose();
         captions?.dispose();

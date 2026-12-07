@@ -96,7 +96,33 @@ test("link_code shows a QR of the complete URI, else of the verification URI, an
     assert.deepEqual(await calls(page), []);
 });
 
-test("ChatGPT's sign-in shows a QR of its address beside the code and the address", async (t) => {
+/** The sign-in card's boxes, rounded to CSS px: [x, y, width, height]. */
+const card = (page) =>
+    page.evaluate(() => {
+        const box = (node) => {
+            if (!node) return null;
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round);
+        };
+        const card = document.querySelector(".signin-card");
+        const code = card.querySelector(".openai-code");
+        return {
+            card: box(card),
+            qr: box(card.querySelector(".link-qr svg")),
+            words: [...card.querySelectorAll(".details p")].map(box),
+            buttons: [...card.querySelectorAll("button")].map(box),
+            code: code && [
+                getComputedStyle(code).fontSize,
+                getComputedStyle(code).fontWeight,
+                getComputedStyle(code).userSelect,
+            ],
+            fits: [card, card.querySelector(".details")].every(
+                (node) => node.scrollHeight <= node.clientHeight,
+            ),
+        };
+    });
+
+test("ChatGPT's sign-in is one side card: first its prompt, then the QR at its top, the code, the address and the countdown small under it", async (t) => {
     const page = await pageFor(t, undefined, false, undefined, {
         viewport: { width: 960, height: 600 },
     });
@@ -105,6 +131,25 @@ test("ChatGPT's sign-in shows a QR of its address beside the code and the addres
         page,
         frame(
             1,
+            JSON.stringify({
+                state: "open_ai_relink",
+                message: "Sign in to ChatGPT.",
+                starting: false,
+                muted: false,
+            }),
+        ),
+    );
+    // The side slot, as an A2UI side card's: from 45% of the width (432) to
+    // the gear column's edge (948), under the gear's row; as tall as its
+    // prompt and its button. No title anywhere.
+    const prompt = await card(page);
+    assert.deepEqual(prompt.card.slice(0, 3), [432, 96, 516]);
+    assert.ok(prompt.card[3] < 160, `prompt card ${prompt.card}`);
+    assert.equal(await page.getByRole("heading").count(), 0);
+    await emit(
+        page,
+        frame(
+            2,
             JSON.stringify({
                 state: "open_ai_signin",
                 attempt_id: "attempt-1",
@@ -115,6 +160,8 @@ test("ChatGPT's sign-in shows a QR of its address beside the code and the addres
             }),
         ),
     );
+    assert.equal(await page.locator(".signin-card").count(), 1);
+    assert.equal(await page.getByRole("heading").count(), 0);
     assert.equal(await page.locator("svg").count(), 1);
     assert.equal(
         await page.locator(".details .link-qr svg").getAttribute("aria-label"),
@@ -126,10 +173,37 @@ test("ChatGPT's sign-in shows a QR of its address beside the code and the addres
         VERIFY,
         "Expires in 5 min",
     ]);
-    const qr = await page.locator(".link-qr svg").boundingBox();
-    const words = await page.locator(".details p").first().boundingBox();
-    assert.ok(qr.x >= words.x + words.width, "QR beside the words");
-    assert.ok(qr.y + qr.height <= 600);
+    const shown = await card(page);
+    // The same slot, now its whole height: down to 12 px above the bottom.
+    assert.deepEqual(shown.card, [432, 96, 516, 492]);
+    // The QR is the card's main part: square, at its top inside the 12 px
+    // padding and 2 px border, centred, as large as the card leaves it.
+    const [x, y, size, height] = shown.qr;
+    assert.equal(size, height);
+    assert.equal(y, 96 + 14);
+    assert.ok(Math.abs(x + size / 2 - (432 + 516 / 2)) <= 1, `QR ${shown.qr}`);
+    assert.ok(size >= 280, `QR ${size} px`);
+    // Under it, small: the code (bold, selectable), the address, the time.
+    for (const words of shown.words) assert.ok(words[1] >= y + size);
+    assert.deepEqual(shown.code, ["28px", "700", "text"]);
+    assert.ok(shown.words.slice(1).every((words) => words[3] <= 30));
+    // Two compact buttons under the words, side by side: 44 px targets.
+    const last = shown.words.at(-1);
+    for (const [, top, width, tall] of shown.buttons) {
+        assert.ok(top >= last[1] + last[3]);
+        assert.ok(tall >= 44 && tall < 64 && width >= 44, `${shown.buttons}`);
+    }
+    assert.equal(shown.buttons[0][1], shown.buttons[1][1]);
+    assert.ok(shown.fits);
+    // A stale code is never left to scan: the QR, the code and the controls
+    // go, and the card is as tall as what it still says.
     await page.clock.runFor(300000);
     assert.equal(await page.locator(".link-qr").count(), 0);
+    assert.deepEqual(await page.locator(".details p").allTextContents(), [
+        "Expired",
+    ]);
+    const expired = await card(page);
+    assert.deepEqual(expired.buttons, []);
+    assert.deepEqual(expired.card.slice(0, 3), [432, 96, 516]);
+    assert.ok(expired.card[3] < 100, `expired card ${expired.card}`);
 });

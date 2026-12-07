@@ -16,6 +16,9 @@
 // it takes the right column's whole height and scrolls inside. A surface whose
 // root is a Gallery, WebVideo or Map is the whole screen whatever it asks
 // (surface.css).
+//
+// ChatGPT's sign-in (owner 2026-12-07) is a side card of the page's own,
+// laid here as a side surface is (`lay`, `signinSlot`).
 
 import { mark } from "../basic/pictures";
 import { slide } from "./face";
@@ -58,7 +61,8 @@ export const BAND = 106;
 /** An A2UI side card's left edge, as a share of the presentation's width
  *  (owner 2026-12-05): 432 px of the Echo's 960, so the card is 516 px wide
  *  and lies over part of the face, above it. A native card (a link code, an
- *  approval) keeps the pack's own card slot (packs/layout.ts). */
+ *  approval) keeps the pack's own card slot (packs/layout.ts); ChatGPT's
+ *  sign-in card takes this slot too. */
 export const SIDE_START = 45;
 /** A narrower side slot is no slot: the surface takes the whole screen. */
 export const SIDE_MIN = 280;
@@ -147,6 +151,83 @@ export function column(width: number): Rect {
     };
 }
 
+/** A side card's left edge over the presentation `area`: SIDE_START of it. */
+const sideLeft = (area: Rect) => area.x + (SIDE_START / 100) * area.width;
+
+/** The clocks a side card hides only when it meets them, as a native card
+ *  does (packs/layout.ts). */
+const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
+
+/**
+ * Lays `node` as a side card into `rect` over the presentation `host` (owner
+ * 2026-12-05): the face slides left beside it (face.ts), and a clock or date
+ * it meets steps aside (surface.css). A `fitted` card is as tall as its
+ * content, up to the rect; otherwise it takes the rect's whole height. An
+ * A2UI side card and the ChatGPT sign-in card are both laid here.
+ */
+export function lay(
+    host: HTMLElement,
+    node: HTMLElement,
+    rect: Rect,
+    fitted: boolean,
+): void {
+    host.classList.add("surface-side");
+    const area = measure(host);
+    if (area) slide(host, area, rect.x);
+    else slide(host);
+    const style = node.style;
+    style.left = `${rect.x}px`;
+    style.top = `${rect.y}px`;
+    style.width = `${rect.width}px`;
+    style.height = fitted ? "" : `${rect.height}px`;
+    style.maxHeight = fitted ? `${rect.height}px` : "";
+    const card = measure(node) ?? rect;
+    const clocks = [...host.querySelectorAll(CLOCKS)].map(measure);
+    host.classList.toggle(
+        "surface-over-clock",
+        clocks.some((clock) => !!clock && meets(clock, card)),
+    );
+}
+
+/** Takes a side card's marks off `host`: the face slides back and the clock
+ *  and the date return. */
+export function unlay(host: HTMLElement): void {
+    host.classList.remove("surface-side", "surface-over-clock");
+    slide(host);
+}
+
+/**
+ * The ChatGPT sign-in's side card (owner 2026-12-07): in the side slot over
+ * `host`, as an A2UI side card, over a pack's face or the plain page. No
+ * voice runs while it shows, so it keeps no captions band. A page too narrow
+ * for the slot gives it the whole width. None while `host` is not shown.
+ */
+export function signinSlot(host: HTMLElement): Rect | undefined {
+    const area = measure(host);
+    if (!area) return undefined;
+    const right = column(window.innerWidth);
+    return (
+        side(window.innerHeight, sideLeft(area), right, false) ??
+        side(window.innerHeight, area.x + GAP, right, false)
+    );
+}
+
+/** The card wears the pack's colours: its stage background and its clock's
+ *  text colour. A page with no pack keeps the screen's own. The clock may be
+ *  hidden while the card is open, but keeps its colour. */
+export function theme(host: HTMLElement, node: HTMLElement): void {
+    const stage = host.querySelector<HTMLElement>(".pack-stage");
+    const clock = host.querySelector(".pack-clock");
+    const background = stage?.style.backgroundColor;
+    if (background)
+        node.style.setProperty("--a2ui-color-background", background);
+    if (clock)
+        node.style.setProperty(
+            "--a2ui-color-on-background",
+            getComputedStyle(clock).color,
+        );
+}
+
 /** True when the surface's content needs more room than its box gives. */
 export function overflows(view: HTMLElement): boolean {
     return (
@@ -174,9 +255,6 @@ interface Found {
 /** Our catalog's whole-screen roots (surface.css). */
 const MEDIA_ROOT =
     ":scope > a2ui-surface > :is(echo-gallery, echo-web-video, echo-map)";
-/** The clocks a side surface hides only when it meets them, as a native card
- *  does (packs/layout.ts). */
-const CLOCKS = ":scope > :is(.pack-clock, .pack-date, .home-clock)";
 /** True when `view` holds a list with pictures: two or more items that
  *  pair a picture with words, in whatever shape (basic/pictures.ts). */
 const pictured = (view: HTMLElement) => mark(view).rows >= 2;
@@ -217,7 +295,7 @@ export function placer(host: HTMLElement, captions: () => boolean) {
         };
         if (!host.querySelector(".pack-stage"))
             return { miss: { slot_miss: "no_stage", ...size } };
-        const left = area.x + (SIDE_START / 100) * area.width;
+        const left = sideLeft(area);
         const rect = side(
             window.innerHeight,
             left,
@@ -253,31 +331,25 @@ export function placer(host: HTMLElement, captions: () => boolean) {
             open.placed === "side" && !covered ? slot().rect : undefined;
         const tall = !!sided && pictured(open.view);
         open.node.toggleAttribute("data-pictures", tall);
-        host.classList.toggle("surface-side", !!sided);
-        const area = sided && measure(host);
-        if (sided && area) slide(host, area, sided.x);
-        else slide(host);
         open.node.dataset.placed = sided ? "side" : "full";
-        const rect = sided
-            ? tall
-                ? reach(sided)
-                : sided
-            : place(window.innerWidth, window.innerHeight, gear(), captions());
-        const style = open.node.style;
-        style.left = `${rect.x}px`;
-        style.top = `${rect.y}px`;
-        style.width = `${rect.width}px`;
         // A side card is as tall as its content, up to the slot; a list with
         // pictures and a whole-screen surface take their whole rectangle.
-        const fitted = !!sided && !tall;
-        style.height = fitted ? "" : `${rect.height}px`;
-        style.maxHeight = fitted ? `${rect.height}px` : "";
-        const card = (sided && measure(open.node)) || rect;
-        const clocks = [...host.querySelectorAll(CLOCKS)].map(measure);
-        host.classList.toggle(
-            "surface-over-clock",
-            !!sided && clocks.some((clock) => !!clock && meets(clock, card)),
-        );
+        if (sided) lay(host, open.node, tall ? reach(sided) : sided, !tall);
+        else {
+            unlay(host);
+            const rect = place(
+                window.innerWidth,
+                window.innerHeight,
+                gear(),
+                captions(),
+            );
+            const style = open.node.style;
+            style.left = `${rect.x}px`;
+            style.top = `${rect.y}px`;
+            style.width = `${rect.width}px`;
+            style.height = `${rect.height}px`;
+            style.maxHeight = "";
+        }
         const { node, view } = open;
         if (!watched.has(view)) {
             watched.add(view);
