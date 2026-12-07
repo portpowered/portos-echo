@@ -5,6 +5,8 @@ use std::io::Write as _;
 
 #[path = "screen_wire/connect.rs"]
 mod connect;
+#[path = "screen_wire/live.rs"]
+mod live;
 #[path = "screen_wire/openai.rs"]
 mod openai;
 #[path = "screen_wire/screen.rs"]

@@ -4,9 +4,12 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 #[path = "screen_settings_codex.rs"]
 mod codex;
+#[path = "screen_settings_live.rs"]
+mod live;
 #[path = "screen_settings_muse.rs"]
 mod muse;
 pub use codex::{CodexPatchV2, CodexValuesV2, DelegateSpeedV2};
+pub use live::{LivePatchV2, LiveProtocolV2, LiveValuesV2};
 pub use muse::{
     MusePatchV2, MuseProbeReasonV2, MuseProbeRequestV2, MuseProbeResultV2, MuseReachabilityV2, MuseStatusV2,
 };
@@ -246,6 +249,9 @@ pub struct SettingsFieldsV2 {
     #[schemars(with = "ScreenPatchV2")]
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub screen: Option<ScreenPatchV2>,
+    #[schemars(with = "LivePatchV2")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub live: Option<LivePatchV2>,
 }
 
 impl SettingsFieldsV2 {
@@ -272,6 +278,7 @@ impl SettingsFieldsV2 {
                 .screen
                 .as_ref()
                 .is_none_or(|screen| screen != &ScreenPatchV2::default())
+            && self.live.as_ref().is_none_or(|live| live != &LivePatchV2::default())
     }
 }
 
@@ -315,6 +322,9 @@ pub struct SettingsValuesV2 {
     #[schemars(with = "ScreenValuesV2")]
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     pub screen: Option<ScreenValuesV2>,
+    #[schemars(with = "LiveValuesV2")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    pub live: Option<LiveValuesV2>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

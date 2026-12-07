@@ -244,6 +244,8 @@ fn same_values(first: &BridgeConfig, second: &BridgeConfig) -> bool {
         && first.muse == second.muse
         && first.screen.captions == second.screen.captions
         && first.screen.caption_readings == second.screen.caption_readings
+        && first.live == second.live
+        && first.vision == second.vision
 }
 
 #[cfg(test)]

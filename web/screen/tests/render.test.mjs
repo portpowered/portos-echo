@@ -10,6 +10,7 @@ import "./settings/page.mjs";
 import "./settings/wifi/read.mjs";
 import "./settings/page-v2.mjs";
 import "./settings/codex/speed.mjs";
+import "./settings/codex/voice-model.mjs";
 import "./settings/display/captions.mjs";
 import "./settings/display/clock.mjs";
 import "./settings/accounts.mjs";

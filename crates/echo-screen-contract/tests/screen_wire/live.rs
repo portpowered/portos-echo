@@ -1,0 +1,56 @@
+use super::*;
+
+#[test]
+fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
+    use echo_screen_contract::settings_v2::{LivePatchV2, LiveProtocolV2, LiveValuesV2, SettingsPatchV2};
+    use serde_json::{Value, from_value, json, to_value};
+
+    let body = |live| json!({"version":2,"settings":{"live":live}});
+    for (live, expected) in [
+        (
+            json!({"protocol":"realtime"}),
+            LivePatchV2 {
+                protocol: Some(LiveProtocolV2::Realtime),
+                ..LivePatchV2::default()
+            },
+        ),
+        (
+            json!({"protocol":"live","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","vision_stream":false}),
+            LivePatchV2 {
+                protocol: Some(LiveProtocolV2::Live),
+                realtime_model: Some("gpt-realtime-2.1".into()),
+                realtime_voice: Some("marin".into()),
+                vision_stream: Some(false),
+            },
+        ),
+    ] {
+        let wire = body(live.clone());
+        let patch: SettingsPatchV2 = from_value(wire.clone())?;
+        assert!(patch.settings.valid_shape(), "{live}");
+        assert_eq!(patch.settings.live, Some(expected));
+        assert_eq!(to_value(patch)?, wire);
+    }
+    let empty: SettingsPatchV2 = from_value(body(json!({})))?;
+    assert!(!empty.settings.valid_shape());
+    for live in [
+        json!({"protocol":Value::Null}),
+        json!({"protocol":"Realtime"}),
+        json!({"protocol":"v2"}),
+        json!({"vision_stream":"true"}),
+        json!({"realtime_model":7}),
+        json!({"mode":"api_key"}),
+    ] {
+        assert!(from_value::<SettingsPatchV2>(body(live)).is_err());
+    }
+    round_trip(
+        &LiveValuesV2 {
+            protocol: LiveProtocolV2::Realtime,
+            realtime_model: "gpt-realtime-2.1".into(),
+            realtime_voice: "marin".into(),
+            vision_stream: true,
+        },
+        r#"{"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","vision_stream":true}"#,
+    )?;
+    assert!(from_value::<LiveValuesV2>(json!({"protocol":"live"})).is_err());
+    Ok(())
+}

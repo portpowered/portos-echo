@@ -1,0 +1,86 @@
+//! The voice-model leaves the Settings overlay may carry: the call's protocol,
+//! the Realtime API model and voice, and the camera view.
+use crate::{BridgeConfig, ConfigError, LiveProtocol, config_decode::Fields};
+use std::collections::BTreeMap;
+use toml::de::{DeTable, DeValue};
+
+/// Sparse voice-model edits. Each applies when the bridge restarts; the base
+/// file's own validation checks the result.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SettingsLive {
+    pub protocol: Option<LiveProtocol>,
+    pub realtime_model: Option<String>,
+    pub realtime_voice: Option<String>,
+    /// `vision.stream`; a GPT-Live call ignores it, as with the base file.
+    pub vision_stream: Option<bool>,
+}
+
+impl SettingsLive {
+    /// Parse a stored overlay into its `[live]` and `[vision]` tables and the rest.
+    pub(super) fn split_stored(input: &str) -> Result<(DeValue<'_>, DeValue<'_>), ConfigError> {
+        let table = DeTable::parse(input).map_err(|_| ConfigError::new("settings.toml", "invalid TOML syntax"))?;
+        let (live, rest): (DeTable<'_>, DeTable<'_>) = table
+            .into_inner()
+            .into_iter()
+            .partition(|(key, _)| matches!(&**key.get_ref(), "live" | "vision"));
+        Ok((DeValue::Table(live), DeValue::Table(rest)))
+    }
+
+    /// Decode the tables [`Self::split_stored`] took; diagnostics name fields, never values.
+    pub(super) fn decode(value: DeValue<'_>) -> Result<Self, ConfigError> {
+        let mut fields = Fields::new(value, "config")?;
+        let mut result = Self::default();
+        if let Some(mut live) = fields.section("live")? {
+            result.protocol = live.optional("protocol")?;
+            result.realtime_model = live.optional("realtime_model")?;
+            result.realtime_voice = live.optional("realtime_voice")?;
+            live.finish()?;
+        }
+        if let Some(mut vision) = fields.section("vision")? {
+            result.vision_stream = vision.optional("stream")?;
+            vision.finish()?;
+        }
+        fields.finish()?;
+        Ok(result)
+    }
+
+    pub(super) fn apply_to(&self, config: &mut BridgeConfig) {
+        if let Some(protocol) = self.protocol {
+            config.live.protocol = protocol;
+        }
+        if let Some(model) = &self.realtime_model {
+            config.live.realtime_model.clone_from(model);
+        }
+        if let Some(voice) = &self.realtime_voice {
+            config.live.realtime_voice.clone_from(voice);
+        }
+        if let Some(stream) = self.vision_stream {
+            config.vision.stream = stream;
+        }
+    }
+
+    pub(super) fn merge(&self, patch: &Self) -> Self {
+        Self {
+            protocol: patch.protocol.or(self.protocol),
+            realtime_model: patch.realtime_model.clone().or_else(|| self.realtime_model.clone()),
+            realtime_voice: patch.realtime_voice.clone().or_else(|| self.realtime_voice.clone()),
+            vision_stream: patch.vision_stream.or(self.vision_stream),
+        }
+    }
+
+    pub(super) fn encode(&self, tables: &mut BTreeMap<&str, BTreeMap<&str, toml::Value>>) {
+        let mut leaf = |table, key, value: Option<toml::Value>| {
+            if let Some(value) = value {
+                tables.entry(table).or_default().insert(key, value);
+            }
+        };
+        leaf(
+            "live",
+            "protocol",
+            self.protocol.map(|protocol| protocol.as_str().into()),
+        );
+        leaf("live", "realtime_model", self.realtime_model.clone().map(Into::into));
+        leaf("live", "realtime_voice", self.realtime_voice.clone().map(Into::into));
+        leaf("vision", "stream", self.vision_stream.map(Into::into));
+    }
+}

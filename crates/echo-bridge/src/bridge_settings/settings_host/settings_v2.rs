@@ -6,18 +6,18 @@ use crate::bridge_mcp::{
 };
 use crate::bridge_settings::portos_permissions::portos_server;
 use echo_config::{
-    BridgeConfig, CaptionReadings, DelegateSpeed, SettingsEndpoint, SettingsOptions, SettingsOverlay, SettingsScreen,
-    SettingsServerTools, WebSearch,
+    BridgeConfig, CaptionReadings, DelegateSpeed, LiveProtocol, SettingsEndpoint, SettingsLive, SettingsOptions,
+    SettingsOverlay, SettingsScreen, SettingsServerTools, WebSearch,
 };
 use echo_mcp_auth::GrantStatus;
 use echo_screen_contract::{
     settings_v1::LinkStatusV1,
     settings_v2::{
         AgentPatchV2, AgentValuesV2, CaptionReadingsV2, CodexValuesV2, DelegateSpeedV2, HomeSettingsV2,
-        HomeToolGroupV2, LinkStatusV2, PortosActionV2, PortosOperationStartedV2, PortosOperationStateV2,
-        PortosOperationV2, PortosScopeV2, PortosServerV2, PortosStatusV2, PortosToolV2, SaveResultV2, ScreenPatchV2,
-        ScreenValuesV2, SettingsErrorV2, SettingsFieldsV2, SettingsSnapshotV2, SettingsValuesV2, SettingsVersionV2,
-        WebSearchV2,
+        HomeToolGroupV2, LinkStatusV2, LivePatchV2, LiveProtocolV2, LiveValuesV2, PortosActionV2,
+        PortosOperationStartedV2, PortosOperationStateV2, PortosOperationV2, PortosScopeV2, PortosServerV2,
+        PortosStatusV2, PortosToolV2, SaveResultV2, ScreenPatchV2, ScreenValuesV2, SettingsErrorV2, SettingsFieldsV2,
+        SettingsSnapshotV2, SettingsValuesV2, SettingsVersionV2, WebSearchV2,
     },
 };
 use echo_screen_server::SettingsReply;
@@ -115,7 +115,8 @@ impl SettingsHost {
                 .screen
                 .as_ref()
                 .map_or_else(SettingsScreen::default, screen_from_v2),
-        ))
+        )
+        .with_live(fields.live.map_or_else(SettingsLive::default, live_from_v2)))
     }
 
     fn server_tools(&self, tools: Option<Vec<PortosToolV2>>) -> Result<Option<SettingsServerTools>, SettingsError> {
@@ -183,6 +184,7 @@ impl SettingsHost {
                     caption_readings: readings_to_v2(config.screen.caption_readings),
                     clock: config.screen.clock,
                 }),
+                live: Some(live_to_v2(config)),
             },
             allowed_voices: accepted.allowed_voices,
             prompts: accepted.prompts,
@@ -222,6 +224,30 @@ fn screen_from_v2(screen: &ScreenPatchV2) -> SettingsScreen {
     }
 }
 
+fn live_from_v2(live: LivePatchV2) -> SettingsLive {
+    SettingsLive {
+        protocol: live.protocol.map(|protocol| match protocol {
+            LiveProtocolV2::Live => LiveProtocol::Live,
+            LiveProtocolV2::Realtime => LiveProtocol::Realtime,
+        }),
+        realtime_model: live.realtime_model,
+        realtime_voice: live.realtime_voice,
+        vision_stream: live.vision_stream,
+    }
+}
+
+fn live_to_v2(config: &BridgeConfig) -> LiveValuesV2 {
+    LiveValuesV2 {
+        protocol: match config.live.protocol {
+            LiveProtocol::Live => LiveProtocolV2::Live,
+            LiveProtocol::Realtime => LiveProtocolV2::Realtime,
+        },
+        realtime_model: config.live.realtime_model.clone(),
+        realtime_voice: config.live.realtime_voice.clone(),
+        vision_stream: config.vision.stream,
+    }
+}
+
 const fn readings_to_v2(readings: CaptionReadings) -> CaptionReadingsV2 {
     match readings {
         CaptionReadings::Auto => CaptionReadingsV2::Auto,
@@ -236,6 +262,7 @@ pub(in crate::bridge_settings) fn legacy_only(fields: &SettingsFieldsV2) -> bool
         && fields.portos.is_none()
         && fields.muse.is_none()
         && fields.screen.is_none()
+        && fields.live.is_none()
         && fields.agent.as_ref().is_some_and(|agent| {
             agent.daily_request_cap.is_none()
                 && (agent.max_tool_calls.is_some() || agent.task_deadline_seconds.is_some())

@@ -111,6 +111,41 @@
         "prompts"
       ]
     },
+    "LivePatchV2": {
+      "description": "A sparse voice-model edit: only the leaves the operator changed. Every leaf\napplies when the bridge restarts at the next idle boundary.",
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/LiveProtocolV2"
+        },
+        "realtime_model": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "realtime_voice": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 1,
+          "pattern": "^[a-z]+$"
+        },
+        "vision_stream": {
+          "description": "`vision.stream`: send camera frames to a realtime call.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "LiveProtocolV2": {
+      "description": "`live` is GPT-Live in the `ChatGPT` account's voice; `realtime` is the\nRealtime API, which camera vision needs.",
+      "type": "string",
+      "enum": [
+        "live",
+        "realtime"
+      ]
+    },
     "MusePatchV2": {
       "type": "object",
       "properties": {
@@ -224,6 +259,9 @@
         },
         "home": {
           "$ref": "#/$defs/HomeSettingsV2"
+        },
+        "live": {
+          "$ref": "#/$defs/LivePatchV2"
         },
         "muse": {
           "$ref": "#/$defs/MusePatchV2"

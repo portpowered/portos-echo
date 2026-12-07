@@ -362,6 +362,16 @@ main.settings-open {
 .settings-choices input[type="checkbox"] {
     flex-shrink: 0;
 }
+/* The Realtime-only rows; GPT-Live disables them as one group. */
+.settings-realtime {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+.settings-realtime:disabled {
+    color: var(--color-muted-foreground);
+}
 .settings-fields form {
     border-bottom: var(--portos-control-border-size) solid var(--color-border);
     padding-bottom: var(--space-4);

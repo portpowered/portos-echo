@@ -3,6 +3,7 @@ use echo_config::SettingsOverlay;
 
 mod endpoint;
 mod fallback;
+mod live;
 mod muse;
 mod screen;
 mod speed;
@@ -180,7 +181,9 @@ const INVALID_SETTINGS: &[(&str, &str)] = &[
     ("[voice]\nsession_max_seconds=600", "voice: unknown field"),
     ("[codex]\ninstructions='SYNTHETIC_VALUE'", "codex: unknown field"),
     ("[home]\ndir='SYNTHETIC_VALUE'", "home: unknown field"),
-    ("[live]\nvoice='alloy'", "config: unknown field"),
+    ("[live]\nvoice='alloy'", "live: unknown field"),
+    ("[live]\nmode='api_key'", "live: unknown field"),
+    ("[vision]\nfps_idle=1.0", "vision: unknown field"),
     ("[screen]\nlisten='SYNTHETIC_VALUE'", "screen: unknown field"),
     ("voice=[]", "voice: expected table"),
     (

@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 7
 status: active; accepted bridge configuration reference
 ---
 
@@ -54,6 +54,8 @@ optional `settings.toml` (maximum 65,536 bytes). The overlay can set these leave
   A `codex.voice` an earlier release saved still loads and is ignored with one settings warning; the bridge
   then removes it from the file at boot (see [call voice](#call-voice)).
   An empty delegated model or effort selects the pinned app server's default.
+- Voice model Settings stores `live.protocol`, `live.realtime_model`, `live.realtime_voice` and `vision.stream`
+  ([call protocol](#call-protocol)). No other `[live]` or `[vision]` key is accepted.
 - Agent settings include `agent.daily_request_cap`
   and the `prompts` group in `home.agent_tools`. `notes` is still accepted but selects nothing since the notes
   tools retired (B6). An empty group list disables the prompt tools.
@@ -70,6 +72,10 @@ Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link ei
 verification URL on a phone or PC and enter the code before it expires. Confirm Unlink to remove the selected
 account's stored sign-in. OpenAI account changes wait for the current conversation to settle, then update the
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
+**Voice model** chooses **GPT-Live** (uses your ChatGPT account's voice) or **Realtime** (needed for camera
+vision), with the **Realtime model**, **Realtime voice** and **Camera vision** rows that only a Realtime call
+uses; GPT-Live disables them. Saving waits for the current conversation to settle, restarts the voice and
+reports when the saved values are active. Both choices work in either `live.mode`.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
 and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
@@ -590,14 +596,14 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `echo` | Required Wyoming table. | restart / no |
 | `echo.host` | Required string host; use literal loopback on device. No additional hostname validation in decoder. | restart / no |
 | `echo.wyoming_port` | Port integer 1–65535, default 16700. | restart / no |
-| `live` | Required credential/Live policy table. | restart / no |
+| `live` | Required credential/Live policy table. | see individual keys |
 | `live.mode` | `chatgpt` (default) or `api_key`. `api_key` skips ChatGPT sign-in; usage is billed to the key at API rates. | restart / no |
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
 | `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
-| `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model` and `realtime_voice`, which streaming vision needs. See [call protocol](#call-protocol). | restart / no |
-| `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. | restart / no |
-| `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). | restart / no |
+| `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model` and `realtime_voice`, which streaming vision needs. Settings **Voice model** can set it. See [call protocol](#call-protocol). | restart / yes |
+| `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. Settings can set it. | restart / yes |
+| `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). Settings can set it. | restart / yes |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
 | `voice.session_listen_enabled` | Boolean, default true; keep listening after reply. | boundary / yes |
 | `voice.session_listen_seconds` | Integer 3–300, default 15; listening window. Must not exceed session_max_seconds. | boundary / yes |
@@ -640,7 +646,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `camera.enabled` | Boolean, default true on Android and false on Linux. Linux always reports the production camera as unavailable. | restart / no |
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
 | `vision` | Optional table for the realtime call's camera view; see [camera vision stream](#camera-vision-stream). | see individual keys |
-| `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call. | restart / no |
+| `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call; a GPT-Live call ignores it. Settings **Camera vision** can set it. | restart / yes |
 | `vision.fps_speaking` | Frames per second while the user speaks, a float from 1/60 to 10, default 1.0. | restart / no |
 | `vision.fps_idle` | Frames per second otherwise, a float from 1/60 to 10, default 0.33. | restart / no |
 | `vision.keep_frames` | Frames kept in the conversation, integer 1–10, default 3; older frames are deleted. | restart / no |
@@ -779,7 +785,9 @@ barge-in, `end_session` and close work as on GPT-Live. Differences:
   bridge's one-cut-per-turn rule.
 - Image items another client adds to the conversation (streaming vision) are not relayed by the app server.
 
-Change the keys in `bridge.toml` and restart the bridge.
+Change the keys in `bridge.toml` and restart the bridge, or choose **Voice model** in Settings: it saves
+`live.protocol`, `live.realtime_model`, `live.realtime_voice` and `vision.stream` in `settings.toml`, and the
+bridge restarts the voice once the conversation settles. A saved value wins over the base file.
 
 ## Private trace files
 
@@ -823,7 +831,8 @@ With `stream = true`, a realtime voice call sees the camera continuously. The br
 repeating capture once the call's data channel opens and sends the newest frame as a user `input_image` item:
 `fps_speaking` frames per second while the user speaks and `fps_idle` otherwise. A frame identical to the last
 one sent is skipped. Only the newest `keep_frames` stay in the conversation; the bridge deletes older items,
-because the model bills every image still in the conversation again on each reply.
+because the model bills every image still in the conversation again on each reply. Settings **Voice model** turns
+`stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
 
 ```toml
 [vision]
