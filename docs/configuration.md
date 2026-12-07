@@ -636,6 +636,12 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `camera` | Optional camera table for snapshots from the native Echo screen app. | see individual keys |
 | `camera.enabled` | Boolean, default true on Android and false on Linux. Linux always reports the production camera as unavailable. | restart / no |
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
+| `vision` | Optional table for the realtime call's camera view; see [camera vision stream](#camera-vision-stream). | see individual keys |
+| `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call. | restart / no |
+| `vision.fps_speaking` | Frames per second while the user speaks, a float from 1/60 to 10, default 1.0. | restart / no |
+| `vision.fps_idle` | Frames per second otherwise, a float from 1/60 to 10, default 0.33. | restart / no |
+| `vision.keep_frames` | Frames kept in the conversation, integer 1–10, default 3; older frames are deleted. | restart / no |
+| `vision.max_frame_bytes` | Largest JPEG in bytes, integer 4096–262144, default 61440; the call's data-channel limit can lower it. | restart / no |
 | `connections` | Optional table for connection sign-ins (user MCP servers; see the [connections design](design/2026-12-02-mcp-connections.md)). Unknown keys are rejected. In `settings.toml` the same name is the `[[connections]]` list below, not this table. | restart / no |
 | `connections.codex_callback_port` | Integer 1024 to 65535, default `8766`: the loopback port of the app server's own OAuth listener. Never `8765`, the phone-facing callback port. | restart / no |
 | `connections.login_timeout_secs` | Integer 30 to 600, default `300`: how long a connection sign-in waits for the phone. | restart / no |
@@ -788,6 +794,29 @@ The bridge admits a single on-demand JPEG only with a fresh open shutter
 observation. A closed shutter returns `SHUTTERED`. A missing or unreliable
 switch returns `CAMERA_ERROR`. Microphone mute allows capture. The exchange
 holds the image in memory and the full request expires after three seconds.
+
+### Camera vision stream
+
+With `stream = true`, a realtime voice call sees the camera continuously. The bridge asks the screen app for a
+repeating capture once the call's data channel opens and sends the newest frame as a user `input_image` item:
+`fps_speaking` frames per second while the user speaks and `fps_idle` otherwise. A frame identical to the last
+one sent is skipped. Only the newest `keep_frames` stay in the conversation; the bridge deletes older items,
+because the model bills every image still in the conversation again on each reply.
+
+```toml
+[vision]
+stream = true
+fps_speaking = 1.0
+fps_idle = 0.33
+keep_frames = 3
+max_frame_bytes = 61440
+```
+
+Each frame must fit one data-channel message, so the JPEG budget is the smaller of `max_frame_bytes` and about
+three quarters of the peer's `max-message-size` (48 KiB at the default 64 KiB). The app steps JPEG quality and
+size down to fit a full 4:3 view. The stream follows the snapshot rules: a closed or unreadable shutter stops it
+with no frame, and each frame carries the app's pairing proof. Traces hold sequence numbers, sizes and
+dimensions only, never pixels. A still snapshot during the stream pauses it for the capture and resumes it.
 
 ## Last-known-good state and snapshots
 

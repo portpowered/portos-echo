@@ -189,7 +189,12 @@ impl Peer {
 
     pub(crate) async fn remote(&self, sdp: &str, answer: bool) -> Result<(), Error> {
         self.shared.check()?;
-        let (description, candidates) = media_signal::remote(sdp, answer)?;
+        let (description, candidates, max_message) = media_signal::remote(sdp, answer)?;
+        if answer {
+            self.shared
+                .max_message
+                .store(max_message, std::sync::atomic::Ordering::Release);
+        }
         self.connection()?
             .set_remote_description(description)
             .await
@@ -205,6 +210,9 @@ impl Peer {
 }
 
 impl MediaPeer for Peer {
+    fn events(&self) -> Option<Arc<dyn crate::EventChannel>> {
+        Some(Arc::new(crate::media_events::Events(self.shared.clone())))
+    }
     async fn create(config: PeerConfig) -> Result<Self, Error> {
         Self::build(config, false).await
     }

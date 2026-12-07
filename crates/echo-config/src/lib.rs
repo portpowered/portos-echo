@@ -14,7 +14,7 @@ mod config_screen;
 mod config_settings;
 mod config_validate;
 mod config_voice;
-pub use config_camera::CameraConfig;
+pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
@@ -143,6 +143,7 @@ pub struct BridgeConfig {
     pub mcp: McpConfig,
     pub portos_endpoint: PortosEndpoint,
     pub camera: CameraConfig,
+    pub vision: VisionConfig,
     pub screen: ScreenConfig,
     /// Google Maps for the screen's `Map` and the runner's `maps_route`.
     pub maps: MapsConfig,

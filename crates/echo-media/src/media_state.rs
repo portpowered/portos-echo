@@ -15,6 +15,10 @@ pub(crate) struct Shared {
     readiness: Mutex<(bool, bool)>,
     setup: Mutex<(Option<SetupObserver>, u8)>,
     pub(crate) lost: std::sync::atomic::AtomicU64,
+    /// The `oai-events` channel once created or accepted; sends only.
+    pub(crate) events: Mutex<Option<Arc<dyn webrtc::data_channel::DataChannel>>>,
+    /// The negotiated event size limit, from the remote answer.
+    pub(crate) max_message: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(crate) sent: watch::Sender<(u32, u32)>,
     #[cfg(test)]
@@ -33,6 +37,8 @@ impl Shared {
             readiness: Mutex::new((false, false)),
             setup: Mutex::new((None, 0)),
             lost: std::sync::atomic::AtomicU64::new(0),
+            events: Mutex::new(None),
+            max_message: std::sync::atomic::AtomicUsize::new(crate::DEFAULT_MAX_MESSAGE),
             #[cfg(test)]
             sent: watch::channel((0, 0)).0,
             #[cfg(test)]

@@ -10,9 +10,11 @@ use tokio::{
 
 pub(crate) mod http;
 mod report;
+pub(crate) mod stream;
 mod wire;
 
 pub use report::{CaptureReport, ImageHealth};
+pub use stream::{FrameStream, StreamFrame, StreamRequest};
 
 const STALE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -59,6 +61,7 @@ struct Session {
     pending: Option<Pending>,
     retired: watch::Sender<()>,
     stale_upload: Arc<tokio::sync::Mutex<()>>,
+    stream: Option<stream::Active>,
 }
 
 pub(super) enum Event {
@@ -68,6 +71,14 @@ pub(super) enum Event {
         deadline: Instant,
     },
     Cancel(String),
+    Stream {
+        id: String,
+        camera_id: String,
+        interval_ms: u64,
+        max_bytes: usize,
+        max_ms: u64,
+    },
+    StreamStop(String),
 }
 
 /// Whether the native app holds the event stream, and the fixed reason its
@@ -200,6 +211,7 @@ impl Camera {
             pending: None,
             retired: watch::channel(()).0,
             stale_upload: Arc::default(),
+            stream: None,
         });
         self.linked(true);
         Some((
@@ -249,6 +261,10 @@ impl Camera {
             .is_some_and(|pending| pending.result.send(result).is_ok())
     }
 
+    fn streaming(&self, nonce: &str, id: &str) -> bool {
+        self.with_stream(nonce, id, |_| ()).is_some()
+    }
+
     fn authorized_nonce(&self, nonce: &str) -> bool {
         self.session
             .lock()
@@ -290,7 +306,8 @@ impl Connection {
     fn live(&self, event: &Event) -> bool {
         match event {
             Event::Capture { id, .. } => self.owner.pending(&self.nonce, id),
-            Event::Cancel(_) => self.current(),
+            Event::Stream { id, .. } => self.owner.streaming(&self.nonce, id),
+            Event::Cancel(_) | Event::StreamStop(_) => self.current(),
         }
     }
 }

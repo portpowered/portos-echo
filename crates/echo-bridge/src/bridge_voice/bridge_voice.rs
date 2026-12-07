@@ -440,10 +440,12 @@ async fn media(
         (Some(Event::TurnCompleted { answered, .. }), _) => voice_listen::complete_turn(answered, port, source).await,
         (Some(Event::SpeechStarted), _) => {
             source.speech_started();
+            crate::bridge_vision::speech(true);
             Ok(())
         }
         (Some(Event::SpeechStopped), _) => {
             source.user_quiet();
+            crate::bridge_vision::speech(false);
             Ok(())
         }
         (Some(Event::Session(request)), _) => {

@@ -1,10 +1,11 @@
 // Copyright 2025 OpenAI. SPDX-License-Identifier: Apache-2.0
 // Adapted from Codex voice-host at a956835; Modified by Port OS.
 //! Frame-based WebRTC audio. Signaling and authentication belong to the caller.
-use std::{future::Future, net::IpAddr, num::NonZeroUsize, time::Duration};
+use std::{future::Future, net::IpAddr, num::NonZeroUsize, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 mod media_audio;
+mod media_events;
 mod media_ingress;
 mod media_peer;
 mod media_queue;
@@ -85,8 +86,34 @@ pub struct DropCounts {
     pub lost: u64,
 }
 
+/// The `oai-events` message limit when the answer names none (RFC 8841 section 6.1),
+/// and this peer's own receive limit, so also the most it ever sends in one message.
+pub const DEFAULT_MAX_MESSAGE: usize = 65_536;
+
+/// One queued event send; true when queued, false when the send buffer was full.
+pub type EventFuture = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
+
+/// A cloneable sender of UTF-8 events on the call's `oai-events` data channel.
+/// It shares the peer's lifetime: after close or failure every send fails.
+pub trait EventChannel: Send + Sync {
+    /// The largest event accepted, in bytes: the answer's `a=max-message-size`
+    /// (65536 when absent or zero), never above [`DEFAULT_MAX_MESSAGE`].
+    fn max_message(&self) -> usize;
+
+    /// Queue one event unless the channel's 64 KiB send buffer is full. False
+    /// leaves the event with the caller; nothing queued is evicted.
+    /// # Errors
+    /// `NotConnected` before readiness, `InvalidConfig` for an event larger than
+    /// `max_message`, `Transport` for a refused send, or the peer's failure/Closed.
+    fn send_event(&self, event: String) -> EventFuture;
+}
+
 /// Caller boundary. Configuration selects assigned IP addresses, never remote peers.
 pub trait MediaPeer: Sized {
+    /// The call's event channel, when this peer offers one. Audio is unaffected.
+    fn events(&self) -> Option<Arc<dyn EventChannel>> {
+        None
+    }
     fn create(config: PeerConfig) -> impl Future<Output = Result<Self, Error>> + Send;
     fn offer(&self) -> impl Future<Output = Result<String, Error>> + Send;
     fn apply_answer(&self, sdp: &str) -> impl Future<Output = Result<(), Error>> + Send;

@@ -60,6 +60,7 @@ const ROOT: &[&str] = &[
     "mcp",
     "portos_endpoint",
     "camera",
+    "vision",
     "screen",
     "maps",
     "audit",
@@ -101,6 +102,7 @@ fn schema_field(path: &str, key: &str) -> bool {
         "muse" => &["state_dir", "ca_file", "url", "credential_file"],
         "portos_endpoint" => &["enabled", "device_name", "gateway_url", "api_base", "remote_mic"],
         "camera" => &["enabled", "id"],
+        "vision" => crate::config_camera::vision::KEYS,
         "mcp" => &[
             "server",
             "state_dir",

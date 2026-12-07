@@ -381,6 +381,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     pub fn dropped_frames(&self) -> DropCounts {
         self.peer.dropped_frames()
     }
+    /// The call's `oai-events` sender for bridge-owned events (camera frames).
+    pub(crate) fn events(&self) -> Option<std::sync::Arc<dyn echo_media::EventChannel>> {
+        self.peer.events()
+    }
 
     /// Take one already accepted PCM frame without waiting for future media.
     /// A pending receive is a local queue boundary, never remote audio EOF.

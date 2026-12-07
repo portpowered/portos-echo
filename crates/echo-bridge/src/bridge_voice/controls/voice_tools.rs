@@ -468,6 +468,7 @@ where
         )
         .await?;
         observe(super::SessionNotice::Connected)?;
+        let _vision = crate::bridge_vision::start(tools.own_camera.as_ref(), call.events(), tools.trace.clone());
         let (session, wiring) = tools.session_parts()?;
         // Keep the retained scheduler/run future off the Windows main stack.
         Box::pin(super::voice_session::session_conversation(
@@ -481,20 +482,19 @@ where
         ))
         .await
     };
-    let result = work.await;
+    // The camera view follows the user's speech within this call only.
+    let result = crate::bridge_vision::speech_scope(work).await;
     let cleanup =
         crate::bridge_world::close_call(call.close(tokio::time::Instant::now() + Duration::from_secs(2))).await;
     super::voice_session::settled(result, cleanup)
 }
 
 #[cfg(test)]
+#[path = "voice_tools/connections_tests.rs"]
+mod connections_tests;
+#[cfg(test)]
 #[path = "voice_tools/mcp_trust_tests.rs"]
 mod mcp_trust_tests;
-
 #[cfg(test)]
 #[path = "voice_tools/muse_tests.rs"]
 mod muse_tests;
-
-#[cfg(test)]
-#[path = "voice_tools/connections_tests.rs"]
-mod connections_tests;

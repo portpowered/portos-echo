@@ -52,7 +52,10 @@ pub(crate) fn validate(config: &PeerConfig) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn remote(sdp: &str, answer: bool) -> Result<(RTCSessionDescription, Vec<RTCIceCandidateInit>), Error> {
+/// The remote description, its first-component candidates and its event size limit.
+type Remote = (RTCSessionDescription, Vec<RTCIceCandidateInit>, usize);
+
+pub(crate) fn remote(sdp: &str, answer: bool) -> Result<Remote, Error> {
     if sdp.is_empty() || sdp.len() > 64 * 1024 {
         return Err(Error::InvalidSdp);
     }
@@ -63,6 +66,14 @@ pub(crate) fn remote(sdp: &str, answer: bool) -> Result<(RTCSessionDescription, 
     }
     .map_err(|_| Error::InvalidSdp)?;
     let parsed = description.unmarshal().map_err(|_| Error::InvalidSdp)?;
+    let limit = parsed
+        .media_descriptions
+        .iter()
+        .filter(|m| m.media_name.media == "application")
+        .flat_map(|m| &m.attributes)
+        .find(|a| a.key == "max-message-size")
+        .map(|a| a.value.as_deref().unwrap_or_default());
+    let max_message = crate::media_events::max_message(limit)?;
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     for (index, attr) in parsed
@@ -84,7 +95,7 @@ pub(crate) fn remote(sdp: &str, answer: bool) -> Result<(RTCSessionDescription, 
             });
         }
     }
-    Ok((description, candidates))
+    Ok((description, candidates, max_message))
 }
 
 pub(crate) struct Events {
@@ -149,6 +160,7 @@ impl PeerConnectionEventHandler for Events {
 }
 
 pub(crate) fn observe(shared: &Arc<Shared>, channel: Arc<dyn DataChannel>) {
+    *shared.events.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(channel.clone());
     let state = shared.clone();
     shared.task(tokio::spawn(async move {
         while let Some(event) = channel.poll().await {

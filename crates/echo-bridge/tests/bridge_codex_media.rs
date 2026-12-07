@@ -202,6 +202,71 @@ async fn audio_round_trip<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWr
     drop(clock);
 }
 
+/// T3: the bridge peer's `oai-events` sends reach the local fake peer byte for
+/// byte, up to the answer's message limit; a larger event is refused locally.
+#[tokio::test]
+async fn t3_bridge_peer_events_reach_the_fake_peer_intact() {
+    tokio::time::timeout(Duration::from_secs(20), Box::pin(events_round_trip()))
+        .await
+        .unwrap();
+}
+
+async fn events_round_trip() {
+    let (mut peer, mut fake, events) = connected_events().await;
+    assert_eq!(events.max_message(), 65_536);
+    // About one 45 KiB JPEG as base64 inside its item: SCTP fragments it.
+    let url = format!("data:image/jpeg;base64,{}", "QUJD".repeat(15_000));
+    let item = json!({"type":"conversation.item.create","item":{"id":"vis_1","type":"message","role":"user",
+        "content":[{"type":"input_image","image_url":url}]}})
+    .to_string();
+    assert_eq!(events.send_event(item.clone()).await, Ok(true));
+    let received = received_text(&mut fake).await;
+    assert_eq!(received.len(), item.len());
+    assert_eq!(received, item);
+    assert_eq!(
+        events.send_event("x".repeat(65_537)).await,
+        Err(echo_media::Error::InvalidConfig)
+    );
+    peer.close().await.unwrap();
+    assert_eq!(events.send_event("{}".into()).await, Err(echo_media::Error::Closed));
+    fake.close();
+}
+
+/// A bridge peer connected to the local fake; its events refuse sends until then.
+async fn connected_events() -> (Peer, LivePeer, std::sync::Arc<dyn echo_media::EventChannel>) {
+    let config = PeerConfig {
+        interface_allowlist: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        allow_loopback: true,
+        ..PeerConfig::default()
+    };
+    let peer = Peer::create(config).await.unwrap();
+    let mut fake = LivePeer::bind(([127, 0, 0, 1], 0).into(), Instant::now().into_std())
+        .await
+        .unwrap();
+    let events = peer.events().unwrap();
+    let offer = peer.offer().await.unwrap();
+    let answer = fake.answer(&offer).await.unwrap();
+    peer.apply_answer(&answer).await.unwrap();
+    assert_eq!(
+        events.send_event("{}".into()).await,
+        Err(echo_media::Error::NotConnected)
+    );
+    let states = peer.states();
+    while !(fake.ready() && *states.borrow() == echo_media::PeerState::Connected) {
+        step(&mut fake).await;
+    }
+    (peer, fake, events)
+}
+
+async fn received_text(fake: &mut LivePeer) -> String {
+    loop {
+        if let Some(text) = fake.pop_text() {
+            return text;
+        }
+        step(fake).await;
+    }
+}
+
 async fn check_reply(reply: &mut ReplyAudio) {
     // Only this accepted three-frame component stream is finished here.
     // Full reply completion still requires the run owner's media/played proof.

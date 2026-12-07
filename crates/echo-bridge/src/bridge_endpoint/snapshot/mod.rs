@@ -21,6 +21,7 @@ use tokio::{
 #[cfg(target_os = "android")]
 mod native;
 mod own;
+pub(crate) mod stream;
 #[cfg(target_os = "android")]
 pub(super) use native::NativeCamera;
 pub(crate) use own::OwnCamera;
@@ -60,6 +61,11 @@ pub(super) trait CameraSource: Send + Sync {
 
     /// Dropping the future cancels capture.
     fn capture(&self, deadline: Instant) -> CaptureFuture<'_>;
+
+    /// Ask the app for a repeating capture; dropping the guard stops it.
+    fn stream(&self, _request: stream::FrameRequest) -> Result<stream::RawStream, CaptureError> {
+        Err(CaptureError::Unavailable)
+    }
 }
 
 /// Clones share one capture lock: the endpoint handler and the agent's own

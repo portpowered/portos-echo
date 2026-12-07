@@ -63,9 +63,35 @@ pub(super) fn verify(key: &[u8; 32], nonce: &str, proof: &[u8; 32], fields: &[&s
 }
 
 pub(super) fn frame(key: &[u8; 32], nonce: &str, event: Option<Event>) -> Option<Frame> {
-    let (name, data) = match event {
+    let (name, data) = named(event)?;
+    let proof = hex::encode(
+        mac(key, "bridge", nonce, &["event", name, &data])?
+            .finalize()
+            .into_bytes(),
+    );
+    Some(Frame::default().event(name).id(proof).data(data))
+}
+
+/// The event's SSE name and its signed JSON data; none for an expired capture.
+pub(super) fn named(event: Option<Event>) -> Option<(&'static str, String)> {
+    Some(match event {
         None => ("ready", "{}".to_owned()),
         Some(Event::Cancel(id)) => ("cancel", serde_json::json!({ "captureId": id }).to_string()),
+        Some(Event::StreamStop(id)) => ("stream_stop", serde_json::json!({ "streamId": id }).to_string()),
+        Some(Event::Stream {
+            id,
+            camera_id,
+            interval_ms,
+            max_bytes,
+            max_ms,
+        }) => (
+            "stream",
+            serde_json::json!({
+                "streamId": id, "cameraId": camera_id, "intervalMs": interval_ms,
+                "maxBytes": max_bytes, "maxMs": max_ms,
+            })
+            .to_string(),
+        ),
         Some(Event::Capture {
             id,
             camera_id,
@@ -83,13 +109,7 @@ pub(super) fn frame(key: &[u8; 32], nonce: &str, event: Option<Event>) -> Option
                 .to_string(),
             )
         }
-    };
-    let proof = hex::encode(
-        mac(key, "bridge", nonce, &["event", name, &data])?
-            .finalize()
-            .into_bytes(),
-    );
-    Some(Frame::default().event(name).id(proof).data(data))
+    })
 }
 
 pub(super) struct Metadata<'a> {
@@ -150,7 +170,7 @@ impl<'a> Metadata<'a> {
 
     pub(super) fn result(&self, bytes: Bytes) -> Option<Result<Sample, CaptureError>> {
         if self.content_type == "application/json" {
-            return Some(Err(serde_json::from_slice::<Failure>(&bytes).ok()?.error.into()));
+            return Some(Err(failure(&bytes)?));
         }
         let width = decimal::<u32>(self.width).filter(|value| (1..=1920).contains(value))?;
         let height = decimal::<u32>(self.height).filter(|value| (1..=1080).contains(value))?;
@@ -173,6 +193,11 @@ impl<'a> Metadata<'a> {
 pub(super) fn decimal<T: std::str::FromStr + ToString>(text: &str) -> Option<T> {
     let value: T = text.parse().ok()?;
     (value.to_string() == text).then_some(value)
+}
+
+/// The app's fixed failure code, as a still result or a stream end report.
+pub(super) fn failure(bytes: &[u8]) -> Option<CaptureError> {
+    Some(serde_json::from_slice::<Failure>(bytes).ok()?.error.into())
 }
 
 #[derive(Deserialize)]

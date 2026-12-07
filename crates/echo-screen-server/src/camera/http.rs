@@ -129,7 +129,7 @@ pub(crate) async fn result(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn client<'a>(state: &HttpState, request: &'a Request) -> Result<(&'a str, [u8; 32]), StatusCode> {
+pub(super) fn client<'a>(state: &HttpState, request: &'a Request) -> Result<(&'a str, [u8; 32]), StatusCode> {
     let headers = request.headers();
     let authority = state.origin.strip_prefix("http://");
     if request.uri().query().is_some()

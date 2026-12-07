@@ -1,8 +1,11 @@
 //! T3 cases for the agent's snapshot of this Echo, served by its own camera.
 use super::*;
-use crate::bridge_endpoint::snapshot::{CameraSource, CaptureFuture, Sample, Shutter};
+use crate::bridge_endpoint::snapshot::{
+    CameraSource, CaptureError, CaptureFuture, Sample, Shutter,
+    stream::{Frame, FrameRequest, RawStream},
+};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -18,6 +21,18 @@ pub(crate) const FRAME: &str = "/9j/2Q==";
 pub(crate) struct FakeCamera {
     shutter: watch::Sender<Shutter>,
     captures: AtomicUsize,
+    /// The running stream's frame sender and the requests it was started with.
+    stream: Mutex<Option<watch::Sender<Option<Arc<Frame>>>>>,
+    pub(crate) requests: Mutex<Vec<FrameRequest>>,
+    stops: Arc<AtomicUsize>,
+}
+
+struct Stop(Arc<AtomicUsize>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl FakeCamera {
@@ -28,6 +43,25 @@ impl FakeCamera {
     pub(crate) fn captures(&self) -> usize {
         self.captures.load(Ordering::SeqCst)
     }
+
+    /// The app's next stream frame: `jpeg` at 640x480.
+    pub(crate) fn frame(&self, seq: u64, jpeg: &[u8]) {
+        let frame = Frame {
+            seq,
+            jpeg: jpeg.to_vec(),
+            width: 640,
+            height: 480,
+            sampled_at: crate::bridge_time::now(),
+        };
+        if let Some(stream) = self.stream.lock().unwrap().as_ref() {
+            stream.send_replace(Some(Arc::new(frame)));
+        }
+    }
+
+    /// How many streams the bridge has stopped.
+    pub(crate) fn stops(&self) -> usize {
+        self.stops.load(Ordering::SeqCst)
+    }
 }
 
 impl CameraSource for FakeCamera {
@@ -37,6 +71,18 @@ impl CameraSource for FakeCamera {
 
     fn shutter_now(&self) -> Shutter {
         *self.shutter.borrow()
+    }
+
+    fn stream(&self, request: FrameRequest) -> Result<RawStream, CaptureError> {
+        self.requests.lock().unwrap().push(request);
+        let (frames, frames_rx) = watch::channel(None);
+        let (ended, ended_rx) = watch::channel(None);
+        *self.stream.lock().unwrap() = Some(frames);
+        Ok(RawStream {
+            frames: frames_rx,
+            ended: ended_rx,
+            guard: Box::new((Stop(self.stops.clone()), ended)),
+        })
     }
 
     fn capture(&self, _deadline: Instant) -> CaptureFuture<'_> {
@@ -58,6 +104,9 @@ pub(crate) fn own_camera(endpoint: Option<&str>) -> (OwnCamera, Arc<FakeCamera>)
     let source = Arc::new(FakeCamera {
         shutter: watch::channel(Shutter::Open).0,
         captures: AtomicUsize::new(0),
+        stream: Mutex::default(),
+        requests: Mutex::default(),
+        stops: Arc::default(),
     });
     let camera = Camera {
         source: Some(source.clone()),
