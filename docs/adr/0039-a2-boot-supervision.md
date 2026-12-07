@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 6
 status: accepted for the A2 boot role
 ---
 
@@ -37,6 +37,18 @@ supplementary groups 3990, 3003, 1004, using `private/bridge.toml`,
 context through the fixed Android shell entry point. The launcher pauses before
 the selected role starts so the parent can verify session and credentials
 and, for device, the SELinux domain. Failed setup stops the affected launch.
+
+The device role keeps the satellite's state (volumes, wake word, pairing keys, screen home, arbitration) in
+`device-state/`, which the launcher names in `HASSMIC_STATE`. The satellite's built-in default,
+`/data/local/hassmic/state`, is the fork's and A2 does not own it. As root, before dropping to uid 1000, the
+launcher creates `device-state/` owned by 1000:1000 with mode 0700. When it is absent, or empty while the fork's
+state exists, the launcher copies the fork's state in once, with its modes: only directories and singly linked
+regular files uid 1000 owns, from a fork directory owned by uid 1000 or root that others cannot write, without
+links or dot names, within 16 MiB a file and 64 MiB in all. The copy is staged as `.device-state.migrating` and
+renamed into place, so an interrupted copy starts over and existing A2 state is never overwritten. The fork's
+directory stays for a rollback to the fork. If the directory is unsafe or cannot be made, the launcher logs it
+and that launch keeps the fork's path. The launcher is `bin/boot`'s, so an update that brings this behaviour
+applies it once that release becomes `bin/boot`.
 
 Stable children restart after 3 s. Successive quick exits double the delay up
 to 300 s. Core keeps its stdin pipe until shutdown, when closing it lets the

@@ -7,6 +7,8 @@ mod command_io;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod device_io;
 #[cfg(any(target_os = "android", target_os = "linux"))]
+mod device_state;
+#[cfg(any(target_os = "android", target_os = "linux"))]
 mod firewall_io;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod jobs;
