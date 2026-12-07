@@ -84,6 +84,7 @@ pub(super) async fn journey(sender: &Peer, receiver: &mut Peer, hz: u32, clock: 
     let mut ingress = receiver.shared.received.subscribe();
     let sent_before = sent.borrow().0;
     let packets_before = sent.borrow().1;
+    let written_before = sender.sent_packets();
     let rx_before = ingress.borrow().0;
     let frames_before = ingress.borrow().1;
     for index in 0..100 {
@@ -117,6 +118,8 @@ pub(super) async fn journey(sender: &Peer, receiver: &mut Peer, hz: u32, clock: 
     assert!(rms_delta_db.abs() <= 3.0);
     assert_eq!(sender.dropped_frames(), DropCounts::default());
     assert_eq!(receiver.dropped_frames(), DropCounts::default());
+    let packets = u64::from(sent.borrow().1 - packets_before);
+    assert_eq!((sender.sent_packets() - written_before, packets > 0), (packets, true));
 }
 
 #[tokio::test]

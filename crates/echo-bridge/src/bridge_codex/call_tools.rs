@@ -361,6 +361,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
             .refresh_wake_context(screen.as_deref(), deadline, cancelled)
             .await
     }
+    fn run_open(&mut self, open: bool) -> Result<(), Error> {
+        RetainedCall::run_open(&mut *self.port, open)
+    }
 }
 
 impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static> VoicePort

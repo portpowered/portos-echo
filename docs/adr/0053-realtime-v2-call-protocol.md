@@ -57,7 +57,9 @@ reply's end, never releases it. A reply's end waits at most 10 s for that report
 frame while the server still sends the reply. The camera view streams only while a run is open: a call kept for
 `live.session_idle_seconds` between wakes has no stream, and the next run starts a new one. A wake's context refresh
 reaches the voice as a system item (patch 0005); the Realtime API refuses the developer role with an error that ends
-the call.
+the call. As each run opens and closes, the call writes `call.uplink` for the phase that ended (the wait before the
+run, or the run): its uplink frames, the first one's offset, the RTP packets written, the server events received by
+type, and whether the server's last speech report was a start it never ended. A v3 call counts no server events.
 
 Turned down:
 

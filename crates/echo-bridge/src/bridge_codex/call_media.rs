@@ -59,11 +59,11 @@ impl MediaEvent {
 /// Always await close, then supervisor shutdown, on host failure/cancellation.
 pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer = Peer> {
     pub(super) call: Call<'a, R, W>,
-    peer: P,
+    pub(super) peer: P,
     early: VecDeque<Event>,
-    realtime: super::call_realtime::Realtime,
+    pub(super) realtime: super::call_realtime::Realtime,
     state: CallPort,
-    trace: Option<crate::bridge_trace::Trace>,
+    pub(super) trace: Option<crate::bridge_trace::Trace>,
     trace_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -255,7 +255,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn send(&self, frame: PcmFrame) -> Result<(), Error> {
         self.active()?;
-        self.peer.send(frame).map_err(media_error)
+        self.peer.send(frame).map_err(media_error)?;
+        self.realtime.uplinked();
+        Ok(())
     }
 
     /// Like `send`, but a full bounded sender refuses the frame instead of
@@ -264,7 +266,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
         self.active()?;
-        self.peer.try_send(frame).map_err(media_error)
+        let sent = self.peer.try_send(frame).map_err(media_error)?;
+        if sent {
+            self.realtime.uplinked();
+        }
+        Ok(sent)
     }
 
     /// Resolve once `try_send` can accept a frame, or the peer ended.

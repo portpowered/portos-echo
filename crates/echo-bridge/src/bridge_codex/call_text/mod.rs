@@ -222,6 +222,14 @@ pub(crate) trait RetainedCall: crate::bridge_voice::VoicePort {
         deadline: Instant,
         cancelled: impl std::future::Future<Output = ()>,
     ) -> impl std::future::Future<Output = Result<(), Error>>;
+    /// A run opens (`open`) or closes on the call. The camera view streams
+    /// in the run only; a media call also traces the phase that ended.
+    /// # Errors
+    /// The trace write failed.
+    fn run_open(&mut self, open: bool) -> Result<(), Error> {
+        crate::bridge_vision::run(open);
+        Ok(())
+    }
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> RetainedCall
@@ -233,6 +241,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Reta
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<(), Error> {
         self.call.refresh_wake_time(deadline, cancelled).await
+    }
+    fn run_open(&mut self, open: bool) -> Result<(), Error> {
+        crate::bridge_vision::run(open);
+        self.mark_run(open)
     }
 }
 

@@ -161,5 +161,9 @@ pub trait MediaPeer: Sized {
         async { Err(Error::State) }
     }
     fn dropped_frames(&self) -> DropCounts;
+    /// Cumulative RTP packets written to the outbound track.
+    fn sent_packets(&self) -> u64 {
+        0
+    }
     fn close(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
 }

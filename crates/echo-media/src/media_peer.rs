@@ -105,7 +105,6 @@ impl Peer {
         self.shared.task(tokio::spawn(async move {
             while let Some(frame) = state.send.pop().await {
                 let compression = encoder.encode(&frame);
-                #[cfg(test)]
                 let emitted = compression.as_ref().is_ok_and(Option::is_some);
                 let result = match compression {
                     Ok(Some(data)) => track.send(data).await,
@@ -115,6 +114,9 @@ impl Peer {
                 if let Err(error) = result {
                     state.fail(error);
                     break;
+                }
+                if emitted {
+                    state.packets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 #[cfg(test)]
                 state.sent.send_modify(|p| {
@@ -288,6 +290,9 @@ impl MediaPeer for Peer {
             recv: self.shared.recv.drops() + self.shared.ingress.drops(),
             lost: self.shared.lost.load(std::sync::atomic::Ordering::Relaxed),
         }
+    }
+    fn sent_packets(&self) -> u64 {
+        self.shared.packets.load(std::sync::atomic::Ordering::Relaxed)
     }
     async fn close(&mut self) -> Result<(), Error> {
         self.shared.close();

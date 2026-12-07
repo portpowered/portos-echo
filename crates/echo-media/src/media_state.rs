@@ -15,6 +15,8 @@ pub(crate) struct Shared {
     readiness: Mutex<(bool, bool)>,
     setup: Mutex<(Option<SetupObserver>, u8)>,
     pub(crate) lost: std::sync::atomic::AtomicU64,
+    /// RTP packets written to the outbound track.
+    pub(crate) packets: std::sync::atomic::AtomicU64,
     /// The `oai-events` channel once created or accepted, for sends.
     pub(crate) events: Mutex<Option<Arc<dyn webrtc::data_channel::DataChannel>>>,
     /// The negotiated event size limit, from the remote answer.
@@ -39,6 +41,7 @@ impl Shared {
             readiness: Mutex::new((false, false)),
             setup: Mutex::new((None, 0)),
             lost: std::sync::atomic::AtomicU64::new(0),
+            packets: std::sync::atomic::AtomicU64::new(0),
             events: Mutex::new(None),
             max_message: std::sync::atomic::AtomicUsize::new(crate::DEFAULT_MAX_MESSAGE),
             remote_events: Queue::new(crate::RECEIVED_EVENTS),

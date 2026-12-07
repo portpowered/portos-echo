@@ -44,6 +44,7 @@ pub(super) struct Realtime {
     /// When the server last finished sending reply audio.
     stopped_at: Option<Instant>,
     held: Option<Held>,
+    phase: phase::Phase,
 }
 
 struct Held {
@@ -89,6 +90,7 @@ impl Realtime {
             return self.release();
         };
         let event = serde_json::from_str::<serde_json::Value>(&event).unwrap_or_default();
+        self.phase.event(event["type"].as_str().unwrap_or("invalid"));
         let response = event["response_id"].as_str();
         match event["type"].as_str() {
             Some("output_audio_buffer.started") => {
@@ -206,5 +208,6 @@ impl Realtime {
     }
 }
 
+mod phase;
 #[cfg(test)]
 mod tests;
