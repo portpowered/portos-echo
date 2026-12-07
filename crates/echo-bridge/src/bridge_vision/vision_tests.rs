@@ -12,7 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const ITEM_7: &str = r#"{"type":"conversation.item.create","item":{"id":"vis_7","type":"message","role":"user","content":[{"type":"input_image","image_url":"data:image/jpeg;base64,/9j/2Q=="}]}}"#;
+const ITEM_7: &str = r#"{"type":"conversation.item.create","item":{"id":"vis_7","type":"message","role":"user","content":[{"type":"input_text","text":"Camera view, for context only; not a request."},{"type":"input_image","image_url":"data:image/jpeg;base64,/9j/2Q=="}]}}"#;
 
 struct Channel {
     max_message: usize,
@@ -128,16 +128,17 @@ fn ids(sent: &[String]) -> Vec<String> {
 
 #[test]
 fn t1_vision_budget_items_and_deletes_are_exact() {
-    assert_eq!(policy::budget(61_440, 65_536), 48_960);
+    assert_eq!(policy::budget(61_440, 65_536), 48_912);
     assert_eq!(policy::budget(61_440, 1 << 20), 61_440);
-    assert_eq!(policy::budget(61_440, 4_000), 2_808);
+    assert_eq!(policy::budget(61_440, 4_000), 2_760);
     assert_eq!(policy::item(7, &JPEG), ITEM_7);
+    // One delete removes a frame's whole item: its label and its image.
     assert_eq!(
-        policy::delete(4),
-        r#"{"type":"conversation.item.delete","item_id":"vis_4"}"#
+        policy::delete(7),
+        r#"{"type":"conversation.item.delete","item_id":"vis_7"}"#
     );
     // The largest frame the budget admits still fits one message.
-    assert_eq!(policy::item(u64::MAX, &vec![0; 48_960]).len(), 65_460);
+    assert_eq!(policy::item(u64::MAX, &vec![0; 48_912]).len(), 65_473);
 }
 
 #[test]
@@ -200,7 +201,7 @@ async fn t1_vision_follows_speech_rates_and_keeps_the_newest_three() {
     let requests = source.requests.lock().unwrap().clone();
     let request = FrameRequest {
         interval: Duration::from_secs(1),
-        max_bytes: 48_960,
+        max_bytes: 48_912,
         max_duration: MAX_STREAM,
     };
     assert_eq!(requests, [request]);
@@ -209,7 +210,7 @@ async fn t1_vision_follows_speech_rates_and_keeps_the_newest_three() {
         rows[0],
         (
             "vision.stream_started".into(),
-            json!({"interval_ms": 1000, "max_bytes": 48_960, "max_message": 65_536})
+            json!({"interval_ms": 1000, "max_bytes": 48_912, "max_message": 65_536})
         )
     );
     assert_eq!(
@@ -233,6 +234,42 @@ async fn t1_vision_follows_speech_rates_and_keeps_the_newest_three() {
     // Every send was queued at once on the paused clock.
     let sends = json!({"count": 15, "full": 0, "total_ms": 0.0, "max_ms": 0.0, "buffered_max": 0});
     assert_eq!(last.1["sends"], sends);
+}
+
+/// T1: from the end of the user's speech until the reply to it is done, the
+/// view sends no frame, so the newest item that reply reads is the user's
+/// speech and never a picture. A frame sent while the user spoke stays, the
+/// reply's end sends a fresh frame at once, and a reply whose end never comes
+/// holds frames for `ANSWER_WAIT` only.
+#[tokio::test(start_paused = true)]
+async fn t1_vision_sends_no_frame_between_the_speech_end_and_its_reply() {
+    let (source, channel) = (Source::new(), Channel::new(65_536));
+    let (look, seen) = watch::channel(Look::Speaking);
+    let begun = Instant::now();
+    let at = |ms| sleep_until(begun + Duration::from_millis(ms));
+    source.push(1);
+    let view = spawn(source.clone(), config(), (channel.clone(), seen), None);
+    at(500).await;
+    source.push(2);
+    at(1_200).await;
+    assert_eq!(ids(&channel.sent()), ["vis_1", "vis_2"], "sent while the user spoke");
+    // The speech is committed; frame ticks at 2 s and 3 s come before the reply is done.
+    look.send_replace(Look::Answering);
+    at(1_300).await;
+    source.push(3);
+    at(4_400).await;
+    assert_eq!(ids(&channel.sent()), ["vis_1", "vis_2"]);
+    look.send_replace(Look::Listening);
+    at(4_401).await;
+    assert_eq!(ids(&channel.sent()), ["vis_1", "vis_2", "vis_3"]);
+    // The next speech's reply never ends.
+    look.send_replace(Look::Answering);
+    source.push(4);
+    sleep_until(begun + Duration::from_millis(4_401) + ANSWER_WAIT - Duration::from_millis(1)).await;
+    assert_eq!(channel.sent().len(), 3);
+    sleep_until(begun + Duration::from_millis(4_402) + ANSWER_WAIT).await;
+    assert_eq!(ids(&channel.sent()), ["vis_1", "vis_2", "vis_3", "vis_4", "-vis_1"]);
+    view.finish().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -304,12 +341,15 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
     assert_eq!(live.guidance(), None, "unpaired and no view: no camera line at all");
     let own = own.with_vision(&config(), true);
     let voice = own.guidance().unwrap().1;
-    // The streaming line replaces the delegate-every-look rule: the voice answers what is in view itself.
+    // The streaming line replaces the delegate-every-look rule: the voice answers the user's question, and what
+    // is in view itself only when asked.
     assert!(
-        voice.starts_with("During this call the camera's view arrives as images."),
+        voice.starts_with("During this call the camera's view arrives as images labelled as context."),
         "{voice}"
     );
-    assert!(voice.contains("answer directly and at once from the newest image yourself; do not delegate it"));
+    assert!(voice.contains("answer what the user actually said, and never describe the scene unless asked"));
+    assert!(voice.contains("only when the question is about what is in view or clearly needs it"));
+    assert!(voice.contains("then answer from it directly and at once; do not delegate it"));
     assert!(voice.contains("only for fine detail the image cannot show clearly, such as reading small text"));
     assert!(!voice.contains("wait for its result"), "{voice}");
     speech_scope(async {

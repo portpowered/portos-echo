@@ -8,6 +8,10 @@
 //!   `SpeechStarted` and `SpeechStopped`. The channel is the call's own report
 //!   of the user's speech, so the sideband's relayed speech start is dropped:
 //!   one start per user turn, and the earliest.
+//! - the same speech events, the commit and the reply to it pace the camera
+//!   view: it sends no frame from the end of the user's speech until the
+//!   response that answers it is done, so no picture becomes the newest item
+//!   that reply reads.
 //!
 //! A held end keeps the events behind it in order; a user's speech, a new
 //! reply (its first transcript delta) or the call's end releases it at once.
@@ -45,6 +49,18 @@ pub(super) struct Realtime {
     stopped_at: Option<Instant>,
     held: Option<Held>,
     phase: phase::Phase,
+    answer: Answer,
+}
+
+/// The reply to the user's speech, as far as the server reported it.
+#[derive(Default)]
+enum Answer {
+    #[default]
+    None,
+    /// The speech ended or was committed; no response for it yet.
+    Due,
+    /// The response that answers it.
+    Replying(String),
 }
 
 struct Held {
@@ -91,6 +107,7 @@ impl Realtime {
         };
         let event = serde_json::from_str::<serde_json::Value>(&event).unwrap_or_default();
         self.phase.event(event["type"].as_str().unwrap_or("invalid"));
+        self.answer(&event);
         let response = event["response_id"].as_str();
         match event["type"].as_str() {
             Some("output_audio_buffer.started") => {
@@ -106,6 +123,38 @@ impl Realtime {
             _ => {}
         }
         VecDeque::new()
+    }
+
+    /// Pace the camera view by the user's speech and the reply to it. A
+    /// response that calls a tool is not the answer yet: the reply that
+    /// follows its output is.
+    fn answer(&mut self, event: &serde_json::Value) {
+        let response = event["response"]["id"].as_str();
+        match (event["type"].as_str(), &self.answer) {
+            (Some("input_audio_buffer.speech_started"), _) => {
+                self.answer = Answer::None;
+                crate::bridge_vision::speech(true);
+            }
+            (Some("input_audio_buffer.speech_stopped" | "input_audio_buffer.committed"), Answer::None) => {
+                self.answer = Answer::Due;
+                crate::bridge_vision::speech(false);
+            }
+            (Some("response.created"), Answer::Due) => {
+                if let Some(response) = response {
+                    self.answer = Answer::Replying(response.to_owned());
+                }
+            }
+            (Some("response.done"), Answer::Replying(replying)) if response == Some(replying.as_str()) => {
+                let outputs = event["response"]["output"].as_array().map_or(&[][..], Vec::as_slice);
+                if outputs.iter().any(|output| output["type"] == "function_call") {
+                    self.answer = Answer::Due;
+                } else {
+                    self.answer = Answer::None;
+                    crate::bridge_vision::answered();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The server sent the last of a response's audio. A report for another
