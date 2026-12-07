@@ -8,6 +8,12 @@
 //!
 //! A text start's reply request waits for the view's first frame, so the
 //! model sees the camera before it answers; at most `FIRST_FRAME_WAIT`.
+//!
+//! No frame follows the user's speech before the reply to it: from the end of
+//! the speech until that reply is done the view sends nothing, so the newest
+//! item a reply reads is the user's question, never a picture. Frames sent
+//! while the user speaks go before the speech's item, and the first frame
+//! after the reply goes at once.
 mod policy;
 
 use crate::{
@@ -35,9 +41,12 @@ const MAX_STREAM: Duration = Duration::from_secs(3_600);
 /// Echo's camera sent its first ~1.2 s after the reply was requested; a
 /// camera that never sends one delays the reply by this much, no more.
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
+/// The longest the view holds its frames for a reply to the user's speech; it
+/// only bounds a reply whose end never came.
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
-/// What a call's camera view follows: no run open, or the user quiet or
-/// speaking in the open run.
+/// What a call's camera view follows: no run open, or the user quiet,
+/// speaking or waiting for the reply to their speech in the open run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Look {
     /// Between runs: no stream, so no camera.
@@ -45,6 +54,8 @@ pub(crate) enum Look {
     Idle,
     Listening,
     Speaking,
+    /// The user's speech ended and its reply is not done: no frame may follow it.
+    Answering,
 }
 
 tokio::task_local! {
@@ -56,10 +67,21 @@ pub(crate) async fn speech_scope<F: Future>(call: F) -> F::Output {
     LOOK.scope(watch::channel(Look::Idle).0, call).await
 }
 
-/// The user started (`true`) or stopped speaking in the current call's run.
+/// The user started (`true`) or stopped speaking in the current call's run;
+/// once they stopped, a reply to their speech is due.
 pub(crate) fn speech(speaking: bool) {
-    let look = if speaking { Look::Speaking } else { Look::Listening };
+    let look = if speaking { Look::Speaking } else { Look::Answering };
     set(|now| if now == Look::Idle { now } else { look });
+}
+
+/// The reply to the user's speech is done: the view sends frames again.
+pub(crate) fn answered() {
+    set(|now| if now == Look::Answering { Look::Listening } else { now });
+}
+
+#[cfg(test)]
+pub(crate) fn look() -> Option<Look> {
+    LOOK.try_with(|signal| *signal.borrow()).ok()
 }
 
 /// A run of the current call opened, or ended: the view streams only in a run.
@@ -292,6 +314,7 @@ impl View {
         stopped: &mut oneshot::Receiver<()>,
     ) -> &'static str {
         let mut next = Instant::now();
+        let mut look = *self.look.borrow();
         let mut look_open = true;
         loop {
             if let Some(end) = *feed.ended.borrow_and_update() {
@@ -310,15 +333,15 @@ impl View {
                     if changed.is_err() {
                         return "camera_unavailable";
                     }
-                    next = Instant::now();
+                    if look != Look::Answering {
+                        next = Instant::now();
+                    }
                 }
                 changed = self.look.changed(), if look_open => {
                     look_open = changed.is_ok();
-                    if *self.look.borrow() == Look::Idle {
-                        return "run_ended";
-                    }
-                    // A faster rate takes effect at once, a slower one after the next send.
-                    next = next.min(Instant::now() + self.interval());
+                    let was = std::mem::replace(&mut look, *self.look.borrow());
+                    let Some(due) = self.due(was, look, next) else { return "run_ended" };
+                    next = due;
                 }
                 () = sleep_until(next) => {
                     next = Instant::now() + self.interval();
@@ -329,6 +352,19 @@ impl View {
                 }
             }
         }
+    }
+
+    /// When the next frame is due after the look changed; none once the run ended.
+    fn due(&self, was: Look, look: Look, next: Instant) -> Option<Instant> {
+        let now = Instant::now();
+        Some(match look {
+            Look::Idle => return None,
+            Look::Answering => next.max(now + ANSWER_WAIT),
+            // The reply is done, or the user speaks again: a fresh view at once.
+            _ if was == Look::Answering => now,
+            // A faster rate takes effect at once, a slower one after the next send.
+            _ => next.min(now + self.interval()),
+        })
     }
 
     fn interval(&self) -> Duration {

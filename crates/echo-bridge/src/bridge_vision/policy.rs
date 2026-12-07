@@ -1,11 +1,14 @@
-//! What the call's camera view sends: one user image item per new frame, and
-//! a delete for each frame older than the newest `keep`. Pure: no clock, no I/O.
+//! What the call's camera view sends: one user item per new frame, the image
+//! with a short label saying it is context and not a request, and a delete
+//! for each frame older than the newest `keep`. Pure: no clock, no I/O.
 use crate::bridge_endpoint::camera_stream::Frame;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{collections::VecDeque, sync::Arc};
 
-/// The item around the base64 JPEG, with room for a 20-digit sequence.
-pub(super) const ENVELOPE: usize = 256;
+/// The item around the base64 JPEG, with its label and room for a 20-digit sequence.
+pub(super) const ENVELOPE: usize = 320;
+/// Each frame's label: the image is background, never the user's question.
+pub(super) const LABEL: &str = "Camera view, for context only; not a request.";
 /// The smallest JPEG budget worth streaming.
 pub(super) const MIN_FRAME_BYTES: usize = 4_096;
 
@@ -18,10 +21,11 @@ pub(super) fn item_id(seq: u64) -> String {
     format!("vis_{seq}")
 }
 
-/// The `conversation.item.create` event for one frame, in the documented key order.
+/// The `conversation.item.create` event for one frame, in the documented key
+/// order; its delete removes the label with the image.
 pub(super) fn item(seq: u64, jpeg: &[u8]) -> String {
     format!(
-        r#"{{"type":"conversation.item.create","item":{{"id":"{}","type":"message","role":"user","content":[{{"type":"input_image","image_url":"data:image/jpeg;base64,{}"}}]}}}}"#,
+        r#"{{"type":"conversation.item.create","item":{{"id":"{}","type":"message","role":"user","content":[{{"type":"input_text","text":"{LABEL}"}},{{"type":"input_image","image_url":"data:image/jpeg;base64,{}"}}]}}}}"#,
         item_id(seq),
         STANDARD.encode(jpeg)
     )

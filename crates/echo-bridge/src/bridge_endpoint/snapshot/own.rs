@@ -23,12 +23,14 @@ const VOICE_GUIDANCE: &str = "This device has a camera the background agent can 
      you to look or see, such as what do you see, what am I holding, how do I look, or read this, delegate it with \
      the user's exact words and wait for its result. Never say you can't see.";
 /// Replaces `VOICE_GUIDANCE` while the realtime call receives the camera's view
-/// itself: the voice answers what is in view at once, without a hand-off.
-const VISION_GUIDANCE: &str = "During this call the camera's view arrives as images. The newest image is what the \
-     camera sees now. When the user asks you to look or see, such as what do you see, what am I holding or how do I \
-     look, answer directly and at once from the newest image yourself; do not delegate it. Delegate with the user's \
-     exact words only for fine detail the image cannot show clearly, such as reading small text, or when they ask \
-     for an action. Never say you can't see.";
+/// itself: the voice answers the user's question, and uses the view only when
+/// the question is about what is in view, at once and without a hand-off.
+const VISION_GUIDANCE: &str = "During this call the camera's view arrives as images labelled as context. They are \
+     background, not requests: answer what the user actually said, and never describe the scene unless asked. Use \
+     the newest image only when the question is about what is in view or clearly needs it, such as what do you see, \
+     what am I holding or how do I look; then answer from it directly and at once; do not delegate it. Delegate with \
+     the user's exact words only for fine detail the image cannot show clearly, such as reading small text, or when \
+     they ask for an action. Never say you can't see.";
 
 /// A cloneable view of the endpoint's camera and its paired endpoint id.
 #[derive(Clone)]

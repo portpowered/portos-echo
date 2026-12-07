@@ -46,8 +46,18 @@ probe"):
   message size) at `fps_speaking` (1.0) while the user speaks and `fps_idle` (0.33) otherwise, skips a frame
   identical to the last, and deletes all but the newest `keep_frames` (3) so each reply bills at most three
   images. A still capture pauses the stream.
-- The voice is told that the newest image is what the camera sees now, and answers what-is-in-view questions from
-  it at once. It delegates only fine detail (small text) or an action. Without streaming, the delegate rule stays.
+- Each frame is one user item: a short `input_text` label ("Camera view, for context only; not a request.") and
+  the `input_image`. Deleting the item removes both. The label and the item's envelope take 320 bytes of the
+  channel's message, so a 64 KiB message carries a JPEG of at most 48,912 bytes.
+- No frame follows the user's speech before its reply. From `input_audio_buffer.speech_stopped` (or `.committed`)
+  until the `response.done` of the response created for it, the view sends nothing. A response that calls a tool
+  is not that reply: the one after the tool's output is. Frames sent while the user speaks stay before the
+  speech's item, so the model has the view of the moment the user spoke, and the first frame after the reply, or
+  after new speech starts, goes at once. A reply whose end never comes holds frames for 10 s at most.
+- The voice answers what the user actually said, and never describes the scene unprompted. It uses the newest
+  image only when the question is about what is in view or clearly needs it, and then answers at once without
+  delegating a plain what-do-you-see. It delegates only fine detail (small text) or an action. Without
+  streaming, the delegate rule stays.
 - The trace records `vision.stream_started`, `frame_sent` (bytes, size, sequence), `frame_pruned` and
   `stream_stopped`, never image data.
 
@@ -66,17 +76,27 @@ Found on the Echo and handled since:
   whole run. GPT-Live calls tolerate the gap and keep today's behaviour.
 - `call.uplink` traces each run's wait and run phases: frames, RTP packets, level, RTCP counters and the server
   events by type.
+- The voice described the scene instead of answering the question. Two causes: with server VAD the reply is
+  created right after the user's audio is committed, so a frame sent in between became the newest user item and
+  the model answered the picture; and the guidance told the voice the newest image is what the camera sees now.
+  The view now holds frames from the speech's end until its reply is done, labels each frame as context, and the
+  guidance puts the user's question first.
 
 ## Testing
 
 - T3 `pinned_media` realtime tests run the real Codex app server against a fake Realtime API
   (`tests/pinned_media/realtime_provider.py`): the call, a hand-off reaching an MCP tool with its result spoken,
   a text start's reply, a re-wake on a live call, reply tails and speech end.
-- Unit tests cover the frame policy, pruning, the speech rate switch and the reply hold, on paused clocks.
+- Unit tests cover the frame policy and its label, pruning, the speech rate switch, the reply hold, and the hold
+  from the speech's end until its reply is done (the server events that drive it, and no frame tick sending in
+  between), on paused clocks.
 - T5 on the Echo: a spoken "what do you see" answered from the streamed frames (no snapshot tool call in the
   trace), a Notion question through the background agent, barge-in, and a re-wake on a live call.
 
 ## Left open
 
+- A frame already in flight when the server reports the speech's end can still land after the commit. Inserting
+  frames with `previous_item_id` before the user's item would close that window, at the cost of tracking the
+  conversation's item order.
 - Pausing frame uploads while reply audio arrives, if RTP loss during uploads shows up again.
 - Whether to stream by default once a release carries it.

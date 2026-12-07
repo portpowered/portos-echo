@@ -456,7 +456,7 @@ def vendor_mxc(work):
     vendor.parent.mkdir(exist_ok=True)
     shutil.copytree(root, vendor, symlinks=True, ignore=shutil.ignore_patterns(".git"))
     (path, text), count = gate_mxc(vendor / sdk.relative_to(root))
-    path.write_text(text)
+    path.write_text(text, newline="\n")
     config = work / "cargo-config.toml"
     paths = tomllib.loads(config.read_text())["paths"] if config.is_file() else []
     paths.append(str(vendor / sdk.relative_to(root)))
@@ -482,9 +482,10 @@ def main(arguments):
         embedded_sources.update(embedded_declaration_reader(workspace))
         embedded_realtime_shutdown(workspace, embedded_sources)
         embedded_patches(root, check=True)
-    # Nothing is written unless every step found its anchor.
+    # Nothing is written unless every step found its anchor. The release uses LF,
+    # and the patches applied next expect it, so Windows must not write CRLF.
     for path, text in (lock, modes, *manifests, *embedded_sources.items()):
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
     if embedded:
         embedded_patches(root, check=False)
     print(f"prepare-source: version={version} local_lock_entries={local} openssl=vendored-armv7 mode_constants_widened={widened}")

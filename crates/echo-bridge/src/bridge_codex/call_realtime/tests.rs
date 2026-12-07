@@ -197,3 +197,33 @@ async fn a_reply_longer_than_the_cap_plays_whole() {
         ["reply_done", "speech_started"]
     );
 }
+
+/// T1: the data channel paces the camera view. The end of the user's speech
+/// holds its frames until the response that answers it is done; a late end of
+/// an earlier reply is not that answer, nor is a response that calls a tool.
+#[tokio::test(start_paused = true)]
+async fn the_speech_end_holds_the_view_until_the_reply_to_it_is_done() {
+    use crate::bridge_vision::{Look, look, run, speech_scope};
+    speech_scope(async {
+        run(true);
+        let (mut call, _server) = realtime();
+        let now = Instant::now();
+        let mut feed = |event: serde_json::Value| {
+            call.server_event(Some(event.to_string()), now);
+            look().unwrap()
+        };
+        let input = |kind: &str| serde_json::json!({"type": format!("input_audio_buffer.{kind}")});
+        let response = |kind: &str, id: &str, output: &str| {
+            serde_json::json!({"type": format!("response.{kind}"), "response": {"id": id, "output": [{"type": output}]}})
+        };
+        assert_eq!(feed(input("speech_started")), Look::Speaking);
+        assert_eq!(feed(input("speech_stopped")), Look::Answering);
+        assert_eq!(feed(input("committed")), Look::Answering);
+        assert_eq!(feed(response("done", "resp_0", "message")), Look::Answering, "an earlier reply");
+        assert_eq!(feed(response("created", "resp_1", "function_call")), Look::Answering);
+        assert_eq!(feed(response("done", "resp_1", "function_call")), Look::Answering, "a tool call");
+        assert_eq!(feed(response("created", "resp_2", "message")), Look::Answering);
+        assert_eq!(feed(response("done", "resp_2", "message")), Look::Listening);
+    })
+    .await;
+}
