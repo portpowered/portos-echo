@@ -1,0 +1,109 @@
+//! The Codex realtime protocol a call runs on, with the model and voice only `realtime` uses.
+use crate::{BridgeConfig, ConfigError};
+
+/// `live` is GPT-Live (Codex realtime v3, the account's voice); `realtime` is the
+/// standard Realtime API (Codex realtime v2), which also takes image items.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveProtocol {
+    #[default]
+    Live,
+    Realtime,
+}
+
+/// The `realtime` protocol's model when `live.realtime_model` is absent.
+pub const REALTIME_MODEL: &str = "gpt-realtime-2.1";
+/// The `realtime` protocol's voice when `live.realtime_voice` is absent.
+pub const REALTIME_VOICE: &str = "marin";
+
+/// Shapes only: the app server refuses a model or voice the Realtime API lacks.
+pub(crate) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
+    let model = &config.live.realtime_model;
+    if model.is_empty()
+        || model.len() > 64
+        || !model
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.' | b'_'))
+    {
+        return Err(ConfigError::new(
+            "live.realtime_model",
+            "expected a realtime model name",
+        ));
+    }
+    let voice = &config.live.realtime_voice;
+    if voice.is_empty() || voice.len() > 32 || !voice.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return Err(ConfigError::new(
+            "live.realtime_voice",
+            "expected a realtime voice name",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LiveProtocol;
+    use crate::BridgeConfig;
+
+    const EXAMPLE: &str = include_str!("../../../../examples/bridge.example.toml");
+
+    fn live(lines: &str) -> Result<crate::LiveConfig, String> {
+        let input = EXAMPLE.replace("[live]\n", &format!("[live]\n{lines}\n"));
+        BridgeConfig::from_toml_str(&input)
+            .map(|config| config.live)
+            .map_err(|err| err.to_string())
+    }
+
+    #[test]
+    fn protocol_defaults_to_live_with_the_realtime_defaults() {
+        let live = live("").unwrap();
+        assert_eq!(
+            (
+                live.protocol,
+                live.realtime_model.as_str(),
+                live.realtime_voice.as_str()
+            ),
+            (LiveProtocol::Live, "gpt-realtime-2.1", "marin")
+        );
+    }
+
+    #[test]
+    fn realtime_protocol_model_and_voice_decode() {
+        let live =
+            live("protocol = \"realtime\"\nrealtime_model = \"gpt-realtime-2\"\nrealtime_voice = \"cedar\"").unwrap();
+        assert_eq!(
+            (
+                live.protocol,
+                live.realtime_model.as_str(),
+                live.realtime_voice.as_str()
+            ),
+            (LiveProtocol::Realtime, "gpt-realtime-2", "cedar")
+        );
+        assert_eq!(live("protocol = \"live\"").unwrap().protocol, LiveProtocol::Live);
+    }
+
+    #[test]
+    fn unknown_protocol_and_bad_shapes_are_refused_without_values() {
+        for (line, error) in [
+            ("protocol = \"SYNTHETIC_VALUE\"", "live.protocol: invalid type or value"),
+            (
+                "realtime_model = \"\"",
+                "live.realtime_model: expected a realtime model name",
+            ),
+            (
+                "realtime_model = \"Model SYNTHETIC_VALUE\"",
+                "live.realtime_model: expected a realtime model name",
+            ),
+            (
+                "realtime_voice = \"Marin\"",
+                "live.realtime_voice: expected a realtime voice name",
+            ),
+            (
+                "realtime_voice = \"\"",
+                "live.realtime_voice: expected a realtime voice name",
+            ),
+        ] {
+            assert_eq!(live(line).unwrap_err(), error, "{line}");
+        }
+    }
+}

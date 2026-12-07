@@ -26,8 +26,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// v3 voice begins inference. Appended text is only context to it, and a
     /// speakable append outside a voice turn is not spoken: both were measured
     /// on the Echo. The trace counts characters and never holds the text.
+    /// A `realtime` (v2) call takes no initial items: the text is appended as
+    /// the user's item instead, and the pin requests no reply to it.
     pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
-        let chars = self.first_text.as_deref().ok_or(Error::Input)?.chars().count();
+        let text = self.first_text.clone().ok_or(Error::Input)?;
+        let chars = text.chars().count();
+        if self.protocol == echo_config::LiveProtocol::Realtime {
+            self.queue_text(&text, Instant::now() + std::time::Duration::from_secs(10))?;
+            return self.note_turn("call.text_sent", json!({"chars": chars, "via": "append_text"}));
+        }
         self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
         self.note_turn("call.response_requested", json!({"via": "call_start"}))
     }

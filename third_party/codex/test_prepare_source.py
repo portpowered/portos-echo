@@ -67,7 +67,7 @@ DECLARATION_SOURCES = {
         "    /// Reads effective permissions for a thread loaded in this embedded server.\n",
 }
 REALTIME_PATH = "codex-rs/core/src/realtime_conversation.rs"
-REALTIME = (
+REALTIME_ANCHORS = (
     "    recovery_required: AtomicBool,\n"
     "            recovery_required: AtomicBool::new(false),\n"
     "    let prepared_start = match prepare_realtime_start(sess, params).await {\n"
@@ -103,6 +103,14 @@ def hunk_images(patch):
 
 
 WEB_SEARCH, WEB_SEARCH_PATCHED = hunk_images((SCRIPT.parent / "patches" / WEB_SEARCH_PATCH).read_text())
+REALTIME_V2_PATCH = "0005-realtime-v2-webrtc-chatgpt.patch"
+# Every file 0005 touches, as its hunk images before and after.
+REALTIME_V2 = {
+    section.split(" ", 1)[0]: hunk_images(section)
+    for section in (SCRIPT.parent / "patches" / REALTIME_V2_PATCH).read_text().split("\ndiff --git a/")[1:]
+}
+# The shutdown anchors come first; 0005's hunks follow them in the same file.
+REALTIME = REALTIME_ANCHORS + REALTIME_V2[REALTIME_PATH][0]
 
 
 class PrepareSourceTests(unittest.TestCase):
@@ -117,9 +125,10 @@ class PrepareSourceTests(unittest.TestCase):
             "codex-rs/exec-server/src/no_follow/unix.rs": MODES,
             TOOL_PLAN_PATH: TOOL_PLAN,
             LINUX_PROBE_PATH: LINUX_PROBE,
-            REALTIME_PATH: REALTIME,
             WEB_SEARCH_PATH: WEB_SEARCH,
+            **{path: before for path, (before, _) in REALTIME_V2.items()},
             **DECLARATION_SOURCES,
+            REALTIME_PATH: REALTIME,
         }
 
     def prepare(self, *flags, **changed):
@@ -188,6 +197,33 @@ class PrepareSourceTests(unittest.TestCase):
         self.assert_refused(result, f"embedded patch {WEB_SEARCH_PATCH} does not apply")
         self.assertEqual(self.read(WEB_SEARCH_PATH), changed)
         self.assertEqual(self.read(REALTIME_PATH), REALTIME)
+
+    def test_realtime_v2_patch_is_embedded_only(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        for path, (before, _) in REALTIME_V2.items():
+            self.assertEqual(self.read(path), REALTIME if path == REALTIME_PATH else before)
+        prepared = self.prepare("--embed")
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertEqual(len(REALTIME_V2), 9)
+        for path, (_, after) in REALTIME_V2.items():
+            if path == REALTIME_PATH:
+                # The shutdown edits change the anchors; the patched hunks follow them intact.
+                self.assertTrue(self.read(path).endswith(after), path)
+            else:
+                self.assertEqual(self.read(path), after)
+        self.assertIn("if version == RealtimeWsVersion::V2\n        && matches!(transport, ConversationStartTransport::Webrtc",
+                      self.read(REALTIME_PATH))
+        self.assertIn("fn validate_avas_webrtc_start(session_type: RealtimeWsMode)", self.read(REALTIME_PATH))
+
+    def test_a_moved_realtime_v2_context_stops_preparation_before_writing(self):
+        path = "codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs"
+        changed = REALTIME_V2[path][0].replace('"conversation.item.done"', '"conversation.item.finished"')
+        self.assertNotEqual(changed, REALTIME_V2[path][0])
+        result = self.prepare("--embed", **{path: changed})
+        self.assert_refused(result, f"embedded patch {REALTIME_V2_PATCH} does not apply")
+        self.assertEqual(self.read(path), changed)
+        self.assertEqual(self.read(REALTIME_PATH), REALTIME)
+        self.assertEqual(self.read(WEB_SEARCH_PATH), WEB_SEARCH)
 
     def test_any_release_is_prepared_by_content(self):
         result = self.prepare()
