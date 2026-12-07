@@ -14,14 +14,6 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-pub(crate) trait RetainedCall: crate::bridge_voice::VoicePort {
-    fn refresh_wake_time(
-        &mut self,
-        deadline: Instant,
-        cancelled: impl std::future::Future<Output = ()>,
-    ) -> impl std::future::Future<Output = Result<(), Error>>;
-}
-
 /// Media and signaling remain independently observable. `ReplyDone` does not drain PCM.
 pub struct MediaEvent {
     control: Option<Event>,
@@ -67,10 +59,11 @@ impl MediaEvent {
 /// Always await close, then supervisor shutdown, on host failure/cancellation.
 pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer = Peer> {
     pub(super) call: Call<'a, R, W>,
-    peer: P,
+    pub(super) peer: P,
     early: VecDeque<Event>,
+    pub(super) realtime: super::call_realtime::Realtime,
     state: CallPort,
-    trace: Option<crate::bridge_trace::Trace>,
+    pub(super) trace: Option<crate::bridge_trace::Trace>,
     trace_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -133,6 +126,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             call: Call::new(io),
             peer,
             early: VecDeque::new(),
+            realtime: super::call_realtime::Realtime::default(),
             state: CallPort::attach(),
             trace: None,
             trace_failed: std::sync::Arc::default(),
@@ -168,6 +162,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             self.fail().await;
         } else {
             self.state.send(|call| CallEvent::PeerConnected { call });
+            self.realtime = super::call_realtime::Realtime::new(self.events());
         }
         if self.trace_failed.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::Trace);
@@ -260,7 +255,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn send(&self, frame: PcmFrame) -> Result<(), Error> {
         self.active()?;
-        self.peer.send(frame).map_err(media_error)
+        self.peer.send(frame).map_err(media_error)?;
+        self.realtime.uplinked(&frame);
+        Ok(())
     }
 
     /// Like `send`, but a full bounded sender refuses the frame instead of
@@ -269,7 +266,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
         self.active()?;
-        self.peer.try_send(frame).map_err(media_error)
+        let sent = self.peer.try_send(frame).map_err(media_error)?;
+        if sent {
+            self.realtime.uplinked(&frame);
+        }
+        Ok(sent)
     }
 
     /// Resolve once `try_send` can accept a frame, or the peer ended.
@@ -278,42 +279,70 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     }
 
     /// Cancellation-safe, fair polling of PCM and app-server events, also while idle.
+    /// A realtime (v2) call also reads its own server events (`call_realtime`).
     /// # Errors
     /// Transport/media failure closes the generation; EOF is never reply completion.
     pub async fn next(&mut self) -> Result<MediaEvent, Error> {
-        let view = self.active()?;
-        if view.receive == CallReceive::Resetting {
-            self.finish_receive_reset(view.receive_generation).await?;
-        }
-        if let Some(event) = self.early.pop_front() {
-            return self.accept_media(MediaEvent::control(event)).await;
-        }
-        let (result, source) = tokio::select! {
-            event = self.call.next() => (event.map(MediaEvent::control), "call.control_failed"),
-            frame = self.peer.recv() => (
-                frame.map_err(media_error)
-                    .and_then(|frame| frame.ok_or(Error::Unavailable))
-                    .and_then(|frame| remote_audio(&self.state, view.receive_generation, &frame))
-                    .map(MediaEvent::audio),
-                "call.media_failed",
-            ),
-        };
-        if result.is_err()
-            || matches!(
+        loop {
+            let view = self.active()?;
+            if view.receive == CallReceive::Resetting {
+                self.finish_receive_reset(view.receive_generation).await?;
+            }
+            self.early.extend(self.realtime.release_due(Instant::now()));
+            match self.early.pop_front() {
+                // A close that came behind a held reply end still ends the call.
+                Some(Event::Closed) => {
+                    return self
+                        .failed(Ok(MediaEvent::control(Event::Closed)), "call.control_failed")
+                        .await;
+                }
+                Some(event) => return self.accept_media(MediaEvent::control(event)).await,
+                None => {}
+            }
+            let due = self.realtime.due();
+            let (result, source) = tokio::select! {
+                event = self.call.next() => (event.map(MediaEvent::control), "call.control_failed"),
+                frame = self.peer.recv() => (
+                    frame.map_err(media_error)
+                        .and_then(|frame| frame.ok_or(Error::Unavailable))
+                        .and_then(|frame| remote_audio(&self.state, view.receive_generation, &frame))
+                        .map(MediaEvent::audio),
+                    "call.media_failed",
+                ),
+                event = self.realtime.receive() => {
+                    self.early.extend(self.realtime.server_event(event, Instant::now()));
+                    continue;
+                }
+                () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => continue,
+            };
+            let closed = matches!(
                 result.as_ref().ok().and_then(MediaEvent::control_event),
                 Some(Event::Closed)
-            )
-        {
-            let diagnostic = self.diagnostic(source);
-            if source == "call.media_failed"
-                && let Some(trace) = &mut self.call.tool_trace
-            {
-                let _ = trace.close("failed", Some("media_failed"));
+            );
+            if result.is_err() || (closed && self.realtime.due().is_none()) {
+                return self.failed(result, source).await;
             }
-            self.fail().await;
-            return result.and_then(|event| diagnostic.map(|()| event));
+            match result?.into_parts() {
+                (Some(event), None) => self.early.extend(self.realtime.control(event, Instant::now())),
+                (control, audio) => {
+                    if let Some(frame) = &audio {
+                        self.realtime.audio(frame, Instant::now());
+                    }
+                    return self.accept_media(MediaEvent { control, audio }).await;
+                }
+            }
         }
-        self.accept_media(result?).await
+    }
+
+    async fn failed(&mut self, result: Result<MediaEvent, Error>, source: &'static str) -> Result<MediaEvent, Error> {
+        let diagnostic = self.diagnostic(source);
+        if source == "call.media_failed"
+            && let Some(trace) = &mut self.call.tool_trace
+        {
+            let _ = trace.close("failed", Some("media_failed"));
+        }
+        self.fail().await;
+        result.and_then(|event| diagnostic.map(|()| event))
     }
 
     pub(crate) fn retire_audio(&mut self) {
@@ -380,6 +409,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     #[must_use]
     pub fn dropped_frames(&self) -> DropCounts {
         self.peer.dropped_frames()
+    }
+    /// The call's `oai-events` sender for camera frames; only a Realtime API (v2) call takes image items.
+    pub(crate) fn events(&self) -> Option<std::sync::Arc<dyn echo_media::EventChannel>> {
+        let realtime = self.protocol() == echo_config::LiveProtocol::Realtime;
+        self.peer.events().filter(|_| realtime)
     }
 
     /// Take one already accepted PCM frame without waiting for future media.
@@ -457,39 +491,3 @@ fn media_error(error: echo_media::Error) -> Error {
 #[cfg(test)]
 #[path = "call_media_tests/call_media_tests.rs"]
 mod tests;
-
-impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> RetainedCall for MediaCall<'_, R, W, P> {
-    async fn refresh_wake_time(
-        &mut self,
-        deadline: Instant,
-        cancelled: impl std::future::Future<Output = ()>,
-    ) -> Result<(), Error> {
-        self.call.refresh_wake_time(deadline, cancelled).await
-    }
-}
-
-impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> crate::bridge_voice::VoicePort
-    for MediaCall<'a, R, W, P>
-{
-    fn send(&self, frame: PcmFrame) -> Result<(), Error> {
-        Self::send(self, frame)
-    }
-    fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
-        Self::try_send(self, frame)
-    }
-    fn uplink_ready(&self) -> impl Future<Output = ()> + use<'a, R, W, P> {
-        self.send_ready()
-    }
-    async fn next(&mut self) -> Result<MediaEvent, Error> {
-        Self::next(self).await
-    }
-    async fn ready_audio(&mut self) -> Result<Option<PcmFrame>, Error> {
-        Self::ready_audio(self).await
-    }
-    fn retire_audio(&mut self) {
-        Self::retire_audio(self);
-    }
-    fn rtp_lost(&self) -> u64 {
-        self.dropped_frames().lost
-    }
-}

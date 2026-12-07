@@ -74,6 +74,7 @@ status: active; documentation index
 - [Connections: MCP servers on the Echo, set up by voice](design/2026-12-02-mcp-connections.md)
 - [Every Echo capability as a Port OS endpoint command](design/2026-12-05-endpoint-commands.md)
 - [Out-of-box experience: today and a screen-first proposal](design/2026-12-06-oobe.md)
+- [Streaming vision on a Realtime API call](design/2026-12-07-streaming-vision.md)
 - [The look rubric for new screens](design/look-rubric.md)
 - [The A2UI render checklist](design/a2ui-render-checklist.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
@@ -125,6 +126,7 @@ Add each new tracked documentation page to this index in the same change.
 - [B2 Port OS and timers in World; the core tick](adr/0050-b2-world-portos-timers.md)
 - [QR codes on the screen page with qrcode-generator](adr/0051-screen-qr-generator.md)
 - [Codex Cloud tasks through codex-cloud-tasks-client](adr/0052-codex-cloud-tasks-client.md)
+- [Realtime API (v2) calls through the embedded Codex app server](adr/0053-realtime-v2-call-protocol.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 

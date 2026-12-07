@@ -120,6 +120,10 @@ pub trait VoicePort {
     fn rtp_lost(&self) -> u64 {
         0
     }
+    /// The run's microphone chunks arrive in `format`, for the call's trace.
+    fn capture_format(&self, format: echo_link::PcmFormat) {
+        let _ = format;
+    }
 }
 pub enum Notice {
     EarconPlayed(Duration),
@@ -440,10 +444,12 @@ async fn media(
         (Some(Event::TurnCompleted { answered, .. }), _) => voice_listen::complete_turn(answered, port, source).await,
         (Some(Event::SpeechStarted), _) => {
             source.speech_started();
+            crate::bridge_vision::speech(true);
             Ok(())
         }
         (Some(Event::SpeechStopped), _) => {
             source.user_quiet();
+            crate::bridge_vision::speech(false);
             Ok(())
         }
         (Some(Event::Session(request)), _) => {

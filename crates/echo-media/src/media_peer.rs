@@ -103,9 +103,9 @@ impl Peer {
         let mut encoder = Encoder::new()?;
         let state = self.shared.clone();
         self.shared.task(tokio::spawn(async move {
-            while let Some(frame) = state.send.pop().await {
+            let mut uplink = state.uplink();
+            while let Some(frame) = state.next_uplink(&mut uplink).await {
                 let compression = encoder.encode(&frame);
-                #[cfg(test)]
                 let emitted = compression.as_ref().is_ok_and(Option::is_some);
                 let result = match compression {
                     Ok(Some(data)) => track.send(data).await,
@@ -115,6 +115,9 @@ impl Peer {
                 if let Err(error) = result {
                     state.fail(error);
                     break;
+                }
+                if emitted {
+                    state.packets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 #[cfg(test)]
                 state.sent.send_modify(|p| {
@@ -189,7 +192,12 @@ impl Peer {
 
     pub(crate) async fn remote(&self, sdp: &str, answer: bool) -> Result<(), Error> {
         self.shared.check()?;
-        let (description, candidates) = media_signal::remote(sdp, answer)?;
+        let (description, candidates, max_message) = media_signal::remote(sdp, answer)?;
+        if answer {
+            self.shared
+                .max_message
+                .store(max_message, std::sync::atomic::Ordering::Release);
+        }
         self.connection()?
             .set_remote_description(description)
             .await
@@ -205,6 +213,9 @@ impl Peer {
 }
 
 impl MediaPeer for Peer {
+    fn events(&self) -> Option<Arc<dyn crate::EventChannel>> {
+        Some(Arc::new(crate::media_events::Events(self.shared.clone())))
+    }
     async fn create(config: PeerConfig) -> Result<Self, Error> {
         Self::build(config, false).await
     }
@@ -280,6 +291,16 @@ impl MediaPeer for Peer {
             recv: self.shared.recv.drops() + self.shared.ingress.drops(),
             lost: self.shared.lost.load(std::sync::atomic::Ordering::Relaxed),
         }
+    }
+    fn sent_packets(&self) -> u64 {
+        self.shared.packets.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn keep_alive(&self, on: bool) {
+        self.shared.keep_alive.send_replace(on);
+    }
+    fn uplink_report(&self) -> impl std::future::Future<Output = Option<crate::UplinkReport>> + Send {
+        let connection = self.connection.clone();
+        async move { Some(crate::media_track::report(&*connection?).await) }
     }
     async fn close(&mut self) -> Result<(), Error> {
         self.shared.close();

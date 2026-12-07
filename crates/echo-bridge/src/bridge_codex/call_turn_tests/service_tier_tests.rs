@@ -73,7 +73,14 @@ async fn runner_speed_sends_exact_tier_and_does_not_change_live_request() {
         assert_eq!(live, live_standard);
         assert_eq!(live["method"], "thread/realtime/start");
         // The effective tier equals the request: no downgrade row.
-        assert_eq!(events(&rows), ["call.realtime_start_sent", "call.answer_received"]);
+        assert_eq!(
+            events(&rows),
+            [
+                "call.thread_started",
+                "call.realtime_start_sent",
+                "call.answer_received"
+            ]
+        );
     }
 }
 
@@ -89,13 +96,21 @@ async fn downgraded_tier_is_traced_without_failing_the_call() {
         let (_, _, rows) = start_at(speed, thread_result(tier)).await;
         if tier.is_none() {
             // An absent or null effective tier reports nothing.
-            assert_eq!(events(&rows), ["call.realtime_start_sent", "call.answer_received"]);
+            assert_eq!(
+                events(&rows),
+                [
+                    "call.thread_started",
+                    "call.realtime_start_sent",
+                    "call.answer_received"
+                ]
+            );
             continue;
         }
         assert_eq!(
             events(&rows),
             [
                 "call.service_tier_downgraded",
+                "call.thread_started",
                 "call.realtime_start_sent",
                 "call.answer_received"
             ]
@@ -105,7 +120,14 @@ async fn downgraded_tier_is_traced_without_failing_the_call() {
     }
     // A standard request is never reported, whatever the server answers.
     let (_, _, rows) = start_at(DelegateSpeed::Standard, thread_result(Some("default"))).await;
-    assert_eq!(events(&rows), ["call.realtime_start_sent", "call.answer_received"]);
+    assert_eq!(
+        events(&rows),
+        [
+            "call.thread_started",
+            "call.realtime_start_sent",
+            "call.answer_received"
+        ]
+    );
     // A value that is not a tier name is not copied into the trace.
     let (_, _, rows) = start_at(DelegateSpeed::Fast, thread_result(Some("Not A Tier!"))).await;
     assert_eq!(rows[0]["event"], "call.service_tier_downgraded");

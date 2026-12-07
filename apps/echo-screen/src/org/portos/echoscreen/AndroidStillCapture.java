@@ -61,7 +61,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
 
     // An open callback can arrive after Activity destruction. The callback
     // looper stays available so the cancelled operation can close the device.
-    private static final class CallbackThread {
+    static final class CallbackThread {
         static final Handler HANDLER = start();
 
         private static Handler start() {
@@ -326,7 +326,7 @@ final class AndroidStillCapture implements StillCapture, StillCapture.Backend {
         }
     }
 
-    private static Fault access(int reason) {
+    static Fault access(int reason) {
         return new Fault(reason == CameraAccessException.CAMERA_IN_USE || reason == CameraAccessException.MAX_CAMERAS_IN_USE
                 ? Failure.BUSY : Failure.CAMERA);
     }

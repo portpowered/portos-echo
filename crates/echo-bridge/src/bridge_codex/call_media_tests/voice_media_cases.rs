@@ -127,6 +127,7 @@ async fn setup_stages_share_epoch_and_keep_only_completed_private_boundaries() {
     let stages = [
         ("call.peer_created", 7),
         ("call.offer_ready", 7),
+        ("call.thread_started", 7),
         ("call.realtime_start_sent", 7),
         ("call.answer_received", 7),
         ("call.answer_applied", 7),
@@ -242,10 +243,12 @@ async fn setup_thread_preparation_finishes_before_held_offer_and_realtime_waits_
         .lines()
         .map(|row| serde_json::from_str(row).unwrap())
         .collect();
-    assert_eq!(rows[0]["event"], "call.offer_ready");
+    assert_eq!(rows[0]["event"], "call.thread_started");
     assert_eq!(rows[0]["elapsed_ms"], 30);
-    assert_eq!(rows[1]["event"], "call.realtime_start_sent");
+    assert_eq!(rows[1]["event"], "call.offer_ready");
     assert_eq!(rows[1]["elapsed_ms"], 30);
+    assert_eq!(rows[2]["event"], "call.realtime_start_sent");
+    assert_eq!(rows[2]["elapsed_ms"], 30);
     assert_eq!(state.closes.load(Ordering::SeqCst), 1);
 }
 #[tokio::test(start_paused = true)]
@@ -361,6 +364,7 @@ async fn setup_callback_recording_failure_returns_trace_after_cleanup_and_keeps_
                 .collect::<Vec<_>>(),
             [
                 "call.offer_ready",
+                "call.thread_started",
                 "call.realtime_start_sent",
                 "call.answer_received",
                 "call.answer_applied",

@@ -22,17 +22,47 @@ const MESSAGE: &str = "get-snapshot";
 const VOICE_GUIDANCE: &str = "This device has a camera the background agent can look through. When the user asks \
      you to look or see, such as what do you see, what am I holding, how do I look, or read this, delegate it with \
      the user's exact words and wait for its result. Never say you can't see.";
+/// Replaces `VOICE_GUIDANCE` while the realtime call receives the camera's view
+/// itself: the voice answers what is in view at once, without a hand-off.
+const VISION_GUIDANCE: &str = "During this call the camera's view arrives as images. The newest image is what the \
+     camera sees now. When the user asks you to look or see, such as what do you see, what am I holding or how do I \
+     look, answer directly and at once from the newest image yourself; do not delegate it. Delegate with the user's \
+     exact words only for fine detail the image cannot show clearly, such as reading small text, or when they ask \
+     for an action. Never say you can't see.";
 
 /// A cloneable view of the endpoint's camera and its paired endpoint id.
 #[derive(Clone)]
 pub(crate) struct OwnCamera {
     camera: Camera,
     endpoint: watch::Receiver<Option<String>>,
+    /// The call's camera view settings, only while it may stream.
+    vision: Option<echo_config::VisionConfig>,
 }
 
 impl OwnCamera {
     pub(in crate::bridge_endpoint) fn new(camera: Camera, endpoint: watch::Receiver<Option<String>>) -> Self {
-        Self { camera, endpoint }
+        Self {
+            camera,
+            endpoint,
+            vision: None,
+        }
+    }
+
+    /// Stream the camera into the realtime call when `[vision] stream` is on
+    /// and the call may take images (`allowed`).
+    pub(crate) fn with_vision(mut self, config: &echo_config::VisionConfig, allowed: bool) -> Self {
+        self.vision = (config.stream && allowed && self.camera.source.is_some()).then(|| config.clone());
+        self
+    }
+
+    /// The camera's stream and the call's view settings, when vision is on.
+    pub(crate) fn vision(
+        &self,
+    ) -> Option<(
+        std::sync::Arc<dyn super::stream::FrameSource>,
+        echo_config::VisionConfig,
+    )> {
+        Some((std::sync::Arc::new(self.camera.clone()), self.vision.clone()?))
     }
 
     /// The target and payload of a call this device serves itself, or `None`
@@ -57,7 +87,10 @@ impl OwnCamera {
     /// to the model's instructions only, never to a trace.
     pub(crate) fn guidance(&self) -> Option<(String, String)> {
         self.camera.source.as_ref()?;
-        let own = self.endpoint.borrow().clone()?;
+        let vision = self.vision.as_ref().map(|_| VISION_GUIDANCE);
+        let Some(own) = self.endpoint.borrow().clone() else {
+            return vision.map(|line| (String::new(), line.to_owned()));
+        };
         let id = compact(&own).unwrap_or(own);
         let runner = format!(
             "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. To see what is \
@@ -69,7 +102,8 @@ impl OwnCamera {
              covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
              same way with its own id."
         );
-        Some((runner, VOICE_GUIDANCE.into()))
+        let voice = vision.unwrap_or(VOICE_GUIDANCE).to_owned();
+        Some((runner, voice))
     }
 
     /// Capture under the endpoint camera's rules and answer as Port OS would.

@@ -28,6 +28,7 @@ pub mod bridge_state;
 #[path = "bridge_time/bridge_time.rs"]
 pub mod bridge_time;
 pub mod bridge_trace;
+mod bridge_vision;
 #[path = "bridge_voice/bridge_voice.rs"]
 pub mod bridge_voice;
 #[path = "bridge_voice/controls/world/mod.rs"]

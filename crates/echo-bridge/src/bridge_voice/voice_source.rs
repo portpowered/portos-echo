@@ -243,6 +243,7 @@ impl Source {
             return Ok(true);
         }
         if self.microphone.is_none() {
+            port.capture_format(frame.format);
             self.microphone = Some(CaptureAudio::new(frame.format)?);
         }
         let microphone = self.microphone.as_mut().ok_or(Error::Audio)?;

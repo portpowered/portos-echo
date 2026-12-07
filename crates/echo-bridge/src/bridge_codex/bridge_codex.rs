@@ -4,15 +4,17 @@ mod call_audio;
 mod call_events;
 mod call_host;
 mod call_media;
+mod call_realtime;
 mod call_text;
 mod call_tools;
 pub use call_audio::{CaptureAudio, ReplyAudio};
+#[cfg(test)]
 use call_events::live_history;
 pub(crate) use call_events::rpc_error;
 pub(crate) use call_host::{CURATED_APPS, config_edits};
 pub use call_host::{HostOptions, with_host, with_host_options};
-pub(crate) use call_media::RetainedCall;
 pub use call_media::{MediaCall, MediaEvent};
+pub(crate) use call_text::{HeldReply, RetainedCall};
 pub(crate) use call_tools::MuseTool;
 pub(crate) use call_tools::SessionWiring;
 pub use call_tools::{SessionCommand, SessionRequest, ToolBudget, ToolSession};
@@ -27,7 +29,7 @@ use crate::Error;
 use echo_codex::{
     DynamicTool,
     codex_io::RpcIo,
-    codex_protocol::{Message, RealtimeStart, RequestId, ThreadStartResult, ToolCall, ToolResult, TurnInterrupt},
+    codex_protocol::{Message, RequestId, ThreadStartResult, ToolCall, ToolResult, TurnInterrupt},
     codex_rpc::RpcError,
 };
 use serde_json::json;
@@ -78,7 +80,8 @@ pub enum Event {
 }
 
 /// Call media and thread profile; admission consumes the zone as instruction text.
-/// No voice: the app server applies the signed-in account's own (owner, 2026-12-04).
+/// No voice under `live`: the app server applies the signed-in account's own
+/// (owner, 2026-12-04); `realtime` names `live.realtime_voice` (`Options::protocol`).
 #[derive(Clone, Copy)]
 pub struct Options<'a> {
     /// The delegated thread's base instructions; never sent as the Live prompt.
@@ -93,6 +96,15 @@ pub struct Options<'a> {
     /// The exec role's workspace: Codex's shell and file tools run there. `None` keeps them off.
     pub exec_cwd: Option<&'a str>,
     pub connections: Option<&'a echo_config::BridgeConfig>,
+}
+
+impl Options<'_> {
+    /// `live.protocol` of the call's config; a call without one runs GPT-Live.
+    #[must_use]
+    pub fn protocol(&self) -> echo_config::LiveProtocol {
+        self.connections
+            .map_or_else(Default::default, |config| config.live.protocol)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,6 +136,8 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
     setup_trace: Option<crate::bridge_trace::Trace>,
     first_text: Option<String>,
+    text_reply: call_text::TextReply,
+    protocol: echo_config::LiveProtocol,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
@@ -143,6 +157,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             tool_trace: None,
             setup_trace: None,
             first_text: None,
+            text_reply: call_text::TextReply::Now,
+            protocol: echo_config::LiveProtocol::Live,
         }
     }
 
@@ -228,6 +244,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         }
         // The downgrade note is advisory: a trace failure never fails the call.
         let _ = self.record_tier(requested, response.service_tier.as_deref());
+        // Splits the setup window: thread start against the offer and realtime start.
+        if let Some(trace) = &mut self.setup_trace {
+            trace.record("call.thread_started", None, json!({}))?;
+        }
         if options.exec_cwd.is_some() {
             echo_codex::use_external_sandbox(self.io, &thread)
                 .await
@@ -256,46 +276,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             None,
             json!({"requested": requested, "effective": effective}),
         )
-    }
-
-    async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
-        let thread = self.thread.as_deref().ok_or(Error::Input)?;
-        let mut params = serde_json::to_value(RealtimeStart::new(thread, offer)).map_err(|_| Error::Decode)?;
-        params["prompt"] = options.prompt.into();
-        if let Some(items) = live_history(options.prompt, self.first_text.as_deref()) {
-            params["initialItems"] = items;
-        }
-        let request = self
-            .io
-            .begin_request("thread/realtime/start", &params)
-            .map_err(rpc_error)?;
-        self.io.flush().await.map_err(rpc_error)?;
-        if let Some(trace) = &mut self.setup_trace {
-            trace.record("call.realtime_start_sent", None, json!({"voice_source":"account"}))?;
-        }
-        self.io.wait_reply(&request).await.map_err(rpc_error)?;
-        let answer = self.answer().await?;
-        if let Some(trace) = &mut self.setup_trace {
-            trace.record("call.answer_received", None, json!({}))?;
-        }
-        Ok(answer)
-    }
-
-    async fn answer(&mut self) -> Result<String, Error> {
-        loop {
-            let message = self.io.next_event().await.map_err(rpc_error)?;
-            if let Message::Notification { method, params, .. } = &message
-                && method == "thread/realtime/sdp"
-                && params["threadId"].as_str() == self.thread.as_deref()
-            {
-                return params["sdp"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(str::to_owned)
-                    .ok_or(Error::Decode);
-            }
-            self.defer_event(message)?;
-        }
     }
 
     fn defer_event(&mut self, message: Message) -> Result<(), Error> {
@@ -384,6 +364,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             trace.answer(id, result)?;
         }
         Ok(())
+    }
+
+    /// The protocol this call was started on: vision runs only under `Realtime`.
+    #[must_use]
+    pub fn protocol(&self) -> echo_config::LiveProtocol {
+        self.protocol
     }
 
     /// The negotiated thread belongs to this process generation only.

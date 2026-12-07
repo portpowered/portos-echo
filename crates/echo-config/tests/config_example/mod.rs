@@ -5,6 +5,21 @@ use echo_config::{
 };
 use std::path::PathBuf;
 
+/// The example's `[screen]` table.
+fn example_screen(listen: std::net::SocketAddr) -> ScreenConfig {
+    ScreenConfig {
+        listen,
+        pairing_token_file: "credentials/screen-pairing.txt".into(),
+        packs: Vec::new(),
+        mouth_delay_ms: 40,
+        captions: true,
+        caption_readings: echo_config::CaptionReadings::Auto,
+        caption_linger_ms: 2500,
+        surface_idle_seconds: 300,
+        clock: true,
+    }
+}
+
 #[test]
 fn committed_example_loads_with_all_expected_values() {
     let expected = BridgeConfig {
@@ -18,6 +33,7 @@ fn committed_example_loads_with_all_expected_values() {
         trace: echo_config::TraceConfig::default(),
         portos_endpoint: echo_config::PortosEndpoint::default(),
         camera: echo_config::CameraConfig::default(),
+        vision: echo_config::VisionConfig::default(),
         maps: echo_config::MapsConfig::default(),
         connections: echo_config::ConnectionsConfig::default(),
         echo: EchoConfig {
@@ -29,6 +45,9 @@ fn committed_example_loads_with_all_expected_values() {
             credential_file: "credentials/live.json".into(),
             voice: Some("default".into()),
             session_idle_seconds: 120,
+            protocol: echo_config::LiveProtocol::Live,
+            realtime_model: "gpt-realtime-2.1".into(),
+            realtime_voice: "marin".into(),
         },
         agent: AgentConfig {
             max_tool_calls: 8,
@@ -46,17 +65,7 @@ fn committed_example_loads_with_all_expected_values() {
             }],
             ..McpConfig::default()
         },
-        screen: ScreenConfig {
-            listen: "0.0.0.0:16900".parse().unwrap(), // lint-rules: allow-literal configuration loader expected value fixture
-            pairing_token_file: "credentials/screen-pairing.txt".into(),
-            packs: Vec::new(),
-            mouth_delay_ms: 40,
-            captions: true,
-            caption_readings: echo_config::CaptionReadings::Auto,
-            caption_linger_ms: 2500,
-            surface_idle_seconds: 300,
-            clock: true,
-        },
+        screen: example_screen("0.0.0.0:16900".parse().unwrap()), // lint-rules: allow-literal configuration loader expected value fixture
         audit: AuditConfig {
             log_dir: "logs/audit".into(),
         },

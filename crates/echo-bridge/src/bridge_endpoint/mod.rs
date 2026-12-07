@@ -7,9 +7,9 @@ mod route;
 #[path = "pairing/sign_in.rs"]
 mod sign_in;
 mod snapshot;
-pub(crate) use snapshot::OwnCamera;
 #[cfg(test)]
 pub(crate) use snapshot::own_tests;
+pub(crate) use snapshot::{OwnCamera, stream as camera_stream};
 #[path = "screen/commands.rs"]
 mod screen;
 pub(crate) use screen::ScreenCommands;

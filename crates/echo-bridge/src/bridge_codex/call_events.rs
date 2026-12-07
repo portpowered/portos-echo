@@ -1,13 +1,67 @@
-use super::{Call, Event, Phase};
+use super::{Call, Event, Options, Phase};
 use crate::Error;
 use echo_codex::{
-    codex_protocol::{KnownNotification, Message},
+    codex_protocol::{KnownNotification, Message, RealtimeStart},
     codex_rpc::RpcError,
 };
+use echo_config::LiveProtocol;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
+    /// `live` starts GPT-Live (v3) in the account's voice; `realtime` starts
+    /// the Realtime API (v2) with the configured model and voice, which takes
+    /// no initial items, so its instructions carry the prompt alone.
+    pub(super) async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
+        self.protocol = options.protocol();
+        let thread = self.thread.as_deref().ok_or(Error::Input)?;
+        let (start, fields) = match (self.protocol, options.connections) {
+            (LiveProtocol::Realtime, Some(config)) => (
+                RealtimeStart::realtime(thread, offer, &config.live.realtime_model, &config.live.realtime_voice),
+                json!({"voice_source":"config","protocol":"realtime"}),
+            ),
+            _ => (RealtimeStart::new(thread, offer), json!({"voice_source":"account"})),
+        };
+        let mut params = serde_json::to_value(start).map_err(|_| Error::Decode)?;
+        params["prompt"] = options.prompt.into();
+        if self.protocol == LiveProtocol::Live
+            && let Some(items) = live_history(options.prompt, self.first_text.as_deref())
+        {
+            params["initialItems"] = items;
+        }
+        let request = self
+            .io
+            .begin_request("thread/realtime/start", &params)
+            .map_err(super::rpc_error)?;
+        self.io.flush().await.map_err(super::rpc_error)?;
+        if let Some(trace) = &mut self.setup_trace {
+            trace.record("call.realtime_start_sent", None, fields)?;
+        }
+        self.io.wait_reply(&request).await.map_err(super::rpc_error)?;
+        let answer = self.answer().await?;
+        if let Some(trace) = &mut self.setup_trace {
+            trace.record("call.answer_received", None, json!({}))?;
+        }
+        Ok(answer)
+    }
+
+    async fn answer(&mut self) -> Result<String, Error> {
+        loop {
+            let message = self.io.next_event().await.map_err(super::rpc_error)?;
+            if let Message::Notification { method, params, .. } = &message
+                && method == "thread/realtime/sdp"
+                && params["threadId"].as_str() == self.thread.as_deref()
+            {
+                return params["sdp"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .ok_or(Error::Decode);
+            }
+            self.defer_event(message)?;
+        }
+    }
+
     pub(super) fn project(&mut self, message: Message) -> Result<Event, Error> {
         match message {
             Message::Request { id, method, params } => {
@@ -186,4 +240,12 @@ pub(super) fn live_history(prompt: &str, first_text: Option<&str>) -> Option<ser
         .chain(first_text.map(|text| json!({"role": "user", "text": text})))
         .collect();
     (!items.is_empty()).then(|| json!(items))
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
+    /// The protocol this call was started on: vision runs only under `Realtime`.
+    #[must_use]
+    pub fn protocol(&self) -> LiveProtocol {
+        self.call.protocol()
+    }
 }

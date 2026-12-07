@@ -12,6 +12,8 @@ mod end_call;
 mod fast_mode;
 mod first_wake;
 pub(super) mod lifecycle;
+#[cfg(target_os = "linux")]
+mod realtime;
 pub(super) mod runner_skills;
 mod unanswered;
 pub(super) use config::configure;

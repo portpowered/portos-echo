@@ -80,3 +80,37 @@ impl AudioTrack {
         .map_err(|_| Error::Transport)
     }
 }
+
+/// The connection's outbound audio statistics. Jitter arrives in RTP units of
+/// the 48 kHz clock.
+pub(crate) async fn report(connection: &dyn webrtc::peer_connection::PeerConnection) -> crate::UplinkReport {
+    use rtc::statistics::{StatsSelector, report::RTCStatsReportEntry};
+    let stats = connection
+        .get_stats(tokio::time::Instant::now().into_std(), StatsSelector::None)
+        .await;
+    let mut report = crate::UplinkReport::default();
+    for entry in stats.iter() {
+        match entry {
+            RTCStatsReportEntry::OutboundRtp(sent)
+                if sent.sent_rtp_stream_stats.rtp_stream_stats.kind == RtpCodecKind::Audio =>
+            {
+                report.rtp_sent += sent.sent_rtp_stream_stats.packets_sent;
+            }
+            RTCStatsReportEntry::RemoteInboundRtp(remote)
+                if remote.received_rtp_stream_stats.rtp_stream_stats.kind == RtpCodecKind::Audio =>
+            {
+                let received = &remote.received_rtp_stream_stats;
+                report.reports += remote.round_trip_time_measurements;
+                report.remote_highest = received.packets_received;
+                report.remote_lost = received.packets_lost;
+                report.remote_jitter_ms = received.jitter / 48.0;
+            }
+            RTCStatsReportEntry::Transport(transport) => {
+                report.wire_sent += transport.packets_sent;
+                report.wire_received += transport.packets_received;
+            }
+            _ => {}
+        }
+    }
+    report
+}

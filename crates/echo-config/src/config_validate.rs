@@ -60,6 +60,7 @@ const ROOT: &[&str] = &[
     "mcp",
     "portos_endpoint",
     "camera",
+    "vision",
     "screen",
     "maps",
     "audit",
@@ -96,11 +97,20 @@ fn schema_field(path: &str, key: &str) -> bool {
         "codex.exec" => &["listen", "token_file", "workspace"],
         "chatgpt_auth" => crate::chatgpt_auth::FIELDS,
         "echo" => &["host", "wyoming_port"],
-        "live" => &["mode", "credential_file", "voice", "session_idle_seconds"],
+        "live" => &[
+            "mode",
+            "credential_file",
+            "voice",
+            "session_idle_seconds",
+            "protocol",
+            "realtime_model",
+            "realtime_voice",
+        ],
         "agent" => &["max_tool_calls", "task_deadline_seconds", "daily_request_cap", "model"],
         "muse" => &["state_dir", "ca_file", "url", "credential_file"],
         "portos_endpoint" => &["enabled", "device_name", "gateway_url", "api_base", "remote_mic"],
         "camera" => &["enabled", "id"],
+        "vision" => crate::config_camera::vision::KEYS,
         "mcp" => &[
             "server",
             "state_dir",
@@ -138,6 +148,7 @@ pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
     config.validate_skill_selection()?;
     crate::config_codex::validate_exec(config)?;
     crate::config_codex::validate_voice(config)?;
+    crate::config_codex::validate_live_protocol(config)?;
     crate::config_muse::validate(config)?;
     validate_mcp(&config.mcp)?;
     config.portos_endpoint.validate()?;

@@ -54,6 +54,7 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route(stage::PATH, post(stage::post))
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
+        .route("/camera/v1/frames/{id}", post(crate::camera::stream::frame))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
         .route("/settings/v1/prompts/{kind}", post(settings_http::prompt))
         .route(

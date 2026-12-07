@@ -26,10 +26,47 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// v3 voice begins inference. Appended text is only context to it, and a
     /// speakable append outside a voice turn is not spoken: both were measured
     /// on the Echo. The trace counts characters and never holds the text.
+    /// A `realtime` (v2) call takes no initial items: the text is appended as
+    /// the user's item instead, and the pin requests no reply to it.
     pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
-        let chars = self.first_text.as_deref().ok_or(Error::Input)?.chars().count();
+        let text = self.first_text.clone().ok_or(Error::Input)?;
+        let chars = text.chars().count();
+        if self.protocol == echo_config::LiveProtocol::Realtime {
+            self.queue_text(&text, Instant::now() + std::time::Duration::from_secs(10))?;
+            return self.note_turn("call.text_sent", json!({"chars": chars, "via": "append_text"}));
+        }
         self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
         self.note_turn("call.response_requested", json!({"via": "call_start"}))
+    }
+
+    pub(super) async fn realtime_text_turn(&mut self, events: &dyn echo_media::EventChannel) -> Result<(), Error> {
+        let text = self.first_text.clone().ok_or(Error::Input)?;
+        let chars = text.chars().count();
+        let item = json!({"type": "conversation.item.create", "item": {"type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": text}]}});
+        let sends = [
+            (item, "call.text_sent", json!({"chars": chars, "via": "data_channel"})),
+            (
+                json!({"type": "response.create"}),
+                "call.response_requested",
+                json!({"via": "data_channel"}),
+            ),
+        ];
+        for (event, row, fields) in sends {
+            if !events
+                .send_event(event.to_string())
+                .await
+                .map_err(|_| Error::Unavailable)?
+            {
+                return Err(Error::Unavailable);
+            }
+            self.note_turn(row, fields)?;
+            if self.text_reply == TextReply::Hold {
+                self.text_reply = TextReply::Held;
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     fn note_turn(&mut self, event: &str, fields: serde_json::Value) -> Result<(), Error> {
@@ -81,6 +118,45 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         };
         self.io.cancel(&id);
         result
+    }
+}
+
+/// Whether a realtime (v2) text start's reply request goes with its text.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum TextReply {
+    #[default]
+    Now,
+    /// Hold it: the call's camera view sends its first frame first.
+    Hold,
+    /// The text went without it; `MediaCall::held_reply` takes it.
+    Held,
+}
+
+/// A realtime text start's reply request, held so the camera view's first
+/// frame is in the conversation before the model answers.
+pub(crate) struct HeldReply {
+    events: std::sync::Arc<dyn echo_media::EventChannel>,
+    trace: Option<crate::bridge_trace::Trace>,
+}
+
+impl HeldReply {
+    #[cfg(test)]
+    pub(crate) fn new(
+        events: std::sync::Arc<dyn echo_media::EventChannel>,
+        trace: Option<crate::bridge_trace::Trace>,
+    ) -> Self {
+        Self { events, trace }
+    }
+
+    /// Request the reply; the trace says what it waited for. A refused send
+    /// leaves the text unanswered, which the run's response timeout ends.
+    pub(crate) async fn send(self, after: &'static str) {
+        let event = json!({"type": "response.create"}).to_string();
+        let queued = matches!(self.events.send_event(event).await, Ok(true));
+        if let Some(mut trace) = self.trace {
+            let fields = json!({"via": "data_channel", "after": after, "queued": queued});
+            let _ = trace.record("call.response_requested", None, fields);
+        }
     }
 }
 
@@ -140,20 +216,109 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     }
 }
 
+pub(crate) trait RetainedCall: crate::bridge_voice::VoicePort {
+    fn refresh_wake_time(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> impl std::future::Future<Output = Result<(), Error>>;
+    /// A run opens (`open`) or closes on the call. The camera view streams
+    /// in the run only; a media call also traces the phase that ended.
+    /// # Errors
+    /// The trace write failed.
+    fn run_open(&mut self, open: bool) -> impl std::future::Future<Output = Result<(), Error>> {
+        crate::bridge_vision::run(open);
+        std::future::ready(Ok(()))
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> RetainedCall
+    for super::MediaCall<'_, R, W, P>
+{
+    async fn refresh_wake_time(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<(), Error> {
+        self.call.refresh_wake_time(deadline, cancelled).await
+    }
+    async fn run_open(&mut self, open: bool) -> Result<(), Error> {
+        crate::bridge_vision::run(open);
+        self.mark_run(open).await
+    }
+}
+
+impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> crate::bridge_voice::VoicePort
+    for super::MediaCall<'a, R, W, P>
+{
+    fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
+        Self::send(self, frame)
+    }
+    fn try_send(&self, frame: echo_media::PcmFrame) -> Result<bool, Error> {
+        Self::try_send(self, frame)
+    }
+    fn uplink_ready(&self) -> impl Future<Output = ()> + use<'a, R, W, P> {
+        self.send_ready()
+    }
+    async fn next(&mut self) -> Result<super::MediaEvent, Error> {
+        Self::next(self).await
+    }
+    async fn ready_audio(&mut self) -> Result<Option<echo_media::PcmFrame>, Error> {
+        Self::ready_audio(self).await
+    }
+    fn retire_audio(&mut self) {
+        Self::retire_audio(self);
+    }
+    fn rtp_lost(&self) -> u64 {
+        self.dropped_frames().lost
+    }
+    fn capture_format(&self, format: echo_link::PcmFormat) {
+        self.realtime.captured(format);
+    }
+}
+
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
     /// Open the call with a text start's text as the user's turn.
-    pub(crate) fn open_with_text(&mut self, text: &str) {
+    pub fn open_with_text(&mut self, text: &str) {
         self.call.first_text = Some(text.to_owned());
     }
 
-    /// Trace the opened text turn once the call is live.
-    pub(crate) fn text_turn_opened(&mut self) -> Result<(), Error> {
-        self.call.text_turn_opened()
+    /// Trace the opened text turn once the call is live. A realtime (v2) call
+    /// takes the text as the user's item and its reply request on the call's
+    /// own event channel, in that order: Codex's appendText asks for no reply.
+    /// A held request (`hold_text_reply`) waits for the camera view instead.
+    ///
+    /// # Errors
+    /// No opening text, a trace failure, or an event channel that refuses a send.
+    pub async fn text_turn_opened(&mut self) -> Result<(), Error> {
+        match self.events() {
+            Some(events) => self.call.realtime_text_turn(events.as_ref()).await,
+            None => self.call.text_turn_opened(),
+        }
+    }
+
+    /// Hold a realtime text start's reply request when `hold`: the call's
+    /// camera view takes it (`held_reply`) and sends it after its first frame.
+    pub(crate) fn hold_text_reply(&mut self, hold: bool) {
+        if hold {
+            self.call.text_reply = TextReply::Hold;
+        }
+    }
+
+    /// The held reply request, once the text went without it.
+    pub(crate) fn held_reply(&mut self) -> Option<HeldReply> {
+        let events = self.events().filter(|_| self.call.text_reply == TextReply::Held)?;
+        self.call.text_reply = TextReply::Now;
+        let trace = self.call.setup_trace.clone();
+        Some(HeldReply { events, trace })
     }
 
     /// The wake time and, with a screen, what it shows now: quiet context for
     /// the voice on a retained call, whose instructions are from call start.
-    pub(crate) async fn refresh_wake_context(
+    ///
+    /// # Errors
+    /// The app server's refusal, a closed call, the deadline or cancellation.
+    pub async fn refresh_wake_context(
         &mut self,
         screen: Option<&str>,
         deadline: Instant,

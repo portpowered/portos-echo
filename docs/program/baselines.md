@@ -646,3 +646,49 @@ resident. The shipped `bin/echo-bridge` of a main dist at the time was 215,790,7
 measured variant had no per-package overrides. The `dist` profile in `.cargo/config.toml` adds them for the
 real-time audio crates (`echo-audio`, `echo-media`, `rubato`, `opus`, `opusic-sys`), so the first dist built
 with it will measure slightly larger than the 76,470,828 bytes above.
+
+### Realtime API vision probe (2026-12-06)
+
+Measured on the operator's PC on 2026-12-06 with the operator's ChatGPT sign-in (the Codex CLI's access token
+and `chatgpt-account-id`), from throwaway scripts outside the repository. Model `gpt-realtime-2.1`.
+
+| Measurement | Result |
+| --- | --- |
+| `POST https://api.openai.com/v1/realtime/calls` (multipart `sdp` + `session`) with the ChatGPT token | 201, call created; the session reports `gpt-realtime-2.1` |
+| Sideband `wss://api.openai.com/v1/realtime?call_id=` with the same headers | attaches; `session.update` answered with `session.updated` |
+| One `input_image` user item (synthetic JPEG with text), 640x480 | read correctly; about 323 image tokens; text reply in about 1.0 s |
+| One `input_image` user item, 1280x720 | read correctly; about 323 image tokens |
+| Images already in the conversation on a later reply | billed again on each reply, cached at about 10% |
+| H.264 video m-line in the WebRTC offer (canvas track, 10 fps) | answered `recvonly`; frames flow; image tokens 0 on typed and spoken turns |
+| Codex `rust-v0.174.0` v2 over WebRTC, unpatched | refused: AVAS realtime calls require realtime v1 or v3 |
+
+On the Echo on 2026-12-07 (dist 0.2.1-dev.1, branch `claude/streaming-vision`): a 640x480 frame from the
+preview stream was 34–39 KB, the first frame arrived about 1.3 s after `vision.stream_started`, and the model
+described objects that only the streamed frames showed.
+
+On the Echo on 2026-12-07 (dist 0.2.1-dev.4, `35c5247b`, the same config), from the bridge trace; spoken turns
+were clips played through the Ring camera's speaker:
+
+| Check | Result |
+| --- | --- |
+| Spoken "what do you see" | answered from the streamed frames (room, desk, keyboard, lighting); no snapshot tool call |
+| Frames per run | 39–41 KB each; about 1 per 3 s while the user is silent; frames stop at `run_ended` |
+| Re-wake on a live call | a new run on the same call, no new call setup; the question heard and answered |
+| Barge-in over a reply | `barge.cut` on `speech_started`, cut in 0–1 ms; re-armed when the user stopped; a second cut in the same run on a later user turn |
+| Reply tails, replies of 218–1,997 frames | `discarded.audible` 0, except a short reply right after a cut (16–18 frames lost) |
+| Notion question by text start | background agent: `notion.search`, `notion-list-private-pages`, `notion-list-recent-pages`, `notion.fetch`; spoken answer played whole |
+| Port OS question by text start | background agent: two `endpoint_query` calls; spoken answer gave the endpoint count |
+| Call setup on a wake | `call.realtime_start_sent` to `call.live_connected` 1.3 s |
+
+Deaf runs on 2026-12-07: four Ring wakes per setup (a cold call, then re-wakes 15–60 s after the previous run
+ended). A deaf run is one where the server raised no `input_audio_buffer` event for 60 s and the run ended
+`no_response`, with the bridge writing about 50 audio packets a second throughout.
+
+| Setup | Deaf runs |
+| --- | --- |
+| dev.6, GPT-Live (`protocol = "live"`), no streaming | 0 of 4 |
+| dev.6, v2 call, streaming | 3 of 4 (two cold calls, one re-wake after 47 s) |
+| dev.6, v2 call, no streaming | 1 of 4 (the re-wake after 48 s; one after 20 s was heard) |
+| dev.7 (`0d25fde2`, silence on the waiting uplink), v2 call, streaming | 0 of 4 (re-wakes after 13–59 s) |
+
+On dev.7, frame sends on the data channel took at most 2.2 ms, with at most 54 KB buffered and no send refused.

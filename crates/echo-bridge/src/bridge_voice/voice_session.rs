@@ -337,6 +337,8 @@ async fn drive<L: EchoLink>(
         if completed > 0 {
             super::earcon::start()?;
         }
+        // The camera view streams in the run only; the call traces each phase.
+        call.run_open(true).await?;
         let stats = run_opened(
             client,
             events,
@@ -357,7 +359,10 @@ async fn drive<L: EchoLink>(
             cancelled.as_mut(),
             |notice| project_reply(notice, &mut options.muted, observe),
         )
-        .await?;
+        .await;
+        let closed = call.run_open(false).await;
+        let stats = stats?;
+        closed?;
         if crate::bridge_endpoint::voice::close_requested() {
             // A remote end retires the interrupted call before the next wake
             // can borrow it or dispatch work from the old turn.

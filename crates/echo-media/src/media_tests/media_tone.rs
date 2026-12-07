@@ -84,6 +84,7 @@ pub(super) async fn journey(sender: &Peer, receiver: &mut Peer, hz: u32, clock: 
     let mut ingress = receiver.shared.received.subscribe();
     let sent_before = sent.borrow().0;
     let packets_before = sent.borrow().1;
+    let written_before = sender.sent_packets();
     let rx_before = ingress.borrow().0;
     let frames_before = ingress.borrow().1;
     for index in 0..100 {
@@ -117,6 +118,17 @@ pub(super) async fn journey(sender: &Peer, receiver: &mut Peer, hz: u32, clock: 
     assert!(rms_delta_db.abs() <= 3.0);
     assert_eq!(sender.dropped_frames(), DropCounts::default());
     assert_eq!(receiver.dropped_frames(), DropCounts::default());
+    uplink_counted(sender, written_before, u64::from(sent.borrow().1 - packets_before)).await;
+}
+
+/// The packets written to the track, as the peer and its statistics count them.
+async fn uplink_counted(sender: &Peer, written_before: u64, packets: u64) {
+    assert_eq!((sender.sent_packets() - written_before, packets > 0), (packets, true));
+    let report = sender.uplink_report().await.unwrap();
+    assert_eq!(
+        (report.rtp_sent, report.wire_sent >= report.rtp_sent),
+        (sender.sent_packets(), true)
+    );
 }
 
 #[tokio::test]

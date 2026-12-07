@@ -1,5 +1,7 @@
 use crate::{ConfigError, config_decode::Fields};
 
+pub(crate) mod vision;
+
 /// Base configuration for the on-device snapshot provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraConfig {

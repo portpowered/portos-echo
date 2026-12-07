@@ -43,6 +43,7 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     private boolean markedPageOwned;
     private CameraPairing pairing;
     private AndroidStillCapture camera;
+    private AndroidStreamCapture streamCamera;
     private NativeCameraClient nativeCamera;
     private boolean started;
     private boolean listeningForUnlock;
@@ -147,7 +148,8 @@ public final class MainActivity extends Activity implements ScreenLoad.Port {
     private void startCamera() {
         if (started && pairing != null && nativeCamera == null) {
             if (camera == null) camera = new AndroidStillCapture(this);
-            nativeCamera = new NativeCameraClient(pairing, camera);
+            if (streamCamera == null) streamCamera = new AndroidStreamCapture(this);
+            nativeCamera = new NativeCameraClient(pairing, camera, streamCamera);
             nativeCamera.start();
         }
     }

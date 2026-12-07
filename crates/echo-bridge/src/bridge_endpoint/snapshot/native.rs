@@ -63,6 +63,15 @@ impl CameraSource for NativeCamera {
             .map_or(Shutter::Unknown, |input| input.observe(Observation::check))
     }
 
+    fn stream(&self, request: super::stream::FrameRequest) -> Result<super::stream::RawStream, super::CaptureError> {
+        let stream = self.exchange.stream(&self.id, request)?;
+        Ok(super::stream::RawStream {
+            frames: stream.frames.clone(),
+            ended: stream.ended.clone(),
+            guard: Box::new(stream),
+        })
+    }
+
     fn capture(&self, deadline: Instant) -> CaptureFuture<'_> {
         Box::pin(async move {
             let sample = self.exchange.capture(&self.id, deadline).await?;

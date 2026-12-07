@@ -14,11 +14,12 @@ mod config_screen;
 mod config_settings;
 mod config_validate;
 mod config_voice;
-pub use config_camera::CameraConfig;
+pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
-    RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
+    LiveProtocol, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
+    RUNNER_SESSION_GUIDANCE, WebSearch,
 };
 pub use config_connections::{
     ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionSource, ConnectionsConfig, EntrySource, PHONE_PORT,
@@ -143,6 +144,7 @@ pub struct BridgeConfig {
     pub mcp: McpConfig,
     pub portos_endpoint: PortosEndpoint,
     pub camera: CameraConfig,
+    pub vision: VisionConfig,
     pub screen: ScreenConfig,
     /// Google Maps for the screen's `Map` and the runner's `maps_route`.
     pub maps: MapsConfig,
@@ -208,6 +210,11 @@ pub struct LiveConfig {
     pub credential_file: PathBuf,
     pub voice: Option<String>,
     pub session_idle_seconds: u64,
+    /// GPT-Live (the default) or the standard Realtime API.
+    pub protocol: LiveProtocol,
+    /// The model and output voice a `realtime` call asks for; `live` ignores both.
+    pub realtime_model: String,
+    pub realtime_voice: String,
 }
 
 /// Maximum reply audio sent ahead of playback, in complete 20 ms frames.

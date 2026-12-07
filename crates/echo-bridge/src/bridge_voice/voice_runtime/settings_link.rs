@@ -49,11 +49,18 @@ impl<'a> SettingsLink<'a> {
 
     pub(super) fn tools(&self, options: &RuntimeOptions<'_>) -> Option<super::super::voice_tools::Tools> {
         options.delegation.map(|config| {
+            // Only the Realtime API (v2) takes image items; a GPT-Live call never
+            // streams the camera, and its prompt never mentions the camera view.
+            let vision_allowed = config.live.protocol == echo_config::LiveProtocol::Realtime;
+            let own_camera = self
+                .own_camera
+                .clone()
+                .map(|own| own.with_vision(&config.vision, vision_allowed));
             super::super::voice_tools::Tools::new(config, options.utc_day.clone())
                 .with_muse(self.muse.clone())
                 .with_muse_access(self.muse_access.clone())
                 .with_portos_permissions(self.permissions.clone())
-                .with_own_camera(self.own_camera.clone())
+                .with_own_camera(own_camera)
                 .with_runner_skills(options.runner_skills)
         })
     }

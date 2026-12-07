@@ -361,6 +361,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
             .refresh_wake_context(screen.as_deref(), deadline, cancelled)
             .await
     }
+    async fn run_open(&mut self, open: bool) -> Result<(), Error> {
+        RetainedCall::run_open(&mut *self.port, open).await
+    }
 }
 
 impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static> VoicePort
@@ -396,6 +399,9 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
     }
     fn rtp_lost(&self) -> u64 {
         self.port.dropped_frames().lost
+    }
+    fn capture_format(&self, format: echo_link::PcmFormat) {
+        VoicePort::capture_format(&*self.port, format);
     }
     fn bind_session(&mut self, run: Option<Arc<()>>) {
         if let Some(screen) = &mut self.screen {

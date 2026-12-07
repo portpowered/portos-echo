@@ -135,6 +135,7 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
         screen: crate::config_screen::decode(root.node("screen")?)?,
         maps: crate::config_maps::decode(root.table.remove("maps").map(Spanned::into_inner))?,
         camera: crate::config_camera::decode(root.table.remove("camera").map(Spanned::into_inner))?,
+        vision: crate::config_camera::vision::decode(root.table.remove("vision").map(Spanned::into_inner))?,
         audit: audit(root.node("audit")?)?,
         trace: root
             .table
@@ -181,6 +182,13 @@ fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
         credential_file: f.required("credential_file")?,
         voice: f.optional("voice")?,
         session_idle_seconds: f.optional("session_idle_seconds")?.unwrap_or(120),
+        protocol: f.optional("protocol")?.unwrap_or_default(),
+        realtime_model: f
+            .optional("realtime_model")?
+            .unwrap_or_else(|| crate::REALTIME_MODEL.into()),
+        realtime_voice: f
+            .optional("realtime_voice")?
+            .unwrap_or_else(|| crate::REALTIME_VOICE.into()),
     };
     f.finish()?;
     Ok(result)

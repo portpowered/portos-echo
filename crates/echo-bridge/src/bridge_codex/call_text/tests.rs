@@ -57,3 +57,36 @@ async fn text_start_opens_the_call_with_its_text_as_the_users_turn() {
         ]
     );
 }
+
+/// The call's `oai-events` channel, recording what the call sends.
+#[derive(Default)]
+struct Channel(std::sync::Mutex<Vec<String>>);
+
+impl echo_media::EventChannel for Channel {
+    fn max_message(&self) -> usize {
+        echo_media::DEFAULT_MAX_MESSAGE
+    }
+    fn send_event(&self, event: String) -> echo_media::EventFuture {
+        let kind = serde_json::from_str::<Value>(&event).unwrap()["type"].clone();
+        self.0.lock().unwrap().push(kind.as_str().unwrap().to_owned());
+        Box::pin(std::future::ready(Ok(true)))
+    }
+}
+
+/// A realtime (v2) text start sends its text and its reply request at once;
+/// held for the camera view, only the text goes and the request waits.
+#[tokio::test(start_paused = true)]
+async fn a_realtime_text_start_holds_its_reply_only_when_asked() {
+    let (mut io, _server) = fixture();
+    let both = ["conversation.item.create", "response.create"];
+    for (hold, sent) in [(super::TextReply::Now, &both[..]), (super::TextReply::Hold, &both[..1])] {
+        let mut call = Call::new(&mut io);
+        call.first_text = Some("synthetic typed question".into());
+        call.text_reply = hold;
+        let channel = Channel::default();
+        assert_eq!(call.realtime_text_turn(&channel).await, Ok(()));
+        assert_eq!(*channel.0.lock().unwrap(), sent);
+        let held = hold == super::TextReply::Hold;
+        assert_eq!(call.text_reply == super::TextReply::Held, held);
+    }
+}
