@@ -36,9 +36,12 @@ test("B13: disconnect hides the code until an authoritative snapshot is replayed
     await emit(page, frame(1, recoveryStates[0]));
     assert.deepEqual(await page.locator(".details p").allTextContents(), [
         "Microphone muted",
-        "Relink to sign in to ChatGPT.",
+        "Sign in to ChatGPT.",
     ]);
-    assert.equal(await page.getByRole("button", { name: "Relink" }).count(), 1);
+    assert.equal(
+        await page.getByRole("button", { name: "Sign in to ChatGPT" }).count(),
+        1,
+    );
 });
 
 test("B14: 960 × 600 recovery has visible keyboard controls, exact actions and an expiring challenge", async (t) => {
@@ -105,7 +108,7 @@ test("B14: 960 × 600 recovery has visible keyboard controls, exact actions and 
     await emit(page, frame(4, recoveryStates[0]));
     assert.equal(
         await page
-            .getByRole("button", { name: "Relink" })
+            .getByRole("button", { name: "Sign in to ChatGPT" })
             .evaluate((node) => document.activeElement === node),
         true,
     );

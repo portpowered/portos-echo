@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 6
 status: active; Windows/Linux installer and Linux source guide
 ---
 
@@ -43,49 +43,60 @@ All device and account commands below are operator actions. Factory workers only
 
 ### Install a release with echo-setup
 
-Without `--config`, the installer uses the release's example configuration: the public Port OS endpoints and the
-release's default screen pack. To customize it, for example to set `codex.time_zone`, prepare a local `bridge.toml`
-using [Prepare and install configuration](#prepare-and-install-configuration) and pass `--config`.
-Choose a published version from [GitHub Releases](https://github.com/portpowered/portos-echo/releases).
-Replace `VERSION` with that version number throughout. Download the installer and its paired
-`SHA256SUMS`, then compare the hash before running the installer.
+Run the paired bootstrap for the latest release. It downloads `echo-setup`, checks it against the release's
+`SHA256SUMS` and runs `install --version VERSION` with the release's own version; `install` verifies the release
+bundle itself.
 
 On Windows PowerShell:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\echo-setup-VERSION-windows-x86_64.exe
-.\echo-setup-VERSION-windows-x86_64.exe install --config .\bridge.toml
-.\echo-setup-VERSION-windows-x86_64.exe status --json
-.\echo-setup-VERSION-windows-x86_64.exe doctor
+irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex
 ```
 
-You can inspect the published `install.ps1` and run it directly with `-Config .\bridge.toml`, or use its
-paired one-line bootstrap. The bootstrap verifies the executable before running it.
+On Linux (it uses curl or wget and sha256sum):
+
+```sh
+curl -fsSLO https://github.com/portpowered/portos-echo/releases/latest/download/install.sh
+sh install.sh
+```
+
+For a specific release, replace `latest/download` with `download/vVERSION`. Without `--config`, the installer
+uses the release's example configuration: the public Port OS endpoints and the release's default screen pack. To
+customize it, for example to set `codex.time_zone`, prepare a local `bridge.toml` using
+[Prepare and install configuration](#prepare-and-install-configuration). Pass it to the Linux bootstrap with
+`sh install.sh --config ./bridge.toml`; in PowerShell, set it first:
 
 ```powershell
 $env:ECHO_SETUP_CONFIG = (Resolve-Path .\bridge.toml).Path
-irm https://github.com/portpowered/portos-echo/releases/download/vVERSION/install.ps1 | iex
+irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex
 ```
 
-On Linux, verify the matching entry and then run the installer:
+To check the installer by hand instead, download `echo-setup-VERSION-windows-x86_64.exe` or
+`echo-setup-VERSION-linux-x86_64` and `SHA256SUMS` from the same
+[release](https://github.com/portpowered/portos-echo/releases), compare the hash with its row, and run it
+directly:
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\echo-setup-VERSION-windows-x86_64.exe
+.\echo-setup-VERSION-windows-x86_64.exe install --config .\bridge.toml
+```
 
 ```sh
 sha256sum echo-setup-VERSION-linux-x86_64
 chmod u+x echo-setup-VERSION-linux-x86_64
 ./echo-setup-VERSION-linux-x86_64 install --config ./bridge.toml
-./echo-setup-VERSION-linux-x86_64 status --json
-./echo-setup-VERSION-linux-x86_64 doctor
 ```
 
-Alternatively, download and inspect the paired `install.sh` and run `sh install.sh --config ./bridge.toml`.
-It uses curl or wget and sha256sum. The raw source bootstrap needs an explicit `--version VERSION` or
-`-Version VERSION` for PowerShell. An already unpacked release bundle can be installed with
+The installer also has `status --json` and `doctor`. The raw source bootstrap needs an explicit
+`--version VERSION` (`-Version VERSION` for PowerShell). An already unpacked release bundle can be installed with
 `echo-setup install --from-dir ./bundle --config ./bridge.toml`.
 
 Approve the ChatGPT and Port OS codes at the URLs displayed in the terminal, then say **Computer** when
-prompted. If setup times out, a code expires or you cancel, repeat your original native `install` command.
-Keep the same release source options (`--from-dir DIR` for an unpacked bundle, or any `--version VERSION`
-and `--release-base URL` you used) and device options (`--adb PATH`, `--serial DEVICE`). Omit `--force` to
+prompted. During install the ChatGPT code is shown only in the terminal: setup stops the bridge core while it
+signs in. The Port OS code also appears on the Echo screen, with a QR of its URL. If setup times out, a code
+expires or you cancel, run the same bootstrap or native `install` command again. Keep the same release
+source options (`--from-dir DIR` for an unpacked bundle, or any `--version VERSION` and `--release-base URL`
+you used) and device options (`--adb PATH`, `--serial DEVICE`). Omit `--force` to
 resume with the installed base config.
 
 `status --json` shows the installed version and runtime identity. `update --version VERSION` installs
@@ -202,12 +213,17 @@ sh scripts/echo-install.sh stop
 adb shell -t /data/local/hassmic/runas nobody 3990,inet,input /data/local/echo-bridge/bin/echo-bridge signin --config /data/local/echo-bridge/private/bridge.toml
 ```
 
-The terminal and screen show a URL and device code. Open that URL on a phone or computer, sign into the intended
-ChatGPT account and authorize the code. Wait for `signed in` before leaving the command. The command has a
-five-minute deadline. On denial, expiry or failure, repeat sign-in for a fresh code; do not reuse an expired code.
+The terminal shows a URL and device code; the Echo screen does not. Open that URL on a phone or computer, sign
+into the intended ChatGPT account and authorize the code. Wait for `signed in` before leaving the command. The
+command has a five-minute deadline. On denial, expiry or failure, repeat sign-in for a fresh code; do not reuse
+an expired code.
 Codex keeps the credential in its private home (`codex.home`). Importing a desktop credential with `import-codex`
 is deliberately unsupported in this backend. `signin --browser` exists for browser-capable hosts;
 the device-code flow is appropriate on the Echo.
+
+When the running bridge later needs ChatGPT sign-in again, for example after a sign-out, the Echo screen offers
+it itself: tap **Sign in to ChatGPT** and it shows the code, the URL, a countdown and a QR of the URL. Scan the
+QR or open the URL, enter the code, and the screen returns to idle once ChatGPT approves.
 
 ```sh
 sh scripts/echo-install.sh start

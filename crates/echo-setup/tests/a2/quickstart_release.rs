@@ -16,6 +16,8 @@ mod readme;
 const LEGACY_VERSION: &str = "0.1.1";
 const RUNAS: &str = "test -x /data/local/hassmic/runas";
 const ROOT_CHECK: &str = "id -ru && id -u";
+/// The Quick start's bootstrap installs a format 2 release; only the legacy route reads `MANIFEST` by hand.
+const NATIVE_FORMAT: u64 = 2;
 
 struct ReleaseKit {
     dir: PathBuf,
@@ -47,7 +49,8 @@ impl ReleaseKit {
     fn verify(&self) -> Result<VerifiedRelease<'_>> {
         let version = self.tag.strip_prefix('v').ok_or("invalid tag")?;
         let quick_start = readme::quick_start()?;
-        let manifest_command = readme::example(quick_start, "tar ", version)?;
+        let legacy = legacy_section(quick_start)?;
+        let manifest_command = readme::example(legacy, "tar ", version)?;
         let archive = &manifest_command[2];
         assert_eq!(archive, &format!("echo-{version}-armv7.tar.gz"));
         let sums = fs::read_to_string(self.dir.join("SHA256SUMS"))?;
@@ -65,9 +68,8 @@ impl ReleaseKit {
         if manifest["version"] != version {
             return Err("manifest version differs from release tag".into());
         }
-        let legacy = legacy_section(quick_start)?;
         let section = match manifest["format"].as_u64() {
-            Some(format) if format == documented_format(quick_start)? => quick_start,
+            Some(NATIVE_FORMAT) => quick_start,
             Some(format) if format == documented_format(legacy)? => legacy,
             _ => return Err("unsupported manifest format".into()),
         };

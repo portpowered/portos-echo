@@ -18,28 +18,28 @@ handles the conversation inside the bridge. Your PC installs and maintains the r
 Use a rooted Echo Show 8 (2nd generation, 2021, codename `athena`) with Wi-Fi and a Linux or Windows x86_64
 PC with Android platform-tools. The [Athena rooting guide][athena] covers the supported firmware and root steps.
 
-1. Connect the rooted Echo over USB with root adb enabled. Look for a native release in the
-   [release list](https://github.com/portpowered/portos-echo/releases). From a candidate tag, download
-   `echo-<version>-armv7.tar.gz` and `SHA256SUMS`, using the tag without its leading `v` for `<version>`.
-   Run `sha256sum FILE` on Linux or `Get-FileHash FILE` in PowerShell with the downloaded archive filename.
-   Match the SHA-256 to the row for that exact filename. Once it matches, read the manifest with
-   `tar -xOf echo-<version>-armv7.tar.gz MANIFEST`. Continue to step 2 if it shows `"format": 2` and a
-   `version` matching the tag without its leading `v`. Check the manifest even when a release is marked **Latest**.
-   If only verified format 1 releases are available, follow
-   [Root your Echo and install hassmic](#1-root-your-echo-and-install-hassmic).
-   If any required file is missing, or its checksum, manifest format or tag identity cannot be verified,
-   stop before running the installer. Download matching files from the same tag again or verify another release.
-2. From that verified format 2 tag, download the `echo-setup` executable for your PC. Check its SHA-256 against
-   the exact filename row in the same `SHA256SUMS`. On Linux, make the verified download executable with
-   `chmod u+x FILE`, using the executable's filename. Run `./echo-setup-<version>-linux-x86_64 install` on
-   Linux or `.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell, substituting the verified version.
-   The installer verifies the bundle, pushes the bridge, and waits for the Echo to reboot.
-3. Open the ChatGPT URL shown by setup and enter its code. Use a ChatGPT account with access to Codex and the
-   ChatGPT Live preview.
-4. Open the Port OS URL and enter the next code. Review the permissions requested for home control.
+1. Connect the rooted Echo over USB with root adb enabled; `adb devices` lists exactly one device.
+2. Run the paired bootstrap for the latest release. It downloads `echo-setup`, checks it against the release's
+   `SHA256SUMS` and runs `install`, which verifies the release bundle, pushes the bridge and waits for the Echo
+   to reboot.
+   - Windows PowerShell:
+     `irm https://github.com/portpowered/portos-echo/releases/latest/download/install.ps1 | iex`
+   - Linux: `curl -fsSLO https://github.com/portpowered/portos-echo/releases/latest/download/install.sh`, then
+     `sh install.sh`
+3. Open the ChatGPT URL printed in the terminal on a phone or PC and enter its code. Use a ChatGPT account with
+   access to Codex and the ChatGPT Live preview.
+4. Open the Port OS URL and enter the next code; the Echo screen shows it too, with a QR of the URL. Review the
+   permissions requested for home control.
 5. When setup asks, say **"Computer"** near the Echo. Setup confirms the fresh wake and prints the doctor summary.
 
-If setup is interrupted or a code expires, run the same installer with `install` again.
+If setup is interrupted or a code expires, run the same command again; it resumes and keeps a finished sign-in.
+
+To check the installer by hand instead, download `echo-setup-<version>-linux-x86_64` (or the Windows `.exe`) and
+`SHA256SUMS` from the release and compare its SHA-256 with its row. On Linux, make it executable with
+`chmod u+x FILE` and run `./echo-setup-<version>-linux-x86_64 install`.
+[Install a release with echo-setup](docs/quickstart.md#install-a-release-with-echo-setup) has the details, the
+Windows command and how to pass your own `bridge.toml`. Releases before v0.2.0 (manifest format 1) need
+[Root your Echo and install hassmic](#1-root-your-echo-and-install-hassmic) first.
 
 [athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
 
@@ -96,9 +96,11 @@ LISTEN_FROM="127.0.0.1"
 
 Complete the hassmic installation, configuration and reboot above before running the Port OS installer.
 Choose a format 1 tag such as [v0.1.1](https://github.com/portpowered/portos-echo/releases/tag/v0.1.1).
-Use its own `SHA256SUMS` and the [archive check in Quick start](#quick-start) to verify `"format": 1` and the
-matching version. Download the `echo-setup` executable for your PC from the same tag and verify its SHA-256
-against its exact filename row in that same checksum file. On Linux, make it executable with `chmod u+x FILE`.
+Download `echo-<version>-armv7.tar.gz` and `SHA256SUMS` from that tag and match the archive's SHA-256
+(`sha256sum FILE` on Linux, `Get-FileHash FILE` in PowerShell) to its row. Then check that
+`tar -xOf echo-<version>-armv7.tar.gz MANIFEST` shows `"format": 1` and the tag's version.
+Download the `echo-setup` executable for your PC from the same tag and verify its SHA-256 against its exact
+filename row in that same checksum file. On Linux, make it executable with `chmod u+x FILE`.
 Run `./echo-setup-<version>-linux-x86_64 install` on Linux or
 `.\echo-setup-<version>-windows-x86_64.exe install` in PowerShell, substituting the verified version.
 Follow any ChatGPT and Port OS prompts, then say **"Computer"** when setup asks to confirm a fresh wake.

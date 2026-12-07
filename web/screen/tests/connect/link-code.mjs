@@ -96,8 +96,10 @@ test("link_code shows a QR of the complete URI, else of the verification URI, an
     assert.deepEqual(await calls(page), []);
 });
 
-test("ChatGPT's sign-in code keeps its words only", async (t) => {
-    const page = await pageFor(t);
+test("ChatGPT's sign-in shows a QR of its address beside the code and the address", async (t) => {
+    const page = await pageFor(t, undefined, false, undefined, {
+        viewport: { width: 960, height: 600 },
+    });
     await page.clock.setSystemTime(NOW * 1000);
     await emit(
         page,
@@ -113,6 +115,21 @@ test("ChatGPT's sign-in code keeps its words only", async (t) => {
             }),
         ),
     );
+    assert.equal(await page.locator("svg").count(), 1);
+    assert.equal(
+        await page.locator(".details .link-qr svg").getAttribute("aria-label"),
+        "ChatGPT sign-in code",
+    );
+    assert.deepEqual(await drawnModules(page), expectedModules(VERIFY));
+    assert.deepEqual(await page.locator(".details p").allTextContents(), [
+        "DEMO-CODE",
+        VERIFY,
+        "Expires in 5 min",
+    ]);
+    const qr = await page.locator(".link-qr svg").boundingBox();
+    const words = await page.locator(".details p").first().boundingBox();
+    assert.ok(qr.x >= words.x + words.width, "QR beside the words");
+    assert.ok(qr.y + qr.height <= 600);
+    await page.clock.runFor(300000);
     assert.equal(await page.locator(".link-qr").count(), 0);
-    assert.equal(await page.locator("svg").count(), 0);
 });
