@@ -178,9 +178,9 @@ again. The [configuration guide](docs/configuration.md) has the details.
 Character packs are downloadable layouts and animated characters for the screen. The default pack installs with the
 release. These packs are published as GitHub release assets:
 
-| Pack | Asset (in [v0.2.1](https://github.com/portpowered/portos-echo/releases/tag/v0.2.1)) | SHA-256 |
+| Pack | Asset (in [v0.2.2](https://github.com/portpowered/portos-echo/releases/tag/v0.2.2)) | SHA-256 |
 | --- | --- | --- |
-| default 0.2.1 | `default-0.2.1.screenpack.tar.gz` | `36dcf946ab4dffe914eb2eaf892c5d86c19f990a47bc98bfcf676a3ba1e7c84b` |
+| default 0.2.2 | `default-0.2.2.screenpack.tar.gz` | `3ef957bd9748391a30de1827f2eeccbed57af888ae73e49c9abc74d0343e2f49` |
 | companion 0.2.3 | `companion-0.2.3.screenpack.tar.gz` | `f7b8cf3653643aae2376b509c79d808e8a74543aaf79ce12413f01b86a06bcb6` |
 | dots 1.6.0 | `dots-1.6.0.screenpack.tar.gz` | `fa54c9dfc4f1a20ace59736df623f89d80fc823034bde3748a40fc9b5259476f` |
 | grok-bot 1.3.0 | `grok-bot-1.3.0.screenpack.tar.gz` | `2a8426b82c620945fbd30eb1166c24247f3fbd309271806c9ff6df73270ba2b8` |
@@ -188,7 +188,7 @@ release. These packs are published as GitHub release assets:
 | portrait-redhair 0.1.5 | `portrait-redhair-0.1.5.screenpack.tar.gz` | `bc51d76933c7f716d217e78faa617e5552ad2bc4d958be2a7ca7b77cd43a8dc1` |
 | voice-orb 1.4.0 | `voice-orb-1.4.0.screenpack.tar.gz` | `1d0bf7e99c0edb55f169eb3b2335a4f09312811c5e5fd641126ce74fb269743b` |
 
-Each asset's URL is `https://github.com/portpowered/portos-echo/releases/download/v0.2.1/<asset>`. The same digests
+Each asset's URL is `https://github.com/portpowered/portos-echo/releases/download/v0.2.2/<asset>`. The same digests
 are in the release's `SHA256SUMS` and `screenpacks.json`. The older orange-kitten 0.1.0 and junco-bird 0.1.0 packs
 stay in [v0.1.0](https://github.com/portpowered/portos-echo/releases/tag/v0.1.0) with SHA-256
 `6707445a222aec37f222018e9bd94819a596c893dd51bc9882c7af874384a7b2` and
