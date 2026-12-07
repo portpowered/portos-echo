@@ -298,10 +298,14 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
     assert_eq!(live.guidance(), None, "unpaired and no view: no camera line at all");
     let own = own.with_vision(&config(), true);
     let voice = own.guidance().unwrap().1;
+    // The streaming line replaces the delegate-every-look rule: the voice answers what is in view itself.
     assert!(
-        voice.contains("The newest image is what the camera sees now"),
+        voice.starts_with("During this call the camera's view arrives as images."),
         "{voice}"
     );
+    assert!(voice.contains("answer directly and at once from the newest image yourself; do not delegate it"));
+    assert!(voice.contains("only for fine detail the image cannot show clearly, such as reading small text"));
+    assert!(!voice.contains("wait for its result"), "{voice}");
     speech_scope(async {
         let begun = Instant::now();
         let at = |ms| sleep_until(begun + Duration::from_millis(ms));

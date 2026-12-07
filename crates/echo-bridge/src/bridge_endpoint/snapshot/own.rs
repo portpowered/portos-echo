@@ -22,9 +22,13 @@ const MESSAGE: &str = "get-snapshot";
 const VOICE_GUIDANCE: &str = "This device has a camera the background agent can look through. When the user asks \
      you to look or see, such as what do you see, what am I holding, how do I look, or read this, delegate it with \
      the user's exact words and wait for its result. Never say you can't see.";
-/// Added while the realtime call receives the camera's view itself.
-const VISION_GUIDANCE: &str = "During this call the user's camera view also arrives as images. The newest image is \
-     what the camera sees now; answer simple questions about what is in view from it.";
+/// Replaces `VOICE_GUIDANCE` while the realtime call receives the camera's view
+/// itself: the voice answers what is in view at once, without a hand-off.
+const VISION_GUIDANCE: &str = "During this call the camera's view arrives as images. The newest image is what the \
+     camera sees now. When the user asks you to look or see, such as what do you see, what am I holding or how do I \
+     look, answer directly and at once from the newest image yourself; do not delegate it. Delegate with the user's \
+     exact words only for fine detail the image cannot show clearly, such as reading small text, or when they ask \
+     for an action. Never say you can't see.";
 
 /// A cloneable view of the endpoint's camera and its paired endpoint id.
 #[derive(Clone)]
@@ -98,7 +102,7 @@ impl OwnCamera {
              covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
              same way with its own id."
         );
-        let voice = vision.map_or_else(|| VOICE_GUIDANCE.to_owned(), |line| format!("{VOICE_GUIDANCE} {line}"));
+        let voice = vision.unwrap_or(VOICE_GUIDANCE).to_owned();
         Some((runner, voice))
     }
 
