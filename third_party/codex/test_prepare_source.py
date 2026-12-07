@@ -204,7 +204,7 @@ class PrepareSourceTests(unittest.TestCase):
             self.assertEqual(self.read(path), REALTIME if path == REALTIME_PATH else before)
         prepared = self.prepare("--embed")
         self.assertEqual(prepared.returncode, 0, prepared.stderr)
-        self.assertEqual(len(REALTIME_V2), 9)
+        self.assertEqual(len(REALTIME_V2), 11)
         for path, (_, after) in REALTIME_V2.items():
             if path == REALTIME_PATH:
                 # The shutdown edits change the anchors; the patched hunks follow them intact.

@@ -11,8 +11,11 @@ sideband no longer sends a session.update that would reset it. Items that
 carry `input_image` content are not relayed to the app server: another client
 adds them and they are not this session's to echo. A v2 handoff's output
 is no longer dropped as stale when its turn completes before the realtime
-task sends it; only another active handoff makes it stale. v1 and v3
-behave as before. Applied by `prepare_source.py --embed` to the pinned release's
+task sends it; only another active handoff makes it stale. A v2 text item
+with the developer role (appendText context, such as a wake's refresh) goes
+out as a system item: the Realtime API has no developer role and answers one
+with an error event, which ends the whole conversation. v1 and v3 behave as
+before. Applied by `prepare_source.py --embed` to the pinned release's
 embedded source only.
 
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
@@ -80,6 +83,41 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.r
              to_value(session)
          }
          RealtimeWireAdapter::FramelessBidi => Ok(frameless_session_json(
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs
+@@ -29,7 +29,7 @@ pub(super) fn conversation_item_create_message(
+     RealtimeOutboundMessage::ConversationItemCreate {
+         item: ConversationItemPayload::Message(ConversationMessageItem {
+             r#type: ConversationItemType::Message,
+-            role,
++            role: role.into(),
+             content: vec![ConversationItemContent {
+                 r#type: content_type,
+                 text,
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v2.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v2.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v2.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v2.rs
+@@ -4,6 +4,7 @@ use crate::endpoint::realtime_websocket::protocol::ConversationContentType;
+ use crate::endpoint::realtime_websocket::protocol::ConversationFunctionCallOutputItem;
+ use crate::endpoint::realtime_websocket::protocol::ConversationItemContent;
+ use crate::endpoint::realtime_websocket::protocol::ConversationItemPayload;
++use crate::endpoint::realtime_websocket::protocol::ConversationItemRole;
+ use crate::endpoint::realtime_websocket::protocol::ConversationItemType;
+ use crate::endpoint::realtime_websocket::protocol::ConversationMessageItem;
+ use crate::endpoint::realtime_websocket::protocol::NoiseReductionType;
+@@ -50,7 +51,10 @@ pub(super) fn conversation_item_create_message(
+     RealtimeOutboundMessage::ConversationItemCreate {
+         item: ConversationItemPayload::Message(ConversationMessageItem {
+             r#type: ConversationItemType::Message,
+-            role,
++            role: match role {
++                ConversationTextRole::Developer => ConversationItemRole::System,
++                role => role.into(),
++            },
+             content: vec![ConversationItemContent {
+                 r#type: content_type,
+                 text,
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
@@ -91,6 +129,39 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/co
      pub session_id: Option<String>,
      pub event_parser: RealtimeEventParser,
      pub session_mode: RealtimeSessionMode,
+@@ -204,10 +205,31 @@ pub(super) struct SessionAudioOutputFormat {
+ pub(super) struct ConversationMessageItem {
+     #[serde(rename = "type")]
+     pub(super) r#type: ConversationItemType,
+-    pub(super) role: ConversationTextRole,
++    pub(super) role: ConversationItemRole,
+     pub(super) content: Vec<ConversationItemContent>,
+ }
+ 
++/// A message item's wire role. The Realtime API (v2) has no developer role and
++/// rejects it; its developer-context messages travel as system messages.
++#[derive(Debug, Clone, Copy, Serialize)]
++#[serde(rename_all = "snake_case")]
++pub(super) enum ConversationItemRole {
++    User,
++    Developer,
++    Assistant,
++    System,
++}
++
++impl From<ConversationTextRole> for ConversationItemRole {
++    fn from(role: ConversationTextRole) -> Self {
++        match role {
++            ConversationTextRole::User => Self::User,
++            ConversationTextRole::Developer => Self::Developer,
++            ConversationTextRole::Assistant => Self::Assistant,
++        }
++    }
++}
++
+ #[derive(Debug, Clone, Copy, Serialize)]
+ #[serde(rename_all = "snake_case")]
+ pub(super) enum ConversationItemType {
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs
