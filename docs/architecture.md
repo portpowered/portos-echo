@@ -179,7 +179,8 @@ its manifest and `SHA256SUMS`, pushes the bridge into a protected stage and runs
 `install` as root. After the reboot it relays the ChatGPT and Port OS device codes, confirms a fresh wake and prints
 the doctor summary. `update`, `rollback`, `uninstall` (with optional `--purge`), `status` and `doctor` reuse the
 same on-device transaction and boot journal. It never runs during a conversation. The README's
-[release assets and maintenance](../README.md#release-assets-and-maintenance) section is the operator's guide.
+[release assets and maintenance](../README.md#release-assets-and-maintenance) section is the operator's guide, and
+the [out-of-box experience design](design/2026-12-06-oobe.md) walks through a first install step by step.
 
 ### hassmic satellite
 
@@ -236,6 +237,8 @@ default, Codex's shell, unified exec and `view_image` tools run through the exec
 `functions` and each connection's `mcp__<name>`. The default delegated model is `gpt-6.2-sol` at the ultrafast tier
 (owner, 2026-12-05); the embedded source leaves `literature_search_query` out of its direct `web.run`, which that
 model's backend would otherwise refuse. `echo-bridge codex tools --json` prints the declarations a thread receives.
+With `codex.cloud_tasks` on in ChatGPT mode, four bridge tools start, list and read Codex Cloud tasks in the
+account's environments, dispatch only ([ADR 0052](adr/0052-codex-cloud-tasks-client.md)).
 [Configuration](configuration.md#voice-agent-access-and-what-it-may-do) lists the keys and rollback rules.
 
 ### Screen app and page
