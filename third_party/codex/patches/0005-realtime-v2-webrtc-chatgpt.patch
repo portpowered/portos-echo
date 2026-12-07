@@ -9,8 +9,10 @@ same signed-in credentials as the sideband, and the sideband joins it at
 `/realtime?call_id=`. The start request may name the v2 output voice; the v2
 sideband no longer sends a session.update that would reset it. Items that
 carry `input_image` content are not relayed to the app server: another client
-adds them and they are not this session's to echo. v1 and v3 behave as
-before. Applied by `prepare_source.py --embed` to the pinned release's
+adds them and they are not this session's to echo. A v2 handoff's output
+is no longer dropped as stale when its turn completes before the realtime
+task sends it; only another active handoff makes it stale. v1 and v3
+behave as before. Applied by `prepare_source.py --embed` to the pinned release's
 embedded source only.
 
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
@@ -158,6 +160,26 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
              match &params.transport {
                  Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
+@@ -3430,13 +3435,13 @@ async fn handle_handoff_output(
+                 text,
+                 phase: _,
+             } => {
++                // The handoff's output is queued before its completion, which
++                // clears the active handoff before this task drains the queue:
++                // only another active handoff makes the output stale.
+                 let active_handoff = handoff_state.stream.lock().await.active_handoff.clone();
+-                match active_handoff {
+-                    Some(active_handoff) if active_handoff == handoff_id => {}
+-                    Some(_) | None => {
+-                        debug!("dropping stale realtime handoff progress update");
+-                        return Ok(());
+-                    }
++                if active_handoff.is_some_and(|active_handoff| active_handoff != handoff_id) {
++                    debug!("dropping stale realtime handoff progress update");
++                    return Ok(());
+                 }
+                 writer
+                     .send_conversation_item_create(text, ConversationTextRole::User)
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs

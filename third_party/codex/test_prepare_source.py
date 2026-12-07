@@ -214,6 +214,10 @@ class PrepareSourceTests(unittest.TestCase):
         self.assertIn("if version == RealtimeWsVersion::V2\n        && matches!(transport, ConversationStartTransport::Webrtc",
                       self.read(REALTIME_PATH))
         self.assertIn("fn validate_avas_webrtc_start(session_type: RealtimeWsMode)", self.read(REALTIME_PATH))
+        # A completed handoff's queued output is still sent; only another handoff makes it stale.
+        self.assertIn("if active_handoff.is_some_and(|active_handoff| active_handoff != handoff_id) {",
+                      self.read(REALTIME_PATH))
+        self.assertNotIn("Some(_) | None => {", self.read(REALTIME_PATH))
 
     def test_a_moved_realtime_v2_context_stops_preparation_before_writing(self):
         path = "codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs"

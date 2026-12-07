@@ -34,7 +34,10 @@ Patch `0005-realtime-v2-webrtc-chatgpt.patch`, applied by `prepare_source.py --e
 - sends no sideband `session.update` for v2, since the call carries its session from creation;
 - adds an optional `voice` to `thread/realtime/start`, applied to `session.audio.output.voice`;
 - drops `conversation.item.added` and `.created` items whose content holds an `input_image`: they are not the
-  app server's to relay; the vision path adds and deletes them itself.
+  app server's to relay; the vision path adds and deletes them itself;
+- sends a v2 hand-off's answer even when its turn completes before the realtime task drains the queue. The
+  release drops it as stale once the completion clears the active hand-off, so the model hears only the fixed
+  acknowledgement. Only another active hand-off now makes queued output stale.
 
 v1 and v3 behave as before. The patch is checked against the pristine release before any edit is written, so a
 release that moves its context stops preparation.
