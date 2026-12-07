@@ -265,7 +265,7 @@ Device operations are operator-run only.
 | [Quickstart](docs/quickstart.md) | Install options, custom configuration, sign-in, lifecycle and troubleshooting |
 | [Configuration](docs/configuration.md) | Files, every accepted key, voice agent access, Port OS endpoint, camera |
 | [Screen packs](docs/screen-packs.md) | Pack format, validation, paired controls, local push, generators |
-| [Architecture](docs/architecture.md) | Components, the launch contract on the Echo and the conversation lifecycle |
+| [Architecture](docs/architecture.md) | Components, boot and install layout on the Echo, and the conversation lifecycle |
 | [Program plan](docs/program/plan.md) | Architecture decisions, milestones and test tiers |
 | [AGENTS.md](AGENTS.md) | Instructions for agents and contributors working in this repository |
 

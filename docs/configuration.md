@@ -601,7 +601,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `voice.local_barge_cut` | Boolean, default true. True: a sign of the user talking over a reply holds the reply and, once the model yields, cuts it and drops the audio queued for the Echo, once per user turn; the rest of that turn's speech cuts nothing, so the model's backchannels play. False: the bridge never holds or cuts on user speech; the Live model's own yield is the only barge-in, and the Echo plays out the audio already queued (about 0.4–0.6 s). Trace: `barge.cut`, `barge.suppressed_in_turn`, `barge.rearmed`, and `barge.model_only` when false. | restart / no |
 | `audio` | Optional audio policy table. | restart / no |
 | `audio.reply_lead_ms` | Positive u16 multiple of 20 milliseconds, default 200; maximum send lead. | restart / no |
-| `clock` | Optional network-time table. The bridge measures its clock against SNTP servers and tells the model the measured time while the system clock is more than 2 s off; see [architecture](architecture.md), launch contract item 9. | restart / no |
+| `clock` | Optional network-time table. The bridge measures its clock against SNTP servers and tells the model the measured time while the system clock is more than 2 s off; see [architecture](architecture.md#clock). | restart / no |
 | `clock.servers` | Array of at most 8 `host` or `host:port` names (port 123 when omitted). Default: `0.pool.ntp.org` to `3.pool.ntp.org`. `[]` turns measurement off. | restart / no |
 | `clock.interval_seconds` | Integer 60–86400, default 3600; time between measurements after the one at startup. | restart / no |
 | `agent` | Required delegated-task policy table. | restart / no |
