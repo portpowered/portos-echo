@@ -41,9 +41,9 @@ probe"):
   background agent hand-off, prompts, captions, barge-in) is the same as on a `live` call. Owner requirement
   (2026-12-07): the agent keeps every app and MCP tool it had before.
 - `[vision] stream = true` starts `bridge_vision` while a run is open on a live realtime call (the call itself may
-  stay open idle between wakes; frames do not), and only when the camera is paired and not shuttered. It captures 640x480 JPEG frames (quality, then size, stepped down to fit
-  `max_frame_bytes`, under the channel's max message size) at `fps_speaking` (1.0) while the user speaks and
-  `fps_idle` (0.33) otherwise, skips a frame identical to the last, and deletes all but the newest `keep_frames`
+  stay open idle between wakes; frames do not), and only when the camera is paired and not shuttered. It
+  captures 640x480 JPEG frames (quality, then size, stepped down to fit `max_frame_bytes`, under the channel's max
+  message size) at `fps_speaking` (1.0) while the user speaks and `fps_idle` (0.33) otherwise, skips a frame identical to the last, and deletes all but the newest `keep_frames`
   (3) so each reply bills at most three images. A still capture pauses the stream.
 - The voice is told that the newest image is what the camera sees now, and answers what-is-in-view questions from
   it at once. It delegates only fine detail (small text) or an action. Without streaming, the delegate rule stays.
@@ -53,6 +53,18 @@ probe"):
 v2 differs from v3 in ways the bridge handles: the reply's audio ends after its transcript (the bridge waits for
 `output_audio_buffer.stopped` on the data channel), speech end arrives on the data channel, a text start needs a
 `response.create`, and the API refuses `developer` items (patch 0005 sends them as `system`).
+
+Found on the Echo and handled since:
+
+- A text start with streaming on holds its `response.create` until the first frame is sent (at most 2 s), so a
+  typed "what do you see" is answered with an image.
+- A reply's hold ends only on that reply's own audio end; a late end of a reply cut by barge-in no longer clips
+  the next reply's tail.
+- While a v2 call waits idle between runs, the uplink sends digital silence every 20 ms, never microphone audio.
+  Without it a re-wake after about 45 s of uplink silence was deaf: the server raised no speech events for the
+  whole run. GPT-Live calls tolerate the gap and keep today's behaviour.
+- `call.uplink` traces each run's wait and run phases: frames, RTP packets, level, RTCP counters and the server
+  events by type.
 
 ## Testing
 
