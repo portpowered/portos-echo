@@ -139,6 +139,7 @@ The rooted install ([ADR 0041](adr/0041-a2-rooted-install.md)) owns the whole Ec
   grant, the screen pairing token, `run/` stop markers and the [last-known-good](#last-known-good-boot-state)
   copies.
 - `home/` (0710): prompts, settings overlay, owner skills, screen packs and the exec role's `workspace/`.
+- `device-state/` (uid 1000, 0700): the hassmic satellite's `HASSMIC_STATE`, copied once from the fork's state.
 
 The installer writes one init file, `/system/etc/init/portos-echo.rc`, applies a small SELinux policy and disables
 the fork's own hook when it takes over a fork-managed Echo. The init file declares two root services, both
