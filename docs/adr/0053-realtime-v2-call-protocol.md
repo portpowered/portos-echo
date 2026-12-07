@@ -37,13 +37,19 @@ Patch `0005-realtime-v2-webrtc-chatgpt.patch`, applied by `prepare_source.py --e
   app server's to relay; the vision path adds and deletes them itself;
 - sends a v2 hand-off's answer even when its turn completes before the realtime task drains the queue. The
   release drops it as stale once the completion clears the active hand-off, so the model hears only the fixed
-  acknowledgement. Only another active hand-off now makes queued output stale.
+  acknowledgement. Only another active hand-off now makes queued output stale;
+- sends a v2 `conversation.item.create` whose role is developer with the system role instead.
 
 v1 and v3 behave as before. The patch is checked against the pristine release before any edit is written, so a
 release that moves its context stops preparation.
 
 Consequences: a `realtime` call speaks in `realtime_voice`, not the ChatGPT account's voice. A text start's text
-is appended as a user item with no automatic reply. Server voice activity detection interrupts replies itself.
+goes on the call's own `oai-events` channel as a user item, followed by `response.create`, so the voice answers it
+(Codex's appendText asks for no reply). Server voice activity detection interrupts replies itself. The bridge also
+reads that channel: `input_audio_buffer.speech_stopped` becomes the call's speech end, and a reply ends only after
+`output_audio_buffer.stopped` and a short tail (the transcript's end can arrive about 400 ms before the audio's).
+A wake's context refresh reaches the voice as a system item (patch 0005); the Realtime API refuses the developer role
+with an error that ends the call.
 
 Turned down:
 

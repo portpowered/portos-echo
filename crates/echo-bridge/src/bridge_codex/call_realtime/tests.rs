@@ -1,0 +1,125 @@
+//! T1: a realtime call's reply end follows its server audio, on a paused clock.
+use super::*;
+use std::collections::VecDeque;
+use tokio::sync::{Mutex, mpsc};
+
+/// The call's event channel as the server feeds it; sends are not used here.
+struct Server(Arc<Mutex<mpsc::UnboundedReceiver<String>>>);
+
+impl EventChannel for Server {
+    fn max_message(&self) -> usize {
+        echo_media::DEFAULT_MAX_MESSAGE
+    }
+    fn send_event(&self, _: String) -> echo_media::EventFuture {
+        Box::pin(std::future::ready(Ok(true)))
+    }
+    fn recv_event(&self) -> EventRecv {
+        let events = self.0.clone();
+        Box::pin(async move { events.lock().await.recv().await })
+    }
+}
+
+fn realtime() -> (Realtime, mpsc::UnboundedSender<String>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    (Realtime::new(Some(Arc::new(Server(Arc::new(Mutex::new(rx)))))), tx)
+}
+
+fn names(events: VecDeque<Event>) -> Vec<&'static str> {
+    events
+        .into_iter()
+        .map(|event| match event {
+            Event::ReplyDone { .. } => "reply_done",
+            Event::SpeechStarted => "speech_started",
+            Event::SpeechStopped => "speech_stopped",
+            Event::TurnStarted { .. } => "turn_started",
+            Event::Transcript { .. } => "transcript",
+            Event::Closed => "closed",
+            _ => "other",
+        })
+        .collect()
+}
+
+fn done() -> Event {
+    Event::ReplyDone { text: "fixture".into() }
+}
+
+fn turn() -> Event {
+    Event::TurnStarted {
+        thread: "thread-1".into(),
+        turn: "turn-1".into(),
+    }
+}
+
+fn server(kind: &str) -> String {
+    serde_json::json!({"type": kind}).to_string()
+}
+
+const MS: Duration = Duration::from_millis(1);
+const NONE: [&str; 0] = [];
+
+/// The transcript ends while the server still sends audio: the end waits for
+/// `output_audio_buffer.stopped` and the RTP tail, and keeps what came after
+/// it in order. The playback start was read before the end was decided.
+#[tokio::test(start_paused = true)]
+async fn reply_end_waits_for_the_server_audio_and_its_tail() {
+    let (mut call, tx) = realtime();
+    let begun = Instant::now();
+    tx.send(server("output_audio_buffer.started")).unwrap();
+    tx.send(server("input_audio_buffer.speech_stopped")).unwrap();
+    assert_eq!(names(call.control(done(), begun)), ["speech_stopped"]);
+    assert_eq!(call.due(), Some(begun + MAX_HOLD));
+    assert_eq!(names(call.control(turn(), begun)), NONE, "behind the held end");
+    let stopped = begun + 400 * MS;
+    assert_eq!(
+        names(call.server_event(Some(server("output_audio_buffer.stopped")), stopped)),
+        NONE
+    );
+    assert_eq!(call.due(), Some(stopped + AUDIO_TAIL));
+    assert!(call.release_due(stopped + AUDIO_TAIL - MS).is_empty());
+    assert_eq!(
+        names(call.release_due(stopped + AUDIO_TAIL)),
+        ["reply_done", "turn_started"]
+    );
+    assert_eq!(call.due(), None);
+    // The next reply's audio already ended: only its tail is awaited.
+    let next = stopped + 2 * AUDIO_TAIL;
+    call.server_event(Some(server("output_audio_buffer.cleared")), next - 50 * MS);
+    assert!(call.control(done(), next).is_empty());
+    assert_eq!(call.due(), Some(next + 150 * MS));
+}
+
+/// The user's speech, the next reply or the call's close releases a held end at
+/// once; with no audio reported the end waits only briefly; a v3 call never holds.
+#[tokio::test(start_paused = true)]
+async fn speech_next_reply_or_silence_release_the_end() {
+    let (mut call, _tx) = realtime();
+    let now = Instant::now();
+    assert!(call.control(done(), now).is_empty());
+    assert_eq!(call.due(), Some(now + START_WAIT));
+    assert_eq!(
+        names(call.control(Event::SpeechStarted, now)),
+        ["reply_done", "speech_started"]
+    );
+    assert!(call.control(done(), now).is_empty());
+    let delta = Event::Transcript {
+        role: "assistant".into(),
+        text: "Next".into(),
+        done: false,
+    };
+    assert_eq!(names(call.control(delta, now)), ["reply_done", "transcript"]);
+    assert!(call.control(done(), now).is_empty());
+    assert_eq!(names(call.release_due(now + START_WAIT)), ["reply_done"]);
+    // The call's close comes after the reply's end it was held behind.
+    assert!(call.control(done(), now).is_empty());
+    assert_eq!(names(call.control(Event::Closed, now)), ["reply_done", "closed"]);
+    // A started report extends the wait to the audio's end.
+    assert!(call.control(done(), now).is_empty());
+    call.server_event(Some(server("output_audio_buffer.started")), now + MS);
+    assert_eq!(call.due(), Some(now + MS + MAX_HOLD));
+    // The peer ended: nothing more is reported, so nothing waits.
+    assert_eq!(names(call.server_event(None, now + 2 * MS)), ["reply_done"]);
+    assert_eq!(names(call.control(done(), now + 2 * MS)), ["reply_done"]);
+    let mut live = Realtime::default();
+    assert_eq!(names(live.control(done(), now)), ["reply_done"]);
+    assert_eq!(names(live.control(turn(), now)), ["turn_started"]);
+}

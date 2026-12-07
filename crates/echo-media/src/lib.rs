@@ -93,6 +93,12 @@ pub const DEFAULT_MAX_MESSAGE: usize = 65_536;
 /// One queued event send; true when queued, false when the send buffer was full.
 pub type EventFuture = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 
+/// The next UTF-8 event the remote sent; `None` once the peer closed or failed.
+pub type EventRecv = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+
+/// Received events the peer keeps for a slow reader; the oldest goes first.
+pub const RECEIVED_EVENTS: usize = 256;
+
 /// A cloneable sender of UTF-8 events on the call's `oai-events` data channel.
 /// It shares the peer's lifetime: after close or failure every send fails.
 pub trait EventChannel: Send + Sync {
@@ -106,6 +112,13 @@ pub trait EventChannel: Send + Sync {
     /// `NotConnected` before readiness, `InvalidConfig` for an event larger than
     /// `max_message`, `Transport` for a refused send, or the peer's failure/Closed.
     fn send_event(&self, event: String) -> EventFuture;
+
+    /// The oldest UTF-8 event the remote sent that no reader took yet. The
+    /// peer keeps the newest [`RECEIVED_EVENTS`]; binary messages are dropped.
+    /// Cancellation-safe: an event leaves only with a completed receive.
+    fn recv_event(&self) -> EventRecv {
+        Box::pin(std::future::pending())
+    }
 }
 
 /// Caller boundary. Configuration selects assigned IP addresses, never remote peers.

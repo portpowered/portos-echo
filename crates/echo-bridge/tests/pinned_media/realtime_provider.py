@@ -3,8 +3,10 @@
 The pinned server creates the call with a multipart POST to /v1/realtime/calls and
 joins it at /v1/realtime?call_id=. The user's turn is scripted as the Realtime API
 sends it: speech start, an image item another client added (and deleted), the input
-transcript and a background_agent call. The runner calls the bridge's tool once and
-answers; the handoff's completion asks for a response, which is spoken back.
+transcript and a background_agent call. The runner calls the saved connection's MCP
+tool, then the bridge's tool, and answers with both results; the handoff's completion
+asks for a response, which is spoken back. A `developer` item is refused with an error
+event, as the Realtime API does; message roles are recorded.
 """
 import base64
 import hashlib
@@ -20,7 +22,7 @@ import threading
 import tools_provider
 
 REQUEST = 'Call realtime_probe with text vision and report the result.'
-REPLY = 'probe result: vision seen'
+REPLY = 'probe result: vision seen; connection: mcp seen'
 CALL = 'rtc_local'
 SIDEBAND = '/v1/realtime?call_id=' + CALL
 
@@ -28,7 +30,7 @@ answers = queue.Queue()
 turn_input, turn_output = socket.socketpair()
 output_lock = threading.Lock()
 observed = {'calls': [], 'sidebands': [], 'external': 0}
-sent = {'types': [], 'outputs': [], 'texts': [], 'handback': False, 'runner': []}
+sent = {'types': [], 'outputs': [], 'texts': [], 'roles': [], 'handback': False, 'runner': []}
 
 
 def emit(value):
@@ -58,24 +60,40 @@ def multipart(content_type, body):
     return parts
 
 
+def listing(body):
+    """Every declared tool name by namespace; top-level tools sit under ''."""
+    blocks = [entry for item in body['input'] for entry in item.get('tools', [])] + body.get('tools', [])
+    names = {}
+    for entry in blocks:
+        namespace, tools = (entry.get('name', ''), entry['tools']) if 'tools' in entry else ('', [entry])
+        names.setdefault(namespace, []).extend(tool['name'] for tool in tools if 'name' in tool)
+    return names
+
+
 def runner(body):
-    """The delegated turn: one call of the bridge's tool, then the answer."""
+    """The delegated turn: the connection's echo tool, the bridge's tool, then the answer."""
     texts = [content.get('text', '') for item in body['input'] if item.get('role') == 'user'
              for content in item.get('content', [])]
     assert any(REQUEST in text for text in texts), 'handoff did not reach the runner'
-    names = {nested['name'] for tool in body.get('tools', []) for nested in tool.get('tools', [tool])
-             if 'name' in nested}
-    assert 'realtime_probe' in names, 'the bridge tool was not declared'
+    names = listing(body)
+    assert 'realtime_probe' in [name for tools in names.values() for name in tools], 'the bridge tool was not declared'
+    connection = [(space, name) for space, tools in names.items() if space.startswith('mcp__')
+                  for name in tools if name.endswith('echo')]
+    assert connection, 'the connection tool was not declared'
     outputs = [item for item in body['input'] if item.get('type') == 'function_call_output']
     index = len(sent['runner'])
-    assert index < 2, 'unexpected model retry'
+    assert index < 3, 'unexpected model retry'
+    assert [output['call_id'] for output in outputs] == ['mcp-call', 'probe-call'][:index], 'tool identity mismatch'
     if index == 0:
-        assert not outputs, 'premature tool output'
+        namespace, name = connection[0]
+        item = {'type': 'function_call', 'id': 'fc-mcp', 'call_id': 'mcp-call', 'namespace': namespace,
+                'name': name, 'arguments': '{"text":"mcp seen"}', 'status': 'completed'}
+    elif index == 1:
+        assert 'mcp seen' in json.dumps(outputs[0]['output']), 'the connection tool result did not reach the runner'
         item = {'type': 'function_call', 'id': 'fc-probe', 'call_id': 'probe-call', 'name': 'realtime_probe',
                 'arguments': '{"text":"vision"}', 'status': 'completed'}
     else:
-        assert [output['call_id'] for output in outputs] == ['probe-call'], 'tool identity mismatch'
-        assert 'vision seen' in outputs[0]['output'], 'the bridge tool result did not reach the runner'
+        assert 'vision seen' in json.dumps(outputs[1]['output']), 'the bridge tool result did not reach the runner'
         item = {'type': 'message', 'id': 'msg-probe', 'role': 'assistant', 'status': 'completed',
                 'content': [{'type': 'output_text', 'text': REPLY, 'annotations': []}]}
     sent['runner'].append(len(outputs))
@@ -109,6 +127,13 @@ def spoken(connection, value):
         sent['outputs'].append(item['call_id'])
     texts = [part.get('text', '') for part in item.get('content', [])]
     sent['texts'] += texts
+    if kind == 'conversation.item.create' and item.get('type') == 'message':
+        sent['roles'].append(item.get('role'))
+        if item.get('role') == 'developer':
+            frame(connection, {'type': 'error', 'error': {
+                'type': 'invalid_request_error', 'code': 'invalid_value', 'param': 'item.role',
+                'message': "Invalid value: 'developer'. Supported values are: 'system', 'user', and 'assistant'."}})
+            return
     if kind == 'conversation.item.create' and any(REPLY in text for text in texts):
         sent['handback'] = True
     if kind == 'response.create':

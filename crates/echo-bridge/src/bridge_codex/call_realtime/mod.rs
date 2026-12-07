@@ -1,0 +1,166 @@
+//! A Realtime API (v2) call's own `oai-events` server events. Codex's v2
+//! sideband relays neither the end of the WebRTC output audio nor the end of
+//! the user's speech, so the call reads both from its data channel:
+//! - the reply's end (`ReplyDone`, from the transcript) waits until the server
+//!   has sent the reply's audio (`output_audio_buffer.stopped` or `.cleared`)
+//!   and a short tail has arrived, so every audible frame still plays;
+//! - `input_audio_buffer.speech_stopped` becomes `SpeechStopped`.
+//!
+//! A held end keeps the events behind it in order; a user's speech, a new
+//! reply or the call's end releases it at once. A v3 call has no reader here.
+use super::Event;
+use echo_media::{EventChannel, EventRecv};
+use std::{collections::VecDeque, sync::Arc, task::Poll, time::Duration};
+use tokio::time::Instant;
+
+/// RTP still in flight when the server reports the reply's audio sent.
+pub(super) const AUDIO_TAIL: Duration = Duration::from_millis(200);
+/// How long a reply's end waits for its audio to be reported started.
+pub(super) const START_WAIT: Duration = Duration::from_millis(500);
+/// The longest a reply's end waits for its audio to end; the server reports
+/// the end of every reply's audio, so this only bounds a lost report.
+pub(super) const MAX_HOLD: Duration = Duration::from_secs(10);
+/// Events kept behind a held reply's end before it is released anyway.
+const BEHIND: usize = 32;
+
+#[derive(Default)]
+pub(super) struct Realtime {
+    events: Option<Arc<dyn EventChannel>>,
+    /// The server is sending reply audio: started, not yet stopped or cleared.
+    playing: bool,
+    /// When the server last finished sending reply audio.
+    stopped_at: Option<Instant>,
+    held: Option<Held>,
+}
+
+struct Held {
+    reply: Event,
+    until: Instant,
+    behind: VecDeque<Event>,
+}
+
+impl Realtime {
+    pub(super) fn new(events: Option<Arc<dyn EventChannel>>) -> Self {
+        Self {
+            events,
+            ..Self::default()
+        }
+    }
+
+    /// The next server event; pending forever without a channel.
+    pub(super) fn receive(&self) -> EventRecv {
+        match &self.events {
+            Some(events) => events.recv_event(),
+            None => Box::pin(std::future::pending()),
+        }
+    }
+
+    /// When a held reply's end is due.
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.held.as_ref().map(|held| held.until)
+    }
+
+    /// The held end and the events behind it, once due.
+    pub(super) fn release_due(&mut self, now: Instant) -> VecDeque<Event> {
+        match &self.held {
+            Some(held) if held.until <= now => self.release(),
+            _ => VecDeque::new(),
+        }
+    }
+
+    /// One server event: the playback state changes, or a call event.
+    pub(super) fn server_event(&mut self, event: Option<String>, now: Instant) -> VecDeque<Event> {
+        let Some(event) = event else {
+            // The peer ended; its media and the call report that themselves.
+            self.events = None;
+            return self.release();
+        };
+        let kind = serde_json::from_str::<serde_json::Value>(&event)
+            .ok()
+            .and_then(|event| event["type"].as_str().map(str::to_owned));
+        match kind.as_deref() {
+            Some("output_audio_buffer.started") => {
+                self.playing = true;
+                if let Some(held) = &mut self.held {
+                    held.until = now + MAX_HOLD;
+                }
+            }
+            Some("output_audio_buffer.stopped" | "output_audio_buffer.cleared") => {
+                self.playing = false;
+                self.stopped_at = Some(now);
+                if let Some(held) = &mut self.held {
+                    held.until = held.until.min(now + AUDIO_TAIL);
+                }
+            }
+            Some("input_audio_buffer.speech_stopped") => return self.control(Event::SpeechStopped, now),
+            _ => {}
+        }
+        VecDeque::new()
+    }
+
+    /// One call event, in order: what to deliver now, oldest first.
+    pub(super) fn control(&mut self, event: Event, now: Instant) -> VecDeque<Event> {
+        if let Some(held) = &mut self.held {
+            let releases = matches!(event, Event::SpeechStarted | Event::Closed | Event::ReplyDone { .. })
+                || matches!(&event, Event::Transcript { role, done: false, .. } if role == "assistant")
+                || held.behind.len() == BEHIND;
+            if !releases {
+                held.behind.push_back(event);
+                return VecDeque::new();
+            }
+            let mut out = self.release();
+            out.push_back(event);
+            return out;
+        }
+        if !matches!(event, Event::ReplyDone { .. }) || self.events.is_none() {
+            return VecDeque::from([event]);
+        }
+        // Events that arrived before the end go first, and set the playback state.
+        let mut out = self.read_ready(now);
+        let until = if self.playing {
+            now + MAX_HOLD
+        } else {
+            match self.stopped_at {
+                // The audio already ended: only its tail may still be in flight.
+                Some(at) if now.saturating_duration_since(at) < START_WAIT => at + AUDIO_TAIL,
+                // No audio reported yet: the channel may trail the transcript.
+                _ => now + START_WAIT,
+            }
+        };
+        if until <= now {
+            out.push_back(event);
+        } else {
+            self.held = Some(Held {
+                reply: event,
+                until,
+                behind: VecDeque::new(),
+            });
+        }
+        out
+    }
+
+    /// Apply the server events already received, without waiting for more;
+    /// the call events among them, in order. Nothing is held while this runs.
+    fn read_ready(&mut self, now: Instant) -> VecDeque<Event> {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        let mut out = VecDeque::new();
+        while self.events.is_some() {
+            match self.receive().as_mut().poll(&mut context) {
+                Poll::Ready(event) => out.extend(self.server_event(event, now)),
+                Poll::Pending => break,
+            }
+        }
+        out
+    }
+
+    fn release(&mut self) -> VecDeque<Event> {
+        let Some(mut held) = self.held.take() else {
+            return VecDeque::new();
+        };
+        held.behind.push_front(held.reply);
+        held.behind
+    }
+}
+
+#[cfg(test)]
+mod tests;

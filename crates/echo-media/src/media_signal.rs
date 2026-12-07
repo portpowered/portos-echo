@@ -170,6 +170,13 @@ pub(crate) fn observe(shared: &Arc<Shared>, channel: Arc<dyn DataChannel>) {
                     state.connected(false);
                 }
                 DataChannelEvent::OnError | DataChannelEvent::OnClosing | DataChannelEvent::OnClose => break,
+                // Keep draining: the driver blocks rather than drops, so an
+                // unread event must never stall the channel.
+                DataChannelEvent::OnMessage(message) if message.is_string => {
+                    if let Ok(text) = String::from_utf8(message.data.to_vec()) {
+                        state.remote_events.push(text);
+                    }
+                }
                 _ => {}
             }
         }

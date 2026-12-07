@@ -174,11 +174,11 @@ where
         call.open_with_text(&text);
     }
     call.start(options, tools, deadline).await?;
-    admit_text(call)
+    admit_text(call).await
 }
 
 /// The text went with the call's creation; once it is live, answer THINKING.
-fn admit_text<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
+async fn admit_text<R, W, P>(call: &mut crate::bridge_codex::MediaCall<'_, R, W, P>) -> Result<(), Error>
 where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
@@ -197,7 +197,7 @@ where
     if turn.reply.is_closed() || Instant::now() >= deadline {
         return Err(Error::Deadline);
     }
-    call.text_turn_opened()?;
+    call.text_turn_opened().await?;
     turn.reply
         .send(Reply::StartSession(StartSessionReply::admitted(
             &id,

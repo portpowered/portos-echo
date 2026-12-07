@@ -204,6 +204,7 @@ async fn audio_round_trip<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWr
 
 /// T3: the bridge peer's `oai-events` sends reach the local fake peer byte for
 /// byte, up to the answer's message limit; a larger event is refused locally.
+/// The fake's own events reach the bridge peer in order.
 #[tokio::test]
 async fn t3_bridge_peer_events_reach_the_fake_peer_intact() {
     tokio::time::timeout(Duration::from_secs(20), Box::pin(events_round_trip()))
@@ -227,9 +228,26 @@ async fn events_round_trip() {
         events.send_event("x".repeat(65_537)).await,
         Err(echo_media::Error::InvalidConfig)
     );
+    server_events_arrive_in_order(&mut fake, events.as_ref()).await;
     peer.close().await.unwrap();
     assert_eq!(events.send_event("{}".into()).await, Err(echo_media::Error::Closed));
     fake.close();
+}
+
+/// The fake's server events come back in order on the same channel.
+async fn server_events_arrive_in_order(fake: &mut LivePeer, events: &dyn echo_media::EventChannel) {
+    let stopped = json!({"type":"output_audio_buffer.stopped","response_id":"resp_1"}).to_string();
+    for event in [r#"{"type":"output_audio_buffer.started"}"#, stopped.as_str()] {
+        fake.send_text(event).await.unwrap();
+    }
+    let mut got = Vec::new();
+    while got.len() < 2 {
+        tokio::select! {
+            event = events.recv_event() => got.push(event.unwrap()),
+            () = step(fake) => {}
+        }
+    }
+    assert_eq!(got, [r#"{"type":"output_audio_buffer.started"}"#.to_owned(), stopped]);
 }
 
 /// A bridge peer connected to the local fake; its events refuse sends until then.

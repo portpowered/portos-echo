@@ -39,6 +39,32 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.note_turn("call.response_requested", json!({"via": "call_start"}))
     }
 
+    pub(super) async fn realtime_text_turn(&mut self, events: &dyn echo_media::EventChannel) -> Result<(), Error> {
+        let text = self.first_text.clone().ok_or(Error::Input)?;
+        let chars = text.chars().count();
+        let item = json!({"type": "conversation.item.create", "item": {"type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": text}]}});
+        let sends = [
+            (item, "call.text_sent", json!({"chars": chars, "via": "data_channel"})),
+            (
+                json!({"type": "response.create"}),
+                "call.response_requested",
+                json!({"via": "data_channel"}),
+            ),
+        ];
+        for (event, row, fields) in sends {
+            if !events
+                .send_event(event.to_string())
+                .await
+                .map_err(|_| Error::Unavailable)?
+            {
+                return Err(Error::Unavailable);
+            }
+            self.note_turn(row, fields)?;
+        }
+        Ok(())
+    }
+
     fn note_turn(&mut self, event: &str, fields: serde_json::Value) -> Result<(), Error> {
         self.setup_trace
             .as_mut()
@@ -147,20 +173,77 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     }
 }
 
+pub(crate) trait RetainedCall: crate::bridge_voice::VoicePort {
+    fn refresh_wake_time(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> impl std::future::Future<Output = Result<(), Error>>;
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> RetainedCall
+    for super::MediaCall<'_, R, W, P>
+{
+    async fn refresh_wake_time(
+        &mut self,
+        deadline: Instant,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<(), Error> {
+        self.call.refresh_wake_time(deadline, cancelled).await
+    }
+}
+
+impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> crate::bridge_voice::VoicePort
+    for super::MediaCall<'a, R, W, P>
+{
+    fn send(&self, frame: echo_media::PcmFrame) -> Result<(), Error> {
+        Self::send(self, frame)
+    }
+    fn try_send(&self, frame: echo_media::PcmFrame) -> Result<bool, Error> {
+        Self::try_send(self, frame)
+    }
+    fn uplink_ready(&self) -> impl Future<Output = ()> + use<'a, R, W, P> {
+        self.send_ready()
+    }
+    async fn next(&mut self) -> Result<super::MediaEvent, Error> {
+        Self::next(self).await
+    }
+    async fn ready_audio(&mut self) -> Result<Option<echo_media::PcmFrame>, Error> {
+        Self::ready_audio(self).await
+    }
+    fn retire_audio(&mut self) {
+        Self::retire_audio(self);
+    }
+    fn rtp_lost(&self) -> u64 {
+        self.dropped_frames().lost
+    }
+}
+
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
     /// Open the call with a text start's text as the user's turn.
-    pub(crate) fn open_with_text(&mut self, text: &str) {
+    pub fn open_with_text(&mut self, text: &str) {
         self.call.first_text = Some(text.to_owned());
     }
 
-    /// Trace the opened text turn once the call is live.
-    pub(crate) fn text_turn_opened(&mut self) -> Result<(), Error> {
-        self.call.text_turn_opened()
+    /// Trace the opened text turn once the call is live. A realtime (v2) call
+    /// takes the text as the user's item and its reply request on the call's
+    /// own event channel, in that order: Codex's appendText asks for no reply.
+    ///
+    /// # Errors
+    /// No opening text, a trace failure, or an event channel that refuses a send.
+    pub async fn text_turn_opened(&mut self) -> Result<(), Error> {
+        match self.events() {
+            Some(events) => self.call.realtime_text_turn(events.as_ref()).await,
+            None => self.call.text_turn_opened(),
+        }
     }
 
     /// The wake time and, with a screen, what it shows now: quiet context for
     /// the voice on a retained call, whose instructions are from call start.
-    pub(crate) async fn refresh_wake_context(
+    ///
+    /// # Errors
+    /// The app server's refusal, a closed call, the deadline or cancellation.
+    pub async fn refresh_wake_context(
         &mut self,
         screen: Option<&str>,
         deadline: Instant,

@@ -4,6 +4,7 @@ mod call_audio;
 mod call_events;
 mod call_host;
 mod call_media;
+mod call_realtime;
 mod call_text;
 mod call_tools;
 pub use call_audio::{CaptureAudio, ReplyAudio};
@@ -12,8 +13,8 @@ use call_events::live_history;
 pub(crate) use call_events::rpc_error;
 pub(crate) use call_host::{CURATED_APPS, config_edits};
 pub use call_host::{HostOptions, with_host, with_host_options};
-pub(crate) use call_media::RetainedCall;
 pub use call_media::{MediaCall, MediaEvent};
+pub(crate) use call_text::RetainedCall;
 pub(crate) use call_tools::MuseTool;
 pub(crate) use call_tools::SessionWiring;
 pub use call_tools::{SessionCommand, SessionRequest, ToolBudget, ToolSession};
@@ -241,6 +242,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         }
         // The downgrade note is advisory: a trace failure never fails the call.
         let _ = self.record_tier(requested, response.service_tier.as_deref());
+        // Splits the setup window: thread start against the offer and realtime start.
+        if let Some(trace) = &mut self.setup_trace {
+            trace.record("call.thread_started", None, json!({}))?;
+        }
         if options.exec_cwd.is_some() {
             echo_codex::use_external_sandbox(self.io, &thread)
                 .await

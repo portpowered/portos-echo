@@ -38,6 +38,11 @@ impl EventChannel for Events {
             }
         })
     }
+
+    fn recv_event(&self) -> crate::EventRecv {
+        let shared = self.0.clone();
+        Box::pin(async move { shared.remote_events.pop().await })
+    }
 }
 
 /// The answer's `a=max-message-size`, capped at this peer's own limit. Absent
@@ -79,5 +84,18 @@ mod tests {
         assert_eq!(events.send_event("12345678".into()).await, Err(Error::NotConnected));
         peer.shared.close();
         assert_eq!(events.send_event("{}".into()).await, Err(Error::Closed));
+    }
+
+    #[tokio::test]
+    async fn received_events_leave_oldest_first_until_the_peer_ends() {
+        let peer = Peer::controlled();
+        let events = peer.events().unwrap();
+        for event in ["a", "b"] {
+            peer.shared.remote_events.push(event.into());
+        }
+        assert_eq!(events.recv_event().await.as_deref(), Some("a"));
+        assert_eq!(events.recv_event().await.as_deref(), Some("b"));
+        peer.shared.close();
+        assert_eq!(events.recv_event().await, None);
     }
 }
