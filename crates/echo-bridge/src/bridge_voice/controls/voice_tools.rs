@@ -289,9 +289,8 @@ impl Tools {
         Ok(())
     }
 
-    /// Offer this call the screen tools and the built-in echo-screen skill
-    /// only while a page that draws A2UI is attached; a headless screen cannot
-    /// honour them (4.4). Once per call, before its instructions and catalog.
+    /// Offer this call the screen tools and the built-in echo-screen skill only while a page that draws A2UI is
+    /// attached; a headless screen cannot honour them (4.4). Once per call, before its instructions and catalog.
     pub(in crate::bridge_voice) async fn offer_screen(&mut self) {
         self.screen_offered = match &self.a2ui {
             Some(a2ui) => a2ui.attached().await,
