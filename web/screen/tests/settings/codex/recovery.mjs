@@ -6,12 +6,14 @@ import { frame, recoveryActions, recoveryStates } from "../../fixtures.mjs";
 
 const challenge = JSON.parse(recoveryStates[1]);
 
+// The QR first, then the code, the address and the countdown under it; the
+// microphone cue last (owner 2026-12-07).
 async function expectChallenge(page, countdown) {
     assert.deepEqual(await page.locator(".details p").allTextContents(), [
-        "Microphone muted",
         challenge.user_code,
         challenge.verification_uri,
         countdown,
+        "Microphone muted",
     ]);
 }
 
@@ -35,8 +37,8 @@ test("B13: disconnect hides the code until an authoritative snapshot is replayed
     await transition(page, "onopen");
     await emit(page, frame(1, recoveryStates[0]));
     assert.deepEqual(await page.locator(".details p").allTextContents(), [
-        "Microphone muted",
         "Sign in to ChatGPT.",
+        "Microphone muted",
     ]);
     assert.equal(
         await page.getByRole("button", { name: "Sign in to ChatGPT" }).count(),
@@ -51,7 +53,8 @@ test("B14: 960 × 600 recovery has visible keyboard controls, exact actions and 
     await page.clock.setSystemTime(1800000000000);
     await emit(page, frame(1, recoveryStates[1]));
     await expectChallenge(page, "Expires in 5 min");
-    await bounds(page);
+    // The card's compact buttons keep the 44 px touch target.
+    await bounds(page, false, 44);
     for (const [name, key, wire] of [
         ["Cancel", "Enter", recoveryActions[0]],
         ["Get a new code", "Space", recoveryActions[1]],
@@ -94,14 +97,14 @@ test("B14: 960 × 600 recovery has visible keyboard controls, exact actions and 
         ),
     );
     assert.deepEqual(await page.locator(".details p").allTextContents(), [
-        "Microphone muted",
         "Getting a ChatGPT sign-in code…",
+        "Microphone muted",
     ]);
     await emit(page, frame(3, recoveryStates[1]));
     await page.clock.runFor(240000);
     assert.deepEqual(await page.locator(".details p").allTextContents(), [
-        "Microphone muted",
         "Expired",
+        "Microphone muted",
     ]);
     assert.equal(await page.getByRole("button", { name: "Cancel" }).count(), 0);
     assert.equal((await calls(page)).length, 2);

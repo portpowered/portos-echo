@@ -194,7 +194,9 @@ export async function pageFor(
 export const emit = (page, wire) =>
     page.evaluate((data) => window.streams[0].onmessage({ data }), wire);
 export const calls = (page) => page.evaluate(() => window.calls);
-export async function bounds(page, scrollText = false) {
+// `target`: the least touch target, in CSS px; a side card's compact buttons
+// keep 44 (ChatGPT's sign-in), the page's own controls 64.
+export async function bounds(page, scrollText = false, target = 64) {
     const { width, height } = page.viewportSize();
     const contrasts = await page.evaluate(() => {
         function luminance(color) {
@@ -269,7 +271,7 @@ export async function bounds(page, scrollText = false) {
             );
         assert.ok(box.scroll <= box.client, JSON.stringify(box));
         if (box.tag === "BUTTON")
-            assert.ok(box.width >= 64 && box.height >= 64);
+            assert.ok(box.width >= target && box.height >= target);
     }
     if (scrollText) {
         const area = await page.locator(".details").boundingBox();
@@ -305,6 +307,6 @@ export async function bounds(page, scrollText = false) {
         width,
     );
     console.log(
-        `geometry: ${measurements.length} text/control boxes; ${buttons.length} targets >=64px; min contrast ${Math.min(...contrasts).toFixed(2)}:1; viewport ${width}x${height}`,
+        `geometry: ${measurements.length} text/control boxes; ${buttons.length} targets >=${target}px; min contrast ${Math.min(...contrasts).toFixed(2)}:1; viewport ${width}x${height}`,
     );
 }

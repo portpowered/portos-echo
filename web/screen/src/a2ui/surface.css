@@ -5,8 +5,10 @@
    header row, under the gear. On the whole screen the face shrinks to a
    badge in the top-left corner. A picture, video or map takes the whole
    screen instead (the last rules). The pack's colours arrive as the A2UI
-   custom properties on .pack-surface; text is at least 20 px, titles 28 px. */
-.pack-surface {
+   custom properties on .pack-surface; text is at least 20 px, titles 28 px.
+   ChatGPT's sign-in card (page.ts, screen.css) wears the same look. */
+.pack-surface,
+.signin-card {
     --a2ui-color-background: #101827;
     --a2ui-color-on-background: #eef3ff;
     --a2ui-color-surface: color-mix(
@@ -233,6 +235,12 @@
    row. */
 .pack-surface[data-placed="side"] {
     padding-top: 52px;
+}
+/* ChatGPT's sign-in card has no close button, so no header row: a side
+   card's 12 px padding all round (screen.css draws its parts). */
+.signin-card {
+    gap: 12px;
+    padding: 12px;
 }
 .pack-surface[data-placed="side"] > .surface-close {
     top: 4px;
