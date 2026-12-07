@@ -28,7 +28,7 @@ answers = queue.Queue()
 turn_input, turn_output = socket.socketpair()
 output_lock = threading.Lock()
 observed = {'calls': [], 'sidebands': [], 'external': 0}
-sent = {'types': [], 'outputs': [], 'handback': False, 'runner': []}
+sent = {'types': [], 'outputs': [], 'texts': [], 'handback': False, 'runner': []}
 
 
 def emit(value):
@@ -107,7 +107,9 @@ def spoken(connection, value):
     sent['types'].append(kind + (':' + item['type'] if 'type' in item else ''))
     if kind == 'conversation.item.create' and item.get('type') == 'function_call_output':
         sent['outputs'].append(item['call_id'])
-    if kind == 'conversation.item.create' and any(REPLY in part.get('text', '') for part in item.get('content', [])):
+    texts = [part.get('text', '') for part in item.get('content', [])]
+    sent['texts'] += texts
+    if kind == 'conversation.item.create' and any(REPLY in text for text in texts):
         sent['handback'] = True
     if kind == 'response.create':
         text = REPLY if sent['handback'] else 'no handback'

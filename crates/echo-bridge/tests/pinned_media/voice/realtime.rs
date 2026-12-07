@@ -45,9 +45,9 @@ async fn journey() {
     let (seen, (mut remote, echoed)) = tokio::join!(client, remote);
     remote.close();
     assert!((4..=8).contains(&echoed), "remote echoed {echoed} packets");
-    check_events(&seen);
     input.write_all(b"{\"snapshot\":true}\n").await.unwrap();
     let observed: Value = serde_json::from_str(&output.next_line().await.unwrap().unwrap()).unwrap();
+    check_events(&seen, &observed);
     check_provider(&observed);
     drop(input);
     assert!(provider.wait().await.unwrap().success());
@@ -159,16 +159,16 @@ async fn conversation<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWrite 
     seen
 }
 
-fn check_events(seen: &[Value]) {
+fn check_events(seen: &[Value], observed: &Value) {
     let position = |want: &Value| seen.iter().position(|value| value == want);
     let speech = position(&json!("speech_started"));
     let heard = position(&json!(["user", REQUEST, true]));
     let tool = position(&json!(["tool", "realtime_probe", {"text":"vision"}]));
     let reply = position(&json!(["reply", REPLY]));
-    assert!(speech.is_some() && heard.is_some(), "{seen:?}");
-    assert!(tool.is_some() && reply.is_some() && tool < reply, "{seen:?}");
+    assert!(speech.is_some() && heard.is_some(), "{seen:?} {observed}");
+    assert!(tool.is_some() && reply.is_some() && tool < reply, "{seen:?} {observed}");
     let tools = seen.iter().filter(|value| value[0] == "tool").count();
-    assert_eq!(tools, 1, "{seen:?}");
+    assert_eq!(tools, 1, "{seen:?} {observed}");
 }
 
 /// The call the pinned server created, and what it sent on the sideband.
