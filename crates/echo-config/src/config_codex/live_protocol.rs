@@ -11,6 +11,17 @@ pub enum LiveProtocol {
     Realtime,
 }
 
+impl LiveProtocol {
+    /// The TOML spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Realtime => "realtime",
+        }
+    }
+}
+
 /// The `realtime` protocol's model when `live.realtime_model` is absent.
 pub const REALTIME_MODEL: &str = "gpt-realtime-2.1";
 /// The `realtime` protocol's voice when `live.realtime_voice` is absent.

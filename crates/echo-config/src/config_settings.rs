@@ -2,10 +2,13 @@
 use crate::{BridgeConfig, ConfigError, DelegateSpeed, McpAuth, SettingsEndpoint, WebSearch, config_decode::Fields};
 #[path = "config_settings/settings_connections.rs"]
 mod settings_connections;
+#[path = "config_settings/settings_live.rs"]
+mod settings_live;
 #[path = "config_settings/settings_screen.rs"]
 mod settings_screen;
 #[path = "config_settings/settings_validate.rs"]
 mod settings_validate;
+pub use settings_live::SettingsLive;
 pub use settings_screen::SettingsScreen;
 use settings_validate::{home_tools, single_server};
 use std::{collections::BTreeMap, io::Read, path::Path};
@@ -24,6 +27,7 @@ pub struct SettingsOverlay {
     options: SettingsOptions,
     endpoint: SettingsEndpoint,
     screen: SettingsScreen,
+    live: SettingsLive,
     /// `None` keeps the stored list in a merge; `Some(vec![])` clears it.
     connections: Option<Vec<crate::SettingsConnection>>,
 }
@@ -79,6 +83,7 @@ impl SettingsOverlay {
             options: SettingsOptions::default(),
             endpoint: SettingsEndpoint::default(),
             screen: SettingsScreen::default(),
+            live: SettingsLive::default(),
             connections: None,
         }
     }
@@ -101,6 +106,12 @@ impl SettingsOverlay {
         self
     }
 
+    #[must_use]
+    pub fn with_live(mut self, live: SettingsLive) -> Self {
+        self.live = live;
+        self
+    }
+
     /// Whether the overlay manages Port OS permissions in this generation.
     #[must_use]
     pub fn manages_portos(&self) -> bool {
@@ -120,12 +131,11 @@ impl SettingsOverlay {
     /// Earlier Settings saved the realtime voice there; the account's voice
     /// applies now (owner, 2026-12-04), and the next save leaves it out.
     fn decode_stored(input: &str) -> Result<(Self, bool), ConfigError> {
-        let table =
-            toml::de::DeTable::parse(input).map_err(|_| ConfigError::new("settings.toml", "invalid TOML syntax"))?;
-        let value = toml::de::DeValue::Table(table.into_inner());
+        let (live, value) = SettingsLive::split_stored(input)?;
         let mut fields = Fields::new(value, "config")?;
         let mut result = Self {
             screen_pack: fields.optional("screen_pack")?,
+            live: SettingsLive::decode(live)?,
             ..Self::default()
         };
         let mut stored_voice = false;
@@ -209,6 +219,7 @@ impl SettingsOverlay {
         self.options.apply_to(&mut config)?;
         self.endpoint.apply_to(&mut config.portos_endpoint);
         self.screen.apply_to(&mut config.screen);
+        self.live.apply_to(&mut config);
         crate::config_validate::validate(&config)?;
         crate::resolve_connections(self, settings_connections::portos_name(base))?;
         Ok(config)
@@ -226,6 +237,7 @@ impl SettingsOverlay {
             options: self.options.merge(&patch.options),
             endpoint: self.endpoint.merge(&patch.endpoint),
             screen: self.screen.merge(&patch.screen),
+            live: self.live.merge(&patch.live),
             connections: patch.connections.clone().or_else(|| self.connections.clone()),
         }
     }
@@ -265,6 +277,7 @@ impl SettingsOverlay {
         self.options.encode(&mut tables)?;
         self.endpoint.encode(&mut tables);
         self.screen.encode(&mut tables);
+        self.live.encode(&mut tables);
         let mut root: BTreeMap<&str, toml::Value> = tables
             .into_iter()
             .map(|(key, table)| {

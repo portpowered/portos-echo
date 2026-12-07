@@ -30,7 +30,9 @@ pub use config_endpoint::{PORTOS_API_BASE, PORTOS_GATEWAY_URL, PortosEndpoint, S
 pub use config_maps::{MapsConfig, MapsKey, ROUTES_URL};
 pub use config_muse::MuseConfig;
 pub use config_screen::ScreenPackDownload;
-pub use config_settings::{EffectiveConfig, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools};
+pub use config_settings::{
+    EffectiveConfig, SettingsLive, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools,
+};
 pub use config_voice::VoiceConfig;
 
 #[cfg(test)]

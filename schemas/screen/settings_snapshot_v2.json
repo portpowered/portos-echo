@@ -143,6 +143,39 @@
         "relink_for_scope"
       ]
     },
+    "LiveProtocolV2": {
+      "description": "`live` is GPT-Live in the `ChatGPT` account's voice; `realtime` is the\nRealtime API, which camera vision needs.",
+      "type": "string",
+      "enum": [
+        "live",
+        "realtime"
+      ]
+    },
+    "LiveValuesV2": {
+      "description": "The accepted voice model. A GPT-Live call ignores the realtime model, voice\nand camera view.",
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/$defs/LiveProtocolV2"
+        },
+        "realtime_model": {
+          "type": "string"
+        },
+        "realtime_voice": {
+          "type": "string"
+        },
+        "vision_stream": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "realtime_model",
+        "realtime_voice",
+        "vision_stream"
+      ]
+    },
     "MuseProbeReasonV2": {
       "type": "string",
       "enum": [
@@ -384,6 +417,9 @@
         },
         "home": {
           "$ref": "#/$defs/HomeSettingsV2"
+        },
+        "live": {
+          "$ref": "#/$defs/LiveValuesV2"
         },
         "screen": {
           "$ref": "#/$defs/ScreenValuesV2"

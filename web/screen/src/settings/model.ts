@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*_v{1,2}.json by tools/screen-schema.mjs.
-// Schema SHA-256: 4a88fceba47df9f637aa4a371a796fdf493b18f55b4a2344a40a5c6f00f3ee68
+// Schema SHA-256: 78dbc025c2c7a00fdc44598b575918995db76978e7bc05c614289990485a0f3e
 export type AgentValuesV1 = {
     daily_request_cap: DailyCapV1;
     max_tool_calls: number;
@@ -65,6 +65,13 @@ export type HomeSettingsV2 = { agent_tools: Array<HomeToolGroupV2> };
 export type HomeToolGroupV2 = "notes" | "prompts";
 export type LinkStatusV2 =
     "unconfigured" | "link_required" | "linked" | "relink_for_scope";
+export type LiveProtocolV2 = "live" | "realtime";
+export type LiveValuesV2 = {
+    protocol: LiveProtocolV2;
+    realtime_model: string;
+    realtime_voice: string;
+    vision_stream: boolean;
+};
 export type MuseProbeReasonV2 =
     | "unconfigured"
     | "invalid_configuration"
@@ -134,6 +141,7 @@ export type SettingsValuesV2 = {
     codex: CodexValuesV2;
     agent: AgentValuesV2;
     home?: HomeSettingsV2;
+    live?: LiveValuesV2;
     screen?: ScreenValuesV2;
 };
 export type SettingsVersionV2 = 2;
@@ -162,6 +170,12 @@ export type CodexPatchV2 = {
     voice?: string;
     web_search?: WebSearchV2;
 };
+export type LivePatchV2 = {
+    protocol?: LiveProtocolV2;
+    realtime_model?: string;
+    realtime_voice?: string;
+    vision_stream?: boolean;
+};
 export type MusePatchV2 = {
     ca?: string;
     clear?: true;
@@ -183,6 +197,7 @@ export type SettingsFieldsV2 = {
     agent?: AgentPatchV2;
     codex?: CodexPatchV2;
     home?: HomeSettingsV2;
+    live?: LivePatchV2;
     muse?: MusePatchV2;
     portos?: PortosPermissionsPatchV2;
     screen?: ScreenPatchV2;

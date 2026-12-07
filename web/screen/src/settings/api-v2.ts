@@ -168,6 +168,7 @@ export const groups = ["notes", "prompts"] as const;
 // so Settings offers only the prompt tools.
 export const shownGroups = ["prompts"] as const;
 export const readingModes = ["auto", "off"] as const;
+export const protocols = ["live", "realtime"] as const;
 
 function decodeV2(value: unknown): SnapshotV2 {
     const data = record(value);
@@ -175,7 +176,11 @@ function decodeV2(value: unknown): SnapshotV2 {
     const codex = record(settings.codex);
     const agent = record(settings.agent);
     assertShape(data, [...snapshotKeys, "portos"], ["muse"]);
-    assertShape(settings, ["voice", "codex", "agent"], ["home", "screen"]);
+    assertShape(
+        settings,
+        ["voice", "codex", "agent"],
+        ["home", "screen", "live"],
+    );
     assertShape(codex, [
         "voice",
         "delegate_model",
@@ -205,6 +210,22 @@ function decodeV2(value: unknown): SnapshotV2 {
             typeof screen.captions !== "boolean" ||
             typeof screen.clock !== "boolean" ||
             !readingModes.some((mode) => mode === screen.caption_readings)
+        )
+            invalid();
+    }
+    if ("live" in settings) {
+        const live = record(settings.live);
+        assertShape(live, [
+            "protocol",
+            "realtime_model",
+            "realtime_voice",
+            "vision_stream",
+        ]);
+        if (
+            !protocols.some((protocol) => protocol === live.protocol) ||
+            typeof live.realtime_model !== "string" ||
+            typeof live.realtime_voice !== "string" ||
+            typeof live.vision_stream !== "boolean"
         )
             invalid();
     }

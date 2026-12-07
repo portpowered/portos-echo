@@ -11,6 +11,8 @@ use std::{cell::Cell, fs, time::Duration};
 
 const TOKEN: &str = "synthetic-service-pair";
 
+#[path = "settings_service_tests/live.rs"]
+mod live;
 #[cfg(unix)]
 #[path = "settings_service_tests/muse.rs"]
 mod muse;
