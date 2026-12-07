@@ -241,8 +241,6 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 - **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) on the supported Athena firmware.
 - **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
-- **Remote volume.** Port OS volume and mute commands are acknowledged, but the current hassmic firmware does not
-  apply or report the change, so the acknowledgement carries `NOT_SUPPORTED`.
 - **Snapshots need the shutter open.** With the camera shutter closed, snapshots are refused (`SHUTTERED`).
 - **Transcripts stay on the Echo.** Audio and text still pass through OpenAI to run the conversation.
 - **Early software.** Tested on one Echo Show 8.

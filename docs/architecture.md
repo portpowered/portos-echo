@@ -336,7 +336,7 @@ changes:
 | `facial-expression` | Faces the active screen pack draws (with a screen) |
 | `generative-ui` | Show, update and read A2UI surfaces without a voice turn (with a screen) |
 | `snapshot` | One JPEG while the camera shutter is open (`SHUTTERED` otherwise) |
-| `speaker` | Volume and mute (acknowledged `NOT_SUPPORTED` until the satellite applies them) |
+| `speaker` | `set-volume`, `adjust-volume`, `set-mute`: the satellite applies them and reports volume and mute back |
 | `connectivity` | Declared, with no messages |
 
 Each command is answered with its interface's response carrying the frame's correlation token; state goes out as
