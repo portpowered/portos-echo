@@ -17,6 +17,15 @@ fn selected_request_envelopes_have_exact_names_and_explicit_v3() -> Result<(), B
             "includeStartupContext": false, "clientManagedHandoffs": false
         })
     );
+    let start = wire::RealtimeStart::realtime("thread-local", "v=0\r\n", "gpt-realtime-2.1", "marin");
+    assert_eq!(
+        serde_json::to_string(&start)?,
+        concat!(
+            r#"{"threadId":"thread-local","outputModality":"audio","transport":{"type":"webrtc","sdp":"v=0\r\n"},"#,
+            r#""version":"v2","model":"gpt-realtime-2.1","voice":"marin","#,
+            r#""includeStartupContext":false,"clientManagedHandoffs":false}"#
+        )
+    );
     assert_eq!(
         wire::initialize_params(),
         json!({

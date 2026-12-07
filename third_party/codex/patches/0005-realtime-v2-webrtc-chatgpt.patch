@@ -1,0 +1,194 @@
+Why: owner decision 2026-12-06 (streaming vision on gpt-realtime-2.1). The
+bridge's call must run on the standard Realtime API (Codex "v2") so the Echo
+camera can add image items to the live conversation; GPT-Live (v3) takes no
+images. Codex refuses v2 over WebRTC and creates every WebRTC call on the
+ChatGPT backend route, which has no v2 shape. With this patch a v2 WebRTC call
+is created on the Platform route (`{sideband base}/realtime/calls`, default
+https://api.openai.com/v1, API multipart shape, no quicksilver intent) with the
+same signed-in credentials as the sideband, and the sideband joins it at
+`/realtime?call_id=`. The start request may name the v2 output voice; the v2
+sideband no longer sends a session.update that would reset it. Items that
+carry `input_image` content are not relayed to the app server: another client
+adds them and they are not this session's to echo. A v2 handoff's output
+is no longer dropped as stale when its turn completes before the realtime
+task sends it; only another active handoff makes it stale. v1 and v3
+behave as before. Applied by `prepare_source.py --embed` to the pinned release's
+embedded source only.
+
+diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
+--- a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
++++ b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
+@@ -350,6 +350,9 @@ pub struct ThreadRealtimeStartParams {
+     /// Overrides the configured realtime model for this session only.
+     #[ts(optional = nullable)]
+     pub model: Option<String>,
++    /// Selects the realtime v2 output voice for this session only.
++    #[ts(optional = nullable)]
++    pub voice: Option<codex_protocol::protocol::RealtimeVoice>,
+     /// Selects text or audio output for the realtime session.
+     pub output_modality: RealtimeOutputModality,
+     /// Set to false to start without Codex's startup context. Omitted or null includes it.
+diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
+--- a/codex-rs/app-server/src/request_processors/turn_processor.rs
++++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
+@@ -1421,6 +1421,7 @@ impl TurnRequestProcessor {
+                 codex_response_handoff_channel_prefixes: params
+                     .codex_response_handoff_channel_prefixes,
+                 model: params.model,
++                voice: params.voice,
+                 output_modality: params.output_modality,
+                 include_startup_context: params
+                     .include_startup_context
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_call.rs b/codex-rs/codex-api/src/endpoint/realtime_call.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_call.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_call.rs
+@@ -136,7 +136,9 @@ impl<T: HttpTransport> RealtimeCallClient<T> {
+         // WebRTC can begin inference as soon as the peer connection comes up, so the initial
+         // session payload is sent with call creation. Legacy sidebands still send session.update
+         // after joining; Frameless sidebands attach to the session that is already running.
+-        validate_avas_session_config(&session_config)?;
++        if self.uses_backend_request_shape() {
++            validate_avas_session_config(&session_config)?;
++        }
+         let event_parser = session_config.event_parser;
+         let path = self.path_for_session(event_parser);
+         let mut session = realtime_session_json(session_config)?;
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
+@@ -1145,8 +1145,9 @@ impl RealtimeWebsocketClient {
+         );
+         let initialize_session = match session_initialization {
+             RealtimeSessionInitialization::NewSession => true,
++            // A v2 call carries its whole session from creation; an update would reset the voice.
+             RealtimeSessionInitialization::LegacyWebrtcSideband => {
+-                config.event_parser != RealtimeEventParser::FramelessBidi
++                config.event_parser == RealtimeEventParser::V1
+             }
+             RealtimeSessionInitialization::ExistingCall => false,
+         };
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
+@@ -146,6 +146,9 @@ pub fn session_update_session_json(config: RealtimeSessionConfig) -> JsonResult<
+             };
+             session.id = config.session_id;
+             session.model = config.model;
++            if let (Some(voice), Some(output)) = (config.voice, session.audio.output.as_mut()) {
++                output.voice = voice;
++            }
+             to_value(session)
+         }
+         RealtimeWireAdapter::FramelessBidi => Ok(frameless_session_json(
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
+@@ -40,6 +40,7 @@ pub struct RealtimeSessionConfig {
+     pub initial_items: Vec<ConversationTextParams>,
+     pub delegation_ack_filler: Option<bool>,
+     pub model: Option<String>,
++    pub voice: Option<RealtimeVoice>,
+     pub session_id: Option<String>,
+     pub event_parser: RealtimeEventParser,
+     pub session_mode: RealtimeSessionMode,
+diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs
+--- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs
++++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs
+@@ -54,8 +54,14 @@ pub(super) fn parse_realtime_event_v2(payload: &str) -> Option<RealtimeEvent> {
+                     .map(str::to_string),
+             },
+         )),
++        // Items another client added with images are not this session's to relay.
+         "conversation.item.added" | "conversation.item.created" => parsed
+             .get("item")
++            .filter(|item| {
++                !item["content"]
++                    .as_array()
++                    .is_some_and(|parts| parts.iter().any(|part| part["type"] == "input_image"))
++            })
+             .cloned()
+             .map(RealtimeEvent::ConversationItemAdded),
+         "conversation.item.done" => parse_conversation_item_done_event(&parsed),
+diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/realtime_conversation.rs
+--- a/codex-rs/core/src/realtime_conversation.rs
++++ b/codex-rs/core/src/realtime_conversation.rs
+@@ -1811,9 +1811,21 @@ async fn prepare_realtime_start(
+         ConversationStartTransport::Webrtc { .. }
+         | ConversationStartTransport::ExistingCall { .. } => RealtimeWsVersion::V1,
+     });
++    // A v2 WebRTC call is created on the Platform route at the sideband's API base.
++    let realtime_call_api_provider = if version == RealtimeWsVersion::V2
++        && matches!(transport, ConversationStartTransport::Webrtc { .. })
++    {
++        let mut api_provider = provider.to_api_provider(Some(AuthMode::ApiKey))?;
++        api_provider.base_url = realtime_sideband_base_url
++            .clone()
++            .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
++        Some(api_provider)
++    } else {
++        realtime_call_api_provider
++    };
+     match &transport {
+         ConversationStartTransport::Webrtc { .. } => {
+-            validate_avas_webrtc_start(version, config.realtime.session_type)?;
++            validate_avas_webrtc_start(config.realtime.session_type)?;
+         }
+         ConversationStartTransport::ExistingCall { .. } => {
+             if version == RealtimeWsVersion::V2 {
+@@ -1933,15 +1945,7 @@ async fn prepare_realtime_start(
+     })
+ }
+ 
+-fn validate_avas_webrtc_start(
+-    version: RealtimeWsVersion,
+-    session_type: RealtimeWsMode,
+-) -> CodexResult<()> {
+-    if version == RealtimeWsVersion::V2 {
+-        return Err(CodexErr::InvalidRequest(
+-            "AVAS realtime calls require realtime v1 or v3".to_string(),
+-        ));
+-    }
++fn validate_avas_webrtc_start(session_type: RealtimeWsMode) -> CodexResult<()> {
+     if session_type != RealtimeWsMode::Conversational {
+         return Err(CodexErr::InvalidRequest(
+             "AVAS realtime calls require conversational realtime".to_string(),
+@@ -2053,6 +2057,7 @@ pub(crate) async fn build_realtime_session_config(
+         initial_items: params.initial_items.clone(),
+         delegation_ack_filler: params.delegation_ack_filler,
+         model,
++        voice: params.voice,
+         session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
+             match &params.transport {
+                 Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
+@@ -3430,13 +3435,13 @@ async fn handle_handoff_output(
+                 text,
+                 phase: _,
+             } => {
++                // The handoff's output is queued before its completion, which
++                // clears the active handoff before this task drains the queue:
++                // only another active handoff makes the output stale.
+                 let active_handoff = handoff_state.stream.lock().await.active_handoff.clone();
+-                match active_handoff {
+-                    Some(active_handoff) if active_handoff == handoff_id => {}
+-                    Some(_) | None => {
+-                        debug!("dropping stale realtime handoff progress update");
+-                        return Ok(());
+-                    }
++                if active_handoff.is_some_and(|active_handoff| active_handoff != handoff_id) {
++                    debug!("dropping stale realtime handoff progress update");
++                    return Ok(());
+                 }
+                 writer
+                     .send_conversation_item_create(text, ConversationTextRole::User)
+diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
+--- a/codex-rs/protocol/src/protocol.rs
++++ b/codex-rs/protocol/src/protocol.rs
+@@ -208,6 +208,8 @@ pub struct ConversationStartParams {
+     pub codex_response_handoff_channel_prefixes: Option<BTreeMap<String, Vec<String>>>,
+     /// Overrides the configured realtime model for this session only.
+     pub model: Option<String>,
++    /// Selects the realtime v2 output voice for this session only.
++    pub voice: Option<RealtimeVoice>,
+     /// Selects whether the realtime session should produce text or audio output.
+     pub output_modality: RealtimeOutputModality,
+     /// Whether to append Codex's startup context to the realtime backend prompt.

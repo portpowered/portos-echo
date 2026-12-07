@@ -41,7 +41,10 @@ PRIVATE_PATH = re.compile(r'(?P<key>\bpath\s*=\s*)"(?P<path>[^"\n]+)"')
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 PATCHES = Path(__file__).resolve().parent / "patches"
 # Applied to the embedded source only, in order.
-EMBEDDED_PATCHES = ("0004-direct-web-run-literature-search.patch",)
+EMBEDDED_PATCHES = (
+    "0004-direct-web-run-literature-search.patch",
+    "0005-realtime-v2-webrtc-chatgpt.patch",
+)
 
 
 class PrepareError(Exception):

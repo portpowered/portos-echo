@@ -595,6 +595,9 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
 | `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
+| `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model` and `realtime_voice`, which streaming vision needs. See [call protocol](#call-protocol). | restart / no |
+| `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. | restart / no |
+| `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). | restart / no |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
 | `voice.session_listen_enabled` | Boolean, default true; keep listening after reply. | boundary / yes |
 | `voice.session_listen_seconds` | Integer 3–300, default 15; listening window. Must not exceed session_max_seconds. | boundary / yes |
@@ -758,6 +761,25 @@ left the bridge named no voice. `voice_settings.read` records `outcome` (`ok` wi
 `outcome`, the chosen `voice` name and, when it failed, the `reason`. Neither records an account id or token.
 `settings.voice_removed` records, once and with no value, that boot removed a stored `codex.voice` from
 `settings.toml`.
+
+### Call protocol
+
+`[live] protocol = "realtime"` runs the call on the Realtime API (Codex realtime v2) instead of GPT-Live (v3),
+with `realtime_model` (default `gpt-realtime-2.1`) and `realtime_voice` (default `marin`). The call still goes
+through the embedded app server and the bridge's own WebRTC peer. Patch 0005 makes the pinned app server create
+a v2 WebRTC call on the Platform route (`/v1/realtime/calls` with the API's multipart body, then the
+`/v1/realtime?call_id=` sideband) with the session's sign-in, in both `live.mode`s. Delegation, tool calls,
+barge-in, `end_session` and close work as on GPT-Live. Differences:
+
+- The voice is `realtime_voice`, not the account's; `call.realtime_start_sent` records `voice_source` as
+  `"config"` and `protocol` as `"realtime"`.
+- A v2 call takes no initial items. The Live prompt is the session's instructions, and a Port OS text start's
+  text is appended as the user's item (`call.text_sent` `via` `append_text`); the pin requests no reply to it.
+- Server voice activity detection interrupts the reply on its own, and its speech start also reaches the
+  bridge's one-cut-per-turn rule.
+- Image items another client adds to the conversation (streaming vision) are not relayed by the app server.
+
+Change the keys in `bridge.toml` and restart the bridge.
 
 ## Private trace files
 

@@ -256,3 +256,60 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
         assert_apps_traced(traced.path(), signed_in);
     }
 }
+
+/// `live.protocol = "realtime"` starts a Realtime API (v2) call with the
+/// configured model and voice and no initial items; the call reports it.
+#[tokio::test(start_paused = true)]
+async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
+    let root = tempfile::tempdir().unwrap();
+    let text = EXAMPLE.replace(
+        "mode = \"chatgpt\"",
+        "mode = \"api_key\"\nprotocol = \"realtime\"\nrealtime_voice = \"cedar\"",
+    );
+    let config = echo_config::BridgeConfig::from_toml_str(&text).unwrap();
+    let (mut io, mut server) = fixture();
+    let client = async {
+        let mut call = Call::new(&mut io);
+        call.setup_trace = Some(crate::bridge_trace::Trace::open(&root.path().join("trace"), "api_key").unwrap());
+        assert_eq!(call.protocol(), echo_config::LiveProtocol::Live);
+        let options = Options {
+            connections: Some(&config),
+            ..options()
+        };
+        assert_eq!(options.protocol(), echo_config::LiveProtocol::Realtime);
+        call.start(&options, vec![], "fixture-offer", deadline()).await.unwrap();
+        call.protocol()
+    };
+    let remote = async {
+        rendered(&mut server).await;
+        thread(&mut server).await;
+        let request = read(&mut server).await;
+        notification(
+            &mut server,
+            "thread/realtime/sdp",
+            json!({"threadId":"thread-1","sdp":"fixture-answer"}),
+        )
+        .await;
+        write(&mut server, json!({"id":request["id"],"result":{}})).await;
+        request
+    };
+    let (protocol, request) = tokio::join!(client, remote);
+    assert_eq!(protocol, echo_config::LiveProtocol::Realtime);
+    assert_eq!(request["method"], "thread/realtime/start");
+    assert_eq!(
+        request["params"],
+        json!({
+            "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
+            "version":"v2","model":"gpt-realtime-2.1","voice":"cedar",
+            "includeStartupContext":false,"clientManagedHandoffs":false,"prompt":"Live prompt"
+        })
+    );
+    let sent: Vec<Value> = std::fs::read_to_string(root.path().join("trace"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == "call.realtime_start_sent")
+        .map(|row| json!([row["voice_source"], row["protocol"]]))
+        .collect();
+    assert_eq!(sent, [json!(["config", "realtime"])]);
+}

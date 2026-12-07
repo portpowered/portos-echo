@@ -182,6 +182,13 @@ fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
         credential_file: f.required("credential_file")?,
         voice: f.optional("voice")?,
         session_idle_seconds: f.optional("session_idle_seconds")?.unwrap_or(120),
+        protocol: f.optional("protocol")?.unwrap_or_default(),
+        realtime_model: f
+            .optional("realtime_model")?
+            .unwrap_or_else(|| crate::REALTIME_MODEL.into()),
+        realtime_voice: f
+            .optional("realtime_voice")?
+            .unwrap_or_else(|| crate::REALTIME_VOICE.into()),
     };
     f.finish()?;
     Ok(result)
