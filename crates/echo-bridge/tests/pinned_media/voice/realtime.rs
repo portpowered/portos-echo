@@ -10,7 +10,9 @@
 //!   MCP connection's tool and the bridge's own tool, and its answer, which
 //!   holds both results, is spoken back;
 //! - the reply's end waits for the server's `output_audio_buffer.stopped`,
-//!   and the event channel's `speech_stopped` reaches the call's events.
+//!   and the event channel's `speech_started` and `speech_stopped` reach the
+//!   call's events; the sideband's relayed speech start is dropped, so the
+//!   user's turn starts once.
 use super::*;
 use echo_codex::{
     DynamicTool,
@@ -28,7 +30,8 @@ const SCREEN: &str = "the clock";
 /// What the test tells the fake Realtime peer to do.
 #[derive(Debug, PartialEq)]
 enum Remote {
-    /// The user's turn: the transcript on the sideband, speech end on the channel.
+    /// The user's turn: speech start on the channel, the transcript (and a
+    /// relayed speech start) on the sideband, speech end on the channel.
     Turn,
     /// The reply's audio started and stopped.
     Spoken,
@@ -236,6 +239,8 @@ fn check_events(seen: &[Value], observed: &Value) {
     let reply = position(&json!(["reply", REPLY]));
     assert!(speech.is_some() && heard.is_some(), "{seen:?} {observed}");
     assert!(position(&json!("speech_stopped")).is_some(), "{seen:?} {observed}");
+    let starts = seen.iter().filter(|value| **value == json!("speech_started")).count();
+    assert_eq!(starts, 1, "{seen:?} {observed}");
     assert!(tool.is_some() && reply.is_some() && tool < reply, "{seen:?} {observed}");
     let tools = seen.iter().filter(|value| value[0] == "tool").count();
     assert_eq!(tools, 1, "{seen:?} {observed}");
@@ -329,6 +334,8 @@ async fn remote(
 async fn act(command: Option<Remote>, input: &mut ChildStdin, peer: &mut LivePeer, stopped: &AtomicBool) -> bool {
     match command {
         Some(Remote::Turn) => {
+            let speech = r#"{"type":"input_audio_buffer.speech_started","item_id":"item_user"}"#;
+            peer.send_text(speech).await.unwrap();
             input.write_all(b"{\"transcripts\":true}\n").await.unwrap();
             let speech = r#"{"type":"input_audio_buffer.speech_stopped","item_id":"item_user"}"#;
             peer.send_text(speech).await.unwrap();

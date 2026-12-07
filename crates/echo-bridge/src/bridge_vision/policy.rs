@@ -41,10 +41,14 @@ pub(super) enum Skip {
 }
 
 /// The frames the conversation holds, oldest first, and those still to delete.
+/// A frame's item number is its sequence in the stream plus the stream's
+/// base, so the streams of one call's runs never reuse an item id.
 pub(super) struct Policy {
     keep: usize,
     max_message: usize,
     last: Option<Arc<Frame>>,
+    base: u64,
+    top: Option<u64>,
     kept: VecDeque<u64>,
     stale: VecDeque<u64>,
 }
@@ -55,14 +59,26 @@ impl Policy {
             keep: keep.max(1),
             max_message,
             last: None,
+            base: 0,
+            top: None,
             kept: VecDeque::new(),
             stale: VecDeque::new(),
         }
     }
 
-    /// Whether a frame was sent yet.
+    /// Whether a frame of this stream was sent yet.
     pub(super) fn started(&self) -> bool {
         self.last.is_some()
+    }
+
+    /// A new stream: its numbers start past every item sent before it.
+    pub(super) fn restart(&mut self) {
+        self.last = None;
+        self.base = self.top.map_or(0, |top| top.saturating_add(1));
+    }
+
+    fn number(&self, frame: &Frame) -> u64 {
+        self.base.saturating_add(frame.seq)
     }
 
     /// The item to send for the newest frame, or why to skip it.
@@ -74,7 +90,7 @@ impl Policy {
         {
             return Err(Skip::Unchanged);
         }
-        let item = item(frame.seq, &frame.jpeg);
+        let item = item(self.number(frame), &frame.jpeg);
         if item.len() > self.max_message {
             return Err(Skip::Oversize);
         }
@@ -83,7 +99,9 @@ impl Policy {
 
     /// Record a sent frame; frames beyond the newest `keep` become stale.
     pub(super) fn sent(&mut self, frame: Arc<Frame>) {
-        self.kept.push_back(frame.seq);
+        let number = self.number(&frame);
+        self.top = Some(self.top.map_or(number, |top| top.max(number)));
+        self.kept.push_back(number);
         self.last = Some(frame);
         while self.kept.len() > self.keep {
             if let Some(old) = self.kept.pop_front() {

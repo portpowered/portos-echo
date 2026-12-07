@@ -90,16 +90,16 @@ async fn reply_end_waits_for_the_server_audio_and_its_tail() {
 
 /// The user's speech, the next reply or the call's close releases a held end at
 /// once; with no audio reported the end waits only briefly; a v3 call never holds.
+/// The user's speech start is the channel's: the sideband's copy is dropped.
 #[tokio::test(start_paused = true)]
 async fn speech_next_reply_or_silence_release_the_end() {
     let (mut call, _tx) = realtime();
     let now = Instant::now();
     assert!(call.control(done(), now).is_empty());
     assert_eq!(call.due(), Some(now + START_WAIT));
-    assert_eq!(
-        names(call.control(Event::SpeechStarted, now)),
-        ["reply_done", "speech_started"]
-    );
+    assert!(call.control(Event::SpeechStarted, now).is_empty(), "relayed copy");
+    let speech = Some(server("input_audio_buffer.speech_started"));
+    assert_eq!(names(call.server_event(speech, now)), ["reply_done", "speech_started"]);
     assert!(call.control(done(), now).is_empty());
     let delta = Event::Transcript {
         role: "assistant".into(),
@@ -122,4 +122,38 @@ async fn speech_next_reply_or_silence_release_the_end() {
     let mut live = Realtime::default();
     assert_eq!(names(live.control(done(), now)), ["reply_done"]);
     assert_eq!(names(live.control(turn(), now)), ["turn_started"]);
+    assert_eq!(names(live.control(Event::SpeechStarted, now)), ["speech_started"]);
+}
+
+/// An 18 s reply, longer than `MAX_HOLD`: audible audio the server still
+/// sends keeps its end waiting; then the stop and the tail end it. Silence
+/// and the tail's own frames move nothing. A barge releases it at once.
+#[tokio::test(start_paused = true)]
+async fn a_reply_longer_than_the_cap_plays_whole() {
+    let (mut call, tx) = realtime();
+    let (audible, silent) = ([2_000_i16; 320], [0_i16; 320]);
+    let begun = Instant::now();
+    tx.send(server("output_audio_buffer.started")).unwrap();
+    assert!(call.control(done(), begun).is_empty());
+    let last = begun + Duration::from_secs(18);
+    for second in 1..=18 {
+        let at = begun + Duration::from_secs(second);
+        assert!(call.release_due(at).is_empty(), "released at {second} s");
+        call.audio(&audible, at);
+        call.audio(&silent, at + MS);
+    }
+    assert_eq!(call.due(), Some(last + AUDIO_GAP));
+    let stopped = last + 100 * MS;
+    call.server_event(Some(server("output_audio_buffer.stopped")), stopped);
+    call.audio(&audible, stopped + MS);
+    assert_eq!(call.due(), Some(stopped + AUDIO_TAIL));
+    assert_eq!(names(call.release_due(stopped + AUDIO_TAIL)), ["reply_done"]);
+    // The user talks over the next long reply: its end goes at once, then the speech.
+    call.server_event(Some(server("output_audio_buffer.started")), last + 2 * AUDIO_GAP);
+    assert!(call.control(done(), last + 2 * AUDIO_GAP).is_empty());
+    let speech = Some(server("input_audio_buffer.speech_started"));
+    assert_eq!(
+        names(call.server_event(speech, last + 3 * AUDIO_GAP)),
+        ["reply_done", "speech_started"]
+    );
 }

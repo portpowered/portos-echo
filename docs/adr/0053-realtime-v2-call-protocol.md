@@ -46,8 +46,13 @@ release that moves its context stops preparation.
 Consequences: a `realtime` call speaks in `realtime_voice`, not the ChatGPT account's voice. A text start's text
 goes on the call's own `oai-events` channel as a user item, followed by `response.create`, so the voice answers it
 (Codex's appendText asks for no reply). Server voice activity detection interrupts replies itself. The bridge also
-reads that channel: `input_audio_buffer.speech_stopped` becomes the call's speech end, and a reply ends only after
-`output_audio_buffer.stopped` and a short tail (the transcript's end can arrive about 400 ms before the audio's).
+reads that channel: `input_audio_buffer.speech_started` and `.speech_stopped` become the call's speech start and
+end, and the sideband's relayed speech start is dropped, so a user turn starts once. That start takes the same
+barge-in path as a V3 call's sign: one cut per user turn, and the bridge drops its queued reply audio at once. A
+reply ends only after `output_audio_buffer.stopped` and a short tail (the transcript's end can arrive about 400 ms,
+or on a long reply many seconds, before the audio's). Its end waits at most 10 s for that report, and 2 s past the
+last audible frame while the server still sends the reply. The camera view streams only while a run is open: a
+call kept for `live.session_idle_seconds` between wakes has no stream, and the next run starts a new one.
 A wake's context refresh reaches the voice as a system item (patch 0005); the Realtime API refuses the developer role
 with an error that ends the call.
 

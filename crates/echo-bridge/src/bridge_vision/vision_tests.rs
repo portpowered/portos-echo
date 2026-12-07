@@ -176,7 +176,7 @@ async fn t1_vision_follows_speech_rates_and_keeps_the_newest_three() {
     let directory = tempfile::tempdir().unwrap();
     let trace = Trace::open(&directory.path().join("trace"), "api_key").unwrap();
     let (source, channel) = (Source::new(), Channel::new(65_536));
-    let (speech, heard) = watch::channel(false);
+    let (speech, heard) = watch::channel(Look::Listening);
     let start = Instant::now();
     source.push(1);
     let view = spawn(source.clone(), config(), (channel.clone(), heard), Some(trace));
@@ -185,7 +185,7 @@ async fn t1_vision_follows_speech_rates_and_keeps_the_newest_three() {
         let at = start + Duration::from_millis(50) + Duration::from_millis(100) * step;
         if step == 100 || step == 145 {
             sleep_until(at - Duration::from_millis(50)).await;
-            speech.send_replace(step == 100);
+            speech.send_replace(if step == 100 { Look::Speaking } else { Look::Listening });
         }
         sleep_until(at).await;
         source.push(u64::from(step) + 2);
@@ -241,7 +241,7 @@ async fn t1_vision_stops_on_send_failure_stream_end_and_a_small_channel() {
     let view = spawn(
         source.clone(),
         config(),
-        (channel.clone(), watch::channel(false).1),
+        (channel.clone(), watch::channel(Look::Listening).1),
         trace(),
     );
     assert!(view.ended().await);
@@ -251,7 +251,7 @@ async fn t1_vision_stops_on_send_failure_stream_end_and_a_small_channel() {
     let view = spawn(
         source.clone(),
         config(),
-        (Channel::new(65_536), watch::channel(false).1),
+        (Channel::new(65_536), watch::channel(Look::Listening).1),
         trace(),
     );
     source.ended.send_replace(Some(StreamEnd::Shuttered));
@@ -261,7 +261,7 @@ async fn t1_vision_stops_on_send_failure_stream_end_and_a_small_channel() {
     let view = spawn(
         source.clone(),
         config(),
-        (Channel::new(4_000), watch::channel(false).1),
+        (Channel::new(4_000), watch::channel(Look::Listening).1),
         trace(),
     );
     assert!(view.ended().await);
@@ -309,6 +309,7 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
     speech_scope(async {
         let begun = Instant::now();
         let at = |ms| sleep_until(begun + Duration::from_millis(ms));
+        run(true);
         let view = start(Some(&own), Some(events), Some(Trace::open(&path, "api_key").unwrap())).unwrap();
         at(10).await;
         // Sent at once (10 ms); speech moves the next send to 1020 ms, then every second.
@@ -338,4 +339,62 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
         &("vision.stream_stopped".into(), json!({"reason": "shutter"}))
     );
     assert_eq!(rows.iter().filter(|row| row.0 == "vision.frame_sent").count(), 5);
+}
+
+/// T3: the endpoint camera streams into a call only while one of its runs is
+/// open. A call waiting between wakes keeps no camera on: the run's end stops
+/// the app's stream with no frame after it, even mid-speech. The next run
+/// starts a new stream whose items never reuse an id, and the call's end
+/// between runs writes nothing more.
+#[tokio::test(start_paused = true)]
+async fn t3_vision_streams_only_while_a_run_is_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (own, camera) = own_camera(None);
+    let own = own.with_vision(&config(), true);
+    let channel = Channel::new(65_536);
+    let events: Arc<dyn EventChannel> = channel.clone();
+    let requests = || camera.requests.lock().unwrap().len();
+    speech_scope(async {
+        let begun = Instant::now();
+        let at = |ms| sleep_until(begun + Duration::from_millis(ms));
+        let view = start(Some(&own), Some(events), Some(Trace::open(&path, "api_key").unwrap())).unwrap();
+        speech(true);
+        at(5_000).await;
+        assert_eq!(requests(), 0, "no run yet: no stream");
+        run(true);
+        at(5_010).await;
+        camera.frame(1, &JPEG);
+        at(5_020).await;
+        speech(true);
+        camera.frame(2, &[0xFF, 0xD8, 2, 0xD9]);
+        at(6_100).await;
+        run(false);
+        at(6_110).await;
+        camera.frame(3, &[0xFF, 0xD8, 3, 0xD9]);
+        at(70_000).await;
+        assert_eq!((requests(), camera.stops()), (1, 1), "the run's end stopped the stream");
+        run(true);
+        at(70_010).await;
+        // The new stream counts from 1 again.
+        camera.frame(1, &[0xFF, 0xD8, 4, 0xD9]);
+        at(70_020).await;
+        run(false);
+        at(70_030).await;
+        view.finish().await;
+    })
+    .await;
+    assert_eq!(ids(&channel.sent()), ["vis_1", "vis_2", "vis_4"]);
+    assert_eq!(camera.stops(), 2);
+    let rows: Vec<_> = rows(&path)
+        .into_iter()
+        .filter(|row| row.0 != "vision.frame_sent")
+        .map(|row| (row.0, row.1["reason"].clone()))
+        .collect();
+    let stopped = |reason: &str| ("vision.stream_stopped".to_owned(), json!(reason));
+    let started = ("vision.stream_started".to_owned(), Value::Null);
+    assert_eq!(
+        rows,
+        [started.clone(), stopped("run_ended"), started, stopped("run_ended")]
+    );
 }

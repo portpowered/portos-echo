@@ -2,8 +2,9 @@
 //! items over the call's `oai-events` channel, with older frames deleted.
 //!
 //! The model bills every image still in the conversation on each reply, so
-//! only the newest few stay. A frame never reaches a trace: only its sequence,
-//! size and dimensions do.
+//! only the newest few stay. The camera streams only while a run of the call
+//! is open: a call kept between wakes keeps no camera on and sends nothing.
+//! A frame never reaches a trace: only its sequence, size and dimensions do.
 mod policy;
 
 use crate::{
@@ -27,18 +28,48 @@ use tokio::{
 /// The app stops a stream by itself after this long; calls end well before.
 const MAX_STREAM: Duration = Duration::from_secs(3_600);
 
+/// What a call's camera view follows: no run open, or the user quiet or
+/// speaking in the open run.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Look {
+    /// Between runs: no stream, so no camera.
+    #[default]
+    Idle,
+    Listening,
+    Speaking,
+}
+
 tokio::task_local! {
-    static SPEECH: watch::Sender<bool>;
+    static LOOK: watch::Sender<Look>;
 }
 
-/// Run one call with a speech signal its camera view can follow.
+/// Run one call with the signal its camera view follows.
 pub(crate) async fn speech_scope<F: Future>(call: F) -> F::Output {
-    SPEECH.scope(watch::channel(false).0, call).await
+    LOOK.scope(watch::channel(Look::Idle).0, call).await
 }
 
-/// The user started (`true`) or stopped speaking in the current call.
+/// The user started (`true`) or stopped speaking in the current call's run.
 pub(crate) fn speech(speaking: bool) {
-    let _ = SPEECH.try_with(|signal| signal.send_if_modified(|now| std::mem::replace(now, speaking) != speaking));
+    let look = if speaking { Look::Speaking } else { Look::Listening };
+    set(|now| if now == Look::Idle { now } else { look });
+}
+
+/// A run of the current call opened, or ended: the view streams only in a run.
+pub(crate) fn run(open: bool) {
+    set(|now| match (open, now) {
+        (false, _) => Look::Idle,
+        (true, Look::Idle) => Look::Listening,
+        (true, look) => look,
+    });
+}
+
+fn set(next: impl FnOnce(Look) -> Look) {
+    let _ = LOOK.try_with(|signal| {
+        signal.send_if_modified(|now| {
+            let look = next(*now);
+            std::mem::replace(now, look) != look
+        })
+    });
 }
 
 /// A running camera view; dropping it ends the stream as `call_ended`.
@@ -84,23 +115,24 @@ pub(crate) fn start(
     trace: Option<Trace>,
 ) -> Option<Vision> {
     let (source, config) = own?.vision()?;
-    let speech = SPEECH
+    // Outside a call's scope there are no runs: the view streams at once.
+    let look = LOOK
         .try_with(watch::Sender::subscribe)
-        .unwrap_or_else(|_| watch::channel(false).1);
-    Some(spawn(source, config, (events?, speech), trace))
+        .unwrap_or_else(|_| watch::channel(Look::Listening).1);
+    Some(spawn(source, config, (events?, look), trace))
 }
 
 pub(crate) fn spawn(
     source: Arc<dyn FrameSource>,
     config: VisionConfig,
-    (events, speech): (Arc<dyn EventChannel>, watch::Receiver<bool>),
+    (events, look): (Arc<dyn EventChannel>, watch::Receiver<Look>),
     trace: Option<Trace>,
 ) -> Vision {
     let (stop, stopped) = oneshot::channel();
     let view = View {
         config,
         events,
-        speech,
+        look,
         trace,
     };
     Vision {
@@ -112,12 +144,12 @@ pub(crate) fn spawn(
 struct View {
     config: VisionConfig,
     events: Arc<dyn EventChannel>,
-    speech: watch::Receiver<bool>,
+    look: watch::Receiver<Look>,
     trace: Option<Trace>,
 }
 
 impl View {
-    async fn run(mut self, source: Arc<dyn FrameSource>, stopped: oneshot::Receiver<()>) {
+    async fn run(mut self, source: Arc<dyn FrameSource>, mut stopped: oneshot::Receiver<()>) {
         let max_message = self.events.max_message();
         let max_bytes = policy::budget(self.config.max_frame_bytes, max_message);
         if max_bytes < policy::MIN_FRAME_BYTES {
@@ -128,38 +160,61 @@ impl View {
             max_bytes,
             max_duration: MAX_STREAM,
         };
-        let feed = match source.start(request) {
-            Ok(feed) => feed,
-            Err(end) => return self.note("vision.stream_stopped", json!({"reason": end.reason()})),
-        };
         let interval_ms = u64::try_from(request.interval.as_millis()).unwrap_or(u64::MAX);
-        self.note(
-            "vision.stream_started",
-            json!({"interval_ms": interval_ms, "max_bytes": max_bytes, "max_message": max_message}),
-        );
-        let reason = self
-            .send(feed, Policy::new(self.config.keep_frames, max_message), stopped)
-            .await;
-        self.note("vision.stream_stopped", json!({ "reason": reason }));
+        let mut policy = Policy::new(self.config.keep_frames, max_message);
+        // Each run streams anew; any other end is the call's last.
+        while self.opened(&mut stopped).await {
+            let feed = match source.start(request) {
+                Ok(feed) => feed,
+                Err(end) => return self.note("vision.stream_stopped", json!({"reason": end.reason()})),
+            };
+            self.note(
+                "vision.stream_started",
+                json!({"interval_ms": interval_ms, "max_bytes": max_bytes, "max_message": max_message}),
+            );
+            policy.restart();
+            let reason = self.send(feed, &mut policy, &mut stopped).await;
+            self.note("vision.stream_stopped", json!({ "reason": reason }));
+            if reason != "run_ended" {
+                return;
+            }
+        }
+    }
+
+    /// Wait for a run to open; false once the call ends first.
+    async fn opened(&mut self, stopped: &mut oneshot::Receiver<()>) -> bool {
+        loop {
+            if *self.look.borrow_and_update() != Look::Idle {
+                return true;
+            }
+            tokio::select! {
+                biased;
+                _ = &mut *stopped => return false,
+                changed = self.look.changed() => if changed.is_err() {
+                    return false;
+                },
+            }
+        }
     }
 
     /// Send the newest frame at the speech-dependent rate until the stream,
-    /// the channel or the call ends; then the feed drops and the app stops.
+    /// the channel, the run or the call ends; then the feed drops and the app
+    /// stops.
     async fn send(
         &mut self,
         mut feed: FrameFeed,
-        mut policy: Policy,
-        mut stopped: oneshot::Receiver<()>,
+        policy: &mut Policy,
+        stopped: &mut oneshot::Receiver<()>,
     ) -> &'static str {
         let mut next = Instant::now();
-        let mut speech_open = true;
+        let mut look_open = true;
         loop {
             if let Some(end) = *feed.ended.borrow_and_update() {
                 return end.reason();
             }
             tokio::select! {
                 biased;
-                _ = &mut stopped => return "call_ended",
+                _ = &mut *stopped => return "call_ended",
                 changed = feed.ended.changed() => {
                     if changed.is_err() && feed.ended.borrow().is_none() {
                         return "camera_unavailable";
@@ -172,15 +227,18 @@ impl View {
                     }
                     next = Instant::now();
                 }
-                changed = self.speech.changed(), if speech_open => {
-                    speech_open = changed.is_ok();
+                changed = self.look.changed(), if look_open => {
+                    look_open = changed.is_ok();
+                    if *self.look.borrow() == Look::Idle {
+                        return "run_ended";
+                    }
                     // A faster rate takes effect at once, a slower one after the next send.
                     next = next.min(Instant::now() + self.interval());
                 }
                 () = sleep_until(next) => {
                     next = Instant::now() + self.interval();
                     let frame = feed.frames.borrow().clone();
-                    if let Err(reason) = self.tick(&mut policy, frame).await {
+                    if let Err(reason) = self.tick(policy, frame).await {
                         return reason;
                     }
                 }
@@ -189,7 +247,7 @@ impl View {
     }
 
     fn interval(&self) -> Duration {
-        if *self.speech.borrow() {
+        if *self.look.borrow() == Look::Speaking {
             self.config.speaking_interval
         } else {
             self.config.idle_interval

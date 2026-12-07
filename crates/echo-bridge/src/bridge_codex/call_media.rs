@@ -318,7 +318,12 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             }
             match result?.into_parts() {
                 (Some(event), None) => self.early.extend(self.realtime.control(event, Instant::now())),
-                (control, audio) => return self.accept_media(MediaEvent { control, audio }).await,
+                (control, audio) => {
+                    if let Some(frame) = &audio {
+                        self.realtime.audio(frame, Instant::now());
+                    }
+                    return self.accept_media(MediaEvent { control, audio }).await;
+                }
             }
         }
     }

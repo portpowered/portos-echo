@@ -4,12 +4,16 @@
 //! - the reply's end (`ReplyDone`, from the transcript) waits until the server
 //!   has sent the reply's audio (`output_audio_buffer.stopped` or `.cleared`)
 //!   and a short tail has arrived, so every audible frame still plays;
-//! - `input_audio_buffer.speech_stopped` becomes `SpeechStopped`.
+//! - `input_audio_buffer.speech_started` and `.speech_stopped` become
+//!   `SpeechStarted` and `SpeechStopped`. The channel is the call's own report
+//!   of the user's speech, so the sideband's relayed speech start is dropped:
+//!   one start per user turn, and the earliest.
 //!
 //! A held end keeps the events behind it in order; a user's speech, a new
 //! reply or the call's end releases it at once. A v3 call has no reader here.
 use super::Event;
-use echo_media::{EventChannel, EventRecv};
+use crate::bridge_runtime::bridge_pacing::QUIET;
+use echo_media::{EventChannel, EventRecv, PcmFrame};
 use std::{collections::VecDeque, sync::Arc, task::Poll, time::Duration};
 use tokio::time::Instant;
 
@@ -20,6 +24,9 @@ pub(super) const START_WAIT: Duration = Duration::from_millis(500);
 /// The longest a reply's end waits for its audio to end; the server reports
 /// the end of every reply's audio, so this only bounds a lost report.
 pub(super) const MAX_HOLD: Duration = Duration::from_secs(10);
+/// While the server still sends the reply, a held end also waits this long
+/// past its last audible frame: a reply longer than `MAX_HOLD` plays whole.
+pub(super) const AUDIO_GAP: Duration = Duration::from_secs(2);
 /// Events kept behind a held reply's end before it is released anyway.
 const BEHIND: usize = 32;
 
@@ -92,14 +99,34 @@ impl Realtime {
                     held.until = held.until.min(now + AUDIO_TAIL);
                 }
             }
-            Some("input_audio_buffer.speech_stopped") => return self.control(Event::SpeechStopped, now),
+            Some("input_audio_buffer.speech_started") => return self.order(Event::SpeechStarted, now),
+            Some("input_audio_buffer.speech_stopped") => return self.order(Event::SpeechStopped, now),
             _ => {}
         }
         VecDeque::new()
     }
 
-    /// One call event, in order: what to deliver now, oldest first.
+    /// One reply frame arrived: audible audio the server still sends keeps a
+    /// held end waiting, however long the reply.
+    pub(super) fn audio(&mut self, frame: &PcmFrame, now: Instant) {
+        if let Some(held) = &mut self.held
+            && self.playing
+            && frame.iter().any(|sample| sample.unsigned_abs() > QUIET)
+        {
+            held.until = held.until.max(now + AUDIO_GAP);
+        }
+    }
+
+    /// One call event, in order: what to deliver now, oldest first. The
+    /// sideband's speech start is the channel's, relayed later: dropped.
     pub(super) fn control(&mut self, event: Event, now: Instant) -> VecDeque<Event> {
+        if matches!(event, Event::SpeechStarted) && self.events.is_some() {
+            return VecDeque::new();
+        }
+        self.order(event, now)
+    }
+
+    fn order(&mut self, event: Event, now: Instant) -> VecDeque<Event> {
         if let Some(held) = &mut self.held {
             let releases = matches!(event, Event::SpeechStarted | Event::Closed | Event::ReplyDone { .. })
                 || matches!(&event, Event::Transcript { role, done: false, .. } if role == "assistant")
