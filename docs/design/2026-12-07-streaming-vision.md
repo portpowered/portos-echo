@@ -10,7 +10,7 @@ status: implemented behind `[live] protocol = "realtime"` and `[vision] stream =
 Owner (2026-12-06): the agent should see what the Echo's camera sees during a call, as a stream rather than a
 snapshot it asks for, and "we're fine if it changes the requirements for now". This lifts the earlier non-goal of
 no continuous watching while a call streams. The camera rules stay as they are: the shutter wins, frames are never
-stored, traced or logged, and nothing streams outside a live call.
+stored, traced or logged, and nothing streams outside a run on a live call.
 
 ## What the model can take
 
@@ -40,8 +40,8 @@ probe"):
   `live.realtime_voice` (default `marin`). Everything else of the call (apps, MCP servers, the bridge's tools, the
   background agent hand-off, prompts, captions, barge-in) is the same as on a `live` call. Owner requirement
   (2026-12-07): the agent keeps every app and MCP tool it had before.
-- `[vision] stream = true` starts `bridge_vision` once the call is live, only on a realtime call and only when the
-  camera is paired and not shuttered. It captures 640x480 JPEG frames (quality, then size, stepped down to fit
+- `[vision] stream = true` starts `bridge_vision` while a run is open on a live realtime call (the call itself may
+  stay open idle between wakes; frames do not), and only when the camera is paired and not shuttered. It captures 640x480 JPEG frames (quality, then size, stepped down to fit
   `max_frame_bytes`, under the channel's max message size) at `fps_speaking` (1.0) while the user speaks and
   `fps_idle` (0.33) otherwise, skips a frame identical to the last, and deletes all but the newest `keep_frames`
   (3) so each reply bills at most three images. A still capture pauses the stream.
