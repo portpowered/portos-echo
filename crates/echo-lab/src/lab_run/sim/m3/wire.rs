@@ -113,11 +113,25 @@ impl Ledger {
                 {
                     self.after_stop += event.payload.len();
                 }
+                // Counted as evidence only: the relay's clock runs at the
+                // harness's pace, so the 200 ms send window is a device verdict.
                 if phase == 0 && self.cancel.is_some_and(|at| at.elapsed() >= Duration::from_millis(200)) {
                     self.after_window += event.payload.len();
                 }
             }
             _ => (),
+        }
+        Ok(())
+    }
+
+    /// Old reply PCM after its stop or flush fails at once, whatever the pace.
+    /// PCM past the send window is wall time of local fakes, never a verdict.
+    pub(super) fn late_reply(&self) -> Result<(), String> {
+        if self.after_stop != 0 {
+            return Err(format!(
+                "M3 old reply: expected bytes after stop=0, observed {}",
+                self.after_stop
+            ));
         }
         Ok(())
     }
@@ -165,12 +179,7 @@ impl Relay {
             if let Some(error) = state.failure {
                 return Err(error);
             }
-            if state.after_window != 0 || state.after_stop != 0 {
-                return Err(format!(
-                    "M3 old reply: expected bytes after cancel window=0/stop=0, observed {}/{}",
-                    state.after_window, state.after_stop
-                ));
-            }
+            state.late_reply()?;
             if property(&state) {
                 return Ok(state);
             }
@@ -287,7 +296,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn exact_inflight_window_and_stopped_reply_reject_additional_pcm() {
+    async fn send_window_is_counted_as_evidence_and_stopped_reply_rejects_additional_pcm() {
         let mut state = Ledger {
             cancel: Some(Instant::now()),
             ..Ledger::default()
@@ -299,9 +308,15 @@ mod tests {
         tokio::time::advance(Duration::from_micros(1)).await;
         state.reply(&event("audio-chunk", 960)).unwrap();
         assert_eq!(state.after_window, 960);
+        // A slow runner's late send is evidence; only PCM after the stop fails.
+        assert_eq!(state.late_reply(), Ok(()));
         state.reply(&event("audio-stop", 0)).unwrap();
         state.reply(&event("audio-chunk", 960)).unwrap();
         assert_eq!(state.after_stop, 960);
+        assert_eq!(
+            state.late_reply(),
+            Err("M3 old reply: expected bytes after stop=0, observed 960".into())
+        );
         state.reply(&event("audio-start", 0)).unwrap();
         state.reply(&event("audio-chunk", 960)).unwrap();
         assert_eq!(state.bytes, [2880, 960]);

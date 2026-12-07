@@ -171,6 +171,10 @@ impl<'a> M3<'a> {
                     phrases,
                 )
             }
+            // Both ceilings are held on real time by the device (T5). In the sim
+            // they bound wall time of local fakes and the native host at the
+            // harness's pace, so the steps check the samples and their order
+            // and keep the measured values in the `m3.duplex` evidence.
             Step::Budget(name, value) if name == "reply_send_window_ms" && value.to_bits() == 200.0_f64.to_bits() => {
                 Ok(())
             }
