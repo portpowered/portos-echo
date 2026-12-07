@@ -14,21 +14,31 @@ import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Authenticated HTTP is owned by the Activity, separately from the WebView. */
+/**
+ * Authenticated HTTP is owned by the Activity, separately from the WebView.
+ *
+ * <p>One still and one stream at a time. A still that arrives while the stream runs pauses it: the
+ * stream's capture is closed so the still can open the camera, and the stream resumes with its
+ * remaining duration and its next sequence number once the still's result is sent or cancelled.
+ */
 final class NativeCameraClient implements AutoCloseable {
     private final CameraPairing pairing;
     private final StillCapture camera;
+    private final StreamCapture streams;
     private final ExecutorService results = Executors.newSingleThreadExecutor();
     private final Thread listener = new Thread(this::listen, "echo-camera-stream");
     private HttpURLConnection stream;
     private HttpURLConnection upload;
+    private HttpURLConnection frameUpload;
     private Active active;
     private Active reporting;
+    private Streaming streaming;
     private boolean closed;
 
-    NativeCameraClient(CameraPairing pairing, StillCapture camera) {
+    NativeCameraClient(CameraPairing pairing, StillCapture camera, StreamCapture streams) {
         this.pairing = pairing;
         this.camera = camera;
+        this.streams = streams;
     }
 
     void start() {
@@ -82,6 +92,10 @@ final class NativeCameraClient implements AutoCloseable {
                 CameraWire.Frame frame = stream.next(input);
                 if ("cancel".equals(frame.event)) {
                     cancel(frame.id);
+                } else if ("stream".equals(frame.event)) {
+                    stream(wire, frame);
+                } else if ("stream_stop".equals(frame.event)) {
+                    stopStream(frame.id);
                 } else {
                     capture(wire, frame);
                 }
@@ -93,6 +107,7 @@ final class NativeCameraClient implements AutoCloseable {
         if (closed || stream == null || active != null) throw new IOException();
         Active request = new Active(frame.id, stream);
         active = request;
+        pauseStream();
         request.capture = camera.start(frame.camera, frame.remaining, result -> completed(wire, request, result));
     }
 
@@ -156,6 +171,118 @@ final class NativeCameraClient implements AutoCloseable {
         if (reporting == request) reporting = null;
         if (upload == connection) upload = null;
         if (connection != null) connection.disconnect();
+        resumeStream();
+    }
+
+    private synchronized void stream(CameraWire wire, CameraWire.Frame frame) throws IOException {
+        if (closed || stream == null || streaming != null) throw new IOException();
+        streaming = new Streaming(wire, frame, stream, millis());
+        resumeStream();
+    }
+
+    private void pauseStream() {
+        Streaming current = streaming;
+        if (current != null && current.capture != null) {
+            current.capture.close();
+            current.capture = null;
+        }
+    }
+
+    /** Start or resume the stream unless a still owns the camera. */
+    private void resumeStream() {
+        Streaming current = streaming;
+        if (closed || current == null || current.capture != null || current.owner != stream || active != null
+                || reporting != null) return;
+        long remaining = current.deadline - millis();
+        if (remaining <= 0) {
+            streamEnded(current, StillCapture.Failure.TIMEOUT);
+            return;
+        }
+        StreamCapture.Request request = new StreamCapture.Request(current.interval, current.maxBytes, remaining);
+        current.capture = streams.start(current.camera, request, new StreamCapture.Sink() {
+            @Override public void frame(StreamCapture.Frame frame) {
+                frameReady(current, frame);
+            }
+
+            @Override public void ended(StillCapture.Failure failure) {
+                streamEnded(current, failure);
+            }
+        });
+    }
+
+    /** The newest frame goes out when no upload is in flight; otherwise it is dropped. */
+    private synchronized void frameReady(Streaming current, StreamCapture.Frame frame) {
+        if (closed || streaming != current || current.capture == null || current.uploading) return;
+        current.uploading = true;
+        long seq = ++current.seq;
+        results.execute(() -> sendFrame(current, seq, frame, null));
+    }
+
+    private synchronized void streamEnded(Streaming current, StillCapture.Failure failure) {
+        if (closed || streaming != current) return;
+        streaming = null;
+        current.capture = null;
+        long seq = ++current.seq;
+        results.execute(() -> sendFrame(current, seq, null, failure));
+    }
+
+    private void sendFrame(Streaming current, long seq, StreamCapture.Frame frame, StillCapture.Failure failure) {
+        HttpURLConnection connection = null;
+        try {
+            boolean jpeg = frame != null;
+            byte[] bytes = jpeg ? frame.jpeg
+                    : ("{\"error\":\"" + failure.wire + "\"}").getBytes(StandardCharsets.UTF_8);
+            String content = jpeg ? "image/jpeg" : "application/json";
+            String width = jpeg ? Integer.toString(frame.width) : "";
+            String height = jpeg ? Integer.toString(frame.height) : "";
+            String sampled = jpeg ? Long.toString(frame.sampledAt) : "";
+            connection = open("/camera/v1/frames/" + current.id);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(bytes.length);
+            connection.setRequestProperty("Content-Type", content);
+            connection.setRequestProperty(CameraWire.NONCE, current.wire.nonce);
+            connection.setRequestProperty(CameraWire.PROOF,
+                    current.wire.frame(current.id, seq, content, width, height, sampled, bytes));
+            connection.setRequestProperty("X-Echo-Camera-Seq", Long.toString(seq));
+            if (jpeg) {
+                connection.setRequestProperty("X-Echo-Camera-Width", width);
+                connection.setRequestProperty("X-Echo-Camera-Height", height);
+                connection.setRequestProperty("X-Echo-Camera-Sampled-At-Ms", sampled);
+            }
+            synchronized (this) {
+                if (closed || stream != current.owner || (jpeg && streaming != current)) return;
+                frameUpload = connection;
+            }
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(bytes);
+            }
+            // 409: the bridge no longer wants this stream.
+            if (connection.getResponseCode() == 409) stopStream(current.id);
+        } catch (IOException | GeneralSecurityException ignored) {
+            // A lost frame is replaced by the next; the owner handles disconnect.
+        } finally {
+            finishFrame(current, connection);
+        }
+    }
+
+    private synchronized void finishFrame(Streaming current, HttpURLConnection connection) {
+        current.uploading = false;
+        if (frameUpload == connection) frameUpload = null;
+        if (connection != null) connection.disconnect();
+    }
+
+    private synchronized void stopStream(String id) {
+        Streaming current = streaming;
+        if (current == null || (id != null && !id.equals(current.id))) return;
+        streaming = null;
+        if (current.capture != null) current.capture.close();
+        current.capture = null;
+        if (frameUpload != null) frameUpload.disconnect();
+    }
+
+    private static long millis() {
+        return System.nanoTime() / 1000000L;
     }
 
     private synchronized void cancel(String id) {
@@ -170,11 +297,13 @@ final class NativeCameraClient implements AutoCloseable {
             request.cancelled = true;
             if (request.capture != null) request.capture.close();
         }
+        resumeStream();
     }
 
     private synchronized void clear(HttpURLConnection connection) {
         if (stream == connection) {
             stream = null;
+            stopStream(null);
             cancel(null);
         }
         connection.disconnect();
@@ -182,10 +311,35 @@ final class NativeCameraClient implements AutoCloseable {
 
     @Override public synchronized void close() {
         closed = true;
+        stopStream(null);
         cancel(null);
         if (stream != null) clear(stream);
         results.shutdownNow();
         listener.interrupt();
+    }
+
+    private static final class Streaming {
+        final String id;
+        final String camera;
+        final CameraWire wire;
+        final HttpURLConnection owner;
+        final int interval;
+        final int maxBytes;
+        final long deadline;
+        /** The running capture; null while a still has paused the stream. */
+        StillCapture.Cancel capture;
+        long seq;
+        boolean uploading;
+
+        Streaming(CameraWire wire, CameraWire.Frame frame, HttpURLConnection owner, long now) {
+            this.id = frame.id;
+            this.camera = frame.camera;
+            this.wire = wire;
+            this.owner = owner;
+            this.interval = frame.interval;
+            this.maxBytes = frame.maxBytes;
+            this.deadline = now + frame.maxMs;
+        }
     }
 
     private static final class Active {

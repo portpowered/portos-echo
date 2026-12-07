@@ -6,7 +6,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -24,6 +26,8 @@ final class CameraWire {
     private static final Pattern FIELD = Pattern.compile(
             "\\s*\"([A-Za-z]+)\"\\s*:\\s*(?:\"((?:[^\"\\\\\\x00-\\x1f]|\\\\[\"\\\\/bfnrt]|\\\\u[0-9a-fA-F]{4})*)\"|([0-9]+))\\s*([,}])");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
+    /** The only keys whose values are JSON numbers; every other value is a string. */
+    private static final List<String> NUMBERS = Arrays.asList("remainingMs", "intervalMs", "maxBytes", "maxMs");
 
     final String nonce;
     private final SecretKeySpec key;
@@ -56,6 +60,13 @@ final class CameraWire {
                 : sign("app", "result", id, contentType, width, height, sampledAt, digest, capture));
     }
 
+    /** One stream frame or, with "application/json" and empty fields, the stream's end report. */
+    String frame(String id, long seq, String contentType, String width, String height, String sampledAt, byte[] body)
+            throws GeneralSecurityException {
+        return hex(sign("app", "frame", id, Long.toString(seq), contentType, width, height, sampledAt,
+                hex(digest(body))));
+    }
+
     final class Stream {
         private final Set<String> seen = new HashSet<>();
         private boolean ready;
@@ -66,7 +77,8 @@ final class CameraWire {
                 if (!"ready".equals(checked.event)) throw new IOException();
                 ready = true;
             } else if ("ready".equals(checked.event)
-                    || ("capture".equals(checked.event) && (seen.size() == 256 || !seen.add(checked.id)))) {
+                    || (("capture".equals(checked.event) || "stream".equals(checked.event))
+                            && (seen.size() == 256 || !seen.add(checked.id)))) {
                 throw new IOException();
             }
             return checked;
@@ -108,20 +120,32 @@ final class CameraWire {
         throw new IOException();
     }
 
-    private static Frame decode(String event, String data) throws IOException {
+    /** Package-visible for the JVM bounds checks; only signed events reach it otherwise. */
+    static Frame decode(String event, String data) throws IOException {
         Map<String, String> fields = object(data);
         if ("ready".equals(event) && fields.isEmpty()) return new Frame(event, null, null, 0);
-        String id = fields.get("captureId");
+        String id = fields.get(event.startsWith("stream") ? "streamId" : "captureId");
         if (id == null || !ID.matcher(id).matches()) throw new IOException();
-        if ("cancel".equals(event) && fields.size() == 1) return new Frame(event, id, null, 0);
-        if (!"capture".equals(event) || fields.size() != 3) throw new IOException();
+        if (("cancel".equals(event) || "stream_stop".equals(event)) && fields.size() == 1) {
+            return new Frame(event, id, null, 0);
+        }
         String camera = fields.get("cameraId");
-        String remaining = fields.get("remainingMs");
-        if (camera == null || camera.trim().isEmpty() || camera.codePoints().anyMatch(Character::isISOControl)
-                || remaining == null || !remaining.matches("[1-9][0-9]{0,3}")) throw new IOException();
-        int milliseconds = Integer.parseInt(remaining);
-        if (milliseconds > 3000) throw new IOException();
-        return new Frame(event, id, camera, milliseconds);
+        if (camera == null || camera.trim().isEmpty() || camera.codePoints().anyMatch(Character::isISOControl)) {
+            throw new IOException();
+        }
+        if ("stream".equals(event) && fields.size() == 5) {
+            return new Frame(event, id, camera, 0, bounded(fields.get("intervalMs"), 100, 60000),
+                    bounded(fields.get("maxBytes"), 4096, MAX_JPEG), bounded(fields.get("maxMs"), 1000, 3600000));
+        }
+        if (!"capture".equals(event) || fields.size() != 3) throw new IOException();
+        return new Frame(event, id, camera, bounded(fields.get("remainingMs"), 1, 3000));
+    }
+
+    private static int bounded(String text, int min, int max) throws IOException {
+        if (text == null || !text.matches("[1-9][0-9]{0,8}")) throw new IOException();
+        int value = Integer.parseInt(text);
+        if (value < min || value > max) throw new IOException();
+        return value;
     }
 
     private static Map<String, String> object(String data) throws IOException {
@@ -133,7 +157,7 @@ final class CameraWire {
         while (field.region(offset, data.length()).lookingAt()) {
             String key = field.group(1);
             String value = field.group(2);
-            if ("remainingMs".equals(key) ? value != null : value == null) throw new IOException();
+            if (NUMBERS.contains(key) ? value != null : value == null) throw new IOException();
             if (fields.put(key, value == null ? field.group(3) : unescape(value)) != null) throw new IOException();
             offset = field.end();
             if ("}".equals(field.group(4)) && offset == data.length()) return fields;
@@ -182,12 +206,23 @@ final class CameraWire {
         final String id;
         final String camera;
         final int remaining;
+        /** A stream's capture interval, JPEG byte budget and maximum duration, in ms and bytes. */
+        final int interval;
+        final int maxBytes;
+        final int maxMs;
 
         Frame(String event, String id, String camera, int remaining) {
+            this(event, id, camera, remaining, 0, 0, 0);
+        }
+
+        Frame(String event, String id, String camera, int remaining, int interval, int maxBytes, int maxMs) {
             this.event = event;
             this.id = id;
             this.camera = camera;
             this.remaining = remaining;
+            this.interval = interval;
+            this.maxBytes = maxBytes;
+            this.maxMs = maxMs;
         }
     }
 }

@@ -1,0 +1,279 @@
+package org.portos.echoscreen;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+/** The camera stream: fit to budget, ticks, max duration, stall, failures, cancellation and release order. */
+public final class StreamCaptureTest {
+    private static final List<String> RELEASED = Arrays.asList("session", "device", "preview");
+
+    private static void check(boolean condition) {
+        if (!condition) throw new AssertionError("native camera stream policy differs");
+    }
+
+    public static void main(String[] args) {
+        fit();
+        ticks();
+        expiry();
+        failures();
+        cancellation();
+        System.out.println("stream capture JVM: 4:3 fit steps quality then size, newest frame per tick, max duration,"
+                + " stall=" + StreamCapture.Repeating.STALL + "ms, typed failures, release session>device>preview");
+    }
+
+    /** Quality steps down before size; the next frame starts one step above the last fit. */
+    private static void fit() {
+        List<String> tried = new ArrayList<>();
+        StreamCapture.Encoder encoder = (width, height, quality) -> {
+            tried.add(width + "x" + height + "@" + quality);
+            return new byte[width * height * quality / 400];
+        };
+        StreamCapture.Fit fit = new StreamCapture.Fit(49152);
+        StreamCapture.Frame first = fit.frame(encoder, 125);
+        check(first.width == 640 && first.height == 480 && first.jpeg.length == 38400 && first.sampledAt == 125);
+        check(tried.equals(Arrays.asList("640x480@80", "640x480@65", "640x480@50")));
+        tried.clear();
+        check(fit.frame(encoder, 126).jpeg.length == 38400);
+        check(tried.equals(Arrays.asList("640x480@65", "640x480@50")));
+
+        tried.clear();
+        StreamCapture.Fit small = new StreamCapture.Fit(10000);
+        StreamCapture.Frame reduced = small.frame(encoder, 125);
+        check(reduced.width == 320 && reduced.height == 240 && reduced.jpeg.length == 9600);
+        check(tried.equals(Arrays.asList("640x480@80", "640x480@65", "640x480@50", "640x480@35", "480x360@50",
+                "320x240@50")));
+        tried.clear();
+        check(new StreamCapture.Fit(4096).frame(encoder, 125) == null && tried.size() == 7);
+        check(new StreamCapture.Fit(49152).frame((width, height, quality) -> null, 125) == null);
+    }
+
+    /** One newest frame per interval goes to the sink; a missing image skips that tick. */
+    private static void ticks() {
+        Fake fake = new Fake();
+        StillCapture.Cancel cancel = fake.start(1000, 60000);
+        check(fake.opens == 1 && fake.closed.isEmpty() && fake.repeats == 0);
+        fake.configure();
+        check(fake.repeats == 1);
+        fake.clock.advance(999);
+        check(fake.grabs == 0);
+        fake.images.add(fake.frame(1));
+        fake.clock.advance(1);
+        fake.clock.advance(1000);
+        fake.images.add(fake.frame(3));
+        fake.clock.advance(1000);
+        check(fake.grabs == 3 && fake.frames.size() == 2 && fake.frames.get(0).sampledAt == 1
+                && fake.frames.get(1).sampledAt == 3 && fake.ended.isEmpty());
+        cancel.close();
+        fake.clock.run();
+        fake.clock.advance(5000);
+        check(fake.closed.equals(RELEASED) && fake.ended.isEmpty() && fake.grabs == 3
+                && fake.clock.delayed.isEmpty());
+    }
+
+    /** The stream ends by itself at its maximum duration, or when no frame arrives for the stall time. */
+    private static void expiry() {
+        Fake fake = new Fake();
+        fake.start(1000, 2500);
+        fake.configure();
+        fake.images.add(fake.frame(1));
+        fake.clock.advance(2499);
+        check(fake.ended.isEmpty() && fake.frames.size() == 1);
+        fake.clock.advance(1);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.TIMEOUT)) && fake.closed.equals(RELEASED)
+                && fake.clock.delayed.isEmpty());
+
+        fake = new Fake();
+        fake.start(1000, 60000);
+        fake.configure();
+        fake.clock.advance(StreamCapture.Repeating.STALL - 1);
+        check(fake.ended.isEmpty() && fake.grabs == 4);
+        fake.clock.advance(1);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.grabs == 5
+                && fake.closed.equals(RELEASED) && fake.clock.delayed.isEmpty());
+
+        fake = new Fake();
+        fake.start(4000, 60000);
+        fake.configure();
+        fake.clock.advance(4000);
+        check(fake.ended.isEmpty());
+        fake.clock.advance(4000);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.grabs == 2);
+    }
+
+    private static void failures() {
+        Fake fake = new Fake();
+        fake.permitted = false;
+        fake.start(1000, 60000);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.PERMISSION)) && fake.opens == 0
+                && fake.closed.isEmpty() && fake.clock.delayed.isEmpty());
+
+        fake = new Fake();
+        fake.start(1000, 60000);
+        fake.deviceFailed.accept(fake.device, StillCapture.Failure.BUSY);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.BUSY))
+                && fake.closed.equals(Arrays.asList("device", "preview")));
+
+        fake = new Fake();
+        fake.start(1000, 60000);
+        fake.deviceReady.accept(fake.device);
+        fake.sessionFailed.accept(fake.session);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.closed.equals(RELEASED));
+
+        fake = new Fake();
+        fake.failRepeat = true;
+        fake.start(1000, 60000);
+        fake.configure();
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.closed.equals(RELEASED)
+                && fake.clock.delayed.isEmpty());
+
+        fake = new Fake();
+        fake.start(1000, 60000);
+        fake.configure();
+        fake.failGrab = true;
+        fake.clock.advance(1000);
+        fake.clock.advance(1000);
+        check(fake.ended.equals(Arrays.asList(StillCapture.Failure.CAMERA)) && fake.grabs == 1
+                && fake.closed.equals(RELEASED));
+    }
+
+    /** A cancelled stream never reports; late acquisitions close on arrival. */
+    private static void cancellation() {
+        Fake fake = new Fake();
+        fake.start(1000, 60000).close();
+        fake.clock.run();
+        check(fake.closed.equals(Arrays.asList("preview")));
+        fake.deviceReady.accept(fake.device);
+        check(fake.closed.equals(Arrays.asList("preview", "device")) && fake.sessionReady == null);
+
+        fake = new Fake();
+        StillCapture.Cancel configuring = fake.start(1000, 60000);
+        fake.deviceReady.accept(fake.device);
+        configuring.close();
+        fake.clock.run();
+        fake.sessionReady.accept(fake.session);
+        check(fake.closed.equals(Arrays.asList("device", "preview", "session")) && fake.repeats == 0
+                && fake.ended.isEmpty() && fake.clock.delayed.isEmpty());
+    }
+
+    private static final class Delayed {
+        final Runnable task;
+        final long at;
+
+        Delayed(Runnable task, long at) {
+            this.task = task;
+            this.at = at;
+        }
+    }
+
+    private static final class Clock implements StillCapture.Scheduler {
+        final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+        final List<Delayed> delayed = new ArrayList<>();
+        long now;
+
+        @Override public long now() { return now; }
+        @Override public void post(Runnable task) { tasks.add(task); }
+        @Override public void postDelayed(Runnable task, long delay) { delayed.add(new Delayed(task, now + delay)); }
+        @Override public void remove(Runnable task) { delayed.removeIf(entry -> entry.task == task); }
+
+        void run() {
+            while (!tasks.isEmpty()) tasks.remove().run();
+        }
+
+        /** Each due task runs at its own time, so a repeating task re-arms from when it ran. */
+        void advance(long elapsed) {
+            long target = now + elapsed;
+            for (;;) {
+                Delayed due = null;
+                for (Delayed entry : delayed) if (entry.at <= target && (due == null || entry.at < due.at)) due = entry;
+                if (due == null) break;
+                delayed.remove(due);
+                now = Math.max(now, due.at);
+                due.task.run();
+                run();
+            }
+            now = target;
+            run();
+        }
+    }
+
+    private static final class Fake implements StreamCapture.Backend, StreamCapture.Sink {
+        final Clock clock = new Clock();
+        final StreamCapture camera = new StreamCapture.Repeating(this, clock);
+        final List<String> closed = new ArrayList<>();
+        final List<StreamCapture.Frame> images = new ArrayList<>();
+        final List<StreamCapture.Frame> frames = new ArrayList<>();
+        final List<StillCapture.Failure> ended = new ArrayList<>();
+        boolean permitted = true;
+        boolean failRepeat;
+        boolean failGrab;
+        int opens;
+        int repeats;
+        int grabs;
+        Consumer<StreamCapture.Device> deviceReady;
+        BiConsumer<StreamCapture.Device, StillCapture.Failure> deviceFailed;
+        Consumer<StreamCapture.Session> sessionReady;
+        Consumer<StreamCapture.Session> sessionFailed;
+
+        final StreamCapture.Preview preview = new StreamCapture.Preview() {
+            @Override public StreamCapture.Frame grab(StreamCapture.Fit fit) throws StillCapture.Fault {
+                check(fit.maxBytes == 49152);
+                grabs++;
+                if (failGrab) throw new StillCapture.Fault(StillCapture.Failure.CAMERA);
+                return images.isEmpty() ? null : images.remove(images.size() - 1);
+            }
+            @Override public void close() { closed.add("preview"); }
+        };
+        final StreamCapture.Device device = new StreamCapture.Device() {
+            @Override public void configure(StreamCapture.Preview output, Consumer<StreamCapture.Session> ready,
+                    Consumer<StreamCapture.Session> failed) {
+                check(output == preview);
+                sessionReady = ready;
+                sessionFailed = failed;
+            }
+            @Override public void close() { closed.add("device"); }
+        };
+        final StreamCapture.Session session = new StreamCapture.Session() {
+            @Override public void repeat() throws StillCapture.Fault {
+                if (failRepeat) throw new StillCapture.Fault(StillCapture.Failure.CAMERA);
+                repeats++;
+            }
+            @Override public void close() { closed.add("session"); }
+        };
+
+        @Override public boolean permitted() { return permitted; }
+
+        @Override public StreamCapture.Preview preview() { return preview; }
+
+        @Override public void open(String id, Consumer<StreamCapture.Device> opened,
+                BiConsumer<StreamCapture.Device, StillCapture.Failure> failed) {
+            check("0".equals(id));
+            opens++;
+            deviceReady = opened;
+            deviceFailed = failed;
+        }
+
+        @Override public void frame(StreamCapture.Frame frame) { frames.add(frame); }
+
+        @Override public void ended(StillCapture.Failure failure) { ended.add(failure); }
+
+        StreamCapture.Frame frame(long sampledAt) {
+            return new StreamCapture.Frame(new byte[] {(byte) 255, (byte) 216, (byte) 255, (byte) 217}, 640, 480,
+                    sampledAt);
+        }
+
+        StillCapture.Cancel start(int interval, long maxMs) {
+            StillCapture.Cancel cancel = camera.start("0", new StreamCapture.Request(interval, 49152, maxMs), this);
+            clock.run();
+            return cancel;
+        }
+
+        void configure() {
+            deviceReady.accept(device);
+            sessionReady.accept(session);
+        }
+    }
+}

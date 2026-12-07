@@ -46,8 +46,11 @@ public final class CameraTest {
         capture(wire, nonce, vectors.get(5).split("\t"));
         health(wire, nonce, vectors.get(6).split("\t"));
         replay(wire, sse(vectors.get(1)), sse(vectors.get(2)));
+        streams(wire, nonce, vectors);
+        replay(wire, sse(vectors.get(1)), sse(vectors.get(7)));
         pairing();
-        System.out.println("camera JVM: signed vectors, capture report and decoded luma, replay refusal, pairing");
+        System.out.println("camera JVM: signed vectors, capture report and decoded luma, stream events and frame"
+                + " proofs, replay refusal, pairing");
     }
 
     /** The capture report is signed after the digest; dropping or changing it breaks the proof. */
@@ -88,6 +91,37 @@ public final class CameraTest {
         check(taken.health == measured && taken.reported(report).health == measured);
     }
 
+    /** Stream events decode within the wire's bounds; each frame and the end report carry their own proof. */
+    private static void streams(CameraWire wire, String nonce, List<String> vectors) throws Exception {
+        String opened = sse(vectors.get(7));
+        CameraWire.Frame stream = wire.frame(new StringReader(opened));
+        check("stream".equals(stream.event) && nonce.equals(stream.id) && "0".equals(stream.camera)
+                && stream.interval == 1000 && stream.maxBytes == 49152 && stream.maxMs == 1800000);
+        declined(wire, opened.replace("1000", "1001"));
+        CameraWire.Frame stop = wire.frame(new StringReader(sse(vectors.get(8))));
+        check("stream_stop".equals(stop.event) && nonce.equals(stop.id) && stop.camera == null);
+        String id = "\"streamId\":\"" + nonce + "\"";
+        String valid = "{\"cameraId\":\"0\",\"intervalMs\":1000,\"maxBytes\":49152,\"maxMs\":1800000," + id + "}";
+        check(CameraWire.decode("stream", valid).maxMs == 1800000);
+        for (String refused : Arrays.asList(valid.replace("1000,", "99,"), valid.replace("1000,", "60001,"),
+                valid.replace("49152", "4095"), valid.replace("1800000", "3600001"), valid.replace("1000,", "\"1000\","),
+                valid.replace(",\"maxMs\":1800000", ""), valid.replace("streamId", "captureId"),
+                "{\"captureId\":\"" + nonce + "\"}")) {
+            try {
+                CameraWire.decode(refused.startsWith("{\"captureId") ? "stream_stop" : "stream", refused);
+                throw new AssertionError("stream event outside the wire accepted");
+            } catch (java.io.IOException expected) {
+                // Bounds, types and the stream's own ID key are part of the wire.
+            }
+        }
+        byte[] jpeg = {(byte) 255, (byte) 216, (byte) 255, (byte) 217};
+        String[] frame = vectors.get(9).split("\t");
+        check(wire.frame(nonce, 7, "image/jpeg", "640", "480", "125", jpeg).equals(frame[0]));
+        check(!wire.frame(nonce, 8, "image/jpeg", "640", "480", "125", jpeg).equals(frame[0]));
+        byte[] ended = "{\"error\":\"camera_error\"}".getBytes(StandardCharsets.UTF_8);
+        check(wire.frame(nonce, 8, "application/json", "", "", "", ended).equals(vectors.get(10).split("\t")[0]));
+    }
+
     private static StillCapture.Capture report() {
         StillCapture.Capture report = new StillCapture.Capture();
         report.ae = StillCapture.Capture.ae(2);
@@ -120,7 +154,7 @@ public final class CameraTest {
         CameraWire.Stream stream = wire.new Stream();
         StringReader frames = new StringReader(ready + capture + capture);
         check("ready".equals(stream.next(frames).event));
-        check("capture".equals(stream.next(frames).event));
+        check(!"ready".equals(stream.next(frames).event));
         try {
             stream.next(frames);
             throw new AssertionError("replayed capture accepted");
