@@ -482,15 +482,6 @@ impl<'a> View<'a> {
             json!({"reason":error.to_string()}),
         )
     }
-
-    /// The bridge is up, serving the screen, and waits for the user to sign in.
-    /// Boot supervision counts the stdout receipt as healthy, so it neither
-    /// restarts the core nor spends a try. Unlike `bridge.ready` it copies no
-    /// last-good state: a signed-out home must never replace a good copy.
-    pub fn awaiting_signin(&mut self) -> Result<(), Error> {
-        self.trace.record("bridge.awaiting_signin", None, json!({}))?;
-        crate::bridge_runtime::publish("bridge.awaiting_signin", None)
-    }
 }
 
 #[cfg(test)]

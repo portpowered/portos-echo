@@ -117,7 +117,7 @@ fn boot_supervision_stabilizes_a_core_awaiting_signin_but_charges_a_silent_one()
 
     // Signed out, the same build stays up past the deadline and clears both tries.
     let mut waiting = Fake::new(&path, 61_000);
-    waiting.signed_out = true;
+    waiting.current_receipt = r#"{"event":"bridge.awaiting_signin"}"#;
     supervise(&mut waiting).unwrap();
     assert_eq!(waiting.times(Role::Core), [0]);
     assert_eq!(waiting.tries, [(0, 2), (60_000, 0)]);

@@ -269,8 +269,7 @@ async fn work<C: LinkConnector, P: MediaPeer>(
             // Settings can still operate the same Port OS owner while Live is signed out.
             let _ = grant.retain_portos(stage.view, &stage.options).await;
             if !requested.get() {
-                // The handoff below waits for the sign-in shown on the screen.
-                stage.view.awaiting_signin()?;
+                awaiting_signin(stage.view)?;
             }
         } else if result.is_err() {
             return result;
@@ -287,6 +286,16 @@ async fn work<C: LinkConnector, P: MediaPeer>(
             };
         }
     }
+}
+
+/// The bridge is up, serving the screen, and waits for the sign-in it shows.
+/// Boot supervision counts the stdout receipt as healthy, so it neither
+/// restarts the core nor spends a try. Unlike `bridge.ready` it copies no
+/// last-good state: a signed-out home must never replace a good copy.
+fn awaiting_signin(view: &View<'_>) -> Result<(), Error> {
+    let mut trace = view.setup_trace();
+    trace.record("bridge.awaiting_signin", None, serde_json::json!({}))?;
+    crate::bridge_runtime::publish("bridge.awaiting_signin", None)
 }
 
 async fn settled(view: &mut View<'_>, result: &Result<(), Error>, requested: bool) -> Result<(), Error> {

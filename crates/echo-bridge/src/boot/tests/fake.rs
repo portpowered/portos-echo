@@ -21,8 +21,8 @@ pub(super) struct Fake<'a> {
     pub time: u64,
     pub end: u64,
     pub ready_current: bool,
-    /// A ready current core waits for sign-in instead of admitting voice.
-    pub signed_out: bool,
+    /// The receipt a ready current core prints; a signed-out one waits for sign-in.
+    pub current_receipt: &'static str,
     pub current: String,
     pub previous: Option<String>,
     pub deny: Option<Role>,
@@ -67,7 +67,7 @@ impl<'a> Fake<'a> {
             end,
             time: 0,
             ready_current: true,
-            signed_out: false,
+            current_receipt: r#"{"event":"bridge.ready"}"#,
             current: "a".repeat(64),
             previous: Some("b".repeat(64)),
             deny: None,
@@ -265,8 +265,8 @@ impl HostOps for Fake<'_> {
             return Err("denied role setup");
         }
         let ready = role == Role::Core && (self.ready_current || slot == Slot::Previous);
-        let line = if ready && self.signed_out && slot == Slot::Current {
-            r#"{"event":"bridge.awaiting_signin"}"#
+        let line = if ready && slot == Slot::Current {
+            self.current_receipt
         } else if ready {
             r#"{"event":"bridge.ready"}"#
         } else {

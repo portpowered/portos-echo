@@ -5,6 +5,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 #[path = "diagnostics.rs"]
 mod diagnostics;
 
+const AWAITING_SIGNIN: &str = r#"{"event":"bridge.awaiting_signin"}"#;
+
 pub(super) struct Process {
     name: &'static str,
     expected: String,
@@ -69,7 +71,17 @@ impl Process {
         result.unwrap()
     }
     async fn observe(&mut self, deadline: Duration) -> Result<String, String> {
-        let response = tokio::time::timeout(deadline, self.lines.next_line()).await;
+        let (name, lines) = (self.name, &mut self.lines);
+        let response = tokio::time::timeout(deadline, async {
+            loop {
+                let line = lines.next_line().await;
+                // Boot supervision's receipt for a signed-out wait is never a reply.
+                if !matches!(&line, Ok(Some(line)) if name == "echo-bridge" && line == AWAITING_SIGNIN) {
+                    break line;
+                }
+            }
+        })
+        .await;
         let failure = match response {
             Ok(Ok(Some(line))) => {
                 if self.name == "host controller"

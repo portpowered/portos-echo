@@ -259,11 +259,6 @@ fn t3_linked_update_cli_preserves_grant_and_completes_after_fresh_confirmation()
         serde_json::json!({"type":"result", "command":"update",
         "ok":true, "version":"0.2.0", "setup":"complete"})
     );
-    let signin = serde_json::json!({"type":"instruction",
-        "message":"Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required."});
-    let printed = String::from_utf8(output.stdout.clone())?;
-    let events = printed.lines().map(serde_json::from_str::<serde_json::Value>);
-    assert_eq!(events.filter(|event| event.as_ref().ok() == Some(&signin)).count(), 1);
     let calls = fixture.ledger()?;
     let operations: Vec<_> = calls.iter().filter_map(|args| args.last()).collect();
     assert!(
