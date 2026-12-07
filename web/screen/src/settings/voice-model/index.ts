@@ -1,7 +1,7 @@
-import { protocols } from "./api-v2";
-import { actions, element, field } from "./forms";
-import type { Save, Track } from "./forms";
-import type { PatchV2, SnapshotV2 } from "./api";
+import { protocols } from "../api-v2";
+import { actions, element, field } from "../forms";
+import type { Save, Track } from "../forms";
+import type { PatchV2, SnapshotV2 } from "../api";
 
 type LivePatch = NonNullable<PatchV2["live"]>;
 const protocolLabels = { live: "GPT-Live", realtime: "Realtime" } as const;
