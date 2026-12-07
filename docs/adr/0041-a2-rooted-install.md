@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 6
 status: proposed
 ---
 
@@ -109,8 +109,9 @@ restart keeps the running services and does not undo the rotation.
 Manual rollback promotes a verified previous slot when available. On a first takeover it restores the
 fork hook and hands back the latest private state and home data if the fork copy still matches its
 takeover preimage. The original fork configuration and launcher are retained. Uninstall leaves private
-and home data in place unless asked to purge the A2 copy. Retirement restores the on-device policy and
-boot effects, reboots, verifies the hook, policy and service state, restores the boot effects again (a boot
+and home data, and the device role's `device-state/` ([ADR 0039](0039-a2-boot-supervision.md)), in place
+unless asked to purge the A2 copy. Retirement restores the on-device policy and boot effects, reboots, verifies
+the hook, policy and service state, restores the boot effects again (a boot
 between the halves that still ran A2 repeats its takeover, which disables the fork's HOME app), then completes
 cleanup. After cancelled first sign-in, retirement can reuse the acknowledged onboarding park once account work
 has stopped. A pending or corrupt receipt stops native operations and preserves the recovery record for

@@ -392,9 +392,11 @@ With `echo-setup install --install-path a2`, the retained config and credentials
 root. Keep any custom key file directly in A2's private directory. A2 downloads and verifies a separate Magisk
 policy asset on explicit selection, including when `--from-dir` supplies the verified product bundle.
 An A2 update preserves the installed config, private data and home. A first-takeover rollback puts mutable
-data back on the fork path only if the retained fork data still matches the recorded preimage. Uninstall
-keeps the A2 private and home directories by default. Its `--purge` option removes only the A2 copy after
-reboot and restoration verification.
+data back on the fork path only if the retained fork data still matches the recorded preimage. The on-device
+satellite's state (volumes, wake word, screen home) lives in `/data/local/echo/device-state/`, owned by the
+device role; its first start copies it from the fork's `/data/local/hassmic/state` and leaves the original. Uninstall
+keeps the A2 private, home and device-state directories by default. Its `--purge` option removes only the A2 copy
+after reboot and restoration verification.
 
 To replace the key later, open **Settings > Accounts > OpenAI (GPT Live)** on the Echo screen. In `api_key` mode it
 shows whether a key is set, and a **Save key** field in place of Link and Remove. The bridge applies the same rule

@@ -270,7 +270,7 @@ fn finish_owned_files(files: &Files<'_>, ops: &mut impl Lifecycle, p: &Paths, pe
     ops.resume(files)?;
     files::remove(&p.root.join(layout::PRIVATE).join(layout::RUN).join(layout::FINISHED))?;
     if pending.purge {
-        for name in [layout::PRIVATE, layout::HOME] {
+        for name in [layout::PRIVATE, layout::HOME, layout::DEVICE_STATE] {
             files::remove(&p.root.join(name))?;
         }
     }

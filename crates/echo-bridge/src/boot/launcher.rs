@@ -167,16 +167,24 @@ fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {
     } else {
         None
     };
-    process::setsid().map_err(|_| "create role session")?;
     let identity = role.identity();
+    // Also as root: the device role's own state directory, migrated once from the fork's.
+    let state = (role == Role::Device).then(|| {
+        super::device_state::select(
+            root,
+            Path::new(super::device_state::FORK),
+            (identity.uid, identity.effective_gid),
+        )
+    });
+    process::setsid().map_err(|_| "create role session")?;
     drop_identity(identity, parent)?;
-    if let Some(domain) = identity.domain {
+    if let (Some(domain), Some(state)) = (identity.domain, state) {
         OpenOptions::new()
             .write(true)
             .open("/proc/self/attr/exec")
             .and_then(|mut attr| attr.write_all(domain.as_bytes()))
             .map_err(|_| "set device exec context")?;
-        let _error = device_command(SHELL, &path).exec();
+        let _error = device_command(SHELL, &path, &state).exec();
     } else {
         process::kill_process(process::getpid(), Signal::STOP).map_err(|_| "pause role launch")?;
         let private = root.join(layout::PRIVATE);
@@ -202,10 +210,12 @@ fn enter(role: Role, slot: Slot, parent: &str) -> Result<()> {
 
 /// The device role's real group (3990, for egress) differs from its effective
 /// group. Without `-p` the shell resets the effective group to the real one
-/// before the attestation reads it.
-fn device_command(shell: &str, path: &Path) -> Command {
+/// before the attestation reads it. `state` reaches the satellite as
+/// `HASSMIC_STATE`.
+fn device_command(shell: &str, path: &Path, state: &Path) -> Command {
     let mut command = Command::new(shell);
     command
+        .env("HASSMIC_STATE", state)
         .args(["-p", "-c", DEVICE_TRAMPOLINE, "echo-bridge-boot-device"])
         .arg(path)
         .args(["device", "-P", "wyoming", "-D", "-E"]);
@@ -248,10 +258,13 @@ mod tests {
 
     #[test]
     fn t3_a2_device_trampoline_runs_privileged_shell() {
-        let command = device_command("/system/bin/sh", Path::new("/data/local/echo/bin/current"));
+        let state = Path::new("/data/local/echo/device-state");
+        let command = device_command("/system/bin/sh", Path::new("/data/local/echo/bin/current"), state);
         let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
 
         assert_eq!(command.get_program(), OsStr::new("/system/bin/sh"));
+        let envs: Vec<_> = command.get_envs().collect();
+        assert_eq!(envs, [(OsStr::new("HASSMIC_STATE"), Some(state.as_os_str()))]);
         assert_eq!(args[..2], ["-p", "-c"]);
         assert!(args[2].contains("exec \"$@\""));
         assert_eq!(
@@ -302,7 +315,7 @@ mod tests {
             return;
         }
 
-        let device = device_command("/bin/sh", Path::new("/unused"));
+        let device = device_command("/bin/sh", Path::new("/unused"), Path::new("/unused"));
         let flags: Vec<_> = device.get_args().take_while(|arg| *arg != "-c").collect();
         let privileged = gids(Command::new(&launcher).arg("/bin/sh").args(&flags).args(["-c", STATUS])).unwrap();
         let plain = gids(Command::new(&launcher).args(["/bin/sh", "-c", STATUS])).unwrap();

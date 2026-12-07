@@ -6,6 +6,7 @@ use std::process::ExitCode;
 mod boot_effects;
 mod bridge_only;
 mod device_roles;
+mod device_state;
 mod init_dir;
 mod native;
 mod recarry;

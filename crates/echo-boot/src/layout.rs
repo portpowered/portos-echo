@@ -17,6 +17,9 @@ pub const RUN: &str = "run";
 pub const STOP: &str = "stop";
 pub const FINISHED: &str = "finished";
 pub const HOME: &str = "home";
+/// The device role's private state, the embedded satellite's `HASSMIC_STATE`:
+/// owned by the device uid, mode 0700. The launcher creates it as root.
+pub const DEVICE_STATE: &str = "device-state";
 /// The temporary name `bin/boot` is linked under before it replaces `boot`.
 pub const BOOT_LINK: &str = ".boot.link";
 
