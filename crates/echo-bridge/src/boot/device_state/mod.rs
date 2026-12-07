@@ -84,21 +84,24 @@ pub(super) fn select(root: &Path, fork: &Path, owner: (u32, u32)) -> PathBuf {
 /// when it was created now, or `None` when it already held state.
 fn prepare(root: &Path, fork: &Path, owner: (u32, u32)) -> Result<Option<Copied>> {
     let root = rustix::fs::open(root, DIRECTORY, Mode::empty()).map_err(|_| "open install root")?;
-    let source = open_fork(fork, owner)?;
-    match openat(&root, layout::DEVICE_STATE, DIRECTORY, Mode::empty()) {
+    let source = match openat(&root, layout::DEVICE_STATE, DIRECTORY, Mode::empty()) {
         Ok(existing) => {
             let meta = fstat(&existing).map_err(|_| "inspect device state")?;
             if (meta.st_uid, meta.st_gid) != owner || meta.st_mode & 0o7777 != 0o700 {
                 return Err("unsafe device state directory");
             }
-            if source.is_none() || !is_empty(&existing)? {
+            if !is_empty(&existing)? {
                 return Ok(None);
             }
+            let Some(source) = open_fork(fork, owner)? else {
+                return Ok(None);
+            };
             unlinkat(&root, layout::DEVICE_STATE, AtFlags::REMOVEDIR).map_err(|_| "replace empty device state")?;
+            Some(source)
         }
-        Err(Errno::NOENT) => (),
+        Err(Errno::NOENT) => open_fork(fork, owner)?,
         Err(_) => return Err("unsafe device state directory"),
-    }
+    };
     remove(&root, STAGING, DEPTH + 1)?;
     let staged = directory(&root, STAGING, owner, 0o700)?;
     let mut copied = Copied::default();
@@ -250,5 +253,4 @@ fn remove(parent: &impl AsFd, name: &CStr, depth: usize) -> Result<()> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[path = "tests/device_state.rs"]
 mod tests;
