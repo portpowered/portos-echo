@@ -21,7 +21,7 @@ async fn live_values(fixture: &Fixture) -> Value {
 
 #[tokio::test]
 async fn t3_settings_voice_model_save_writes_live_leaves_and_requests_restart() {
-    let (fixture, owner, _) = Fixture::open("").await;
+    let (mut fixture, owner, _) = Fixture::open("").await;
     let (stop, stopping) = tokio::sync::oneshot::channel();
     let journey = async {
         assert_eq!(
