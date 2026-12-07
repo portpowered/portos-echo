@@ -43,8 +43,9 @@ probe"):
 - `[vision] stream = true` starts `bridge_vision` while a run is open on a live realtime call (the call itself may
   stay open idle between wakes; frames do not), and only when the camera is paired and not shuttered. It
   captures 640x480 JPEG frames (quality, then size, stepped down to fit `max_frame_bytes`, under the channel's max
-  message size) at `fps_speaking` (1.0) while the user speaks and `fps_idle` (0.33) otherwise, skips a frame identical to the last, and deletes all but the newest `keep_frames`
-  (3) so each reply bills at most three images. A still capture pauses the stream.
+  message size) at `fps_speaking` (1.0) while the user speaks and `fps_idle` (0.33) otherwise, skips a frame
+  identical to the last, and deletes all but the newest `keep_frames` (3) so each reply bills at most three
+  images. A still capture pauses the stream.
 - The voice is told that the newest image is what the camera sees now, and answers what-is-in-view questions from
   it at once. It delegates only fine detail (small text) or an action. Without streaming, the delegate rule stays.
 - The trace records `vision.stream_started`, `frame_sent` (bytes, size, sequence), `frame_pruned` and
