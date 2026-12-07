@@ -33,8 +33,12 @@ PC with Android platform-tools. The [Athena rooting guide][athena] covers the su
 5. When setup asks, say **"Computer"** near the Echo. Setup confirms the fresh wake and prints the doctor summary.
 
 If setup is interrupted or a code expires, run the same command again; it resumes and keeps a finished sign-in.
-To download and check the installer by hand, or to pass your own `bridge.toml`, see
-[Install a release with echo-setup](docs/quickstart.md#install-a-release-with-echo-setup).
+
+To check the installer by hand instead, download `echo-setup-<version>-linux-x86_64` (or the Windows `.exe`) and
+`SHA256SUMS` from the release, compare its SHA-256 with its row and run `./echo-setup-<version>-linux-x86_64 install`.
+[Install a release with echo-setup](docs/quickstart.md#install-a-release-with-echo-setup) has the details and how to
+pass your own `bridge.toml`. Releases before v0.2.0 (manifest format 1) need
+[Root your Echo and install hassmic](#1-root-your-echo-and-install-hassmic) first.
 
 [athena]: https://github.com/portpowered/echo-dot-assist/blob/main/devices/athena/README.md
 
