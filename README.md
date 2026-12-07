@@ -241,8 +241,6 @@ Details: [Port OS endpoint](docs/configuration.md#port-os-endpoint),
 - **Supported hardware.** Port OS Echo targets the rooted Echo Show 8 (2nd gen) on the supported Athena firmware.
 - **ChatGPT Live preview.** Voice depends on preview access through Codex in the bridge. Access and terms may change.
 - **One voice session at a time.** A wake word and a Port OS remote start share one voice slot.
-- **Remote volume.** Port OS volume and mute commands are acknowledged, but the current hassmic firmware does not
-  apply or report the change, so the acknowledgement carries `NOT_SUPPORTED`.
 - **Snapshots need the shutter open.** With the camera shutter closed, snapshots are refused (`SHUTTERED`).
 - **Transcripts stay on the Echo.** Audio and text still pass through OpenAI to run the conversation.
 - **Early software.** Tested on one Echo Show 8.
@@ -265,7 +263,7 @@ Device operations are operator-run only.
 | [Quickstart](docs/quickstart.md) | Install options, custom configuration, sign-in, lifecycle and troubleshooting |
 | [Configuration](docs/configuration.md) | Files, every accepted key, voice agent access, Port OS endpoint, camera |
 | [Screen packs](docs/screen-packs.md) | Pack format, validation, paired controls, local push, generators |
-| [Architecture](docs/architecture.md) | Components, the launch contract on the Echo and the conversation lifecycle |
+| [Architecture](docs/architecture.md) | Components, boot and install layout on the Echo, and the conversation lifecycle |
 | [Program plan](docs/program/plan.md) | Architecture decisions, milestones and test tiers |
 | [AGENTS.md](AGENTS.md) | Instructions for agents and contributors working in this repository |
 
