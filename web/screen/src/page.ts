@@ -129,8 +129,9 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const expiry = text("p", "");
         const code = text("p", state.user_code);
         const uri = text("p", state.verification_uri);
-        if (state.state === "open_ai_signin") code.className = "openai-code";
-        const qr = state.state === "link_code" ? linkQr(state) : undefined;
+        const openai = state.state === "open_ai_signin";
+        if (openai) code.className = "openai-code";
+        const qr = linkQr(state, openai ? "ChatGPT sign-in code" : undefined);
         details.append(code, uri, expiry, ...(qr ? [qr] : []));
         function refresh(): void {
             const { label, refreshInMs } = formatExpiry(
@@ -266,7 +267,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 details.append(status);
                 if (!state.starting) {
                     const relink = button(
-                        "Relink",
+                        "Sign in to ChatGPT",
                         { action: "relink" },
                         frame,
                     );

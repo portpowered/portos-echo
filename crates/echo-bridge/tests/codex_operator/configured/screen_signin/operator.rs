@@ -6,8 +6,8 @@ pub(super) const NEXT_CODE: &str = "NEXT-CODE";
 
 const START: &str = "openai_signin_start";
 const STATUS: &str = "openai_signin_status";
-const EXPIRED: &str = "ChatGPT sign-in code expired. Relink for a new code.";
-const CANCELLED: &str = "ChatGPT sign-in cancelled. Relink for a new code.";
+const EXPIRED: &str = "ChatGPT sign-in code expired. Sign in for a new code.";
+const CANCELLED: &str = "ChatGPT sign-in cancelled. Sign in for a new code.";
 
 impl EmbeddedJourney {
     async fn operator_url(&self) -> Url {
@@ -165,7 +165,7 @@ async fn t3_embedded_voice_screen_signin_operator_starts_and_readmits() {
     let mock = Mock::bind().await.unwrap();
     let mut journey = EmbeddedJourney::configured(LiveMode::Chatgpt, false, Some(&mock.base)).await;
     let mut events = journey.events().await;
-    terminal(&mut events, "Relink to sign in to ChatGPT.").await;
+    terminal(&mut events, "Sign in to ChatGPT.").await;
     deny_operator(&journey).await;
     assert_eq!(journey.count("auth.signin_started"), 0);
     assert_eq!(journey.operator(STATUS, 200).await, json!({"state":"relink_required"}));
@@ -202,7 +202,7 @@ async fn t3_embedded_voice_screen_signin_operator_expiry_renew_cancel_and_shutdo
     let mock = Mock::bind().await.unwrap();
     let mut journey = EmbeddedJourney::configured(LiveMode::Chatgpt, false, Some(&mock.base)).await;
     let mut events = journey.events().await;
-    terminal(&mut events, "Relink to sign in to ChatGPT.").await;
+    terminal(&mut events, "Sign in to ChatGPT.").await;
     compete(&journey).await;
     let (first, first_poll) = issue_challenge(&mut journey, &mut events, 1, 1_800_000_300, CODE).await;
     assert_eq!(journey.count("auth.signin_started"), 1);
@@ -308,7 +308,7 @@ async fn prior_attempts_are_ignored<'a>(
     login_count: usize,
 ) {
     let mut reconnected = journey.events().await;
-    terminal(&mut reconnected, "Relink to sign in to ChatGPT.").await;
+    terminal(&mut reconnected, "Sign in to ChatGPT.").await;
     assert_eq!(journey.count("auth.signin_started"), login_count);
     journey.relink().await;
     journey.issuer.issue_code(&mut journey.process).await;

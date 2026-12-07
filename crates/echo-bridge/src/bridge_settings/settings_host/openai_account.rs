@@ -42,7 +42,7 @@ struct Recovery {
     checking: bool,
 }
 
-const RELINK: &str = "Relink to sign in to ChatGPT.";
+const RELINK: &str = "Sign in to ChatGPT.";
 
 impl State {
     fn attempt_id(&self) -> String {
@@ -217,7 +217,7 @@ impl Account {
                     checking: false,
                 });
                 if recovery.checking {
-                    recovery.message = "ChatGPT still needs sign-in. Relink to try again.";
+                    recovery.message = "ChatGPT still needs sign-in. Sign in to try again.";
                     recovery.checking = false;
                 }
             } else if state.recovery.take().is_none() {
@@ -365,9 +365,9 @@ impl Account {
                 recovery.checking = result.is_ok();
                 recovery.message = match result {
                     Ok(()) => RELINK,
-                    Err(Error::Deadline) => "ChatGPT sign-in code expired. Relink for a new code.",
-                    Err(Error::Authorization) => "ChatGPT sign-in was rejected. Relink to try again.",
-                    Err(_) => "ChatGPT sign-in is unavailable. Relink to try again.",
+                    Err(Error::Deadline) => "ChatGPT sign-in code expired. Sign in for a new code.",
+                    Err(Error::Authorization) => "ChatGPT sign-in was rejected. Sign in to try again.",
+                    Err(_) => "ChatGPT sign-in is unavailable. Sign in to try again.",
                 };
                 readmit = recovery.checking;
             }
@@ -406,7 +406,7 @@ impl Account {
         } else {
             state.snapshot.operation_state = OperationState::Idle;
             if let Some(recovery) = &mut state.recovery {
-                recovery.message = "ChatGPT sign-in cancelled. Relink for a new code.";
+                recovery.message = "ChatGPT sign-in cancelled. Sign in for a new code.";
             }
         }
         let _ = self.project(state);

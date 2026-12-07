@@ -954,3 +954,25 @@ main.settings-open {
     height: auto;
     border-radius: 8px;
 }
+/* ChatGPT's sign-in: the same QR beside the code, the address and the
+   countdown, with the microphone cue above them when muted. */
+.screen-presentation[data-ui-state="open_ai_signin"]:not(.screen-pack)
+    > .details {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) 200px;
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: 32px;
+    align-items: start;
+}
+.screen-presentation[data-ui-state="open_ai_signin"]:not(.screen-pack)
+    > .details
+    > p {
+    grid-column: 1;
+}
+.screen-presentation[data-ui-state="open_ai_signin"]:not(.screen-pack)
+    .link-qr {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    width: 200px;
+    margin-top: 0;
+}

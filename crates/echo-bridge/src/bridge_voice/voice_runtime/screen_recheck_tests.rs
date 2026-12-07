@@ -78,7 +78,7 @@ fn startup(root: &Path, home: &Path) -> echo_config::EffectiveConfig {
 async fn observe_recheck(fixture: &Fixture) {
     let address = screen_address(&fixture.trace, 0).await;
     let mut screen = screen_stream(address).await;
-    expect_relink(&mut screen, "Relink to sign in to ChatGPT.").await;
+    expect_relink(&mut screen, "Sign in to ChatGPT.").await;
     let mut url = reqwest::Url::parse("http://127.0.0.1/actions?token=synthetic-screen-pair").unwrap();
     url.set_port(Some(address.port())).unwrap();
     let response = reqwest::Client::builder()
@@ -95,7 +95,7 @@ async fn observe_recheck(fixture: &Fixture) {
     assert_eq!(fixture.backend.login_requests.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.health().await["relink_required"], true);
     fixture.backend.complete_login.notify_one();
-    expect_relink(&mut screen, "ChatGPT still needs sign-in. Relink to try again.").await;
+    expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
     assert_eq!(fixture.health().await["relink_required"], true);
 }
 

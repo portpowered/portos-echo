@@ -149,7 +149,7 @@ async fn t3_embedded_voice_screen_signin_paired_success_reuses_the_process() {
     let mut events = bridge_wire_screen::ScreenEvents::connect(journey.screen.port()).await;
     assert_eq!(
         state(&mut events, "open_ai_relink").await,
-        relink_state("Relink to sign in to ChatGPT.", false)
+        relink_state("Sign in to ChatGPT.", false)
     );
     denied(&journey).await;
     journey.relink().await;
@@ -177,12 +177,12 @@ async fn t3_embedded_voice_screen_signin_rejection_keeps_health_latched() {
     let mut events = bridge_wire_screen::ScreenEvents::connect(journey.screen.port()).await;
     assert_eq!(
         state(&mut events, "open_ai_relink").await,
-        relink_state("Relink to sign in to ChatGPT.", false)
+        relink_state("Sign in to ChatGPT.", false)
     );
     journey.relink().await;
     let poll = journey.challenge(&mut events, false, 1).await;
     journey.issuer.refuse(poll).await;
-    let rejected = relink_state("ChatGPT sign-in was rejected. Relink to try again.", false);
+    let rejected = relink_state("ChatGPT sign-in was rejected. Sign in to try again.", false);
     while state(&mut events, "open_ai_relink").await != rejected {}
     assert_eq!(journey.health().await["relink_required"], true);
     drop(events);
@@ -226,7 +226,7 @@ async fn t3_embedded_voice_screen_signin_respects_mode_and_preserves_microphone_
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         assert_eq!(
             state(&mut events, "open_ai_relink").await,
-            relink_state("Relink to sign in to ChatGPT.", true)
+            relink_state("Sign in to ChatGPT.", true)
         );
         journey.relink().await;
         let poll = journey.challenge(&mut events, true, 2).await;

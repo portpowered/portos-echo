@@ -68,15 +68,20 @@ export function qrSvg(url: string): SVGSVGElement | undefined {
 }
 
 /**
- * A Port OS link code's QR, for its card: the issuer's address with the code
- * in it when it sent one, else the address the user types the code at.
+ * A device code's QR, for its card: the issuer's address with the code in it
+ * when it sent one, else the address the user types the code at. Port OS's
+ * link code and ChatGPT's sign-in share it; ChatGPT's address carries no code
+ * and no state, so the code stays in the words beside it.
  */
-export function linkQr(state: LinkCode): HTMLElement | undefined {
+export function linkQr(
+    state: Pick<LinkCode, "verification_uri" | "verification_uri_complete">,
+    label = "Link code",
+): HTMLElement | undefined {
     const svg = qrSvg(
         state.verification_uri_complete ?? state.verification_uri,
     );
     if (!svg) return undefined;
-    svg.setAttribute("aria-label", "Link code");
+    svg.setAttribute("aria-label", label);
     const figure = document.createElement("div");
     figure.className = "link-qr";
     figure.append(svg);

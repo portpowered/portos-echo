@@ -15,7 +15,7 @@ export const states = [
     '{"state":"error","message":"Please relink","relink":false}',
 ];
 export const recoveryStates = [
-    '{"state":"open_ai_relink","message":"Relink to sign in to ChatGPT.","starting":false,"muted":true}',
+    '{"state":"open_ai_relink","message":"Sign in to ChatGPT.","starting":false,"muted":true}',
     '{"state":"open_ai_signin","attempt_id":"attempt-1","user_code":"DEMO-CODE","verification_uri":"https://example.invalid/verify","expires_at_unix":1800000300,"muted":true}',
 ];
 export const actionWires = [

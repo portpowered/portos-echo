@@ -649,9 +649,9 @@ Two independent grants establish OpenAI access and Port OS home access; signing 
 Explicit ChatGPT device-code sign-in uses `account/login/start` with `chatgptDeviceCode`, then waits for
 `account/login/completed`; Codex stores its account in the private `CODEX_HOME`, and an exclusive home lease
 prevents simultaneous ownership. Port OS device authorization creates a separately stored grant with a DPoP key and
-rotating refresh token. Normal startup reads existing state. A Relink on the paired screen requests sign-in and
-shows the active device-code challenge; matching completion is followed by an account read and voice admission in
-the same process, and the ready signal clears the relink latch.
+rotating refresh token. Normal startup reads existing state. **Sign in to ChatGPT** on the paired screen requests
+sign-in and shows the active device-code challenge with a QR of its URL; matching completion is followed by an
+account read and voice admission in the same process, and the ready signal clears the relink latch.
 
 **Code:** [signin_codex.rs](../crates/echo-signin/src/signin_codex.rs),
 [the Codex supervisor](../crates/echo-codex/src/codex_supervisor/mod.rs) and
