@@ -679,3 +679,16 @@ were clips played through the Ring camera's speaker:
 | Notion question by text start | background agent: `notion.search`, `notion-list-private-pages`, `notion-list-recent-pages`, `notion.fetch`; spoken answer played whole |
 | Port OS question by text start | background agent: two `endpoint_query` calls; spoken answer gave the endpoint count |
 | Call setup on a wake | `call.realtime_start_sent` to `call.live_connected` 1.3 s |
+
+Deaf runs on 2026-12-07: four Ring wakes per setup (a cold call, then re-wakes 15–60 s after the previous run
+ended). A deaf run is one where the server raised no `input_audio_buffer` event for 60 s and the run ended
+`no_response`, with the bridge writing about 50 audio packets a second throughout.
+
+| Setup | Deaf runs |
+| --- | --- |
+| dev.6, GPT-Live (`protocol = "live"`), no streaming | 0 of 4 |
+| dev.6, v2 call, streaming | 3 of 4 (two cold calls, one re-wake after 47 s) |
+| dev.6, v2 call, no streaming | 1 of 4 (the re-wake after 48 s; one after 20 s was heard) |
+| dev.7 (`0d25fde2`, silence on the waiting uplink), v2 call, streaming | 0 of 4 (re-wakes after 13–59 s) |
+
+On dev.7, frame sends on the data channel took at most 2.2 ms, with at most 54 KB buffered and no send refused.
