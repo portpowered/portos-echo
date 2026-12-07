@@ -73,7 +73,8 @@ impl Tools {
         let (run_token, active) = tokio::sync::watch::channel(None);
         let host = self.host.as_ref().ok_or(Error::Unavailable)?.clone();
         let screen = (self.a2ui.clone(), self.faces());
-        let session = Session::new(host, self.skills.clone(), requests, active, screen);
+        let session = Session::new(host, self.skills.clone(), requests, active, screen)
+            .with_cloud(self.cloud.as_ref().map(crate::bridge_cloud::Cloud::for_call));
         let (session, connections) = match &self.connections {
             Some(offer) => {
                 let (sender, wiring) = offer.wiring(self.grant());

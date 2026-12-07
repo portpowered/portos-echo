@@ -158,6 +158,7 @@ pub(super) struct Tools {
     faces: Option<emotion::Faces>,
     /// The connection tools' per-call owner; none without a home.
     connections: Option<Box<connections::Offer>>,
+    cloud: Option<crate::bridge_cloud::Cloud>,
     /// A page that draws A2UI was attached when this call started.
     screen_offered: bool,
 }
@@ -185,6 +186,7 @@ impl Tools {
             a2ui: None,
             faces: None,
             connections: None,
+            cloud: None,
             screen_offered: false,
         }
     }
@@ -200,6 +202,7 @@ impl Tools {
         self.skills.append_instructions(runner);
         self.skills.append_voice(voice);
         self.append_faces(runner, voice);
+        crate::bridge_cloud::append_guidance(self.cloud.as_ref(), runner, voice);
         if self.muse_enabled() {
             voice.push_str("\n\nHand off an explicit request to use Muse and wait for its result.");
             runner.push_str("\n\nWhen the user asks to use Muse, call ask_muse with the request itself. Leave transcripts, credentials, and unrelated context out of the request. Relay the tool's outcome honestly.");
@@ -279,15 +282,15 @@ impl Tools {
         self.a2ui = screen.a2ui();
         self.faces = emotion::Faces::offered(screen, trace);
         self.connections = connections::Offer::open(config, screen, trace);
+        self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
         Ok(())
     }
 
-    /// Offer this call the screen tools and the built-in echo-screen skill
-    /// only while a page that draws A2UI is attached; a headless screen cannot
-    /// honour them (4.4). Once per call, before its instructions and catalog.
+    /// Offer this call the screen tools and the built-in echo-screen skill only while a page that draws A2UI is
+    /// attached; a headless screen cannot honour them (4.4). Once per call, before its instructions and catalog.
     pub(in crate::bridge_voice) async fn offer_screen(&mut self) {
         self.screen_offered = match &self.a2ui {
             Some(a2ui) => a2ui.attached().await,
@@ -337,6 +340,7 @@ impl Tools {
                 .iter()
                 .flat_map(|_| crate::bridge_connections::tools::specs()),
         );
+        local.extend(self.cloud.iter().flat_map(|_| crate::bridge_cloud::specs()));
         local_catalog(self.specs.clone().unwrap_or_default(), &self.allowed, local)
     }
 
@@ -410,6 +414,7 @@ fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>)
     reserved.extend(crate::bridge_a2ui::NAMES);
     reserved.extend([crate::bridge_muse::TOOL, emotion::TOOL]);
     reserved.extend(crate::bridge_connections::tools::NAMES);
+    reserved.extend(crate::bridge_cloud::NAMES);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }

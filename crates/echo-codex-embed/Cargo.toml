@@ -10,19 +10,27 @@ workspace = true
 
 [features]
 embedded = [
+    "dep:anyhow",
+    "dep:chrono",
+    "dep:codex-api",
     "dep:codex-app-server-client",
     "dep:codex-app-server-protocol",
     "dep:codex-arg0",
+    "dep:codex-backend-client",
+    "dep:codex-cloud-tasks-client",
     "dep:codex-config",
     "dep:codex-core",
     "dep:codex-exec-server",
     "dep:codex-feedback",
     "dep:codex-http-client",
+    "dep:codex-login",
+    "dep:codex-model-provider",
     "dep:codex-protocol",
     "dep:codex-utils-absolute-path",
     "dep:codex-utils-cli",
     "dep:codex-utils-pty",
     "dep:codex-websocket-auth",
+    "dep:http",
     "dep:tracing-subscriber",
 ]
 
@@ -35,20 +43,29 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+anyhow = { version = "1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+codex-api = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/codex-api", optional = true }
 codex-app-server-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/app-server-client", optional = true }
 codex-app-server-protocol = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/app-server-protocol", optional = true }
 codex-arg0 = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/arg0", optional = true }
+codex-backend-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/backend-client", optional = true }
+codex-cloud-tasks-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/cloud-tasks-client", optional = true }
 codex-config = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/config", optional = true }
 codex-core = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/core", optional = true }
 codex-exec-server = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/exec-server", optional = true }
 codex-feedback = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/feedback", optional = true }
 codex-http-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/http-client", optional = true }
+codex-login = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/login", optional = true }
+codex-model-provider = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/model-provider", optional = true }
 codex-protocol = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/protocol", optional = true }
 codex-utils-absolute-path = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/utils/absolute-path", optional = true }
 codex-utils-cli = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/utils/cli", optional = true }
 codex-utils-pty = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/utils/pty", optional = true }
 codex-websocket-auth = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/websocket-auth", optional = true }
+http = { version = "1", optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread"] }
