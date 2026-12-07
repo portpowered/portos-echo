@@ -14,7 +14,6 @@ use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use echo_config::BridgeConfig;
 use echo_delegation::codex_dispatch::Catalog;
 use echo_mcp_client::{McpClient, McpError};
-use echo_screen_contract::settings_v1::LinkStatusV1;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 #[path = "voice_tools/connections.rs"]
@@ -83,7 +82,7 @@ impl Mcp {
         }
         // A linked, permitted snapshot of this Echo is served by its own camera.
         if let Some(own) = &self.own_camera
-            && grant.link_status() == LinkStatusV1::Linked
+            && grant.link_status() == echo_screen_contract::settings_v1::LinkStatusV1::Linked
             && let Some((target, payload)) = own.admits(name, &args)
         {
             return Ok(own.serve(target, payload, Some(&self.trace)).await);
@@ -353,7 +352,7 @@ impl Tools {
         host: &Local<Policy<Mcp>>,
         grant: &bridge_mcp::Grant,
     ) -> Result<Option<Vec<ToolSpec>>, Error> {
-        let reason = if grant.link_status() == LinkStatusV1::Linked {
+        let reason = if grant.link_status() == echo_screen_contract::settings_v1::LinkStatusV1::Linked {
             match tokio::time::timeout(DISCOVERY, host.list_tools()).await {
                 Ok(Ok(specs)) => return Ok(Some(specs)),
                 Ok(Err(ToolError::Unauthorized)) => "unauthorized",
@@ -437,6 +436,7 @@ where
 {
     let (options, tools, opened) = options;
     let mut call = crate::bridge_codex::MediaCall::new(io, peer);
+    call.hold_text_reply(tools.own_camera.as_ref().is_some_and(|own| own.vision().is_some()));
     tokio::pin!(cancelled);
     let work = async {
         // Discovery can outlast the chime. Keep its receipt, ordered mute and
@@ -468,7 +468,7 @@ where
         )
         .await?;
         observe(super::SessionNotice::Connected)?;
-        let _vision = crate::bridge_vision::start(tools.own_camera.as_ref(), call.events(), tools.trace.clone());
+        let _vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
         let (session, wiring) = tools.session_parts()?;
         // Keep the retained scheduler/run future off the Windows main stack.
         Box::pin(super::voice_session::session_conversation(

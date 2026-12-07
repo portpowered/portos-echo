@@ -54,6 +54,11 @@ fn server(kind: &str) -> String {
     serde_json::json!({"type": kind}).to_string()
 }
 
+/// An `output_audio_buffer` report for one response.
+fn buffer(kind: &str, response: &str) -> String {
+    serde_json::json!({"type": format!("output_audio_buffer.{kind}"), "response_id": response}).to_string()
+}
+
 const MS: Duration = Duration::from_millis(1);
 const NONE: [&str; 0] = [];
 
@@ -123,6 +128,41 @@ async fn speech_next_reply_or_silence_release_the_end() {
     assert_eq!(names(live.control(done(), now)), ["reply_done"]);
     assert_eq!(names(live.control(turn(), now)), ["turn_started"]);
     assert_eq!(names(live.control(Event::SpeechStarted, now)), ["speech_started"]);
+}
+
+/// The device bug of 2026-12-07: a barge cancels a reply, and its late end
+/// reports (the transcript's end, the buffer's stop) arrive while the next,
+/// short reply plays. They used to end that reply's wait ~400 ms before its
+/// audio did, so its tail was discarded. Only its own stop and tail end it.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_replys_late_end_never_ends_the_next_reply() {
+    let (mut call, _tx) = realtime();
+    let begun = Instant::now();
+    let at = |ms: u32| begun + ms * MS;
+    call.server_event(Some(buffer("started", "resp_1")), at(0));
+    let speech = Some(server("input_audio_buffer.speech_started"));
+    assert_eq!(names(call.server_event(speech, at(1_000))), ["speech_started"]);
+    call.server_event(Some(buffer("cleared", "resp_1")), at(1_000));
+    // The next reply opens with its transcript, and its audio starts.
+    call.server_event(Some(buffer("started", "resp_2")), at(3_000));
+    let delta = Event::Transcript {
+        role: "assistant".into(),
+        text: "Next".into(),
+        done: false,
+    };
+    assert_eq!(names(call.control(delta, at(3_000))), ["transcript"]);
+    assert!(call.control(done(), at(3_600)).is_empty(), "late end");
+    call.server_event(Some(buffer("stopped", "resp_1")), at(5_900));
+    assert_eq!(call.due(), Some(at(3_600) + MAX_HOLD), "a stale stop ends nothing");
+    // The new reply's own end, ahead of its audio, waits with the late one.
+    assert!(call.control(done(), at(6_000)).is_empty());
+    assert!(call.release_due(at(6_399)).is_empty());
+    call.server_event(Some(buffer("stopped", "resp_2")), at(6_400));
+    assert!(call.release_due(at(6_400) + AUDIO_TAIL - MS).is_empty());
+    assert_eq!(
+        names(call.release_due(at(6_400) + AUDIO_TAIL)),
+        ["reply_done", "reply_done"]
+    );
 }
 
 /// An 18 s reply, longer than `MAX_HOLD`: audible audio the server still

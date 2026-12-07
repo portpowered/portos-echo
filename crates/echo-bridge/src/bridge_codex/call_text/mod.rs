@@ -61,6 +61,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 return Err(Error::Unavailable);
             }
             self.note_turn(row, fields)?;
+            if self.text_reply == TextReply::Hold {
+                self.text_reply = TextReply::Held;
+                return Ok(());
+            }
         }
         Ok(())
     }
@@ -114,6 +118,45 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         };
         self.io.cancel(&id);
         result
+    }
+}
+
+/// Whether a realtime (v2) text start's reply request goes with its text.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum TextReply {
+    #[default]
+    Now,
+    /// Hold it: the call's camera view sends its first frame first.
+    Hold,
+    /// The text went without it; `MediaCall::held_reply` takes it.
+    Held,
+}
+
+/// A realtime text start's reply request, held so the camera view's first
+/// frame is in the conversation before the model answers.
+pub(crate) struct HeldReply {
+    events: std::sync::Arc<dyn echo_media::EventChannel>,
+    trace: Option<crate::bridge_trace::Trace>,
+}
+
+impl HeldReply {
+    #[cfg(test)]
+    pub(crate) fn new(
+        events: std::sync::Arc<dyn echo_media::EventChannel>,
+        trace: Option<crate::bridge_trace::Trace>,
+    ) -> Self {
+        Self { events, trace }
+    }
+
+    /// Request the reply; the trace says what it waited for. A refused send
+    /// leaves the text unanswered, which the run's response timeout ends.
+    pub(crate) async fn send(self, after: &'static str) {
+        let event = json!({"type": "response.create"}).to_string();
+        let queued = matches!(self.events.send_event(event).await, Ok(true));
+        if let Some(mut trace) = self.trace {
+            let fields = json!({"via": "data_channel", "after": after, "queued": queued});
+            let _ = trace.record("call.response_requested", None, fields);
+        }
     }
 }
 
@@ -228,6 +271,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
     /// Trace the opened text turn once the call is live. A realtime (v2) call
     /// takes the text as the user's item and its reply request on the call's
     /// own event channel, in that order: Codex's appendText asks for no reply.
+    /// A held request (`hold_text_reply`) waits for the camera view instead.
     ///
     /// # Errors
     /// No opening text, a trace failure, or an event channel that refuses a send.
@@ -236,6 +280,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
             Some(events) => self.call.realtime_text_turn(events.as_ref()).await,
             None => self.call.text_turn_opened(),
         }
+    }
+
+    /// Hold a realtime text start's reply request when `hold`: the call's
+    /// camera view takes it (`held_reply`) and sends it after its first frame.
+    pub(crate) fn hold_text_reply(&mut self, hold: bool) {
+        if hold {
+            self.call.text_reply = TextReply::Hold;
+        }
+    }
+
+    /// The held reply request, once the text went without it.
+    pub(crate) fn held_reply(&mut self) -> Option<HeldReply> {
+        let events = self.events().filter(|_| self.call.text_reply == TextReply::Held)?;
+        self.call.text_reply = TextReply::Now;
+        let trace = self.call.setup_trace.clone();
+        Some(HeldReply { events, trace })
     }
 
     /// The wake time and, with a screen, what it shows now: quiet context for

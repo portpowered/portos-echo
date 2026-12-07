@@ -10,7 +10,11 @@
 //!   one start per user turn, and the earliest.
 //!
 //! A held end keeps the events behind it in order; a user's speech, a new
-//! reply or the call's end releases it at once. A v3 call has no reader here.
+//! reply (its first transcript delta) or the call's end releases it at once.
+//! The wait belongs to the response whose audio the server last started: a
+//! late report for a response it replaced, such as the reply a barge
+//! cancelled, ends nothing, and another reply end that comes while one is
+//! held waits with it. A v3 call has no reader here.
 use super::Event;
 use crate::bridge_runtime::bridge_pacing::QUIET;
 use echo_media::{EventChannel, EventRecv, PcmFrame};
@@ -35,6 +39,8 @@ pub(super) struct Realtime {
     events: Option<Arc<dyn EventChannel>>,
     /// The server is sending reply audio: started, not yet stopped or cleared.
     playing: bool,
+    /// The response whose audio the server last started, when it said.
+    current: Option<String>,
     /// When the server last finished sending reply audio.
     stopped_at: Option<Instant>,
     held: Option<Held>,
@@ -82,28 +88,38 @@ impl Realtime {
             self.events = None;
             return self.release();
         };
-        let kind = serde_json::from_str::<serde_json::Value>(&event)
-            .ok()
-            .and_then(|event| event["type"].as_str().map(str::to_owned));
-        match kind.as_deref() {
+        let event = serde_json::from_str::<serde_json::Value>(&event).unwrap_or_default();
+        let response = event["response_id"].as_str();
+        match event["type"].as_str() {
             Some("output_audio_buffer.started") => {
                 self.playing = true;
+                self.current = response.map(str::to_owned);
                 if let Some(held) = &mut self.held {
-                    held.until = now + MAX_HOLD;
+                    held.until = held.until.max(now + MAX_HOLD);
                 }
             }
-            Some("output_audio_buffer.stopped" | "output_audio_buffer.cleared") => {
-                self.playing = false;
-                self.stopped_at = Some(now);
-                if let Some(held) = &mut self.held {
-                    held.until = held.until.min(now + AUDIO_TAIL);
-                }
-            }
+            Some("output_audio_buffer.stopped" | "output_audio_buffer.cleared") => self.stopped(response, now),
             Some("input_audio_buffer.speech_started") => return self.order(Event::SpeechStarted, now),
             Some("input_audio_buffer.speech_stopped") => return self.order(Event::SpeechStopped, now),
             _ => {}
         }
         VecDeque::new()
+    }
+
+    /// The server sent the last of a response's audio. A report for another
+    /// response than the one it last started is late: that response was
+    /// replaced, so the playing one goes on and its held end keeps waiting.
+    fn stopped(&mut self, response: Option<&str>, now: Instant) {
+        if let (Some(response), Some(current)) = (response, &self.current)
+            && response != current
+        {
+            return;
+        }
+        self.playing = false;
+        self.stopped_at = Some(now);
+        if let Some(held) = &mut self.held {
+            held.until = held.until.min(now + AUDIO_TAIL);
+        }
     }
 
     /// One reply frame arrived: audible audio the server still sends keeps a
@@ -128,7 +144,8 @@ impl Realtime {
 
     fn order(&mut self, event: Event, now: Instant) -> VecDeque<Event> {
         if let Some(held) = &mut self.held {
-            let releases = matches!(event, Event::SpeechStarted | Event::Closed | Event::ReplyDone { .. })
+            // A second end with no reply between them waits for the same audio.
+            let releases = matches!(event, Event::SpeechStarted | Event::Closed)
                 || matches!(&event, Event::Transcript { role, done: false, .. } if role == "assistant")
                 || held.behind.len() == BEHIND;
             if !releases {

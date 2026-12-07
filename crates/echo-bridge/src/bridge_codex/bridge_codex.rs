@@ -14,7 +14,7 @@ pub(crate) use call_events::rpc_error;
 pub(crate) use call_host::{CURATED_APPS, config_edits};
 pub use call_host::{HostOptions, with_host, with_host_options};
 pub use call_media::{MediaCall, MediaEvent};
-pub(crate) use call_text::RetainedCall;
+pub(crate) use call_text::{HeldReply, RetainedCall};
 pub(crate) use call_tools::MuseTool;
 pub(crate) use call_tools::SessionWiring;
 pub use call_tools::{SessionCommand, SessionRequest, ToolBudget, ToolSession};
@@ -136,6 +136,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     tool_trace: Option<crate::bridge_trace::ToolTrace>,
     setup_trace: Option<crate::bridge_trace::Trace>,
     first_text: Option<String>,
+    text_reply: call_text::TextReply,
     protocol: echo_config::LiveProtocol,
 }
 
@@ -156,6 +157,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             tool_trace: None,
             setup_trace: None,
             first_text: None,
+            text_reply: call_text::TextReply::Now,
             protocol: echo_config::LiveProtocol::Live,
         }
     }

@@ -5,9 +5,13 @@
 //! only the newest few stay. The camera streams only while a run of the call
 //! is open: a call kept between wakes keeps no camera on and sends nothing.
 //! A frame never reaches a trace: only its sequence, size and dimensions do.
+//!
+//! A text start's reply request waits for the view's first frame, so the
+//! model sees the camera before it answers; at most `FIRST_FRAME_WAIT`.
 mod policy;
 
 use crate::{
+    bridge_codex::{HeldReply, MediaCall},
     bridge_endpoint::{
         OwnCamera,
         camera_stream::{Frame, FrameFeed, FrameRequest, FrameSource},
@@ -22,11 +26,15 @@ use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{
     sync::{oneshot, watch},
     task::JoinHandle,
-    time::{Instant, sleep_until},
+    time::{Instant, sleep_until, timeout_at},
 };
 
 /// The app stops a stream by itself after this long; calls end well before.
 const MAX_STREAM: Duration = Duration::from_secs(3_600);
+/// The longest a text start's reply waits for the view's first frame. The
+/// Echo's camera sent its first ~1.2 s after the reply was requested; a
+/// camera that never sends one delays the reply by this much, no more.
+const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
 
 /// What a call's camera view follows: no run open, or the user quiet or
 /// speaking in the open run.
@@ -76,12 +84,19 @@ fn set(next: impl FnOnce(Look) -> Look) {
 pub(crate) struct Vision {
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<()>>,
+    /// Whether the view has sent a frame; closed once it ended.
+    shown: watch::Receiver<bool>,
+    /// A held reply request waiting for the first frame; the call's end drops it.
+    reply: Option<JoinHandle<()>>,
 }
 
 impl Drop for Vision {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
+        }
+        if let Some(reply) = self.reply.take() {
+            reply.abort();
         }
         // Detached: the view writes its last trace row and drops the feed by itself.
         drop(self.task.take());
@@ -108,12 +123,47 @@ impl Vision {
     }
 }
 
-/// Start the call's camera view when the camera may stream into it.
-pub(crate) fn start(
+impl Vision {
+    /// Send a held reply request once the view sent its first frame, ended
+    /// without one, or `FIRST_FRAME_WAIT` passed; whichever is first.
+    pub(crate) fn reply_after_first_frame(&mut self, reply: HeldReply) {
+        let mut shown = self.shown.clone();
+        let until = Instant::now() + FIRST_FRAME_WAIT;
+        self.reply = Some(tokio::spawn(async move {
+            let after = match timeout_at(until, async { shown.wait_for(|shown| *shown).await.is_ok() }).await {
+                Ok(true) => "first_frame",
+                Ok(false) => "view_ended",
+                Err(_) => "timeout",
+            };
+            reply.send(after).await;
+        }));
+    }
+}
+
+/// Start the call's camera view when the camera may stream into it. A text
+/// start's held reply request goes after the view's first frame, or at once
+/// without a view.
+pub(crate) async fn start<R, W, P>(
     own: Option<&OwnCamera>,
-    events: Option<Arc<dyn EventChannel>>,
+    call: &mut MediaCall<'_, R, W, P>,
     trace: Option<Trace>,
-) -> Option<Vision> {
+) -> Option<Vision>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+    P: echo_media::MediaPeer,
+{
+    let reply = call.held_reply();
+    let mut vision = camera_view(own, call.events(), trace);
+    match (reply, &mut vision) {
+        (Some(reply), Some(vision)) => vision.reply_after_first_frame(reply),
+        (Some(reply), None) => reply.send("no_view").await,
+        (None, _) => {}
+    }
+    vision
+}
+
+fn camera_view(own: Option<&OwnCamera>, events: Option<Arc<dyn EventChannel>>, trace: Option<Trace>) -> Option<Vision> {
     let (source, config) = own?.vision()?;
     // Outside a call's scope there are no runs: the view streams at once.
     let look = LOOK
@@ -129,15 +179,19 @@ pub(crate) fn spawn(
     trace: Option<Trace>,
 ) -> Vision {
     let (stop, stopped) = oneshot::channel();
+    let (shown, seen) = watch::channel(false);
     let view = View {
         config,
         events,
         look,
         trace,
+        shown,
     };
     Vision {
         stop: Some(stop),
         task: Some(tokio::spawn(view.run(source, stopped))),
+        shown: seen,
+        reply: None,
     }
 }
 
@@ -146,6 +200,7 @@ struct View {
     events: Arc<dyn EventChannel>,
     look: watch::Receiver<Look>,
     trace: Option<Trace>,
+    shown: watch::Sender<bool>,
 }
 
 impl View {
@@ -263,6 +318,7 @@ impl View {
             let fields =
                 json!({"seq": frame.seq, "bytes": frame.jpeg.len(), "width": frame.width, "height": frame.height});
             self.note("vision.frame_sent", fields);
+            self.shown.send_replace(true);
             policy.sent(frame);
             // Prune at once so the conversation never bills more than `keep`.
             self.prune(policy).await?;

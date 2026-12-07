@@ -289,12 +289,12 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
     let channel = Channel::new(65_536);
     let events: Arc<dyn EventChannel> = channel.clone();
     assert!(
-        start(Some(&own), Some(events.clone()), None).is_none(),
+        camera_view(Some(&own), Some(events.clone()), None).is_none(),
         "off by default"
     );
     // A GPT-Live call: stream on, but neither a view nor a camera-view line.
     let live = own.clone().with_vision(&config(), false);
-    assert!(start(Some(&live), Some(events.clone()), None).is_none());
+    assert!(camera_view(Some(&live), Some(events.clone()), None).is_none());
     assert_eq!(live.guidance(), None, "unpaired and no view: no camera line at all");
     let own = own.with_vision(&config(), true);
     let voice = own.guidance().unwrap().1;
@@ -310,7 +310,7 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
         let begun = Instant::now();
         let at = |ms| sleep_until(begun + Duration::from_millis(ms));
         run(true);
-        let view = start(Some(&own), Some(events), Some(Trace::open(&path, "api_key").unwrap())).unwrap();
+        let view = camera_view(Some(&own), Some(events), Some(Trace::open(&path, "api_key").unwrap())).unwrap();
         at(10).await;
         // Sent at once (10 ms); speech moves the next send to 1020 ms, then every second.
         camera.frame(7, &JPEG);
@@ -358,7 +358,7 @@ async fn t3_vision_streams_only_while_a_run_is_open() {
     speech_scope(async {
         let begun = Instant::now();
         let at = |ms| sleep_until(begun + Duration::from_millis(ms));
-        let view = start(Some(&own), Some(events), Some(Trace::open(&path, "api_key").unwrap())).unwrap();
+        let view = camera_view(Some(&own), Some(events), Some(Trace::open(&path, "api_key").unwrap())).unwrap();
         speech(true);
         at(5_000).await;
         assert_eq!(requests(), 0, "no run yet: no stream");
@@ -397,4 +397,50 @@ async fn t3_vision_streams_only_while_a_run_is_open() {
         rows,
         [started.clone(), stopped("run_ended"), started, stopped("run_ended")]
     );
+}
+
+/// A text start's held reply request goes right after the view's first
+/// frame (the Echo's came 1.2 s in); with no frame by `FIRST_FRAME_WAIT` it
+/// goes then, and a view that ends first lets it go at once.
+#[tokio::test(start_paused = true)]
+async fn t1_vision_held_reply_follows_the_first_frame_or_its_bound() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let trace = Some(Trace::open(&path, "api_key").unwrap());
+    let ms = Duration::from_millis;
+    for (frame, ends) in [(Some(ms(1_200)), false), (None, false), (None, true)] {
+        let (source, channel) = (Source::new(), Channel::new(65_536));
+        let look = watch::channel(Look::Listening).1;
+        let mut view = spawn(source.clone(), config(), (channel.clone(), look), trace.clone());
+        let begun = Instant::now();
+        view.reply_after_first_frame(HeldReply::new(channel.clone(), trace.clone()));
+        if ends {
+            source.ended.send_replace(Some(StreamEnd::Shuttered));
+        }
+        let due = match (frame, ends) {
+            (Some(at), _) => at,
+            (None, false) => FIRST_FRAME_WAIT,
+            (None, true) => Duration::ZERO,
+        };
+        if !due.is_zero() {
+            sleep_until(begun + due - ms(1)).await;
+            assert_eq!(channel.sent(), Vec::<String>::new(), "nothing before {due:?}");
+        }
+        if let Some(at) = frame {
+            sleep_until(begun + at).await;
+            source.push(1);
+        }
+        sleep_until(begun + due + ms(1)).await;
+        let sent = channel.sent();
+        let frames = usize::from(frame.is_some());
+        assert_eq!(sent.len(), frames + 1, "the frame, then the request");
+        assert_eq!(sent[frames], r#"{"type":"response.create"}"#);
+        view.finish().await;
+    }
+    let after: Vec<_> = rows(&path)
+        .into_iter()
+        .filter(|row| row.0 == "call.response_requested")
+        .map(|row| row.1["after"].clone())
+        .collect();
+    assert_eq!(after, ["first_frame", "timeout", "view_ended"]);
 }
