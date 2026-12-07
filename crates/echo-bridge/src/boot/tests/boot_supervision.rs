@@ -101,6 +101,31 @@ fn boot_supervision_falls_back_after_three_deadlines_and_resets() {
 }
 
 #[test]
+fn boot_supervision_stabilizes_a_core_awaiting_signin_but_charges_a_silent_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let mut silent = Fake::new(&path, 125_000);
+    silent.ready_current = false;
+    supervise(&mut silent).unwrap();
+    assert_eq!(silent.times(Role::Core), [0, 63_000]);
+    assert_eq!(silent.tries, [(0, 0), (60_000, 1), (123_000, 2)]);
+    let timeouts = silent
+        .stops
+        .iter()
+        .filter(|stop| stop.1 == Role::Core && stop.2 == Stop::Timeout);
+    assert_eq!(timeouts.count(), 2);
+
+    // Signed out, the same build stays up past the deadline and clears both tries.
+    let mut waiting = Fake::new(&path, 61_000);
+    waiting.signed_out = true;
+    supervise(&mut waiting).unwrap();
+    assert_eq!(waiting.times(Role::Core), [0]);
+    assert_eq!(waiting.tries, [(0, 2), (60_000, 0)]);
+    assert!(waiting.stops.iter().all(|stop| stop.2 == Stop::Shutdown));
+    assert_eq!(waiting.journal().slot(), Slot::Current);
+}
+
+#[test]
 fn boot_supervision_counts_interrupted_attempt_once_and_honors_exact_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.json");
@@ -315,4 +340,12 @@ fn boot_supervision_receipt_requires_a_complete_bounded_line_from_this_child() {
     super::receipt::drain(b"{\"event\":\"bridge.ready\"}\n".as_slice(), &new_pipe).unwrap();
     assert!(new_pipe.get().is_some());
     assert_eq!(receipt.get(), None);
+    for (line, accepted) in [
+        ("{\"event\":\"bridge.awaiting_signin\"}\n", true),
+        ("{\"event\":\"auth.relink_required\"}\n", false),
+    ] {
+        let pipe = OnceLock::new();
+        super::receipt::drain(line.as_bytes(), &pipe).unwrap();
+        assert_eq!(pipe.get().is_some(), accepted);
+    }
 }

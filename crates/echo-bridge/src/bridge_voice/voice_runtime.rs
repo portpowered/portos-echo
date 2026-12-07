@@ -268,6 +268,10 @@ async fn work<C: LinkConnector, P: MediaPeer>(
         if signed_out {
             // Settings can still operate the same Port OS owner while Live is signed out.
             let _ = grant.retain_portos(stage.view, &stage.options).await;
+            if !requested.get() {
+                // The handoff below waits for the sign-in shown on the screen.
+                stage.view.awaiting_signin()?;
+            }
         } else if result.is_err() {
             return result;
         }

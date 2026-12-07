@@ -151,8 +151,9 @@ the fork's own hook when it takes over a fork-managed Echo. The init file declar
    ([ADR 0039](adr/0039-a2-boot-supervision.md), [firewall](../crates/echo-boot/src/firewall.rs)).
 2. **`boot run`**, started on `sys.boot_completed`. The supervisor
    ([echo-boot](../crates/echo-boot/src/lib.rs) policy, [boot](../crates/echo-bridge/src/boot/mod.rs) effects):
-   - picks the slot: it records an attempt before each `current` start; the core must print `bridge.ready` and
-     stay up 60 s to clear failed tries. After three failed tries it validates and runs `previous` instead.
+   - picks the slot: it records an attempt before each `current` start; the core must print `bridge.ready`, or
+     `bridge.awaiting_signin` while it waits for ChatGPT sign-in on the screen, and stay up 60 s to clear failed
+     tries. After three failed tries it validates and runs `previous` instead.
      Promotion stays an installer action.
    - disables Alexa's packages and the fork's home app, saving their states for uninstall, and installs the
      embedded, release-signed screen APK with `pm install -r` when its SHA-256 differs from the installed one. It
@@ -854,6 +855,7 @@ sequenceDiagram
     B->>X: account/read
     alt account unavailable
         B->>S: Error relink=true, auth.relink_required
+        B-->>R: bridge.awaiting_signin line on stdout (with a settings home)
         Note over B,X: echo-setup or the screen starts account/login/start
     else account admitted
         B->>H: connect socket, run-satellite, describe
@@ -872,7 +874,9 @@ sequenceDiagram
 The screen binds before account admission, so an auth failure keeps the relink presentation available without
 connecting Wyoming. A failed account read retries once with the last-good `auth.json`
 ([last-known-good boot state](#last-known-good-boot-state)). A core that never reaches `bridge.ready` and 60 s of
-uptime spends a try; the third failed try makes the supervisor run the previous slot.
+uptime spends a try; the third failed try makes the supervisor run the previous slot. A core that waits for
+ChatGPT sign-in prints `bridge.awaiting_signin` instead, which counts as healthy for supervision only: it takes
+no last-good copy, and `bridge.ready` still follows the sign-in.
 
 ### (b) Wake word and activation
 

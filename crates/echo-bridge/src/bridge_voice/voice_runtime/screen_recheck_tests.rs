@@ -46,6 +46,10 @@ async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() 
     assert!(!lease.path().join("auth.json").exists());
     let rows = fixture.rows();
     assert_eq!(count(&rows, "bridge.ready"), 0);
+    // Boot supervision's receipt: once per signed-out wait, after the relink it explains.
+    let position = |event: &str| rows.iter().position(|row| row["event"] == event).unwrap();
+    assert!(count(&rows, "bridge.awaiting_signin") >= 1);
+    assert!(position("auth.relink_required") < position("bridge.awaiting_signin"));
     let completed: Vec<_> = rows
         .iter()
         .filter(|row| row["event"] == "auth.signin_completed")

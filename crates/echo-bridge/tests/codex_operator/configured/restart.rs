@@ -119,8 +119,15 @@ async fn finish_registration(satellite: &mut tokio::net::TcpStream, process: &mu
     assert_eq!(bridge_short::read(satellite).await.0["type"], "run-satellite");
     assert_eq!(bridge_short::read(satellite).await.0["type"], "describe");
     bridge_short::send(satellite, "info", json!({"satellite":{"name":"synthetic"}})).await;
-    assert_eq!(process.line().await, r#"{"event":"bridge.ready"}"#);
+    // A bridge that waited for sign-in first printed boot supervision's receipt for it.
+    let mut line = process.line().await;
+    while line == AWAITING_SIGNIN_LINE {
+        line = process.line().await;
+    }
+    assert_eq!(line, r#"{"event":"bridge.ready"}"#);
 }
+
+pub(in crate::codex_operator) const AWAITING_SIGNIN_LINE: &str = r#"{"event":"bridge.awaiting_signin"}"#;
 
 pub(super) async fn binary_snapshot(address: SocketAddr) -> Value {
     reqwest::Client::new()
