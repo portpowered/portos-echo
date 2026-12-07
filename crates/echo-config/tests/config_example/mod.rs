@@ -5,6 +5,21 @@ use echo_config::{
 };
 use std::path::PathBuf;
 
+/// The example's `[screen]` table.
+fn example_screen(listen: std::net::SocketAddr) -> ScreenConfig {
+    ScreenConfig {
+        listen,
+        pairing_token_file: "credentials/screen-pairing.txt".into(),
+        packs: Vec::new(),
+        mouth_delay_ms: 40,
+        captions: true,
+        caption_readings: echo_config::CaptionReadings::Auto,
+        caption_linger_ms: 2500,
+        surface_idle_seconds: 300,
+        clock: true,
+    }
+}
+
 #[test]
 fn committed_example_loads_with_all_expected_values() {
     let expected = BridgeConfig {
@@ -50,17 +65,7 @@ fn committed_example_loads_with_all_expected_values() {
             }],
             ..McpConfig::default()
         },
-        screen: ScreenConfig {
-            listen: "0.0.0.0:16900".parse().unwrap(), // lint-rules: allow-literal configuration loader expected value fixture
-            pairing_token_file: "credentials/screen-pairing.txt".into(),
-            packs: Vec::new(),
-            mouth_delay_ms: 40,
-            captions: true,
-            caption_readings: echo_config::CaptionReadings::Auto,
-            caption_linger_ms: 2500,
-            surface_idle_seconds: 300,
-            clock: true,
-        },
+        screen: example_screen("0.0.0.0:16900".parse().unwrap()), // lint-rules: allow-literal configuration loader expected value fixture
         audit: AuditConfig {
             log_dir: "logs/audit".into(),
         },

@@ -292,6 +292,10 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
         start(Some(&own), Some(events.clone()), None).is_none(),
         "off by default"
     );
+    // A GPT-Live call: stream on, but neither a view nor a camera-view line.
+    let live = own.clone().with_vision(&config(), false);
+    assert!(start(Some(&live), Some(events.clone()), None).is_none());
+    assert_eq!(live.guidance(), None, "unpaired and no view: no camera line at all");
     let own = own.with_vision(&config(), true);
     let voice = own.guidance().unwrap().1;
     assert!(

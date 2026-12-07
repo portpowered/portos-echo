@@ -49,9 +49,9 @@ impl<'a> SettingsLink<'a> {
 
     pub(super) fn tools(&self, options: &RuntimeOptions<'_>) -> Option<super::super::voice_tools::Tools> {
         options.delegation.map(|config| {
-            // `vision_allowed` seam: every call is a realtime call today; the
-            // live protocol check replaces this once calls can be audio-only.
-            let vision_allowed = true;
+            // Only the Realtime API (v2) takes image items; a GPT-Live call never
+            // streams the camera, and its prompt never mentions the camera view.
+            let vision_allowed = config.live.protocol == echo_config::LiveProtocol::Realtime;
             let own_camera = self
                 .own_camera
                 .clone()

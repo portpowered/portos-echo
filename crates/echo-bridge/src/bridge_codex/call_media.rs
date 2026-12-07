@@ -381,9 +381,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     pub fn dropped_frames(&self) -> DropCounts {
         self.peer.dropped_frames()
     }
-    /// The call's `oai-events` sender for bridge-owned events (camera frames).
+    /// The call's `oai-events` sender for camera frames; only a Realtime API (v2) call takes image items.
     pub(crate) fn events(&self) -> Option<std::sync::Arc<dyn echo_media::EventChannel>> {
-        self.peer.events()
+        let realtime = self.protocol() == echo_config::LiveProtocol::Realtime;
+        self.peer.events().filter(|_| realtime)
     }
 
     /// Take one already accepted PCM frame without waiting for future media.

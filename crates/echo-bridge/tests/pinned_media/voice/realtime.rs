@@ -152,7 +152,7 @@ async fn conversation<R: tokio::io::AsyncRead + Unpin, W: tokio::io::AsyncWrite 
                 replied = true;
                 seen.push(json!(["reply", text]));
             }
-            Some(Event::Closed) => panic!("the realtime call closed early: {seen:?}"),
+            Some(Event::Closed) => unreachable!("the realtime call closed early: {seen:?}"),
             _ => (),
         }
     }
@@ -218,7 +218,7 @@ async fn remote(
         tokio::select! {
             () = step(&mut peer) => (),
             observation = output.next_line() => {
-                panic!("realtime provider: {:?}", observation.unwrap());
+                unreachable!("realtime provider: {:?}", observation.unwrap());
             },
             command = commands.recv() => match command {
                 Some(true) => input.write_all(b"{\"transcripts\":true}\n").await.unwrap(),
