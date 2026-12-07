@@ -69,13 +69,13 @@ mod tests {
 
     #[test]
     fn realtime_protocol_model_and_voice_decode() {
-        let live =
+        let decoded =
             live("protocol = \"realtime\"\nrealtime_model = \"gpt-realtime-2\"\nrealtime_voice = \"cedar\"").unwrap();
         assert_eq!(
             (
-                live.protocol,
-                live.realtime_model.as_str(),
-                live.realtime_voice.as_str()
+                decoded.protocol,
+                decoded.realtime_model.as_str(),
+                decoded.realtime_voice.as_str()
             ),
             (LiveProtocol::Realtime, "gpt-realtime-2", "cedar")
         );
