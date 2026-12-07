@@ -3,6 +3,8 @@
 No network and no compilation. The real release tree is prepared by the build.
 """
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parent / "prepare_source.py"
@@ -131,12 +134,15 @@ class PrepareSourceTests(unittest.TestCase):
             REALTIME_PATH: REALTIME,
         }
 
-    def prepare(self, *flags, **changed):
+    def write(self, **changed):
         self.files.update(changed)
         for name, text in self.files.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+            path.write_text(text, newline="\n")
+
+    def prepare(self, *flags, **changed):
+        self.write(**changed)
         return subprocess.run([sys.executable, str(SCRIPT), *flags, str(self.root)],
                               text=True, capture_output=True, timeout=10)
 
@@ -218,6 +224,25 @@ class PrepareSourceTests(unittest.TestCase):
         self.assertIn("if active_handoff.is_some_and(|active_handoff| active_handoff != handoff_id) {",
                       self.read(REALTIME_PATH))
         self.assertNotIn("Some(_) | None => {", self.read(REALTIME_PATH))
+
+    def test_prepared_files_keep_lf_where_text_mode_writes_crlf(self):
+        # Windows text mode writes "\n" as CRLF. The shutdown step rewrites the
+        # realtime file before 0005 applies, so a CRLF write made 0005 fail there.
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import prepare_source
+        self.write()
+        text_open = io.open
+
+        def windows_open(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, *rest):
+            if "w" in mode and "b" not in mode and newline is None:
+                newline = "\r\n"
+            return text_open(file, mode, buffering, encoding, errors, newline, *rest)
+
+        with mock.patch("io.open", windows_open), contextlib.redirect_stdout(io.StringIO()):
+            prepare_source.main(["--embed", str(self.root)])
+        for name in (REALTIME_PATH, "codex-rs/Cargo.lock", LINUX_PROBE_PATH):
+            self.assertNotIn(b"\r", (self.root / name).read_bytes(), name)
 
     def test_a_moved_realtime_v2_context_stops_preparation_before_writing(self):
         path = "codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs"
