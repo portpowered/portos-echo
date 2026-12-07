@@ -29,7 +29,12 @@ impl EventChannel for Events {
             // Fails fast when the 64 KiB send buffer is full; a lone message
             // up to the negotiated limit is still admitted onto an empty one.
             match channel.try_send_text(&event).await {
-                Ok(()) => Ok(true),
+                Ok(()) => {
+                    if let Ok(queued) = channel.outstanding_bytes().await {
+                        shared.buffered_high.fetch_max(queued, Ordering::Relaxed);
+                    }
+                    Ok(true)
+                }
                 Err(webrtc::error::Error::ErrSendBufferFull) => Ok(false),
                 Err(_) => {
                     shared.check()?;
@@ -42,6 +47,10 @@ impl EventChannel for Events {
     fn recv_event(&self) -> crate::EventRecv {
         let shared = self.0.clone();
         Box::pin(async move { shared.remote_events.pop().await })
+    }
+
+    fn buffered_high(&self) -> usize {
+        self.0.buffered_high.swap(0, Ordering::Relaxed)
     }
 }
 

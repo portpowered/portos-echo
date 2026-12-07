@@ -103,7 +103,8 @@ impl Peer {
         let mut encoder = Encoder::new()?;
         let state = self.shared.clone();
         self.shared.task(tokio::spawn(async move {
-            while let Some(frame) = state.send.pop().await {
+            let mut uplink = state.uplink();
+            while let Some(frame) = state.next_uplink(&mut uplink).await {
                 let compression = encoder.encode(&frame);
                 let emitted = compression.as_ref().is_ok_and(Option::is_some);
                 let result = match compression {
@@ -293,6 +294,13 @@ impl MediaPeer for Peer {
     }
     fn sent_packets(&self) -> u64 {
         self.shared.packets.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn keep_alive(&self, on: bool) {
+        self.shared.keep_alive.send_replace(on);
+    }
+    fn uplink_report(&self) -> impl std::future::Future<Output = Option<crate::UplinkReport>> + Send {
+        let connection = self.connection.clone();
+        async move { Some(crate::media_track::report(&*connection?).await) }
     }
     async fn close(&mut self) -> Result<(), Error> {
         self.shared.close();

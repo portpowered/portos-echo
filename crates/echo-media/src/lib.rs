@@ -86,6 +86,23 @@ pub struct DropCounts {
     pub lost: u64,
 }
 
+/// Cumulative outbound audio statistics of one connection (W3C `getStats`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UplinkReport {
+    /// Audio RTP packets the connection passed on for encryption and sending.
+    pub rtp_sent: u64,
+    /// RTCP receiver reports received about the audio stream.
+    pub reports: u64,
+    /// From the remote's last report: the highest sequence number it received
+    /// (extended), the packets it lost, and its interarrival jitter.
+    pub remote_highest: u64,
+    pub remote_lost: i64,
+    pub remote_jitter_ms: f64,
+    /// Packets of any kind the transport sent and received.
+    pub wire_sent: u64,
+    pub wire_received: u64,
+}
+
 /// The `oai-events` message limit when the answer names none (RFC 8841 section 6.1),
 /// and this peer's own receive limit, so also the most it ever sends in one message.
 pub const DEFAULT_MAX_MESSAGE: usize = 65_536;
@@ -118,6 +135,12 @@ pub trait EventChannel: Send + Sync {
     /// Cancellation-safe: an event leaves only with a completed receive.
     fn recv_event(&self) -> EventRecv {
         Box::pin(std::future::pending())
+    }
+
+    /// The most bytes the send buffer held just after a send since the last
+    /// call, which resets it; 0 for channels that do not measure it.
+    fn buffered_high(&self) -> usize {
+        0
     }
 }
 
@@ -164,6 +187,17 @@ pub trait MediaPeer: Sized {
     /// Cumulative RTP packets written to the outbound track.
     fn sent_packets(&self) -> u64 {
         0
+    }
+    /// While on, the sender encodes a frame of digital silence (never the
+    /// microphone) every 20 ms it is given none, so the outbound RTP timing
+    /// stays continuous with real time between a retained call's runs.
+    fn keep_alive(&self, on: bool) {
+        let _ = on;
+    }
+    /// The outbound audio as the connection last saw it, with the remote's
+    /// RTCP receiver reports about it; `None` for peers without statistics.
+    fn uplink_report(&self) -> impl Future<Output = Option<UplinkReport>> + Send {
+        std::future::ready(None)
     }
     fn close(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
 }

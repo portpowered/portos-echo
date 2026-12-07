@@ -256,7 +256,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     pub fn send(&self, frame: PcmFrame) -> Result<(), Error> {
         self.active()?;
         self.peer.send(frame).map_err(media_error)?;
-        self.realtime.uplinked();
+        self.realtime.uplinked(&frame);
         Ok(())
     }
 
@@ -268,7 +268,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         self.active()?;
         let sent = self.peer.try_send(frame).map_err(media_error)?;
         if sent {
-            self.realtime.uplinked();
+            self.realtime.uplinked(&frame);
         }
         Ok(sent)
     }

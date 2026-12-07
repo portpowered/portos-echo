@@ -226,9 +226,9 @@ pub(crate) trait RetainedCall: crate::bridge_voice::VoicePort {
     /// in the run only; a media call also traces the phase that ended.
     /// # Errors
     /// The trace write failed.
-    fn run_open(&mut self, open: bool) -> Result<(), Error> {
+    fn run_open(&mut self, open: bool) -> impl std::future::Future<Output = Result<(), Error>> {
         crate::bridge_vision::run(open);
-        Ok(())
+        std::future::ready(Ok(()))
     }
 }
 
@@ -242,9 +242,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Reta
     ) -> Result<(), Error> {
         self.call.refresh_wake_time(deadline, cancelled).await
     }
-    fn run_open(&mut self, open: bool) -> Result<(), Error> {
+    async fn run_open(&mut self, open: bool) -> Result<(), Error> {
         crate::bridge_vision::run(open);
-        self.mark_run(open)
+        self.mark_run(open).await
     }
 }
 
@@ -271,6 +271,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> 
     }
     fn rtp_lost(&self) -> u64 {
         self.dropped_frames().lost
+    }
+    fn capture_format(&self, format: echo_link::PcmFormat) {
+        self.realtime.captured(format);
     }
 }
 

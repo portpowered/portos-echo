@@ -226,7 +226,13 @@ async fn t1_vision_follows_speech_rates_and_keeps_the_newest_three() {
         .collect();
     assert_eq!(pruned, [1, 31, 62, 92, 111, 121]);
     let last = rows.last().unwrap();
-    assert_eq!(last, &("vision.stream_stopped".into(), json!({"reason": "call_ended"})));
+    assert_eq!(
+        (last.0.as_str(), &last.1["reason"]),
+        ("vision.stream_stopped", &json!("call_ended"))
+    );
+    // Every send was queued at once on the paused clock.
+    let sends = json!({"count": 15, "full": 0, "total_ms": 0.0, "max_ms": 0.0, "buffered_max": 0});
+    assert_eq!(last.1["sends"], sends);
 }
 
 #[tokio::test(start_paused = true)]
@@ -334,9 +340,10 @@ async fn t3_vision_streams_the_endpoint_camera_and_stops_at_the_shutter() {
     assert_eq!(ids(&sent), expected);
     assert_eq!(camera.stops(), 1, "the shutter stopped the app's stream");
     let rows = rows(&path);
+    let last = rows.last().unwrap();
     assert_eq!(
-        rows.last().unwrap(),
-        &("vision.stream_stopped".into(), json!({"reason": "shutter"}))
+        (last.0.as_str(), &last.1["reason"]),
+        ("vision.stream_stopped", &json!("shutter"))
     );
     assert_eq!(rows.iter().filter(|row| row.0 == "vision.frame_sent").count(), 5);
 }

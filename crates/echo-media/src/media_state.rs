@@ -17,6 +17,10 @@ pub(crate) struct Shared {
     pub(crate) lost: std::sync::atomic::AtomicU64,
     /// RTP packets written to the outbound track.
     pub(crate) packets: std::sync::atomic::AtomicU64,
+    /// Send digital silence while no frames come (`MediaPeer::keep_alive`).
+    pub(crate) keep_alive: watch::Sender<bool>,
+    /// The most bytes `oai-events` held queued after a send, since last taken.
+    pub(crate) buffered_high: std::sync::atomic::AtomicUsize,
     /// The `oai-events` channel once created or accepted, for sends.
     pub(crate) events: Mutex<Option<Arc<dyn webrtc::data_channel::DataChannel>>>,
     /// The negotiated event size limit, from the remote answer.
@@ -42,6 +46,8 @@ impl Shared {
             setup: Mutex::new((None, 0)),
             lost: std::sync::atomic::AtomicU64::new(0),
             packets: std::sync::atomic::AtomicU64::new(0),
+            keep_alive: watch::channel(false).0,
+            buffered_high: std::sync::atomic::AtomicUsize::new(0),
             events: Mutex::new(None),
             max_message: std::sync::atomic::AtomicUsize::new(crate::DEFAULT_MAX_MESSAGE),
             remote_events: Queue::new(crate::RECEIVED_EVENTS),
@@ -151,7 +157,41 @@ impl Shared {
     }
 }
 
+/// The encoder's frame source: the caller's frames, and while kept alive a
+/// frame of digital silence every 20 ms that none came, so the RTP timing
+/// stays continuous with real time. Never microphone audio.
+pub(crate) struct Uplink {
+    alive: watch::Receiver<bool>,
+    tick: tokio::time::Interval,
+}
+
 impl Shared {
+    pub(crate) fn uplink(&self) -> Uplink {
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Uplink {
+            alive: self.keep_alive.subscribe(),
+            tick,
+        }
+    }
+
+    /// The next frame to encode; `None` once the peer ended.
+    pub(crate) async fn next_uplink(&self, uplink: &mut Uplink) -> Option<PcmFrame> {
+        loop {
+            // A switch restarts the 20 ms cadence from now.
+            if uplink.alive.has_changed().unwrap_or(false) {
+                uplink.tick.reset();
+            }
+            let alive = *uplink.alive.borrow_and_update();
+            tokio::select! {
+                biased;
+                frame = self.send.pop() => return frame,
+                Ok(()) = uplink.alive.changed() => uplink.tick.reset(),
+                _ = uplink.tick.tick(), if alive => return Some([0; 320]),
+            }
+        }
+    }
+
     pub(crate) async fn receive(&self, mut decoder: crate::media_audio::Decoder) {
         loop {
             tokio::select! {
@@ -183,5 +223,32 @@ impl Shared {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// T1: silence fills only the 20 ms ticks a kept-alive uplink has no
+    /// frame for, and stops once the caller's frames resume.
+    #[tokio::test(start_paused = true)]
+    async fn a_kept_alive_uplink_sends_silence_only_between_frames() {
+        let shared = Shared::new(4);
+        let mut uplink = shared.uplink();
+        let idle = tokio::time::timeout(Duration::from_secs(5), shared.next_uplink(&mut uplink)).await;
+        assert!(idle.is_err(), "no silence before keep-alive");
+        shared.keep_alive.send_replace(true);
+        let start = tokio::time::Instant::now();
+        for _ in 0..3 {
+            assert_eq!(shared.next_uplink(&mut uplink).await, Some([0; 320]));
+        }
+        assert_eq!(start.elapsed(), Duration::from_millis(60));
+        shared.send.push([7; 320]);
+        assert_eq!(shared.next_uplink(&mut uplink).await, Some([7; 320]));
+        shared.keep_alive.send_replace(false);
+        let idle = tokio::time::timeout(Duration::from_secs(5), shared.next_uplink(&mut uplink)).await;
+        assert!(idle.is_err(), "no silence once the run's frames resume");
     }
 }

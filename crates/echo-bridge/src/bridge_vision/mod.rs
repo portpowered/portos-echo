@@ -186,6 +186,7 @@ pub(crate) fn spawn(
         look,
         trace,
         shown,
+        sends: Sends::default(),
     };
     Vision {
         stop: Some(stop),
@@ -201,6 +202,32 @@ struct View {
     look: watch::Receiver<Look>,
     trace: Option<Trace>,
     shown: watch::Sender<bool>,
+    sends: Sends,
+}
+
+/// One stream's `oai-events` sends: how long each took to queue, how many
+/// found the send buffer full, and the most it held just after one.
+#[derive(Default)]
+struct Sends {
+    count: u32,
+    full: u32,
+    total: Duration,
+    max: Duration,
+}
+
+impl Sends {
+    fn took(&mut self, took: Duration, queued: bool) {
+        self.count += 1;
+        self.full += u32::from(!queued);
+        self.total += took;
+        self.max = self.max.max(took);
+    }
+
+    fn fields(&self, buffered_max: usize) -> serde_json::Value {
+        let ms = |took: Duration| (took.as_secs_f64() * 10_000.0).round() / 10.0;
+        json!({"count": self.count, "full": self.full, "total_ms": ms(self.total), "max_ms": ms(self.max),
+            "buffered_max": buffered_max})
+    }
 }
 
 impl View {
@@ -228,8 +255,11 @@ impl View {
                 json!({"interval_ms": interval_ms, "max_bytes": max_bytes, "max_message": max_message}),
             );
             policy.restart();
+            self.sends = Sends::default();
+            let _ = self.events.buffered_high();
             let reason = self.send(feed, &mut policy, &mut stopped).await;
-            self.note("vision.stream_stopped", json!({ "reason": reason }));
+            let sends = self.sends.fields(self.events.buffered_high());
+            self.note("vision.stream_stopped", json!({ "reason": reason, "sends": sends }));
             if reason != "run_ended" {
                 return;
             }
@@ -310,7 +340,7 @@ impl View {
     }
 
     /// Delete what fell out of the window, then send the newest frame if new.
-    async fn tick(&self, policy: &mut Policy, frame: Option<Arc<Frame>>) -> Result<(), &'static str> {
+    async fn tick(&mut self, policy: &mut Policy, frame: Option<Arc<Frame>>) -> Result<(), &'static str> {
         self.prune(policy).await?;
         let Some(frame) = frame else { return Ok(()) };
         let Ok(item) = policy.item(&frame) else { return Ok(()) };
@@ -326,7 +356,7 @@ impl View {
         Ok(())
     }
 
-    async fn prune(&self, policy: &mut Policy) -> Result<(), &'static str> {
+    async fn prune(&mut self, policy: &mut Policy) -> Result<(), &'static str> {
         while let Some(old) = policy.stale() {
             if !self.deliver(policy::delete(old)).await? {
                 break;
@@ -339,8 +369,11 @@ impl View {
 
     /// Whether the event was queued; a full send buffer or a channel not open
     /// yet skips this tick. Any other failure ends the view.
-    async fn deliver(&self, event: String) -> Result<bool, &'static str> {
-        match self.events.send_event(event).await {
+    async fn deliver(&mut self, event: String) -> Result<bool, &'static str> {
+        let started = Instant::now();
+        let sent = self.events.send_event(event).await;
+        self.sends.took(started.elapsed(), !matches!(sent, Ok(false)));
+        match sent {
             Ok(queued) => Ok(queued),
             Err(MediaError::NotConnected) => Ok(false),
             Err(_) => Err("send_failed"),

@@ -338,7 +338,7 @@ async fn drive<L: EchoLink>(
             super::earcon::start()?;
         }
         // The camera view streams in the run only; the call traces each phase.
-        call.run_open(true)?;
+        call.run_open(true).await?;
         let stats = run_opened(
             client,
             events,
@@ -360,7 +360,7 @@ async fn drive<L: EchoLink>(
             |notice| project_reply(notice, &mut options.muted, observe),
         )
         .await;
-        let closed = call.run_open(false);
+        let closed = call.run_open(false).await;
         let stats = stats?;
         closed?;
         if crate::bridge_endpoint::voice::close_requested() {
