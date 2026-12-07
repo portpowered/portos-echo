@@ -386,7 +386,9 @@ fn stages(trace: &Trace) {
 
 /// The production bridge's own budget sample, one per reply. This provider
 /// sends the user transcript after the reply, so the delegated turn's start
-/// is the endpoint; the scenario's 1500 ms budget bounds a plausible value.
+/// is the endpoint. The sim's stepped clock follows the run's pace, so the
+/// value is checked as whole milliseconds, not against the scenario's ceiling;
+/// the device driver holds that ceiling on real time (T5).
 fn first_audio(trace: &Trace) {
     let samples: Vec<_> = trace.records.iter().filter(|r| r["event"] == "timing").collect();
     assert_eq!(samples.len(), 1, "{samples:?}");
@@ -398,8 +400,7 @@ fn first_audio(trace: &Trace) {
             &json!("delegated_turn")
         )
     );
-    let duration = samples[0]["duration_ms"].as_u64();
-    assert!(duration.is_some_and(|ms| ms <= 1500), "{}", samples[0]);
+    assert!(samples[0]["duration_ms"].is_u64(), "{}", samples[0]);
 }
 
 async fn capture(socket: &mut TcpStream) {
