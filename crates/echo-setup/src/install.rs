@@ -126,7 +126,7 @@ async fn install_with_policy(
     }
     if options.command == "update" {
         let release = bundle.ok_or(Failure("invalid_bundle"))?;
-        let setup = (present, ask_wake);
+        let setup = (present, ask_wake, instruct);
         return a2::update(&adb, &scratch, release, options, key.as_ref(), setup, cancelled).await;
     }
     let staging = input.as_ref().filter(|_| owner != InstallPath::A2);

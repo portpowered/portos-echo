@@ -23,7 +23,11 @@ pub(in crate::install) async fn update(
     bundle: &OfflineBundle,
     options: &Options,
     key: Option<&Secret<String>>,
-    setup: (impl FnMut(&Prompt) -> Result<()>, impl FnMut() -> Result<()>),
+    (present, ask_wake, mut instruct): (
+        impl FnMut(&Prompt) -> Result<()>,
+        impl FnMut() -> Result<()>,
+        impl FnMut(&str) -> Result<()>,
+    ),
     cancelled: &Cancellation,
 ) -> Result<String> {
     cancelled.until(async { Ok(()) }).await?;
@@ -48,7 +52,11 @@ pub(in crate::install) async fn update(
         configure_private(adb, scratch, options, key, deadline).await?;
     }
     resume_supervisor(adb).await?;
+    // A bridge waiting for ChatGPT sign-in is healthy to the boot supervisor,
+    // so the slot stabilizes and the sign-in is guided here, as install does.
     started(adb, &bundle.version, deadline).await?;
+    instruct("Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required.")?;
+    let setup = (present, ask_wake);
     guide_installed(adb, ("", None), (None, &bundle.version), options, setup, cancelled).await?;
     Ok(bundle.version.clone())
 }

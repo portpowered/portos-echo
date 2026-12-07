@@ -155,6 +155,8 @@ async fn t3_embedded_voice_screen_signin_paired_success_reuses_the_process() {
     journey.relink().await;
     let poll = journey.challenge(&mut events, false, 1).await;
     journey.voice.assert_owned();
+    // Boot supervision counts the signed-out wait as healthy; it is not `bridge.ready`.
+    assert!(journey.count("bridge.awaiting_signin") >= 1);
     assert_eq!(journey.count("bridge.ready"), 0);
     let issued = journey.issuer.exchange(poll, &mut journey.process).await;
     let _satellite = journey.ready().await;

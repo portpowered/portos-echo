@@ -345,7 +345,15 @@ fn t3_a2_lifecycle_native_cli_runs_the_device_transaction() {
     let extra = ["--from-dir".as_ref(), release.as_os_str()];
     for _ in 0..2 {
         service::forward_replies(fixture.root.path(), service.screen_address, service.address).unwrap();
-        assert_eq!(assert_result(&cli(&fixture, "update", &extra), 0)["version"], "0.2.1");
+        let update = cli(&fixture, "update", &extra);
+        assert_eq!(assert_result(&update, 0)["version"], "0.2.1");
+        let signin = serde_json::json!({"type":"instruction",
+            "message":"Complete ChatGPT sign-in when the Echo shows it, then Port OS linking when required."});
+        let printed = String::from_utf8_lossy(&update.stdout);
+        let events = printed
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+        assert_eq!(events.filter(|event| *event == signin).count(), 1);
     }
     check_failed_candidate_and_rollback(&fixture);
     assert_eq!(
