@@ -1,5 +1,8 @@
 //! Joint signaling/media owner; readiness requires ICE, DTLS and the data channel.
-use super::{Call, Event, Options, call_audio::remote_audio};
+use super::{
+    Call, Event, Options,
+    call_audio::{received, remote_audio},
+};
 use crate::{Error, bridge_world::CallPort};
 use echo_codex::{
     DynamicTool,
@@ -319,13 +322,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 event = self.call.next() => (event.map(MediaEvent::control), "call.control_failed"),
                 // A held voice's media connects later (`agent_live`).
                 Ok(()) = states.changed(), if held => continue,
-                frame = self.peer.recv(), if !held => (
-                    frame.map_err(media_error)
-                        .and_then(|frame| frame.ok_or(Error::Unavailable))
-                        .and_then(|frame| remote_audio(&self.state, view.receive_generation, &frame))
-                        .map(MediaEvent::audio),
-                    "call.media_failed",
-                ),
+                frame = self.peer.recv(), if !held => (received(&self.state, view.receive_generation, frame), "call.media_failed"),
                 event = self.realtime.receive() => {
                     self.early.extend(self.realtime.server_event(event, Instant::now()));
                     continue;
@@ -482,7 +479,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     }
 }
 
-fn media_error(error: echo_media::Error) -> Error {
+pub(super) fn media_error(error: echo_media::Error) -> Error {
     match error {
         echo_media::Error::Deadline => Error::Deadline,
         echo_media::Error::Audio => Error::Audio,

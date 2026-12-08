@@ -368,6 +368,18 @@ fn push_frame(port: &PacerPort, scratch: &mut Option<Box<ReplyFrame>>) {
     }
 }
 
+/// A frame the peer received, as the call's audio event.
+pub(super) fn received(
+    state: &crate::bridge_world::CallPort,
+    generation: u64,
+    frame: Result<Option<echo_media::PcmFrame>, echo_media::Error>,
+) -> Result<super::MediaEvent, Error> {
+    let frame = frame
+        .map_err(super::call_media::media_error)?
+        .ok_or(Error::Unavailable)?;
+    remote_audio(state, generation, &frame).map(super::MediaEvent::audio)
+}
+
 /// Deliver a received frame only within the current receive generation.
 pub(super) fn remote_audio(
     state: &crate::bridge_world::CallPort,

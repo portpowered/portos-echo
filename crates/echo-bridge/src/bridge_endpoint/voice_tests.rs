@@ -403,7 +403,7 @@ pub(super) async fn app_stop(app: &mut BufReader<DuplexStream>) {
 async fn rpc(app: &mut BufReader<DuplexStream>, method: &str) -> Value {
     let mut line = String::new();
     app.read_line(&mut line).await.unwrap();
-    let request: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("the app closed before {method}"));
+    let request: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(request["method"], method);
     request
 }
