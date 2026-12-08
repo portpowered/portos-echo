@@ -220,3 +220,23 @@ The Live voice still has no function tools, so a request like "make up a dance" 
 - **On the Echo** (a VRM pack pushed locally): ask the agent to make up a new emote and show it, then ask it to
   change one thing about it. The trace must show `emote.saved` version 1, `emotion.shown`, `emote.saved` version 2
   and `emotion.shown`, and the Ring camera must see the movement change.
+
+### Measured on the Echo (2026-12-08)
+
+The cycle above passed on dev.8 (3598dd38) with a VRM pack. The requests came from Port OS text starts on the
+`realtime` Live protocol.
+
+1. **Make.** Asked for "a cheerful wave, called wave hello". The runner called `list_emotes`, then `save_emote` with
+   9 keyframes (`emote.saved wave_hello`, version 1, `created: true`), then `show_emotion`. The voice answered.
+2. **Change.** Told "too slow and too low". The runner called `get_emote`, `list_emotes` and `get_emote` again. It
+   then saved version 2 (`created: false`) and showed it.
+   - It changed only the two things asked. It shortened the emote from 3200 to 2070 ms, with a stroke every 180 ms
+     instead of every 300.
+   - It raised `rightUpperArm` z from −18 to −42 and kept every other channel.
+3. **Show again.** A screen recording showed the hand raised above the head, waving faster, then lowering.
+
+Each delegation took 10–15 s, almost all of it the runner writing the definition. The tools themselves took at most
+16 ms. Versions 1 and 2 both stay in the library.
+
+A text start on the GPT-Live (`live`) protocol does not reach the runner today, so it cannot drive this test: see
+issue #591. Spoken requests on `live` hand off as usual.
