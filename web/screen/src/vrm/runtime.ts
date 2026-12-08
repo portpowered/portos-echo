@@ -1,0 +1,334 @@
+// The live VRM character (ADR 0054): loads the pack's model into a canvas on
+// the stage and animates it in layers on a simulation clock: body, state
+// pose, face, mouth, hand IK, and the agent's emotes over all of them.
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
+import type { VrmCharacter, VrmOptions } from "./api";
+import { Body, HairDroop } from "./body";
+import { Face, MouthLayer } from "./face";
+import { makeHandIK } from "./ik";
+import { StateMachine } from "./machine";
+import { Settle, poseOf, type Schedule } from "./pose";
+import { nodShape } from "./util";
+import {
+    BLEND_OUT_MS,
+    compile,
+    readEmote,
+    sample,
+    setsBlink,
+    type Tracks,
+} from "./emote";
+import { applyBones, applyExpressions, boneLookup, mixLook } from "./apply";
+import { mirror } from "./body";
+
+// Frame caps (ADR 0054): speaking or an emote, a sleeping character, the rest.
+export const FPS = { active: 30, idle: 20, sleeping: 10 } as const;
+// rAF ticks arrive on the display's beat; a frame a little early still counts.
+const SLACK_MS = 4;
+
+const timer: Schedule = (run, ms) => {
+    const id = setTimeout(run, ms);
+    return () => clearTimeout(id);
+};
+
+const fetchOptions: RequestInit = {
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+};
+
+interface Layers {
+    vrm: VRM;
+    body: Body;
+    face: Face;
+    hair: HairDroop;
+}
+
+interface Show {
+    name: string;
+    tracks?: Tracks;
+    start: number;
+    end?: number;
+    request: AbortController;
+}
+
+export function mount(options: VrmOptions): VrmCharacter {
+    const { stage } = options;
+    const canvas = document.createElement("canvas");
+    canvas.className = "pack-vrm";
+    canvas.hidden = true;
+    canvas.dataset.frames = "0";
+    stage.append(canvas);
+    const mouth = new MouthLayer();
+    let layers: Layers | undefined;
+    let renderer: THREE.WebGLRenderer | undefined;
+    let disposed = false;
+    let failed = false;
+    let raf = 0;
+    let last = -1;
+    let simT = 0;
+    let frames = 0;
+    let show: Show | undefined;
+    // The show a new emotion replaced, blending out under it.
+    let fading: Show | undefined;
+    const loading = new AbortController();
+    const sm = new StateMachine(options.seed ?? 1, {
+        nod: (t, amp, dur, delay = 0) =>
+            layers?.body.pulse(t, dur, { nod: amp }, delay, nodShape),
+        turn: (t, amp, dur) =>
+            layers?.body.pulse(t, dur, { turn: amp, tilt: amp * 0.3 }),
+        pulse: (t, dur, amps, delay = 0) =>
+            layers?.body.pulse(t, dur, amps, delay),
+        brow: (t, amps, dur, delay = 0) =>
+            layers?.face.pulse(t, dur, amps, delay),
+        blink: (t, slow) => layers?.face.blink(t, slow),
+    });
+    const settle = new Settle((pose) => sm.setState(pose), timer);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 20);
+    const light = new THREE.DirectionalLight(0xffffff, Math.PI * 0.95);
+    light.position.set(0.6, 1, 1.2).normalize();
+    scene.add(light, new THREE.AmbientLight(0xffffff, 0.25));
+    let framing:
+        { x: number; z: number; cy: number; torso: number } | undefined;
+
+    function fail(reason: string): void {
+        if (failed || disposed) return;
+        failed = true;
+        cancelAnimationFrame(raf);
+        canvas.hidden = true;
+        options.failed(reason);
+    }
+
+    function resize(): void {
+        const width = Math.max(1, stage.clientWidth);
+        const height = Math.max(1, stage.clientHeight);
+        renderer?.setPixelRatio(window.devicePixelRatio || 1);
+        renderer?.setSize(width, height, false);
+        camera.aspect = width / height;
+        if (framing) {
+            // A bust: the head near the top, shoulders inside a narrow stage.
+            const visH = Math.max(
+                framing.torso * 1.2,
+                (framing.torso * 1.1) / camera.aspect,
+            );
+            const d =
+                visH / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+            camera.position.set(framing.x, framing.cy, framing.z + d);
+            camera.lookAt(framing.x, framing.cy, framing.z);
+        }
+        camera.updateProjectionMatrix();
+    }
+    const watch = new ResizeObserver(resize);
+    watch.observe(stage);
+
+    function cap(): number {
+        if (sm.state === "sleeping") return FPS.sleeping;
+        return sm.state === "speaking" || show?.tracks || fading
+            ? FPS.active
+            : FPS.idle;
+    }
+
+    function tick(dt: number): void {
+        simT += dt * 1000;
+        if (!layers) return;
+        const { vrm, body, face, hair } = layers;
+        const P = sm.update(simT, dt, mouth.rawOpen);
+        mouth.update(dt, face.smile);
+        body.update(simT, dt, P, mouth.energy);
+        if (Math.abs(camera.zoom - P.zoom) > 1e-5) {
+            camera.zoom = P.zoom;
+            camera.updateProjectionMatrix();
+        }
+        const speaking = sm.state === "speaking" || mouth.shape !== undefined;
+        const play = (from: Show | undefined) => {
+            if (!from?.tracks) return undefined;
+            const elapsed = simT - from.start;
+            if (from.end !== undefined && elapsed >= from.end) return undefined;
+            return sample(from.tracks, elapsed, {
+                ...(from.end === undefined ? {} : { end: from.end }),
+                speaking,
+            });
+        };
+        const out = play(fading);
+        if (!out) fading = undefined;
+        const shown = [out, play(show)].filter((one) => one !== undefined);
+        face.update(
+            simT,
+            dt,
+            P,
+            sm.expr,
+            sm.hlExpr,
+            mouth,
+            shown.some(setsBlink),
+        );
+        let gaze = face.gaze(P);
+        for (const one of shown) {
+            applyBones(boneLookup(vrm), one, mirror(vrm));
+            if (face.em) applyExpressions(face.em, one, (n) => face.name(n));
+            gaze = mixLook(one, gaze);
+        }
+        vrm.humanoid.update();
+        face.aim(camera, gaze);
+        hair.apply(P.droop);
+        vrm.update(dt);
+    }
+
+    function frame(now: number): void {
+        raf = requestAnimationFrame(frame);
+        if (!renderer || !layers) return;
+        // Settings covers the stage: nothing is drawn, nothing moves.
+        if (!stage.clientWidth) {
+            last = -1;
+            return;
+        }
+        if (last >= 0 && now - last < 1000 / cap() - SLACK_MS) return;
+        const dt = last >= 0 ? Math.min((now - last) / 1000, 0.1) : 0;
+        last = now;
+        try {
+            tick(dt);
+            renderer.render(scene, camera);
+        } catch {
+            return fail("render");
+        }
+        canvas.dataset.frames = `${++frames}`;
+        if (frames === 1) {
+            canvas.hidden = false;
+            options.ready();
+        }
+    }
+
+    async function load(): Promise<void> {
+        try {
+            renderer = new THREE.WebGLRenderer({
+                canvas,
+                alpha: true,
+                antialias: false,
+                powerPreference: "default",
+            });
+        } catch {
+            return fail("webgl");
+        }
+        renderer.setClearColor(0x000000, 0);
+        canvas.addEventListener("webglcontextlost", () => fail("context"));
+        resize();
+        let vrm: VRM | undefined;
+        try {
+            const response = await fetch(options.model, {
+                ...fetchOptions,
+                signal: loading.signal,
+            });
+            if (response.status !== 200) throw new Error("model");
+            const bytes = await response.arrayBuffer();
+            if (disposed) return;
+            const loader = new GLTFLoader();
+            loader.register((parser) => new VRMLoaderPlugin(parser));
+            const gltf = await loader.parseAsync(bytes, "");
+            vrm = gltf.userData.vrm as VRM | undefined;
+            if (!vrm) throw new Error("not a VRM");
+        } catch {
+            return fail("model");
+        }
+        if (disposed) return VRMUtils.deepDispose(vrm.scene);
+        VRMUtils.removeUnnecessaryVertices(vrm.scene);
+        VRMUtils.combineSkeletons(vrm.scene);
+        VRMUtils.combineMorphs(vrm);
+        VRMUtils.rotateVRM0(vrm);
+        vrm.scene.traverse((o) => {
+            o.frustumCulled = false;
+        });
+        scene.add(vrm.scene);
+        const seed = options.seed ?? 1;
+        const body = new Body(vrm, seed);
+        for (const [key, name] of [
+            ["hand", "collar"],
+            ["handMouth", "mouth"],
+        ] as const) {
+            const fn = makeHandIK(vrm, name);
+            if (fn) body.iks.push({ key, fn });
+        }
+        layers = {
+            vrm,
+            body,
+            face: new Face(vrm, seed),
+            hair: new HairDroop(vrm),
+        };
+        // Frame the rest pose: the camera stays where this puts it.
+        body.update(0, 0, sm.update(0, 0, 0), 0);
+        vrm.update(0);
+        vrm.scene.updateMatrixWorld(true);
+        const head = new THREE.Vector3();
+        const hips = new THREE.Vector3();
+        vrm.humanoid.getRawBoneNode("head")?.getWorldPosition(head);
+        vrm.humanoid.getRawBoneNode("hips")?.getWorldPosition(hips);
+        const torso = Math.max(0.3, head.y - hips.y);
+        framing = { x: head.x, z: head.z, cy: head.y - torso * 0.1, torso };
+        resize();
+        raf = requestAnimationFrame(frame);
+    }
+    void load();
+
+    async function fetchEmote(current: Show): Promise<void> {
+        try {
+            const response = await fetch(options.emote(current.name), {
+                ...fetchOptions,
+                signal: current.request.signal,
+            });
+            if (response.status !== 200) throw new Error("emote");
+            const emote = readEmote(await response.json());
+            if (!emote || show !== current) return;
+            current.tracks = compile(emote);
+            current.start = simT;
+        } catch {
+            // The state pose stays.
+            if (show === current) show = undefined;
+        }
+    }
+
+    return {
+        state(name) {
+            settle.update(poseOf(name));
+        },
+        emotion(name) {
+            if (show && name === show.name) return;
+            if (show && !show.tracks) show.request.abort();
+            else if (show) {
+                show.end = simT - show.start + BLEND_OUT_MS;
+                fading = show;
+            }
+            show = undefined;
+            if (!name) return;
+            if (!/^[a-z][a-z0-9_]{0,31}$/.test(name)) return;
+            const next: Show = {
+                name,
+                start: simT,
+                request: new AbortController(),
+            };
+            show = next;
+            void fetchEmote(next);
+        },
+        mouth(shape) {
+            mouth.shape = shape;
+        },
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            loading.abort();
+            show?.request.abort();
+            settle.dispose();
+            cancelAnimationFrame(raf);
+            watch.disconnect();
+            if (layers) {
+                scene.remove(layers.vrm.scene);
+                VRMUtils.deepDispose(layers.vrm.scene);
+            }
+            renderer?.dispose();
+            renderer?.forceContextLoss();
+            canvas.remove();
+        },
+    };
+}
+
+// vrm.js is loaded by the page only for a pack whose character is a VRM model.
+window.echoVrm = { mount };

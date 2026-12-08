@@ -1,0 +1,185 @@
+// A VRM pack on the page: vrm.js loads only for it, the generated figure
+// draws under the page's fake clock at the frame caps, and an emotion frame
+// fetches its emote and plays it (software WebGL is fine).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { manifest, packPage, send } from "./page.mjs";
+import { vrmModel } from "../support/vrm-model.mjs";
+
+// Read when a test needs it: a top-level await here would hold up the suite.
+const chunk = () => readFile(new URL("../../dist/vrm.js", import.meta.url));
+const model = [...vrmModel()];
+const pack = {
+    format: 1,
+    name: "sample",
+    version: "1.0.0",
+    character: { rest: "rest.png", vrm: "model.vrm" },
+    layout: manifest.layout,
+};
+const wave = {
+    format: 1,
+    name: "wave",
+    description: "A wave.",
+    duration_ms: 1200,
+    loop: true,
+    keyframes: [
+        { t_ms: 0 },
+        {
+            t_ms: 400,
+            bones: { rightUpperArm: [0, 0, -60], rightLowerArm: [0, 30, 0] },
+            expressions: { happy: 0.8, blink: 0.2 },
+            hands: { right: "open" },
+            look: { yaw: 5, pitch: 3 },
+        },
+        { t_ms: 1200 },
+    ],
+};
+
+async function vrmPage(t, bytes = model) {
+    const errors = [];
+    const chunks = [];
+    const page = await packPage(t, pack, true, async (page) => {
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.route("**/vrm.js", async (route) => {
+            chunks.push(new URL(route.request().url()).pathname);
+            return route.fulfill({
+                body: await chunk(),
+                contentType: "text/javascript",
+            });
+        });
+        await page.evaluate(
+            ({ bytes, wave }) => {
+                window.modelBytes = bytes;
+                window.emoteDefinitions = { wave };
+            },
+            { bytes, wave },
+        );
+    });
+    return { page, errors, chunks };
+}
+const frames = (page) =>
+    page.evaluate(() =>
+        Number(document.querySelector(".pack-vrm")?.dataset.frames ?? 0),
+    );
+const stage = (page) =>
+    page.evaluate(() => {
+        const canvas = document.querySelector(".pack-stage > .pack-vrm");
+        const still = document.querySelector(".pack-stage > img");
+        return {
+            canvas: canvas ? !canvas.hidden : null,
+            still: !still.hidden,
+            reports: window.stageReports.map(({ body }) =>
+                [body.event, body.reason].filter(Boolean).join(":"),
+            ),
+        };
+    });
+// The model loads and the emote arrives in real time; the page's clock is
+// moved on a frame at a time until `done` holds, a bounded number of times.
+async function until(page, done) {
+    for (let i = 0; i < 500; i++) {
+        if (await page.evaluate(done)) return;
+        await page.clock.runFor(16);
+    }
+    assert.fail(`never: ${done}`);
+}
+// Frames drawn over one second of the page's clock.
+async function rate(page) {
+    const before = await frames(page);
+    await page.clock.runFor(1000);
+    return (await frames(page)) - before;
+}
+
+test("pack page: a VRM pack draws its character at the frame caps and plays an emote", async (t) => {
+    const { page, errors, chunks } = await vrmPage(t);
+    await send(page, 1, { state: "ready", message: "Ready" });
+    // The rest still stays until the first frame is drawn.
+    await until(
+        page,
+        () => document.querySelector(".pack-vrm")?.hidden === false,
+    );
+    assert.deepEqual(await stage(page), {
+        canvas: true,
+        still: false,
+        reports: ["revealed"],
+    });
+    assert.deepEqual(chunks, ["/vrm.js"]);
+    const idle = await rate(page);
+    assert.ok(idle >= 18 && idle <= 22, `idle ${idle} fps`);
+    await send(page, 2, { state: "speaking" });
+    await page.clock.runFor(200);
+    const speaking = await rate(page);
+    assert.ok(speaking >= 28 && speaking <= 32, `speaking ${speaking} fps`);
+    // Back at rest, an emotion frame is the character's own: it fetches the
+    // emote with the page's pairing and plays it at the active rate.
+    await send(page, 3, { state: "ready", message: "Ready" });
+    await page.clock.runFor(600);
+    await send(page, 4, {
+        state: "emotion",
+        name: "wave",
+        frames: [],
+        frame_ms: 0,
+    });
+    await until(page, () => window.emoteRequests.length === 1);
+    const url = new URL(await page.evaluate(() => window.emoteRequests[0]));
+    assert.equal(url.pathname, "/emotes/v1/wave");
+    assert.equal(url.searchParams.get("token"), "synthetic-screen-pair");
+    assert.equal(await page.locator(".details").textContent(), "");
+    await page.clock.runFor(100);
+    const playing = await rate(page);
+    assert.ok(playing >= 28 && playing <= 32, `emote ${playing} fps`);
+    // An emote the library lacks leaves the state pose, at rest again.
+    await send(page, 5, {
+        state: "emotion",
+        name: "shrug",
+        frames: [],
+        frame_ms: 0,
+    });
+    await until(page, () => window.emoteRequests.length === 2);
+    await page.clock.runFor(100);
+    const ended = await rate(page);
+    assert.ok(ended >= 18 && ended <= 22, `ended ${ended} fps`);
+    // No ChatGPT yet: she sleeps, greyed like a clip pack.
+    await send(page, 6, {
+        state: "setup",
+        wifi: "done",
+        chatgpt: "todo",
+        portos: "todo",
+    });
+    await page.clock.runFor(3000);
+    const sleeping = await rate(page);
+    assert.ok(sleeping >= 8 && sleeping <= 11, `sleeping ${sleeping} fps`);
+    assert.equal(
+        await page.evaluate(
+            () => document.querySelector(".pack-stage").style.filter,
+        ),
+        "grayscale(1) brightness(0.55)",
+    );
+    assert.deepEqual(errors, []);
+});
+
+test("pack page: a VRM model that cannot load leaves the rest still", async (t) => {
+    const { page, errors } = await vrmPage(t, null);
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await until(page, () => window.stageReports.length > 0);
+    assert.deepEqual(await stage(page), {
+        canvas: false,
+        still: true,
+        reports: ["failed:model"],
+    });
+    // A clip pack after it never loads vrm.js again; this one drops its canvas.
+    await page.evaluate(() => {
+        window.packData = {
+            format: 1,
+            character: { rest: "rest.png" },
+        };
+        window.packRevision = 1;
+        window.streams[0].dispatchEvent(
+            new MessageEvent("screen-pack-reload", {
+                data: JSON.stringify({ version: 1, revision: 1 }),
+            }),
+        );
+    });
+    await until(page, () => !document.querySelector(".pack-vrm"));
+    assert.deepEqual(errors, []);
+});

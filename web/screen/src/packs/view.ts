@@ -5,6 +5,7 @@ import { Player, stateName, type Character } from "./player";
 import { Lips, mouthStills, type MouthSet } from "./mouth";
 import { mediaStage, type StageEvent } from "./media";
 import { applyLayout, drawnBox, type Layout } from "./layout";
+import { vrmStage } from "./vrm-stage";
 import type { StreamEvents } from "../transport";
 
 // `/_screen/stage` beside the paired actions URL, with the same pairing.
@@ -16,7 +17,8 @@ export function stageUrl(actions: string): string {
 
 interface Manifest {
     format: 1;
-    character?: Character & { mouth?: MouthSet };
+    // `vrm`: the character is a live VRM model (ADR 0054), not clips.
+    character?: Character & { mouth?: MouthSet; vrm?: string };
     layout?: Layout;
 }
 
@@ -30,6 +32,7 @@ export function mountPacks(
     let pending: AbortController | undefined;
     let cleanup: (() => void) | undefined;
     let player: Player | undefined;
+    let character: ReturnType<typeof vrmStage> | undefined;
     let lips: Lips | undefined;
     let layout: ReturnType<typeof applyLayout> | undefined;
     let state: UiState = { state: "ready", message: "" };
@@ -61,6 +64,7 @@ export function mountPacks(
         cleanup?.();
         cleanup = undefined;
         player = undefined;
+        character = undefined;
         lips?.stop();
         lips = undefined;
         layout = undefined;
@@ -129,11 +133,12 @@ export function mountPacks(
                 await still.decode();
             }
             // A mouth set that cannot be drawn leaves the speaking clip.
-            const mouth = manifest.character?.mouth
-                ? await mouthStills(manifest.character.mouth, asset).catch(
-                      () => undefined,
-                  )
-                : undefined;
+            const mouth =
+                manifest.character?.mouth && !manifest.character.vrm
+                    ? await mouthStills(manifest.character.mouth, asset).catch(
+                          () => undefined,
+                      )
+                    : undefined;
             if (controller.signal.aborted || stopped) return;
             clear();
             host.classList.add("screen-pack");
@@ -154,12 +159,29 @@ export function mountPacks(
                 document.head.append(css);
             }
             let media: ReturnType<typeof mediaStage> | undefined;
+            let vrm: ReturnType<typeof vrmStage> | undefined;
             cleanup = () => {
                 media?.dispose();
+                vrm?.dispose();
                 ownedLayout.dispose();
                 css.remove();
             };
-            if (manifest.character && still) {
+            if (manifest.character?.vrm && still) {
+                vrm = character = vrmStage(
+                    host,
+                    still,
+                    asset(manifest.character.vrm),
+                    actions,
+                    report,
+                );
+                const owned = vrm;
+                // Lip sync drives the model's visemes; every shape is drawn.
+                lips = new Lips(
+                    () => true,
+                    (shape) => owned.mouth(shape),
+                );
+                layout.stage();
+            } else if (manifest.character && still) {
                 media = mediaStage(
                     host,
                     still,
@@ -237,7 +259,10 @@ export function mountPacks(
                 "(prefers-reduced-motion: reduce)",
             ).matches;
             // An emote the pack lacks leaves its face on the stage as it was.
-            const handled = player?.update(state, reduced) ?? false;
+            const handled =
+                character?.update(state) ??
+                player?.update(state, reduced) ??
+                false;
             lips?.state(reduced ? "" : stateName(state));
             return handled;
         },
