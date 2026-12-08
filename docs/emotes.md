@@ -238,5 +238,16 @@ The cycle above passed on dev.8 (3598dd38) with a VRM pack. The requests came fr
 Each delegation took 10–15 s, almost all of it the runner writing the definition. The tools themselves took at most
 16 ms. Versions 1 and 2 both stay in the library.
 
-A text start on the GPT-Live (`live`) protocol does not reach the runner today, so it cannot drive this test: see
-issue #591. Spoken requests on `live` hand off as usual.
+The same cycle also passed on the GPT-Live (`live`) protocol:
+
+- **Spoken, dev.8 with a VRM pack.** Asked through the Ring speaker to make a wave and then to make it "too slow and
+  too low, change it". The voice handed off each request to the runner.
+  - First request: the runner called `list_emotes`, `save_emote` and `show_emotion`.
+  - Second request: it called `get_emote`, `save_emote` and `show_emotion`.
+  - The new version shortened the emote from 2900 to 1900 ms and raised `rightUpperArm` z from 33 to −22.
+- **Text starts, dev.17 with the dots pack.** Since #591, a `live` text start first runs as an agent turn with tools
+  (`call.text_sent via=agent_turn`), and then the voice speaks the answer.
+  - The make and change requests saved a new emote, version 1 (`created: true`), then version 2.
+  - Under dots, `show_emotion` traces `emotion.skipped` with reason `no_art`, as designed: library emotes play only
+    under a VRM pack.
+  - Each request takes about 10 s more before the voice starts.
