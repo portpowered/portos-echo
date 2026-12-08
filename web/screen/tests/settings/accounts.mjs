@@ -165,7 +165,7 @@ test("960×600 Settings starts with both Accounts, then Presentation", async (t)
         await page.clock.runFor(500);
         await code.waitFor({ state: "hidden" });
         await row.getByText("Linked", { exact: true }).waitFor();
-        await confirmAccountUnlink(page, row, question, endpoint, () =>
+        await confirmAccountUnlink(page, row, name, question, endpoint, () =>
             setStatus({
                 link_status: "link_required",
                 operation_state: "idle",
@@ -204,6 +204,7 @@ async function assertRemoveBesideTitle(row, remove) {
 async function confirmAccountUnlink(
     page,
     row,
+    name,
     question,
     endpoint,
     setUnlinked,
