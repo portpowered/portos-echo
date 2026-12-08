@@ -96,22 +96,24 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         blinkRate: 1.7,
         shoulderUp: 0.02,
     },
+    // Pensive: head a little down and aside, eyes lowered off to the side
+    // under heavier lids, lips closed.
     thinking: {
         lean: -0.02,
-        headPitch: -0.12,
+        headPitch: 0.05,
         headYaw: -0.18,
         headRoll: -0.13,
         sway: 0.5,
         hmm: 1,
         breath: 1.2,
-        gazeYaw: -11,
-        gazePitch: -10,
-        saccade: 0.8,
+        gazeYaw: -12,
+        gazePitch: 5,
+        lid: 0.2,
+        saccade: 0.5,
         blinkSlow: 1.9,
         blinkRate: 1.3,
         fidget: 0,
         hand: 1,
-        pucker: 0.15,
     },
     speaking: {
         lean: 0.03,
@@ -181,11 +183,13 @@ const SACCADE_EVERY: Record<Pose, [number, number]> = {
     error: [5, 9],
     sleeping: [5, 9],
 };
-// Expression bias per state.
-const STATE_EXPR: Record<Pose, Partial<Record<Expression, number>>> = {
+// Expression bias per state. VRoid's surprised opens the mouth, so neither
+// listening nor its brow flicks use it: the mouth stays closed until she speaks.
+// Thinking's sad lifts the inner brows into a pensive look, lips closed.
+export const STATE_EXPR: Record<Pose, Partial<Record<Expression, number>>> = {
     idle: { relaxed: 0.3 },
-    listening: { relaxed: 0.1, surprised: 0.3 },
-    thinking: {},
+    listening: { relaxed: 0.15 },
+    thinking: { sad: 0.3 },
     speaking: { relaxed: 0.2 },
     muted: { relaxed: 0.2 },
     error: {},
@@ -284,7 +288,7 @@ export class StateMachine {
             h.brow(t, { blinkAdd: 0.55 }, 130, 140);
             h.brow(t, { blinkAdd: 0.4 }, 120, 290);
             h.brow(t, { blinkAdd: 0.25 }, 110, 420);
-            h.brow(t, { surprised: 0.25 }, 600, 250);
+            if (s !== "listening") h.brow(t, { surprised: 0.25 }, 600, 250);
             if (s === "listening") {
                 h.nod(t, 0.035, 420, 780);
                 this.nextNodAt = t + 3000 + this.rnd() * 1000;
@@ -348,7 +352,6 @@ export class StateMachine {
             this.thinkJitter.next = t + 1500;
         } else if (from === "thinking") h.blink(t, 1);
         if (s === "listening") {
-            h.brow(t, { surprised: barge ? 0.15 : 0.12 }, barge ? 380 : 520, 0);
             h.nod(t, barge ? 0.03 : 0.04, 420, barge ? 120 : 280);
             this.nextNodAt = t + 2000 + this.rnd() * 2000;
         } else if (s === "speaking") h.nod(t, 0.04, 400, 140);

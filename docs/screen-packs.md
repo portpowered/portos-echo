@@ -425,7 +425,9 @@ The runtime loads VRM 1.0 and 0.x models with MToon materials and spring bones
 and animates them in layers on one clock: breathing, sway and fidgets, the
 state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand
 at the collar while thinking, a hand over the mouth while muted) and the agent's
-emotes over all of them. Each pack state takes a pose, eased in with
+emotes over all of them. Listening keeps the mouth closed (it never uses
+`surprised`, which opens a VRoid mouth); thinking looks pensive, eyes lowered
+aside under heavier lids, inner brows raised and lips closed. Each pack state takes a pose, eased in with
 critically damped springs: `idle` the idle pose; `wake`, `connecting`,
 `listening` and `approval` listening; `thinking`, `speaking`, `muted` and
 `error` their own poses (error is a comic faint); `disabled` sleeping. The
