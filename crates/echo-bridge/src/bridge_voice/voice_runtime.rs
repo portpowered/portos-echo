@@ -126,23 +126,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
 ) -> Result<RuntimeCompletion, Error> {
     super::prompts::publish(&mut trace)?;
     let (service, send) = settings.map_or((None, None), |(service, send)| (Some(service), Some(send)));
-    let camera = cfg!(target_os = "android") && options.delegation.is_some_and(|config| config.camera.enabled);
-    let mut screen = Screen::bind_for_runtime(options.screen, send, camera, options.host.routes.is_some()).await?;
-    screen.download_packs(options.delegation, &trace);
-    if let Some(a2ui) = screen.a2ui() {
-        if let Some(config) = options.delegation {
-            a2ui.configure_maps(&config.maps).await;
-        }
-        a2ui.attach_trace(trace.clone());
-    }
-    screen.settings_warning(options.settings_warning, &mut trace)?;
-    let health = match Health::bind(options.health).await {
-        Ok(health) => health,
-        Err(error) => {
-            let _ = close_screen(&mut screen, &mut trace, false).await;
-            return Err(error);
-        }
-    };
+    let (mut screen, health) = open_screen(&options, send, &mut trace).await?;
     let account = service
         .as_ref()
         .map(|_| Account::new(options.host.mode, screen.presentation.clone(), trace.clone()));
@@ -198,6 +182,31 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     };
     link.close().await;
     finish(screen, health, trace, result, settings, requested.get()).await
+}
+
+async fn open_screen(
+    options: &RuntimeOptions<'_>,
+    send: Option<tokio::sync::mpsc::Sender<SettingsRequest>>,
+    trace: &mut Trace,
+) -> Result<(Screen, Health), Error> {
+    let camera = cfg!(target_os = "android") && options.delegation.is_some_and(|config| config.camera.enabled);
+    let mut screen = Screen::bind_for_runtime(options.screen, send, camera, options.host.routes.is_some()).await?;
+    screen.download_packs(options.delegation, trace);
+    if let Some(a2ui) = screen.a2ui() {
+        if let Some(config) = options.delegation {
+            a2ui.configure_maps(&config.maps).await;
+        }
+        a2ui.attach_trace(trace.clone());
+    }
+    screen.settings_warning(options.settings_warning, trace)?;
+    let health = match Health::bind(options.health).await {
+        Ok(health) => health,
+        Err(error) => {
+            let _ = close_screen(&mut screen, trace, false).await;
+            return Err(error);
+        }
+    };
+    Ok((screen, health))
 }
 
 async fn finish(

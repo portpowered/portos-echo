@@ -57,6 +57,9 @@
             "chatgpt": {
               "$ref": "#/$defs/Step"
             },
+            "muted": {
+              "type": "boolean"
+            },
             "portos": {
               "$ref": "#/$defs/Step"
             },

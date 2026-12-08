@@ -45,6 +45,17 @@ struct Recovery {
 const RELINK: &str = "Sign in to ChatGPT.";
 
 impl State {
+    fn setup_signed_in(&self) -> Option<bool> {
+        if self.api_key {
+            return Some(true);
+        }
+        match self.snapshot.link_status {
+            LinkStatus::Linked => Some(true),
+            LinkStatus::LinkRequired => Some(false),
+            _ => None,
+        }
+    }
+
     fn attempt_id(&self) -> String {
         format!("attempt-{}-{:016x}", self.attempt, self.lifetime)
     }
@@ -129,15 +140,15 @@ impl Account {
     }
 
     pub(crate) fn setup_signed_in(&self) -> Option<bool> {
-        let state = self.0.borrow();
-        if state.api_key {
-            return Some(true);
-        }
-        match state.snapshot.link_status {
-            LinkStatus::Linked => Some(true),
-            LinkStatus::LinkRequired => Some(false),
-            _ => None,
-        }
+        self.0.borrow().setup_signed_in()
+    }
+
+    pub(crate) async fn setup_changed(&self, previous: Option<bool>) {
+        let _ = self
+            .0
+            .subscribe()
+            .wait_for(|state| state.setup_signed_in() != previous)
+            .await;
     }
 
     pub(crate) fn relink_start(&self) -> bool {
@@ -468,3 +479,7 @@ pub(crate) async fn requested() {
         std::future::pending::<()>().await;
     }
 }
+
+#[cfg(test)]
+#[path = "setup_signin_test.rs"]
+mod setup_signin_test;

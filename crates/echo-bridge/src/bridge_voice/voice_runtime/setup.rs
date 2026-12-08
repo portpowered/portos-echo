@@ -32,7 +32,12 @@ impl Checklist {
             }
             self.complete = true;
         }
-        Ok((!self.complete).then_some(UiState::Setup { wifi, chatgpt, portos }))
+        Ok((!self.complete).then_some(UiState::Setup {
+            wifi,
+            chatgpt,
+            portos,
+            muted: false,
+        }))
     }
 }
 
@@ -44,18 +49,29 @@ pub(super) async fn monitor(link: &SettingsLink<'_>, screen: &Presentation, enab
         return Error::Screen;
     };
     let socket = crate::device_wifi::screen_socket(local);
-    let mut ticks = tokio::time::interval(Duration::from_secs(2));
+    if checklist.complete {
+        return std::future::pending().await;
+    }
+    let mut wifi = crate::device_wifi::setup_step(socket.as_deref()).await;
+    let period = Duration::from_secs(2);
+    let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    while !checklist.complete {
-        ticks.tick().await;
-        let wifi = crate::device_wifi::setup_step(socket.as_deref()).await;
-        let signed_in = account.setup_signed_in().unwrap_or(false);
-        if checklist
-            .steps(wifi, signed_in, link.status())
-            .and_then(|state| screen.setup(state))
-            .is_err()
+    loop {
+        let signed_in = account.setup_signed_in();
+        if (signed_in.is_some() || wifi == Step::Todo)
+            && checklist
+                .steps(wifi, signed_in.unwrap_or(false), link.status())
+                .and_then(|state| screen.setup(state))
+                .is_err()
         {
             return Error::Screen;
+        }
+        if checklist.complete {
+            break;
+        }
+        tokio::select! {
+            () = account.setup_changed(signed_in) => (),
+            _ = ticks.tick() => wifi = crate::device_wifi::setup_step(socket.as_deref()).await,
         }
     }
     std::future::pending().await
@@ -77,7 +93,12 @@ mod tests {
         ] {
             assert_eq!(
                 setup.steps(wifi, signed_in, link).unwrap(),
-                Some(UiState::Setup { wifi, chatgpt, portos })
+                Some(UiState::Setup {
+                    wifi,
+                    chatgpt,
+                    portos,
+                    muted: false
+                })
             );
         }
         assert_eq!(

@@ -154,3 +154,25 @@ fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn E
     );
     Ok(())
 }
+
+#[test]
+fn setup_steps_and_link_cancellation_round_trip() -> Result<(), Box<dyn Error>> {
+    use echo_screen_contract::Step;
+    let setup = UiState::Setup {
+        wifi: Step::Unavailable,
+        chatgpt: Step::Done,
+        portos: Step::Todo,
+        muted: false,
+    };
+    round_trip(
+        &setup,
+        r#"{"state":"setup","wifi":"unavailable","chatgpt":"done","portos":"todo"}"#,
+    )?;
+    preserved(&screen::shown(7, setup))?;
+    round_trip(
+        &UiAction::CancelPortosLink {
+            attempt_id: "attempt".into(),
+        },
+        r#"{"action":"cancel_portos_link","attempt_id":"attempt"}"#,
+    )
+}

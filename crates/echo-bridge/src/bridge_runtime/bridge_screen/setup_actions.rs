@@ -64,6 +64,7 @@ mod tests {
         let account = Account::new(echo_config::LiveMode::Chatgpt, screen.clone(), trace.clone());
         account.relink(true).unwrap();
         let setup = |wifi| UiState::Setup {
+            muted: false,
             wifi,
             chatgpt: Step::Todo,
             portos: Step::Todo,

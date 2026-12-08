@@ -287,22 +287,7 @@ impl Screen {
         if let Some(a2ui) = self.a2ui.clone() {
             self.a2ui_task = Some(tokio::spawn(a2ui.run(a2ui_messages)));
         }
-        if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current()
-            && clock.screen(server).is_err()
-        {
-            return;
-        }
-        let mut drain = match crate::bridge_mcp::bridge_clock::receipt::Context::current() {
-            Some(clock) => {
-                if let Ok(drain) = clock.publisher() {
-                    Some(drain)
-                } else {
-                    clock.failed();
-                    return;
-                }
-            }
-            None => None,
-        };
+        let Ok(mut drain) = publisher(server) else { return };
         let mute = self.mute.clone();
         let presentation = self.presentation.clone();
         let approvals = self.approvals.clone();
@@ -387,6 +372,16 @@ impl Drop for Screen {
             task.abort();
         }
     }
+}
+
+fn publisher(
+    server: &Arc<ScreenServer>,
+) -> Result<Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>, Error> {
+    let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() else {
+        return Ok(None);
+    };
+    clock.screen(server)?;
+    clock.publisher().inspect_err(|_| clock.failed()).map(Some)
 }
 
 fn recovery_action(

@@ -33,13 +33,13 @@ pub enum Step {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum UiState {
     /// Initial message before a session starts.
-    Ready {
-        message: String,
-    },
+    Ready { message: String },
     Setup {
         wifi: Step,
         chatgpt: Step,
         portos: Step,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        muted: bool,
     },
     /// Establishing the bridge session.
     Connecting,
@@ -82,10 +82,7 @@ pub enum UiState {
         frames: Vec<String>,
     },
     /// Failure presentation, optionally offering relinking.
-    Error {
-        message: String,
-        relink: bool,
-    },
+    Error { message: String, relink: bool },
     /// Sign-in is available or preparing a challenge.
     OpenAiRelink {
         message: String,

@@ -1,8 +1,14 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 86eefc698f31d23c8094a006c2f9954c9e1e5ef1cb66a2506f6466d5870342f4
+// Schema SHA-256: 67ac67b2bdfc35b4eb9b943bec9f0af75ce7d464c2712688ba9315796b98a0ad
 export type UiState =
     | { state: "ready"; message: string }
-    | { state: "setup"; wifi: Step; chatgpt: Step; portos: Step }
+    | {
+          state: "setup";
+          wifi: Step;
+          chatgpt: Step;
+          portos: Step;
+          muted?: boolean;
+      }
     | { state: "connecting" }
     | { state: "connected" }
     | { state: "listening" }
@@ -110,7 +116,9 @@ export const models = {
                     wifi: { ref: "Step" },
                     chatgpt: { ref: "Step" },
                     portos: { ref: "Step" },
+                    muted: { type: "boolean" },
                 },
+                optional: ["muted"],
             },
             { fields: { state: { literal: "connecting" } } },
             { fields: { state: { literal: "connected" } } },

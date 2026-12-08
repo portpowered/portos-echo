@@ -10,6 +10,7 @@ async fn t3_setup_link_cancel_expiry_and_denial_restore_checklist() {
             let dir = tempfile::tempdir().unwrap();
             let (mut runtime, mut states) = owner(&mock, dir.path()).await;
             let setup = UiState::Setup {
+                muted: false,
                 wifi: Step::Unavailable,
                 chatgpt: Step::Done,
                 portos: Step::Todo,

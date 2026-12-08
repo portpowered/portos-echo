@@ -1,3 +1,10 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 8
+status: implemented
+---
+
 # On-screen setup checklist implementation plan
 
 > **For agentic workers:** implement the tasks in order. Each task ends with its tests passing and a commit. Steps

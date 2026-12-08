@@ -30,14 +30,6 @@ fn states() -> Vec<(UiState, &'static str)> {
             },
             r#"{"state":"ready","message":"Echo Live ready"}"#,
         ),
-        (
-            UiState::Setup {
-                wifi: echo_screen_contract::Step::Unavailable,
-                chatgpt: echo_screen_contract::Step::Done,
-                portos: echo_screen_contract::Step::Todo,
-            },
-            r#"{"state":"setup","wifi":"unavailable","chatgpt":"done","portos":"todo"}"#,
-        ),
         (UiState::Connecting, r#"{"state":"connecting"}"#),
         (UiState::Connected, r#"{"state":"connected"}"#),
         (UiState::Listening, r#"{"state":"listening"}"#),
@@ -194,7 +186,7 @@ fn settings_v1_sparse_wire_and_decimal_cap_are_lossless() -> Result<(), Box<dyn 
         assert!(patch.settings.is_nonempty());
         round_trip(&patch, wire)?;
     }
-    let wire = r#"{"version":1,"text":"\"<script>inert</script>\"\n日本語"}"#;
+    let wire = r#"{"version":1,"text":"\"<script>inert</script>\"\næ—¥æœ¬èªž"}"#;
     round_trip(&serde_json::from_str::<PromptSaveV1>(wire)?, wire)?;
     let wire = r#"{"version":1,"restart_pending":false}"#;
     round_trip(&serde_json::from_str::<SaveResultV1>(wire)?, wire)
@@ -386,7 +378,7 @@ fn settings_v2_snapshot_round_trips_public_values() -> Result<(), Box<dyn Error>
 #[test]
 fn settings_v2_endpoint_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     use echo_screen_contract::settings_v2::SettingsPatchV2;
-    let wire = r#"{"version":2,"settings":{"portos":{"endpoint_enabled":false,"endpoint_name":"Echo 界"}}}"#;
+    let wire = r#"{"version":2,"settings":{"portos":{"endpoint_enabled":false,"endpoint_name":"Echo ç•Œ"}}}"#;
     let patch: SettingsPatchV2 = serde_json::from_str(wire)?;
     assert!(patch.settings.valid_shape());
     assert_eq!(

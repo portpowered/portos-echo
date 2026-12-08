@@ -83,7 +83,7 @@ impl Health {
         Ok(())
     }
 
-    pub(crate) fn grant_reader(&self) -> impl Fn() -> Option<Arc<Grant>> + Send + 'static {
+    pub(crate) fn grant_reader(&self) -> impl Fn() -> Option<Arc<Grant>> + Send + use<> {
         let grants = self.mcp.clone();
         move || grants.lock().ok()?.clone()
     }

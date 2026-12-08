@@ -1,7 +1,7 @@
 import type { ScreenFrame, UiAction } from "./model";
 import { Presentation } from "./state";
 import { endpoints, Events, postAction, watchBuild } from "./transport";
-import { renderLinkCode } from "./link-code";
+import { renderLinkCode } from "./setup/link-code";
 import { renderSetup } from "./setup";
 import { mountSettings } from "./settings/view";
 import { mountPacks } from "./packs/view";
@@ -438,7 +438,11 @@ export function startPage(root: HTMLElement, href: string): () => void {
             const frame = presentation.current;
             if (frame && (changed || presentation.displays(event.data))) {
                 build.receivedFrame();
-                chrome.update(frame.state.state);
+                chrome.update(
+                    frame.state.state === "setup" && frame.state.muted
+                        ? "muted"
+                        : frame.state.state,
+                );
                 if (changed) render(frame);
             }
         } catch {

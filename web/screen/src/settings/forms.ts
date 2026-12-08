@@ -13,6 +13,13 @@ export function element<K extends keyof HTMLElementTagNameMap>(
     node.textContent = value;
     return node;
 }
+export function settingsSection(title: string, body: HTMLElement) {
+    const section = element("details");
+    section.className = "settings-section";
+    section.append(element("summary", title), body);
+    return section;
+}
+
 // What leaving Settings asks of a section: whether it holds edits that were
 // never saved, and its own save, true once the bridge accepted it.
 export type Section = { dirty: () => boolean; save: () => Promise<boolean> };

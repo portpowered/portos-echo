@@ -6,7 +6,13 @@ import {
     type Snapshot,
     type SnapshotV2,
 } from "./api";
-import { element, promptForm, settingsForm, type Section } from "./forms";
+import {
+    element,
+    promptForm,
+    settingsForm,
+    settingsSection,
+    type Section,
+} from "./forms";
 import { leavePrompt } from "./guard/leave";
 import { mountKeyboard } from "./keyboard";
 import type { UiState } from "../model";
@@ -29,8 +35,6 @@ import { watchWifi } from "./wifi/offline";
 const REPUBLISHED = "Relink requested. Return to the screen for instructions.";
 const LINK_FROM_PC =
     "Link it from the PC with echo-bridge link. Linking on this screen is coming.";
-// A result clears itself after this long; errors and warnings stay until the
-// next action.
 const RESULT_MS = 4000;
 // What Relink can honestly promise: it never starts a sign-in from this page.
 const RELINK_RESULT: Record<Snapshot["link_status"], string> = {
@@ -38,13 +42,6 @@ const RELINK_RESULT: Record<Snapshot["link_status"], string> = {
     link_required: `Port OS needs linking again. ${LINK_FROM_PC}`,
     linked: "Port OS is already linked. Nothing changed.",
 };
-
-function settingsSection(title: string, body: HTMLElement) {
-    const section = element("details");
-    section.className = "settings-section";
-    section.append(element("summary", title), body);
-    return section;
-}
 
 // Navigation never constructs a ScreenFrame or emits a UiAction. The existing
 // presentation continues to accept authoritative SSE updates behind this view.
@@ -471,9 +468,11 @@ export function mountSettings(
         openWifi: () => open(true),
         dirty: () => !panel.hidden && sections.some((item) => item.dirty()),
         update(state: UiState) {
-            muted.hidden = state.state !== "muted";
-            // The bridge republishes its relink error only when a relink is
-            // really required; that frame is the one honest "it happened".
+            muted.hidden = !(
+                state.state === "muted" ||
+                (state.state === "setup" && state.muted)
+            );
+            // The republished error confirms the relink request.
             if (relinkAsked && state.state === "error" && state.relink) {
                 relinkAsked = false;
                 relinkShown = true;

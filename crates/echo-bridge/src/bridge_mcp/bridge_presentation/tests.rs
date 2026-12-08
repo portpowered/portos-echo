@@ -457,6 +457,7 @@ async fn setup_returns_after_flows_and_respects_active_content() {
     let (send, mut states) = mpsc::channel(16);
     let screen = Presentation::new(Some(send));
     let setup = UiState::Setup {
+        muted: false,
         wifi: Step::Done,
         chatgpt: Step::Todo,
         portos: Step::Todo,
@@ -483,5 +484,5 @@ async fn setup_returns_after_flows_and_respects_active_content() {
     screen.overlay(None).unwrap();
     assert_eq!(states.recv().await, Some(setup.clone()));
     screen.muted(true).unwrap();
-    assert_eq!(states.recv().await, Some(setup));
+    assert!(matches!(states.recv().await, Some(UiState::Setup { muted: true, .. })));
 }

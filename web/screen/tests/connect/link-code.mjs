@@ -54,6 +54,10 @@ test("link_code shows a QR of the complete URI, else of the verification URI, an
         [2, undefined, VERIFY],
     ]) {
         await emit(page, frame(seq, linkCode(complete)));
+        assert.equal(
+            await page.getByRole("button", { name: "Cancel" }).count(),
+            0,
+        );
         assert.equal(await page.locator("svg").count(), 1);
         assert.equal(await page.locator(".details .link-qr svg").count(), 1);
         // The words stay as they were: the code, where to type it, the expiry.
@@ -237,6 +241,7 @@ test("setup shares the Settings rows, gates account actions and clears on discon
                     wifi,
                     chatgpt,
                     portos: "todo",
+                    muted: true,
                 }),
             ),
         );
@@ -244,6 +249,7 @@ test("setup shares the Settings rows, gates account actions and clears on discon
     await show(2, "todo");
     const setup = page.getByRole("region", { name: "Set up your Echo" });
     assert.equal(await setup.isVisible(), true);
+    assert.equal(await page.locator(".band-muted").count(), 1);
     const host = await page.locator(".screen-presentation").boundingBox();
     assert.equal(
         Math.round((await setup.boundingBox()).x),
@@ -301,4 +307,17 @@ test("setup shares the Settings rows, gates account actions and clears on discon
         await page.locator(".screen-bridge-status").textContent(),
         "Waiting for bridge",
     );
+});
+
+test("only a setup-started Port OS challenge can be cancelled", async (t) => {
+    const page = await pageFor(t);
+    const state = { ...JSON.parse(linkCode()), attempt_id: "active" };
+    await emit(page, frame(1, JSON.stringify(state)));
+    await page
+        .getByRole("button", { name: "Cancel" })
+        .evaluate((button) => button.click());
+    assert.deepEqual(JSON.parse((await calls(page))[0].body), {
+        action: "cancel_portos_link",
+        attempt_id: "active",
+    });
 });

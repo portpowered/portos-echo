@@ -92,7 +92,12 @@ impl Projection {
                 self.run_state(),
                 UiState::Ready { .. } | UiState::Muted | UiState::Connecting | UiState::Connected
             ) {
-                self.setup.clone()
+                self.setup.clone().map(|mut state| {
+                    if let UiState::Setup { muted, .. } = &mut state {
+                        *muted = self.muted;
+                    }
+                    state
+                })
             } else {
                 None
             }
@@ -176,8 +181,8 @@ impl Presentation {
     pub(crate) fn dismiss_settings_warning(&self) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.activity == Activity::Ready && current.covering().is_none() && current.settings_warning.is_some() {
-            self.send(live_ready())?;
             current.settings_warning = None;
+            self.show(&mut current)?;
         }
         Ok(())
     }
@@ -208,11 +213,7 @@ impl Presentation {
             return Ok(());
         }
         current.activity = Activity::State(UiState::Thinking);
-        if current.openai.is_none()
-            && current.connect.is_none()
-            && current.overlay.is_none()
-            && current.emotion.is_none()
-        {
+        if current.covering().is_none() {
             self.send(UiState::Thinking)?;
         }
         Ok(())

@@ -1,7 +1,7 @@
-import type { UiState } from "./model";
-import { linkQr } from "./connect";
-import { formatExpiry } from "./expiry";
-import { element } from "./settings/forms";
+import type { UiState } from "../model";
+import { linkQr } from "../connect";
+import { formatExpiry } from "../expiry";
+import { element } from "../settings/forms";
 
 export function renderLinkCode(
     details: HTMLElement,
