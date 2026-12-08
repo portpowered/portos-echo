@@ -13,6 +13,30 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// the Realtime API (v2) with the configured model and voice, which takes
     /// no initial items, so its instructions carry the prompt alone.
     pub(super) async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
+        let (params, fields) = self.realtime_params(options, offer)?;
+        let request = self
+            .io
+            .begin_request("thread/realtime/start", &params)
+            .map_err(super::rpc_error)?;
+        self.io.flush().await.map_err(super::rpc_error)?;
+        if let Some(trace) = &mut self.setup_trace {
+            trace.record("call.realtime_start_sent", None, fields)?;
+        }
+        self.io.wait_reply(&request).await.map_err(super::rpc_error)?;
+        let answer = self.answer().await?;
+        if let Some(trace) = &mut self.setup_trace {
+            trace.record("call.answer_received", None, json!({}))?;
+        }
+        Ok(answer)
+    }
+
+    /// The realtime start and its trace fields; a v3 text start's text closes
+    /// the Live history (`live_history`).
+    pub(super) fn realtime_params(
+        &mut self,
+        options: &Options<'_>,
+        offer: &str,
+    ) -> Result<(serde_json::Value, serde_json::Value), Error> {
         self.protocol = options.protocol();
         let thread = self.thread.as_deref().ok_or(Error::Input)?;
         let (start, fields) = match (self.protocol, options.connections) {
@@ -29,20 +53,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         {
             params["initialItems"] = items;
         }
-        let request = self
-            .io
-            .begin_request("thread/realtime/start", &params)
-            .map_err(super::rpc_error)?;
-        self.io.flush().await.map_err(super::rpc_error)?;
-        if let Some(trace) = &mut self.setup_trace {
-            trace.record("call.realtime_start_sent", None, fields)?;
-        }
-        self.io.wait_reply(&request).await.map_err(super::rpc_error)?;
-        let answer = self.answer().await?;
-        if let Some(trace) = &mut self.setup_trace {
-            trace.record("call.answer_received", None, json!({}))?;
-        }
-        Ok(answer)
+        Ok((params, fields))
     }
 
     async fn answer(&mut self) -> Result<String, Error> {
@@ -94,6 +105,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                     self.agent_item(&params);
                     return Ok(Event::Other);
                 }
+                if method == "thread/realtime/sdp" {
+                    self.agent_sdp(&params)?;
+                    return Ok(Event::Other);
+                }
                 if matches!(method.as_str(), "turn/started" | "turn/completed") {
                     return self.turn_lifecycle(&method, &params);
                 }
@@ -125,8 +140,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             self.interrupted = None;
         }
         Ok(if method == "turn/started" {
+            self.agent_turn_started(&turn);
             Event::TurnStarted { thread, turn }
         } else {
+            self.agent_turn_completed(&turn, params["turn"]["status"].as_str().unwrap_or(""))?;
             let answered = self.answered.as_ref() == Some(&turn);
             if answered {
                 self.answered = None;
@@ -143,6 +160,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             && item["text"].as_str().is_some_and(|text| !text.trim().is_empty())
             && let Some(turn) = params["turnId"].as_str()
         {
+            self.agent_answer(turn, item["text"].as_str().unwrap_or_default());
             self.answered = Some(turn.into());
         }
     }

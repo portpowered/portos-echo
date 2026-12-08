@@ -368,6 +368,25 @@ fn push_frame(port: &PacerPort, scratch: &mut Option<Box<ReplyFrame>>) {
     }
 }
 
+/// Deliver a received frame only within the current receive generation.
+pub(super) fn remote_audio(
+    state: &crate::bridge_world::CallPort,
+    generation: u64,
+    frame: &PcmFrame,
+) -> Result<PcmFrame, Error> {
+    let (action, frame) = state
+        .send(|call| echo_core_api::CallEvent::RemoteAudioFrame {
+            call,
+            generation,
+            frame,
+        })
+        .into_parts();
+    if matches!(action, Some(echo_core_api::CallCommand::DeliverRemoteAudio { .. })) {
+        return frame.ok_or(Error::Unavailable);
+    }
+    Err(Error::Unavailable)
+}
+
 #[cfg(test)]
 #[path = "call_audio_tests.rs"]
 mod tests;

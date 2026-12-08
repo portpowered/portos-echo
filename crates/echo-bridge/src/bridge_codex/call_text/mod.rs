@@ -1,5 +1,7 @@
 //! Bounded appendText operations on the existing call and event owner.
+mod agent_first;
 mod owned;
+pub(super) use agent_first::AgentFirst;
 pub(super) use owned::Owned;
 
 use super::{Call, Error, Phase, rpc_error};
@@ -34,6 +36,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         if self.protocol == echo_config::LiveProtocol::Realtime {
             self.queue_text(&text, Instant::now() + std::time::Duration::from_secs(10))?;
             return self.note_turn("call.text_sent", json!({"chars": chars, "via": "append_text"}));
+        }
+        if self.start_agent_turn(&text)? {
+            return Ok(());
         }
         self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
         self.note_turn("call.response_requested", json!({"via": "call_start"}))
@@ -189,6 +194,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// The next event. A queued text's reply is read alongside; a refusal or
     /// a missed reply drops the text and keeps the call, a transport error ends it.
     pub(super) async fn next_message(&mut self) -> Result<Message, RpcError> {
+        if let Some(id) = self.agent_first.pending() {
+            let read = std::future::poll_fn(|cx| {
+                if let Poll::Ready(message) = std::pin::pin!(self.io.next_event()).poll(cx) {
+                    return Poll::Ready(Read::Event(message));
+                }
+                std::pin::pin!(self.io.wait_reply(&id)).poll(cx).map(Read::Reply)
+            })
+            .await;
+            match read {
+                Read::Reply(reply) => self.agent_reply(reply)?,
+                Read::Event(message) => return message,
+                Read::Late => {}
+            }
+        }
         if let Some((id, deadline)) = self.queued_text.clone() {
             let read = tokio::select! {
                 biased;

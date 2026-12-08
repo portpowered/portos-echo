@@ -138,6 +138,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     first_text: Option<String>,
     text_reply: call_text::TextReply,
     protocol: echo_config::LiveProtocol,
+    agent_first: call_text::AgentFirst,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
@@ -159,6 +160,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             first_text: None,
             text_reply: call_text::TextReply::Now,
             protocol: echo_config::LiveProtocol::Live,
+            agent_first: call_text::AgentFirst::default(),
         }
     }
 
@@ -430,6 +432,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
             self.fail();
             return Err(Error::Unavailable);
         }
+        if self.agent_first.before_live() {
+            let result = timeout_at(deadline, self.stop_before_live()).await;
+            self.phase = Phase::Closed;
+            return result.unwrap_or(Err(Error::Deadline));
+        }
         self.phase = Phase::Starting;
         let result = timeout_at(deadline, async {
             let id = self
@@ -474,6 +481,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         self.interrupted = None;
         self.queued_text = None;
         self.owned = call_text::Owned::default();
+        self.agent_first = call_text::AgentFirst::default();
     }
 }
 
