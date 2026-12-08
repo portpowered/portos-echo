@@ -91,6 +91,19 @@ pub fn relay(path: Option<&Path>) -> echo_screen_server::WifiRelay {
     })
 }
 
+/// Read only the association status for the setup presentation.
+pub(crate) async fn setup_step(path: Option<&Path>) -> echo_screen_contract::Step {
+    use echo_screen_contract::Step;
+    let bytes = wire::encode_request(&Request::Status);
+    let reply = relay_request(path, &bytes).await;
+    let data = reply.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    match data.as_ref().map(|frame| &frame["data"]) {
+        Some(data) if data["error"] == "wifi-unsupported" => Step::Unavailable,
+        Some(data) if data["ok"] == true && data["ssid"].is_string() => Step::Done,
+        _ => Step::Todo,
+    }
+}
+
 async fn relay_request(path: Option<&Path>, bytes: &[u8]) -> Option<Vec<u8>> {
     let request = match wire::request(bytes) {
         Ok(request) => request,

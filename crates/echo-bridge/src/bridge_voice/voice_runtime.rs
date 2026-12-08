@@ -1,6 +1,7 @@
 //! Presentation lifetime encloses authenticated device and conversation cleanup.
 mod lifecycle;
 mod settings_link;
+mod setup;
 use super::{
     HostOptions, ServeOptions,
     retained_link::Retained,
@@ -162,8 +163,20 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     let mut view = View::new(&screen, &health, &mut trace).with_screen_account(recovery);
     let requested = Cell::new(false);
     let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone(), muse);
+    let setup = setup::monitor(
+        &link,
+        &screen.presentation,
+        options.screen.is_some(),
+        options.host.routes.is_some(),
+    );
     let lips = screen.lips(options.screen);
     let work = work(options, connector, &mut peer, cancelled, &mut view, &requested, &link);
+    let work = async {
+        tokio::select! {
+            result = work => result,
+            error = setup => Err(error),
+        }
+    };
     // Boxed before the caption scope wraps it: the voice future is large.
     let work = crate::bridge_runtime::bridge_screen::captions::scope(captions, Box::pin(work));
     let work = Box::pin(crate::bridge_world::scope(world, lips, work));

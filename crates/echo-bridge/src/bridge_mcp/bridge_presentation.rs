@@ -35,7 +35,8 @@ impl Face {
     fn of(state: &UiState) -> Self {
         match state {
             UiState::Muted => Self::Muted,
-            UiState::LinkCode { .. }
+            UiState::Setup { .. }
+            | UiState::LinkCode { .. }
             | UiState::Approval { .. }
             | UiState::Error { .. }
             | UiState::OpenAiRelink { .. }
@@ -50,6 +51,7 @@ impl Face {
 struct Projection {
     activity: Activity,
     settings_warning: Option<String>,
+    setup: Option<UiState>,
     overlay: Option<UiState>,
     openai: Option<UiState>,
     muted: bool,
@@ -66,7 +68,11 @@ enum Activity {
 
 impl Projection {
     fn covering(&self) -> Option<UiState> {
-        if let Some(recovery) = &self.openai {
+        if let Some(recovery) = self
+            .openai
+            .as_ref()
+            .filter(|state| self.setup.is_none() || !matches!(state, UiState::OpenAiRelink { starting: false, .. }))
+        {
             let mut state = recovery.clone();
             match &mut state {
                 UiState::OpenAiRelink { muted, .. } | UiState::OpenAiSignin { muted, .. } => *muted = self.muted,
@@ -79,6 +85,17 @@ impl Projection {
                 *muted = self.muted;
             }
             Some(state)
+        } else if self.setup.is_some() {
+            if let Some(overlay) = &self.overlay {
+                Some(overlay.clone())
+            } else if matches!(
+                self.run_state(),
+                UiState::Ready { .. } | UiState::Muted | UiState::Connecting | UiState::Connected
+            ) {
+                self.setup.clone()
+            } else {
+                None
+            }
         } else if self.muted {
             Some(UiState::Muted)
         } else if let Some(overlay) = &self.overlay {
@@ -133,6 +150,7 @@ impl Presentation {
                     message: "Ready".into(),
                 }),
                 settings_warning: None,
+                setup: None,
                 overlay: None,
                 openai: None,
                 muted: false,
@@ -206,6 +224,18 @@ impl Presentation {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.activity == Activity::State(UiState::Thinking) {
             current.activity = Activity::State(live_ready());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn setup(&self, state: Option<UiState>) -> Result<(), Error> {
+        let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        if current.setup != state {
+            let previous = current.visible();
+            current.setup = state;
+            if previous != current.visible() {
+                self.show(&mut current)?;
+            }
         }
         Ok(())
     }

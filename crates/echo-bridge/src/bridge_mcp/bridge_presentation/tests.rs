@@ -447,3 +447,38 @@ async fn a_fresh_wake_ends_the_face_and_listens_at_once() {
     assert_eq!(receive.try_recv().unwrap(), UiState::Speaking);
     assert!(receive.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn setup_returns_after_flows_and_respects_active_content() {
+    use echo_screen_contract::Step;
+    let (send, mut states) = mpsc::channel(16);
+    let screen = Presentation::new(Some(send));
+    let setup = UiState::Setup {
+        wifi: Step::Done,
+        chatgpt: Step::Todo,
+        portos: Step::Todo,
+    };
+    screen.setup(Some(setup.clone())).unwrap();
+    assert_eq!(states.recv().await, Some(setup.clone()));
+    for starting in [true, false] {
+        let relink = UiState::OpenAiRelink {
+            message: String::new(),
+            starting,
+            muted: false,
+        };
+        screen.openai(Some(relink.clone())).unwrap();
+        assert_eq!(states.recv().await, Some(if starting { relink } else { setup.clone() }));
+    }
+    let prompt = UiState::Approval {
+        id: "fixture".into(),
+        prompt: String::new(),
+        accept_label: "Allow".into(),
+        deny_label: "Deny".into(),
+    };
+    screen.overlay(Some(prompt.clone())).unwrap();
+    assert_eq!(states.recv().await, Some(prompt));
+    screen.overlay(None).unwrap();
+    assert_eq!(states.recv().await, Some(setup.clone()));
+    screen.muted(true).unwrap();
+    assert_eq!(states.recv().await, Some(setup));
+}
