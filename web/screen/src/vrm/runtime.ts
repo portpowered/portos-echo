@@ -7,11 +7,10 @@ import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import type { VrmCharacter, VrmOptions } from "./api";
 import { Body, HairDroop } from "./body";
 import { Face, MouthLayer } from "./face";
-import { frameBust, type Figure } from "./frame";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
 import { Settle, poseOf, type Schedule } from "./pose";
-import { nodShape } from "./util";
+import { frameBust, nodShape, type Figure } from "./util";
 import {
     BLEND_OUT_MS,
     compile,

@@ -2,7 +2,7 @@
 // one (the Echo's page is 16:10), with the head at the same height either way.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { frameBust, WIDE_X } from "../../dist/lib/vrm/frame.js";
+import { frameBust, WIDE_X } from "../../dist/lib/vrm/util.js";
 
 const figure = { x: 0.02, z: -0.01, head: 1.35, torso: 0.55 };
 const fov = 22;

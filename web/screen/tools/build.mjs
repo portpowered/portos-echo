@@ -32,7 +32,7 @@ await build({
         "src/vrm/emote.ts",
         "src/vrm/pose.ts",
         "src/vrm/apply.ts",
-        "src/vrm/frame.ts",
+        "src/vrm/util.ts",
     ],
     outdir: "dist/lib/vrm",
     platform: "neutral",
