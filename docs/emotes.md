@@ -138,13 +138,21 @@ The screen server owns the library under the bridge home:
 <home>/emotes/<name>/<version>.json      version 1, 2, 3, …; the highest is current
 ```
 
-- At most 64 emotes. Each keeps its last 10 versions; the oldest is deleted when an 11th is saved.
+- At most 64 saved emotes; the built-ins do not count. Each keeps its last 10 versions; the oldest is deleted when
+  an 11th is saved.
 - A definition is at most 16 KiB. Writes are atomic (a temporary file and a rename), so a restart never sees half a
   file.
 - The ten names `show_emotion` always had (`happy`, `sad`, `angry`, `surprised`, `laughing`, `love`, `confused`,
   `sleepy`, `wink`, `thinking`) ship as built-in definitions compiled into the bridge. A saved emote with one of
   those names overrides the built-in. Removing it brings the built-in back; a built-in itself cannot be removed.
-- A file that fails validation at load is skipped and traced, never served.
+  A built-in's own definition is version 0, so an unchanged built-in lists as version 0 and an overridden one
+  lists `0` among its `versions`.
+- A file that fails validation at load is skipped, never served, and traced as `emote.load_skipped` with its
+  `name` and `version` (null when the path is not one) and the refused `field` and `reason`. Besides the format's
+  reasons, a load can skip a file as `unreadable`, `mismatch` (its `name` is not its directory's) or `too_many`
+  (past the 64th name).
+- Until the bridge opens the library under its home, only the built-ins are listed and served, and nothing can be
+  saved.
 
 The page reads it at:
 
@@ -161,11 +169,23 @@ The runner gets these tools when a screen is served.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `list_emotes` | none | `{"emotes":[{name, description, version, builtin, overridden}], "drawable": bool}`. `drawable` says whether the active pack draws library emotes now, that is, whether it is VRM. |
-| `get_emote` | `name`, optional `version` | `{"emote": definition, "version": n, "versions": [n, …]}`. |
+| `list_emotes` | none | `{"emotes":[{name, description, version, builtin, overridden}], "drawable": bool, "clips": [name, …], "rules": text}`. `drawable` says whether the active pack draws library emotes now, that is, whether it is VRM. `clips` are the active pack's own emote clips. `rules` is the format above in one paragraph, generated from the limits the validation uses. |
+| `get_emote` | `name`, optional `version` | `{"emote": definition, "version": n, "versions": [n, …]}`. Version 0 is a built-in's own definition. |
 | `save_emote` | `emote`: a definition | `{"saved": name, "version": n, "created": bool}`. A refusal is a tool error, `{"error":"invalid_emote","field":"keyframes[2].bones.head[0]","reason":"out_of_range"}`. It names the field and never echoes the value back. |
 | `remove_emote` | `name` | `{"removed": name, "builtin_restored": bool}`. |
 | `show_emotion` | `name`, optional `duration_ms` | As before, but `name` may be any emote the screen draws, not only the ten. A name the library has but the pack cannot draw is skipped with `no_art`. A name known nowhere fails with `unknown_emotion`. |
+
+The declared schema of `save_emote` takes `emote` as a plain object, and its description carries the rotation
+conventions. The rules come from `list_emotes`, and the screen server checks each one, so the declaration stays
+small and the same on every bridge.
+
+Other tool errors are `{"error": code}`: `invalid_arguments` for a malformed call, `unknown_emote` for an unknown
+name or version, `builtin_emote` for removing a built-in that has nothing saved, `library_full` (with `"limit": 64`)
+for a 65th name, `library_unavailable` before the library is open, and `storage_failed` when the disk refuses. The
+refusal reasons are `unsupported`, `bad_name`, `wrong_type`, `missing`, `empty`, `too_long`, `out_of_range`,
+`unknown_field`, `too_few`, `too_many`, `must_be_zero`, `not_ascending`, `must_equal_duration`, `unknown_value`,
+`unknown_bone`, `unknown_expression` and `too_large`. A key the agent made up shows as `*` in the field when it is
+not a plain identifier.
 
 Trace rows:
 

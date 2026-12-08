@@ -25,10 +25,7 @@ use portos_device::{
     REPLY_WINDOW, Routes,
 };
 use serde_json::json;
-use std::{
-    collections::BTreeSet,
-    time::{Duration, UNIX_EPOCH},
-};
+use std::time::{Duration, UNIX_EPOCH};
 use tokio::{
     sync::{broadcast::error::RecvError, watch},
     time::Instant,
@@ -117,7 +114,7 @@ impl Served<'_> {
     }
 
     /// Declare again on each change of the faces the screen draws; never ends.
-    async fn redeclare(&self, changes: Option<watch::Receiver<BTreeSet<String>>>, outbox: &Outbox<'_>) {
+    async fn redeclare(&self, changes: Option<echo_screen_server::EmoteChanges>, outbox: &Outbox<'_>) {
         if let Some(mut changes) = changes {
             while changes.changed().await.is_ok() {
                 self.declare(outbox).await;

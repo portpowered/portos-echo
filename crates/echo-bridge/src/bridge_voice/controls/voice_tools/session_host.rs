@@ -3,7 +3,7 @@
 //! keeps the MCP policy host.
 use super::super::session_tools::{END, EXTEND};
 use super::RunnerSkills;
-use super::emotion::{Faces, TOOL};
+use super::emotion::Faces;
 use super::runner_skills::READ_SKILL;
 use crate::bridge_a2ui::A2ui;
 use crate::bridge_cloud::Cloud;
@@ -93,10 +93,10 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         {
             return Ok(result);
         }
-        if name == TOOL
-            && let Some(faces) = &self.faces
+        if let Some(faces) = &self.faces
+            && let Some(result) = faces.call_tool(name, &args).await
         {
-            return Ok(faces.call(&args).await);
+            return Ok(result);
         }
         if let (Some(connections), Some(tool)) = (&self.connections, ConnectionTool::named(name)) {
             let (reply, answer) = oneshot::channel();

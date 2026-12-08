@@ -330,7 +330,7 @@ impl Tools {
         if let Some(a2ui) = self.a2ui.as_ref().filter(|_| self.screen_offered) {
             local.extend(a2ui.specs());
         }
-        local.extend(self.faces.as_ref().map(|_| emotion::Faces::spec()));
+        local.extend(self.faces.iter().flat_map(|_| emotion::Faces::specs()));
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
@@ -411,7 +411,7 @@ pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Resul
 fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>) -> Result<Catalog, Error> {
     let mut reserved = NAMES.to_vec();
     reserved.extend(crate::bridge_a2ui::NAMES);
-    reserved.extend([crate::bridge_muse::TOOL, emotion::TOOL]);
+    reserved.extend([crate::bridge_muse::TOOL].into_iter().chain(emotion::TOOLS));
     reserved.extend(crate::bridge_connections::tools::NAMES);
     reserved.extend(crate::bridge_cloud::NAMES);
     if local.iter().any(|spec| spec.name == READ_SKILL) {

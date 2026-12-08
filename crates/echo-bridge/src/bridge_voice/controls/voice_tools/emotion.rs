@@ -6,7 +6,9 @@
 //! pack has no clip for is skipped: the pack's own face stays and no text
 //! face is drawn (owner, 2026-12-04). The Live voice has no function tools at
 //! the pinned app server, so the voice asks the runner for a face with a
-//! hand-off. A refused call is a tool error and never ends the turn.
+//! hand-off. A refused call is a tool error and never ends the turn. Under a
+//! VRM pack the face may be any emote in the library, which the runner reads
+//! and writes with the tools in `emotes/library.rs` (ADR 0054).
 use super::Tools;
 use crate::{
     bridge_mcp::bridge_presentation::Presentation,
@@ -14,12 +16,17 @@ use crate::{
     bridge_trace::Trace,
 };
 use echo_agent_api::{ToolResult, ToolSpec};
-use echo_screen_server::EmoteArt;
+use echo_screen_server::{EmoteArt, EmoteChanges};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Duration};
-use tokio::{sync::watch, time::Instant};
+use std::time::Duration;
+use tokio::time::Instant;
+
+#[path = "emotes/library.rs"]
+mod library;
 
 pub(crate) const TOOL: &str = "show_emotion";
+/// Every face tool, `show_emotion` first.
+pub(crate) const TOOLS: [&str; 5] = [TOOL, library::LIST, library::GET, library::SAVE, library::REMOVE];
 /// How long a face shows when the call names no duration.
 pub(super) const DEFAULT_MS: u64 = 4_000;
 /// A face is a moment, never a state: requests are clamped into this range.
@@ -37,6 +44,24 @@ pub(crate) enum Art {
 }
 
 impl Art {
+    /// Whether any pack could draw `name`: a clip, a built-in or a saved emote.
+    async fn knows(&self, name: &str) -> bool {
+        match self {
+            Self::Pack(art) => art.knows(name).await,
+            #[cfg(test)]
+            Self::Drawn(names) => emotion::NAMES.contains(&name) || names.iter().any(|drawn| *drawn == name),
+        }
+    }
+
+    /// The served screen's art; none for a fixed set.
+    fn pack(&self) -> Option<&EmoteArt> {
+        match self {
+            Self::Pack(art) => Some(art),
+            #[cfg(test)]
+            Self::Drawn(_) => None,
+        }
+    }
+
     async fn draws(&self, name: &str) -> bool {
         match self {
             Self::Pack(art) => art.draws(name).await,
@@ -73,12 +98,8 @@ impl Faces {
     }
 
     /// Wakes each time the faces the screen draws change; none for a fixed set.
-    pub(crate) async fn art_changes(&self) -> Option<watch::Receiver<BTreeSet<String>>> {
-        match &self.art {
-            Art::Pack(art) => Some(art.changes().await),
-            #[cfg(test)]
-            Art::Drawn(_) => None,
-        }
+    pub(crate) async fn art_changes(&self) -> Option<EmoteChanges> {
+        Some(self.art.pack()?.changes().await)
     }
 
     /// A face needs a served screen; a headless bridge is offered none.
@@ -87,15 +108,19 @@ impl Faces {
         Some(Self::new(screen.presentation.clone(), trace.clone(), art))
     }
 
+    /// `show_emotion` and the library tools, in that order.
+    pub(in crate::bridge_voice) fn specs() -> impl Iterator<Item = ToolSpec> {
+        std::iter::once(Self::spec()).chain(library::specs())
+    }
+
     pub(in crate::bridge_voice) fn spec() -> ToolSpec {
-        let names = emotion::NAMES;
         ToolSpec {
             name: TOOL.into(),
             description: "Make a face on the Echo's screen for a moment, then the face returns. Use it \
                 sparingly, when the tone calls for it, and never instead of an answer."
                 .into(),
             input_schema: json!({"type":"object","properties":{
-                    "name":{"type":"string","enum":names},
+                    "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
                     "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
                         "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
                 "required":["name"],"additionalProperties":false}),
@@ -113,6 +138,9 @@ impl Faces {
         let Some(state) = emotion::face(name) else {
             return failure("unknown_emotion");
         };
+        if !self.art.knows(name).await {
+            return failure("unknown_emotion");
+        }
         let Some(deadline) = Instant::now().checked_add(Duration::from_millis(duration)) else {
             return failure("invalid_arguments");
         };
@@ -145,6 +173,14 @@ impl Faces {
         }
         self.record("emotion.cleared", json!({}));
         true
+    }
+
+    /// Run `show_emotion` or a library tool; none for any other name.
+    pub(crate) async fn call_tool(&self, name: &str, args: &Value) -> Option<ToolResult> {
+        if name == TOOL {
+            return Some(self.call(args).await);
+        }
+        self.library_tool(name, args).await
     }
 
     /// Not an error, so the call goes on and the turn does not retry it.
@@ -198,7 +234,7 @@ fn read(args: &Value) -> Result<(&str, Option<u64>, u64), &'static str> {
 
 fn failure(error: &str) -> ToolResult {
     ToolResult {
-        content: json!({ "error": error, "names": emotion::NAMES }),
+        content: json!({ "error": error }),
         is_error: true,
     }
 }

@@ -5,8 +5,9 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// The faces the voice agent may make (owner, 2026-12-04). Only the active
-/// pack draws one; a name it has no clip for leaves its face as it is.
+/// The faces the voice agent could always make (owner, 2026-12-04), now the
+/// built-in emotes. Only the active pack draws one; a name it has no clip
+/// for leaves its face as it is.
 pub(crate) const NAMES: [&str; 10] = [
     "happy",
     "sad",
@@ -20,11 +21,15 @@ pub(crate) const NAMES: [&str; 10] = [
     "thinking",
 ];
 
-/// The pack-drawn face of a known name: no text frames (owner, 2026-12-04).
+/// The pack-drawn face of an emote name: no text frames (owner, 2026-12-04).
+/// Any name a pack manifest may give an emote (1 to 128 characters) or the
+/// library may hold (ADR 0054); the caller checks that something knows it.
 pub(crate) fn face(name: &str) -> Option<UiState> {
-    let name = NAMES.iter().find(|known| **known == name)?;
+    if name.is_empty() || name.chars().count() > 128 {
+        return None;
+    }
     Some(UiState::Emotion {
-        name: (*name).into(),
+        name: name.into(),
         frame_ms: 0,
         frames: Vec::new(),
     })
@@ -91,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn faces_are_known_names_with_no_text_frames() {
+    fn faces_are_emote_names_with_no_text_frames() {
         for name in NAMES {
             let expected = UiState::Emotion {
                 name: name.into(),
@@ -100,7 +105,9 @@ mod tests {
             };
             assert_eq!(face(name), Some(expected));
         }
-        assert_eq!(face("smug"), None);
-        assert_eq!(face("Happy"), None);
+        assert!(face("shrug").is_some());
+        assert!(face(&"x".repeat(128)).is_some());
+        assert_eq!(face(""), None);
+        assert_eq!(face(&"x".repeat(129)), None);
     }
 }

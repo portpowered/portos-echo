@@ -162,9 +162,8 @@ fn wrapper(name: &str) -> bool {
 fn local_kind(name: &str) -> &'static str {
     match name {
         "prompt_read" | "prompt_write" | "ask_muse" => "agent",
-        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion" => {
-            "home"
-        }
+        "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion"
+        | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" => "home",
         _ => "mcp",
     }
 }
@@ -374,6 +373,7 @@ mod tests {
             ("prompt_read".into(), "prompt_read".into()),
             ("end_session".into(), "end_session".into()),
             ("show_emotion".into(), "show_emotion".into()),
+            ("save_emote".into(), "save_emote".into()),
         ];
         let none = BTreeSet::new();
         let mut tools = Tools::default();
@@ -382,6 +382,7 @@ mod tests {
             ("prompt_read", "functions", "agent", "prompt_read"),
             ("end_session", "functions", "home", "end_session"),
             ("show_emotion", "functions", "home", "show_emotion"),
+            ("save_emote", "functions", "home", "save_emote"),
             ("run", "web", "web_search", "web.run"),
             ("fixture_function", "fixture", "function", "fixture.fixture_function"),
         ]
