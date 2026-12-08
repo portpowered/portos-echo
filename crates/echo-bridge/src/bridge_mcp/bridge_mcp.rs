@@ -79,12 +79,14 @@ impl Grant {
 
     fn block(&self) {
         self.port.send(|grant| PortosEvent::Block { grant });
+        self.presentation.grant_changed.notify_one();
     }
 
     /// The committed grant owns access again. A new link starts the next
     /// scope generation; one that cannot start keeps the grant blocked.
     fn admit(&self, new_link: bool) -> Result<(), AuthError> {
         self.port.send(|grant| PortosEvent::Admit { grant, new_link });
+        self.presentation.grant_changed.notify_one();
         if self.blocked() {
             Err(AuthError::Storage)
         } else {

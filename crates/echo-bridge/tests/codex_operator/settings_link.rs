@@ -21,8 +21,8 @@ async fn t3_settings_runtime_projects_link_unlink_without_token_acquisition() {
     let address = screen_address(&path, 0).await;
     let mut screen = bridge_wire_screen::stream(&address.to_string()).await;
     assert_eq!(
-        bridge_wire_screen::state(&mut screen).await["message"],
-        "Echo Live ready"
+        bridge_wire_screen::state(&mut screen).await,
+        json!({"state":"setup","wifi":"unavailable","chatgpt":"done","portos":"todo"})
     );
     let client = reqwest::Client::new();
     snapshot(&client, address, &mock, "link_required").await;
@@ -34,6 +34,8 @@ async fn t3_settings_runtime_projects_link_unlink_without_token_acquisition() {
     };
     tokio::join!(operate(&client, &url, "link", "linked"), approve);
     snapshot(&client, address, &mock, "linked").await;
+    while bridge_wire_screen::state(&mut screen).await["state"] != "ready" {}
+    assert_eq!(std::fs::read(fixture.root().join("setup_complete")).unwrap(), b"1");
     operate(&client, &url, "unlink", "unlinked").await;
     snapshot(&client, address, &mock, "link_required").await;
     assert_eq!(mock.state.lock().unwrap().generation, 1);

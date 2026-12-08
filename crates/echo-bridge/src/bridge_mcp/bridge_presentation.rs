@@ -17,6 +17,7 @@ pub(crate) struct Presentation {
     states: Option<mpsc::Sender<UiState>>,
     current: Arc<Mutex<Projection>>,
     emotion_changed: Arc<tokio::sync::Notify>,
+    pub(crate) grant_changed: Arc<tokio::sync::Notify>,
     face: Arc<watch::Sender<Face>>,
     /// The connect attempt the screen asked to cancel (`bridge_connections`).
     connect_cancels: Arc<watch::Sender<Option<String>>>,
@@ -150,6 +151,7 @@ impl Presentation {
             clock: super::bridge_clock::receipt::Context::current(),
             states,
             emotion_changed: Arc::default(),
+            grant_changed: Arc::default(),
             face: Arc::new(watch::channel(Face::Shown).0),
             connect_cancels: Arc::new(watch::channel(None).0),
             current: Arc::new(Mutex::new(Projection {

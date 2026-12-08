@@ -71,6 +71,7 @@ pub(super) async fn monitor(link: &SettingsLink<'_>, screen: &Presentation, enab
         }
         tokio::select! {
             () = account.setup_changed(signed_in) => (),
+            () = screen.grant_changed.notified() => (),
             _ = ticks.tick() => wifi = crate::device_wifi::setup_step(socket.as_deref()).await,
         }
     }
