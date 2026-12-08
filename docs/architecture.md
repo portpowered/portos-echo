@@ -458,7 +458,9 @@ registration, hassmic turns a confirmed wake into `run-pipeline` with `wake_word
 capture including its lead-in. The core admits that run through mute, kill and budget gates and, with
 `wake_earcon = true`, plays a short earcon through a speaker owner independent of reply audio
 ([earcon.rs](../crates/echo-bridge/src/bridge_voice/earcon/earcon.rs)). Under `-D`, a speaking-time wake does not
-itself start a second run. Local detection keeps idle room audio on the device.
+itself start a second run. The idle speaker also plays a 1.88 s D-major fanfare after the account check admits
+a completed ChatGPT sign-in or a fresh Port OS pairing exchange commits. Mute, a live conversation, and a
+restored link keep the speaker quiet. Local detection keeps idle room audio on the device.
 
 **Code:** hassmic's `src/hassmic/main.c` and `wake_pryon.c`, [routing](../crates/echo-wyoming/src/wyoming_route.rs),
 [admission](../crates/echo-bridge/src/bridge_voice/voice_admission.rs).

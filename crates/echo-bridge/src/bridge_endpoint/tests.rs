@@ -307,6 +307,9 @@ async fn t3_endpoint_pair_settings_to_gateway_and_report() {
         assert_eq!(settings.snapshot().await["portos"]["challenge"], Value::Null);
         assert_installed(home.path(), &mock).await;
         let settings = restart_and_rename(settings, home.path(), &mock, &mut gateway, &mut grant, started).await;
+        let trace = fs::read_to_string(home.path().join("settings-trace")).unwrap();
+        // No idle speaker in this fixture. Only the original commit requested the chime.
+        assert_eq!(trace.matches("connect.chime_skipped").count(), 1);
         setup_tests::assert_rest_audiences(&mock).await;
         let device_id = read_install(home.path())["deviceId"].clone();
         settings.unlink().await;

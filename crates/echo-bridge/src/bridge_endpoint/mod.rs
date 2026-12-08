@@ -21,11 +21,12 @@ mod transport;
 pub(crate) mod voice;
 
 use crate::bridge_mcp::Grant;
-use echo_config::{BridgeConfig, McpAuth};
+use echo_config::BridgeConfig;
 use echo_contracts::endpoint::InstallRequest;
 use echo_core_api::Backoff;
 use echo_mcp_auth::{AuthError, EndpointExchange, EndpointRegistration, EndpointTokenSource, ExchangeError};
 use portos_device::{Attempts, auth_reason};
+use sign_in::endpoint_api;
 use std::{
     future::{Future, pending},
     path::PathBuf,
@@ -342,8 +343,8 @@ impl Runtime {
         // A pending request may refer to the previous name. An accepted rename
         // follows that checkpoint rather than altering the old key's body.
         while let Some(exchange) = store.exchange(name, pairing).await? {
+            let rename = exchange.auth_link_id().is_some();
             if failures.count == 0 {
-                let rename = exchange.auth_link_id().is_some();
                 note(trace, "endpoint.exchanging", serde_json::json!({ "rename": rename }));
             }
             let request = InstallRequest::new(exchange.device_id(), exchange.device_name(), exchange.auth_link_id());
@@ -352,6 +353,9 @@ impl Runtime {
                     store.complete_exchange(exchange, result.auth_link_id).await?;
                     let attempts = failures.count.saturating_add(1);
                     note(trace, "endpoint.exchanged", serde_json::json!({ "attempts": attempts }));
+                    if !rename {
+                        crate::bridge_voice::connection::paired(trace);
+                    }
                     continue;
                 }
                 Err(error) => error,
@@ -460,20 +464,6 @@ fn auth_status(error: &AuthError) -> Status {
         AuthError::RelinkRequired => Status::Relink,
         _ => Status::Unavailable,
     }
-}
-
-fn endpoint_api(config: &BridgeConfig) -> Option<String> {
-    if let Some(api) = &config.portos_endpoint.api_base {
-        return Some(api.clone());
-    }
-    // This is the same first server that supplies the configured Port OS grant.
-    let server = config
-        .mcp
-        .server
-        .first()
-        .filter(|server| server.auth == McpAuth::PortosDeviceCode)?;
-    let resource = reqwest::Url::parse(&server.url).ok()?;
-    (resource.scheme() == "https").then(|| resource.origin().ascii_serialization())
 }
 
 #[cfg(test)]

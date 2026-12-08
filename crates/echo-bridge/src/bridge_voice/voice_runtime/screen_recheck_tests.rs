@@ -54,6 +54,13 @@ async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() 
         .iter()
         .filter(|row| row["event"] == "auth.signin_completed")
         .collect();
+    assert_eq!(count(&rows, "connect.chime_played"), 0);
+    let skipped: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "connect.chime_skipped")
+        .collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["reason"], "admission_failed");
     assert_eq!(completed.len(), 1);
     assert_eq!(completed[0]["reason"], Value::Null);
     let trace = std::fs::read_to_string(&fixture.trace).unwrap();

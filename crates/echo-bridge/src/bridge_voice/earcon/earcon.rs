@@ -1,5 +1,7 @@
 //! A scoped, bounded speaker owner, independent of reply audio and mouth state.
 mod capture;
+#[path = "connect/connection.rs"]
+pub(crate) mod connection;
 pub(super) use capture::Capture as BufferedCapture;
 #[cfg(test)]
 mod discovery_tests;
@@ -30,6 +32,7 @@ const SETTLE: Duration = Duration::from_secs(2);
 #[derive(Default)]
 struct State {
     phase: Phase,
+    connect: bool,
     stop: bool,
     receipt: bool,
     closing: bool,
@@ -195,7 +198,14 @@ pub(super) async fn scope<L: EchoLink>(
     if !enabled {
         return work.await;
     }
-    let context = Context::default();
+    own(client, Context::default(), work).await
+}
+
+async fn own<L: EchoLink, T>(
+    client: &L,
+    context: Context,
+    work: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
     CURRENT
         .scope(context.clone(), async {
             let borrower = async {
@@ -205,7 +215,7 @@ pub(super) async fn scope<L: EchoLink>(
                 result
             };
             let (result, cleanup) = tokio::join!(borrower, supervise(client, &context));
-            result.and(cleanup)
+            result.and_then(|value| cleanup.map(|()| value))
         })
         .await
 }
@@ -220,6 +230,9 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
         }
         let result = play(client, context).await;
         if result.is_err() {
+            if context.state().connect {
+                connection::skipped("playback_failed");
+            }
             context.state().phase = Phase::Failed;
             context.changed.notify_waiters();
             context.until(|state| state.closing).await;
@@ -232,9 +245,14 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
 
 async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
     let (sink, source) = client.reply_channel(NonZeroUsize::MIN);
+    let budget = if context.state().connect {
+        SETTLE + waveform::CONNECT_DURATION
+    } else {
+        SETTLE
+    };
     let playback = timeout(
-        SETTLE,
-        client.play_with_timeout(crate::bridge_audio::format(24_000), source, SETTLE),
+        budget,
+        client.play_with_timeout(crate::bridge_audio::format(24_000), source, budget),
     );
     let producer = produce(client, &sink, context);
     // Keep the sender alive through the deliberate capture-preserving cut.
@@ -248,15 +266,26 @@ async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
         .await
         .map_err(|_| Error::Deadline)?;
     let mut state = context.state();
+    if state.connect && state.closing {
+        connection::skipped("interrupted");
+    }
     if state.receipt && !state.closing {
-        state.completed = Some(duration);
+        if state.connect {
+            connection::finished(duration == waveform::CONNECT_DURATION && !state.stop);
+        } else {
+            state.completed = Some(duration);
+        }
     }
     Ok(())
 }
 
 async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Context) -> Result<Duration, Error> {
     let origin = Instant::now();
-    let waveform = waveform::samples();
+    let waveform = if context.state().connect {
+        waveform::connect()
+    } else {
+        waveform::samples()
+    };
     let mut sent = 0_u32;
     for frame in waveform.as_chunks::<480>().0 {
         let frame = frame.iter().flat_map(|sample| sample.to_le_bytes()).collect();

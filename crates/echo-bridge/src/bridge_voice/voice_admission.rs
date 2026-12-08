@@ -163,7 +163,7 @@ where
     loop {
         gate.sync(&mut publish)?;
         publish(ServeNotice::Ready)?;
-        let Some(admission) = select_admission(
+        let admission = select_admission(
             client,
             &mut events,
             io,
@@ -171,9 +171,8 @@ where
             endpoint.zip(remote.as_ref()),
             cancelled.as_mut(),
             &mut publish,
-        )
-        .await?
-        else {
+        );
+        let Some(admission) = super::connection::idle_scope(client, admission).await? else {
             return Ok(());
         };
         let stopped = std::cell::Cell::new(false);
@@ -249,46 +248,9 @@ where
     result
 }
 
-async fn select_admission<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
-    client: &L,
-    events: &mut L::Events,
-    io: &mut RpcIo<R, W>,
-    policy: (&mut bool, &mut Gate<'_>),
-    remote: Option<(&Voice, &remote_admission::Options<DeviceRun<L>>)>,
-    cancelled: impl Future<Output = ()>,
-    observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
-) -> Result<Option<Admission<DeviceRun<L>>>, Error> {
-    let (muted, gate) = policy;
-    tokio::pin!(cancelled);
-    loop {
-        let start = tokio::select! {
-            biased;
-            result = wait(client, events, io, (muted, gate), cancelled.as_mut(), observe) => {
-                return result.map(|wake| wake.map(Admission::wake));
-            }
-            start = remote_admission::next(remote.map(|(endpoint, _)| endpoint), remote.is_some()) => start,
-        };
-        if let Some(remote) = remote {
-            let admission = tokio::select! {
-                biased;
-                () = cancelled.as_mut() => return Err(Error::Control),
-                result = idle_control(io) => return result.map(|()| None),
-                result = remote_admission::prepare((client, events), (remote.0, start), remote.1, (muted, gate), observe) => result?,
-            };
-            if admission.is_some() {
-                return Ok(admission);
-            }
-        }
-    }
-}
-
-async fn idle_control<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(io: &mut RpcIo<R, W>) -> Result<(), Error> {
-    loop {
-        let event = io.next_event().await.map_err(bridge_codex::rpc_error)?;
-        idle_message(io, event)?;
-        tokio::task::yield_now().await;
-    }
-}
+#[path = "earcon/connect/admission.rs"]
+mod idle_admission;
+use idle_admission::select_admission;
 
 pub(super) async fn report_run_end(
     client: &impl EchoLink,
@@ -421,6 +383,8 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     // recovery belongs to the adapter; a failed probe ends this borrower.
     let probe = probe(client);
     tokio::pin!(probe);
+    let mut killed = gate.sync(observe)?;
+    let idle_owner = super::connection::Idle::available(*muted || killed);
     loop {
         tokio::select! {
             biased;
@@ -428,7 +392,7 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             () = crate::bridge_settings::settings_restart::requested() => return Ok(None),
             result = async {
                 tokio::select! {
-                    _ = poll.tick() => { gate.sync(observe)?; },
+                    _ = poll.tick() => { killed = gate.sync(observe)?; idle_owner.update(*muted || killed); },
                     result = &mut probe => {
                         if let Err(error) = result {
                             observe(ServeNotice::ProbeFailed)?;
@@ -446,12 +410,14 @@ async fn wait<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                                 client.fail_run(echo_link::RunFailure::KillSwitch).await?;
                             } else if !*muted { return Ok(Some(run)); }
                         },
-                        LinkEvent::Played | LinkEvent::Other => (),
+                        LinkEvent::Played => { super::earcon::receipt(&LinkEvent::<()>::Played); },
+                        LinkEvent::Other => (),
                         LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => {
                             observe(ServeNotice::Device(LinkEvent::StaleRemoteCapture))?;
                         }
                         LinkEvent::Mute(value) => {
                             *muted = value;
+                            idle_owner.update(value || killed);
                             observe(ServeNotice::Device(LinkEvent::Mute(value)))?;
                         }
                         LinkEvent::MicrophoneDropped(count) => observe(ServeNotice::Device(LinkEvent::MicrophoneDropped(count)))?,

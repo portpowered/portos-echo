@@ -368,6 +368,7 @@ impl<C: LinkConnector, P: MediaPeer, F: AsyncFnMut() -> Result<P, Error>> Stage<
             },
         )
         .await;
+        super::connection::discard_signin();
         // with_capture has now awaited call/media and process shutdown.
         let result = termination.finish(result, requested.get(), options.voice.kill_path, &mut |notice| {
             view.observe(notice)

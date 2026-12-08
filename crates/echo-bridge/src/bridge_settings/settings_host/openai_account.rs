@@ -387,7 +387,10 @@ impl Account {
         });
         if action == Action::Link {
             match if cancelled { &Err(Error::Control) } else { result } {
-                Ok(()) => self.event("auth.signin_completed", None),
+                Ok(()) => {
+                    self.event("auth.signin_completed", None);
+                    crate::bridge_voice::connection::signin_completed();
+                }
                 Err(Error::Deadline) => self.event("auth.signin_expired", None),
                 Err(Error::Authorization) => self.event("auth.signin_failed", Some("authorization")),
                 Err(Error::Control) => self.event("auth.signin_failed", Some("cancelled")),
