@@ -450,3 +450,7 @@ impl Presentation {
 #[cfg(test)]
 #[path = "bridge_presentation/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bridge_presentation/dismiss_tests.rs"]
+mod dismiss_tests;
