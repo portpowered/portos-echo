@@ -7,12 +7,20 @@
 //! So the bridge holds the realtime start, runs the text as an ordinary Codex
 //! turn on the call's thread (tools served as on any call), and then starts
 //! the voice with the text and the agent's answer, which it speaks as the
-//! one reply. The trace counts characters and never holds the text.
+//! one reply. The trace counts characters and never holds the text. A voice
+//! that stays silent is started once more (`voice_retry`).
 use super::super::{Call, Options, Phase, rpc_error};
 use crate::Error;
 use echo_codex::{codex_protocol::RequestId, codex_rpc::RpcError};
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    time::Instant,
+};
+
+#[path = "voice_retry.rs"]
+mod voice_retry;
+pub(in crate::bridge_codex) use voice_retry::{renewal, setup_observer};
 
 /// The answer's share of the pinned item bound (four bytes a token).
 const ANSWER_MAX_BYTES: usize = 16_384;
@@ -33,6 +41,15 @@ pub(in crate::bridge_codex) struct AgentFirst {
     turn: Option<String>,
     answer: Option<String>,
     sdp: Option<String>,
+    /// The voice start as sent, for a retry (`voice_retry`).
+    last: Option<Value>,
+    /// When a connected voice that has not spoken is retried or given up.
+    due: Option<Instant>,
+    heard: bool,
+    retried: bool,
+    /// The retry's stop closed the silent voice; the fresh peer's offer.
+    closed: bool,
+    offer: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -43,6 +60,8 @@ enum Stage {
     Running,
     Starting,
     Live,
+    /// The silent voice is stopping while a fresh peer makes its offer.
+    Renewing,
 }
 
 impl AgentFirst {
@@ -50,9 +69,9 @@ impl AgentFirst {
         self.pending.clone()
     }
 
-    /// The voice is not started yet: there is no realtime session to stop.
+    /// No voice is started: there is no realtime session to stop.
     pub(in crate::bridge_codex) fn before_live(&self) -> bool {
-        matches!(self.stage, Stage::Held | Stage::Running)
+        matches!(self.stage, Stage::Held | Stage::Running | Stage::Renewing)
     }
 
     /// The media is not live yet, whatever the call's phase says.
@@ -136,6 +155,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             .map_err(rpc_error)?;
         self.agent_first.pending = Some(id);
         self.agent_first.stage = Stage::Starting;
+        self.agent_first.last = Some(params);
         self.note("call.agent_answered", json!({"chars": chars, "status": status}))?;
         self.note(
             "call.realtime_start_sent",
@@ -158,10 +178,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.note("call.answer_received", json!({}))
     }
 
-    /// Settle a read reply: a refused turn or voice start ends the call.
+    /// Settle a read reply: a refused turn or voice start ends the call. A
+    /// refused retry leaves the run to its response wait (`no_response`).
     pub(in crate::bridge_codex) fn agent_reply(&mut self, reply: Result<Value, RpcError>) -> Result<(), RpcError> {
         if let Some(id) = self.agent_first.pending.take() {
             self.io.cancel(&id);
+        }
+        if self.agent_first.retried && matches!(reply, Err(RpcError::Remote(_))) {
+            self.agent_first.heard = true;
+            return Ok(());
         }
         reply.map(|_| ())
     }
@@ -202,10 +227,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.note("call.answer_applied", json!({}))
     }
 
-    /// Before the held voice's media connects, microphone frames are dropped
-    /// and nothing is received.
+    /// Before the held voice's media connects, and while a silent one is
+    /// renewed, microphone frames are dropped and nothing is received.
     pub(in crate::bridge_codex) fn media_held(&self) -> bool {
-        self.call.agent_first.holds_media() && *self.peer.states().borrow() != echo_media::PeerState::Connected
+        let first = &self.call.agent_first;
+        first.holds_media()
+            && (first.stage == Stage::Renewing || *self.peer.states().borrow() != echo_media::PeerState::Connected)
     }
 }
 

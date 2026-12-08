@@ -1,0 +1,206 @@
+//! A Live text start's voice that stays silent is started once more.
+//!
+//! Measured on the Echo (#591 follow-up): about one run in six, the voice
+//! started with the agent's answer in its history never takes its turn, and
+//! the run ends `no_response`. In good runs the first reply audio comes 1.4 to
+//! 2.2 s after the data channel opens. So when neither audio nor a voice event
+//! follows within [`VOICE_WAIT`] of the media connecting, the bridge stops that
+//! voice and starts it once more with the same history on a fresh peer. A
+//! second silence is left to the run's response wait. Codex refuses a start
+//! while a voice is active, so the start waits for the stop's closure.
+use super::{
+    super::super::{Call, Event, MediaCall, MediaEvent, rpc_error},
+    AgentFirst, Stage,
+};
+use crate::Error;
+use echo_media::{MediaPeer, PeerState, Renewal, SetupObserver, SetupStage};
+use serde_json::json;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    time::Instant,
+};
+
+/// About three times the slowest measured first audio.
+pub(in crate::bridge_codex) const VOICE_WAIT: Duration = Duration::from_secs(6);
+
+impl AgentFirst {
+    pub(in crate::bridge_codex) fn voice_due(&self) -> Option<Instant> {
+        self.due
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
+    /// Stop the silent voice. It starts again once Codex reports it closed
+    /// and the fresh peer's offer is in (`restart_voice`).
+    fn stop_silent_voice(&mut self) -> Result<(), Error> {
+        let params = json!({"threadId": self.thread});
+        let id = self
+            .io
+            .begin_request("thread/realtime/stop", &params)
+            .map_err(rpc_error)?;
+        if let Some(old) = self.agent_first.pending.replace(id) {
+            self.io.cancel(&old);
+        }
+        let first = &mut self.agent_first;
+        (first.stage, first.retried, first.closed, first.offer) = (Stage::Renewing, true, false, None);
+        self.note("call.voice_retry", json!({"wait_ms": wait_ms()}))
+    }
+
+    /// Codex closed a voice: true when it is the one the retry stopped.
+    pub(in crate::bridge_codex) fn voice_closed(&mut self) -> Result<bool, Error> {
+        if self.agent_first.stage != Stage::Renewing || self.agent_first.closed {
+            return Ok(false);
+        }
+        self.agent_first.closed = true;
+        self.restart_voice()?;
+        Ok(true)
+    }
+
+    fn restart_voice(&mut self) -> Result<(), Error> {
+        let first = &mut self.agent_first;
+        if first.stage != Stage::Renewing || !first.closed {
+            return Ok(());
+        }
+        let (Some(offer), Some(mut params)) = (first.offer.take(), first.last.clone()) else {
+            return Ok(());
+        };
+        params["transport"]["sdp"] = offer.into();
+        let id = self
+            .io
+            .begin_request("thread/realtime/start", &params)
+            .map_err(rpc_error)?;
+        if let Some(old) = self.agent_first.pending.replace(id) {
+            self.io.cancel(&old);
+        }
+        self.agent_first.stage = Stage::Starting;
+        self.note(
+            "call.realtime_start_sent",
+            json!({"voice_source": "account", "after": "voice_retry"}),
+        )
+    }
+
+    fn voice_silent(&mut self, after: &str) -> Result<(), Error> {
+        self.agent_first.heard = true;
+        self.note("call.voice_silent", json!({"wait_ms": wait_ms(), "after": after}))
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'_, R, W, P> {
+    /// Arm the wait once the voice's media connects; retry the voice, or give
+    /// up after a retry, when it lapses without the voice taking its turn.
+    pub(in crate::bridge_codex) fn voice_check(&mut self) -> Result<(), Error> {
+        let connected = *self.peer.states().borrow() == PeerState::Connected;
+        let first = &mut self.call.agent_first;
+        if first.stage != Stage::Live || first.heard {
+            return Ok(());
+        }
+        match first.due {
+            None if connected => first.due = Some(Instant::now() + VOICE_WAIT),
+            Some(due) if Instant::now() >= due => {
+                first.due = None;
+                if first.retried {
+                    return self.call.voice_silent("retry");
+                }
+                let failed = self.trace_failed.clone();
+                let observer = self.call.setup_trace.clone().map(|trace| setup_observer(trace, failed));
+                let Some(renewal) = self.peer.renew(observer) else {
+                    return self.call.voice_silent("no_renewal");
+                };
+                self.renewal = Some(renewal);
+                return self.call.stop_silent_voice();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Put the fresh peer in place of the silent voice's and offer it.
+    pub(in crate::bridge_codex) fn renewed(
+        &mut self,
+        renewed: Result<(P, String), echo_media::Error>,
+    ) -> Result<(), Error> {
+        let Ok((peer, offer)) = renewed else {
+            return self.call.voice_silent("renew_failed");
+        };
+        // Dropping the silent voice's peer releases it.
+        drop(std::mem::replace(&mut self.peer, peer));
+        self.call.agent_first.offer = Some(offer);
+        self.call.restart_voice()
+    }
+
+    /// The next of the realtime events' and the voice retry's deadlines.
+    pub(in crate::bridge_codex) fn wake_due(&self) -> Option<Instant> {
+        match (self.realtime.due(), self.call.agent_first.voice_due()) {
+            (Some(events), Some(voice)) => Some(events.min(voice)),
+            (events, voice) => events.or(voice),
+        }
+    }
+
+    /// Audio or a voice event shows the voice took its turn.
+    pub(in crate::bridge_codex) fn heard(&mut self, event: &Result<MediaEvent, Error>) {
+        let Ok(event) = event else { return };
+        let voiced = event.audio.is_some()
+            || match event.control_event() {
+                Some(Event::Transcript { role, .. }) => role == "assistant",
+                Some(
+                    Event::ReplyDone { .. } | Event::Tool { .. } | Event::TurnStarted { .. } | Event::ReplyHandoff(_),
+                ) => true,
+                _ => false,
+            };
+        if voiced {
+            self.voiced();
+        }
+    }
+
+    pub(in crate::bridge_codex) fn voiced(&mut self) {
+        let first = &mut self.call.agent_first;
+        if first.stage == Stage::Live {
+            (first.heard, first.due) = (true, None);
+        }
+    }
+}
+
+/// The renewed peer once it is ready; pending while there is none.
+/// Cancellation-safe: the task is kept until it completes.
+pub(in crate::bridge_codex) async fn renewal<P>(
+    task: &mut Option<Renewal<P>>,
+) -> Result<(P, String), echo_media::Error> {
+    let Some(handle) = task.as_mut() else {
+        return std::future::pending().await;
+    };
+    let result = handle.await.unwrap_or(Err(echo_media::Error::Closed));
+    *task = None;
+    result
+}
+
+/// Trace the peer's ICE and data channel setup; a failed write fails the call.
+pub(in crate::bridge_codex) fn setup_observer(
+    trace: crate::bridge_trace::Trace,
+    failed: Arc<AtomicBool>,
+) -> SetupObserver {
+    Arc::new(move |stage| {
+        let event = match stage {
+            SetupStage::IceConnected => "call.ice_connected",
+            SetupStage::DataChannelOpen => "call.data_channel_open",
+        };
+        trace.clone().record(event, None, json!({})).map_err(|_| {
+            failed.store(true, Ordering::Release);
+            echo_media::Error::Transport
+        })
+    })
+}
+
+fn wait_ms() -> u64 {
+    u64::try_from(VOICE_WAIT.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+#[path = "voice_retry_tests.rs"]
+mod tests;

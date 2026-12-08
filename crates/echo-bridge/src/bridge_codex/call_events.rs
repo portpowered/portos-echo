@@ -97,6 +97,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 if params["threadId"].as_str() != self.thread.as_deref() {
                     return Ok(Event::Other);
                 }
+                // The stop of a silent voice's retry closes it (`voice_retry`).
+                if method == "thread/realtime/closed" && self.voice_closed()? {
+                    return Ok(Event::Other);
+                }
                 self.trace_notification(&method, &params)?;
                 if method == "thread/realtime/itemAdded" {
                     return Ok(self.realtime_item(&params["item"]));

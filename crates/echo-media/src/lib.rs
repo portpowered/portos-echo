@@ -200,4 +200,14 @@ pub trait MediaPeer: Sized {
         std::future::ready(None)
     }
     fn close(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
+    /// A fresh peer with this one's configuration and the given setup
+    /// observer, with its offer, made on a task so a dropped poll keeps it.
+    /// This peer is unchanged. `None` for peers that cannot renew.
+    fn renew(&self, observer: Option<SetupObserver>) -> Option<Renewal<Self>> {
+        drop(observer);
+        None
+    }
 }
+
+/// A renewed peer and its offer (`MediaPeer::renew`).
+pub type Renewal<P> = tokio::task::JoinHandle<Result<(P, String), Error>>;
