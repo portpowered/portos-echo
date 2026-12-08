@@ -115,7 +115,7 @@ test("settings V2 displays configured options and submits only changed requested
     const page = await open(t, v2Snapshot());
     assert.equal(await page.getByRole("status").textContent(), "");
     const back = page.getByRole("button", { name: "Back", exact: true });
-    const openai = section(page, "OpenAI");
+    const openai = section(page, "ChatGPT");
     const portos = section(page, "Port OS permissions");
     const unlink = page.getByRole("button", {
         name: "Remove Port OS link",
@@ -251,7 +251,7 @@ test("settings V2: the ChatGPT voice row picks the account voice or reads unavai
     unreadable.settings.codex.voice = "default";
     unreadable.allowed_voices = ["default"];
     let page = await open(t, unreadable);
-    await section(page, "OpenAI").tap();
+    await section(page, "ChatGPT").tap();
     assert.equal(
         await page.getByLabel("ChatGPT voice", { exact: true }).textContent(),
         "Unavailable",
@@ -268,7 +268,7 @@ test("settings V2: the ChatGPT voice row picks the account voice or reads unavai
         "No settings changed",
     );
     page = await open(t, v2Snapshot());
-    await section(page, "OpenAI").tap();
+    await section(page, "ChatGPT").tap();
     await page
         .getByLabel("ChatGPT voice", { exact: true })
         .selectOption("cove");
@@ -288,7 +288,7 @@ test("settings V2: the ChatGPT voice row picks the account voice or reads unavai
 
 test("settings: a select's arrow is drawn like the stepper buttons", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "OpenAI").tap();
+    await section(page, "ChatGPT").tap();
     const search = page.getByLabel("Web search", { exact: true });
     const look = await search.evaluate((select) => {
         const style = getComputedStyle(select);
@@ -313,7 +313,7 @@ test("settings: a select's arrow is drawn like the stepper buttons", async (t) =
 
 test("settings V2 observes replacement without resending a successful save", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "OpenAI").tap();
+    await section(page, "ChatGPT").tap();
     const search = page.getByLabel("Web search", { exact: true });
     for (const label of ["Tool calls per task", "Task deadline (seconds)"])
         assert.equal(await page.getByLabel(label).count(), 0);
@@ -487,7 +487,7 @@ test("settings V2 shows Port OS approval and confirms unlink exactly once", asyn
     data.portos.server.granted_scopes = [];
     const page = await open(t, data);
     assert.equal(await page.getByRole("status").textContent(), "");
-    await section(page, "OpenAI").tap();
+    await section(page, "ChatGPT").tap();
     const model = page.getByLabel("Delegated model");
     await model.fill("unsaved-local-model");
     await response(page, { version: 2, operation: "link" }, 202);

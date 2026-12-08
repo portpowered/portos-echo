@@ -288,7 +288,7 @@ test("render: Settings with linked, unlinked and link-required accounts", async 
         );
         if (status === "linked") {
             await page
-                .getByText("OpenAI", { exact: true })
+                .getByText("ChatGPT", { exact: true })
                 .and(page.locator("summary"))
                 .tap();
             await page
@@ -308,7 +308,7 @@ test("render: Settings wears the Port OS tokens in Manrope and fits 960x600 and 
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     await settingsLayout(page);
     await page
-        .getByText("OpenAI", { exact: true })
+        .getByText("ChatGPT", { exact: true })
         .and(page.locator("summary"))
         .tap();
     for (const [width, height] of [

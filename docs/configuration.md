@@ -72,10 +72,13 @@ Open the Settings gear. Accounts shows OpenAI (GPT Live) and Port OS. To link ei
 verification URL on a phone or PC and enter the code before it expires. Confirm Unlink to remove the selected
 account's stored sign-in. OpenAI account changes wait for the current conversation to settle, then update the
 running bridge. If the bridge uses an API key, manage that credential in the host configuration.
-**Voice model** chooses **GPT-Live** (uses your ChatGPT account's voice) or **Realtime** (needed for camera
-vision), with the **Realtime model**, **Realtime voice** and **Camera vision** rows that only a Realtime call
-uses; GPT-Live disables them. Saving waits for the current conversation to settle, restarts the voice and
-reports when the saved values are active. Both choices work in either `live.mode`.
+The **ChatGPT** section starts with **Voice**: **Voice model** chooses **GPT-Live** or **Realtime** (needed for
+camera vision), and **Voice** lists the voices that model speaks in. For GPT-Live they are your ChatGPT account's
+voices (see [call voice](#call-voice)); for Realtime they are the Realtime API's voices (alloy, ash, ballad, cedar, coral,
+echo, marin, sage, shimmer, verse, plus a saved voice the list lacks). Switching the model swaps the list and
+keeps each model's pick. **Realtime model** and **Camera vision** show only for Realtime. Saving a new voice model
+or Realtime value waits for the current conversation to settle, restarts the voice and reports when the saved
+values are active. Both choices work in either `live.mode`.
 Port OS permissions shows the requested scopes next to the current grant. After saving scopes, wait for Settings
 to report that the saved values are active before linking again. Presentation lists the installed screen packs
 and puts the default eyes first. Omitting `screen_pack` uses the newest installed `default`, then legacy `template`,
@@ -601,7 +604,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `live.credential_file` | Required literal path; current ChatGPT backend instead uses Codex home; API-key backend reads this file (one line, 0600). `install --openai-api-key-file` and Settings **Save key** write it. | restart / no |
 | `live.voice` | Optional; read by nothing since the legacy direct Live owner was deleted (A5). Shape: `default` or lowercase ASCII letters, at most 32. The Codex call ignores it: beside `codex.home`, any value but `default` loads with one deprecation. See [call voice](#call-voice). | restart / no |
 | `live.session_idle_seconds` | Unsigned 64-bit seconds, default 120; Live-call reuse idle timeout, not post-reply listening. | restart / no |
-| `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model` and `realtime_voice`, which streaming vision needs. Settings **Voice model** can set it. See [call protocol](#call-protocol). | restart / yes |
+| `live.protocol` | `live` (default): GPT-Live (Codex realtime v3) in the account's voice. `realtime`: the Realtime API (v2) with `realtime_model` and `realtime_voice`, which streaming vision needs. Settings (ChatGPT > Voice) can set it. See [call protocol](#call-protocol). | restart / yes |
 | `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. Settings can set it. | restart / yes |
 | `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). Settings can set it. | restart / yes |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
@@ -724,8 +727,9 @@ The call speaks with the voice saved in the signed-in ChatGPT account (owner dec
 sends no `voice` in `thread/realtime/start`; Codex `rust-v0.174.0` and later ignore a per-call voice. Change the
 voice in Settings or in ChatGPT; the next call uses it. In API-key mode the app server chooses the voice.
 
-Settings shows the account's voice as **ChatGPT voice**, with one line under it: "This is your ChatGPT voice.
-Changing it here changes it in ChatGPT everywhere." The bridge reads the voice and its choices with the app
+Settings shows the account's voice as **Voice** in the ChatGPT section while GPT-Live is the voice model
+(as **ChatGPT voice** on a bridge without the `live` section), with one line under it: "GPT-Live speaks in your
+ChatGPT voice. Changing it here changes it in ChatGPT everywhere." The bridge reads the voice and its choices with the app
 server's `account/voiceSettings/read` when Settings opens (at most once every 30 seconds) and writes a pick with
 `account/voiceSettings/write` only when a Settings save carries a different voice. It never writes the voice at
 boot, from `bridge.toml` or `settings.toml`, on migration or on reconnect. Reads and writes wait for the
@@ -785,7 +789,7 @@ barge-in, `end_session` and close work as on GPT-Live. Differences:
   bridge's one-cut-per-turn rule.
 - Image items another client adds to the conversation (streaming vision) are not relayed by the app server.
 
-Change the keys in `bridge.toml` and restart the bridge, or choose **Voice model** in Settings: it saves
+Change the keys in `bridge.toml` and restart the bridge, or choose the voice model in Settings (ChatGPT > Voice): it saves
 `live.protocol`, `live.realtime_model`, `live.realtime_voice` and `vision.stream` in `settings.toml`, and the
 bridge restarts the voice once the conversation settles. A saved value wins over the base file.
 
@@ -831,7 +835,7 @@ With `stream = true`, a realtime voice call sees the camera continuously. The br
 repeating capture once the call's data channel opens and sends the newest frame as a user `input_image` item:
 `fps_speaking` frames per second while the user speaks and `fps_idle` otherwise. A frame identical to the last
 one sent is skipped. Only the newest `keep_frames` stay in the conversation; the bridge deletes older items,
-because the model bills every image still in the conversation again on each reply. Settings **Voice model** turns
+because the model bills every image still in the conversation again on each reply. Settings (ChatGPT > Voice) turns
 `stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
 
 ```toml

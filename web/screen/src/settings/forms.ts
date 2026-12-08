@@ -116,10 +116,15 @@ export function settingsForm(
     snapshot: Snapshot | SnapshotV2,
     save: Save<PatchV2>,
     track: Track,
-    extra?: { rows: HTMLElement[]; addPatch: (patch: PatchV2) => void },
+    extra?: {
+        rows: HTMLElement[];
+        addPatch: (patch: PatchV2) => void;
+        // The voice has its own form beside this one (the ChatGPT Voice part).
+        voiceElsewhere?: boolean;
+    },
 ) {
     const form = element("form");
-    if (extra) form.setAttribute("aria-label", "OpenAI");
+    if (extra) form.setAttribute("aria-label", "ChatGPT");
     const values = snapshot.settings;
     const enabled = element("input");
     enabled.type = "checkbox";
@@ -139,7 +144,7 @@ export function settingsForm(
         required: true,
         value: values.agent.daily_request_cap,
     });
-    const voice = voiceRow(snapshot);
+    const voice = extra?.voiceElsewhere ? null : voiceRow(snapshot);
     const legacyCap =
         snapshot.version === 1 ? snapshot.settings.agent.max_tool_calls : null;
     const tools =
@@ -150,7 +155,7 @@ export function settingsForm(
         ...(extra ? [] : [element("h2", "Conversation")]),
         field("Follow-up listening", enabled),
         seconds.label,
-        ...voice.rows,
+        ...(voice?.rows ?? []),
         field("Daily request cap", stepper(cap, 0n, CAP_MAX, 10n), cap),
         ...(tools ? [tools.label] : []),
         ...(extra?.rows ?? []),
@@ -167,7 +172,7 @@ export function settingsForm(
         if (seconds.input.valueAsNumber !== values.voice.session_listen_seconds)
             (patch.voice ??= {}).session_listen_seconds =
                 seconds.input.valueAsNumber;
-        if (voice.picked() !== values.codex.voice)
+        if (voice && voice.picked() !== values.codex.voice)
             patch.codex = { voice: voice.picked() };
         if (cap.value !== values.agent.daily_request_cap)
             (patch.agent ??= {}).daily_request_cap = cap.value;

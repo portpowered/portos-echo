@@ -62,6 +62,6 @@ test("settings V2 shows a clock that is off and keeps an edit after a failed sav
 
 test("settings V2 has no clock section without a screen value", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "OpenAI").waitFor();
+    await section(page, "ChatGPT").waitFor();
     assert.equal(await section(page, "Clock").count(), 0);
 });

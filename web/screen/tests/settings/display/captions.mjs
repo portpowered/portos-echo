@@ -92,7 +92,7 @@ test("settings V2 shows saved caption values and keeps an edit after a failed sa
 
 test("settings V2 omits captions without a screen value and refuses invalid ones", async (t) => {
     const page = await open(t, v2Snapshot());
-    await section(page, "OpenAI").waitFor();
+    await section(page, "ChatGPT").waitFor();
     assert.equal(await section(page, "Captions").count(), 0);
     for (const screen of [
         { captions: "true", caption_readings: "auto", clock: true },
