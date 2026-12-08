@@ -190,6 +190,7 @@ fn mcp_prompts_and_actions_preserve_the_mute_screen_until_unmuted() {
     let (send, mut receive) = mpsc::channel(16);
     let screen = Presentation::new(Some(send));
     let prompt = UiState::LinkCode {
+        attempt_id: None,
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
         verification_uri_complete: None,
@@ -226,6 +227,7 @@ fn mcp_link_prompt_restores_run_state_and_rejection_survives_activity() {
     let (send, mut receive) = mpsc::channel(8);
     let screen = Presentation::new(Some(send));
     let prompt = UiState::LinkCode {
+        attempt_id: None,
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
         verification_uri_complete: None,
@@ -346,6 +348,7 @@ async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_i
         relink: false,
     };
     let link = UiState::LinkCode {
+        attempt_id: None,
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
         verification_uri_complete: None,
@@ -446,4 +449,42 @@ async fn a_fresh_wake_ends_the_face_and_listens_at_once() {
     screen.expire_emotion().unwrap();
     assert_eq!(receive.try_recv().unwrap(), UiState::Speaking);
     assert!(receive.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn setup_returns_after_flows_and_respects_active_content() {
+    use echo_screen_contract::Step;
+    let (send, mut states) = mpsc::channel(16);
+    let screen = Presentation::new(Some(send));
+    let setup = UiState::Setup {
+        muted: false,
+        wifi: Step::Done,
+        chatgpt: Step::Todo,
+        portos: Step::Todo,
+    };
+    screen.setup(Some(setup.clone())).unwrap();
+    assert_eq!(states.recv().await, Some(setup.clone()));
+    for starting in [true, false] {
+        let relink = UiState::OpenAiRelink {
+            message: String::new(),
+            starting,
+            muted: false,
+        };
+        screen.openai(Some(relink.clone())).unwrap();
+        assert_eq!(states.recv().await, Some(if starting { relink } else { setup.clone() }));
+    }
+    let prompt = UiState::Approval {
+        id: "fixture".into(),
+        prompt: String::new(),
+        accept_label: "Allow".into(),
+        deny_label: "Deny".into(),
+    };
+    screen.overlay(Some(prompt.clone())).unwrap();
+    assert_eq!(states.recv().await, Some(prompt));
+    screen.overlay(None).unwrap();
+    assert_eq!(states.recv().await, Some(setup.clone()));
+    screen.wake().unwrap();
+    assert_eq!(states.recv().await, Some(UiState::Listening));
+    screen.muted(true).unwrap();
+    assert!(matches!(states.recv().await, Some(UiState::Setup { muted: true, .. })));
 }

@@ -118,6 +118,7 @@ fn cancel_connect_action_round_trips() -> Result<(), Box<dyn Error>> {
 #[test]
 fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn Error>> {
     let link = |complete: Option<&str>| UiState::LinkCode {
+        attempt_id: None,
         user_code: "DEMO-CODE".into(),
         verification_uri: "https://example.invalid/verify".into(), // lint-rules: allow-literal wire serialization fixture
         verification_uri_complete: complete.map(String::from),
@@ -135,6 +136,7 @@ fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn E
     for text in ["", "\u{e9}cho \u{1f308} \"quoted\"\nline"] {
         for (n, complete) in [(0, None), (u64::MAX, Some(String::from(text)))] {
             preserved(&UiState::LinkCode {
+                attempt_id: None,
                 user_code: text.into(),
                 verification_uri: text.into(),
                 verification_uri_complete: complete,
@@ -151,4 +153,26 @@ fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn E
         &["missing field", "verification_uri"],
     );
     Ok(())
+}
+
+#[test]
+fn setup_steps_and_link_cancellation_round_trip() -> Result<(), Box<dyn Error>> {
+    use echo_screen_contract::Step;
+    let setup = UiState::Setup {
+        wifi: Step::Unavailable,
+        chatgpt: Step::Done,
+        portos: Step::Todo,
+        muted: false,
+    };
+    round_trip(
+        &setup,
+        r#"{"state":"setup","wifi":"unavailable","chatgpt":"done","portos":"todo"}"#,
+    )?;
+    preserved(&screen::shown(7, setup))?;
+    round_trip(
+        &UiAction::CancelPortosLink {
+            attempt_id: "attempt".into(),
+        },
+        r#"{"action":"cancel_portos_link","attempt_id":"attempt"}"#,
+    )
 }

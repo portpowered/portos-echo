@@ -17,6 +17,7 @@ pub(crate) struct Presentation {
     states: Option<mpsc::Sender<UiState>>,
     current: Arc<Mutex<Projection>>,
     emotion_changed: Arc<tokio::sync::Notify>,
+    pub(crate) grant_changed: Arc<tokio::sync::Notify>,
     face: Arc<watch::Sender<Face>>,
     /// The connect attempt the screen asked to cancel (`bridge_connections`).
     connect_cancels: Arc<watch::Sender<Option<String>>>,
@@ -35,7 +36,8 @@ impl Face {
     fn of(state: &UiState) -> Self {
         match state {
             UiState::Muted => Self::Muted,
-            UiState::LinkCode { .. }
+            UiState::Setup { .. }
+            | UiState::LinkCode { .. }
             | UiState::Approval { .. }
             | UiState::Error { .. }
             | UiState::OpenAiRelink { .. }
@@ -50,6 +52,7 @@ impl Face {
 struct Projection {
     activity: Activity,
     settings_warning: Option<String>,
+    setup: Option<UiState>,
     overlay: Option<UiState>,
     openai: Option<UiState>,
     muted: bool,
@@ -66,7 +69,11 @@ enum Activity {
 
 impl Projection {
     fn covering(&self) -> Option<UiState> {
-        if let Some(recovery) = &self.openai {
+        if let Some(recovery) = self
+            .openai
+            .as_ref()
+            .filter(|state| self.setup.is_none() || !matches!(state, UiState::OpenAiRelink { starting: false, .. }))
+        {
             let mut state = recovery.clone();
             match &mut state {
                 UiState::OpenAiRelink { muted, .. } | UiState::OpenAiSignin { muted, .. } => *muted = self.muted,
@@ -79,6 +86,24 @@ impl Projection {
                 *muted = self.muted;
             }
             Some(state)
+        } else if let Some(UiState::Setup {
+            wifi, chatgpt, portos, ..
+        }) = &self.setup
+        {
+            if let Some(overlay) = &self.overlay {
+                return Some(overlay.clone());
+            }
+            let idle = match self.run_state() {
+                UiState::Ready { .. } | UiState::Muted | UiState::Connecting | UiState::Connected => true,
+                UiState::Listening | UiState::Thinking | UiState::Speaking => self.muted,
+                _ => false,
+            };
+            idle.then_some(UiState::Setup {
+                wifi: *wifi,
+                chatgpt: *chatgpt,
+                portos: *portos,
+                muted: self.muted,
+            })
         } else if self.muted {
             Some(UiState::Muted)
         } else if let Some(overlay) = &self.overlay {
@@ -126,6 +151,7 @@ impl Presentation {
             clock: super::bridge_clock::receipt::Context::current(),
             states,
             emotion_changed: Arc::default(),
+            grant_changed: Arc::default(),
             face: Arc::new(watch::channel(Face::Shown).0),
             connect_cancels: Arc::new(watch::channel(None).0),
             current: Arc::new(Mutex::new(Projection {
@@ -133,6 +159,7 @@ impl Presentation {
                     message: "Ready".into(),
                 }),
                 settings_warning: None,
+                setup: None,
                 overlay: None,
                 openai: None,
                 muted: false,
@@ -158,8 +185,8 @@ impl Presentation {
     pub(crate) fn dismiss_settings_warning(&self) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.activity == Activity::Ready && current.covering().is_none() && current.settings_warning.is_some() {
-            self.send(live_ready())?;
             current.settings_warning = None;
+            self.show(&mut current)?;
         }
         Ok(())
     }
@@ -190,11 +217,7 @@ impl Presentation {
             return Ok(());
         }
         current.activity = Activity::State(UiState::Thinking);
-        if current.openai.is_none()
-            && current.connect.is_none()
-            && current.overlay.is_none()
-            && current.emotion.is_none()
-        {
+        if current.covering().is_none() {
             self.send(UiState::Thinking)?;
         }
         Ok(())
@@ -206,6 +229,22 @@ impl Presentation {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.activity == Activity::State(UiState::Thinking) {
             current.activity = Activity::State(live_ready());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn visible(&self) -> Result<UiState, Error> {
+        Ok(self.current.lock().map_err(|_| Error::Screen)?.visible())
+    }
+
+    pub(crate) fn setup(&self, state: Option<UiState>) -> Result<(), Error> {
+        let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        if current.setup != state {
+            let previous = current.visible();
+            current.setup = state;
+            if previous != current.visible() {
+                self.show(&mut current)?;
+            }
         }
         Ok(())
     }
@@ -363,7 +402,11 @@ impl Presentation {
             .send_if_modified(|current| std::mem::replace(current, face) != face);
         if let Some(states) = &self.states {
             let projected = self.clock.as_ref().and_then(|_| {
-                (!matches!(state, UiState::OpenAiSignin { .. } | UiState::Connect { .. })).then(|| state.clone())
+                (!matches!(
+                    state,
+                    UiState::LinkCode { .. } | UiState::OpenAiSignin { .. } | UiState::Connect { .. }
+                ))
+                .then(|| state.clone())
             });
             states.try_send(state).map_err(|_| Error::Screen)?;
             if let (Some(clock), Some(projected)) = (&self.clock, projected) {

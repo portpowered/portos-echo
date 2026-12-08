@@ -56,6 +56,42 @@
       "properties": {
         "action": {
           "type": "string",
+          "const": "setup_wifi"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "setup_chatgpt"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "setup_portos"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
           "const": "relink"
         }
       },
@@ -97,6 +133,22 @@
         "action": {
           "type": "string",
           "const": "renew_open_ai_signin"
+        },
+        "attempt_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "attempt_id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "cancel_portos_link"
         },
         "attempt_id": {
           "type": "string"

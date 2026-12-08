@@ -221,6 +221,12 @@ Codex keeps the credential in its private home (`codex.home`). Importing a deskt
 is deliberately unsupported in this backend. `signin --browser` exists for browser-capable hosts;
 the device-code flow is appropriate on the Echo.
 
+On the running bridge, **Set up your Echo** lists the remaining steps. Tap **Connect** to open Settings at Wi-Fi,
+choose a network and return with **Back**. Tap **Sign in** for ChatGPT or **Link** for Port OS and follow the QR
+instructions. Cancel returns to the checklist. The Wi-Fi row appears only on bridges that manage device Wi-Fi.
+An API-key bridge counts ChatGPT as done, and a bridge without Port OS configured counts Port OS as done. Once
+all applicable steps finish, the checklist stays complete across restarts and Wi-Fi outages.
+
 When the running bridge later needs ChatGPT sign-in again, for example after a sign-out, the Echo screen offers
 it itself: tap **Sign in to ChatGPT** and it shows the code, the URL, a countdown and a QR of the URL. Scan the
 QR or open the URL, enter the code, and the screen returns to idle once ChatGPT approves. A short fanfare confirms the

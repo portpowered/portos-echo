@@ -15,6 +15,7 @@ pub(crate) mod caption_strip;
 pub(crate) mod captions;
 pub(crate) mod emotion;
 mod mute;
+mod setup_actions;
 mod voice_screen;
 pub use voice_screen::VoiceScreen;
 
@@ -272,6 +273,8 @@ impl Screen {
         &mut self,
         health: tokio::sync::watch::Receiver<crate::bridge_health::Links>,
         account: Option<Account>,
+        grant: impl Fn() -> Option<Arc<crate::bridge_mcp::Grant>> + Send + 'static,
+        mut trace: Trace,
     ) {
         let Some(server) = &mut self.server else {
             return;
@@ -284,22 +287,7 @@ impl Screen {
         if let Some(a2ui) = self.a2ui.clone() {
             self.a2ui_task = Some(tokio::spawn(a2ui.run(a2ui_messages)));
         }
-        if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current()
-            && clock.screen(server).is_err()
-        {
-            return;
-        }
-        let mut drain = match crate::bridge_mcp::bridge_clock::receipt::Context::current() {
-            Some(clock) => {
-                if let Ok(drain) = clock.publisher() {
-                    Some(drain)
-                } else {
-                    clock.failed();
-                    return;
-                }
-            }
-            None => None,
-        };
+        let Ok(mut drain) = publisher(server) else { return };
         let mute = self.mute.clone();
         let presentation = self.presentation.clone();
         let approvals = self.approvals.clone();
@@ -319,6 +307,14 @@ impl Screen {
                         }
                     } => continue,
                 };
+                if let Some(result) =
+                    setup_actions::handle(&action, &presentation, account.as_ref(), &grant, &mut trace)
+                {
+                    if result.is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 let muted = mute.lock().map_or(true, |mute| mute.muted);
                 if !muted && approvals.answer(&action).is_err() {
                     break;
@@ -376,6 +372,16 @@ impl Drop for Screen {
             task.abort();
         }
     }
+}
+
+fn publisher(
+    server: &Arc<ScreenServer>,
+) -> Result<Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>, Error> {
+    let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() else {
+        return Ok(None);
+    };
+    clock.screen(server)?;
+    clock.publisher().inspect_err(|_| clock.failed()).map(Some)
 }
 
 fn recovery_action(

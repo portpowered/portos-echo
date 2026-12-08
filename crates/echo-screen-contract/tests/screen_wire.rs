@@ -43,6 +43,7 @@ fn payload_states() -> Vec<(UiState, &'static str)> {
     vec![
         (
             UiState::LinkCode {
+                attempt_id: None,
                 user_code: "DEMO-CODE".into(),
                 verification_uri: "https://example.invalid/verify".into(), // lint-rules: allow-literal UiState wire serialization assertion fixture
                 verification_uri_complete: None,
@@ -115,6 +116,9 @@ fn all_touch_actions() -> Result<(), Box<dyn Error>> {
             },
             r#"{"action":"deny","id":"approval-1"}"#,
         ),
+        (UiAction::SetupWifi, r#"{"action":"setup_wifi"}"#),
+        (UiAction::SetupChatgpt, r#"{"action":"setup_chatgpt"}"#),
+        (UiAction::SetupPortos, r#"{"action":"setup_portos"}"#),
         (UiAction::Relink, r#"{"action":"relink"}"#),
         (UiAction::Dismiss, r#"{"action":"dismiss"}"#),
     ];
@@ -182,7 +186,7 @@ fn settings_v1_sparse_wire_and_decimal_cap_are_lossless() -> Result<(), Box<dyn 
         assert!(patch.settings.is_nonempty());
         round_trip(&patch, wire)?;
     }
-    let wire = r#"{"version":1,"text":"\"<script>inert</script>\"\n日本語"}"#;
+    let wire = r#"{"version":1,"text":"\"<script>inert</script>\"\næ—¥æœ¬èªž"}"#;
     round_trip(&serde_json::from_str::<PromptSaveV1>(wire)?, wire)?;
     let wire = r#"{"version":1,"restart_pending":false}"#;
     round_trip(&serde_json::from_str::<SaveResultV1>(wire)?, wire)
@@ -374,7 +378,7 @@ fn settings_v2_snapshot_round_trips_public_values() -> Result<(), Box<dyn Error>
 #[test]
 fn settings_v2_endpoint_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     use echo_screen_contract::settings_v2::SettingsPatchV2;
-    let wire = r#"{"version":2,"settings":{"portos":{"endpoint_enabled":false,"endpoint_name":"Echo 界"}}}"#;
+    let wire = r#"{"version":2,"settings":{"portos":{"endpoint_enabled":false,"endpoint_name":"Echo ç•Œ"}}}"#;
     let patch: SettingsPatchV2 = serde_json::from_str(wire)?;
     assert!(patch.settings.valid_shape());
     assert_eq!(

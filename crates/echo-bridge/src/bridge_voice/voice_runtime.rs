@@ -1,6 +1,7 @@
 //! Presentation lifetime encloses authenticated device and conversation cleanup.
 mod lifecycle;
 mod settings_link;
+mod setup;
 use super::{
     HostOptions, ServeOptions,
     retained_link::Retained,
@@ -125,29 +126,18 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
 ) -> Result<RuntimeCompletion, Error> {
     super::prompts::publish(&mut trace)?;
     let (service, send) = settings.map_or((None, None), |(service, send)| (Some(service), Some(send)));
-    let camera = cfg!(target_os = "android") && options.delegation.is_some_and(|config| config.camera.enabled);
-    let mut screen = Screen::bind_for_runtime(options.screen, send, camera, options.host.routes.is_some()).await?;
-    screen.download_packs(options.delegation, &trace);
-    if let Some(a2ui) = screen.a2ui() {
-        if let Some(config) = options.delegation {
-            a2ui.configure_maps(&config.maps).await;
-        }
-        a2ui.attach_trace(trace.clone());
-    }
-    screen.settings_warning(options.settings_warning, &mut trace)?;
-    let health = match Health::bind(options.health).await {
-        Ok(health) => health,
-        Err(error) => {
-            let _ = close_screen(&mut screen, &mut trace, false).await;
-            return Err(error);
-        }
-    };
+    let (mut screen, health) = open_screen(&options, send, &mut trace).await?;
     let account = service
         .as_ref()
         .map(|_| Account::new(options.host.mode, screen.presentation.clone(), trace.clone()));
     let recovery = account.clone().filter(|_| options.host.mode == LiveMode::Chatgpt);
     screen.trace_stage(&trace);
-    screen.supervise_actions(health.state.subscribe(), recovery.clone());
+    screen.supervise_actions(
+        health.state.subscribe(),
+        recovery.clone(),
+        health.grant_reader(),
+        trace.clone(),
+    );
     let muse = open_muse(&options, &trace);
     let service = service.map(|host| host.with_muse(muse.clone()).with_trace(trace.clone()));
     let service = service.map(|host| host.with_screen_camera(&screen).with_screen_commands(&screen, &trace));
@@ -162,8 +152,20 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     let mut view = View::new(&screen, &health, &mut trace).with_screen_account(recovery);
     let requested = Cell::new(false);
     let mut link = SettingsLink::new(options.delegation, &health, service.as_ref(), account.clone(), muse);
+    let setup = setup::monitor(
+        &link,
+        &screen.presentation,
+        options.screen.is_some(),
+        options.host.routes.is_some(),
+    );
     let lips = screen.lips(options.screen);
     let work = work(options, connector, &mut peer, cancelled, &mut view, &requested, &link);
+    let work = async {
+        tokio::select! {
+            result = work => result,
+            error = setup => Err(error),
+        }
+    };
     // Boxed before the caption scope wraps it: the voice future is large.
     let work = crate::bridge_runtime::bridge_screen::captions::scope(captions, Box::pin(work));
     let work = Box::pin(crate::bridge_world::scope(world, lips, work));
@@ -180,6 +182,31 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     };
     link.close().await;
     finish(screen, health, trace, result, settings, requested.get()).await
+}
+
+async fn open_screen(
+    options: &RuntimeOptions<'_>,
+    send: Option<tokio::sync::mpsc::Sender<SettingsRequest>>,
+    trace: &mut Trace,
+) -> Result<(Screen, Health), Error> {
+    let camera = cfg!(target_os = "android") && options.delegation.is_some_and(|config| config.camera.enabled);
+    let mut screen = Screen::bind_for_runtime(options.screen, send, camera, options.host.routes.is_some()).await?;
+    screen.download_packs(options.delegation, trace);
+    if let Some(a2ui) = screen.a2ui() {
+        if let Some(config) = options.delegation {
+            a2ui.configure_maps(&config.maps).await;
+        }
+        a2ui.attach_trace(trace.clone());
+    }
+    screen.settings_warning(options.settings_warning, trace)?;
+    let health = match Health::bind(options.health).await {
+        Ok(health) => health,
+        Err(error) => {
+            let _ = close_screen(&mut screen, trace, false).await;
+            return Err(error);
+        }
+    };
+    Ok((screen, health))
 }
 
 async fn finish(

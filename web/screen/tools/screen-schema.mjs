@@ -59,9 +59,12 @@ function type(schema) {
 const models = Object.fromEntries(
     Object.values(sources).map((s) => [s.title, shape(s)]),
 );
-// The lip-sync batch and the caption event are the schemas whose definitions
-// have no file of their own.
-for (const source of [sources.mouth_batch, sources.caption_event])
+// Collect nested types that have no schema file of their own.
+for (const source of [
+    sources.ui_state,
+    sources.mouth_batch,
+    sources.caption_event,
+])
     for (const [key, value] of Object.entries(source.$defs))
         models[key] = shape(value);
 if (

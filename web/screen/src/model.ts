@@ -1,7 +1,14 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 025dc9fda8b8beb3c693424dc626d183a51082f0ac148206597b6ddab26ecdc3
+// Schema SHA-256: 67ac67b2bdfc35b4eb9b943bec9f0af75ce7d464c2712688ba9315796b98a0ad
 export type UiState =
     | { state: "ready"; message: string }
+    | {
+          state: "setup";
+          wifi: Step;
+          chatgpt: Step;
+          portos: Step;
+          muted?: boolean;
+      }
     | { state: "connecting" }
     | { state: "connected" }
     | { state: "listening" }
@@ -13,6 +20,7 @@ export type UiState =
           user_code: string;
           verification_uri: string;
           expires_at_unix: bigint;
+          attempt_id?: string;
           verification_uri_complete?: string;
       }
     | {
@@ -61,10 +69,14 @@ export type UiAction =
     | { action: "tap"; target: string }
     | { action: "approve"; id: string }
     | { action: "deny"; id: string }
+    | { action: "setup_wifi" }
+    | { action: "setup_chatgpt" }
+    | { action: "setup_portos" }
     | { action: "relink" }
     | { action: "dismiss" }
     | { action: "cancel_open_ai_signin"; attempt_id: string }
     | { action: "renew_open_ai_signin"; attempt_id: string }
+    | { action: "cancel_portos_link"; attempt_id: string }
     | { action: "cancel_connect"; attempt_id: string };
 export type ScreenFrame = { seq: bigint; state: UiState; hide_clock?: boolean };
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
@@ -73,6 +85,7 @@ export type CaptionEvent = {
     at_ms: bigint;
     body: CaptionBody;
 };
+export type Step = "todo" | "done" | "unavailable";
 export type MouthSample = { at_ms: bigint; open: number; vowel: MouthVowel };
 export type MouthVowel = "none" | "a" | "i" | "u" | "e" | "o";
 export type CaptionBody =
@@ -97,6 +110,16 @@ export const models = {
                     message: { type: "string" },
                 },
             },
+            {
+                fields: {
+                    state: { literal: "setup" },
+                    wifi: { ref: "Step" },
+                    chatgpt: { ref: "Step" },
+                    portos: { ref: "Step" },
+                    muted: { type: "boolean" },
+                },
+                optional: ["muted"],
+            },
             { fields: { state: { literal: "connecting" } } },
             { fields: { state: { literal: "connected" } } },
             { fields: { state: { literal: "listening" } } },
@@ -109,9 +132,10 @@ export const models = {
                     user_code: { type: "string" },
                     verification_uri: { type: "string" },
                     expires_at_unix: { type: "u64" },
+                    attempt_id: { type: "string" },
                     verification_uri_complete: { type: "string" },
                 },
-                optional: ["verification_uri_complete"],
+                optional: ["attempt_id", "verification_uri_complete"],
             },
             {
                 fields: {
@@ -190,6 +214,9 @@ export const models = {
                 },
             },
             { fields: { action: { literal: "deny" }, id: { type: "string" } } },
+            { fields: { action: { literal: "setup_wifi" } } },
+            { fields: { action: { literal: "setup_chatgpt" } } },
+            { fields: { action: { literal: "setup_portos" } } },
             { fields: { action: { literal: "relink" } } },
             { fields: { action: { literal: "dismiss" } } },
             {
@@ -201,6 +228,12 @@ export const models = {
             {
                 fields: {
                     action: { literal: "renew_open_ai_signin" },
+                    attempt_id: { type: "string" },
+                },
+            },
+            {
+                fields: {
+                    action: { literal: "cancel_portos_link" },
                     attempt_id: { type: "string" },
                 },
             },
@@ -232,6 +265,13 @@ export const models = {
             at_ms: { type: "u64" },
             body: { ref: "CaptionBody" },
         },
+    },
+    Step: {
+        variants: [
+            { literal: "todo" },
+            { literal: "done" },
+            { literal: "unavailable" },
+        ],
     },
     MouthSample: {
         fields: {

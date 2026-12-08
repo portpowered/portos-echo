@@ -22,6 +22,15 @@
     "state"
   ],
   "$defs": {
+    "Step": {
+      "description": "Progress of a setup step. A bridge without device Wi-Fi reports it as unavailable.",
+      "type": "string",
+      "enum": [
+        "todo",
+        "done",
+        "unavailable"
+      ]
+    },
     "UiState": {
       "description": "A complete screen presentation, serialized with a `snake_case` `state` tag.",
       "oneOf": [
@@ -40,6 +49,33 @@
           "required": [
             "state",
             "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "chatgpt": {
+              "$ref": "#/$defs/Step"
+            },
+            "muted": {
+              "type": "boolean"
+            },
+            "portos": {
+              "$ref": "#/$defs/Step"
+            },
+            "state": {
+              "type": "string",
+              "const": "setup"
+            },
+            "wifi": {
+              "$ref": "#/$defs/Step"
+            }
+          },
+          "required": [
+            "state",
+            "wifi",
+            "chatgpt",
+            "portos"
           ]
         },
         {
@@ -124,6 +160,9 @@
           "description": "Device authorization instructions; expiry is nonnegative Unix seconds.\n`verification_uri_complete` is the issuer's address with the code in\nit, when the issuer sends one; the page draws it, else\n`verification_uri`, as a QR code beside the code.",
           "type": "object",
           "properties": {
+            "attempt_id": {
+              "type": "string"
+            },
             "expires_at_unix": {
               "type": "integer",
               "format": "uint64",

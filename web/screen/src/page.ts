@@ -1,7 +1,8 @@
-import type { ScreenFrame, UiAction, UiState } from "./model";
+import type { ScreenFrame, UiAction } from "./model";
 import { Presentation } from "./state";
 import { endpoints, Events, postAction, watchBuild } from "./transport";
-import { formatExpiry } from "./expiry";
+import { renderLinkCode } from "./setup/link-code";
+import { renderSetup } from "./setup";
 import { mountSettings } from "./settings/view";
 import { mountPacks } from "./packs/view";
 import { mouthEvents } from "./packs/mouth";
@@ -10,7 +11,7 @@ import { mountCaptions } from "./captions/strip";
 import { mountChrome } from "./chrome";
 import { mountA2ui, SIGNIN } from "./a2ui/surface";
 import { a2uiEvents } from "./a2ui/wire";
-import { linkQr, renderConnect, renderConnectDone } from "./connect";
+import { renderConnect, renderConnectDone } from "./connect";
 import { facer } from "./a2ui/layout/face";
 import { lay, signinSlot, theme, unlay } from "./a2ui/layout/place";
 
@@ -43,7 +44,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
     let disposed = false;
     let cancelPending: (() => void) | undefined;
     let clockTimer: ReturnType<typeof setTimeout> | undefined;
-    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopExpiry: (() => void) | undefined;
     let stopConnect: (() => void) | undefined;
     let settings: ReturnType<typeof mountSettings> | undefined;
     let packs: ReturnType<typeof mountPacks> | undefined;
@@ -77,8 +78,10 @@ export function startPage(root: HTMLElement, href: string): () => void {
         const focused = document.activeElement;
         pending = controller;
         pendingFocus = focused;
-        for (const button of content.querySelectorAll("button"))
-            button.disabled = true;
+        const enabled = [
+            ...content.querySelectorAll<HTMLButtonElement>("button:enabled"),
+        ];
+        for (const button of enabled) button.disabled = true;
         clearFailure();
         let timer: ReturnType<typeof setTimeout>;
         const failure = new Promise<never>((_, reject) => {
@@ -104,8 +107,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
             pendingFocus = null;
             cancelPending = undefined;
             if (!disposed)
-                for (const button of content.querySelectorAll("button"))
-                    button.disabled = false;
+                for (const button of enabled) button.disabled = false;
             if (
                 !disposed &&
                 presentation.current === frame &&
@@ -122,7 +124,6 @@ export function startPage(root: HTMLElement, href: string): () => void {
     ): HTMLButtonElement {
         const node = document.createElement("button");
         node.textContent = label;
-        node.disabled = !!pending;
         // Native click handles keyboard, and detached controls cannot finish stale gestures.
         node.addEventListener("click", () => {
             void send(action, frame);
@@ -138,48 +139,12 @@ export function startPage(root: HTMLElement, href: string): () => void {
         date.textContent = now.toLocaleDateString();
         clockTimer = setTimeout(refreshClock, 60000 - (now.getTime() % 60000));
     }
-    function renderLinkCode(
-        details: HTMLElement,
-        state: Extract<UiState, { state: "link_code" | "open_ai_signin" }>,
-        onExpired?: () => void,
-    ): void {
-        const expiry = text("p", "");
-        const code = text("p", state.user_code);
-        const uri = text("p", state.verification_uri);
-        const openai = state.state === "open_ai_signin";
-        if (openai) code.className = "openai-code";
-        const qr = linkQr(state, openai ? "ChatGPT sign-in code" : undefined);
-        // ChatGPT's QR is its card's main part, its words under it (owner
-        // 2026-12-07); Port OS's code keeps its QR after its words.
-        if (qr && openai) details.append(qr);
-        details.append(code, uri, expiry);
-        if (qr && !openai) details.append(qr);
-        function refresh(): void {
-            const { label, refreshInMs } = formatExpiry(
-                state.expires_at_unix,
-                "countdown",
-            );
-            expiry.textContent = label;
-            // A stale code is never left to scan.
-            if (label === "Expired") qr?.remove();
-            if (label === "Expired" && onExpired) {
-                code.remove();
-                uri.remove();
-                onExpired();
-            }
-            expiryTimer =
-                refreshInMs === undefined
-                    ? undefined
-                    : setTimeout(refresh, refreshInMs);
-        }
-        refresh();
-    }
     function render(frame: ScreenFrame): void {
         settings?.update(frame.state);
         cancelPending?.();
         clearTimeout(clockTimer);
-        clearTimeout(expiryTimer);
-        expiryTimer = undefined;
+        stopExpiry?.();
+        stopExpiry = undefined;
         stopConnect?.();
         stopConnect = undefined;
         const state = frame.state;
@@ -234,7 +199,12 @@ export function startPage(root: HTMLElement, href: string): () => void {
             // The same card, its words changed, from the prompt to the code.
             card = document.createElement("section");
             card.className = "signin-card";
-            card.setAttribute("aria-label", "ChatGPT sign-in");
+            card.setAttribute(
+                "aria-label",
+                state.state === "setup"
+                    ? "Set up your Echo"
+                    : "ChatGPT sign-in",
+            );
             card.tabIndex = -1;
             card.append(details, controls);
             theme(content, card);
@@ -263,8 +233,28 @@ export function startPage(root: HTMLElement, href: string): () => void {
                 }
                 break;
             }
+            case "setup":
+                details.replaceChildren(
+                    renderSetup(
+                        state,
+                        (label, action) => button(label, action, frame),
+                        () => settings?.openWifi(),
+                    ),
+                );
+                break;
             case "link_code":
-                renderLinkCode(details, state);
+                if (state.attempt_id)
+                    controls.append(
+                        button(
+                            "Cancel",
+                            {
+                                action: "cancel_portos_link",
+                                attempt_id: state.attempt_id,
+                            },
+                            frame,
+                        ),
+                    );
+                stopExpiry = renderLinkCode(details, state);
                 break;
             case "open_ai_signin": {
                 const attempt_id = state.attempt_id;
@@ -280,7 +270,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
                         frame,
                     ),
                 );
-                renderLinkCode(details, state, () => {
+                stopExpiry = renderLinkCode(details, state, () => {
                     controls.replaceChildren();
                     placeCard();
                 });
@@ -415,10 +405,15 @@ export function startPage(root: HTMLElement, href: string): () => void {
         chrome.wait();
         // A sign-in code is never left up without the bridge behind it.
         const shown = presentation.current?.state.state;
-        if (shown === "open_ai_signin" || shown === "connect") {
+        if (
+            shown === "setup" ||
+            shown === "open_ai_signin" ||
+            shown === "connect" ||
+            shown === "link_code"
+        ) {
             presentation.clear();
             cancelPending?.();
-            clearTimeout(expiryTimer);
+            stopExpiry?.();
             stopConnect?.();
             content.querySelector(".details")?.replaceChildren();
             content.querySelector(".controls")?.replaceChildren();
@@ -443,7 +438,11 @@ export function startPage(root: HTMLElement, href: string): () => void {
             const frame = presentation.current;
             if (frame && (changed || presentation.displays(event.data))) {
                 build.receivedFrame();
-                chrome.update(frame.state.state);
+                chrome.update(
+                    frame.state.state === "setup" && frame.state.muted
+                        ? "muted"
+                        : frame.state.state,
+                );
                 if (changed) render(frame);
             }
         } catch {
@@ -467,7 +466,7 @@ export function startPage(root: HTMLElement, href: string): () => void {
         if (disposed) return;
         disposed = true;
         clearTimeout(clockTimer);
-        clearTimeout(expiryTimer);
+        stopExpiry?.();
         clearTimeout(failureTimer);
         stopConnect?.();
         watch.disconnect();

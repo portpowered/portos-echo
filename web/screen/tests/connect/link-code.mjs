@@ -54,6 +54,10 @@ test("link_code shows a QR of the complete URI, else of the verification URI, an
         [2, undefined, VERIFY],
     ]) {
         await emit(page, frame(seq, linkCode(complete)));
+        assert.equal(
+            await page.getByRole("button", { name: "Cancel" }).count(),
+            0,
+        );
         assert.equal(await page.locator("svg").count(), 1);
         assert.equal(await page.locator(".details .link-qr svg").count(), 1);
         // The words stay as they were: the code, where to type it, the expiry.
@@ -206,4 +210,114 @@ test("ChatGPT's sign-in is one side card: first its prompt, then the QR at its t
     assert.deepEqual(expired.buttons, []);
     assert.deepEqual(expired.card.slice(0, 3), [432, 96, 516]);
     assert.ok(expired.card[3] < 100, `expired card ${expired.card}`);
+});
+
+test("setup shares the Settings rows, gates account actions and clears on disconnect", async (t) => {
+    const page = await pageFor(
+        t,
+        undefined,
+        true,
+        async (page) => {
+            await page.evaluate(() => {
+                document.documentElement.setAttribute(
+                    "data-echo-screen-chrome",
+                    "page",
+                );
+                const meta = document.createElement("meta");
+                meta.name = "echo-wifi";
+                meta.content = "v1";
+                document.head.append(meta);
+            });
+        },
+        { viewport: { width: 960, height: 600 } },
+    );
+    const show = (seq, wifi, chatgpt = "todo") =>
+        emit(
+            page,
+            frame(
+                seq,
+                JSON.stringify({
+                    state: "setup",
+                    wifi,
+                    chatgpt,
+                    portos: "todo",
+                    muted: true,
+                }),
+            ),
+        );
+    await emit(page, frame(1, '{"state":"muted"}'));
+    await show(2, "todo");
+    const setup = page.getByRole("region", { name: "Set up your Echo" });
+    assert.equal(await setup.isVisible(), true);
+    assert.equal(await page.locator(".band-muted").count(), 1);
+    const host = await page.locator(".screen-presentation").boundingBox();
+    assert.equal(
+        Math.round((await setup.boundingBox()).x),
+        Math.round(host.x + host.width * 0.45),
+    );
+    assert.deepEqual(
+        await setup.locator(".settings-item-header h3").allTextContents(),
+        ["Wi-Fi", "ChatGPT", "Port OS"],
+    );
+    const buttons = setup.locator(".settings-actions button");
+    assert.deepEqual(
+        await buttons.evaluateAll((nodes) =>
+            nodes.map((n) => [n.disabled, n.className]),
+        ),
+        [
+            [false, ""],
+            [true, ""],
+            [true, ""],
+        ],
+    );
+    const click = (node) => node.evaluate((button) => button.click());
+    await click(buttons.first());
+    assert.equal(
+        await page.locator(".wifi-settings").evaluate((n) => n.open),
+        true,
+    );
+    await click(page.getByRole("button", { name: "Back", exact: true }));
+    assert.equal(await setup.isVisible(), true);
+    assert.equal(await buttons.nth(1).isDisabled(), true);
+    await show(3, "unavailable");
+    assert.deepEqual(await setup.locator("h3").allTextContents(), [
+        "ChatGPT",
+        "Port OS",
+    ]);
+    await click(buttons.first());
+    await click(buttons.last());
+    assert.deepEqual(
+        (await calls(page))
+            .filter((call) => new URL(call.url).pathname === "/actions")
+            .map((call) => JSON.parse(call.body)),
+        [
+            { action: "setup_wifi" },
+            { action: "setup_chatgpt" },
+            { action: "setup_portos" },
+        ],
+    );
+    await show(4, "done", "done");
+    assert.deepEqual(
+        await setup.locator(".settings-actions").allTextContents(),
+        ["✓ Done", "✓ Done", "Link"],
+    );
+    await page.evaluate(() => window.streams[0].onerror());
+    assert.equal(await setup.count(), 0);
+    assert.equal(
+        await page.locator(".screen-bridge-status").textContent(),
+        "Waiting for bridge",
+    );
+});
+
+test("only a setup-started Port OS challenge can be cancelled", async (t) => {
+    const page = await pageFor(t);
+    const state = { ...JSON.parse(linkCode()), attempt_id: "active" };
+    await emit(page, frame(1, JSON.stringify(state)));
+    await page
+        .getByRole("button", { name: "Cancel" })
+        .evaluate((button) => button.click());
+    assert.deepEqual(JSON.parse((await calls(page))[0].body), {
+        action: "cancel_portos_link",
+        attempt_id: "active",
+    });
 });

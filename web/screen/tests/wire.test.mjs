@@ -27,3 +27,14 @@ test("all published Rust fixture states, frames and actions round trip exact byt
     );
     assert.throws(() => decodeAction('{"action":"unknown"}'));
 });
+
+test("setup steps and actions use their published wire names", () => {
+    const wire =
+        '{"state":"setup","wifi":"unavailable","chatgpt":"done","portos":"todo"}';
+    assert.equal(encode(decodeFrame(frame(1, wire))), frame(1, wire));
+    assert.throws(() => decodeState(wire.replace("unavailable", "unknown")));
+    for (const action of ["setup_wifi", "setup_chatgpt", "setup_portos"]) {
+        const touch = JSON.stringify({ action });
+        assert.equal(encode(decodeAction(touch)), touch);
+    }
+});

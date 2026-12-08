@@ -44,6 +44,7 @@ impl Operation {
 
 pub(super) struct Request {
     pub operation: Operation,
+    attempt_id: Option<String>,
     pub reply: oneshot::Sender<Result<&'static str, AuthError>>,
     pub permit: OwnedSemaphorePermit,
     pub progress: mpsc::Sender<UiState>,
@@ -72,6 +73,7 @@ pub(super) enum ScreenOperation {
     Pending {
         operation: Operation,
         receipt: OperationReceipt,
+        attempt_id: Option<String>,
         challenge: Option<PortosChallengeV2>,
     },
     Failed(PortosOperationStateV2),
@@ -79,14 +81,36 @@ pub(super) enum ScreenOperation {
 
 impl Grant {
     pub(crate) fn start_screen_operation(&self, operation: Operation) -> Result<(), StartError> {
+        self.start_link_operation(operation, None)
+    }
+
+    pub(crate) fn start_link_operation(
+        &self,
+        operation: Operation,
+        attempt_id: Option<String>,
+    ) -> Result<(), StartError> {
         let mut screen = self.screen_operation.lock().map_err(|_| StartError::Closed)?;
-        let receipt = self.operator.start(operation)?;
+        let receipt = self.operator.submit(operation, attempt_id.clone())?;
         *screen = ScreenOperation::Pending {
             operation,
             receipt,
+            attempt_id,
             challenge: None,
         };
         Ok(())
+    }
+
+    pub(crate) fn cancel_setup_link(&self, id: &str) -> bool {
+        let Ok(mut screen) = self.screen_operation.lock() else {
+            return false;
+        };
+        screen.update(self.now());
+        if matches!(&*screen, ScreenOperation::Pending {attempt_id: Some(active), challenge: Some(_), ..} if active == id)
+        {
+            *screen = ScreenOperation::Idle;
+            return true;
+        }
+        false
     }
 
     pub(crate) fn screen_operation(&self) -> (PortosOperationStateV2, Option<PortosChallengeV2>) {
@@ -158,12 +182,17 @@ impl Operator {
     }
 
     pub(crate) fn start(&self, operation: Operation) -> Result<OperationReceipt, StartError> {
+        self.submit(operation, None)
+    }
+
+    fn submit(&self, operation: Operation, attempt_id: Option<String>) -> Result<OperationReceipt, StartError> {
         let permit = self.slot.clone().try_acquire_owned().map_err(|_| StartError::Busy)?;
         let (reply, result) = oneshot::channel();
         let (progress, updates) = mpsc::channel(1);
         self.send
             .try_send(Request {
                 operation,
+                attempt_id,
                 reply,
                 permit,
                 progress,
@@ -179,6 +208,7 @@ impl Operator {
 pub(super) async fn serve(grant: Arc<Grant>, mut receive: mpsc::Receiver<Request>) {
     while let Some(Request {
         operation,
+        attempt_id,
         mut reply,
         permit,
         progress,
@@ -186,8 +216,14 @@ pub(super) async fn serve(grant: Arc<Grant>, mut receive: mpsc::Receiver<Request
     {
         let result = tokio::select! {
             biased;
-            () = reply.closed() => { grant.reject(RELINK); None },
-            result = execute(&grant, operation, progress) => Some(result),
+            () = reply.closed() => {
+                if attempt_id.is_some() {
+                    grant.block();
+                    let _ = grant.presentation.overlay(None);
+                } else { grant.reject(RELINK); }
+                None
+            },
+            result = execute(&grant, operation, progress, attempt_id.as_deref()) => Some(result),
         };
         if let Some(result) = result {
             let _ = reply.send(result);
@@ -200,6 +236,7 @@ async fn execute(
     grant: &Grant,
     operation: Operation,
     progress: mpsc::Sender<UiState>,
+    attempt_id: Option<&str>,
 ) -> Result<&'static str, AuthError> {
     let id = grant.next_operation()?;
     if operation == Operation::Link {
@@ -207,7 +244,7 @@ async fn execute(
     }
     let was_linked = operation == Operation::Link && !grant.blocked() && grant.client.has_grant();
     let result = match operation {
-        Operation::Link => link(grant, progress).await,
+        Operation::Link => link(grant, progress, attempt_id).await,
         Operation::Refresh if grant.blocked() => Err(AuthError::RelinkRequired),
         Operation::Refresh => grant.client.force_refresh().await.map(|_| ()),
         Operation::Unlink => {
@@ -223,6 +260,9 @@ async fn execute(
         if *error == AuthError::Storage && was_linked && grant.client.has_grant() {
             // The new grant could not be fenced. The admitted grant still owns access.
             grant.admit(false)?;
+            grant.presentation.overlay(None).map_err(|_| AuthError::Storage)?;
+        } else if attempt_id.is_some() {
+            grant.block();
             grant.presentation.overlay(None).map_err(|_| AuthError::Storage)?;
         } else if *error == AuthError::RelinkRequired {
             grant.reject(RELINK);
@@ -244,11 +284,12 @@ async fn execute(
     Ok(operation.outcome())
 }
 
-async fn link(grant: &Grant, progress: mpsc::Sender<UiState>) -> Result<(), AuthError> {
+async fn link(grant: &Grant, progress: mpsc::Sender<UiState>, attempt_id: Option<&str>) -> Result<(), AuthError> {
     grant.block();
     let link = grant.client.begin_link().await?;
     let epoch = grant.now();
     let state = UiState::LinkCode {
+        attempt_id: attempt_id.map(str::to_owned),
         user_code: link.user_code.clone(),
         verification_uri: link.verification_uri.clone(),
         // portos-auth's link instructions do not carry the issuer's complete
@@ -256,11 +297,11 @@ async fn link(grant: &Grant, progress: mpsc::Sender<UiState>) -> Result<(), Auth
         verification_uri_complete: None,
         expires_at_unix: epoch.checked_add(link.expires_in).ok_or(AuthError::Protocol)?,
     };
+    progress.try_send(state.clone()).map_err(|_| AuthError::Storage)?;
     grant
         .presentation
-        .overlay(Some(state.clone()))
+        .overlay(Some(state))
         .map_err(|_| AuthError::Storage)?;
-    progress.try_send(state).map_err(|_| AuthError::Storage)?;
     grant.client.await_approval(link).await?;
     grant.reloaded.store(false, Ordering::Release);
     grant.presentation.overlay(None).map_err(|_| AuthError::Storage)?;

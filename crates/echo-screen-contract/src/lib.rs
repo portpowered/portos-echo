@@ -19,12 +19,28 @@ pub mod settings_v1;
 #[path = "screen_settings_v2.rs"]
 pub mod settings_v2;
 
+/// Progress of a setup step. A bridge without device Wi-Fi reports it as unavailable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Todo,
+    Done,
+    Unavailable,
+}
+
 /// A complete screen presentation, serialized with a `snake_case` `state` tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum UiState {
     /// Initial message before a session starts.
     Ready { message: String },
+    Setup {
+        wifi: Step,
+        chatgpt: Step,
+        portos: Step,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        muted: bool,
+    },
     /// Establishing the bridge session.
     Connecting,
     /// Session established.
@@ -42,6 +58,9 @@ pub enum UiState {
     /// it, when the issuer sends one; the page draws it, else
     /// `verification_uri`, as a QR code beside the code.
     LinkCode {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        attempt_id: Option<String>,
         user_code: String,
         verification_uri: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,10 +133,14 @@ pub enum UiAction {
     Tap { target: String },
     Approve { id: String },
     Deny { id: String },
+    SetupWifi,
+    SetupChatgpt,
+    SetupPortos,
     Relink,
     Dismiss,
     CancelOpenAiSignin { attempt_id: String },
     RenewOpenAiSignin { attempt_id: String },
+    CancelPortosLink { attempt_id: String },
     CancelConnect { attempt_id: String },
 }
 
@@ -145,6 +168,10 @@ mod tests {
         for wire in ["{}", r#"{"state":"muted"}"#] {
             rejects::<UiAction>(wire, &["missing field", "action"]);
         }
+        rejects::<UiState>(
+            r#"{"state":"setup","wifi":"unknown","chatgpt":"done","portos":"todo"}"#,
+            &["unknown variant", "unknown"],
+        );
         rejects::<UiState>(r#"{"state":"future"}"#, &["unknown variant", "future"]);
         rejects::<UiAction>(r#"{"action":"future"}"#, &["unknown variant", "future"]);
     }
