@@ -191,6 +191,10 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         )?;
         self.setup_stage(CallSetupStage::SignalingStarted);
         if self.call.hold_live(options, &offer)? {
+            // The call port counts a held voice as set up, so the call serves
+            // the agent turn's tools; its media follows (`agent_live`).
+            self.setup_stage(CallSetupStage::AnswerReceived);
+            self.setup_stage(CallSetupStage::AnswerApplied);
             return Ok(());
         }
         let answer = self.call.start_prepared(options, &offer, deadline).await?;
