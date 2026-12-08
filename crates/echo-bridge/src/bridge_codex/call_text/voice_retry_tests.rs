@@ -1,0 +1,185 @@
+//! T1: a silent Live voice's retry on in-memory JSONL IO, fake peers and a
+//! paused clock.
+use super::{
+    super::super::super::{
+        MediaCall,
+        call_tests::{Server, deadline, fixture, notification, options, read, write},
+    },
+    super::tests::answer_then_start,
+    VOICE_WAIT,
+};
+use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
+use serde_json::{Value, json};
+use std::{future::Future, sync::Mutex, time::Duration};
+use tokio::{
+    sync::{mpsc, watch},
+    time::{Instant, timeout, timeout_at},
+};
+
+/// A voice's media: connects on its answer and yields only queued frames;
+/// renews once into its spare, whose offer is `retry-offer`.
+struct Voice {
+    states: watch::Sender<PeerState>,
+    audio: mpsc::Receiver<PcmFrame>,
+    spare: Mutex<Option<Box<Voice>>>,
+}
+
+fn voice(spare: Option<Voice>) -> (Voice, mpsc::Sender<PcmFrame>) {
+    let (frames, audio) = mpsc::channel(4);
+    let states = watch::channel(PeerState::New).0;
+    let spare = Mutex::new(spare.map(Box::new));
+    (Voice { states, audio, spare }, frames)
+}
+
+impl MediaPeer for Voice {
+    fn create(_: PeerConfig) -> impl Future<Output = Result<Self, echo_media::Error>> {
+        std::future::ready(Err(echo_media::Error::InvalidConfig))
+    }
+    fn offer(&self) -> impl Future<Output = Result<String, echo_media::Error>> {
+        self.states.send_replace(PeerState::Connecting);
+        std::future::ready(Ok("fixture-offer".into()))
+    }
+    fn apply_answer(&self, _: &str) -> impl Future<Output = Result<(), echo_media::Error>> {
+        self.states.send_replace(PeerState::Connected);
+        std::future::ready(Ok(()))
+    }
+    fn states(&self) -> watch::Receiver<PeerState> {
+        self.states.subscribe()
+    }
+    fn send(&self, _: PcmFrame) -> Result<(), echo_media::Error> {
+        Ok(())
+    }
+    async fn recv(&mut self) -> Result<Option<PcmFrame>, echo_media::Error> {
+        Ok(self.audio.recv().await)
+    }
+    fn dropped_frames(&self) -> DropCounts {
+        DropCounts::default()
+    }
+    fn close(&mut self) -> impl Future<Output = Result<(), echo_media::Error>> {
+        self.states.send_replace(PeerState::Closed);
+        std::future::ready(Ok(()))
+    }
+    fn renew(&self, _: Option<SetupObserver>) -> Option<Renewal<Self>> {
+        let spare = self.spare.lock().unwrap().take()?;
+        spare.states.send_replace(PeerState::Connecting);
+        Some(tokio::spawn(async move { Ok((*spare, "retry-offer".into())) }))
+    }
+}
+
+/// The voice stays silent for the wait after its media connects; the bridge
+/// stops it and starts it once more, with the same history on a fresh peer,
+/// and that voice speaks.
+#[tokio::test(start_paused = true)]
+async fn a_silent_live_voice_is_started_once_more_and_then_speaks() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (mut io, mut server) = fixture();
+    let (spare, speaks) = voice(None);
+    let (first, _silent) = voice(Some(spare));
+    // Read only once the fresh peer's media connects.
+    speaks.try_send([7; 320]).unwrap();
+    let client = async {
+        let mut call = MediaCall::new(&mut io, first);
+        call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
+        call.open_with_text("synthetic typed request");
+        call.start(&options(), vec![], deadline()).await?;
+        call.text_turn_opened().await?;
+        let opened = Instant::now();
+        loop {
+            if let (_, Some(frame)) = call.next().await?.into_parts() {
+                return Ok::<_, crate::Error>((frame, Instant::now() - opened));
+            }
+        }
+    };
+    let remote = async {
+        let (_, start) = answer_then_start(&mut server).await;
+        let (stop, retry) = stop_then_start(&mut server).await;
+        (start, stop, retry)
+    };
+    let (result, (start, stop, retry)) = tokio::join!(client, remote);
+    assert_eq!(result.unwrap(), ([7; 320], VOICE_WAIT));
+    assert_eq!(stop["method"], "thread/realtime/stop");
+    assert_eq!(stop["params"], json!({"threadId":"thread-1"}));
+    assert_eq!(retry["method"], "thread/realtime/start");
+    assert_eq!(retry["params"]["initialItems"], start["params"]["initialItems"]);
+    assert_eq!(start["params"]["transport"]["sdp"], "fixture-offer");
+    assert_eq!(retry["params"]["transport"]["sdp"], "retry-offer");
+    assert_eq!(
+        voice_rows(&path),
+        [
+            json!(["call.answer_applied", null]),
+            json!(["call.voice_retry", null]),
+            json!(["call.realtime_start_sent", "voice_retry"]),
+            json!(["call.answer_received", null]),
+            json!(["call.answer_applied", null]),
+        ]
+    );
+}
+
+/// A voice silent again after its retry is not retried twice: the call stays
+/// up, silent, for the run's response wait to end it (`no_response`).
+#[tokio::test(start_paused = true)]
+async fn a_voice_silent_after_its_retry_is_left_to_the_response_wait() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let (mut io, mut server) = fixture();
+    let (spare, _still) = voice(None);
+    let (first, _silent) = voice(Some(spare));
+    let client = async {
+        let mut call = MediaCall::new(&mut io, first);
+        call.call.setup_trace = Some(crate::bridge_trace::Trace::open(&path, "api_key").unwrap());
+        call.open_with_text("synthetic typed request");
+        call.start(&options(), vec![], deadline()).await?;
+        call.text_turn_opened().await?;
+        let end = Instant::now() + Duration::from_secs(60);
+        while let Ok(event) = timeout_at(end, call.next()).await {
+            assert!(event?.into_parts().1.is_none());
+        }
+        Ok::<_, crate::Error>(())
+    };
+    let remote = async {
+        answer_then_start(&mut server).await;
+        stop_then_start(&mut server).await;
+        // Nothing more is asked of the app server while the call stays up.
+        timeout(Duration::from_secs(50), read(&mut server)).await.is_err()
+    };
+    let (result, quiet) = tokio::join!(client, remote);
+    assert_eq!(result, Ok(()));
+    assert!(quiet);
+    assert_eq!(
+        voice_rows(&path),
+        [
+            json!(["call.answer_applied", null]),
+            json!(["call.voice_retry", null]),
+            json!(["call.realtime_start_sent", "voice_retry"]),
+            json!(["call.answer_received", null]),
+            json!(["call.answer_applied", null]),
+            json!(["call.voice_silent", "retry"]),
+        ]
+    );
+}
+
+/// The fake app server: stop the silent voice, then accept its new start.
+async fn stop_then_start(server: &mut Server) -> (Value, Value) {
+    let stop = read(server).await;
+    write(server, json!({"id":stop["id"],"result":{}})).await;
+    notification(server, "thread/realtime/closed", json!({"threadId":"thread-1"})).await;
+    let retry = read(server).await;
+    write(server, json!({"id":retry["id"],"result":{}})).await;
+    let sdp = json!({"threadId":"thread-1","sdp":"retry-answer"});
+    notification(server, "thread/realtime/sdp", sdp).await;
+    (stop, retry)
+}
+
+/// The trace's voice events from the first applied answer: name and `after`.
+fn voice_rows(path: &std::path::Path) -> Vec<Value> {
+    let written = std::fs::read_to_string(path).unwrap();
+    let rows: Vec<Value> = written
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"].as_str().is_some_and(|event| event.starts_with("call.")))
+        .map(|row| json!([row["event"], row["after"]]))
+        .collect();
+    let applied = rows.iter().position(|row| row[0] == "call.answer_applied").unwrap();
+    rows[applied..].to_vec()
+}

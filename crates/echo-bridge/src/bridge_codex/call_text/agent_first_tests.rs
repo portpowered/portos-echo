@@ -94,7 +94,7 @@ async fn stopping_before_the_voice_starts_interrupts_the_agent_turn() {
 }
 
 /// The fake app server: answer the agent turn, then accept the voice start.
-async fn answer_then_start(server: &mut Server) -> (Value, Value) {
+pub(super) async fn answer_then_start(server: &mut Server) -> (Value, Value) {
     thread(server).await;
     let turn = read(server).await;
     write(server, json!({"id":turn["id"],"result":{"turn":{"id":"turn-1"}}})).await;

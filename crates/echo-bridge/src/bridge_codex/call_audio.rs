@@ -377,7 +377,7 @@ pub(super) fn received(
     match frame {
         Ok(Some(frame)) => remote_audio(state, generation, frame).map(super::MediaEvent::audio),
         Ok(None) => Err(Error::Unavailable),
-        Err(error) => Err(super::call_media::media_error(*error)),
+        Err(error) => Err(media_error(*error)),
     }
 }
 
@@ -398,6 +398,15 @@ pub(super) fn remote_audio(
         return frame.ok_or(Error::Unavailable);
     }
     Err(Error::Unavailable)
+}
+
+pub(super) fn media_error(error: echo_media::Error) -> Error {
+    match error {
+        echo_media::Error::Deadline => Error::Deadline,
+        echo_media::Error::Audio => Error::Audio,
+        echo_media::Error::InvalidSdp => Error::Decode,
+        _ => Error::Unavailable,
+    }
 }
 
 #[cfg(test)]

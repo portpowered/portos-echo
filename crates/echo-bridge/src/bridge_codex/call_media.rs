@@ -1,7 +1,8 @@
 //! Joint signaling/media owner; readiness requires ICE, DTLS and the data channel.
 use super::{
     Call, Event, Options,
-    call_audio::{received, remote_audio},
+    call_audio::{media_error, received, remote_audio},
+    call_text::{renewal, setup_observer},
 };
 use crate::{Error, bridge_world::CallPort};
 use echo_codex::{
@@ -10,7 +11,7 @@ use echo_codex::{
     codex_protocol::{RequestId, ToolResult, TurnInterrupt},
 };
 use echo_core_api::{CallCommand, CallEvent, CallPhase, CallReceive, CallSetupStage, CallView};
-use echo_media::{DropCounts, MediaPeer, PcmFrame, Peer, PeerState, SetupStage};
+use echo_media::{DropCounts, MediaPeer, PcmFrame, Peer, PeerState};
 use std::collections::VecDeque;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -20,7 +21,7 @@ use tokio::{
 /// Media and signaling remain independently observable. `ReplyDone` does not drain PCM.
 pub struct MediaEvent {
     control: Option<Event>,
-    audio: Option<PcmFrame>,
+    pub(super) audio: Option<PcmFrame>,
 }
 
 impl MediaEvent {
@@ -67,7 +68,9 @@ pub struct MediaCall<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPe
     pub(super) realtime: super::call_realtime::Realtime,
     state: CallPort,
     pub(super) trace: Option<crate::bridge_trace::Trace>,
-    trace_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) trace_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// A silent Live voice's fresh peer, while it is made (`voice_retry`).
+    pub(super) renewal: Option<echo_media::Renewal<P>>,
 }
 
 impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a, R, W, P> {
@@ -92,22 +95,8 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     }
 
     pub(crate) fn trace_setup(&mut self, trace: crate::bridge_trace::Trace) -> Result<(), Error> {
-        let observer_trace = trace.clone();
-        let failed = self.trace_failed.clone();
         self.peer
-            .observe_setup(std::sync::Arc::new(move |stage| {
-                let event = match stage {
-                    SetupStage::IceConnected => "call.ice_connected",
-                    SetupStage::DataChannelOpen => "call.data_channel_open",
-                };
-                observer_trace
-                    .clone()
-                    .record(event, None, serde_json::json!({}))
-                    .map_err(|_| {
-                        failed.store(true, std::sync::atomic::Ordering::Release);
-                        echo_media::Error::Transport
-                    })
-            }))
+            .observe_setup(setup_observer(trace.clone(), self.trace_failed.clone()))
             .map_err(media_error)?;
         self.call.setup_trace = Some(trace.clone());
         self.trace = Some(trace);
@@ -133,6 +122,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             state: CallPort::attach(),
             trace: None,
             trace_failed: std::sync::Arc::default(),
+            renewal: None,
         }
     }
 
@@ -312,7 +302,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 Some(event) => return self.accept_media(MediaEvent::control(event)).await,
                 None => {}
             }
-            let due = self.realtime.due();
+            let due = self.wake_due();
             let (held, mut states) = (self.media_held(), self.peer.states());
             states.borrow_and_update();
             let (result, source) = tokio::select! {
@@ -325,7 +315,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                     continue;
                 }
                 () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => continue,
+                renewed = renewal(&mut self.renewal) => { self.renewed(renewed)?; continue; }
             };
+            self.heard(&result);
             let closed = matches!(
                 result.as_ref().ok().and_then(MediaEvent::control_event),
                 Some(Event::Closed)
@@ -360,9 +352,11 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         self.state.send(|call| CallEvent::RetireReceive { call });
     }
 
-    /// Apply a held voice's answer (`agent_live`) and finish a receive reset.
+    /// Apply a held voice's answer (`agent_live`), retry a silent one
+    /// (`voice_check`) and finish a receive reset.
     async fn before_read(&mut self, view: &CallView) -> Result<(), Error> {
         self.agent_live().await?;
+        self.voice_check()?;
         if view.receive == CallReceive::Resetting {
             self.finish_receive_reset(view.receive_generation).await?;
         }
@@ -445,18 +439,22 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
         if view.receive == CallReceive::Resetting || self.media_held() {
             return Ok(None);
         }
-        let state = &self.state;
-        let receive = self.peer.recv();
-        tokio::pin!(receive);
-        std::future::poll_fn(|cx| match std::future::Future::poll(receive.as_mut(), cx) {
-            std::task::Poll::Pending => std::task::Poll::Ready(Ok(None)),
-            std::task::Poll::Ready(Ok(Some(frame))) => {
-                std::task::Poll::Ready(remote_audio(state, view.receive_generation, &frame).map(Some))
-            }
-            std::task::Poll::Ready(Ok(None)) => std::task::Poll::Ready(Err(Error::Unavailable)),
-            std::task::Poll::Ready(Err(error)) => std::task::Poll::Ready(Err(media_error(error))),
-        })
-        .await
+        let frame = {
+            let (state, mut receive) = (&self.state, std::pin::pin!(self.peer.recv()));
+            std::future::poll_fn(|cx| match std::future::Future::poll(receive.as_mut(), cx) {
+                std::task::Poll::Pending => std::task::Poll::Ready(Ok(None)),
+                std::task::Poll::Ready(Ok(Some(frame))) => {
+                    std::task::Poll::Ready(remote_audio(state, view.receive_generation, &frame).map(Some))
+                }
+                std::task::Poll::Ready(Ok(None)) => std::task::Poll::Ready(Err(Error::Unavailable)),
+                std::task::Poll::Ready(Err(error)) => std::task::Poll::Ready(Err(media_error(error))),
+            })
+            .await
+        };
+        if matches!(frame, Ok(Some(_))) {
+            self.voiced();
+        }
+        frame
     }
 
     /// Await both stop acknowledgement/closed and peer worker/socket release.
@@ -482,15 +480,6 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             };
         self.state.send(|call| CallEvent::PeerClosed { call });
         control.and(media.map_err(media_error))
-    }
-}
-
-pub(super) fn media_error(error: echo_media::Error) -> Error {
-    match error {
-        echo_media::Error::Deadline => Error::Deadline,
-        echo_media::Error::Audio => Error::Audio,
-        echo_media::Error::InvalidSdp => Error::Decode,
-        _ => Error::Unavailable,
     }
 }
 

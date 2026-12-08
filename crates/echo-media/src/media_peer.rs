@@ -240,6 +240,17 @@ impl MediaPeer for Peer {
     fn observe_setup(&self, observer: crate::SetupObserver) -> Result<(), Error> {
         self.shared.observe_setup(observer)
     }
+    fn renew(&self, observer: Option<crate::SetupObserver>) -> Option<crate::Renewal<Self>> {
+        let config = self.config.clone();
+        Some(tokio::spawn(async move {
+            let peer = Self::build(config, false).await?;
+            if let Some(observer) = observer {
+                peer.observe_setup(observer)?;
+            }
+            let offer = peer.offer().await?;
+            Ok((peer, offer))
+        }))
+    }
     fn send(&self, frame: PcmFrame) -> Result<(), Error> {
         self.shared.check()?;
         if *self.shared.state.borrow() != PeerState::Connected {

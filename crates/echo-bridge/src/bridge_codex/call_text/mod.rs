@@ -1,7 +1,7 @@
 //! Bounded appendText operations on the existing call and event owner.
 mod agent_first;
 mod owned;
-pub(super) use agent_first::AgentFirst;
+pub(super) use agent_first::{AgentFirst, renewal, setup_observer};
 pub(super) use owned::Owned;
 
 use super::{Call, Error, Phase, rpc_error};
