@@ -28,7 +28,12 @@ await build({
 });
 // The VRM layers the node tests drive; they share three.js from node_modules.
 await build({
-    entryPoints: ["src/vrm/emote.ts", "src/vrm/pose.ts", "src/vrm/apply.ts"],
+    entryPoints: [
+        "src/vrm/emote.ts",
+        "src/vrm/pose.ts",
+        "src/vrm/apply.ts",
+        "src/vrm/frame.ts",
+    ],
     outdir: "dist/lib/vrm",
     platform: "neutral",
     format: "esm",

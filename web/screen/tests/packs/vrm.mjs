@@ -36,10 +36,10 @@ const wave = {
     ],
 };
 
-async function vrmPage(t, bytes = model) {
+async function vrmPage(t, bytes = model, manifest = pack) {
     const errors = [];
     const chunks = [];
-    const page = await packPage(t, pack, true, async (page) => {
+    const page = await packPage(t, manifest, true, async (page) => {
         page.on("pageerror", (error) => errors.push(error.message));
         await page.route("**/vrm.js", async (route) => {
             chunks.push(new URL(route.request().url()).pathname);
@@ -182,4 +182,29 @@ test("pack page: a VRM model that cannot load leaves the rest still", async (t) 
     });
     await until(page, () => !document.querySelector(".pack-vrm"));
     assert.deepEqual(errors, []);
+});
+
+test("pack page: a VRM pack without a layout fills the page; a layout still places it", async (t) => {
+    const box = (page) =>
+        page.evaluate(() => {
+            const stage = document
+                .querySelector(".pack-stage")
+                .getBoundingClientRect();
+            return [stage.width / innerWidth, stage.height / innerHeight];
+        });
+    const bare = await vrmPage(t, model, { ...pack, layout: undefined });
+    await send(bare.page, 1, { state: "ready", message: "Ready" });
+    await until(
+        bare.page,
+        () => document.querySelector(".pack-stage") !== null,
+    );
+    assert.deepEqual(await box(bare.page), [1, 1]);
+    const placed = await vrmPage(t);
+    await send(placed.page, 1, { state: "ready", message: "Ready" });
+    await until(
+        placed.page,
+        () => document.querySelector(".pack-stage") !== null,
+    );
+    // Scale 1 is half of the layout's 80% safe area.
+    assert.deepEqual(await box(placed.page), [0.4, 0.4]);
 });

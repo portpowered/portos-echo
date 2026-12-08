@@ -414,6 +414,13 @@ WebGL, the chunk or the model fails; the stage reports `revealed` or
 `failed` with the reason `script`, `webgl`, `model`, `render` or
 `context`. Changing packs disposes the model and its WebGL context.
 
+Without a `layout`, a VRM pack's stage fills the page; a layout's `stage` still
+places it. The camera frames a bust with the head near the top. On a stage at
+least 1.25 times wider than tall, the figure's centre stands at 30% of the
+width, as the portrait packs draw theirs, so the right side stays free for the
+clock, the date and cards. On a narrower stage it is centred. Draw the rest
+still the same way, at the page's 16:10, so the first frame does not jump.
+
 The runtime loads VRM 1.0 and 0.x models with MToon materials and spring bones
 and animates them in layers on one clock: breathing, sway and fidgets, the
 state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand
