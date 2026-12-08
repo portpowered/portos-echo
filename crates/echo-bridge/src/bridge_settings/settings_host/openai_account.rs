@@ -51,7 +51,7 @@ impl State {
         }
         match self.snapshot.link_status {
             LinkStatus::Linked => Some(true),
-            LinkStatus::LinkRequired => Some(false),
+            LinkStatus::LinkRequired if self.recovery.is_some() => Some(false),
             _ => None,
         }
     }

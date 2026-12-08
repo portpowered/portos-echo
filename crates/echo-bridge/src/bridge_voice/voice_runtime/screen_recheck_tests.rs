@@ -115,14 +115,14 @@ async fn observe_recheck(fixture: &Fixture, admit: bool) {
         acknowledge_fanfare(fixture).await;
         return;
     }
-    expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
+    expect_setup(&mut screen).await;
     assert_eq!(fixture.health().await["relink_required"], true);
 }
 
 async fn start_signin(fixture: &Fixture) -> Screen {
     let address = screen_address(&fixture.trace, 0).await;
     let mut screen = screen_stream(address).await;
-    expect_relink(&mut screen, "Sign in to ChatGPT.").await;
+    expect_setup(&mut screen).await;
     let mut url = reqwest::Url::parse("http://127.0.0.1/actions?token=synthetic-screen-pair").unwrap();
     url.set_port(Some(address.port())).unwrap();
     let response = reqwest::Client::builder()
@@ -130,7 +130,7 @@ async fn start_signin(fixture: &Fixture) -> Screen {
         .build()
         .unwrap()
         .post(url)
-        .json(&json!({"action":"relink"}))
+        .json(&json!({"action":"setup_chatgpt"}))
         .send()
         .await
         .unwrap();
@@ -202,7 +202,7 @@ async fn expect_signin(screen: &mut Screen) {
     );
 }
 
-async fn expect_relink(screen: &mut Screen, message: &str) {
-    let expected = json!({"state":"open_ai_relink","message":message,"starting":false,"muted":false});
+async fn expect_setup(screen: &mut Screen) {
+    let expected = json!({"state":"setup","wifi":"unavailable","chatgpt":"todo","portos":"done"});
     while screen_state(screen).await != expected {}
 }
