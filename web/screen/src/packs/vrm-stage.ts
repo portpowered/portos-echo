@@ -1,0 +1,115 @@
+// A VRM pack's stage (ADR 0054): the rest still until the character draws its
+// first frame, and again when WebGL or the model fails. vrm.js, which carries
+// three.js, is loaded only here, once per page, so a clip pack never fetches it.
+import type { UiState } from "../model";
+import type { VrmCharacter, VrmRuntime } from "../vrm/api";
+import { settingsUrl } from "../settings/api";
+import { stateName } from "./player";
+import type { MouthShape } from "./mouth";
+import type { StageEvent } from "./media";
+
+let runtime: Promise<VrmRuntime> | undefined;
+
+function loadRuntime(): Promise<VrmRuntime> {
+    runtime ??= new Promise<VrmRuntime>((resolve, reject) => {
+        if (window.echoVrm) return resolve(window.echoVrm);
+        const script = document.createElement("script");
+        // Beside screen.js, from the same server.
+        script.src = new URL("vrm.js", document.baseURI).href;
+        script.referrerPolicy = "no-referrer";
+        script.onload = () =>
+            window.echoVrm
+                ? resolve(window.echoVrm)
+                : reject(new Error("vrm.js"));
+        script.onerror = () => {
+            script.remove();
+            reject(new Error("vrm.js"));
+        };
+        document.head.append(script);
+    }).catch((error: unknown) => {
+        runtime = undefined;
+        throw error;
+    });
+    return runtime;
+}
+
+// `/emotes/v1/{name}` on the paired origin, with the page's pairing.
+export function emoteUrl(actions: string, name: string): string {
+    const url = new URL(settingsUrl(actions));
+    url.pathname = `/emotes/v1/${encodeURIComponent(name)}`;
+    return url.href;
+}
+
+export function vrmStage(
+    host: HTMLElement,
+    still: HTMLImageElement,
+    model: string,
+    actions: string,
+    report: (event: StageEvent) => void,
+) {
+    const stage = document.createElement("div");
+    stage.className = "pack-stage";
+    stage.dataset.packPersistent = "";
+    stage.dataset.vrm = "";
+    stage.setAttribute("aria-hidden", "true");
+    still.alt = "";
+    stage.append(still);
+    host.prepend(stage);
+    let character: VrmCharacter | undefined;
+    let stopped = false;
+    // What the character shows once it is mounted.
+    let pose = "idle";
+    let emote: string | undefined;
+    const failed = (reason: string) => {
+        still.hidden = false;
+        report({ event: "failed", clip: null, reason });
+    };
+    loadRuntime().then(
+        (vrm) => {
+            if (stopped) return;
+            character = vrm.mount({
+                stage,
+                model,
+                emote: (name) => emoteUrl(actions, name),
+                ready: () => {
+                    still.hidden = true;
+                    report({ event: "revealed", clip: null });
+                },
+                failed,
+            });
+            character.state(pose);
+            character.emotion(emote);
+        },
+        () => {
+            if (!stopped) failed("script");
+        },
+    );
+    return {
+        stage,
+        // Every frame reaches the character; an emotion is always its own.
+        update(state: UiState): boolean {
+            if (state.state === "emotion") {
+                emote = state.name;
+                character?.emotion(emote);
+                return true;
+            }
+            emote = undefined;
+            pose = stateName(state);
+            character?.emotion(undefined);
+            character?.state(pose);
+            // Dead until she can talk, as the clip stage draws it.
+            stage.style.filter =
+                pose === "disabled" ? "grayscale(1) brightness(0.55)" : "";
+            return false;
+        },
+        mouth(shape: MouthShape | undefined): void {
+            character?.mouth(shape);
+        },
+        dispose(): void {
+            stopped = true;
+            character?.dispose();
+            character = undefined;
+            stage.remove();
+        },
+    };
+}
