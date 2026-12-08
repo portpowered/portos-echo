@@ -50,8 +50,10 @@ const BASE = {
     blinkRate: 1,
     pucker: 0,
     mouthRest: 0,
-    // Brows lifted at the inner ends (vrm/util.ts isBrowSorrow), no mouth.
+    // VRoid's brow-only Sorrow morph: inner brows lifted (vrm/face.ts).
     brood: 0,
+    // VRoid's mouth closer: lips shut while she is not talking (vrm/face.ts).
+    seal: 0,
     bodyYaw: 0,
     hipRoll: 0,
     zoom: 1,
@@ -71,6 +73,7 @@ const GAZE_KEYS = new Set<Key>([
     "pucker",
     "mouthRest",
     "brood",
+    "seal",
 ]);
 
 // Per-state targets. Angles in rad (head values spread over neck and head,
@@ -88,6 +91,7 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         fidget: 1.2,
     },
     listening: {
+        seal: 1,
         zoom: 1.07,
         lean: 0.17,
         headPitch: -0.01,
@@ -113,6 +117,7 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         gazePitch: 5,
         lid: 0.2,
         brood: 0.8,
+        seal: 1,
         saccade: 0.5,
         blinkSlow: 1.9,
         blinkRate: 1.3,

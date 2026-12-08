@@ -2,7 +2,7 @@
 // viewer, with the visemes from the mouth layer.
 import * as THREE from "three";
 import type { VRM, VRMExpressionManager, VRMLookAt } from "@pixiv/three-vrm";
-import { Spring, Pulses, mulberry32, clamp, isBrowSorrow } from "./util";
+import { Spring, Pulses, mulberry32, clamp, isVroidMorph } from "./util";
 import { EMOTIONS, type Expression, type Params } from "./machine";
 import type { MouthShape } from "../packs/mouth";
 
@@ -56,6 +56,7 @@ export class MouthLayer {
 }
 
 const _v = new THREE.Vector3();
+type Morph = { mesh: THREE.Mesh; i: number };
 
 interface RangeMap {
     inputMaxValue: number;
@@ -82,7 +83,11 @@ export class Face {
         next: 0,
     };
     private lookAt: VRMLookAt | undefined;
-    private brows: { mesh: THREE.Mesh; i: number }[] = [];
+    // VRoid face morphs driven directly, outside any expression: the brows
+    // of Sorrow (its expression opens the mouth too) and the mouth closer
+    // (a VRoid face rests with the lips a little apart).
+    private brows: Morph[] = [];
+    private closers: Morph[] = [];
     private gainH = 1;
     private gainV = 1;
     smile = 0;
@@ -111,8 +116,12 @@ export class Face {
             const mesh = o as THREE.Mesh;
             const dict = mesh.morphTargetDictionary;
             if (!dict || !mesh.morphTargetInfluences) return;
-            for (const [name, i] of Object.entries(dict))
-                if (isBrowSorrow(name)) this.brows.push({ mesh, i });
+            for (const [name, i] of Object.entries(dict)) {
+                if (isVroidMorph(name, "BRW_Sorrow"))
+                    this.brows.push({ mesh, i });
+                if (isVroidMorph(name, "MTH_Close"))
+                    this.closers.push({ mesh, i });
+            }
         });
         this.nextBlinkAt = 1500 + this.rnd() * 2000;
         this.lookAt = vrm.lookAt ?? undefined;
@@ -225,9 +234,12 @@ export class Face {
                 em.setValue(this.name(k), v);
             }
         }
-        // No expression binds the brow morph, so the manager leaves it be.
+        // No expression binds these morphs, so the manager leaves them be.
+        // The lips part again as soon as the mouth layer speaks.
+        const seal = clamp(P.seal) * (1 - clamp(mouth.rawOpen * 3));
         for (const b of this.brows)
             b.mesh.morphTargetInfluences![b.i] = clamp(P.brood);
+        for (const c of this.closers) c.mesh.morphTargetInfluences![c.i] = seal;
         const s = this.sacc;
         if (t >= s.next) {
             const amp = P.saccade;

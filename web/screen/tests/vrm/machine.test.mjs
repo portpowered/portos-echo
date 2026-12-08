@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { StateMachine } from "../../dist/lib/vrm/machine.js";
-import { isBrowSorrow } from "../../dist/lib/vrm/util.js";
+import { isVroidMorph } from "../../dist/lib/vrm/util.js";
 
 function machine() {
     const brows = [];
@@ -42,6 +42,7 @@ test("machine: listening keeps the mouth closed, however she gets there", () => 
         );
         assert.ok(P.mouthRest < 1e-3, from);
         assert.ok(P.pucker < 1e-3, from);
+        assert.ok(P.seal > 0.99, from);
     }
 });
 
@@ -58,11 +59,13 @@ test("machine: thinking looks pensive, with the lips closed", () => {
     assert.ok(P.gazePitch > 0, "eyes lowered");
     assert.ok(P.pucker < 1e-3);
     assert.ok(P.mouthRest < 1e-3);
+    assert.ok(P.seal > 0.99, "lips sealed");
 });
 
-test("machine: the pensive brows find VRoid's brow morph, with or without a mesh prefix", () => {
-    assert.ok(isBrowSorrow("Fcl_BRW_Sorrow"));
-    assert.ok(isBrowSorrow("Face.M_F00_000_00_Fcl_BRW_Sorrow"));
-    assert.ok(!isBrowSorrow("Fcl_ALL_Sorrow"));
-    assert.ok(!isBrowSorrow("Fcl_BRW_Surprised"));
+test("machine: VRoid's face morphs are found with or without a mesh prefix", () => {
+    assert.ok(isVroidMorph("Fcl_BRW_Sorrow", "BRW_Sorrow"));
+    assert.ok(isVroidMorph("Face.M_F00_000_00_Fcl_BRW_Sorrow", "BRW_Sorrow"));
+    assert.ok(isVroidMorph("Fcl_MTH_Close", "MTH_Close"));
+    assert.ok(!isVroidMorph("Fcl_ALL_Sorrow", "BRW_Sorrow"));
+    assert.ok(!isVroidMorph("Fcl_BRW_Sorrow_Extra", "BRW_Sorrow"));
 });

@@ -143,6 +143,13 @@ export interface Figure {
     torso: number;
 }
 
+/**
+ * Whether a morph target is VRoid's face morph `Fcl_<part>`, as VRoid exports
+ * name them, sometimes behind a mesh prefix ("Face.M_F00_000_00_Fcl_BRW_Sorrow").
+ */
+export const isVroidMorph = (name: string, part: string) =>
+    name === `Fcl_${part}` || name.endsWith(`_Fcl_${part}`);
+
 /** A stage at least this much wider than tall places the figure left of centre. */
 export const WIDE_ASPECT = 1.25;
 /** The figure's centre on a wide stage, as a fraction of the stage's width. */
@@ -153,12 +160,6 @@ export const WIDE_X = 0.3;
  * vertical field of view of `fov` degrees. The camera looks straight down
  * -Z, at its own x and y.
  */
-// VRoid's Sorrow expression also opens the mouth in a frown; a pensive look
-// drives only its brow morph, which VRoid exports name "Fcl_BRW_Sorrow",
-// sometimes behind a mesh prefix.
-export const isBrowSorrow = (morph: string) =>
-    /(^|_)Fcl_BRW_Sorrow$/.test(morph);
-
 export function frameBust(
     figure: Figure,
     aspect: number,
