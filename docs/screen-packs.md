@@ -423,20 +423,20 @@ still the same way, at the page's 16:10, so the first frame does not jump.
 
 The runtime loads VRM 1.0 and 0.x models with MToon materials and spring bones
 and animates them in layers on one clock: breathing, sway and fidgets, the
-state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand
-at the collar while thinking, a hand over the mouth while muted) and the agent's
+state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand at
+the collar while thinking, a hand over the mouth while muted) and the agent's
 emotes over all of them. Listening keeps the mouth closed: it never uses
 `surprised`, which opens a VRoid mouth. Thinking looks pensive: eyes lowered
 aside under heavier lids, and the inner brows raised by the brow-only morph
-`Fcl_BRW_Sorrow` (not `sad`, which opens the mouth too), lips closed. Each
-pack state takes a pose, eased in with critically damped springs: `idle` the idle pose; `wake`, `connecting`,
-`listening` and `approval` listening; `thinking`, `speaking`, `muted` and
-`error` their own poses (error is a comic faint); `disabled` sleeping. The
-same debounce as clips applies: Speaking after 100 ms and through gaps under
-500 ms, Thinking after 400 ms. The character draws at most 30 frames a second
-while she speaks or plays an emote, 10 while she sleeps and 20 otherwise, and
-none while Settings covers the stage. Disabled greys the stage as it does a
-clip pack's rest still.
+`Fcl_BRW_Sorrow` (not `sad`, which opens the mouth too), lips closed. Each pack
+state takes a pose, eased in with critically damped springs: `idle` the idle
+pose; `wake`, `connecting`, `listening` and `approval` listening; `thinking`,
+`speaking`, `muted` and `error` their own poses (error is a comic faint);
+`disabled` sleeping. The same debounce as clips applies: Speaking after 100 ms
+and through gaps under 500 ms, Thinking after 400 ms. The character draws at
+most 30 frames a second while she speaks or plays an emote, 10 while she sleeps
+and 20 otherwise, and none while Settings covers the stage. Disabled greys the
+stage as it does a clip pack's rest still.
 
 An Emotion frame is always the character's: the page fetches
 `/emotes/v1/{name}` with its pairing and plays the definition while the frame
