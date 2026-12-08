@@ -172,7 +172,7 @@ where
             cancelled.as_mut(),
             &mut publish,
         );
-        let Some(admission) = super::connection::idle_scope(client, admission).await? else {
+        let Some(admission) = super::connection::idle_scope(client, Box::pin(admission)).await? else {
             return Ok(());
         };
         let stopped = std::cell::Cell::new(false);

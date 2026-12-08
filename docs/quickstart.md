@@ -223,7 +223,8 @@ the device-code flow is appropriate on the Echo.
 
 When the running bridge later needs ChatGPT sign-in again, for example after a sign-out, the Echo screen offers
 it itself: tap **Sign in to ChatGPT** and it shows the code, the URL, a countdown and a QR of the URL. Scan the
-QR or open the URL, enter the code, and the screen returns to idle once ChatGPT approves.
+QR or open the URL, enter the code, and the screen returns to idle once ChatGPT approves. A short fanfare confirms the account check.
+The same sound confirms a new Port OS pairing when the speaker is idle and unmuted.
 
 ```sh
 sh scripts/echo-install.sh start

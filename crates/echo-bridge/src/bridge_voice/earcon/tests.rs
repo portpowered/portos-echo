@@ -124,17 +124,7 @@ async fn check_playback(frames: usize, samples: &[i16], pairing: Option<bool>) {
     let done = tokio::sync::Notify::new();
     let work = async {
         if let Some(pairing) = pairing {
-            let _idle = connection::Idle::available(false);
-            if pairing {
-                connection::paired(None);
-            }
-            assert!(active());
-            while active() {
-                tokio::select! {
-                    result = idle() => result?,
-                    event = events.recv() => assert!(receipt(&event.unwrap().unwrap())),
-                }
-            }
+            connection::connect_receipt(&mut events, pairing).await?;
             done.notify_one();
         } else {
             start().unwrap();
@@ -143,46 +133,54 @@ async fn check_playback(frames: usize, samples: &[i16], pairing: Option<bool>) {
         assert!(!active());
         Ok(())
     };
-    let remote = async {
-        first_frame_without_clock_tick(&observer, origin).await;
-        // Explicitly advance the clock only after each paced frame is observed.
-        for count in 1..=frames {
-            while observer
-                .commands()
-                .iter()
-                .filter(|command| matches!(command, Command::Frame(_)))
-                .count()
-                < count
-            {
-                tokio::task::yield_now().await;
-            }
-            // Timers round up to a millisecond; the wake deliberately is not
-            // on that boundary, so advance past the next paced deadline.
-            tokio::time::advance(FRAME + Duration::from_millis(1)).await;
+    let remote = paced_receipt(&observer, origin, frames, &done);
+    let playback = async {
+        if pairing.is_some() {
+            connection::idle_scope(&client, work).await
+        } else {
+            scope(&client, true, work).await
         }
-        assert!(
-            !observer
-                .commands()
-                .iter()
-                .any(|command| matches!(command, Command::Cut(_)))
-        );
-        tokio::time::advance(OUTPUT_DELAY).await;
-        acknowledge_cut(&observer).await;
-        done.notified().await;
     };
-    let (result, ()) = tokio::join!(scope(&client, true, work), remote);
+    let (result, ()) = tokio::join!(playback, remote);
     assert_eq!(result, Ok(()));
     let bytes: Vec<_> = observer
         .commands()
         .into_iter()
-        .filter_map(|command| match command {
-            Command::Frame(frame) => Some(frame),
-            _ => None,
+        .flat_map(|command| match command {
+            Command::Frame(frame) => frame,
+            _ => Vec::new(),
         })
-        .flatten()
         .collect();
     let expected: Vec<_> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
     assert_eq!(bytes, expected);
+}
+
+async fn paced_receipt(observer: &Observer, origin: Instant, frames: usize, done: &tokio::sync::Notify) {
+    first_frame_without_clock_tick(observer, origin).await;
+    // Explicitly advance the clock only after each paced frame is observed.
+    for count in 1..=frames {
+        while observer
+            .commands()
+            .iter()
+            .filter(|command| matches!(command, Command::Frame(_)))
+            .count()
+            < count
+        {
+            tokio::task::yield_now().await;
+        }
+        // Timers round up to a millisecond; the wake deliberately is not
+        // on that boundary, so advance past the next paced deadline.
+        tokio::time::advance(FRAME + Duration::from_millis(1)).await;
+    }
+    assert!(
+        !observer
+            .commands()
+            .iter()
+            .any(|command| matches!(command, Command::Cut(_)))
+    );
+    tokio::time::advance(OUTPUT_DELAY).await;
+    acknowledge_cut(observer).await;
+    done.notified().await;
 }
 
 #[tokio::test(start_paused = true)]

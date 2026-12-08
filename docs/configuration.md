@@ -589,7 +589,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 
 | Key | Meaning, default or required status, allowed values | Apply / screen |
 | --- | --- | --- |
-| `wake_earcon` | Wake sound; boolean, default true. | restart / no |
+| `wake_earcon` | Wake sound; boolean, default true. The sign-in and pairing chime is independent of this switch. | restart / no |
 | `home` | Optional agent-home table; absent disables home-backed settings/tools/prompts. | restart / no |
 | `home.dir` | Required when home present; nonempty absolute directory path. | restart / no |
 | `home.agent_tools` | Default true (prompts); false or [] disables, or array containing unique `notes` and/or `prompts`. `notes` selects nothing since B6. | boundary / yes |

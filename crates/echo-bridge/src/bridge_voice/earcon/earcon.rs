@@ -32,7 +32,6 @@ const SETTLE: Duration = Duration::from_secs(2);
 #[derive(Default)]
 struct State {
     phase: Phase,
-    connect: bool,
     stop: bool,
     receipt: bool,
     closing: bool,
@@ -52,6 +51,14 @@ enum Phase {
 struct Context {
     state: Arc<Mutex<State>>,
     changed: Arc<Notify>,
+    sound: Sound,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Sound {
+    #[default]
+    Wake,
+    Connect,
 }
 
 tokio::task_local! { static CURRENT: Context; }
@@ -59,6 +66,19 @@ tokio::task_local! { static CURRENT: Context; }
 impl Context {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn start(&self) -> Result<(), Error> {
+        let mut state = self.state();
+        if state.phase != Phase::Idle || state.completed.is_some() || state.closing {
+            return Err(Error::Wyoming);
+        }
+        state.capture = capture::Capture::default();
+        state.phase = Phase::Active;
+        state.stop = false;
+        state.receipt = false;
+        self.changed.notify_waiters();
+        Ok(())
     }
 
     async fn until(&self, condition: impl Fn(&State) -> bool) {
@@ -89,18 +109,7 @@ pub(super) fn reset_capture() {
 }
 
 pub(super) fn start() -> Result<(), Error> {
-    if let Some(context) = current() {
-        let mut state = context.state();
-        if state.phase != Phase::Idle || state.completed.is_some() || state.closing {
-            return Err(Error::Wyoming);
-        }
-        state.capture = capture::Capture::default();
-        state.phase = Phase::Active;
-        state.stop = false;
-        state.receipt = false;
-        context.changed.notify_waiters();
-    }
-    Ok(())
+    current().map_or(Ok(()), |context| context.start())
 }
 
 pub(super) fn preempt() {
@@ -190,22 +199,31 @@ pub(super) async fn negotiating<E: LinkEvents, T>(
     }
 }
 
-pub(super) async fn scope<L: EchoLink>(
+pub(super) fn scope<L: EchoLink>(
     client: &L,
     enabled: bool,
     work: impl Future<Output = Result<(), Error>>,
-) -> Result<(), Error> {
-    if !enabled {
-        return work.await;
+) -> impl Future<Output = Result<(), Error>> {
+    // Box the conversation before moving it through the scoped speaker supervisor.
+    let work = Box::pin(work);
+    async move {
+        if enabled {
+            own(client, Sound::Wake, work).await
+        } else {
+            work.await
+        }
     }
-    own(client, Context::default(), work).await
 }
 
 async fn own<L: EchoLink, T>(
     client: &L,
-    context: Context,
+    sound: Sound,
     work: impl Future<Output = Result<T, Error>>,
 ) -> Result<T, Error> {
+    let context = Context {
+        sound,
+        ..Context::default()
+    };
     CURRENT
         .scope(context.clone(), async {
             let borrower = async {
@@ -230,7 +248,7 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
         }
         let result = play(client, context).await;
         if result.is_err() {
-            if context.state().connect {
+            if context.sound == Sound::Connect {
                 connection::skipped("playback_failed");
             }
             context.state().phase = Phase::Failed;
@@ -245,7 +263,7 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
 
 async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
     let (sink, source) = client.reply_channel(NonZeroUsize::MIN);
-    let budget = if context.state().connect {
+    let budget = if context.sound == Sound::Connect {
         SETTLE + waveform::CONNECT_DURATION
     } else {
         SETTLE
@@ -266,22 +284,17 @@ async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
         .await
         .map_err(|_| Error::Deadline)?;
     let mut state = context.state();
-    if state.connect && state.closing {
-        connection::skipped("interrupted");
-    }
-    if state.receipt && !state.closing {
-        if state.connect {
-            connection::finished(duration == waveform::CONNECT_DURATION && !state.stop);
-        } else {
-            state.completed = Some(duration);
-        }
+    if context.sound == Sound::Connect {
+        connection::finished(!state.closing && !state.stop && duration == waveform::CONNECT_DURATION);
+    } else if state.receipt && !state.closing {
+        state.completed = Some(duration);
     }
     Ok(())
 }
 
 async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Context) -> Result<Duration, Error> {
     let origin = Instant::now();
-    let waveform = if context.state().connect {
+    let waveform = if context.sound == Sound::Connect {
         waveform::connect()
     } else {
         waveform::samples()

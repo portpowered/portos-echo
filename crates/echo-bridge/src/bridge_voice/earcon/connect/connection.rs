@@ -1,5 +1,5 @@
 //! The authenticated idle waiter lends its earcon owner to connection events.
-use super::{Context, Phase};
+use super::{Context, Sound};
 use crate::{Error, bridge_trace::Trace, bridge_voice::ServeNotice};
 use echo_link::{EchoLink, LinkEvent, LinkEvents};
 use serde_json::json;
@@ -51,18 +51,9 @@ pub(crate) fn paired(trace: Option<&Trace>) {
 }
 
 fn request(runtime: &Runtime) {
-    if let Some(context) = runtime.idle.borrow().as_ref() {
-        let mut state = context.state();
-        if state.phase == Phase::Idle && !state.closing {
-            state.phase = Phase::Active;
-            state.connect = true;
-            state.stop = false;
-            state.receipt = false;
-            context.changed.notify_waiters();
-            return;
-        }
+    if !runtime.idle.borrow().as_ref().is_some_and(|c| c.start().is_ok()) {
+        skipped("speaker_unavailable");
     }
-    skipped("speaker_unavailable");
 }
 
 pub(super) fn finished(full: bool) {
@@ -88,7 +79,7 @@ pub(in crate::bridge_voice) async fn idle_scope<T>(
     if RUNTIME.try_with(|_| ()).is_err() {
         return work.await;
     }
-    super::own(client, Context::default(), async {
+    super::own(client, Sound::Connect, async {
         tokio::select! {
             biased;
             () = super::failed() => Err(Error::Wyoming),
@@ -98,18 +89,18 @@ pub(in crate::bridge_voice) async fn idle_scope<T>(
     .await
 }
 
-pub(in crate::bridge_voice) struct Idle;
+pub(in crate::bridge_voice) struct Idle(Option<Context>);
 
 impl Idle {
     pub(in crate::bridge_voice) fn available(blocked: bool) -> Self {
-        let idle = Self;
+        let idle = Self(super::current());
         idle.update(blocked);
         idle
     }
 
     pub(in crate::bridge_voice) fn update(&self, blocked: bool) {
         let _ = RUNTIME.try_with(|r| {
-            *r.idle.borrow_mut() = super::current().filter(|_| !blocked);
+            r.idle.borrow_mut().clone_from(if blocked { &None } else { &self.0 });
             if blocked {
                 super::preempt();
             }
@@ -132,7 +123,7 @@ pub(in crate::bridge_voice) async fn settle(
     muted: &mut bool,
     observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if !super::current().is_some_and(|c| c.state().connect) {
+    if !super::current().is_some_and(|c| c.sound == Sound::Connect && c.state().phase == super::Phase::Active) {
         return Ok(());
     }
     super::preempt();
@@ -152,6 +143,21 @@ pub(in crate::bridge_voice) async fn settle(
                 };
                 observe(ServeNotice::Device(event))?;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn connect_receipt(events: &mut impl LinkEvents, pairing: bool) -> Result<(), Error> {
+    let _idle = Idle::available(false);
+    if pairing {
+        paired(None);
+    }
+    assert!(super::active());
+    loop {
+        tokio::select! {
+            result = super::idle() => return result,
+            event = events.recv() => assert!(super::receipt(&event.unwrap().unwrap())),
         }
     }
 }

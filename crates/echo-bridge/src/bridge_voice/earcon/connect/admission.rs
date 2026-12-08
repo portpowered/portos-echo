@@ -1,5 +1,10 @@
 //! Local and remote wake arbitration while the authenticated speaker is idle.
-use super::*;
+use super::{Admission, DeviceRun, Gate, ServeNotice, Voice, idle_message, remote_admission, wait};
+use crate::{Error, bridge_codex, bridge_voice::connection};
+use echo_codex::codex_io::RpcIo;
+use echo_link::EchoLink;
+use std::future::Future;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 pub(super) async fn select_admission<L: EchoLink, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     client: &L,
@@ -17,13 +22,13 @@ pub(super) async fn select_admission<L: EchoLink, R: AsyncRead + Unpin, W: Async
             biased;
             result = wait(client, events, io, (muted, gate), cancelled.as_mut(), observe) => {
                 let wake = result?;
-                if wake.is_some() { crate::bridge_voice::connection::settle(events, muted, observe).await?; }
+                if wake.is_some() { connection::settle(events, muted, observe).await?; }
                 if wake.is_some() && *muted { continue; }
                 return Ok(wake.map(Admission::wake));
             }
             start = remote_admission::next(remote.map(|(endpoint, _)| endpoint), remote.is_some()) => start,
         };
-        crate::bridge_voice::connection::settle(events, muted, observe).await?;
+        connection::settle(events, muted, observe).await?;
         if let Some(remote) = remote {
             let admission = tokio::select! {
                 biased;
