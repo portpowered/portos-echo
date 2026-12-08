@@ -300,10 +300,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     pub async fn next(&mut self) -> Result<MediaEvent, Error> {
         loop {
             let view = self.active()?;
-            self.agent_live().await?;
-            if view.receive == CallReceive::Resetting {
-                self.finish_receive_reset(view.receive_generation).await?;
-            }
+            self.before_read(&view).await?;
             self.early.extend(self.realtime.release_due(Instant::now()));
             match self.early.pop_front() {
                 // A close that came behind a held reply end still ends the call.
@@ -322,7 +319,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 event = self.call.next() => (event.map(MediaEvent::control), "call.control_failed"),
                 // A held voice's media connects later (`agent_live`).
                 Ok(()) = states.changed(), if held => continue,
-                frame = self.peer.recv(), if !held => (received(&self.state, view.receive_generation, frame), "call.media_failed"),
+                frame = self.peer.recv(), if !held => (received(&self.state, view.receive_generation, &frame), "call.media_failed"),
                 event = self.realtime.receive() => {
                     self.early.extend(self.realtime.server_event(event, Instant::now()));
                     continue;
@@ -361,6 +358,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
 
     pub(crate) fn retire_audio(&mut self) {
         self.state.send(|call| CallEvent::RetireReceive { call });
+    }
+
+    /// Apply a held voice's answer (`agent_live`) and finish a receive reset.
+    async fn before_read(&mut self, view: &CallView) -> Result<(), Error> {
+        self.agent_live().await?;
+        if view.receive == CallReceive::Resetting {
+            self.finish_receive_reset(view.receive_generation).await?;
+        }
+        Ok(())
     }
 
     async fn finish_receive_reset(&mut self, generation: u64) -> Result<(), Error> {
