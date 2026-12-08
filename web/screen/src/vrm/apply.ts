@@ -60,6 +60,7 @@ export const HANDS: Record<HandShape, Curl> = {
     fist: {
         fingers: { Index: FIST, Middle: FIST, Ring: FIST, Little: FIST },
         thumb: TUCK,
+        across: true,
     },
     point: {
         fingers: { Index: STRAIGHT, Middle: FIST, Ring: FIST, Little: FIST },
