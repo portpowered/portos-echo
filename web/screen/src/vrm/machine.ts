@@ -52,7 +52,7 @@ const BASE = {
     mouthRest: 0,
     // VRoid's brow-only Sorrow morph: inner brows lifted (vrm/face.ts).
     brood: 0,
-    // VRoid's mouth closer: lips shut while she is not talking (vrm/face.ts).
+    // VRoid's closed neutral mouth: lips shut while she is not talking (vrm/face.ts).
     seal: 0,
     bodyYaw: 0,
     hipRoll: 0,

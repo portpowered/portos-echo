@@ -84,8 +84,8 @@ export class Face {
     };
     private lookAt: VRMLookAt | undefined;
     // VRoid face morphs driven directly, outside any expression: the brows
-    // of Sorrow (its expression opens the mouth too) and the mouth closer
-    // (a VRoid face rests with the lips a little apart).
+    // of Sorrow (its expression opens the mouth too) and the closed neutral
+    // mouth (a VRoid face rests with the lips a little apart).
     private brows: Morph[] = [];
     private closers: Morph[] = [];
     private gainH = 1;
@@ -119,7 +119,7 @@ export class Face {
             for (const [name, i] of Object.entries(dict)) {
                 if (isVroidMorph(name, "BRW_Sorrow"))
                     this.brows.push({ mesh, i });
-                if (isVroidMorph(name, "MTH_Close"))
+                if (isVroidMorph(name, "MTH_Neutral"))
                     this.closers.push({ mesh, i });
             }
         });

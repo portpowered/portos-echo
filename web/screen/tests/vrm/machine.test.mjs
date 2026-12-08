@@ -65,7 +65,7 @@ test("machine: thinking looks pensive, with the lips closed", () => {
 test("machine: VRoid's face morphs are found with or without a mesh prefix", () => {
     assert.ok(isVroidMorph("Fcl_BRW_Sorrow", "BRW_Sorrow"));
     assert.ok(isVroidMorph("Face.M_F00_000_00_Fcl_BRW_Sorrow", "BRW_Sorrow"));
-    assert.ok(isVroidMorph("Fcl_MTH_Close", "MTH_Close"));
+    assert.ok(isVroidMorph("Fcl_MTH_Neutral", "MTH_Neutral"));
     assert.ok(!isVroidMorph("Fcl_ALL_Sorrow", "BRW_Sorrow"));
     assert.ok(!isVroidMorph("Fcl_BRW_Sorrow_Extra", "BRW_Sorrow"));
 });

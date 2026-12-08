@@ -427,7 +427,7 @@ state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand at
 the collar while thinking, a hand over the mouth while muted) and the agent's
 emotes over all of them. Listening keeps the mouth closed: it never uses
 `surprised`, which opens a VRoid mouth, and both listening and thinking shut the
-lips with VRoid's `Fcl_MTH_Close` morph until she speaks (a VRoid face rests
+lips with VRoid's `Fcl_MTH_Neutral` morph until she speaks (a VRoid face rests
 with them a little apart). Thinking looks pensive: eyes lowered aside under
 heavier lids, and the inner brows raised by the brow-only morph `Fcl_BRW_Sorrow`
 (not `sad`, which opens the mouth too). Each pack state takes a pose, eased in
