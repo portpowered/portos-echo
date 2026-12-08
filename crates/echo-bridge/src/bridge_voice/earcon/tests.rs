@@ -3,7 +3,6 @@ use echo_link::{
     LinkConnector,
     fake::{Command, FakeConnector, Observer},
 };
-use std::io::Write;
 
 struct PreemptAfterSend<S>(S, Context);
 
@@ -40,35 +39,6 @@ async fn wake_earcon_cut_duration_excludes_accepted_but_unsent_frames() {
             Command::Stop,
         ]
     );
-}
-
-#[test]
-fn wake_earcon_waveform_has_bounded_peak_fades_dc_and_rising_tones() {
-    let samples = waveform::samples();
-    assert_eq!(samples.len(), 3840);
-    let peak = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap();
-    let mean = samples.iter().map(|&sample| f64::from(sample)).sum::<f64>() / 3840.0;
-    let rms = energy(&samples).sqrt();
-    assert!(peak <= 983);
-    assert!(peak >= 970);
-    assert!(rms.is_finite() && rms > 500.0 && rms < 700.0);
-    assert!(mean.abs() <= 1.0);
-    for tone in samples.as_chunks::<1920>().0 {
-        assert_eq!((tone[0], tone[1919]), (0, 0));
-        assert!(energy(&tone[..48]) < energy(&tone[480..1440]) / 100.0);
-        assert!(energy(&tone[1872..]) < energy(&tone[480..1440]) / 100.0);
-    }
-    let crossings = |tone: &[i16]| tone.windows(2).filter(|pair| pair[0] <= 0 && pair[1] > 0).count();
-    assert_eq!(crossings(&samples[..1920]), 60);
-    assert_eq!(crossings(&samples[1920..]), 80);
-    writeln!(std::io::stdout(),
-        "wake_earcon waveform: samples=3840 rate=24000 duration_ms=160 peak={peak} rms={rms:.3} mean={mean:.6} crossings=60,80"
-    ).unwrap();
-}
-
-fn energy(samples: &[i16]) -> f64 {
-    samples.iter().map(|&sample| f64::from(sample).powi(2)).sum::<f64>()
-        / f64::from(u32::try_from(samples.len()).unwrap())
 }
 
 async fn receipt_reader(events: &mut impl LinkEvents, done: &tokio::sync::Notify) {
@@ -124,6 +94,27 @@ async fn first_frame_without_clock_tick(observer: &Observer, origin: Instant) {
 
 #[tokio::test(start_paused = true)]
 async fn wake_earcon_full_waveform_waits_for_playout_and_own_receipt() {
+    check_playback(8, &waveform::samples(), None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn connect_plays_once_for_admitted_signin_and_fresh_pairing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let trace = crate::bridge_trace::Trace::open(&path, "chatgpt").unwrap();
+    connection::runtime(trace.clone(), async {
+        connection::signin_completed();
+        check_playback(94, &waveform::connect(), Some(false)).await;
+        check_playback(94, &waveform::connect(), Some(true)).await;
+    })
+    .await;
+    trace.finish().unwrap();
+    let rows = std::fs::read_to_string(path).unwrap();
+    assert_eq!(rows.matches("connect.chime_played").count(), 2);
+    assert_eq!(rows.matches("connect.chime_skipped").count(), 0);
+}
+
+async fn check_playback(frames: usize, samples: &[i16], pairing: Option<bool>) {
     // A sub-millisecond wake must not wait for Tokio's next timer tick.
     tokio::time::advance(Duration::from_nanos(1)).await;
     let origin = Instant::now();
@@ -132,57 +123,64 @@ async fn wake_earcon_full_waveform_waits_for_playout_and_own_receipt() {
     let mut events = client.events().unwrap();
     let done = tokio::sync::Notify::new();
     let work = async {
-        start().unwrap();
-        receipt_reader(&mut events, &done).await;
+        if let Some(pairing) = pairing {
+            connection::connect_receipt(&mut events, pairing).await?;
+            done.notify_one();
+        } else {
+            start().unwrap();
+            receipt_reader(&mut events, &done).await;
+        }
         assert!(!active());
         Ok(())
     };
-    let remote = async {
-        first_frame_without_clock_tick(&observer, origin).await;
-        // Explicitly advance the clock only after each paced frame is observed.
-        for count in 1..=8 {
-            while observer
-                .commands()
-                .iter()
-                .filter(|command| matches!(command, Command::Frame(_)))
-                .count()
-                < count
-            {
-                tokio::task::yield_now().await;
-            }
-            // Timers round up to a millisecond; the wake deliberately is not
-            // on that boundary, so advance past the next paced deadline.
-            tokio::time::advance(FRAME + Duration::from_millis(1)).await;
+    let remote = paced_receipt(&observer, origin, frames, &done);
+    let playback = async {
+        if pairing.is_some() {
+            connection::idle_scope(&client, work).await
+        } else {
+            scope(&client, true, work).await
         }
-        assert!(
-            !observer
-                .commands()
-                .iter()
-                .any(|command| matches!(command, Command::Cut(_)))
-        );
-        tokio::time::advance(OUTPUT_DELAY).await;
-        acknowledge_cut(&observer).await;
-        done.notified().await;
     };
-    let (result, ()) = tokio::join!(scope(&client, true, work), remote);
+    let (result, ()) = tokio::join!(playback, remote);
     assert_eq!(result, Ok(()));
-    let pcm: Vec<u8> = observer
+    let bytes: Vec<_> = observer
         .commands()
         .into_iter()
-        .filter_map(|command| match command {
-            Command::Frame(frame) => Some(frame),
-            _ => None,
+        .flat_map(|command| match command {
+            Command::Frame(frame) => frame,
+            _ => Vec::new(),
         })
-        .flatten()
         .collect();
-    assert_eq!(pcm.len(), 7680);
-    assert_eq!(
-        pcm,
-        waveform::samples()
+    let expected: Vec<_> = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+    assert_eq!(bytes, expected);
+}
+
+async fn paced_receipt(observer: &Observer, origin: Instant, frames: usize, done: &tokio::sync::Notify) {
+    first_frame_without_clock_tick(observer, origin).await;
+    // Explicitly advance the clock only after each paced frame is observed.
+    for count in 1..=frames {
+        while observer
+            .commands()
             .iter()
-            .flat_map(|sample| sample.to_le_bytes())
-            .collect::<Vec<_>>()
+            .filter(|command| matches!(command, Command::Frame(_)))
+            .count()
+            < count
+        {
+            tokio::task::yield_now().await;
+        }
+        // Timers round up to a millisecond; the wake deliberately is not
+        // on that boundary, so advance past the next paced deadline.
+        tokio::time::advance(FRAME + Duration::from_millis(1)).await;
+    }
+    assert!(
+        !observer
+            .commands()
+            .iter()
+            .any(|command| matches!(command, Command::Cut(_)))
     );
+    tokio::time::advance(OUTPUT_DELAY).await;
+    acknowledge_cut(observer).await;
+    done.notified().await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -342,16 +342,15 @@ impl Runtime {
         // A pending request may refer to the previous name. An accepted rename
         // follows that checkpoint rather than altering the old key's body.
         while let Some(exchange) = store.exchange(name, pairing).await? {
+            let rename = exchange.auth_link_id().is_some();
             if failures.count == 0 {
-                let rename = exchange.auth_link_id().is_some();
                 note(trace, "endpoint.exchanging", serde_json::json!({ "rename": rename }));
             }
             let request = InstallRequest::new(exchange.device_id(), exchange.device_name(), exchange.auth_link_id());
             let error = match self.exchange.submit(tokens, exchange.key(), request.shared()).await {
                 Ok(result) => {
                     store.complete_exchange(exchange, result.auth_link_id).await?;
-                    let attempts = failures.count.saturating_add(1);
-                    note(trace, "endpoint.exchanged", serde_json::json!({ "attempts": attempts }));
+                    sign_in::exchanged(trace, failures.count.saturating_add(1), rename);
                     continue;
                 }
                 Err(error) => error,

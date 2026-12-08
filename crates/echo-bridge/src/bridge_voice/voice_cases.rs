@@ -102,6 +102,14 @@ async fn reply_without_earcon() -> Vec<u8> {
         |_| Ok(()),
     ));
     pending(work.as_mut()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trace");
+    let trace = crate::bridge_trace::Trace::open(&path, "chatgpt").unwrap();
+    crate::bridge_voice::connection::runtime(trace, async {
+        crate::bridge_voice::connection::paired(None);
+    })
+    .await;
+    assert!(std::fs::read_to_string(path).unwrap().contains("speaker_unavailable"));
     assert_eq!(frames(&observer).len(), 10);
     assert_eq!(observer.commands().last(), Some(&Command::Stop));
     tokio::time::advance(Duration::from_millis(400)).await;

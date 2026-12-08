@@ -1,6 +1,7 @@
 //! One run joins Codex control/media, device capture, paced reply and played receipt.
 #[path = "earcon/earcon.rs"]
 mod earcon;
+pub(crate) use earcon::connection;
 #[path = "controls/prompts/prompts.rs"]
 pub(crate) mod prompts;
 #[path = "recovery/remote_admission.rs"]

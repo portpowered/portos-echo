@@ -142,6 +142,15 @@ pub(super) async fn linked_owner(
     }
 }
 
+/// A usable grant can already exist before a fresh installation. Only the committed
+/// exchange tells us whether this endpoint has just been paired for the first time.
+pub(super) fn exchanged(trace: Option<&crate::bridge_trace::Trace>, attempts: u32, existing_link: bool) {
+    note(trace, "endpoint.exchanged", serde_json::json!({ "attempts": attempts }));
+    if !existing_link {
+        crate::bridge_voice::connection::paired(trace);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

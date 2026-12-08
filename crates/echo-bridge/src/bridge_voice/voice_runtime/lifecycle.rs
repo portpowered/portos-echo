@@ -15,15 +15,15 @@ pub(in crate::bridge_voice) async fn execute_owned<C: LinkConnector, P: MediaPee
     (trace, time): (Trace, Option<Watch>),
 ) -> Result<RuntimeCompletion, Error> {
     crate::bridge_trace::tick_fixture::attach(&trace);
-    let result = Box::pin(execute_runtime(
+    let work = Box::pin(execute_runtime(
         options,
         connector,
         peer,
         cancelled,
         settings,
         trace.clone(),
-    ))
-    .await;
+    ));
+    let result = crate::bridge_voice::connection::runtime(trace.clone(), work).await;
     if let Some(time) = time {
         time.stop().await;
     }

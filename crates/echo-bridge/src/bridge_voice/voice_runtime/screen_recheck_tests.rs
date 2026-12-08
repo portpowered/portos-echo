@@ -8,6 +8,15 @@ const EPOCH: u64 = 1_800_000_000;
 
 #[tokio::test(start_paused = true)]
 async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() {
+    check_signin(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_bridge_screen_signin_plays_after_the_account_is_admitted() {
+    check_signin(true).await;
+}
+
+async fn check_signin(admit: bool) {
     let _clock = Clock::hold();
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path().join("codex-home");
@@ -32,13 +41,23 @@ async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() 
     let anchor = Some((UNIX_EPOCH + Duration::from_secs(EPOCH), tokio::time::Instant::now()));
     let work = fixture.backend.scope(crate::bridge_time::SIM_TIME.scope(anchor, run));
     let inspect = async {
-        observe_recheck(&fixture).await;
+        observe_recheck(&fixture, admit).await;
         stop.send(()).unwrap();
     };
     let (result, ()) = Box::pin(async { tokio::join!(work, inspect) }).await;
-    assert!(matches!(result, Err(Error::Authorization)));
+    if admit {
+        assert!(result.is_ok());
+        assert_eq!(count(&fixture.rows(), "connect.chime_played"), 1);
+        assert_eq!(count(&fixture.rows(), "auth.signin_completed"), 1);
+    } else {
+        assert!(matches!(result, Err(Error::Authorization)));
+        assert_failed_check(&fixture, home);
+    }
     assert_eq!(fixture.backend.started.load(Ordering::SeqCst), 3);
     assert_eq!(fixture.backend.joined.load(Ordering::SeqCst), 3);
+}
+
+fn assert_failed_check(fixture: &Fixture, home: PathBuf) {
     assert_eq!(fixture.observer.commands(), []);
     let mut owner = SupervisorConfig::new(home);
     owner.home_mode = HomeMode::Chatgpt;
@@ -54,6 +73,13 @@ async fn t3_bridge_screen_signin_success_without_account_keeps_health_latched() 
         .iter()
         .filter(|row| row["event"] == "auth.signin_completed")
         .collect();
+    assert_eq!(count(&rows, "connect.chime_played"), 0);
+    let skipped: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "connect.chime_skipped")
+        .collect();
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["reason"], "admission_failed");
     assert_eq!(completed.len(), 1);
     assert_eq!(completed[0]["reason"], Value::Null);
     let trace = std::fs::read_to_string(&fixture.trace).unwrap();
@@ -79,7 +105,21 @@ fn startup(root: &Path, home: &Path) -> echo_config::EffectiveConfig {
     }
 }
 
-async fn observe_recheck(fixture: &Fixture) {
+async fn observe_recheck(fixture: &Fixture, admit: bool) {
+    let mut screen = start_signin(fixture).await;
+    if admit {
+        *fixture.backend.reply.lock().unwrap() = Reply::Chatgpt;
+    }
+    fixture.backend.complete_login.notify_one();
+    if admit {
+        acknowledge_fanfare(fixture).await;
+        return;
+    }
+    expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
+    assert_eq!(fixture.health().await["relink_required"], true);
+}
+
+async fn start_signin(fixture: &Fixture) -> Screen {
     let address = screen_address(&fixture.trace, 0).await;
     let mut screen = screen_stream(address).await;
     expect_relink(&mut screen, "Sign in to ChatGPT.").await;
@@ -98,9 +138,46 @@ async fn observe_recheck(fixture: &Fixture) {
     expect_signin(&mut screen).await;
     assert_eq!(fixture.backend.login_requests.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.health().await["relink_required"], true);
-    fixture.backend.complete_login.notify_one();
-    expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
-    assert_eq!(fixture.health().await["relink_required"], true);
+    screen
+}
+
+async fn acknowledge_fanfare(fixture: &Fixture) {
+    fixture.ready().await;
+    for frame in 1..=94 {
+        expect_command(fixture, |commands| {
+            commands.iter().filter(|c| matches!(c, Command::Frame(_))).count() >= frame
+        })
+        .await;
+        tokio::time::advance(Duration::from_millis(20)).await;
+    }
+    tokio::time::advance(Duration::from_millis(200)).await;
+    expect_command(fixture, |commands| {
+        commands.iter().any(|c| matches!(c, Command::Cut(_)))
+    })
+    .await;
+    fixture.observer.finish(Ok(()));
+    fixture.until("connect.chime_played", 1).await;
+}
+
+async fn expect_command(fixture: &Fixture, exists: impl Fn(&[Command]) -> bool) {
+    for _ in 0..1000 {
+        if exists(&fixture.observer.commands()) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    let rows: Vec<_> = fixture
+        .rows()
+        .into_iter()
+        .map(|r| (r["event"].clone(), r["reason"].clone()))
+        .collect();
+    let frames = fixture
+        .observer
+        .commands()
+        .iter()
+        .filter(|c| matches!(c, Command::Frame(_)))
+        .count();
+    unreachable!("missing speaker command after {frames} frames: {rows:?}");
 }
 
 async fn expect_signin(screen: &mut Screen) {

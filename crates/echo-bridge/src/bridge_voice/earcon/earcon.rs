@@ -1,5 +1,7 @@
 //! A scoped, bounded speaker owner, independent of reply audio and mouth state.
 mod capture;
+#[path = "connect/connection.rs"]
+pub(crate) mod connection;
 pub(super) use capture::Capture as BufferedCapture;
 #[cfg(test)]
 mod discovery_tests;
@@ -49,6 +51,14 @@ enum Phase {
 struct Context {
     state: Arc<Mutex<State>>,
     changed: Arc<Notify>,
+    sound: Sound,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Sound {
+    #[default]
+    Wake,
+    Connect,
 }
 
 tokio::task_local! { static CURRENT: Context; }
@@ -56,6 +66,19 @@ tokio::task_local! { static CURRENT: Context; }
 impl Context {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn start(&self) -> Result<(), Error> {
+        let mut state = self.state();
+        if state.phase != Phase::Idle || state.completed.is_some() || state.closing {
+            return Err(Error::Wyoming);
+        }
+        state.capture = capture::Capture::default();
+        state.phase = Phase::Active;
+        state.stop = false;
+        state.receipt = false;
+        self.changed.notify_waiters();
+        Ok(())
     }
 
     async fn until(&self, condition: impl Fn(&State) -> bool) {
@@ -86,18 +109,7 @@ pub(super) fn reset_capture() {
 }
 
 pub(super) fn start() -> Result<(), Error> {
-    if let Some(context) = current() {
-        let mut state = context.state();
-        if state.phase != Phase::Idle || state.completed.is_some() || state.closing {
-            return Err(Error::Wyoming);
-        }
-        state.capture = capture::Capture::default();
-        state.phase = Phase::Active;
-        state.stop = false;
-        state.receipt = false;
-        context.changed.notify_waiters();
-    }
-    Ok(())
+    current().map_or(Ok(()), |context| context.start())
 }
 
 pub(super) fn preempt() {
@@ -117,11 +129,15 @@ pub(super) async fn idle() -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) async fn failed() {
-    if let Some(context) = current() {
-        context.until(|state| state.phase == Phase::Failed).await;
-    } else {
-        std::future::pending::<()>().await;
+/// Bind the failure signal to the enclosing owner before nesting an idle speaker scope.
+pub(super) fn failed() -> impl Future<Output = ()> {
+    let context = current();
+    async move {
+        if let Some(context) = context {
+            context.until(|state| state.phase == Phase::Failed).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -187,15 +203,31 @@ pub(super) async fn negotiating<E: LinkEvents, T>(
     }
 }
 
-pub(super) async fn scope<L: EchoLink>(
+pub(super) fn scope<L: EchoLink>(
     client: &L,
     enabled: bool,
     work: impl Future<Output = Result<(), Error>>,
-) -> Result<(), Error> {
-    if !enabled {
-        return work.await;
+) -> impl Future<Output = Result<(), Error>> {
+    // Box the conversation before moving it through the scoped speaker supervisor.
+    let work = Box::pin(work);
+    async move {
+        if enabled {
+            own(client, Sound::Wake, work).await
+        } else {
+            work.await
+        }
     }
-    let context = Context::default();
+}
+
+async fn own<L: EchoLink, T>(
+    client: &L,
+    sound: Sound,
+    work: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    let context = Context {
+        sound,
+        ..Context::default()
+    };
     CURRENT
         .scope(context.clone(), async {
             let borrower = async {
@@ -205,7 +237,7 @@ pub(super) async fn scope<L: EchoLink>(
                 result
             };
             let (result, cleanup) = tokio::join!(borrower, supervise(client, &context));
-            result.and(cleanup)
+            result.and_then(|value| cleanup.map(|()| value))
         })
         .await
 }
@@ -220,6 +252,9 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
         }
         let result = play(client, context).await;
         if result.is_err() {
+            if context.sound == Sound::Connect {
+                connection::skipped("playback_failed");
+            }
             context.state().phase = Phase::Failed;
             context.changed.notify_waiters();
             context.until(|state| state.closing).await;
@@ -232,9 +267,14 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
 
 async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
     let (sink, source) = client.reply_channel(NonZeroUsize::MIN);
+    let budget = if context.sound == Sound::Connect {
+        SETTLE + waveform::CONNECT_DURATION
+    } else {
+        SETTLE
+    };
     let playback = timeout(
-        SETTLE,
-        client.play_with_timeout(crate::bridge_audio::format(24_000), source, SETTLE),
+        budget,
+        client.play_with_timeout(crate::bridge_audio::format(24_000), source, budget),
     );
     let producer = produce(client, &sink, context);
     // Keep the sender alive through the deliberate capture-preserving cut.
@@ -248,7 +288,9 @@ async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
         .await
         .map_err(|_| Error::Deadline)?;
     let mut state = context.state();
-    if state.receipt && !state.closing {
+    if context.sound == Sound::Connect {
+        connection::finished(!state.closing && !state.stop && duration == waveform::CONNECT_DURATION);
+    } else if state.receipt && !state.closing {
         state.completed = Some(duration);
     }
     Ok(())
@@ -256,7 +298,11 @@ async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
 
 async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Context) -> Result<Duration, Error> {
     let origin = Instant::now();
-    let waveform = waveform::samples();
+    let waveform = if context.sound == Sound::Connect {
+        waveform::connect()
+    } else {
+        waveform::samples()
+    };
     let mut sent = 0_u32;
     for frame in waveform.as_chunks::<480>().0 {
         let frame = frame.iter().flat_map(|sample| sample.to_le_bytes()).collect();

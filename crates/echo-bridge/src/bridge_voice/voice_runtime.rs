@@ -321,12 +321,11 @@ impl<C: LinkConnector, P: MediaPeer, F: AsyncFnMut() -> Result<P, Error>> Stage<
     async fn generation(&mut self, link: &Retained<C>, cancelled: Pin<&mut impl Future<Output = ()>>) -> Round {
         let (options, view, peer, requested) = (&self.options, &mut *self.view, &mut self.peer, self.requested);
         view.start_generation();
-        let grant = self.grant;
         let termination = super::voice_kill::Termination::default();
         let (ready, served) = (Cell::new(None), Cell::new(false));
         let (mut host, mut voice) = (options.host.clone(), options.voice.clone());
         host.deadline = Instant::now() + self.budget;
-        let recovering = grant.health.state.borrow().relink_required && grant.account.is_some();
+        let recovering = self.grant.health.state.borrow().relink_required && self.grant.account.is_some();
         voice.session.muted = link
             .muted()
             .unwrap_or_else(|| voice.session.muted || (recovering && view.screen.muted().unwrap_or(true)));
@@ -336,8 +335,8 @@ impl<C: LinkConnector, P: MediaPeer, F: AsyncFnMut() -> Result<P, Error>> Stage<
             options.capture_failsafe_seconds(),
             cancelled,
             async |io, client, stopping| {
-                let mut tools = grant.tools(options);
-                let setup = grant.open_tools(view, options, &mut tools);
+                let mut tools = self.grant.tools(options);
+                let setup = self.grant.open_tools(view, options, &mut tools);
                 let prepared = tokio::select! {
                     biased;
                     () = stopped(stopping.clone()) => Err(Error::Control),
@@ -364,10 +363,11 @@ impl<C: LinkConnector, P: MediaPeer, F: AsyncFnMut() -> Result<P, Error>> Stage<
                 if let Some(tools) = &mut tools {
                     tools.close().await;
                 }
-                result.and(grant.release_unretained())
+                result.and(self.grant.release_unretained())
             },
         )
         .await;
+        super::connection::discard_signin();
         // with_capture has now awaited call/media and process shutdown.
         let result = termination.finish(result, requested.get(), options.voice.kill_path, &mut |notice| {
             view.observe(notice)
