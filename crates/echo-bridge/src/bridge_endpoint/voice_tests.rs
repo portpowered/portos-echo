@@ -1,4 +1,5 @@
 //! T3: the paired gateway and Wyoming adapter drive the shared voice service.
+pub(super) use super::command_tests::message;
 use super::{
     command_tests::{command, receipts, send},
     *,
@@ -169,7 +170,7 @@ async fn mic_start(
 }
 
 async fn finish_capture(app: &mut BufReader<DuplexStream>, device: &mut Device) {
-    app_open(app, Duration::ZERO).await;
+    app_open(app, Duration::ZERO, false).await;
     play_reply(app, device, "fixture reply").await;
     device.receive("hassmic-end").await;
     app_stop(app).await;
@@ -223,8 +224,9 @@ pub(super) async fn begin_text(
         ),
     )
     .await;
-    // The text is the user's turn that closes the call's Live history.
-    let start = app_open(app, setup).await;
+    // The text is the user's turn in the call's Live history, before the
+    // agent's answer.
+    let start = app_open(app, setup, true).await;
     assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
@@ -268,7 +270,7 @@ pub(super) async fn play_reply(app: &mut BufReader<DuplexStream>, device: &mut D
 
 async fn wake_and_end(gateway: &Gateway, mock: &Mock, app: &mut BufReader<DuplexStream>, device: &mut Device) {
     device.pipeline(None).await;
-    app_open(app, Duration::ZERO).await;
+    app_open(app, Duration::ZERO, false).await;
     device.receive("audio-start").await;
     start_delegation(app, device).await;
     advance(Duration::from_millis(250)).await;
@@ -365,31 +367,18 @@ pub(super) async fn outcome(mock: &Mock, id: &str) -> Value {
     }
 }
 
-/// The first report (as [`super::projected`] reads a message) whose value at
-/// `pointer` is `expected`.
-pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Value {
-    loop {
-        if let Some(body) = mock
-            .state
-            .lock()
-            .unwrap()
-            .requests
-            .iter()
-            .filter(|request| request.path == "/messages")
-            .filter_map(|request| request.json.as_ref())
-            .find(|body| super::projected(body).pointer(pointer) == Some(expected))
-        {
-            assert_eq!(body["target"]["value"], DEVICE);
-            return super::projected(body);
-        }
-        tokio::task::yield_now().await;
-    }
-}
-
-/// Open a call whose answer takes `setup`; the realtime start request.
-async fn app_open(app: &mut BufReader<DuplexStream>, setup: Duration) -> Value {
+/// Open a call whose answer takes `setup`; the realtime start request. A
+/// text start's text first runs as the agent's turn (#591).
+async fn app_open(app: &mut BufReader<DuplexStream>, setup: Duration, text: bool) -> Value {
     let thread = rpc(app, "thread/start").await;
     answer(app, &thread, json!({"thread":{"id":"test-thread"}})).await;
+    if text {
+        let turn = rpc(app, "turn/start").await;
+        answer(app, &turn, json!({"turn":{"id":"text-turn"}})).await;
+        let ids = json!({"threadId":"test-thread","turn":{"id":"text-turn","status":"completed"}});
+        write(app, &json!({"method":"turn/started","params":ids})).await;
+        write(app, &json!({"method":"turn/completed","params":ids})).await;
+    }
     let start = rpc(app, "thread/realtime/start").await;
     advance(setup).await;
     write(

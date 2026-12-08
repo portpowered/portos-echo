@@ -214,11 +214,15 @@ export async function provider(t, remoteBinary) {
 
     function model(request, response, text) {
         const input = JSON.parse(text);
-        const delegation = current;
-        if (!delegation) {
-            failures.push("model request without a delegation");
-            return respond(response, 400, '{"error":{"message":"no turn"}}');
-        }
+        // A Live text start's text runs as the agent's own turn before the
+        // call starts (#591): it closes at once, with no tool call.
+        const delegation = current ?? {
+            id: "text-turn",
+            calls: [],
+            results: [],
+            steps: 0,
+            issued: new Set(),
+        };
         tools = (input.tools ?? [])
             .filter((tool) => tool.type === "function")
             .map((tool) => tool.name)
