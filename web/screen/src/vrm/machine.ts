@@ -50,6 +50,10 @@ const BASE = {
     blinkRate: 1,
     pucker: 0,
     mouthRest: 0,
+    // VRoid's brow-only Sorrow morph: inner brows lifted (vrm/face.ts).
+    brood: 0,
+    // VRoid's closed neutral mouth: lips shut while she is not talking (vrm/face.ts).
+    seal: 0,
     bodyYaw: 0,
     hipRoll: 0,
     zoom: 1,
@@ -68,6 +72,8 @@ const GAZE_KEYS = new Set<Key>([
     "saccade",
     "pucker",
     "mouthRest",
+    "brood",
+    "seal",
 ]);
 
 // Per-state targets. Angles in rad (head values spread over neck and head,
@@ -85,6 +91,7 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         fidget: 1.2,
     },
     listening: {
+        seal: 1,
         zoom: 1.07,
         lean: 0.17,
         headPitch: -0.01,
@@ -96,22 +103,26 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         blinkRate: 1.7,
         shoulderUp: 0.02,
     },
+    // Pensive: head a little down and aside, eyes lowered off to the side
+    // under heavier lids, inner brows lifted, lips closed.
     thinking: {
         lean: -0.02,
-        headPitch: -0.12,
+        headPitch: 0.05,
         headYaw: -0.18,
         headRoll: -0.13,
         sway: 0.5,
         hmm: 1,
         breath: 1.2,
-        gazeYaw: -11,
-        gazePitch: -10,
-        saccade: 0.8,
+        gazeYaw: -12,
+        gazePitch: 5,
+        lid: 0.2,
+        brood: 0.8,
+        seal: 1,
+        saccade: 0.5,
         blinkSlow: 1.9,
         blinkRate: 1.3,
         fidget: 0,
         hand: 1,
-        pucker: 0.15,
     },
     speaking: {
         lean: 0.03,
@@ -181,11 +192,12 @@ const SACCADE_EVERY: Record<Pose, [number, number]> = {
     error: [5, 9],
     sleeping: [5, 9],
 };
-// Expression bias per state.
-const STATE_EXPR: Record<Pose, Partial<Record<Expression, number>>> = {
+// Expression bias per state. VRoid's surprised and sad open the mouth, so listening
+// and thinking use neither; a little relaxed shuts the lip line a turned head shows.
+export const STATE_EXPR: Record<Pose, Partial<Record<Expression, number>>> = {
     idle: { relaxed: 0.3 },
-    listening: { relaxed: 0.1, surprised: 0.3 },
-    thinking: {},
+    listening: { relaxed: 0.15 },
+    thinking: { relaxed: 0.12 },
     speaking: { relaxed: 0.2 },
     muted: { relaxed: 0.2 },
     error: {},
@@ -284,7 +296,7 @@ export class StateMachine {
             h.brow(t, { blinkAdd: 0.55 }, 130, 140);
             h.brow(t, { blinkAdd: 0.4 }, 120, 290);
             h.brow(t, { blinkAdd: 0.25 }, 110, 420);
-            h.brow(t, { surprised: 0.25 }, 600, 250);
+            if (s !== "listening") h.brow(t, { surprised: 0.25 }, 600, 250);
             if (s === "listening") {
                 h.nod(t, 0.035, 420, 780);
                 this.nextNodAt = t + 3000 + this.rnd() * 1000;
@@ -348,7 +360,6 @@ export class StateMachine {
             this.thinkJitter.next = t + 1500;
         } else if (from === "thinking") h.blink(t, 1);
         if (s === "listening") {
-            h.brow(t, { surprised: barge ? 0.15 : 0.12 }, barge ? 380 : 520, 0);
             h.nod(t, barge ? 0.03 : 0.04, 420, barge ? 120 : 280);
             this.nextNodAt = t + 2000 + this.rnd() * 2000;
         } else if (s === "speaking") h.nod(t, 0.04, 400, 140);
