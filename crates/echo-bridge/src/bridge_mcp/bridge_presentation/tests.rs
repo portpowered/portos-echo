@@ -190,6 +190,7 @@ fn mcp_prompts_and_actions_preserve_the_mute_screen_until_unmuted() {
     let (send, mut receive) = mpsc::channel(16);
     let screen = Presentation::new(Some(send));
     let prompt = UiState::LinkCode {
+        attempt_id: None,
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
         verification_uri_complete: None,
@@ -226,6 +227,7 @@ fn mcp_link_prompt_restores_run_state_and_rejection_survives_activity() {
     let (send, mut receive) = mpsc::channel(8);
     let screen = Presentation::new(Some(send));
     let prompt = UiState::LinkCode {
+        attempt_id: None,
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
         verification_uri_complete: None,
@@ -346,6 +348,7 @@ async fn errors_approvals_setup_mute_and_recovery_cover_a_face_at_once_and_end_i
         relink: false,
     };
     let link = UiState::LinkCode {
+        attempt_id: None,
         user_code: "TEST-CODE".into(),
         verification_uri: "http://127.0.0.1:1/approve".into(),
         verification_uri_complete: None,

@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 1c870a3e259e72aa5dee9792ae43c885955fa0adf4e7e3fb0e21a5cb3ee23db3
+// Schema SHA-256: 86eefc698f31d23c8094a006c2f9954c9e1e5ef1cb66a2506f6466d5870342f4
 export type UiState =
     | { state: "ready"; message: string }
     | { state: "setup"; wifi: Step; chatgpt: Step; portos: Step }
@@ -14,6 +14,7 @@ export type UiState =
           user_code: string;
           verification_uri: string;
           expires_at_unix: bigint;
+          attempt_id?: string;
           verification_uri_complete?: string;
       }
     | {
@@ -69,6 +70,7 @@ export type UiAction =
     | { action: "dismiss" }
     | { action: "cancel_open_ai_signin"; attempt_id: string }
     | { action: "renew_open_ai_signin"; attempt_id: string }
+    | { action: "cancel_portos_link"; attempt_id: string }
     | { action: "cancel_connect"; attempt_id: string };
 export type ScreenFrame = { seq: bigint; state: UiState; hide_clock?: boolean };
 export type MouthBatch = { sent_ms: bigint; samples: Array<MouthSample> };
@@ -122,9 +124,10 @@ export const models = {
                     user_code: { type: "string" },
                     verification_uri: { type: "string" },
                     expires_at_unix: { type: "u64" },
+                    attempt_id: { type: "string" },
                     verification_uri_complete: { type: "string" },
                 },
-                optional: ["verification_uri_complete"],
+                optional: ["attempt_id", "verification_uri_complete"],
             },
             {
                 fields: {
@@ -217,6 +220,12 @@ export const models = {
             {
                 fields: {
                     action: { literal: "renew_open_ai_signin" },
+                    attempt_id: { type: "string" },
+                },
+            },
+            {
+                fields: {
+                    action: { literal: "cancel_portos_link" },
                     attempt_id: { type: "string" },
                 },
             },

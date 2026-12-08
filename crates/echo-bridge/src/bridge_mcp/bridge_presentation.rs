@@ -228,6 +228,10 @@ impl Presentation {
         Ok(())
     }
 
+    pub(crate) fn visible(&self) -> Result<UiState, Error> {
+        Ok(self.current.lock().map_err(|_| Error::Screen)?.visible())
+    }
+
     pub(crate) fn setup(&self, state: Option<UiState>) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         if current.setup != state {
@@ -393,7 +397,11 @@ impl Presentation {
             .send_if_modified(|current| std::mem::replace(current, face) != face);
         if let Some(states) = &self.states {
             let projected = self.clock.as_ref().and_then(|_| {
-                (!matches!(state, UiState::OpenAiSignin { .. } | UiState::Connect { .. })).then(|| state.clone())
+                (!matches!(
+                    state,
+                    UiState::LinkCode { .. } | UiState::OpenAiSignin { .. } | UiState::Connect { .. }
+                ))
+                .then(|| state.clone())
             });
             states.try_send(state).map_err(|_| Error::Screen)?;
             if let (Some(clock), Some(projected)) = (&self.clock, projected) {

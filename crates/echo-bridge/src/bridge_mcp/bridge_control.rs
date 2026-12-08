@@ -199,6 +199,7 @@ fn error(category: &str) -> Result<AuthError, Error> {
 mod tests {
     use super::*;
     mod registration;
+    mod setup;
 
     struct Probe(tokio::sync::mpsc::UnboundedSender<Vec<u8>>, Vec<u8>);
 
@@ -267,6 +268,7 @@ mod tests {
             .grant
             .presentation
             .overlay(Some(UiState::LinkCode {
+                attempt_id: None,
                 user_code: "STALE".into(),
                 verification_uri: "http://127.0.0.1/stale".into(),
                 verification_uri_complete: None,

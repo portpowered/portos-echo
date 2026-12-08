@@ -148,6 +148,22 @@
       "properties": {
         "action": {
           "type": "string",
+          "const": "cancel_portos_link"
+        },
+        "attempt_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "attempt_id"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
           "const": "cancel_connect"
         },
         "attempt_id": {

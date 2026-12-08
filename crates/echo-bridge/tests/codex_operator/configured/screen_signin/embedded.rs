@@ -29,6 +29,8 @@ impl EmbeddedJourney {
         if !initially_linked {
             voice.replace_auth(None);
         }
+        // These recovery journeys exercise sign-out after initial setup.
+        std::fs::write(voice.root().join("setup_complete"), b"1").unwrap();
         restart::add_binary_home(voice.root());
         if let Some(issuer) = portos {
             super::super::restart_v2::configure_portos(voice.root(), issuer);

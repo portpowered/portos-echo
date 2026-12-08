@@ -118,6 +118,7 @@ fn cancel_connect_action_round_trips() -> Result<(), Box<dyn Error>> {
 #[test]
 fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn Error>> {
     let link = |complete: Option<&str>| UiState::LinkCode {
+        attempt_id: None,
         user_code: "DEMO-CODE".into(),
         verification_uri: "https://example.invalid/verify".into(), // lint-rules: allow-literal wire serialization fixture
         verification_uri_complete: complete.map(String::from),
@@ -135,6 +136,7 @@ fn link_code_round_trips_with_and_without_complete_uri() -> Result<(), Box<dyn E
     for text in ["", "\u{e9}cho \u{1f308} \"quoted\"\nline"] {
         for (n, complete) in [(0, None), (u64::MAX, Some(String::from(text)))] {
             preserved(&UiState::LinkCode {
+                attempt_id: None,
                 user_code: text.into(),
                 verification_uri: text.into(),
                 verification_uri_complete: complete,

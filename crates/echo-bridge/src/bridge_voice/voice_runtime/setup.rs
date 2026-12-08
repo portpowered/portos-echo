@@ -49,11 +49,11 @@ pub(super) async fn monitor(link: &SettingsLink<'_>, screen: &Presentation, enab
     while !checklist.complete {
         ticks.tick().await;
         let wifi = crate::device_wifi::setup_step(socket.as_deref()).await;
-        if let Some(signed_in) = account.setup_signed_in()
-            && checklist
-                .steps(wifi, signed_in, link.status())
-                .and_then(|state| screen.setup(state))
-                .is_err()
+        let signed_in = account.setup_signed_in().unwrap_or(false);
+        if checklist
+            .steps(wifi, signed_in, link.status())
+            .and_then(|state| screen.setup(state))
+            .is_err()
         {
             return Error::Screen;
         }

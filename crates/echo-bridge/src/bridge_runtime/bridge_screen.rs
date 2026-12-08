@@ -15,6 +15,7 @@ pub(crate) mod caption_strip;
 pub(crate) mod captions;
 pub(crate) mod emotion;
 mod mute;
+mod setup_actions;
 mod voice_screen;
 pub use voice_screen::VoiceScreen;
 
@@ -272,6 +273,8 @@ impl Screen {
         &mut self,
         health: tokio::sync::watch::Receiver<crate::bridge_health::Links>,
         account: Option<Account>,
+        grant: impl Fn() -> Option<Arc<crate::bridge_mcp::Grant>> + Send + 'static,
+        mut trace: Trace,
     ) {
         let Some(server) = &mut self.server else {
             return;
@@ -319,6 +322,14 @@ impl Screen {
                         }
                     } => continue,
                 };
+                if let Some(result) =
+                    setup_actions::handle(&action, &presentation, account.as_ref(), &grant, &mut trace)
+                {
+                    if result.is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 let muted = mute.lock().map_or(true, |mute| mute.muted);
                 if !muted && approvals.answer(&action).is_err() {
                     break;

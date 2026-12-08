@@ -58,6 +58,9 @@ pub enum UiState {
     /// it, when the issuer sends one; the page draws it, else
     /// `verification_uri`, as a QR code beside the code.
     LinkCode {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        attempt_id: Option<String>,
         user_code: String,
         verification_uri: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +143,7 @@ pub enum UiAction {
     Dismiss,
     CancelOpenAiSignin { attempt_id: String },
     RenewOpenAiSignin { attempt_id: String },
+    CancelPortosLink { attempt_id: String },
     CancelConnect { attempt_id: String },
 }
 

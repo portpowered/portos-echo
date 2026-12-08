@@ -51,6 +51,7 @@ fn payload_states() -> Vec<(UiState, &'static str)> {
     vec![
         (
             UiState::LinkCode {
+                attempt_id: None,
                 user_code: "DEMO-CODE".into(),
                 verification_uri: "https://example.invalid/verify".into(), // lint-rules: allow-literal UiState wire serialization assertion fixture
                 verification_uri_complete: None,
