@@ -54,10 +54,10 @@ Clip packs are unchanged: they draw only their own `emotes` clips, and a library
       "t_ms": 500,
       "ease": "out",
       "bones": {
-        "leftUpperArm": [0, 0, -55],
-        "rightUpperArm": [0, 0, 55],
-        "leftLowerArm": [0, -70, 0],
-        "rightLowerArm": [0, 70, 0],
+        "leftUpperArm": [0, 0, -50],
+        "rightUpperArm": [0, 0, 50],
+        "leftLowerArm": [0, -110, 0],
+        "rightLowerArm": [0, 110, 0],
         "head": [0, 0, 8]
       },
       "expressions": { "surprised": 0.3 },

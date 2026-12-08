@@ -10,8 +10,8 @@ fn shrug() -> Value {
     json!({"format":1,"name":"shrug","description":"Palms up and shoulders raised: I don't know.",
         "duration_ms":1800,"loop":false,"keyframes":[
             {"t_ms":0},
-            {"t_ms":500,"ease":"out","bones":{"leftUpperArm":[0,0,-55],"rightUpperArm":[0,0,55],
-                "leftLowerArm":[0,-70,0],"rightLowerArm":[0,70,0],"head":[0,0,8]},
+            {"t_ms":500,"ease":"out","bones":{"leftUpperArm":[0,0,-50],"rightUpperArm":[0,0,50],
+                "leftLowerArm":[0,-110,0],"rightLowerArm":[0,110,0],"head":[0,0,8]},
              "expressions":{"surprised":0.3},"hands":{"left":"open","right":"open"}},
             {"t_ms":1300,"bones":{"head":[0,0,-8]}},
             {"t_ms":1800}]})
@@ -207,6 +207,10 @@ fn emote_format_refuses_a_valid_definition_over_16_kib() {
 
 #[test]
 fn emote_builtins_are_the_ten_show_emotion_faces_and_each_holds_a_pose() {
+    for text in builtin::DEFINITIONS {
+        let parsed = Emote::parse(&serde_json::from_str(text).unwrap());
+        assert!(parsed.is_ok(), "{text}: {:?}", parsed.err());
+    }
     let names: Vec<_> = builtin::all().iter().map(Emote::name).collect();
     assert_eq!(names, BUILTIN_NAMES);
     for emote in builtin::all() {
