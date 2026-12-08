@@ -171,6 +171,10 @@ fn checkpoint(files: &Files<'_>, ops: &mut impl System, p: &Paths, pending: &mut
     save(files, p, pending)
 }
 
+/// The slot boot selected for the installed `current` digest and whether it is
+/// stable: no attempt in progress and no failed tries. `None` when there is no
+/// journal or it names another `current`. Status reports a running core only
+/// on a stable slot; an update decides what it retains in `rotation`.
 pub(in crate::install) fn selection(files: &Files<'_>, current: &str) -> Result<Option<(Slot, bool)>> {
     let path = files
         .path(layout::ROOT)

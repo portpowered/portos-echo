@@ -159,6 +159,22 @@ mod tests {
             installer_failure(["", "echo-bridge install: open install file\n"], fallback),
             fallback
         );
+        for (diagnostic, category) in [
+            ("no stable A2 release to retain", "a2_update_no_stable_release"),
+            (
+                "requested version is not the stable installed release",
+                "a2_update_version_not_stable",
+            ),
+            (
+                "different release has an identical executable",
+                "a2_update_identical_executable",
+            ),
+        ] {
+            let stderr = format!("echo-bridge install: {diagnostic}\n");
+            assert_eq!(installer_failure(["", &stderr], fallback), Failure(category));
+            let fix = crate::cli::output::error_line(category);
+            assert!(fix.contains(". Nothing changed. "), "{fix}");
+        }
     }
 
     #[test]
