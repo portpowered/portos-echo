@@ -713,6 +713,12 @@ main.settings-open {
     overflow: hidden;
     z-index: -1;
 }
+/* A VRM character fills the page unless its pack places the stage; it frames
+   itself left of centre on a wide page (vrm/util.ts). */
+.screen-pack .pack-stage[data-vrm] {
+    width: 100%;
+    height: 100%;
+}
 .pack-stage img,
 .pack-stage video,
 .pack-stage canvas {

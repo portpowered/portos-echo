@@ -10,7 +10,7 @@ import { Face, MouthLayer } from "./face";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
 import { Settle, poseOf, type Schedule } from "./pose";
-import { nodShape } from "./util";
+import { frameBust, nodShape, type Figure } from "./util";
 import {
     BLEND_OUT_MS,
     compile,
@@ -90,8 +90,7 @@ export function mount(options: VrmOptions): VrmCharacter {
     const light = new THREE.DirectionalLight(0xffffff, Math.PI * 0.95);
     light.position.set(0.6, 1, 1.2).normalize();
     scene.add(light, new THREE.AmbientLight(0xffffff, 0.25));
-    let framing:
-        { x: number; z: number; cy: number; torso: number } | undefined;
+    let figure: Figure | undefined;
 
     function fail(reason: string): void {
         if (failed || disposed) return;
@@ -107,16 +106,10 @@ export function mount(options: VrmOptions): VrmCharacter {
         renderer?.setPixelRatio(window.devicePixelRatio || 1);
         renderer?.setSize(width, height, false);
         camera.aspect = width / height;
-        if (framing) {
-            // A bust: the head near the top, shoulders inside a narrow stage.
-            const visH = Math.max(
-                framing.torso * 1.2,
-                (framing.torso * 1.1) / camera.aspect,
-            );
-            const d =
-                visH / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-            camera.position.set(framing.x, framing.cy, framing.z + d);
-            camera.lookAt(framing.x, framing.cy, framing.z);
+        if (figure) {
+            const at = frameBust(figure, camera.aspect, camera.fov);
+            camera.position.set(at.x, at.y, at.z);
+            camera.lookAt(at.x, at.y, figure.z);
         }
         camera.updateProjectionMatrix();
     }
@@ -263,7 +256,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         vrm.humanoid.getRawBoneNode("head")?.getWorldPosition(head);
         vrm.humanoid.getRawBoneNode("hips")?.getWorldPosition(hips);
         const torso = Math.max(0.3, head.y - hips.y);
-        framing = { x: head.x, z: head.z, cy: head.y - torso * 0.1, torso };
+        figure = { x: head.x, z: head.z, head: head.y, torso };
         resize();
         raf = requestAnimationFrame(frame);
     }
