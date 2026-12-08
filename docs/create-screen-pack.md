@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 8
 status: active
 ---
 
@@ -33,6 +33,8 @@ JSON
 ```
 
 To animate the character, add state clips such as `listening` and `speaking`.
+Add a `disabled` state clip to draw your character while ChatGPT is signed out. Without it,
+the screen shows your rest image dimmed and desaturated.
 For a mouth that follows the reply audio, supply whole-character stills for the closed, half-open
 and open mouth. The [format reference](screen-packs.md#pack-data-validation) describes the
 manifest fields. The [Companion generator](../scripts/packs/companion/build.py) shows a complete example.

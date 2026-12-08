@@ -32,6 +32,7 @@ export interface Playback {
     ticket: number;
     // Clips to fetch ahead, so a later state change never waits for one.
     warm?: Clip[];
+    disabled?: boolean;
     emote?: EmotePart;
 }
 export type Schedule = (run: () => void, ms: number) => () => void;
@@ -44,7 +45,7 @@ export const SPEAK_HOLD_MS = 500;
 // The runner's work shows the thinking face only once it has lasted
 // THINK_START_MS, so quick work never flickers it (owner, 2026-12-04).
 export const THINK_START_MS = 400;
-const urgent = ["listening", "error", "approval", "muted", "setup"];
+const urgent = ["listening", "error", "approval", "muted", "setup", "disabled"];
 
 function own<T>(
     values: Record<string, T> | undefined,
@@ -63,6 +64,9 @@ export function stateName(state: UiState): string {
         // pack's `wake` clip, or its listening clip for packs without one.
         case "connected":
             return "wake";
+        case "open_ai_relink":
+        case "open_ai_signin":
+            return "disabled";
         case "link_code":
             return "setup";
         default:
@@ -165,7 +169,7 @@ export class Player {
         this.cancel();
         const next = this.state;
         if (next === this.shown) return;
-        if (this.shown && !immediate) {
+        if (this.shown && this.shown !== "disabled" && !immediate) {
             if (next === "speaking") return this.later(SPEAK_START_MS);
             if (this.shown === "speaking" && !urgent.includes(next))
                 return this.later(SPEAK_HOLD_MS);
@@ -175,6 +179,7 @@ export class Player {
     }
 
     private clips(name: string): StateClip | undefined {
+        if (name === "disabled") return own(this.character.states, name);
         return (
             own(this.character.states, name) ??
             // An open session is listening whenever she is not speaking.
@@ -188,6 +193,9 @@ export class Player {
     private transition(next: string): void {
         const previous = this.shown;
         this.shown = next;
+        // Sign-out interrupts even an exit clip; signing back in releases the pose immediately.
+        if (next === "disabled" || previous === "disabled")
+            return this.enter(next);
         // A state that resolves to the same clips keeps playing undisturbed.
         if (
             previous &&
@@ -248,6 +256,7 @@ export class Player {
     ): void {
         this.completion = completion;
         const playback: Playback = { clip, ticket: ++this.ticket };
+        if (this.showing === "disabled") playback.disabled = true;
         if (emote) playback.emote = emote;
         if (!this.warmed) playback.warm = this.all();
         this.warmed = true;

@@ -96,6 +96,28 @@ test("pack player: every state cuts at once, without waiting for the clip to end
     assert.equal(stateName({ state: "link_code" }), "setup");
 });
 
+test("sign-out cuts to the disabled clip or filtered rest until sign-in finishes", () => {
+    for (const signedOut of ["open_ai_relink", "open_ai_signin"]) {
+        assert.equal(stateName({ state: signedOut }), "disabled");
+        for (const custom of [false, true]) {
+            const { player, shown, calls } = harness({
+                rest: "rest.png",
+                states: {
+                    ...states(custom ? ["disabled", "speaking"] : ["speaking"]),
+                    idle: { clip: clip("idle"), exit: clip("exit") },
+                },
+            });
+            player.update({ state: "ready" });
+            player.update({ state: signedOut });
+            assert.equal(calls.at(-1).disabled, true);
+            assert.equal(shown(), custom ? "disabled.webm" : undefined);
+            player.update({ state: "speaking" });
+            assert.equal(calls.at(-1).disabled, undefined);
+            assert.equal(shown(), "speaking.webm");
+        }
+    }
+});
+
 test("pack player: the mouth moves through short reply gaps and closes once after a long silence", () => {
     const { player, calls, shown, advance } = harness({
         rest: "rest.png",
@@ -372,6 +394,7 @@ test("pack player: listening, error, approval, muted and setup cut a held face a
         "approval",
         "muted",
         "link_code",
+        "open_ai_signin",
     ]) {
         const { player, shown, calls } = harness({
             rest: "rest.png",

@@ -240,6 +240,7 @@ impl Character {
         for (state, clips) in &self.states {
             if ![
                 "idle",
+                "disabled",
                 "connecting",
                 "listening",
                 "thinking",
@@ -329,6 +330,13 @@ mod tests {
             ("face.webm".into(), vec![3]),
         ]);
         parse(&files).map(|_| ())
+    }
+
+    #[test]
+    fn pack_manifest_accepts_disabled_state() {
+        let state = json!({"clip":{"webm":"face.webm","mode":"loop"}});
+        let pack = json!({"rest":"rest.png","states":{"disabled":state}});
+        assert_eq!(character(&pack), Ok(()));
     }
 
     #[test]

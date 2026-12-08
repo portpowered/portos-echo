@@ -39,3 +39,10 @@ C. A "thinking" state used automatically while Dots works on a request, in three
    about 0.5 s). It may share the thinking face from A.
 
 For each, say what makes it read at a glance, and name the one thing most likely to look wrong.
+
+## Signed-out pose in Dots 1.7.0
+
+Draw two 18 px crosses with rounded 5 px strokes on the master's eyeless fur. Lower the eyes
+6 px, compress the body to 92% height, widen it by 2.5%, and tilt it 7 degrees clockwise.
+Desaturate only the plush and beret and keep 78% brightness so the fur still catches the light.
+Hold the pose without breathing. The navy stage and the master's outline keep Dots recognizable.

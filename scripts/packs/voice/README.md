@@ -1,6 +1,6 @@
 # Voice screen packs
 
-The release gallery ships the checked-in Dots 1.6.0, Voice Orb 1.4.0, Meta Muse 1.3.0 and Grok Bot 1.3.0 archives. Each tag gets its own
+The release gallery ships the checked-in Dots 1.7.0, Voice Orb 1.4.0, Meta Muse 1.3.0 and Grok Bot 1.3.0 archives. Each tag gets its own
 download URLs and previews from those exact bytes. Keeping each edition frozen
 lets an Echo use the same pack identity across releases and encoder upgrades.
 The runtime installer uses its existing checksum list. The gallery installer
@@ -14,7 +14,10 @@ While the bridge is ready, each avatar breathes on a continuous five-second loop
 eyes closed, Grok narrows its eyes, and the orb dims and expands. Connecting plays a half-second wake
 gesture. Listening and speech use the awake poses. A direct jump to listening shows the awake pose immediately.
 
-Dots 1.6.0 adds an awake idle, its `wake` state, which the page shows while a conversation is open and
+Dots 1.7.0 shows a still grey plush with crossed eyes while ChatGPT is signed out.
+The [review board](codex/idle-disabled.png) compares the sleeping, awake and signed-out poses.
+
+Dots 1.6.0 introduced an awake idle, its `wake` state, which the page shows while a conversation is open and
 Dots is not speaking. It is a ten-second loop of a slight breath, one 12 px glance and two blinks at
 uneven times. Every `show_emotion` face is an emote of its own: happy, sad, angry, surprised, laughing,
 love, confused, sleepy, wink and thinking. Each one leaves the awake rest frame, holds its peak and

@@ -16,6 +16,26 @@ const presents = (page, at) =>
         video.firstFrame();
     }, at);
 
+test("signed out without a clip filters the rest still and signing in restores the stage", async (t) => {
+    const page = await packPage(t);
+    const stage = page.locator(".pack-stage");
+    await stage.waitFor();
+    const filter = () =>
+        stage.evaluate((node) => getComputedStyle(node).filter);
+    await send(page, 1, {
+        state: "open_ai_relink",
+        message: "Sign in to ChatGPT.",
+        starting: false,
+        muted: false,
+    });
+    assert.equal(await stage.locator("img").isVisible(), true);
+    assert.equal(await filter(), "grayscale(1) brightness(0.55)");
+    await send(page, 2, { state: "ready", message: "Ready" });
+    await loaded(page);
+    assert.equal(await visible(page), "idle.webm");
+    assert.equal(await filter(), "none");
+});
+
 // Device, 2026-12-05: a face the bridge held for 8 s never showed, and
 // nothing said what the stage did instead. The page now says it. Then the
 // stage said it held the face while the screen showed an older clip's

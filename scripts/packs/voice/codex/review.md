@@ -19,3 +19,10 @@ For each of the ten faces, the thinking state and the awake idle, give a verdict
 with at most three concrete changes in the same units as your design (ms, px, scale, degrees).
 Judge whether it reads at a glance from 3 m and whether it stays calm and in character. Then name
 the single most important change across all of them.
+
+## Dots 1.7.0 review
+
+The [stage-size board](idle-disabled.png) shows the sleeping idle, awake rest and disabled pose at
+768 by 448 each. The sleeping lids read as short horizontal strokes. Both diagonals of each disabled
+eye stay visible against the grey cheek, and the lowered crown still shows the beret stem. Keep the
+pose still for the entire signed-out interval.

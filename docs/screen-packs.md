@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 5
+last modified: 2026, december, 8
 status: implemented; downloadable bridge-rendered layouts and characters
 ---
 
@@ -354,15 +354,17 @@ file URLs from the selected identity, cancels superseded reads, and changes the
 look without navigating or changing the ordinary screen-frame sequence. Invalid
 or unavailable packs restore the built-in presentation.
 
-Ready and Connected select `idle`; LinkCode selects `setup`. Other current
+Ready selects `idle`, Connected selects `wake`, and LinkCode selects `setup`.
+Both `open_ai_relink` and `open_ai_signin` select `disabled` immediately. A pack without a
+`disabled` clip shows its rest still dimmed and desaturated until sign-in completes. Other current
 states select the same lowercase name. Missing states use `idle`, then the rest
 still. An Emotion name the pack has no emote for leaves the face as it was,
 with no text (owner, 2026-12-04). A known emote plays from rest to its peak
 and holds that frame while the bridge shows the face: `peak` when the pack
 names one, else the clip's midpoint. A repeated Emotion frame keeps holding.
 When the face ends, the rest of the clip plays back to rest and the page
-settles into the state that replaced it. Listening, Error, Approval, Muted and
-setup cut it at once. Reduced motion shows the peak frame still (owner,
+settles into the state that replaced it. Listening, Error, Approval, Muted, setup and
+disabled cut it at once. Reduced motion shows the peak frame still (owner,
 2026-12-04: "not seeing the angry face drawn at all"). State clips with
 `mode: once` return
 to rest after completion. Enter and exit clips play once. Every clip must begin
@@ -384,7 +386,7 @@ session closes with Ready. Speaking follows the bridge, which publishes Speaking
 while reply audio plays and Connected in the gaps. The page debounces it in one
 place: Speaking starts 100 ms after it arrives, and the mouth keeps moving
 through gaps shorter than 500 ms; a longer silence closes it once. Listening,
-Error, Approval, Muted and setup end Speaking at once. Thinking, which the bridge
+Error, Approval, Muted, setup and disabled end Speaking at once. Thinking, which the bridge
 publishes while the runner works, starts 400 ms after it arrives, so work that
 ends sooner never shows it (owner, 2026-12-04). A pack draws it with its
 `thinking` state: an `enter` clip that eases in from rest, a loop that holds,
