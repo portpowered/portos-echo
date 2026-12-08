@@ -7,7 +7,15 @@
 export type Ease = "linear" | "in" | "out" | "inOut";
 export type Vec3 = [number, number, number];
 export type HandShape =
-    "relaxed" | "open" | "fist" | "point" | "peace" | "thumbs_up";
+    | "relaxed"
+    | "open"
+    | "fist"
+    | "point"
+    | "peace"
+    | "three"
+    | "four"
+    | "thumbs_up"
+    | "middle_finger";
 export type Side = "left" | "right";
 export interface Look {
     yaw: number;
@@ -57,7 +65,10 @@ export const HAND_SHAPES: readonly HandShape[] = [
     "fist",
     "point",
     "peace",
+    "three",
+    "four",
     "thumbs_up",
+    "middle_finger",
 ];
 // The bones an emote may turn, and each component's limit in degrees.
 export const BONE_LIMITS: Readonly<Record<string, number>> = {

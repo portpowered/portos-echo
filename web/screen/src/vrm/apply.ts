@@ -35,9 +35,13 @@ export function rotation(
 }
 
 // Finger curl per segment (rad, toward the palm) and the thumb's tuck.
+// `across` folds the thumb over the palm, as when counting on the fingers,
+// instead of the rest pose's tuck, which leaves it hanging below a raised
+// palm.
 type Curl = {
     fingers: Record<(typeof FINGERS)[number], number[]>;
     thumb: number[];
+    across?: true;
 };
 const FIST = [1.45, 1.65, 1.1];
 const STRAIGHT = [0, 0, 0];
@@ -56,10 +60,12 @@ export const HANDS: Record<HandShape, Curl> = {
     fist: {
         fingers: { Index: FIST, Middle: FIST, Ring: FIST, Little: FIST },
         thumb: TUCK,
+        across: true,
     },
     point: {
         fingers: { Index: STRAIGHT, Middle: FIST, Ring: FIST, Little: FIST },
         thumb: TUCK,
+        across: true,
     },
     peace: {
         fingers: {
@@ -69,15 +75,42 @@ export const HANDS: Record<HandShape, Curl> = {
             Little: FIST,
         },
         thumb: TUCK,
+        across: true,
+    },
+    three: {
+        fingers: {
+            Index: STRAIGHT,
+            Middle: STRAIGHT,
+            Ring: STRAIGHT,
+            Little: FIST,
+        },
+        thumb: TUCK,
+        across: true,
+    },
+    four: {
+        fingers: {
+            Index: STRAIGHT,
+            Middle: STRAIGHT,
+            Ring: STRAIGHT,
+            Little: STRAIGHT,
+        },
+        thumb: TUCK,
+        across: true,
     },
     thumbs_up: {
         fingers: { Index: FIST, Middle: FIST, Ring: FIST, Little: FIST },
         thumb: STRAIGHT,
     },
+    middle_finger: {
+        fingers: { Index: FIST, Middle: STRAIGHT, Ring: FIST, Little: FIST },
+        thumb: TUCK,
+        across: true,
+    },
 };
 
 // Each finger joint's rotation for a shape, as the body's rest pose writes
-// it: fingers curl about Z, the thumb tucks about Y.
+// it: fingers curl about Z, the thumb tucks about Y, or folds across the palm
+// about X (a mirror keeps the sign of a turn about X, so both sides share it).
 export function handJoints(shape: HandShape, side: Side): Map<string, Vec3> {
     const s = side === "left" ? -1 : 1;
     const curl = HANDS[shape];
@@ -89,7 +122,10 @@ export function handJoints(shape: HandShape, side: Side): Map<string, Vec3> {
         });
     THUMB.forEach((seg, i) => {
         const a = curl.thumb[i]! / DEG;
-        joints.set(`${side}Thumb${seg}`, [0, s * a, s * a * 0.4]);
+        joints.set(
+            `${side}Thumb${seg}`,
+            curl.across ? [a, 0, 0] : [0, s * a, s * a * 0.4],
+        );
     });
     return joints;
 }

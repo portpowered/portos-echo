@@ -81,10 +81,13 @@ async fn t2_emote_tools_save_read_list_and_show_a_new_emote_under_vrm() {
         (list["drawable"].clone(), list["clips"].clone()),
         (json!(true), json!([]))
     );
-    assert_eq!(list["emotes"].as_array().unwrap().len(), 11);
+    assert_eq!(
+        list["emotes"].as_array().unwrap().len(),
+        echo_screen_server::BUILTIN_EMOTES.len() + 1
+    );
     assert_eq!(list["emotes"][0]["name"], "happy");
     assert_eq!(
-        list["emotes"][10],
+        list["emotes"][echo_screen_server::BUILTIN_EMOTES.len()],
         json!({"name":"shrug","description":"Palms up: I don't know.","version":2,"builtin":false,
             "overridden":false})
     );
@@ -214,7 +217,10 @@ async fn t2_remove_emote_restores_an_overridden_builtin() {
 async fn t2_emote_tools_without_a_home_read_only_the_builtins() {
     let world = world(&[], true, false);
     let (_, list) = world.call("list_emotes", json!({})).await;
-    assert_eq!(list["emotes"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        list["emotes"].as_array().unwrap().len(),
+        echo_screen_server::BUILTIN_EMOTES.len()
+    );
     assert_eq!(world.call("get_emote", json!({"name":"wink"})).await.1["version"], 0);
     for (tool, args) in [
         ("save_emote", json!({"emote":shrug(8)})),

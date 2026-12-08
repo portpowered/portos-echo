@@ -87,7 +87,7 @@ Each keyframe:
 | `bones` | Optional. Humanoid bone name → `[x, y, z]` rotation in degrees (see below). |
 | `expressions` | Optional. Expression name → weight from 0 to 1. Names: `happy`, `angry`, `sad`, `relaxed`, `surprised`, `aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`. |
 | `look` | Optional. `{ "yaw": -40…40, "pitch": -30…30 }` in degrees: where the eyes look, to the character's left when `yaw` > 0 and up when `pitch` > 0. |
-| `hands` | Optional. `{ "left"?: shape, "right"?: shape }` with shape `relaxed`, `open`, `fist`, `point`, `peace` or `thumbs_up`. |
+| `hands` | Optional. `{ "left"?: shape, "right"?: shape }` with shape `relaxed`, `open`, `fist`, `point`, `peace`, `three`, `four`, `thumbs_up` or `middle_finger`. `three`, `four` and `middle_finger` fold the thumb across the palm. |
 
 **Channels are independent.** Each bone, expression, `look` and hand is its own track. A keyframe that leaves a
 channel out does not stop it: the track runs between the keyframes that name it, and holds its first and last
@@ -146,7 +146,10 @@ The screen server owns the library under the bridge home:
 - A definition is at most 16 KiB. Writes are atomic (a temporary file and a rename), so a restart never sees half a
   file.
 - The ten names `show_emotion` always had (`happy`, `sad`, `angry`, `surprised`, `laughing`, `love`, `confused`,
-  `sleepy`, `wink`, `thinking`) ship as built-in definitions compiled into the bridge. A saved emote with one of
+  `sleepy`, `wink`, `thinking`) and thirteen gestures ship as built-in definitions compiled into the bridge, so
+  no one installs them. The gestures are `wave`, `nod`, `shake_head`, `thumbs_up`, `one` to `five` (fingers held up
+  by her face, palm to the viewer), `rock`, `paper` and `scissors` (two fist shakes, then the throw) and
+  `middle_finger`, which the agent makes only when the user asks or gives one first. A saved emote with one of
   those names overrides the built-in. Removing it brings the built-in back; a built-in itself cannot be removed.
   A built-in's own definition is version 0, so an unchanged built-in lists as version 0 and an overridden one
   lists `0` among its `versions`.

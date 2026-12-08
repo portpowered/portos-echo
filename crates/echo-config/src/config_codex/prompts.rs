@@ -54,10 +54,11 @@ pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's lates
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
 /// to the admitted voice prompt only while it offers `show_emotion`.
 pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."] On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud. The background agent can also make up a new face or gesture, and change one when the user comments on it: delegate those requests and comments with the user's words too.
+Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture, or to copy theirs, delegate it with the user's words and keep going: say what comes next. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked. For rock, paper, scissors, pick your own move before you look, delegate it ("Play scissors."), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
 User: Make an angry face! You: [delegate "Make an angry face!"] Grr!"#;
 
 /// The runner's half of the faces guidance, appended to its admitted prompt.
-pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face on the Echo's screen for a moment, and list_emotes lists the faces. When a hand-off only asks for a face, such as make an angry face or show a happy face, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. When asked for a face or a gesture that no listed emote fits and list_emotes says drawable, write a new one with save_emote, then show it; give it a plain name and a description that says when to use it. When the user comments on an emote, such as slower, wave higher or less angry, call get_emote, change only what was asked, save it with save_emote and show it again. Do not make near-copies: prefer changing an existing emote to adding a second one that does the same thing. When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer.";
+pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face or a gesture on the Echo's screen for a moment, and list_emotes lists them. When a hand-off only asks for a face or a gesture, such as make an angry face, wave, hold up three fingers or play scissors, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. When asked for a face or a gesture that no listed emote fits and list_emotes says drawable, write a new one with save_emote, then show it; give it a plain name and a description that says when to use it. When the user comments on an emote, such as slower, wave higher or less angry, call get_emote, change only what was asked, save it with save_emote and show it again. Do not make near-copies: prefer changing an existing emote to adding a second one that does the same thing. When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer. Show middle_finger only when the hand-off says the user asked for it or gave one first.";
 
 /// Built-in delegated runner instructions for homes without a prompt file.
 pub const RUNNER_INSTRUCTIONS: &str = r"Client audio bridge
@@ -121,6 +122,12 @@ mod tests {
             "Never on every turn, and a face never replaces speaking: still answer out loud.",
             r#"You: [delegate "Make an angry face!"]"#,
             r#"Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."]"#,
+            // Owner, 2026-12-08: built-in gestures, hand signs read from the camera, and a
+            // middle finger only in play.
+            "hold up one to five fingers, throw rock, paper or scissors",
+            "read it from the latest camera view and say what you see",
+            "pick your own move before you look",
+            "Give the middle finger only when the user asks for it",
         ] {
             assert!(LIVE_EMOTION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
         }
@@ -131,6 +138,8 @@ mod tests {
             "use it sparingly",
             "never on every turn",
             "A face never replaces your answer.",
+            "only asks for a face or a gesture, such as make an angry face, wave",
+            "Show middle_finger only when the hand-off says the user asked for it",
             // ADR 0054: the runner writes emotes, edits on feedback and keeps no near-copies.
             "no listed emote fits and list_emotes says drawable, write a new one with save_emote, then show it",
             "call get_emote, change only what was asked, save it with save_emote and show it again",
