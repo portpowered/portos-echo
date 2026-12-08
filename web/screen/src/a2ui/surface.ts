@@ -52,6 +52,7 @@ export const EMBED_REFUSED = "EMBED_REFUSED";
  *  emote) does not cover it (owner 2026-12-05): under a side surface the face
  *  shows as it is, above a whole-screen one in its badge. */
 const COVERED = new Set([
+    "setup",
     "link_code",
     "approval",
     "error",
@@ -62,7 +63,7 @@ const COVERED = new Set([
 ]);
 /** ChatGPT's sign-in: a side card of the page's own (page.ts), laid in the
  *  same slot as a side surface, with the face beside it. */
-export const SIGNIN = new Set(["open_ai_relink", "open_ai_signin"]);
+export const SIGNIN = new Set(["setup", "open_ai_relink", "open_ai_signin"]);
 const IDLE = new Set(["ready", "connected"]);
 const REDUCED = "(prefers-reduced-motion: reduce)";
 const GALLERY_TAG = "echo-gallery";

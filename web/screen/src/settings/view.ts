@@ -468,7 +468,7 @@ export function mountSettings(
         if (event.key === "Escape") leave();
     });
     return {
-        // Open with unsaved edits: the page must not reload under them.
+        openWifi: () => open(true),
         dirty: () => !panel.hidden && sections.some((item) => item.dirty()),
         update(state: UiState) {
             muted.hidden = state.state !== "muted";
