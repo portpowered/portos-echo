@@ -401,6 +401,9 @@ fn assert_account_owner_receipts(root: &Path, issued: &Value, issuer_uri: &str) 
         ("settings.restart_prepared", 0),
         ("auth.signin_started", 1),
         ("auth.signin_completed", 1),
+        ("auth.signout_requested", 1),
+        ("auth.signed_out", 1),
+        ("auth.signout_failed", 0),
         ("bridge.ready", 2),
         ("mcp.operator.listening", 1),
     ] {

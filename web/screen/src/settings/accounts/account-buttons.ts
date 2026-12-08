@@ -34,6 +34,7 @@ export function accountButtons(
     row: AccountRow,
     name: string,
     start: (operation: PortosOperationV2) => void,
+    question = "Remove the " + name + " link?",
 ) {
     const link = makeButton("Link " + name);
     const unlink = removeButton(name + " link");
@@ -42,11 +43,7 @@ export function accountButtons(
     const confirmation = element("div");
     confirmation.hidden = true;
     confirmation.className = "settings-account-confirm";
-    confirmation.append(
-        element("p", "Remove the " + name + " link?"),
-        cancel,
-        confirm,
-    );
+    confirmation.append(element("p", question), cancel, confirm);
     // Link and Remove are the row's action, beside its title; the Remove
     // confirmation opens below the status line.
     row.header.append(link, unlink);

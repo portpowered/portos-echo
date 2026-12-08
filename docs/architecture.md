@@ -683,6 +683,12 @@ the challenge from both surfaces. Health retains the recovery flag until voice a
 `auth.signin_started`, `auth.signin_completed`, `auth.signin_expired` and `auth.signin_failed` carry fixed
 categories where applicable. Challenge values are limited to the authorized presentation surfaces.
 
+A Settings sign-out (OpenAI Remove, confirmed as "Sign this Echo out of ChatGPT?") records
+`auth.signout_requested` when the request is accepted, then `auth.signed_out` or `auth.signout_failed` once Codex
+`account/logout` has run. Each carries a fixed `reason`: the trigger `settings`, or for a failure `deadline`,
+`authorization`, `cancelled` or `unavailable`. The logout revokes the tokens and deletes `auth.json`, and the
+bridge then drops the last-good copy, so only a new sign-in restores voice.
+
 #### Last-known-good boot state
 
 The owner asked on 2026-11-23 that the bridge keep copies of its state and credentials and boot from them
