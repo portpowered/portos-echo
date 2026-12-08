@@ -23,11 +23,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.append_text("developer", &text, deadline, cancelled).await
     }
 
-    /// A Port OS text start's text is the last item of the call's Live
-    /// history (`live_history`), sent with the call's creation, from which the
-    /// v3 voice begins inference. Appended text is only context to it, and a
-    /// speakable append outside a voice turn is not spoken: both were measured
-    /// on the Echo. The trace counts characters and never holds the text.
+    /// A Port OS text start on a held Live call (`hold_live`) first runs as an
+    /// ordinary agent turn: the v3 voice never delegates a typed request
+    /// itself (#591), so the voice starts once the agent has answered, with
+    /// the text and the answer as the last items of its Live history.
+    /// Otherwise the text is the last item of the call's Live history
+    /// (`live_history`), sent with the call's creation. Appended text is only
+    /// context to the voice, and a speakable append outside a voice turn is not
+    /// spoken: both were measured on the Echo. The trace counts characters
+    /// and never holds the text.
     /// A `realtime` (v2) call takes no initial items: the text is appended as
     /// the user's item instead, and the pin requests no reply to it.
     pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
