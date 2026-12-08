@@ -23,8 +23,8 @@ import {
     restartWarning,
     saveSettingsV2,
 } from "./api-v2";
-import { openAIOptions, portosForm, screenSections } from "./forms-v2";
-import { voiceForm } from "./voice-model";
+import { portosForm, screenSections } from "./forms-v2";
+import { chatgptSection } from "./voice-model";
 import { mountPortos, portosEndpointForm } from "./accounts/portos";
 import { mountOpenAI } from "./accounts/openai";
 import { accountRow } from "./accounts/account-buttons";
@@ -349,7 +349,7 @@ export function mountSettings(
         fields.append(
             accounts,
             presentation(),
-            chatgptSection(data, saveV2),
+            chatgptSection(data, saveV2, track),
             settingsSection("Port OS permissions", permissions),
             ...screenSections(data.settings, saveV2, track, settingsSection),
         );
@@ -407,21 +407,6 @@ export function mountSettings(
             );
         });
         fields.append(link);
-    }
-    // ChatGPT: its Voice part (voice model and voice) first, then the rest.
-    function chatgptSection(
-        data: SnapshotV2,
-        saveV2: (patch: PatchV2) => Promise<boolean>,
-    ) {
-        const voice = voiceForm(data, saveV2, track);
-        const form = settingsForm(data, saveV2, track, {
-            ...openAIOptions(data.settings),
-            voiceElsewhere: !!voice,
-        });
-        if (!voice) return settingsSection("ChatGPT", form);
-        const body = element("section");
-        body.append(voice, form);
-        return settingsSection("ChatGPT", body);
     }
     function presentation() {
         return packControls(

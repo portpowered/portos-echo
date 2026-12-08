@@ -1,5 +1,12 @@
 import { protocols } from "../api-v2";
-import { actions, element, field } from "../forms";
+import {
+    actions,
+    element,
+    field,
+    settingsForm,
+    settingsSection,
+} from "../forms";
+import { openAIOptions } from "../forms-v2";
 import type { Save, Track } from "../forms";
 import type { PatchV2, SnapshotV2 } from "../api";
 
@@ -163,4 +170,23 @@ export function voiceForm(
     track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
     sync();
     return form;
+}
+
+// The ChatGPT section: its Voice part (voice model and voice) first, then the
+// rest of the ChatGPT settings. Without a `live` value the voice stays a row
+// of the settings form.
+export function chatgptSection(
+    data: SnapshotV2,
+    save: Save<PatchV2>,
+    track: Track,
+) {
+    const voice = voiceForm(data, save, track);
+    const form = settingsForm(data, save, track, {
+        ...openAIOptions(data.settings),
+        voiceElsewhere: !!voice,
+    });
+    if (!voice) return settingsSection("ChatGPT", form);
+    const body = element("section");
+    body.append(voice, form);
+    return settingsSection("ChatGPT", body);
 }
