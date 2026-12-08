@@ -483,6 +483,8 @@ async fn setup_returns_after_flows_and_respects_active_content() {
     assert_eq!(states.recv().await, Some(prompt));
     screen.overlay(None).unwrap();
     assert_eq!(states.recv().await, Some(setup.clone()));
+    screen.wake().unwrap();
+    assert_eq!(states.recv().await, Some(UiState::Listening));
     screen.muted(true).unwrap();
     assert!(matches!(states.recv().await, Some(UiState::Setup { muted: true, .. })));
 }

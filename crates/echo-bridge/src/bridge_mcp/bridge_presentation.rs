@@ -85,22 +85,24 @@ impl Projection {
                 *muted = self.muted;
             }
             Some(state)
-        } else if self.setup.is_some() {
+        } else if let Some(UiState::Setup {
+            wifi, chatgpt, portos, ..
+        }) = &self.setup
+        {
             if let Some(overlay) = &self.overlay {
-                Some(overlay.clone())
-            } else if matches!(
-                self.run_state(),
-                UiState::Ready { .. } | UiState::Muted | UiState::Connecting | UiState::Connected
-            ) {
-                self.setup.clone().map(|mut state| {
-                    if let UiState::Setup { muted, .. } = &mut state {
-                        *muted = self.muted;
-                    }
-                    state
-                })
-            } else {
-                None
+                return Some(overlay.clone());
             }
+            let idle = match self.run_state() {
+                UiState::Ready { .. } | UiState::Muted | UiState::Connecting | UiState::Connected => true,
+                UiState::Listening | UiState::Thinking | UiState::Speaking => self.muted,
+                _ => false,
+            };
+            idle.then_some(UiState::Setup {
+                wifi: *wifi,
+                chatgpt: *chatgpt,
+                portos: *portos,
+                muted: self.muted,
+            })
         } else if self.muted {
             Some(UiState::Muted)
         } else if let Some(overlay) = &self.overlay {

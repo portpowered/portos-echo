@@ -9,7 +9,10 @@ export function renderSetup(
 ): HTMLElement {
     const panel = element("div");
     panel.className = "settings-panel settings-accounts";
-    panel.append(element("h2", "Set up your Echo"));
+    const header = element("header");
+    header.className = "settings-header";
+    header.append(element("h2", "Set up your Echo"));
+    panel.append(header);
     for (const [key, title, label] of [
         ["wifi", "Wi-Fi", "Connect"],
         ["chatgpt", "ChatGPT", "Sign in"],

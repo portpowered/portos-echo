@@ -14,6 +14,7 @@ status: implemented
 three rows built from the Settings components, and each row opens its existing flow.
 
 **Architecture:**
+
 - The bridge computes three step states and presents a new `UiState::Setup`.
 - The page draws it in the side slot (`signinSlot`) with Settings row and button parts.
 - Taps send `UiAction::SetupWifi`, `SetupChatgpt` or `SetupPortos`, which the bridge routes to existing flows:
@@ -58,12 +59,14 @@ three rows built from the Settings components, and each row opens its existing f
 ### Task 1: Contract
 
 **Files:**
+
 - Modify: `crates/echo-screen-contract/src/lib.rs` (`UiState`, `UiAction`, tests)
 - Regenerate: `schemas/screen/ui_state.json`, `ui_action.json` and `screen_frame.json` with the repo's schema
   generator (find it via `git grep -n "ui_state.json"`). Never hand-edit generated files.
 - Modify: `web/screen/src/model.ts` (types and the validation table)
 
 **Produces:**
+
 - `UiState::Setup { wifi: Step, chatgpt: Step, portos: Step }`.
 - `#[serde(rename_all = "snake_case")] pub enum Step { Todo, Done, Unavailable }`. Only `wifi` uses
   `Unavailable`.
@@ -78,6 +81,7 @@ three rows built from the Settings components, and each row opens its existing f
 ### Task 2: Bridge setup state
 
 **Files:**
+
 - Create: a focused module for setup step computation next to the presentation, such as
   `crates/echo-bridge/src/bridge_mcp/bridge_setup.rs`.
 - Modify: `crates/echo-bridge/src/bridge_mcp/bridge_presentation.rs`, where `Setup` is chosen.
@@ -86,8 +90,8 @@ three rows built from the Settings components, and each row opens its existing f
 **Consumes:** Task 1 types.
 
 **Produces:** `fn steps(wifi: WifiLink, signed_in: bool, portos: PortosLink) -> Option<[Step; 3]>`. It returns
-`None` once all steps are done or `setup_complete` is set. `PortosLink` is `Linked | Unlinked | NotConfigured`; `WifiLink` is `Connected | Disconnected |
-Unsupported`.
+`None` once all steps are done or `setup_complete` is set. `PortosLink` is `Linked | Unlinked | NotConfigured`.
+`WifiLink` is `Connected | Disconnected | Unsupported`.
 
 - [ ] Write the failing tests:
   - the step table, including NotConfigured counting as done;
@@ -102,6 +106,7 @@ Unsupported`.
 ### Task 3: Bridge actions
 
 **Files:**
+
 - Modify: the screen action handler where `UiAction::Relink` is handled today (find it via `git grep -n
   "UiAction::Relink" crates/echo-bridge/src`).
 
@@ -117,6 +122,7 @@ Unsupported`.
 ### Task 4: Page card
 
 **Files:**
+
 - Create: `web/screen/src/setup.ts` (card render).
 - Modify:
   - `web/screen/src/page.ts`: the `setup` case, which places the card with `signinSlot`/`lay`/`theme` as the sign-in

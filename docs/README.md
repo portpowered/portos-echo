@@ -73,6 +73,8 @@ status: active; documentation index
 - [Agent-driven screen content with A2UI](design/2026-12-02-a2ui-screen.md)
 - [Connections: MCP servers on the Echo, set up by voice](design/2026-12-02-mcp-connections.md)
 - [Every Echo capability as a Port OS endpoint command](design/2026-12-05-endpoint-commands.md)
+- [On-screen setup checklist](design/2026-12-08-setup-checklist.md)
+- [Setup checklist implementation plan](design/2026-12-08-setup-checklist-plan.md)
 - [Out-of-box experience: today and a screen-first proposal](design/2026-12-06-oobe.md)
 - [Streaming vision on a Realtime API call](design/2026-12-07-streaming-vision.md)
 - [The look rubric for new screens](design/look-rubric.md)
