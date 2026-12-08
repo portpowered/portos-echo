@@ -1,30 +1,74 @@
 import { protocols } from "../api-v2";
-import { actions, element, field } from "../forms";
+import {
+    actions,
+    element,
+    field,
+    settingsForm,
+    settingsSection,
+} from "../forms";
+import { openAIOptions } from "../forms-v2";
 import type { Save, Track } from "../forms";
 import type { PatchV2, SnapshotV2 } from "../api";
 
-type LivePatch = NonNullable<PatchV2["live"]>;
+type Protocol = (typeof protocols)[number];
 const protocolLabels = { live: "GPT-Live", realtime: "Realtime" } as const;
 const protocolHints = {
-    live: "Uses your ChatGPT account's voice. Model, voice and camera vision need Realtime.",
-    realtime: "Needed for camera vision. Speaks in the Realtime voice below.",
+    live: "GPT-Live speaks in your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.",
+    realtime:
+        "Realtime speaks in the voice picked here and is needed for camera vision.",
 } as const;
+const UNREADABLE_HINT =
+    "Your ChatGPT voice can't be read right now. Sign in to ChatGPT, then open Settings again.";
 const APPLY_HINT =
-    "Changes apply when the bridge restarts, after the current conversation.";
+    "A new voice model applies when the bridge restarts, after the current conversation.";
+// The bridge reports this alone while the ChatGPT account's voice is unreadable.
+const UNAVAILABLE = "default";
+// The Realtime API's voices. The app server checks the pick, so a voice saved
+// before this list changed stays offered.
+export const realtimeVoices = [
+    "alloy",
+    "ash",
+    "ballad",
+    "cedar",
+    "coral",
+    "echo",
+    "marin",
+    "sage",
+    "shimmer",
+    "verse",
+] as const;
 
-// The call's voice model: GPT-Live or the Realtime API. The Realtime model,
-// voice and camera vision apply only to Realtime, so GPT-Live disables them;
-// the bridge never streams the camera on a GPT-Live call. Only the leaves the
-// operator changed are sent; an accepted save becomes the new baseline.
-export function voiceModelSection(
-    settings: SnapshotV2["settings"],
+function title(name: string) {
+    return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// The ChatGPT section's Voice part: the voice model and the one voice it
+// speaks in. GPT-Live speaks in the ChatGPT account's voice, so the list holds
+// the account's voices and a pick writes the account (owner, 2026-12-04).
+// Realtime speaks in its own voice from the Realtime API's list, with its
+// model and camera vision. Each model keeps its own pick while the operator
+// switches between them; only changed leaves are sent.
+export function voiceForm(
+    snapshot: SnapshotV2,
     save: Save<PatchV2>,
     track: Track,
-    wrap: (title: string, body: HTMLElement) => HTMLElement,
 ) {
-    if (!settings.live) return [];
-    const saved = { ...settings.live };
+    const live = snapshot.settings.live;
+    if (!live) return null;
+    const saved = { ...live };
+    const account = {
+        voice: snapshot.settings.codex.voice,
+        voices: snapshot.allowed_voices,
+    };
+    const readable = !(
+        account.voice === UNAVAILABLE && account.voices.length <= 1
+    );
+    const picks: Record<Protocol, string> = {
+        live: account.voice,
+        realtime: saved.realtime_voice,
+    };
     const form = element("form");
+    form.setAttribute("aria-label", "Voice");
     const protocol = element("select");
     for (const name of protocols) {
         const option = element("option", protocolLabels[name]);
@@ -32,60 +76,90 @@ export function voiceModelSection(
         protocol.append(option);
     }
     protocol.value = saved.protocol;
+    const voice = element("select");
+    // A disabled fieldset keeps its controls disabled even after Settings
+    // re-enables every input when a request ends.
+    const voiceGroup = element("fieldset");
+    voiceGroup.className = "settings-group";
+    voiceGroup.append(field("Voice", voice));
     const hint = element("p");
     hint.className = "settings-hint";
     const model = element("input");
     model.value = saved.realtime_model;
-    const voice = element("input");
-    voice.value = saved.realtime_voice;
     const vision = element("input");
     vision.type = "checkbox";
     vision.checked = saved.vision_stream;
-    // A disabled fieldset keeps its controls disabled even after Settings
-    // re-enables every input when a request ends.
     const realtime = element("fieldset");
-    realtime.className = "settings-realtime";
+    realtime.className = "settings-group";
     realtime.append(
         field("Realtime model", model),
-        field("Realtime voice", voice),
         field("Camera vision", vision),
     );
     const applies = element("p", APPLY_HINT);
     applies.className = "settings-hint";
     form.append(
+        element("h3", "Voice"),
         field("Voice model", protocol),
+        voiceGroup,
         hint,
         realtime,
         applies,
-        actions(element("button", "Save voice model")),
+        actions(element("button", "Save voice")),
     );
-    function chosen() {
-        return protocols.find((name) => name === protocol.value);
+    let shown: Protocol = saved.protocol;
+    function chosen(): Protocol {
+        return protocols.find((name) => name === protocol.value) ?? shown;
+    }
+    function choices(name: Protocol) {
+        if (name === "live") return readable ? account.voices : [UNAVAILABLE];
+        const names: string[] = [...realtimeVoices];
+        if (!names.includes(saved.realtime_voice))
+            names.push(saved.realtime_voice);
+        return names;
     }
     function sync() {
-        const name = chosen() ?? saved.protocol;
-        hint.textContent = protocolHints[name];
-        realtime.disabled = name !== "realtime";
+        picks[shown] = voice.value || picks[shown];
+        shown = chosen();
+        voice.replaceChildren(
+            ...choices(shown).map((name) => {
+                const option = element(
+                    "option",
+                    name === UNAVAILABLE ? "Unavailable" : title(name),
+                );
+                option.value = name;
+                return option;
+            }),
+        );
+        voice.value = picks[shown];
+        const unreadable = shown === "live" && !readable;
+        voiceGroup.disabled = unreadable;
+        hint.textContent = unreadable ? UNREADABLE_HINT : protocolHints[shown];
+        realtime.disabled = realtime.hidden = shown !== "realtime";
     }
-    function edits(): LivePatch {
-        const patch: LivePatch = {};
+    function edits(): PatchV2 {
+        const patch: PatchV2 = {};
         const name = chosen();
-        if (name && name !== saved.protocol) patch.protocol = name;
-        if (name !== "realtime") return patch;
+        if (name !== saved.protocol) (patch.live ??= {}).protocol = name;
+        if (name === "live") {
+            if (readable && voice.value !== account.voice)
+                patch.codex = { voice: voice.value };
+            return patch;
+        }
         if (model.value !== saved.realtime_model)
-            patch.realtime_model = model.value;
+            (patch.live ??= {}).realtime_model = model.value;
         if (voice.value !== saved.realtime_voice)
-            patch.realtime_voice = voice.value;
+            (patch.live ??= {}).realtime_voice = voice.value;
         if (vision.checked !== saved.vision_stream)
-            patch.vision_stream = vision.checked;
+            (patch.live ??= {}).vision_stream = vision.checked;
         return patch;
     }
     async function submit() {
         const patch = edits();
-        const accepted = await save(
-            Object.keys(patch).length ? { live: patch } : {},
-        );
-        if (accepted) Object.assign(saved, patch);
+        const accepted = await save(patch);
+        if (accepted) {
+            Object.assign(saved, patch.live);
+            if (patch.codex?.voice) account.voice = patch.codex.voice;
+        }
         return accepted;
     }
     protocol.addEventListener("change", sync);
@@ -95,5 +169,24 @@ export function voiceModelSection(
     });
     track({ dirty: () => Object.keys(edits()).length > 0, save: submit });
     sync();
-    return [wrap("Voice model", form)];
+    return form;
+}
+
+// The ChatGPT section: its Voice part (voice model and voice) first, then the
+// rest of the ChatGPT settings. Without a `live` value the voice stays a row
+// of the settings form.
+export function chatgptSection(
+    data: SnapshotV2,
+    save: Save<PatchV2>,
+    track: Track,
+) {
+    const voice = voiceForm(data, save, track);
+    const form = settingsForm(data, save, track, {
+        ...openAIOptions(data.settings),
+        voiceElsewhere: !!voice,
+    });
+    if (!voice) return settingsSection("ChatGPT", form);
+    const body = element("section");
+    body.append(voice, form);
+    return settingsSection("ChatGPT", body);
 }

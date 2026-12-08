@@ -23,8 +23,8 @@ import {
     restartWarning,
     saveSettingsV2,
 } from "./api-v2";
-import { openAIOptions, portosForm, screenSections } from "./forms-v2";
-import { voiceModelSection } from "./voice-model";
+import { portosForm, screenSections } from "./forms-v2";
+import { chatgptSection } from "./voice-model";
 import { mountPortos, portosEndpointForm } from "./accounts/portos";
 import { mountOpenAI } from "./accounts/openai";
 import { accountRow } from "./accounts/account-buttons";
@@ -349,11 +349,7 @@ export function mountSettings(
         fields.append(
             accounts,
             presentation(),
-            settingsSection(
-                "OpenAI",
-                settingsForm(data, saveV2, track, openAIOptions(data.settings)),
-            ),
-            ...voiceModelSection(data.settings, saveV2, track, settingsSection),
+            chatgptSection(data, saveV2, track),
             settingsSection("Port OS permissions", permissions),
             ...screenSections(data.settings, saveV2, track, settingsSection),
         );

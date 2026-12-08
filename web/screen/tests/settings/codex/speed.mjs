@@ -9,7 +9,7 @@ test("settings V2 keeps an explicit standard-speed edit after a failed save", as
     const page = await open(t, data, 200, {
         context: { viewport: { width: 960, height: 600 } },
     });
-    await section(page, "OpenAI").tap();
+    await section(page, "ChatGPT").tap();
     const fast = page.getByRole("combobox", { name: "Delegated speed" });
     assert.equal(await fast.inputValue(), "fast");
     await fast.selectOption("standard");
