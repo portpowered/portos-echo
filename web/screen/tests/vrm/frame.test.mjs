@@ -27,7 +27,7 @@ test("frame: a narrow or square stage keeps the figure centred", () => {
 test("frame: the head height and bust size do not depend on the stage's side", () => {
     const wide = frameBust(figure, 1.6, fov);
     const square = frameBust(figure, 1, fov);
-    assert.equal(wide.y, figure.head - figure.torso * 0.1);
+    assert.equal(wide.y, figure.head - figure.torso * 0.05);
     assert.equal(wide.y, square.y);
     assert.equal(wide.z, square.z);
 });

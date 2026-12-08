@@ -158,14 +158,14 @@ export function frameBust(
     aspect: number,
     fov: number,
 ): { x: number; y: number; z: number } {
-    // A bust: shoulders stay inside a narrow stage.
-    const height = Math.max(figure.torso * 1.2, (figure.torso * 1.1) / aspect);
+    // A bust with room above the hair; shoulders stay inside a narrow stage.
+    const height = Math.max(figure.torso * 1.4, (figure.torso * 1.1) / aspect);
     const distance = height / 2 / Math.tan((fov * Math.PI) / 360);
     // Moving the camera right moves the figure left on the stage.
     const shift = aspect >= WIDE_ASPECT ? height * aspect * (0.5 - WIDE_X) : 0;
     return {
         x: figure.x + shift,
-        y: figure.head - figure.torso * 0.1,
+        y: figure.head - figure.torso * 0.05,
         z: figure.z + distance,
     };
 }
