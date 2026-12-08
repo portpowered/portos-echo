@@ -1,5 +1,8 @@
 //! Joint signaling/media owner; readiness requires ICE, DTLS and the data channel.
-use super::{Call, Event, Options};
+use super::{
+    Call, Event, Options,
+    call_audio::{received, remote_audio},
+};
 use crate::{Error, bridge_world::CallPort};
 use echo_codex::{
     DynamicTool,
@@ -190,6 +193,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             self.call.prepare(options, tools, deadline),
         )?;
         self.setup_stage(CallSetupStage::SignalingStarted);
+        if self.call.hold_live(options, &offer)? {
+            // The call port counts a held voice as set up, so the call serves
+            // the agent turn's tools; its media follows (`agent_live`).
+            self.setup_stage(CallSetupStage::AnswerReceived);
+            self.setup_stage(CallSetupStage::AnswerApplied);
+            return Ok(());
+        }
         let answer = self.call.start_prepared(options, &offer, deadline).await?;
         self.setup_stage(CallSetupStage::AnswerReceived);
         self.peer.apply_answer(&answer).await.map_err(media_error)?;
@@ -255,6 +265,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn send(&self, frame: PcmFrame) -> Result<(), Error> {
         self.active()?;
+        if self.media_held() {
+            return Ok(());
+        }
         self.peer.send(frame).map_err(media_error)?;
         self.realtime.uplinked(&frame);
         Ok(())
@@ -265,7 +278,9 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// # Errors
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
-        self.active()?;
+        if self.active()?.phase == CallPhase::Connected && self.media_held() {
+            return Ok(true);
+        }
         let sent = self.peer.try_send(frame).map_err(media_error)?;
         if sent {
             self.realtime.uplinked(&frame);
@@ -285,9 +300,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     pub async fn next(&mut self) -> Result<MediaEvent, Error> {
         loop {
             let view = self.active()?;
-            if view.receive == CallReceive::Resetting {
-                self.finish_receive_reset(view.receive_generation).await?;
-            }
+            self.before_read(&view).await?;
             self.early.extend(self.realtime.release_due(Instant::now()));
             match self.early.pop_front() {
                 // A close that came behind a held reply end still ends the call.
@@ -300,15 +313,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 None => {}
             }
             let due = self.realtime.due();
+            let (held, mut states) = (self.media_held(), self.peer.states());
+            states.borrow_and_update();
             let (result, source) = tokio::select! {
                 event = self.call.next() => (event.map(MediaEvent::control), "call.control_failed"),
-                frame = self.peer.recv() => (
-                    frame.map_err(media_error)
-                        .and_then(|frame| frame.ok_or(Error::Unavailable))
-                        .and_then(|frame| remote_audio(&self.state, view.receive_generation, &frame))
-                        .map(MediaEvent::audio),
-                    "call.media_failed",
-                ),
+                // A held voice's media connects later (`agent_live`).
+                Ok(()) = states.changed(), if held => continue,
+                frame = self.peer.recv(), if !held => (received(&self.state, view.receive_generation, &frame), "call.media_failed"),
                 event = self.realtime.receive() => {
                     self.early.extend(self.realtime.server_event(event, Instant::now()));
                     continue;
@@ -347,6 +358,15 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
 
     pub(crate) fn retire_audio(&mut self) {
         self.state.send(|call| CallEvent::RetireReceive { call });
+    }
+
+    /// Apply a held voice's answer (`agent_live`) and finish a receive reset.
+    async fn before_read(&mut self, view: &CallView) -> Result<(), Error> {
+        self.agent_live().await?;
+        if view.receive == CallReceive::Resetting {
+            self.finish_receive_reset(view.receive_generation).await?;
+        }
+        Ok(())
     }
 
     async fn finish_receive_reset(&mut self, generation: u64) -> Result<(), Error> {
@@ -422,7 +442,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Closed/failed media is not a successful drain. The host must close on error.
     pub async fn ready_audio(&mut self) -> Result<Option<PcmFrame>, Error> {
         let view = self.active()?;
-        if view.receive == CallReceive::Resetting {
+        if view.receive == CallReceive::Resetting || self.media_held() {
             return Ok(None);
         }
         let state = &self.state;
@@ -465,21 +485,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     }
 }
 
-fn remote_audio(state: &CallPort, generation: u64, frame: &PcmFrame) -> Result<PcmFrame, Error> {
-    let (action, frame) = state
-        .send(|call| CallEvent::RemoteAudioFrame {
-            call,
-            generation,
-            frame,
-        })
-        .into_parts();
-    if matches!(action, Some(CallCommand::DeliverRemoteAudio { .. })) {
-        return frame.ok_or(Error::Unavailable);
-    }
-    Err(Error::Unavailable)
-}
-
-fn media_error(error: echo_media::Error) -> Error {
+pub(super) fn media_error(error: echo_media::Error) -> Error {
     match error {
         echo_media::Error::Deadline => Error::Deadline,
         echo_media::Error::Audio => Error::Audio,

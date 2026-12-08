@@ -39,7 +39,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// The next message, or the owner's reply as an event.
     pub(in crate::bridge_codex) async fn next_owned(&mut self) -> Result<Result<Message, RpcError>, Box<Event>> {
         let Some((id, deadline)) = self.owned.request.clone() else {
-            return Ok(if self.queued_text.is_some() {
+            return Ok(if self.queued_text.is_some() || self.agent_first.pending().is_some() {
                 Box::pin(self.next_message()).await
             } else {
                 self.io.next_event().await

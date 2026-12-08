@@ -441,3 +441,24 @@ pub(super) fn receipts(mock: &Mock) -> Vec<HttpRequest> {
         .cloned()
         .collect()
 }
+
+/// The first report (as [`super::projected`] reads a message) whose value at
+/// `pointer` is `expected`.
+pub(super) async fn message(mock: &Mock, pointer: &str, expected: &Value) -> Value {
+    loop {
+        if let Some(body) = mock
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|request| request.path == "/messages")
+            .filter_map(|request| request.json.as_ref())
+            .find(|body| super::projected(body).pointer(pointer) == Some(expected))
+        {
+            assert_eq!(body["target"]["value"], DEVICE);
+            return super::projected(body);
+        }
+        tokio::task::yield_now().await;
+    }
+}

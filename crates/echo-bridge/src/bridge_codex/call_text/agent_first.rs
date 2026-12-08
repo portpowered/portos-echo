@@ -1,0 +1,222 @@
+//! A GPT-Live (v3) text start runs its agent turn before the voice joins.
+//!
+//! Measured on the Echo (#591): a typed request that needs a tool, opened as
+//! the user's item of the Live history, gets no voice turn and no delegation,
+//! and the run ends `no_response`; text appended later is not spoken. The
+//! voice does speak a finished answer given in its history at call creation.
+//! So the bridge holds the realtime start, runs the text as an ordinary Codex
+//! turn on the call's thread (tools served as on any call), and then starts
+//! the voice with the text and the agent's answer, which it speaks as the
+//! one reply. The trace counts characters and never holds the text.
+use super::super::{Call, Options, Phase, rpc_error};
+use crate::Error;
+use echo_codex::{codex_protocol::RequestId, codex_rpc::RpcError};
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+/// The answer's share of the pinned item bound (four bytes a token).
+const ANSWER_MAX_BYTES: usize = 16_384;
+const ANSWERED: &str = "The agent has already done the user's typed request above. Speak its answer to the \
+     user now as your reply, briefly; do not delegate the request again. The agent's answer: ";
+const DONE: &str = "The agent has already done the user's typed request above. Tell the user in one short \
+     sentence that it is done; do not delegate the request again.";
+const FAILED: &str = "The agent could not finish the user's typed request above. Tell the user so in one \
+     short sentence; do not delegate the request again.";
+
+#[derive(Default)]
+pub(in crate::bridge_codex) struct AgentFirst {
+    stage: Stage,
+    /// The held realtime start, completed with the answer when the turn ends.
+    params: Option<Value>,
+    /// The turn/start, then the realtime start, whose reply `next` reads.
+    pending: Option<RequestId>,
+    turn: Option<String>,
+    answer: Option<String>,
+    sdp: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Stage {
+    #[default]
+    Off,
+    Held,
+    Running,
+    Starting,
+    Live,
+}
+
+impl AgentFirst {
+    pub(in crate::bridge_codex) fn pending(&self) -> Option<RequestId> {
+        self.pending.clone()
+    }
+
+    /// The voice is not started yet: there is no realtime session to stop.
+    pub(in crate::bridge_codex) fn before_live(&self) -> bool {
+        matches!(self.stage, Stage::Held | Stage::Running)
+    }
+
+    /// The media is not live yet, whatever the call's phase says.
+    pub(in crate::bridge_codex) fn holds_media(&self) -> bool {
+        self.stage != Stage::Off
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
+    /// Hold a v3 text start's realtime start instead of sending it. True
+    /// when held: the call is active for the agent turn, without media.
+    pub(in crate::bridge_codex) fn hold_live(&mut self, options: &Options<'_>, offer: &str) -> Result<bool, Error> {
+        if options.protocol() != echo_config::LiveProtocol::Live || self.first_text.is_none() {
+            return Ok(false);
+        }
+        if self.phase != Phase::Starting || self.thread.is_none() || offer.trim().is_empty() {
+            self.fail();
+            return Err(Error::Input);
+        }
+        let (params, _) = self.realtime_params(options, offer)?;
+        self.agent_first = AgentFirst {
+            stage: Stage::Held,
+            params: Some(params),
+            ..AgentFirst::default()
+        };
+        self.phase = Phase::Active;
+        self.note("call.realtime_start_held", json!({}))?;
+        Ok(true)
+    }
+
+    /// Start the held call's text as the agent's turn. False when not held.
+    pub(in crate::bridge_codex) fn start_agent_turn(&mut self, text: &str) -> Result<bool, Error> {
+        if self.agent_first.stage != Stage::Held {
+            return Ok(false);
+        }
+        let params = json!({"threadId": self.thread, "input": [{"type": "text", "text": text}]});
+        let id = self.io.begin_request("turn/start", &params).map_err(rpc_error)?;
+        self.agent_first.pending = Some(id);
+        self.agent_first.stage = Stage::Running;
+        self.note(
+            "call.text_sent",
+            json!({"chars": text.chars().count(), "via": "agent_turn"}),
+        )?;
+        Ok(true)
+    }
+
+    pub(in crate::bridge_codex) fn agent_turn_started(&mut self, turn: &str) {
+        if self.agent_first.stage == Stage::Running && self.agent_first.turn.is_none() {
+            self.agent_first.turn = Some(turn.to_owned());
+        }
+    }
+
+    /// The agent turn's final text, kept only until the voice starts.
+    pub(in crate::bridge_codex) fn agent_answer(&mut self, turn: &str, text: &str) {
+        if self.agent_first.stage == Stage::Running && self.agent_first.turn.as_deref() == Some(turn) {
+            self.agent_first.answer = Some(text.to_owned());
+        }
+    }
+
+    /// The agent turn ended: start the voice with the text and the answer.
+    pub(in crate::bridge_codex) fn agent_turn_completed(&mut self, turn: &str, status: &str) -> Result<(), Error> {
+        let first = &mut self.agent_first;
+        if first.stage != Stage::Running || first.turn.as_deref().is_some_and(|own| own != turn) {
+            return Ok(());
+        }
+        let mut params = first.params.take().ok_or(Error::Input)?;
+        let answer = first.answer.take();
+        let (item, chars) = match (status, answer) {
+            ("completed", Some(answer)) => {
+                let answer = bounded(&answer);
+                (format!("{ANSWERED}{answer}"), answer.chars().count())
+            }
+            ("completed", None) => (DONE.to_owned(), 0),
+            _ => (FAILED.to_owned(), 0),
+        };
+        let items = params["initialItems"].as_array_mut().ok_or(Error::Input)?;
+        items.push(json!({"role": "developer", "text": item}));
+        let id = self
+            .io
+            .begin_request("thread/realtime/start", &params)
+            .map_err(rpc_error)?;
+        self.agent_first.pending = Some(id);
+        self.agent_first.stage = Stage::Starting;
+        self.note("call.agent_answered", json!({"chars": chars, "status": status}))?;
+        self.note(
+            "call.realtime_start_sent",
+            json!({"voice_source": "account", "after": "agent_turn"}),
+        )?;
+        self.note("call.response_requested", json!({"via": "agent_answer"}))
+    }
+
+    /// The started voice's answer SDP, for the media owner to apply.
+    pub(in crate::bridge_codex) fn agent_sdp(&mut self, params: &Value) -> Result<(), Error> {
+        if self.agent_first.stage != Stage::Starting || params["threadId"].as_str() != self.thread.as_deref() {
+            return Ok(());
+        }
+        let sdp = params["sdp"]
+            .as_str()
+            .filter(|sdp| !sdp.trim().is_empty())
+            .ok_or(Error::Decode)?;
+        self.agent_first.sdp = Some(sdp.to_owned());
+        self.agent_first.stage = Stage::Live;
+        self.note("call.answer_received", json!({}))
+    }
+
+    /// Settle a read reply: a refused turn or voice start ends the call.
+    pub(in crate::bridge_codex) fn agent_reply(&mut self, reply: Result<Value, RpcError>) -> Result<(), RpcError> {
+        if let Some(id) = self.agent_first.pending.take() {
+            self.io.cancel(&id);
+        }
+        reply.map(|_| ())
+    }
+
+    /// Stop a call whose voice never started: interrupt a running agent turn.
+    pub(in crate::bridge_codex) async fn stop_before_live(&mut self) -> Result<(), Error> {
+        if let Some(id) = self.agent_first.pending.take() {
+            self.io.cancel(&id);
+        }
+        if let (Stage::Running, Some(turn)) = (self.agent_first.stage, self.agent_first.turn.clone()) {
+            let params = json!({"threadId": self.thread, "turnId": turn});
+            let id = self.io.begin_request("turn/interrupt", &params).map_err(rpc_error)?;
+            // A turn that already ended refuses the interrupt; the call still stops.
+            let _ = self.io.wait_reply(&id).await;
+        }
+        self.agent_first = AgentFirst::default();
+        Ok(())
+    }
+
+    pub(in crate::bridge_codex) fn take_agent_sdp(&mut self) -> Option<String> {
+        self.agent_first.sdp.take()
+    }
+
+    fn note(&mut self, event: &str, fields: Value) -> Result<(), Error> {
+        self.setup_trace
+            .as_mut()
+            .map_or(Ok(()), |trace| trace.record(event, None, fields))
+    }
+}
+
+impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::super::MediaCall<'_, R, W, P> {
+    /// Apply the started voice's answer once `next` has read it.
+    pub(in crate::bridge_codex) async fn agent_live(&mut self) -> Result<(), Error> {
+        let Some(sdp) = self.call.take_agent_sdp() else {
+            return Ok(());
+        };
+        self.peer.apply_answer(&sdp).await.map_err(|_| Error::Unavailable)?;
+        self.call.note("call.answer_applied", json!({}))
+    }
+
+    /// Before the held voice's media connects, microphone frames are dropped
+    /// and nothing is received.
+    pub(in crate::bridge_codex) fn media_held(&self) -> bool {
+        self.call.agent_first.holds_media() && *self.peer.states().borrow() != echo_media::PeerState::Connected
+    }
+}
+
+fn bounded(answer: &str) -> &str {
+    let mut end = answer.len().min(ANSWER_MAX_BYTES);
+    while !answer.is_char_boundary(end) {
+        end -= 1;
+    }
+    &answer[..end]
+}
+
+#[cfg(test)]
+#[path = "agent_first_tests.rs"]
+mod tests;

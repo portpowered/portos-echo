@@ -1,5 +1,7 @@
 //! Bounded appendText operations on the existing call and event owner.
+mod agent_first;
 mod owned;
+pub(super) use agent_first::AgentFirst;
 pub(super) use owned::Owned;
 
 use super::{Call, Error, Phase, rpc_error};
@@ -21,11 +23,15 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         self.append_text("developer", &text, deadline, cancelled).await
     }
 
-    /// A Port OS text start's text is the last item of the call's Live
-    /// history (`live_history`), sent with the call's creation, from which the
-    /// v3 voice begins inference. Appended text is only context to it, and a
-    /// speakable append outside a voice turn is not spoken: both were measured
-    /// on the Echo. The trace counts characters and never holds the text.
+    /// A Port OS text start on a held Live call (`hold_live`) first runs as an
+    /// ordinary agent turn: the v3 voice never delegates a typed request
+    /// itself (#591), so the voice starts once the agent has answered, with
+    /// the text and the answer as the last items of its Live history.
+    /// Otherwise the text is the last item of the call's Live history
+    /// (`live_history`), sent with the call's creation. Appended text is only
+    /// context to the voice, and a speakable append outside a voice turn is not
+    /// spoken: both were measured on the Echo. The trace counts characters
+    /// and never holds the text.
     /// A `realtime` (v2) call takes no initial items: the text is appended as
     /// the user's item instead, and the pin requests no reply to it.
     pub(super) fn text_turn_opened(&mut self) -> Result<(), Error> {
@@ -34,6 +40,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         if self.protocol == echo_config::LiveProtocol::Realtime {
             self.queue_text(&text, Instant::now() + std::time::Duration::from_secs(10))?;
             return self.note_turn("call.text_sent", json!({"chars": chars, "via": "append_text"}));
+        }
+        if self.start_agent_turn(&text)? {
+            return Ok(());
         }
         self.note_turn("call.text_sent", json!({"chars": chars, "via": "initial_items"}))?;
         self.note_turn("call.response_requested", json!({"via": "call_start"}))
@@ -189,6 +198,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// The next event. A queued text's reply is read alongside; a refusal or
     /// a missed reply drops the text and keeps the call, a transport error ends it.
     pub(super) async fn next_message(&mut self) -> Result<Message, RpcError> {
+        if let Some(id) = self.agent_first.pending() {
+            let read = std::future::poll_fn(|cx| {
+                if let Poll::Ready(message) = std::pin::pin!(self.io.next_event()).poll(cx) {
+                    return Poll::Ready(Read::Event(message));
+                }
+                std::pin::pin!(self.io.wait_reply(&id)).poll(cx).map(Read::Reply)
+            })
+            .await;
+            match read {
+                Read::Reply(reply) => self.agent_reply(reply)?,
+                Read::Event(message) => return message,
+                Read::Late => {}
+            }
+        }
         if let Some((id, deadline)) = self.queued_text.clone() {
             let read = tokio::select! {
                 biased;
