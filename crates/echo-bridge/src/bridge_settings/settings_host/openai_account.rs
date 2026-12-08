@@ -43,6 +43,7 @@ struct Recovery {
 }
 
 const RELINK: &str = "Sign in to ChatGPT.";
+const SIGNOUT_TRIGGER: &str = "settings";
 
 impl State {
     fn setup_signed_in(&self) -> Option<bool> {
@@ -127,6 +128,9 @@ impl Account {
             PortosOperationV2::Unlink { .. } => Action::Unlink,
         };
         if self.enqueue(action, false) {
+            if action == Action::Unlink {
+                self.event("auth.signout_requested", Some(SIGNOUT_TRIGGER));
+            }
             SettingsReply::AccountStarted(PortosOperationStartedV2 {
                 version: SettingsVersionV2,
                 operation: action,
@@ -408,17 +412,11 @@ impl Account {
             };
             let _ = self.project(state);
         });
-        if action == Action::Link {
-            match if cancelled { &Err(Error::Control) } else { result } {
-                Ok(()) => {
-                    self.event("auth.signin_completed", None);
-                    crate::bridge_voice::connection::signin_completed();
-                }
-                Err(Error::Deadline) => self.event("auth.signin_expired", None),
-                Err(Error::Authorization) => self.event("auth.signin_failed", Some("authorization")),
-                Err(Error::Control) => self.event("auth.signin_failed", Some("cancelled")),
-                Err(_) => self.event("auth.signin_failed", Some("unavailable")),
-            }
+        let result = if cancelled { &Err(Error::Control) } else { result };
+        let (event, reason) = receipt(action, result);
+        self.event(event, reason);
+        if action == Action::Link && result.is_ok() {
+            crate::bridge_voice::connection::signin_completed();
         }
         readmit
     }
@@ -441,6 +439,23 @@ impl Account {
     fn event(&self, event: &str, reason: Option<&str>) {
         let fields = reason.map_or_else(|| serde_json::json!({}), |reason| serde_json::json!({"reason":reason}));
         let _ = self.2.clone().record(event, None, fields);
+    }
+}
+
+/// The receipt of a settled account operation; paired Settings sends every sign-out.
+fn receipt(action: Action, result: &Result<(), Error>) -> (&'static str, Option<&'static str>) {
+    let failed = match action {
+        Action::Link => "auth.signin_failed",
+        Action::Unlink => "auth.signout_failed",
+    };
+    match (action, result) {
+        (Action::Link, Ok(())) => ("auth.signin_completed", None),
+        (Action::Unlink, Ok(())) => ("auth.signed_out", Some(SIGNOUT_TRIGGER)),
+        (Action::Link, Err(Error::Deadline)) => ("auth.signin_expired", None),
+        (Action::Unlink, Err(Error::Deadline)) => (failed, Some("deadline")),
+        (_, Err(Error::Authorization)) => (failed, Some("authorization")),
+        (_, Err(Error::Control)) => (failed, Some("cancelled")),
+        (_, Err(_)) => (failed, Some("unavailable")),
     }
 }
 

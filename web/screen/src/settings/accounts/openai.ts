@@ -8,6 +8,9 @@ import {
     type AccountRow,
 } from "./account-buttons";
 
+// Removing the link signs the Echo out of ChatGPT and revokes its sign-in.
+const SIGN_OUT =
+    "Sign this Echo out of ChatGPT? Voice stops until you sign in again.";
 const linkLabels: Record<OpenAiAccountV2["link_status"], string> = {
     checking: "Checking OpenAI account…",
     unavailable: "OpenAI sign-in unavailable",
@@ -34,7 +37,7 @@ export function mountOpenAI(
     const operationStatus = element("p");
     operationStatus.setAttribute("aria-live", "polite");
     const challenge = accountChallenge();
-    const buttons = accountButtons(parent, "OpenAI", start);
+    const buttons = accountButtons(parent, "OpenAI", start, SIGN_OUT);
     const keyForm = openAIKeyForm(actions, perform, () => void refresh());
     parent.section.append(
         linkStatus,

@@ -109,9 +109,21 @@ test("960×600 Settings starts with both Accounts, then Presentation", async (t)
                 JSON.stringify({ version: 2, ...data }),
             );
         }, updates);
-    for (const [name, row, setStatus, endpoint] of [
-        ["OpenAI", openAI, setOpenAI, "openai"],
-        ["Port OS", portos, (updates) => portosStatus(page, updates), "portos"],
+    for (const [name, row, setStatus, endpoint, question] of [
+        [
+            "OpenAI",
+            openAI,
+            setOpenAI,
+            "openai",
+            "Sign this Echo out of ChatGPT? Voice stops until you sign in again.",
+        ],
+        [
+            "Port OS",
+            portos,
+            (updates) => portosStatus(page, updates),
+            "portos",
+            "Remove the Port OS link?",
+        ],
     ]) {
         await response(page, { version: 2, operation: "link" }, 202);
         const link = row.getByRole("button", {
@@ -153,7 +165,7 @@ test("960×600 Settings starts with both Accounts, then Presentation", async (t)
         await page.clock.runFor(500);
         await code.waitFor({ state: "hidden" });
         await row.getByText("Linked", { exact: true }).waitFor();
-        await confirmAccountUnlink(page, row, name, endpoint, () =>
+        await confirmAccountUnlink(page, row, name, question, endpoint, () =>
             setStatus({
                 link_status: "link_required",
                 operation_state: "idle",
@@ -189,7 +201,14 @@ async function assertRemoveBesideTitle(row, remove) {
     );
 }
 
-async function confirmAccountUnlink(page, row, name, endpoint, setUnlinked) {
+async function confirmAccountUnlink(
+    page,
+    row,
+    name,
+    question,
+    endpoint,
+    setUnlinked,
+) {
     const unlink = row.getByRole("button", {
         name: "Remove " + name + " link",
         exact: true,
@@ -209,7 +228,7 @@ async function confirmAccountUnlink(page, row, name, endpoint, setUnlinked) {
     await unlink.tap();
     await response(page, { version: 2, operation: "unlink" }, 202);
     await setUnlinked();
-    await row.getByText("Remove the " + name + " link?").waitFor();
+    await row.getByText(question, { exact: true }).waitFor();
     await row.getByRole("button", { name: "Remove link", exact: true }).tap();
     assert.deepEqual(await mutations(), [
         { version: 2, operation: "link" },
