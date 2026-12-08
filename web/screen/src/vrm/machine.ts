@@ -194,10 +194,11 @@ const SACCADE_EVERY: Record<Pose, [number, number]> = {
 };
 // Expression bias per state. VRoid's surprised and sad open the mouth, so
 // listening and thinking use neither: the mouth stays closed until she speaks.
+// A little relaxed shuts the lip line that a turned head shows from above.
 export const STATE_EXPR: Record<Pose, Partial<Record<Expression, number>>> = {
     idle: { relaxed: 0.3 },
     listening: { relaxed: 0.15 },
-    thinking: {},
+    thinking: { relaxed: 0.12 },
     speaking: { relaxed: 0.2 },
     muted: { relaxed: 0.2 },
     error: {},
