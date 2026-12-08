@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 8
-status: proposed
+status: implemented
 ---
 
 # On-screen setup checklist
@@ -59,8 +59,8 @@ The owner chose the on-screen keyboard for Wi-Fi over a phone hotspot QR (2026-1
   `web/screen/src/model.ts`).
 - **Bridge.** Show `setup` while any step is todo and nothing more urgent is on screen. Sign-in, link-code, approval
   and error states take the slot while they run; then `setup` returns until all steps are done.
-  - Wi-Fi is done when the device reports a connected network.
-  - ChatGPT is done when the account is signed in.
+  - Wi-Fi is done when the device reports a connected network. Bridges without device Wi-Fi omit the row.
+  - ChatGPT is done when the account is signed in or the bridge uses API-key mode.
   - Port OS is done when the endpoint is linked or Port OS is not configured.
   - This replaces the standalone "Sign in to ChatGPT" relink card when setup is showing.
 - **Screen.** Render the card in the side slot, with rows from the Settings components. Gate the ChatGPT and Port OS
