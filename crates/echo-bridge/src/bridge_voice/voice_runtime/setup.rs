@@ -32,7 +32,9 @@ impl Checklist {
             }
             self.complete = true;
         }
-        Ok((!self.complete).then_some(UiState::Setup {
+        // After setup only a lost network brings the card back: the dead face
+        // and the Wi-Fi row (owner 2026-12-08).
+        Ok((!self.complete || wifi == Step::Todo).then_some(UiState::Setup {
             wifi,
             chatgpt,
             portos,
@@ -49,16 +51,16 @@ pub(super) async fn monitor(link: &SettingsLink<'_>, screen: &Presentation, enab
         return Error::Screen;
     };
     let socket = crate::device_wifi::screen_socket(local);
-    if checklist.complete {
+    if socket.is_none() && checklist.complete {
         return std::future::pending().await;
     }
-    let mut wifi = crate::device_wifi::setup_step(socket.as_deref()).await;
+    let mut wifi = wifi_step(socket.as_deref(), checklist.complete).await;
     let period = Duration::from_secs(2);
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let signed_in = account.setup_signed_in();
-        if (signed_in.is_some() || wifi == Step::Todo)
+        if (signed_in.is_some() || wifi == Step::Todo || checklist.complete)
             && checklist
                 .steps(wifi, signed_in.unwrap_or(false), link.status())
                 .and_then(|state| screen.setup(state))
@@ -66,16 +68,24 @@ pub(super) async fn monitor(link: &SettingsLink<'_>, screen: &Presentation, enab
         {
             return Error::Screen;
         }
-        if checklist.complete {
-            break;
+        if checklist.complete && socket.is_none() {
+            return std::future::pending().await;
         }
         tokio::select! {
             () = account.setup_changed(signed_in) => (),
             () = screen.grant_changed.notified() => (),
-            _ = ticks.tick() => wifi = crate::device_wifi::setup_step(socket.as_deref()).await,
+            _ = ticks.tick() => wifi = wifi_step(socket.as_deref(), checklist.complete).await,
         }
     }
-    std::future::pending().await
+}
+
+/// Once set up, a route out answers without the Wi-Fi helper: on the Echo each
+/// helper read starts an ART VM, so it runs only while the route is gone.
+async fn wifi_step(socket: Option<&std::path::Path>, complete: bool) -> Step {
+    if complete && crate::device_wifi::wifi_ipv4().is_ok() {
+        return Step::Done;
+    }
+    crate::device_wifi::setup_step(socket).await
 }
 
 #[cfg(test)]
@@ -83,7 +93,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn completion_survives_restart_and_wifi_loss() {
+    fn completion_survives_restart_and_a_lost_network_returns_the_card() {
         let dir = tempfile::tempdir().unwrap();
         let open = || Checklist::open(Some(dir.path().to_owned())).unwrap();
         let mut setup = open();
@@ -108,9 +118,19 @@ mod tests {
                 .unwrap(),
             None
         );
+        // Completion survives a restart; only a lost network shows the card again.
+        assert_eq!(
+            open().steps(Step::Done, false, LinkStatusV1::LinkRequired).unwrap(),
+            None
+        );
         assert_eq!(
             open().steps(Step::Todo, false, LinkStatusV1::LinkRequired).unwrap(),
-            None
+            Some(UiState::Setup {
+                wifi: Step::Todo,
+                chatgpt: Step::Todo,
+                portos: Step::Todo,
+                muted: false
+            })
         );
     }
 }

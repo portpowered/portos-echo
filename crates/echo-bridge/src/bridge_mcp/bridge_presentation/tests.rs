@@ -2,7 +2,7 @@ use super::*;
 use std::future::Future;
 
 #[test]
-fn dismiss_only_acknowledges_the_visible_settings_warning() {
+fn dismiss_only_acknowledges_the_visible_settings_warning_or_failure() {
     let (send, mut receive) = mpsc::channel(16);
     let screen = Presentation::new(Some(send));
     let message = "Recovered settings";
@@ -26,7 +26,7 @@ fn dismiss_only_acknowledges_the_visible_settings_warning() {
     };
     for overlay in [approval, relink] {
         screen.overlay(Some(overlay.clone())).unwrap();
-        screen.dismiss_settings_warning().unwrap();
+        screen.dismiss().unwrap();
         screen.refresh().unwrap();
         assert_eq!(receive.try_recv().unwrap(), overlay);
         assert_eq!(receive.try_recv().unwrap(), overlay);
@@ -34,16 +34,8 @@ fn dismiss_only_acknowledges_the_visible_settings_warning() {
         assert_eq!(receive.try_recv().unwrap(), notice);
     }
 
-    screen.publish(notice.clone()).unwrap();
-    screen.dismiss_settings_warning().unwrap();
-    screen.refresh().unwrap();
-    assert_eq!(receive.try_recv().unwrap(), notice);
-    assert_eq!(receive.try_recv().unwrap(), notice);
-    screen.ready().unwrap();
-    assert_eq!(receive.try_recv().unwrap(), notice);
-
-    screen.dismiss_settings_warning().unwrap();
-    screen.dismiss_settings_warning().unwrap();
+    screen.dismiss().unwrap();
+    screen.dismiss().unwrap();
     screen.publish(UiState::Listening).unwrap();
     screen.ready().unwrap();
     screen.refresh().unwrap();
@@ -433,6 +425,39 @@ async fn a_connect_qr_and_its_outcome_cover_a_face_at_once_and_end_it() {
         assert_eq!(receive.try_recv().unwrap(), UiState::Thinking, "{cover:?}");
         assert!(receive.try_recv().is_err(), "{cover:?}");
     }
+}
+
+#[test]
+fn a_dismissed_failure_stays_hidden_until_the_next_wake() {
+    let (send, mut receive) = mpsc::channel(16);
+    let screen = Presentation::new(Some(send));
+    let failure = crate::bridge_runtime::bridge_screen::failure_state(false);
+    screen.publish(failure.clone()).unwrap();
+    screen.dismiss().unwrap();
+    // The retry loop republishes the same failure; the screen keeps it dismissed.
+    screen.publish(failure.clone()).unwrap();
+    screen.wake().unwrap();
+    screen.publish(failure.clone()).unwrap();
+    let shown: Vec<_> = std::iter::from_fn(|| receive.try_recv().ok()).collect();
+    assert_eq!(shown, [failure.clone(), live_ready(), UiState::Listening, failure]);
+}
+
+#[test]
+fn without_wifi_the_setup_card_replaces_a_failed_wake() {
+    let (send, mut receive) = mpsc::channel(16);
+    let screen = Presentation::new(Some(send));
+    let offline = UiState::Setup {
+        muted: false,
+        wifi: Step::Todo,
+        chatgpt: Step::Done,
+        portos: Step::Done,
+    };
+    screen.setup(Some(offline.clone())).unwrap();
+    screen.wake().unwrap();
+    screen.publish(crate::bridge_runtime::bridge_screen::failure_state(false)).unwrap();
+    let shown: Vec<_> = std::iter::from_fn(|| receive.try_recv().ok()).collect();
+    assert_eq!(shown.last(), Some(&offline));
+    assert!(!shown.iter().any(|state| matches!(state, UiState::Error { .. })));
 }
 
 #[tokio::test(start_paused = true)]

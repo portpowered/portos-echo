@@ -94,6 +94,11 @@ test("pack player: every state cuts at once, without waiting for the clip to end
     assert.equal(stateName({ state: "connected" }), "wake");
     assert.equal(stateName({ state: "ready" }), "idle");
     assert.equal(stateName({ state: "link_code" }), "setup");
+    const setup = (wifi, chatgpt) =>
+        stateName({ state: "setup", wifi, chatgpt, portos: "done" });
+    assert.equal(setup("done", "done"), "idle");
+    assert.equal(setup("done", "todo"), "disabled");
+    assert.equal(setup("todo", "done"), "disabled");
 });
 
 test("sign-out cuts to the disabled clip or filtered rest until sign-in finishes", () => {

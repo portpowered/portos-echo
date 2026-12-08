@@ -244,15 +244,13 @@ public final class EchoWifi {
                 if (saved == null || (!open && (saved.preSharedKey == null || "*".equals(saved.preSharedKey)))) {
                     return false;
                 }
+                // Earlier builds saved unquoted hex SSIDs. Fire OS's credential
+                // manager crashes system_server on those, so write them back quoted.
+                saved.SSID = quoted(ssid);
                 candidate = WifiConfiguration.class.getConstructor(WifiConfiguration.class).newInstance(saved);
             } else {
                 candidate = new WifiConfiguration();
-                StringBuilder hex = new StringBuilder();
-                for (byte value : ssid.getBytes(StandardCharsets.UTF_8)) {
-                    hex.append(Character.forDigit((value & 0xff) >> 4, 16));
-                    hex.append(Character.forDigit(value & 0xf, 16));
-                }
-                candidate.SSID = hex.toString();
+                candidate.SSID = quoted(ssid);
                 candidate.hiddenSSID = true;
                 candidate.allowedKeyManagement.set(key);
             }
@@ -260,6 +258,12 @@ public final class EchoWifi {
                 candidate.preSharedKey = password.matches("[0-9a-fA-F]{64}") ? password : "\"" + password + "\"";
             }
             return true;
+        }
+
+        // Fire OS's CredentialManager parses every saved SSID as a quoted
+        // string and takes down system_server on anything else.
+        private static String quoted(String ssid) {
+            return "\"" + ssid + "\"";
         }
 
         private WifiConfiguration matchingProfile(String ssid, int key) throws Exception {
