@@ -405,7 +405,7 @@ fn recovery_action(
         (UiAction::Relink, None) if muted => Ok(()),
         (UiAction::Relink, None) if relink_required => presentation.publish(failure_state(true)),
         (UiAction::Relink, _) => presentation.refresh(),
-        (UiAction::Dismiss, _) if !muted => presentation.dismiss_settings_warning(),
+        (UiAction::Dismiss, _) if !muted => presentation.dismiss(),
         _ => Ok(()),
     }
 }

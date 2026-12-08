@@ -115,6 +115,10 @@ const card = (page) =>
             qr: box(card.querySelector(".link-qr svg")),
             words: [...card.querySelectorAll(".details p")].map(box),
             buttons: [...card.querySelectorAll("button")].map(box),
+            looks: [...card.querySelectorAll("button")].map((button) => [
+                getComputedStyle(button).borderTopLeftRadius,
+                getComputedStyle(button).backgroundColor,
+            ]),
             code: code && [
                 getComputedStyle(code).fontSize,
                 getComputedStyle(code).fontWeight,
@@ -198,6 +202,10 @@ test("ChatGPT's sign-in is one side card: first its prompt, then the QR at its t
         assert.ok(tall >= 44 && tall < 64 && width >= 44, `${shown.buttons}`);
     }
     assert.equal(shown.buttons[0][1], shown.buttons[1][1]);
+    // Settings buttons: pills, Cancel secondary, Get a new code primary.
+    const [cancel, renew] = shown.looks;
+    assert.deepEqual([cancel[0], renew[0]], ["999px", "999px"]);
+    assert.notEqual(cancel[1], renew[1]);
     assert.ok(shown.fits);
     // A stale code is never left to scan: the QR, the code and the controls
     // go, and the card is as tall as what it still says.

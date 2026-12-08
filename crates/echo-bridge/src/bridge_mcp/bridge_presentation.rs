@@ -2,7 +2,7 @@
 //! A `show_emotion` face holds over ordinary activity until its deadline;
 //! what outranks it ends it (owner, 2026-12-04: "not seeing the angry face").
 use crate::Error;
-use echo_screen_contract::UiState;
+use echo_screen_contract::{Step, UiState};
 use std::sync::{Arc, Mutex};
 use tokio::{
     sync::{mpsc, watch},
@@ -52,6 +52,8 @@ impl Face {
 struct Projection {
     activity: Activity,
     settings_warning: Option<String>,
+    /// The screen dismissed a failure; retries of it stay hidden until a wake.
+    dismissed: bool,
     setup: Option<UiState>,
     overlay: Option<UiState>,
     openai: Option<UiState>,
@@ -95,6 +97,8 @@ impl Projection {
             }
             let idle = match self.run_state() {
                 UiState::Ready { .. } | UiState::Muted | UiState::Connecting | UiState::Connected => true,
+                // Without Wi-Fi a conversation cannot start: the card says why.
+                UiState::Error { relink: false, .. } => *wifi == Step::Todo,
                 UiState::Listening | UiState::Thinking | UiState::Speaking => self.muted,
                 _ => false,
             };
@@ -159,6 +163,7 @@ impl Presentation {
                     message: "Ready".into(),
                 }),
                 settings_warning: None,
+                dismissed: false,
                 setup: None,
                 overlay: None,
                 openai: None,
@@ -182,19 +187,31 @@ impl Presentation {
         self.publish_activity(Activity::Ready)
     }
 
-    pub(crate) fn dismiss_settings_warning(&self) -> Result<(), Error> {
+    /// Dismiss acknowledges the visible failure or settings warning. Retries
+    /// of a dismissed failure stay hidden until the next wake.
+    pub(crate) fn dismiss(&self) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
-        if current.activity == Activity::Ready && current.covering().is_none() && current.settings_warning.is_some() {
-            current.settings_warning = None;
-            self.show(&mut current)?;
+        if current.covering().is_some() {
+            return Ok(());
         }
-        Ok(())
+        match &current.activity {
+            Activity::State(UiState::Error { relink: false, .. }) => {
+                current.activity = Activity::Ready;
+                current.dismissed = true;
+            }
+            Activity::Ready if current.settings_warning.is_some() => current.settings_warning = None,
+            _ => return Ok(()),
+        }
+        self.show(&mut current)
     }
 
     /// Ordinary activity waits under a shown face and is revealed when the
     /// face ends; activity that outranks the face ends it at once.
     fn publish_activity(&self, activity: Activity) -> Result<(), Error> {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
+        if current.dismissed && matches!(activity, Activity::State(UiState::Error { relink: false, .. })) {
+            return Ok(());
+        }
         let held = current.face_shown();
         current.activity = activity;
         if held && current.face_shown() {
@@ -208,6 +225,7 @@ impl Presentation {
         let mut current = self.current.lock().map_err(|_| Error::Screen)?;
         current.activity = Activity::State(UiState::Listening);
         current.emotion = None;
+        current.dismissed = false;
         self.show(&mut current)
     }
 
@@ -432,3 +450,7 @@ impl Presentation {
 #[cfg(test)]
 #[path = "bridge_presentation/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bridge_presentation/dismiss_tests.rs"]
+mod dismiss_tests;

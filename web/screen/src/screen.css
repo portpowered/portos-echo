@@ -991,6 +991,8 @@ main.settings-open {
     justify-content: center;
     gap: 12px;
 }
+/* The card's buttons are Settings buttons (owner 2026-12-08): pills in the
+   secondary colour, the last one the primary action. */
 .signin-card > .controls button {
     min-width: 0;
     max-width: none;
@@ -998,4 +1000,20 @@ main.settings-open {
     margin: 0;
     padding: 8px 20px;
     font-size: 20px;
+    border: var(--portos-control-border-size) solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--color-secondary);
+    color: var(--color-secondary-foreground);
+    font-weight: var(--font-weight-semibold);
+}
+.signin-card > .controls button:last-child {
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
+}
+.signin-card > .controls button:disabled {
+    background: var(--color-muted);
+    color: var(--color-muted-foreground);
+}
+.signin-card > .controls button:focus-visible {
+    outline-color: var(--color-ring);
 }

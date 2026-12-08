@@ -2,7 +2,7 @@ use super::*;
 use std::future::Future;
 
 #[test]
-fn dismiss_only_acknowledges_the_visible_settings_warning() {
+fn dismiss_only_acknowledges_the_visible_settings_warning_or_failure() {
     let (send, mut receive) = mpsc::channel(16);
     let screen = Presentation::new(Some(send));
     let message = "Recovered settings";
@@ -26,7 +26,7 @@ fn dismiss_only_acknowledges_the_visible_settings_warning() {
     };
     for overlay in [approval, relink] {
         screen.overlay(Some(overlay.clone())).unwrap();
-        screen.dismiss_settings_warning().unwrap();
+        screen.dismiss().unwrap();
         screen.refresh().unwrap();
         assert_eq!(receive.try_recv().unwrap(), overlay);
         assert_eq!(receive.try_recv().unwrap(), overlay);
@@ -34,16 +34,8 @@ fn dismiss_only_acknowledges_the_visible_settings_warning() {
         assert_eq!(receive.try_recv().unwrap(), notice);
     }
 
-    screen.publish(notice.clone()).unwrap();
-    screen.dismiss_settings_warning().unwrap();
-    screen.refresh().unwrap();
-    assert_eq!(receive.try_recv().unwrap(), notice);
-    assert_eq!(receive.try_recv().unwrap(), notice);
-    screen.ready().unwrap();
-    assert_eq!(receive.try_recv().unwrap(), notice);
-
-    screen.dismiss_settings_warning().unwrap();
-    screen.dismiss_settings_warning().unwrap();
+    screen.dismiss().unwrap();
+    screen.dismiss().unwrap();
     screen.publish(UiState::Listening).unwrap();
     screen.ready().unwrap();
     screen.refresh().unwrap();

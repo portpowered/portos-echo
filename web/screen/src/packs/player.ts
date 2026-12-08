@@ -65,7 +65,10 @@ export function stateName(state: UiState): string {
         case "connected":
             return "wake";
         case "setup":
-            return state.chatgpt === "todo" ? "disabled" : "idle";
+            // Dead until she can talk: no ChatGPT, or no network.
+            return state.chatgpt === "todo" || state.wifi === "todo"
+                ? "disabled"
+                : "idle";
         case "open_ai_relink":
         case "open_ai_signin":
             return "disabled";
