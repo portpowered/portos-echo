@@ -106,6 +106,20 @@ fn startup(root: &Path, home: &Path) -> echo_config::EffectiveConfig {
 }
 
 async fn observe_recheck(fixture: &Fixture, admit: bool) {
+    let mut screen = start_signin(fixture).await;
+    if admit {
+        *fixture.backend.reply.lock().unwrap() = Reply::Chatgpt;
+    }
+    fixture.backend.complete_login.notify_one();
+    if admit {
+        acknowledge_fanfare(fixture).await;
+        return;
+    }
+    expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
+    assert_eq!(fixture.health().await["relink_required"], true);
+}
+
+async fn start_signin(fixture: &Fixture) -> Screen {
     let address = screen_address(&fixture.trace, 0).await;
     let mut screen = screen_stream(address).await;
     expect_relink(&mut screen, "Sign in to ChatGPT.").await;
@@ -124,16 +138,7 @@ async fn observe_recheck(fixture: &Fixture, admit: bool) {
     expect_signin(&mut screen).await;
     assert_eq!(fixture.backend.login_requests.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.health().await["relink_required"], true);
-    if admit {
-        *fixture.backend.reply.lock().unwrap() = Reply::Chatgpt;
-    }
-    fixture.backend.complete_login.notify_one();
-    if admit {
-        acknowledge_fanfare(fixture).await;
-        return;
-    }
-    expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
-    assert_eq!(fixture.health().await["relink_required"], true);
+    screen
 }
 
 async fn acknowledge_fanfare(fixture: &Fixture) {
