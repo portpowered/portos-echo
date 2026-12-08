@@ -103,6 +103,15 @@ pub(super) fn installer_failure(streams: [&str; 2], fallback: Failure) -> Failur
             ) => {
                 return Failure("a2_retirement_reboot_pending");
             }
+            Some("echo-bridge install: no stable A2 release to retain") => {
+                return Failure("a2_update_no_stable_release");
+            }
+            Some("echo-bridge install: requested version is not the stable installed release") => {
+                return Failure("a2_update_version_not_stable");
+            }
+            Some("echo-bridge install: different release has an identical executable") => {
+                return Failure("a2_update_identical_executable");
+            }
             _ => (),
         }
     }

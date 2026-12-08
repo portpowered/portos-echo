@@ -90,6 +90,11 @@ fn boot_supervision_falls_back_after_three_deadlines_and_resets() {
     );
     assert_eq!(host.journal().slot(), Slot::Previous);
 
+    // A previous release that never reports ready keeps the fallback's three
+    // tries; an update's new current still starts on a fresh journal.
+    let mut fell_back = serde_json::to_value(host.journal()).unwrap();
+    fell_back["failed_tries"] = 3.into();
+    std::fs::write(&path, serde_json::to_vec(&fell_back).unwrap()).unwrap();
     let mut promoted = Fake::new(&path, 1000);
     promoted.current = "c".repeat(64);
     supervise(&mut promoted).unwrap();
@@ -97,6 +102,7 @@ fn boot_supervision_falls_back_after_three_deadlines_and_resets() {
         promoted.starts.iter().map(|s| s.2).collect::<Vec<_>>(),
         [Slot::Current, Slot::Current]
     );
+    assert_eq!(promoted.journal().slot(), Slot::Current);
     assert_eq!(promoted.journal().failed_tries(), 0);
 }
 

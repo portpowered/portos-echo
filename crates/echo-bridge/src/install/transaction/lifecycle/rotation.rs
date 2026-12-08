@@ -37,9 +37,7 @@ pub(super) fn update(
             Err("requested version is not the stable installed release")
         };
     }
-    let Some((good, true)) = selected else {
-        return Err("no stable A2 release to retain");
-    };
+    let good = retained(selected)?;
     let good_digest = slot(files, p, good.name())?;
     if digest == current || digest == good_digest {
         return Err("different release has an identical executable");
@@ -75,6 +73,21 @@ pub(super) fn update(
     // Last, so the restarted supervisor reads the config written above.
     let _ = super::restart_boot_services(ops);
     Ok(outcome)
+}
+
+/// The slot an update keeps as the fallback. The current slot qualifies only
+/// when stable: no attempt in progress and no failed tries. The previous slot
+/// qualifies whenever boot selected it. Boot never attempts it, and an update
+/// only ever retains a release it already trusted. Its failed tries count the
+/// current release that failed and stay until the previous one reports ready
+/// again, which an older release may never do; requiring zero would refuse
+/// the very update that replaces the failed release.
+fn retained(selected: Option<(Slot, bool)>) -> Result<Slot> {
+    match selected {
+        Some((Slot::Current, true)) => Ok(Slot::Current),
+        Some((Slot::Previous, _)) => Ok(Slot::Previous),
+        _ => Err("no stable A2 release to retain"),
+    }
 }
 
 /// The installed owners on the device; a non-root test run owns everything.

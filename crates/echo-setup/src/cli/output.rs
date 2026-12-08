@@ -122,6 +122,15 @@ fn install_fix(error: &str) -> &'static str {
         "a2_update_failed" => {
             "A2 could not promote the verified release. Check device status and the installer recovery record."
         }
+        "a2_update_no_stable_release" => {
+            "The Echo is still trying its current release, so no proven release can be kept as the fallback. Nothing changed. Wait until status shows the bridge running, then run update again."
+        }
+        "a2_update_version_not_stable" => {
+            "This version is already installed but is not the stable running release, or its files differ. Nothing changed. Wait until status shows it running, or update to a newer version."
+        }
+        "a2_update_identical_executable" => {
+            "The release's executable is identical to an installed release with a different version. Nothing changed. Use a correctly built release."
+        }
         "a2_screen_signer_incompatible" => {
             "The release's screen app is signed with a different key than the installed one. Nothing changed. Use a release signed with the installed screen key."
         }

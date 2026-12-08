@@ -237,3 +237,36 @@ fn t3_a2_update_refuses_a_candidate_that_fails_the_staged_checks() {
         assert_eq!(bootable(&fixture, "previous"), release("A"), "{case}");
     }
 }
+
+/// Boot tried release B three times and fell back to A, which never reported
+/// ready again, so the journal keeps B's three tries. An update retains A and
+/// replaces B; while B is still on trial nothing is retained.
+#[test]
+fn t3_a2_update_after_boot_fallback_retains_the_previous_release() {
+    let mut fixture = two_releases();
+    stage_c1(&fixture, "0.2.2", &screen("C"));
+    for attempt in [true, false] {
+        seed_selection(fixture.root.path(), "current", attempt, 2);
+        let before = snapshot(fixture.root.path());
+        assert_eq!(
+            action(&mut fixture, UPDATE),
+            Err("no stable A2 release to retain"),
+            "{attempt}"
+        );
+        assert_eq!(snapshot(fixture.root.path()), before, "{attempt}");
+    }
+    seed_selection(fixture.root.path(), "previous", false, 3);
+    assert_eq!(public_action(&mut fixture, UPDATE, false), Ok("promoted 0.2.2".into()));
+    assert_eq!(bootable(&fixture, "current"), release("C"));
+    assert_eq!(bootable(&fixture, "previous"), release("A"));
+    assert_eq!(boot_links(&fixture), Some("previous"));
+    let files = files(fixture.root.path());
+    let receipt = transaction::active_receipt(&files).unwrap();
+    assert_eq!(receipt.current_release.as_deref(), Some("0.2.2"));
+    assert_eq!(receipt.previous_release.as_deref(), Some("0.2.0"));
+    // The journal still names B, so no slot reads as selected until the
+    // supervisor resumes and journals C as current with no tries
+    // (`boot_supervision_falls_back_after_three_deadlines_and_resets`).
+    let current = files::digest(File::open(fixture.path(format!("{START}/bin/current"))).unwrap()).unwrap();
+    assert_eq!(transaction::lifecycle::selection(&files, &current), Ok(None));
+}
