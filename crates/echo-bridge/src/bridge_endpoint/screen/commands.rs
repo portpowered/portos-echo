@@ -31,7 +31,6 @@ use futures_util::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -142,7 +141,7 @@ impl ScreenCommands {
 
     /// Wakes each time the faces the screen draws change, so the route
     /// declares them again; none headless or for a fixed set.
-    pub(super) async fn art_changes(&self) -> Option<watch::Receiver<BTreeSet<String>>> {
+    pub(super) async fn art_changes(&self) -> Option<echo_screen_server::EmoteChanges> {
         match &self.faces {
             Some(faces) => faces.art_changes().await,
             None => None,

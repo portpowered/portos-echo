@@ -261,8 +261,8 @@ async fn inspect(
     refused
 }
 
-fn session_tools() -> [Value; 3] {
-    [
+fn session_tools() -> Vec<Value> {
+    let mut tools = vec![
         json!({"name":"extend_session",
             "description":"Extend listening for this voice session within its configured bound.",
             "inputSchema":{"type":"object","properties":{"seconds":{"type":"integer","minimum":1}},
@@ -271,7 +271,9 @@ fn session_tools() -> [Value; 3] {
             "description":"End this voice session now, stopping any reply and work still in progress.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         crate::pinned_media::show_emotion_tool(),
-    ]
+    ];
+    tools.extend(crate::pinned_media::emote_tools());
+    tools
 }
 
 async fn success(root: &Path, provider: &mut Provider, identity: &str) -> Value {
@@ -283,8 +285,8 @@ async fn success(root: &Path, provider: &mut Provider, identity: &str) -> Value 
     assert_eq!(
         snapshot["models"],
         json!([
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":0},
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":1}
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote"],"outputs":0},
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote"],"outputs":1}
         ])
     );
     assert_eq!(snapshot["appends"], json!([identity]));
@@ -317,7 +319,7 @@ async fn release_refused_model(provider: &mut Provider) -> Vec<Value> {
     let ingress = released["ingress"].as_array().unwrap();
     assert!(ingress.is_empty() || ingress == &[json!("refused")]);
     vec![
-        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion"],"outputs":0});
+        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote"],"outputs":0});
         ingress.len()
     ]
 }

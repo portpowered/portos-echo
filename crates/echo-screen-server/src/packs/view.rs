@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Ordering, collections::BTreeSet, path::Path};
+use std::{cmp::Ordering, path::Path};
 
 #[derive(Clone, Serialize)]
 struct Installed {
@@ -20,11 +20,14 @@ struct Installed {
     version: String,
     manifest_url: String,
     rest_url: Option<String>,
+    /// A VRM character's model, which the page animates itself (ADR 0054).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vrm_url: Option<String>,
     #[serde(skip)]
     fingerprint: [u8; 32],
     /// The emotes the character draws; `show_emotion` skips any other name.
     #[serde(skip)]
-    emotes: BTreeSet<String>,
+    emotes: crate::emotes::PackEmotes,
 }
 
 /// Safe, versioned catalog. Entries can only be created by validating local data.
@@ -53,11 +56,11 @@ impl PackCatalog {
     }
 
     /// The emotes the active pack draws; none without an active pack.
-    pub(crate) fn emotes(&self) -> BTreeSet<String> {
+    pub(crate) fn emotes(&self) -> crate::emotes::PackEmotes {
         self.installed
             .iter()
             .find(|pack| Some(&pack.id) == self.active.as_ref())
-            .map_or_else(BTreeSet::new, |pack| pack.emotes.clone())
+            .map_or_else(Default::default, |pack| pack.emotes.clone())
     }
 
     pub(crate) fn signature(&self) -> [u8; 32] {
@@ -177,19 +180,20 @@ pub(super) fn scan(root: &Path) -> Result<PackCatalog, Error> {
                     let pack = manifest::parse(&files)?;
                     let base = format!("/screen-packs/v1/{id}/");
                     let fingerprint = catalog::fingerprint(root, &id, &files)?;
-                    let emotes = pack
-                        .character
-                        .iter()
-                        .flat_map(|c| c.emotes().map(str::to_owned))
-                        .collect();
+                    let character = pack.character.as_ref();
+                    let emotes = crate::emotes::PackEmotes {
+                        clips: character.iter().flat_map(|c| c.emotes().map(str::to_owned)).collect(),
+                        vrm: character.is_some_and(|c| c.vrm().is_some()),
+                    };
                     installed.push(Installed {
                         fingerprint,
                         emotes,
+                        vrm_url: character.and_then(|c| c.vrm()).map(|model| format!("{base}{model}")),
+                        rest_url: character.map(|c| format!("{base}{}", c.rest)),
                         id,
                         name: pack.name,
                         version: pack.version,
                         manifest_url: format!("{base}pack.json"),
-                        rest_url: pack.character.map(|character| format!("{base}{}", character.rest)),
                     });
                 }
             }
@@ -393,7 +397,7 @@ mod tests {
             std::fs::write(pack.join(file), "generated").unwrap();
         }
         install(root, "plain@1.0.0", "plain", "1.0.0");
-        let names = |selection| Vec::from_iter(scan(root).unwrap().with_selection(selection).emotes());
+        let names = |selection| Vec::from_iter(scan(root).unwrap().with_selection(selection).emotes().clips);
         assert_eq!(names(Some("faces@1.0.0")), ["angry", "happy"]);
         // A pack with no character, or no pack, draws no emote.
         assert_eq!(names(Some("plain@1.0.0")), Vec::<String>::new());

@@ -72,17 +72,22 @@ fn ready() -> UiState {
 }
 
 #[test]
-fn t3_show_emotion_spec_lists_every_face_and_bounds_the_duration() {
+fn t3_show_emotion_spec_names_any_emote_and_bounds_the_duration() {
     let spec = Faces::spec();
     assert_eq!(spec.name, "show_emotion");
     assert_eq!(
         spec.input_schema,
         json!({"type":"object","properties":{
-                "name":{"type":"string","enum":["happy","sad","angry","surprised","laughing","love",
-                    "confused","sleepy","wink","thinking"]},
+                "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
                     "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
             "required":["name"],"additionalProperties":false})
+    );
+    let names: Vec<_> = Faces::specs().map(|spec| spec.name).collect();
+    assert_eq!(names, TOOLS);
+    assert_eq!(
+        TOOLS,
+        ["show_emotion", "list_emotes", "get_emote", "save_emote", "remove_emote"]
     );
 }
 
@@ -112,6 +117,7 @@ async fn t3_show_emotion_refuses_unknown_and_malformed_calls_and_the_call_goes_o
     for (args, error) in [
         (json!({"name":"smug"}), "unknown_emotion"),
         (json!({"name":"Angry"}), "unknown_emotion"),
+        (json!({"name":""}), "unknown_emotion"),
         (json!({}), "invalid_arguments"),
         (json!({"name":7}), "invalid_arguments"),
         (json!({"name":"angry","duration_ms":1.5}), "invalid_arguments"),
@@ -121,22 +127,7 @@ async fn t3_show_emotion_refuses_unknown_and_malformed_calls_and_the_call_goes_o
     ] {
         let result = world.faces.call(&args).await;
         assert!(result.is_error, "{args}");
-        assert_eq!(result.content["error"], error, "{args}");
-        assert_eq!(
-            result.content["names"],
-            json!([
-                "happy",
-                "sad",
-                "angry",
-                "surprised",
-                "laughing",
-                "love",
-                "confused",
-                "sleepy",
-                "wink",
-                "thinking"
-            ])
-        );
+        assert_eq!(result.content, json!({ "error": error }), "{args}");
     }
     assert!(world.states.try_recv().is_err());
     assert_eq!(rows(&world.trace, "emotion.shown"), Vec::<Value>::new());
@@ -262,7 +253,7 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
         let catalog = tools.catalog().await.unwrap();
         let names: Vec<_> = catalog.tools().iter().map(|tool| tool.name.as_str()).collect();
         let mut expected = vec!["extend_session", "end_session"];
-        expected.extend(served.then_some("show_emotion"));
+        expected.extend(served.then_some(TOOLS).into_iter().flatten());
         assert_eq!(names, expected);
         let (mut runner, mut voice) = (String::from("runner"), String::from("voice"));
         tools.append_guidance(&mut runner, &mut voice);

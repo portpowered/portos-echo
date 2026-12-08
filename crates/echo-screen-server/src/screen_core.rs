@@ -5,7 +5,7 @@ use echo_contracts::secret::Secret;
 use echo_screen_contract::mouth::MouthSample;
 use echo_screen_contract::{ScreenFrame, UiState};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, watch};
 
 pub(crate) struct Client {
@@ -43,7 +43,7 @@ pub(crate) struct Core {
     pub pack_identity: PackObservation,
     /// The emotes of the active pack, observed with its identity; watchers
     /// hear each change.
-    pub pack_emotes: watch::Sender<BTreeSet<String>>,
+    pub pack_emotes: watch::Sender<crate::emotes::PackEmotes>,
     current: Option<String>,
     /// The state `current` shows, so a clock change can show it again.
     state: Option<UiState>,
@@ -66,7 +66,7 @@ impl Core {
             seq: 0,
             pack_revision: 0,
             pack_identity: PackObservation::Unobserved,
-            pack_emotes: watch::channel(BTreeSet::new()).0,
+            pack_emotes: watch::channel(crate::emotes::PackEmotes::default()).0,
             pack_publication: None,
             current: None,
             state: None,

@@ -302,6 +302,7 @@ mod tests {
         let (worker, _senders) = watcher(&root).await;
         let art = crate::EmoteArt {
             core: worker.core.clone(),
+            shelf: crate::emotes::Shelf::default(),
         };
         let (host, inbox) = mpsc::channel::<crate::SettingsRequest>(1);
         assert!(worker.files.settings.set(host.downgrade()).is_ok());
@@ -324,7 +325,7 @@ mod tests {
         }
         assert!(art.draws("happy").await);
         assert!(!art.draws("angry").await);
-        assert!(changes.has_changed().unwrap(), "a new emote wakes the watchers");
+        assert!(changes.has_changed(), "a new emote wakes the watchers");
         drop(host);
         assert_eq!(owner.await.unwrap(), 2);
     }

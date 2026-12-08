@@ -1,5 +1,5 @@
 //! Revalidate editable local data; serving consumes these exact validated bytes.
-use super::{CLIP_LIMIT, EXPANDED_LIMIT, Error, FILE_LIMIT, extension, manifest, relative};
+use super::{EXPANDED_LIMIT, Error, FILE_LIMIT, extension, file_limit, manifest, relative};
 use std::{collections::BTreeMap, fs, io::Read, path::Path};
 
 pub(super) fn read(root: &Path, id: &str) -> Result<BTreeMap<String, Vec<u8>>, Error> {
@@ -55,11 +55,7 @@ fn contents(pack: &Path) -> Result<BTreeMap<String, Vec<u8>>, Error> {
                 return Err(Error::Count);
             }
             let ext = extension(name)?;
-            let cap = if ["webm", "mp4"].contains(&ext) {
-                CLIP_LIMIT.min(remaining)
-            } else {
-                remaining
-            };
+            let cap = file_limit(ext).min(remaining);
             let bytes = regular(&path, pack, cap)?;
             remaining = remaining.checked_sub(bytes.len() as u64).ok_or(Error::Size)?;
             files.insert(name.to_owned(), bytes);

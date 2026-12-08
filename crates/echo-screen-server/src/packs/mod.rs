@@ -33,6 +33,8 @@ const MIB: u64 = 1024 * 1024;
 const EXPANDED_LIMIT: u64 = 64 * MIB;
 const TRANSFER_LIMIT: u64 = 65 * MIB;
 const CLIP_LIMIT: u64 = 8 * MIB;
+/// A VRM character's model (ADR 0054); the pack still fits `EXPANDED_LIMIT`.
+const MODEL_LIMIT: u64 = 48 * MIB;
 const FILE_LIMIT: usize = 64;
 
 /// Diagnostics deliberately omit submitted URLs, paths and parser details.
@@ -66,6 +68,8 @@ enum Error {
     Size,
     #[error("clip exceeds 8 MiB")]
     Clip,
+    #[error("model exceeds 48 MiB")]
+    Model,
     #[error("unsupported file type")]
     Type,
     #[error("invalid pack.json")]
@@ -94,10 +98,19 @@ fn relative(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The most bytes one file of this type may have, before the pack's own limit.
+fn file_limit(ext: &str) -> u64 {
+    match ext {
+        "webm" | "mp4" => CLIP_LIMIT,
+        "vrm" => MODEL_LIMIT,
+        _ => EXPANDED_LIMIT,
+    }
+}
+
 fn extension(path: &str) -> Result<&str, Error> {
     let ext = path.rsplit_once('.').map(|(_, ext)| ext).ok_or(Error::Type)?;
     match ext {
-        "json" | "css" | "png" | "webp" | "webm" | "mp4" => Ok(ext),
+        "json" | "css" | "png" | "webp" | "webm" | "mp4" | "vrm" => Ok(ext),
         _ => Err(Error::Type),
     }
 }

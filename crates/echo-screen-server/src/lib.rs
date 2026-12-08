@@ -2,6 +2,7 @@
 mod camera;
 #[path = "caption/screen_caption.rs"]
 mod caption;
+mod emotes;
 mod packs;
 mod screen_assets;
 mod screen_core;
@@ -19,6 +20,11 @@ pub use camera::{
     StreamRequest as CameraStreamRequest,
 };
 pub use caption::{CaptionSender, CaptionSent};
+pub use emotes::{
+    BUILTIN_NAMES as BUILTIN_EMOTES, Emote, EmoteArt, EmoteChanges, EmoteLibrary, Found as EmoteFound,
+    KEPT_VERSIONS as EMOTE_VERSIONS, LibraryError as EmoteError, MAX_EMOTES, Refusal as EmoteRefusal,
+    Skipped as EmoteSkipped, Summary as EmoteSummary, Written as EmoteWritten, rules as emote_rules,
+};
 pub use packs::PackSettings;
 pub use packs::view::{DEFAULT as DEFAULT_PACK, PackCatalog};
 pub use screen_http::stage::{EmotePart, LAYERS_MAX, StageEvent, StageLayer, StageLook, StageReport};
@@ -72,25 +78,7 @@ pub struct ScreenServer {
     downloads_started: bool,
     pack_files: Arc<packs::Files>,
     camera: Option<Camera>,
-}
-
-/// The emotes of the active pack, as a page last loaded the catalog. Nothing
-/// is drawn before a page loads it, or while no pack is active.
-#[derive(Clone)]
-pub struct EmoteArt {
-    core: Arc<Mutex<Core>>,
-}
-
-impl EmoteArt {
-    /// Whether the active pack has a clip for this emote.
-    pub async fn draws(&self, name: &str) -> bool {
-        self.core.lock().await.pack_emotes.borrow().contains(name)
-    }
-
-    /// Wakes each time the emotes the active pack draws change.
-    pub async fn changes(&self) -> tokio::sync::watch::Receiver<std::collections::BTreeSet<String>> {
-        self.core.lock().await.pack_emotes.subscribe()
-    }
+    emotes: emotes::Shelf,
 }
 
 /// Safe completion for one configured background download. No input URL or path.
@@ -176,7 +164,16 @@ impl ScreenServer {
     pub fn emotes(&self) -> EmoteArt {
         EmoteArt {
             core: self.core.clone(),
+            shelf: self.emotes.clone(),
         }
+    }
+
+    /// Open the emote library under `<home>/emotes` (ADR 0054) once, and
+    /// report the files it skipped as invalid. Until then a VRM pack draws
+    /// only the built-ins and nothing can be saved.
+    #[must_use]
+    pub fn open_emotes(&self, home: &std::path::Path) -> Vec<EmoteSkipped> {
+        self.emotes.open(&home.join("emotes"))
     }
 
     /// Acknowledge states admitted before this call through the existing pump.
@@ -336,6 +333,7 @@ pub async fn serve_with_wifi(
     let (drain, drain_rx) = watch::channel(None);
     let pack_files = Arc::new(packs::Files::default());
     let camera = enable_camera.then(Camera::default);
+    let emotes = emotes::Shelf::default();
     if let Some(host) = &settings {
         let _ = pack_files.settings.set(host.downgrade());
     }
@@ -352,6 +350,7 @@ pub async fn serve_with_wifi(
         packs: pack_files.clone(),
         camera: camera.clone(),
         wifi,
+        emotes: emotes.clone(),
     });
     let listener_task = tokio::spawn(screen_listener::run(listener, app, stop_rx, drain_rx));
     let (publication_requests, requests) = mpsc::channel(32);
@@ -370,6 +369,7 @@ pub async fn serve_with_wifi(
         downloads_started: false,
         pack_files,
         camera,
+        emotes,
     })
 }
 
@@ -406,6 +406,7 @@ mod tests {
                 downloads_started: false,
                 pack_files: Arc::default(),
                 camera: None,
+                emotes: emotes::Shelf::default(),
             },
             requests,
         )

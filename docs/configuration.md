@@ -299,18 +299,23 @@ runner prompt, settings, and tool declarations. An oversized selection reports `
 ### Faces
 
 When the bridge serves the screen (`[screen]` is configured), the delegated runner is offered
-`show_emotion`. It has no settings. It takes a required `name`, which must be one of `happy`, `sad`,
-`angry`, `surprised`, `laughing`, `love`, `confused`, `sleepy`, `wink` or `thinking`. It also takes an optional
+`show_emotion` and the emote library tools `list_emotes`, `get_emote`, `save_emote` and `remove_emote`
+([emotes the agent writes](emotes.md)). They have no settings; the library lives under `<home>/emotes`.
+`show_emotion` takes a required `name`: one of the built-ins `happy`, `sad`, `angry`, `surprised`,
+`laughing`, `love`, `confused`, `sleepy`, `wink` or `thinking`, a saved emote, or an emote clip of the active
+pack. It also takes an optional
 `duration_ms`, which defaults to 4000 and is clamped to 500–8000. The active pack's emote of that name
 plays to its peak and holds it for the whole duration, then plays back to rest. Speaking, thinking and
 the other states the call moves through wait under the face, and the latest one shows when it ends. Mute,
 OpenAI recovery, a card, an error, an approval, a setup screen or a fresh wake ends the face at once. There
-are no text faces. When the active pack has no emote of that
-name, or no page has loaded a pack yet, the screen keeps the pack's normal face. The result is then
+are no text faces. A VRM pack plays every built-in and saved emote; a clip pack plays only its own clips.
+When the active pack cannot draw the name, or no page has loaded a pack yet, the screen keeps the pack's
+normal face. The result is then
 `{"skipped": name, "reason": "no_art"}`. While the screen is muted or a card is up, it is the same with
 `"reason": "screen_busy"`. A skip is not an error, so the call goes on.
 
-An unknown name or a malformed call returns an error result listing the names. The call goes on. Each shown
+A name known nowhere (`unknown_emotion`) or a malformed call returns an error result; the runner reads the
+names with `list_emotes`. The call goes on. Each shown
 face writes one `emotion.shown` trace row carrying `name`, the `duration_ms` it shows for, and the
 `requested_ms` the call asked for (null when it named none and got the default). Each skipped face writes one
 `emotion.skipped` row carrying only `name` and `reason`. What the page then puts on screen is in the
@@ -318,7 +323,9 @@ face writes one `emotion.shown` trace row carrying `name`, the `duration_ms` it 
 pinned app server, so it asks the runner for a face by handing off. Both prompts get short guidance from
 the bridge, not from the prompt files: use faces sparingly, only when the tone calls for one, and never in
 place of speaking. The voice keeps how long the user asked for in its hand-off, and the runner passes it as
-`duration_ms`. A headless bridge offers no faces.
+`duration_ms`. Saving, removing and refusing an emote write `emote.saved`, `emote.removed` and
+`emote.refused` rows, and a library file skipped at startup writes `emote.load_skipped` (see
+[emotes](emotes.md#the-agents-tools)). A headless bridge offers no faces.
 
 While the runner works on a handed-off request, the screen shows the active pack's `thinking` state
 (owner, 2026-12-04). It is the existing Thinking presentation, not a separate face. The page draws it only

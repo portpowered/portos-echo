@@ -154,6 +154,13 @@ impl Screen {
         let Some(server) = self.server.as_mut().and_then(Arc::get_mut) else {
             return;
         };
+        // The emote library lives under the same home (ADR 0054); a file that
+        // fails validation is skipped, never served, and traced here.
+        for skipped in server.open_emotes(&home.dir) {
+            let fields = serde_json::json!({"name": skipped.name, "version": skipped.version,
+                "field": skipped.field, "reason": skipped.reason});
+            let _ = trace.clone().record("emote.load_skipped", None, fields);
+        }
         let pins = config
             .screen
             .packs

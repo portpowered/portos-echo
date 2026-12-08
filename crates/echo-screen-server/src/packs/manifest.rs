@@ -69,6 +69,8 @@ struct Point {
 #[serde(deny_unknown_fields)]
 pub(super) struct Character {
     pub rest: String,
+    /// A VRM model the page animates itself (ADR 0054); it carries no clips.
+    vrm: Option<String>,
     #[serde(default)]
     states: BTreeMap<String, StateClip>,
     #[serde(default)]
@@ -235,8 +237,23 @@ impl Character {
         self.emotes.keys().map(String::as_str)
     }
 
+    /// The VRM model's path, when the page animates the character itself.
+    pub(super) fn vrm(&self) -> Option<&str> {
+        self.vrm.as_deref()
+    }
+
     fn validate(&self, files: &Files) -> Result<(), Error> {
         file(files, &self.rest, &["png", "webp"])?;
+        if let Some(model) = &self.vrm {
+            // The page animates a VRM character: no clip or mouth still applies.
+            if !self.states.is_empty() || !self.emotes.is_empty() || self.mouth.is_some() {
+                return Err(Error::Manifest);
+            }
+            file(files, model, &["vrm"])?;
+            if !files.get(model).is_some_and(|bytes| bytes.starts_with(b"glTF")) {
+                return Err(Error::Reference);
+            }
+        }
         for (state, clips) in &self.states {
             if ![
                 "idle",
@@ -361,6 +378,49 @@ mod tests {
             let states = json!({"rest":"rest.png","states":{"idle":state}});
             assert_eq!(character(&states), Err(Error::Manifest), "{state}");
         }
+    }
+
+    #[test]
+    fn pack_manifest_vrm_character_needs_a_gltf_model_and_no_clips() {
+        let model = |bytes: &[u8], character: Value| {
+            let pack = json!({"format":1,"name":"template","version":"0.1.0","character":character});
+            let files = Files::from([
+                ("pack.json".into(), serde_json::to_vec(&pack).unwrap()),
+                ("rest.png".into(), vec![1]),
+                ("face.webm".into(), vec![3]),
+                ("model.vrm".into(), bytes.to_vec()),
+            ]);
+            parse(&files).map(|pack| pack.character.unwrap().vrm().map(str::to_owned))
+        };
+        let vrm = json!({"rest":"rest.png","vrm":"model.vrm"});
+        assert_eq!(model(b"glTF   ", vrm.clone()), Ok(Some("model.vrm".into())));
+        for bytes in [&b"PK"[..], b"", b"gltf"] {
+            assert_eq!(model(bytes, vrm.clone()), Err(Error::Reference), "{bytes:?}");
+        }
+        let clip = json!({"webm":"face.webm","mode":"once"});
+        for (field, value) in [
+            ("states", json!({"idle":{"clip":clip}})),
+            ("emotes", json!({"happy":clip})),
+            (
+                "mouth",
+                json!({"closed":"rest.png","half":"rest.png","open":"rest.png"}),
+            ),
+        ] {
+            let mut character = vrm.clone();
+            character[field] = value;
+            assert_eq!(model(b"glTF", character), Err(Error::Manifest), "{field}");
+        }
+        for (path, error) in [
+            ("face.webm", Error::Reference),
+            ("absent.vrm", Error::Reference),
+            ("../model.vrm", Error::Path),
+        ] {
+            let character = json!({"rest":"rest.png","vrm":path});
+            assert_eq!(model(b"glTF", character), Err(error), "{path}");
+        }
+        // The rest still stays required; without a model the character plays clips.
+        assert_eq!(model(b"glTF", json!({"vrm":"model.vrm"})), Err(Error::Manifest));
+        assert_eq!(model(b"glTF", json!({"rest":"rest.png"})), Ok(None));
     }
 
     #[test]

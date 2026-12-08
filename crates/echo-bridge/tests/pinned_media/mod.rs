@@ -293,10 +293,20 @@ fn show_emotion_tool() -> Value {
     json!({"name":"show_emotion",
         "description":"Make a face on the Echo's screen for a moment, then the face returns. Use it sparingly, when the tone calls for it, and never instead of an answer.",
         "inputSchema":{"type":"object","properties":{
-            "name":{"type":"string","enum":["happy","sad","angry","surprised","laughing","love","confused","sleepy","wink","thinking"]},
+            "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
             "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
                 "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
             "required":["name"],"additionalProperties":false}})
+}
+
+/// The runner's emote library tools, offered after `show_emotion` (ADR 0054).
+fn emote_tools() -> [Value; 4] {
+    [
+        json!({"name":"list_emotes","description":"List the emotes show_emotion can play, with what each looks like, and the rules a saved emote follows. `drawable` says whether the screen plays library emotes now; `clips` are the active pack's own faces.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"name":"get_emote","description":"Read an emote's definition, to change it. Version 0 is a built-in's own.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The emote's name, as list_emotes gives it."},"version":{"type":"integer","description":"Default: the current version."}},"required":["name"],"additionalProperties":false}}),
+        json!({"name":"save_emote","description":"Save an emote, a short movement of the screen character that show_emotion plays, as its name's next version; a built-in name overrides the built-in. Bones rotate [x, y, z] degrees from a T-pose with the arms straight out: head x > 0 nods down, y > 0 turns to her left, z > 0 tilts to her right shoulder; spine x > 0 leans forward; leftUpperArm z -70 and rightUpperArm z 70 put the arms at her sides; leftLowerArm y < 0 and rightLowerArm y > 0 bend the elbows. A keyframe with only t_ms returns to her own pose. list_emotes gives the rules; a refusal names the field and the reason.","inputSchema":{"type":"object","properties":{"emote":{"type":"object","description":"The definition: format, name, description, duration_ms, loop and keyframes.","properties":{}}},"required":["emote"],"additionalProperties":false}}),
+        json!({"name":"remove_emote","description":"Remove a saved emote and all its versions. Removing a saved built-in name brings the built-in back.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"The emote's name, as list_emotes gives it."}},"required":["name"],"additionalProperties":false}}),
+    ]
 }
 
 mod startup;
