@@ -279,6 +279,7 @@ fn pack_install_rejects_links_devices_fifo_and_parser_extensions() {
 #[test]
 fn pack_install_rejects_clip_size_expanded_size_count_duplicates_and_types() {
     refused(&hostile(b"idle.webm", b'0', CLIP_LIMIT + 1), Error::Clip);
+    refused(&hostile(b"model.vrm", b'0', MODEL_LIMIT + 1), Error::Model);
     refused(&hostile(b"rest.png", b'0', EXPANDED_LIMIT + 1), Error::Size);
     let files: Vec<_> = (0..65).map(|n| (format!("{n}.png"), vec![])).collect();
     let refs: Vec<_> = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();

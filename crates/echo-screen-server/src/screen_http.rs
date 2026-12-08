@@ -34,6 +34,7 @@ pub(super) struct HttpState {
     pub(crate) settings: Option<mpsc::Sender<SettingsRequest>>,
     pub(crate) camera: Option<crate::Camera>,
     pub(crate) wifi: Option<crate::WifiRelay>,
+    pub(crate) emotes: crate::emotes::Shelf,
 }
 
 pub(crate) fn router(state: HttpState) -> Router {
@@ -68,6 +69,8 @@ pub(crate) fn router(state: HttpState) -> Router {
             get(settings_http::openai_v2).post(settings_http::openai_operation_v2),
         )
         .route("/settings/v2/openai/api-key", post(settings_http::openai_api_key_v2))
+        .route("/emotes/v1", get(crate::emotes::http::list))
+        .route("/emotes/v1/{name}", get(crate::emotes::http::get))
         .route("/screen-packs/v1", get(crate::packs::view::snapshot))
         .route("/screen-packs/v1/install", post(crate::packs::jobs::install))
         .route("/screen-packs/v1/selection", post(crate::packs::view::selection))
@@ -266,6 +269,7 @@ mod tests {
             build: "synthetic".into(),
             settings: None,
             wifi: None,
+            emotes: crate::emotes::Shelf::default(),
             packs: Arc::default(),
             camera: None,
         };
@@ -330,6 +334,7 @@ mod tests {
             packs: Arc::default(),
             camera: None,
             wifi: None,
+            emotes: crate::emotes::Shelf::default(),
         };
         let request = Request::builder()
             .uri("/events?token=synthetic-screen-pair")
@@ -371,6 +376,7 @@ mod tests {
                 packs: Arc::default(),
                 camera: None,
                 wifi: None,
+                emotes: crate::emotes::Shelf::default(),
             };
             let request = Request::builder()
                 .uri("/events?token=synthetic-screen-pair")

@@ -142,6 +142,7 @@ fn reason(error: Error) -> &'static str {
         Error::Count => "file_count_limit",
         Error::Size | Error::Transfer => "expanded_size_limit",
         Error::Clip => "clip_size_limit",
+        Error::Model => "model_size_limit",
         Error::Manifest | Error::Reference | Error::Type | Error::Archive => "invalid_manifest",
         Error::Css => "unsafe_css",
         Error::Storage | Error::Conflict | Error::Cancelled => "install_failed",

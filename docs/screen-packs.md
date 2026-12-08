@@ -85,9 +85,9 @@ or extracted writes. The compressed download is a temporary file, removed after 
 Installation refuses absolute paths, empty/dot/dotdot components, backslashes,
 links, devices, FIFOs, GNU/PAX extensions, sparse entries and duplicate names.
 Limits are 65 MiB compressed, 64 MiB expanded regular-file payload, 64 files
-including `pack.json`, and 8 MiB per WebM/MP4 clip. Tar headers and padding have
-their own bounded decoding budget. Only json/css/png/webp/webm/mp4 files are
-accepted. Validation stages files under `screens` before an atomic directory
+including `pack.json`, 8 MiB per WebM/MP4 clip and 48 MiB for a VRM model. Tar headers and
+padding have their own bounded decoding budget. Only json/css/png/webp/webm/mp4/vrm files are
+accepted; a model over its limit fails as `model_size_limit`. Validation stages files under `screens` before an atomic directory
 rename to `<home>/screens/<name>@<version>/`; an existing conflicting identity is
 retained. Paired installation is available from the settings panel.
 Omitting selection uses the newest installed `default`, then the newest legacy `template`, then the built-in look.
@@ -144,7 +144,7 @@ catalog and selection reads wait in FIFO order for one foreground disk reader pe
 outside the async executor. The existing 128 HTTP/1 connection limit bounds
 waiting handlers; no extra reader or retry is created. Disconnect/shutdown
 cancels pending admission, and drain refuses queued work. Only
-json/css/png/webp/webm/mp4 are served, with exact MIME types and
+json/css/png/webp/webm/mp4/vrm are served (a `.vrm` model as `model/gltf-binary`), with exact MIME types and
 `nosniff`, `no-store`, `no-referrer` headers. Single byte ranges support explicit
 start/end, open end and suffix forms; malformed, multiple or unsatisfiable
 ranges return 416 with `Content-Range: bytes */<total>`.
@@ -170,7 +170,18 @@ clip its face holds, a number of at least 0. Only emotes take it; a state, `ente
 "emotes": {"angry": {"webm": "face-angry.webm", "mode": "once", "peak": 0.9}}
 ```
 
-A character may carry a `mouth` set for [lip sync](#lip-sync): PNG/WebP stills
+A character may instead be a VRM model that the page animates itself
+([ADR 0054](adr/0054-vrm-character-agent-emotes.md)): `vrm` names an in-pack `.vrm` file of at most
+48 MiB that starts with the glTF binary magic (`glTF`). It still needs its `rest` still, which shows
+while the model loads, and it takes no `states`, `emotes` or `mouth`: the model plays the states and
+every [emote the agent writes](emotes.md), and its own blend shapes move the mouth. A VRM character
+with any of those is refused.
+
+```json
+"character": {"rest": "rest.png", "vrm": "character.vrm"}
+```
+
+A clip character may carry a `mouth` set for [lip sync](#lip-sync): PNG/WebP stills
 `closed`, `half` and `open`, all three required, and any of the optional vowel
 stills `a`, `i`, `u`, `e`, `o`. Each still is the whole character at the size of
 the clips, with only the mouth different. Unknown keys are refused. A pack
@@ -238,8 +249,8 @@ the older strict settings parser, remove the root `screen_pack` key.
 `GET /screen-packs/v1?token=<pairing-token>` lists only validated packs. Hidden
 staging directories and digest metadata are omitted. Bad manifests, mismatched
 directory identities, unsafe files and missing references are omitted too.
-Entries contain `id`, `name`, `version`, `manifest_url` and `rest_url`; URLs are
-relative to the screen server and contain no token. Append the pairing token
+Entries contain `id`, `name`, `version`, `manifest_url` and `rest_url`, and `vrm_url` for a VRM
+character; URLs are relative to the screen server and contain no token. Append the pairing token
 when requesting a manifest or preview. A layout-only pack has `rest_url: null`.
 
 The snapshot's `active` is resolved from the existing settings owner's accepted

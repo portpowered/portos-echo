@@ -192,6 +192,17 @@ fn mime(file: &str) -> &'static str {
         Ok("webp") => "image/webp",
         Ok("webm") => "video/webm",
         Ok("mp4") => "video/mp4",
+        Ok("vrm") => "model/gltf-binary",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pack_files_serve_a_vrm_model_as_binary_gltf() {
+        assert_eq!(super::mime("character/model.vrm"), "model/gltf-binary");
+        assert_eq!(super::mime("idle.webm"), "video/webm");
+        assert_eq!(super::mime("model.glb"), "application/octet-stream");
     }
 }

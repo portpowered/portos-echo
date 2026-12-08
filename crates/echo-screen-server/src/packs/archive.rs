@@ -1,4 +1,4 @@
-use super::{CLIP_LIMIT, EXPANDED_LIMIT, Error, FILE_LIMIT, MIB, TRANSFER_LIMIT, extension, manifest, relative};
+use super::{EXPANDED_LIMIT, Error, FILE_LIMIT, MIB, TRANSFER_LIMIT, extension, file_limit, manifest, relative};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use std::{
@@ -116,8 +116,12 @@ fn contents(reader: &mut impl Read, cancelled: &AtomicBool) -> Result<BTreeMap<S
             return Err(Error::Count);
         }
         let size = entry.size();
-        if ["webm", "mp4"].contains(&ext) && size > CLIP_LIMIT {
-            return Err(Error::Clip);
+        if size > file_limit(ext) {
+            return Err(match ext {
+                "vrm" => Error::Model,
+                "webm" | "mp4" => Error::Clip,
+                _ => Error::Size,
+            });
         }
         total = total.checked_add(size).ok_or(Error::Size)?;
         if total > EXPANDED_LIMIT {
