@@ -19,6 +19,7 @@ status: active; documentation index
 
 - [Program plan](program/plan.md)
 - [Screen-pack configuration and authoring](screen-packs.md)
+- [Emotes the agent writes (VRM characters)](emotes.md)
 - [Standing rules](program/rules.md)
 - [Coordinator and factory](program/coordinator.md)
 - [Measured baselines](program/baselines.md)
@@ -130,6 +131,7 @@ Add each new tracked documentation page to this index in the same change.
 - [QR codes on the screen page with qrcode-generator](adr/0051-screen-qr-generator.md)
 - [Codex Cloud tasks through codex-cloud-tasks-client](adr/0052-codex-cloud-tasks-client.md)
 - [Realtime API (v2) calls through the embedded Codex app server](adr/0053-realtime-v2-call-protocol.md)
+- [A live VRM character whose emotes the agent writes](adr/0054-vrm-character-agent-emotes.md)
 - [Maintained WebView screen client](adr/0023-echo-screen.md)
 - [Bridge audio orchestration](adr/0024-echo-bridge.md)
 

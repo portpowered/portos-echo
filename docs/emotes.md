@@ -1,0 +1,199 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 8
+status: accepted
+---
+
+# Emotes the agent writes
+
+A VRM screen character plays emotes. An emote is a short movement: a wave, a shrug, a laugh. Each emote is a small
+JSON definition, not a video clip, so the agent can make new ones and change them while the Echo runs. Its
+repertoire grows over time: what it saves today it can show next week, and refine when the user says so.
+
+This page describes the format, the library, the tools and the page's player.
+[ADR 0054](adr/0054-vrm-character-agent-emotes.md) records the decision. For VRM packs in general, see
+[screen packs](screen-packs.md).
+
+## How it fits together
+
+```text
+runner (Codex)                 echo-bridge                       echo-screen-server            screen page
+──────────────                 ───────────                       ──────────────────            ───────────
+save_emote {emote}  ──────▶  voice tool ──▶ EmoteLibrary.save ──▶ validate, write version ─┐
+                                                                                            │  <home>/emotes/
+show_emotion {name} ──────▶  Faces.call ──▶ presentation ──▶ UiState::Emotion{name} ──SSE──▶ page
+                                                                                            │      │
+                                            GET /emotes/v1/{name} ◀──────────────────────────┘      │
+                                                                       definition ────────▶ emote player
+                                                                                             (VRM runtime)
+```
+
+1. The agent calls `save_emote` with a definition. The screen server validates it and writes it as the emote's next
+   version.
+2. The agent calls `show_emotion` with the emote's name. The bridge projects `UiState::Emotion { name }` for the
+   duration, as it does today.
+3. A page whose active pack is VRM fetches `/emotes/v1/{name}` when the emotion frame arrives. It plays the current
+   definition over the character's state pose, then eases back.
+
+Clip packs are unchanged: they draw only their own `emotes` clips, and a library emote is skipped there with
+`no_art`.
+
+## The emote format
+
+```json
+{
+  "format": 1,
+  "name": "shrug",
+  "description": "Palms up and shoulders raised: I don't know.",
+  "duration_ms": 1800,
+  "loop": false,
+  "keyframes": [
+    { "t_ms": 0 },
+    {
+      "t_ms": 500,
+      "ease": "out",
+      "bones": {
+        "leftUpperArm": [0, 0, -55],
+        "rightUpperArm": [0, 0, 55],
+        "leftLowerArm": [0, -70, 0],
+        "rightLowerArm": [0, 70, 0],
+        "head": [0, 0, 8]
+      },
+      "expressions": { "surprised": 0.3 },
+      "hands": { "left": "open", "right": "open" }
+    },
+    { "t_ms": 1300, "bones": { "head": [0, 0, -8] } },
+    { "t_ms": 1800 }
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `format` | `1`. |
+| `name` | `^[a-z][a-z0-9_]{0,31}$`. A built-in name overrides the built-in. |
+| `description` | 1–200 characters: what it looks like and when to use it. The agent reads it back in `list_emotes`. |
+| `duration_ms` | 300–8000: the length of one pass. |
+| `loop` | Optional, default `false`. When the show lasts longer than one pass, `true` repeats it and `false` holds the last keyframe. |
+| `keyframes` | 2–32 keyframes. The `t_ms` values rise strictly, the first is `0` and the last equals `duration_ms`. |
+
+Each keyframe:
+
+| Field | Rule |
+| --- | --- |
+| `t_ms` | Its time in the pass. |
+| `ease` | Optional, default `inOut`. How the motion eases into this keyframe from the one before: `linear`, `in`, `out` or `inOut`. |
+| `bones` | Optional. Humanoid bone name → `[x, y, z]` rotation in degrees (see below). |
+| `expressions` | Optional. Expression name → weight from 0 to 1. Names: `happy`, `angry`, `sad`, `relaxed`, `surprised`, `aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`. |
+| `look` | Optional. `{ "yaw": -40…40, "pitch": -30…30 }` in degrees: where the eyes look, to the character's left when `yaw` > 0 and up when `pitch` > 0. |
+| `hands` | Optional. `{ "left"?: shape, "right"?: shape }` with shape `relaxed`, `open`, `fist`, `point`, `peace` or `thumbs_up`. |
+
+**Channels are independent.** Each bone, expression, `look` and hand is its own track. A keyframe that leaves a
+channel out does not stop it: the track runs between the keyframes that name it, and holds its first and last
+values outside them. Hands switch shape at their keyframe and blend over 150 ms. A keyframe with nothing but `t_ms`
+returns every channel to the character's own state pose, so `{ "t_ms": 0 }` is "start from wherever she is".
+
+**Bones.** The allowed bones and the limit on every component, in degrees:
+
+| Bones | Limit |
+| --- | --- |
+| `hips` | ±30 |
+| `spine`, `chest`, `upperChest` | ±45 |
+| `neck`, `head` | ±80 |
+| `leftShoulder`, `rightShoulder` | ±45 |
+| `leftUpperArm`, `rightUpperArm`, `leftLowerArm`, `rightLowerArm` | ±180 |
+| `leftHand`, `rightHand` | ±90 |
+
+Legs are left out on purpose: the stage frames the upper body.
+
+**Rotations** are local Euler angles, applied in the order XYZ, on three-vrm's normalized humanoid bones. Their
+zero is the model's T-pose: the character faces the viewer (+Z) with her arms straight out to her sides. With her
+left on the viewer's right:
+
+| Rotation | Effect |
+| --- | --- |
+| `head` / `neck` x > 0 | Nods down. |
+| `head` / `neck` y > 0 | Turns to her left. |
+| `head` / `neck` z > 0 | Tilts toward her right shoulder. |
+| `spine` / `chest` x > 0 | Leans forward. |
+| `leftUpperArm` z < 0 | Lowers the left arm from the T-pose; about −70 is at her side. |
+| `rightUpperArm` z > 0 | Lowers the right arm; about +70 is at her side. |
+| `leftUpperArm` z > 0, `rightUpperArm` z < 0 | Raises the arm above shoulder height. |
+| `leftUpperArm` y < 0, `rightUpperArm` y > 0 | Swings the arm forward. |
+| `leftLowerArm` y < 0, `rightLowerArm` y > 0 | Bends the elbow forward. |
+
+The page runtime's tests pin each row of this table, so the agent can trust it.
+
+**Playing.** A show blends the emote in over 200 ms and out over the last 300 ms of the show's duration
+(`show_emotion`'s `duration_ms`, 500–8000, default 4000). Bones the emote names replace the state pose's rotation for
+those bones. Breathing and spring bones go on. While the voice speaks, lip sync owns `aa`, `ih`, `ou`, `ee` and
+`oh`, and the emote's weights for them are ignored. A blink is skipped while an emote sets `blink`.
+
+## The library
+
+The screen server owns the library under the bridge home:
+
+```text
+<home>/emotes/<name>/<version>.json      version 1, 2, 3, …; the highest is current
+```
+
+- At most 64 emotes. Each keeps its last 10 versions; the oldest is deleted when an 11th is saved.
+- A definition is at most 16 KiB. Writes are atomic (a temporary file and a rename), so a restart never sees half a
+  file.
+- The ten names `show_emotion` always had (`happy`, `sad`, `angry`, `surprised`, `laughing`, `love`, `confused`,
+  `sleepy`, `wink`, `thinking`) ship as built-in definitions compiled into the bridge. A saved emote with one of
+  those names overrides the built-in. Removing it brings the built-in back; a built-in itself cannot be removed.
+- A file that fails validation at load is skipped and traced, never served.
+
+The page reads it at:
+
+| Route | Answer |
+| --- | --- |
+| `GET /emotes/v1` | `{"emotes":[{"name","description","version","builtin"}]}`, current versions only. |
+| `GET /emotes/v1/{name}` | The current definition plus `"version"`; 404 for an unknown name. |
+
+Both need the screen's paired URL, like every other route.
+
+## The agent's tools
+
+The runner gets these tools when a screen is served.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `list_emotes` | none | `{"emotes":[{name, description, version, builtin, overridden}], "drawable": bool}`. `drawable` says whether the active pack draws library emotes now, that is, whether it is VRM. |
+| `get_emote` | `name`, optional `version` | `{"emote": definition, "version": n, "versions": [n, …]}`. |
+| `save_emote` | `emote`: a definition | `{"saved": name, "version": n, "created": bool}`. A refusal is a tool error, `{"error":"invalid_emote","field":"keyframes[2].bones.head[0]","reason":"out_of_range"}`. It names the field and never echoes the value back. |
+| `remove_emote` | `name` | `{"removed": name, "builtin_restored": bool}`. |
+| `show_emotion` | `name`, optional `duration_ms` | As before, but `name` may be any emote the screen draws, not only the ten. A name the library has but the pack cannot draw is skipped with `no_art`. A name known nowhere fails with `unknown_emotion`. |
+
+Trace rows:
+
+- `emote.saved`: `{name, version, created, keyframes}`;
+- `emote.removed`: `{name, builtin_restored}`;
+- `emote.refused`: `{field, reason}`.
+
+As before, `show_emotion` writes `emotion.shown`, `emotion.skipped` and `emotion.cleared`.
+
+## How the agent uses it
+
+The runner's face guidance (`RUNNER_EMOTION_GUIDANCE`) adds:
+
+- When asked for a face or a gesture and no listed emote fits, write a new one with `save_emote`, then show it. Give
+  it a plain name and a description that says when to use it.
+- When the user comments on an emote ("slower", "wave higher", "less angry"), call `get_emote`, change only what was
+  asked, save it and show it again.
+- Do not make near-copies: prefer changing an existing emote to adding a second one that does the same thing.
+
+The Live voice still has no function tools, so a request like "make up a dance" reaches the runner as a hand-off.
+
+## Testing it
+
+- **Device-free.** Rust tests cover validation (every rule above, with the refused field) and the library on disk
+  (versions, the cap of 10, atomic writes, built-in override and restore). They also cover the tools' results and
+  trace rows, and `show_emotion` drawing a library name only under a VRM pack. The page's tests sample definitions
+  at fixed times with a fake clock: easing, channel holds, loop and hold, blend in and out. They also check the
+  rotation table against a generated test model.
+- **On the Echo** (a VRM pack pushed locally): ask the agent to make up a new emote and show it, then ask it to
+  change one thing about it. The trace must show `emote.saved` version 1, `emotion.shown`, `emote.saved` version 2
+  and `emotion.shown`, and the Ring camera must see the movement change.
