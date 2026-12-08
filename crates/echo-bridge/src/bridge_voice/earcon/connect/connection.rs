@@ -51,7 +51,7 @@ pub(crate) fn paired(trace: Option<&Trace>) {
 }
 
 fn request(runtime: &Runtime) {
-    if !runtime.idle.borrow().as_ref().is_some_and(|c| c.start().is_ok()) {
+    if runtime.idle.borrow().as_ref().is_none_or(|c| c.start().is_err()) {
         skipped("speaker_unavailable");
     }
 }

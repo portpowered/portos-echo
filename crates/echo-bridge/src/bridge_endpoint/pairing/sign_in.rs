@@ -142,18 +142,13 @@ pub(super) async fn linked_owner(
     }
 }
 
-pub(super) fn endpoint_api(config: &echo_config::BridgeConfig) -> Option<String> {
-    if let Some(api) = &config.portos_endpoint.api_base {
-        return Some(api.clone());
+/// A usable grant can already exist before a fresh installation. Only the committed
+/// exchange tells us whether this endpoint has just been paired for the first time.
+pub(super) fn exchanged(trace: Option<&crate::bridge_trace::Trace>, attempts: u32, existing_link: bool) {
+    note(trace, "endpoint.exchanged", serde_json::json!({ "attempts": attempts }));
+    if !existing_link {
+        crate::bridge_voice::connection::paired(trace);
     }
-    // This is the same first server that supplies the configured Port OS grant.
-    let server = config
-        .mcp
-        .server
-        .first()
-        .filter(|server| server.auth == echo_config::McpAuth::PortosDeviceCode)?;
-    let resource = reqwest::Url::parse(&server.url).ok()?;
-    (resource.scheme() == "https").then(|| resource.origin().ascii_serialization())
 }
 
 #[cfg(test)]

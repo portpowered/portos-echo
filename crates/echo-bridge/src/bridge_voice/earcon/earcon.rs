@@ -129,11 +129,15 @@ pub(super) async fn idle() -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) async fn failed() {
-    if let Some(context) = current() {
-        context.until(|state| state.phase == Phase::Failed).await;
-    } else {
-        std::future::pending::<()>().await;
+/// Bind the failure signal to the enclosing owner before nesting an idle speaker scope.
+pub(super) fn failed() -> impl Future<Output = ()> {
+    let context = current();
+    async move {
+        if let Some(context) = context {
+            context.until(|state| state.phase == Phase::Failed).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
     }
 }
 

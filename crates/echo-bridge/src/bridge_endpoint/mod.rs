@@ -21,12 +21,11 @@ mod transport;
 pub(crate) mod voice;
 
 use crate::bridge_mcp::Grant;
-use echo_config::BridgeConfig;
+use echo_config::{BridgeConfig, McpAuth};
 use echo_contracts::endpoint::InstallRequest;
 use echo_core_api::Backoff;
 use echo_mcp_auth::{AuthError, EndpointExchange, EndpointRegistration, EndpointTokenSource, ExchangeError};
 use portos_device::{Attempts, auth_reason};
-use sign_in::endpoint_api;
 use std::{
     future::{Future, pending},
     path::PathBuf,
@@ -351,11 +350,7 @@ impl Runtime {
             let error = match self.exchange.submit(tokens, exchange.key(), request.shared()).await {
                 Ok(result) => {
                     store.complete_exchange(exchange, result.auth_link_id).await?;
-                    let attempts = failures.count.saturating_add(1);
-                    note(trace, "endpoint.exchanged", serde_json::json!({ "attempts": attempts }));
-                    if !rename {
-                        crate::bridge_voice::connection::paired(trace);
-                    }
+                    sign_in::exchanged(trace, failures.count.saturating_add(1), rename);
                     continue;
                 }
                 Err(error) => error,
@@ -464,6 +459,20 @@ fn auth_status(error: &AuthError) -> Status {
         AuthError::RelinkRequired => Status::Relink,
         _ => Status::Unavailable,
     }
+}
+
+fn endpoint_api(config: &BridgeConfig) -> Option<String> {
+    if let Some(api) = &config.portos_endpoint.api_base {
+        return Some(api.clone());
+    }
+    // This is the same first server that supplies the configured Port OS grant.
+    let server = config
+        .mcp
+        .server
+        .first()
+        .filter(|server| server.auth == McpAuth::PortosDeviceCode)?;
+    let resource = reqwest::Url::parse(&server.url).ok()?;
+    (resource.scheme() == "https").then(|| resource.origin().ascii_serialization())
 }
 
 #[cfg(test)]

@@ -152,10 +152,11 @@ where
     P: MediaPeer,
 {
     let (mut tools, trace, _, termination, remote) = context;
+    let wake_failure = super::earcon::failed();
     let cancelled = async {
         tokio::select! {
             () = cancelled => (),
-            () = super::earcon::failed() => (),
+            () = wake_failure => (),
         }
     };
     tokio::pin!(cancelled);

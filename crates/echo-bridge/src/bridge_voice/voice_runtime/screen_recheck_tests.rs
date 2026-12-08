@@ -129,24 +129,50 @@ async fn observe_recheck(fixture: &Fixture, admit: bool) {
     }
     fixture.backend.complete_login.notify_one();
     if admit {
-        fixture.ready().await;
-        for _ in 0..150 {
-            if fixture
-                .observer
-                .commands()
-                .iter()
-                .any(|cmd| matches!(cmd, Command::Cut(_)))
-            {
-                fixture.observer.finish(Ok(()));
-                fixture.until("connect.chime_played", 1).await;
-                return;
-            }
-            tokio::time::advance(Duration::from_millis(20)).await;
-        }
-        unreachable!("the admitted sign-in chime should finish");
+        acknowledge_fanfare(fixture).await;
+        return;
     }
     expect_relink(&mut screen, "ChatGPT still needs sign-in. Sign in to try again.").await;
     assert_eq!(fixture.health().await["relink_required"], true);
+}
+
+async fn acknowledge_fanfare(fixture: &Fixture) {
+    fixture.ready().await;
+    for frame in 1..=94 {
+        expect_command(fixture, |commands| {
+            commands.iter().filter(|c| matches!(c, Command::Frame(_))).count() >= frame
+        })
+        .await;
+        tokio::time::advance(Duration::from_millis(20)).await;
+    }
+    tokio::time::advance(Duration::from_millis(200)).await;
+    expect_command(fixture, |commands| {
+        commands.iter().any(|c| matches!(c, Command::Cut(_)))
+    })
+    .await;
+    fixture.observer.finish(Ok(()));
+    fixture.until("connect.chime_played", 1).await;
+}
+
+async fn expect_command(fixture: &Fixture, exists: impl Fn(&[Command]) -> bool) {
+    for _ in 0..1000 {
+        if exists(&fixture.observer.commands()) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    let rows: Vec<_> = fixture
+        .rows()
+        .into_iter()
+        .map(|r| (r["event"].clone(), r["reason"].clone()))
+        .collect();
+    let frames = fixture
+        .observer
+        .commands()
+        .iter()
+        .filter(|c| matches!(c, Command::Frame(_)))
+        .count();
+    unreachable!("missing speaker command after {frames} frames: {rows:?}");
 }
 
 async fn expect_signin(screen: &mut Screen) {
