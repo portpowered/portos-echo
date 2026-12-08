@@ -412,7 +412,7 @@ mod tests {
         }
         assert_eq!(
             serde_json::to_value(tools.counts).unwrap(),
-            json!({"mcp":1,"agent":1,"home":2,"web_search":1,"function":1})
+            json!({"mcp":1,"agent":1,"home":3,"web_search":1,"function":1})
         );
     }
 }
