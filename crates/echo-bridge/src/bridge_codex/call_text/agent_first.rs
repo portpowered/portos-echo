@@ -202,8 +202,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
         self.call.note("call.answer_applied", json!({}))
     }
 
-    /// Microphone frames before the held voice's media connects are dropped.
-    pub(in crate::bridge_codex) fn uplink_held(&self) -> bool {
+    /// Before the held voice's media connects, microphone frames are dropped
+    /// and nothing is received.
+    pub(in crate::bridge_codex) fn media_held(&self) -> bool {
         self.call.agent_first.holds_media() && *self.peer.states().borrow() != echo_media::PeerState::Connected
     }
 }

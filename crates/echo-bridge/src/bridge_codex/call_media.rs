@@ -258,7 +258,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn send(&self, frame: PcmFrame) -> Result<(), Error> {
         self.active()?;
-        if self.uplink_held() {
+        if self.media_held() {
             return Ok(());
         }
         self.peer.send(frame).map_err(media_error)?;
@@ -271,7 +271,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// # Errors
     /// Rejects nonactive sessions or the peer's fixed failure category.
     pub fn try_send(&self, frame: PcmFrame) -> Result<bool, Error> {
-        if self.active()?.phase == CallPhase::Connected && self.uplink_held() {
+        if self.active()?.phase == CallPhase::Connected && self.media_held() {
             return Ok(true);
         }
         let sent = self.peer.try_send(frame).map_err(media_error)?;
@@ -309,9 +309,13 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
                 None => {}
             }
             let due = self.realtime.due();
+            let (held, mut states) = (self.media_held(), self.peer.states());
+            states.borrow_and_update();
             let (result, source) = tokio::select! {
                 event = self.call.next() => (event.map(MediaEvent::control), "call.control_failed"),
-                frame = self.peer.recv() => (
+                // A held voice's media connects later (`agent_live`).
+                Ok(()) = states.changed(), if held => continue,
+                frame = self.peer.recv(), if !held => (
                     frame.map_err(media_error)
                         .and_then(|frame| frame.ok_or(Error::Unavailable))
                         .and_then(|frame| remote_audio(&self.state, view.receive_generation, &frame))
@@ -431,7 +435,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
     /// Closed/failed media is not a successful drain. The host must close on error.
     pub async fn ready_audio(&mut self) -> Result<Option<PcmFrame>, Error> {
         let view = self.active()?;
-        if view.receive == CallReceive::Resetting {
+        if view.receive == CallReceive::Resetting || self.media_held() {
             return Ok(None);
         }
         let state = &self.state;
