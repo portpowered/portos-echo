@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 8
 status: active; measured facts, each with its date and source
 ---
 
@@ -13,6 +13,22 @@ Measurement values, dates and their original limitations are retained.
 
 Facts measured on the real device, bench and services. Each row has its date and how it was measured. Plans and
 factory payloads cite these instead of rediscovering them. Add a row whenever a measurement changes a decision.
+
+## Live VRM character (2026-12-08)
+
+The `docs/spikes/vrm-character.md` page on the Echo (WebView 138, Mali-G72 MP3, WebGL 2), a VRoid-style VRM 1.0 model
+(36,470 triangles, MToon, 79 spring joints), each configuration about 60 s. CPU is one core's percentage for the
+screen app plus its WebView renderer.
+
+| Measure | Result |
+| --- | --- |
+| Frame rate | 56 fps (the panel's refresh) in every uncapped configuration, 28 fps with a 30 fps cap; 7 frames over 50 ms in about 9 minutes |
+| CPU, today's face for reference | 19% + 16% |
+| CPU, VRM at 56 fps | 72% + 62%, unchanged from 0.5 to 1.0 render scale |
+| CPU, VRM at 28 fps | 43% + 46% |
+| Graphics memory (`GL mtrack`) | 12 MB today; 143–161 MB with the default model; 105 MB at its cheapest |
+| First frame after the model load starts | 1.8–5.1 s, mostly shader compilation |
+| Hottest thermal zone after a run | 41.9–44.9 °C (38.3 °C before, 40.9 °C after restoring); no long run |
 
 ## A1 direct clock calls (2026-11-22)
 
