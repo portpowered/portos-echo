@@ -5,7 +5,7 @@
 //! tool error that names the field, never its value, and never ends the turn.
 use super::Faces;
 use echo_agent_api::{ToolResult, ToolSpec};
-use echo_screen_server::{EmoteError, EmoteSummary, MAX_EMOTES, emote_rules};
+use echo_screen_server::{EmoteArt, EmoteError, EmoteSummary, MAX_EMOTES, emote_rules};
 use serde_json::{Map, Value, json};
 
 pub(super) const LIST: &str = "list_emotes";
@@ -107,7 +107,7 @@ impl Faces {
         let Some(emote) = args.filter(|args| args.len() == 1).and_then(|args| args.get("emote")) else {
             return refused("invalid_arguments");
         };
-        let Some(library) = self.art.pack().and_then(|art| art.library()) else {
+        let Some(library) = self.art.pack().and_then(EmoteArt::library) else {
             return refused("library_unavailable");
         };
         match library.save(emote.clone()).await {
@@ -127,7 +127,7 @@ impl Faces {
         let Some((name, None)) = args.and_then(name_and_version) else {
             return refused("invalid_arguments");
         };
-        let Some(library) = self.art.pack().and_then(|art| art.library()) else {
+        let Some(library) = self.art.pack().and_then(EmoteArt::library) else {
             return refused("library_unavailable");
         };
         match library.remove(name).await {

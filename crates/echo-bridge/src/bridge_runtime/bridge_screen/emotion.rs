@@ -5,22 +5,6 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// The faces the voice agent could always make (owner, 2026-12-04), now the
-/// built-in emotes. Only the active pack draws one; a name it has no clip
-/// for leaves its face as it is.
-pub(crate) const NAMES: [&str; 10] = [
-    "happy",
-    "sad",
-    "angry",
-    "surprised",
-    "laughing",
-    "love",
-    "confused",
-    "sleepy",
-    "wink",
-    "thinking",
-];
-
 /// The pack-drawn face of an emote name: no text frames (owner, 2026-12-04).
 /// Any name a pack manifest may give an emote (1 to 128 characters) or the
 /// library may hold (ADR 0054); the caller checks that something knows it.
@@ -97,7 +81,7 @@ mod tests {
 
     #[test]
     fn faces_are_emote_names_with_no_text_frames() {
-        for name in NAMES {
+        for name in echo_screen_server::BUILTIN_EMOTES {
             let expected = UiState::Emotion {
                 name: name.into(),
                 frame_ms: 0,

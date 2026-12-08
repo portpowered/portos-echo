@@ -49,11 +49,18 @@ impl Art {
         match self {
             Self::Pack(art) => art.knows(name).await,
             #[cfg(test)]
-            Self::Drawn(names) => emotion::NAMES.contains(&name) || names.iter().any(|drawn| *drawn == name),
+            Self::Drawn(names) => {
+                let names: &[&str] = names;
+                echo_screen_server::BUILTIN_EMOTES.contains(&name) || names.contains(&name)
+            }
         }
     }
 
     /// The served screen's art; none for a fixed set.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unnecessary_wraps, reason = "a fixed test set has no pack")
+    )]
     fn pack(&self) -> Option<&EmoteArt> {
         match self {
             Self::Pack(art) => Some(art),
