@@ -1,7 +1,8 @@
 // Generated from schemas/screen/*.json by tools/screen-schema.mjs.
-// Schema SHA-256: 025dc9fda8b8beb3c693424dc626d183a51082f0ac148206597b6ddab26ecdc3
+// Schema SHA-256: 1c870a3e259e72aa5dee9792ae43c885955fa0adf4e7e3fb0e21a5cb3ee23db3
 export type UiState =
     | { state: "ready"; message: string }
+    | { state: "setup"; wifi: Step; chatgpt: Step; portos: Step }
     | { state: "connecting" }
     | { state: "connected" }
     | { state: "listening" }
@@ -61,6 +62,9 @@ export type UiAction =
     | { action: "tap"; target: string }
     | { action: "approve"; id: string }
     | { action: "deny"; id: string }
+    | { action: "setup_wifi" }
+    | { action: "setup_chatgpt" }
+    | { action: "setup_portos" }
     | { action: "relink" }
     | { action: "dismiss" }
     | { action: "cancel_open_ai_signin"; attempt_id: string }
@@ -73,6 +77,7 @@ export type CaptionEvent = {
     at_ms: bigint;
     body: CaptionBody;
 };
+export type Step = "todo" | "done" | "unavailable";
 export type MouthSample = { at_ms: bigint; open: number; vowel: MouthVowel };
 export type MouthVowel = "none" | "a" | "i" | "u" | "e" | "o";
 export type CaptionBody =
@@ -95,6 +100,14 @@ export const models = {
                 fields: {
                     state: { literal: "ready" },
                     message: { type: "string" },
+                },
+            },
+            {
+                fields: {
+                    state: { literal: "setup" },
+                    wifi: { ref: "Step" },
+                    chatgpt: { ref: "Step" },
+                    portos: { ref: "Step" },
                 },
             },
             { fields: { state: { literal: "connecting" } } },
@@ -190,6 +203,9 @@ export const models = {
                 },
             },
             { fields: { action: { literal: "deny" }, id: { type: "string" } } },
+            { fields: { action: { literal: "setup_wifi" } } },
+            { fields: { action: { literal: "setup_chatgpt" } } },
+            { fields: { action: { literal: "setup_portos" } } },
             { fields: { action: { literal: "relink" } } },
             { fields: { action: { literal: "dismiss" } } },
             {
@@ -232,6 +248,13 @@ export const models = {
             at_ms: { type: "u64" },
             body: { ref: "CaptionBody" },
         },
+    },
+    Step: {
+        variants: [
+            { literal: "todo" },
+            { literal: "done" },
+            { literal: "unavailable" },
+        ],
     },
     MouthSample: {
         fields: {

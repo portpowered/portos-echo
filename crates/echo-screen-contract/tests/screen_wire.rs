@@ -30,6 +30,14 @@ fn states() -> Vec<(UiState, &'static str)> {
             },
             r#"{"state":"ready","message":"Echo Live ready"}"#,
         ),
+        (
+            UiState::Setup {
+                wifi: echo_screen_contract::Step::Unavailable,
+                chatgpt: echo_screen_contract::Step::Done,
+                portos: echo_screen_contract::Step::Todo,
+            },
+            r#"{"state":"setup","wifi":"unavailable","chatgpt":"done","portos":"todo"}"#,
+        ),
         (UiState::Connecting, r#"{"state":"connecting"}"#),
         (UiState::Connected, r#"{"state":"connected"}"#),
         (UiState::Listening, r#"{"state":"listening"}"#),
@@ -115,6 +123,9 @@ fn all_touch_actions() -> Result<(), Box<dyn Error>> {
             },
             r#"{"action":"deny","id":"approval-1"}"#,
         ),
+        (UiAction::SetupWifi, r#"{"action":"setup_wifi"}"#),
+        (UiAction::SetupChatgpt, r#"{"action":"setup_chatgpt"}"#),
+        (UiAction::SetupPortos, r#"{"action":"setup_portos"}"#),
         (UiAction::Relink, r#"{"action":"relink"}"#),
         (UiAction::Dismiss, r#"{"action":"dismiss"}"#),
     ];
