@@ -153,6 +153,12 @@ export const WIDE_X = 0.3;
  * vertical field of view of `fov` degrees. The camera looks straight down
  * -Z, at its own x and y.
  */
+// VRoid's Sorrow expression also opens the mouth in a frown; a pensive look
+// drives only its brow morph, which VRoid exports name "Fcl_BRW_Sorrow",
+// sometimes behind a mesh prefix.
+export const isBrowSorrow = (morph: string) =>
+    /(^|_)Fcl_BRW_Sorrow$/.test(morph);
+
 export function frameBust(
     figure: Figure,
     aspect: number,

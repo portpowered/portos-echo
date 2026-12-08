@@ -2,7 +2,7 @@
 // viewer, with the visemes from the mouth layer.
 import * as THREE from "three";
 import type { VRM, VRMExpressionManager, VRMLookAt } from "@pixiv/three-vrm";
-import { Spring, Pulses, mulberry32, clamp } from "./util";
+import { Spring, Pulses, mulberry32, clamp, isBrowSorrow } from "./util";
 import { EMOTIONS, type Expression, type Params } from "./machine";
 import type { MouthShape } from "../packs/mouth";
 
@@ -82,6 +82,7 @@ export class Face {
         next: 0,
     };
     private lookAt: VRMLookAt | undefined;
+    private brows: { mesh: THREE.Mesh; i: number }[] = [];
     private gainH = 1;
     private gainV = 1;
     smile = 0;
@@ -106,6 +107,13 @@ export class Face {
             if (hit) this.alias.set(name, hit);
         }
         for (const n of EMOTIONS) this.expr.set(n, new Spring(0));
+        vrm.scene.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            const dict = mesh.morphTargetDictionary;
+            if (!dict || !mesh.morphTargetInfluences) return;
+            for (const [name, i] of Object.entries(dict))
+                if (isBrowSorrow(name)) this.brows.push({ mesh, i });
+        });
         this.nextBlinkAt = 1500 + this.rnd() * 2000;
         this.lookAt = vrm.lookAt ?? undefined;
         if (this.lookAt) {
@@ -217,6 +225,9 @@ export class Face {
                 em.setValue(this.name(k), v);
             }
         }
+        // No expression binds the brow morph, so the manager leaves it be.
+        for (const b of this.brows)
+            b.mesh.morphTargetInfluences![b.i] = clamp(P.brood);
         const s = this.sacc;
         if (t >= s.next) {
             const amp = P.saccade;

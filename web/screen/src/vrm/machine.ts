@@ -50,6 +50,8 @@ const BASE = {
     blinkRate: 1,
     pucker: 0,
     mouthRest: 0,
+    // Brows lifted at the inner ends (vrm/util.ts isBrowSorrow), no mouth.
+    brood: 0,
     bodyYaw: 0,
     hipRoll: 0,
     zoom: 1,
@@ -68,6 +70,7 @@ const GAZE_KEYS = new Set<Key>([
     "saccade",
     "pucker",
     "mouthRest",
+    "brood",
 ]);
 
 // Per-state targets. Angles in rad (head values spread over neck and head,
@@ -97,7 +100,7 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         shoulderUp: 0.02,
     },
     // Pensive: head a little down and aside, eyes lowered off to the side
-    // under heavier lids, lips closed.
+    // under heavier lids, inner brows lifted, lips closed.
     thinking: {
         lean: -0.02,
         headPitch: 0.05,
@@ -109,6 +112,7 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
         gazeYaw: -12,
         gazePitch: 5,
         lid: 0.2,
+        brood: 0.8,
         saccade: 0.5,
         blinkSlow: 1.9,
         blinkRate: 1.3,
@@ -183,13 +187,12 @@ const SACCADE_EVERY: Record<Pose, [number, number]> = {
     error: [5, 9],
     sleeping: [5, 9],
 };
-// Expression bias per state. VRoid's surprised opens the mouth, so neither
-// listening nor its brow flicks use it: the mouth stays closed until she speaks.
-// Thinking's sad lifts the inner brows into a pensive look, lips closed.
+// Expression bias per state. VRoid's surprised and sad open the mouth, so
+// listening and thinking use neither: the mouth stays closed until she speaks.
 export const STATE_EXPR: Record<Pose, Partial<Record<Expression, number>>> = {
     idle: { relaxed: 0.3 },
     listening: { relaxed: 0.15 },
-    thinking: { sad: 0.3 },
+    thinking: {},
     speaking: { relaxed: 0.2 },
     muted: { relaxed: 0.2 },
     error: {},

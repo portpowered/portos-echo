@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { StateMachine } from "../../dist/lib/vrm/machine.js";
+import { isBrowSorrow } from "../../dist/lib/vrm/util.js";
 
 function machine() {
     const brows = [];
@@ -49,10 +50,19 @@ test("machine: thinking looks pensive, with the lips closed", () => {
     run(sm, 0, 100);
     sm.setState("thinking");
     const P = run(sm, 100, 3000);
-    assert.ok(sm.expr.sad > 0);
+    // Brows only: VRoid's sad and surprised open the mouth.
+    assert.ok(P.brood > 0.5);
+    assert.equal(sm.expr.sad, 0);
     assert.equal(sm.expr.surprised, 0);
     assert.ok(P.lid > 0.15);
     assert.ok(P.gazePitch > 0, "eyes lowered");
     assert.ok(P.pucker < 1e-3);
     assert.ok(P.mouthRest < 1e-3);
+});
+
+test("machine: the pensive brows find VRoid's brow morph, with or without a mesh prefix", () => {
+    assert.ok(isBrowSorrow("Fcl_BRW_Sorrow"));
+    assert.ok(isBrowSorrow("Face.M_F00_000_00_Fcl_BRW_Sorrow"));
+    assert.ok(!isBrowSorrow("Fcl_ALL_Sorrow"));
+    assert.ok(!isBrowSorrow("Fcl_BRW_Surprised"));
 });
