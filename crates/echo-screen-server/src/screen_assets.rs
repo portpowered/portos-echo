@@ -114,6 +114,24 @@ pub(crate) async fn js() -> Response {
     }
 }
 
+// The VRM character (ADR 0054): three.js and the runtime, a chunk the page loads only for a pack whose
+// character is a VRM model, so a clip pack never fetches it.
+#[cfg(echo_screen_embedded)]
+const VRM_EMBEDDED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vrm.js"));
+#[cfg(not(echo_screen_embedded))]
+const VRM_DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/screen/dist/vrm.js");
+
+pub(crate) async fn vrm() -> Response {
+    #[cfg(echo_screen_embedded)]
+    {
+        bundle(Some(VRM_EMBEDDED.to_vec()))
+    }
+    #[cfg(not(echo_screen_embedded))]
+    {
+        bundle(tokio::fs::read(VRM_DIST).await.ok())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +146,23 @@ mod tests {
         assert_eq!(present.status(), StatusCode::OK);
         assert_eq!(present.headers()["content-type"], "text/javascript; charset=utf-8");
         assert_eq!(to_bytes(present.into_body(), 1024).await.unwrap(), "compiled page");
+    }
+
+    #[tokio::test]
+    async fn vrm_chunk_is_served_like_the_page_bundle() {
+        #[cfg(echo_screen_embedded)]
+        let expected = Some(VRM_EMBEDDED.to_vec());
+        #[cfg(not(echo_screen_embedded))]
+        let expected = std::fs::read(VRM_DIST).ok();
+        let response = vrm().await;
+        match expected {
+            Some(bytes) => {
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(response.headers()["content-type"], "text/javascript; charset=utf-8");
+                assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), bytes);
+            }
+            None => assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE),
+        }
     }
 
     #[tokio::test]
