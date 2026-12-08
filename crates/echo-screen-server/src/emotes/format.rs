@@ -42,7 +42,17 @@ pub(super) const EXPRESSIONS: [&str; 13] = [
     "blinkRight",
 ];
 const EASES: [&str; 4] = ["linear", "in", "out", "inOut"];
-const HANDS: [&str; 6] = ["relaxed", "open", "fist", "point", "peace", "thumbs_up"];
+const HANDS: [&str; 9] = [
+    "relaxed",
+    "open",
+    "fist",
+    "point",
+    "peace",
+    "three",
+    "four",
+    "thumbs_up",
+    "middle_finger",
+];
 const LOOK: [(&str, f64); 2] = [("yaw", 40.0), ("pitch", 30.0)];
 
 /// A validated emote. Only [`Emote::parse`] makes one.
@@ -107,7 +117,10 @@ enum Hand {
     Fist,
     Point,
     Peace,
+    Three,
+    Four,
     ThumbsUp,
+    MiddleFinger,
 }
 
 /// Why a definition was refused: the JSON path of the field and a reason

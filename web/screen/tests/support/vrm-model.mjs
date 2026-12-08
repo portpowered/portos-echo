@@ -24,12 +24,13 @@ function skeleton() {
             [`${side}LowerLeg`, `${side}UpperLeg`, [0, -0.4, 0]],
             [`${side}Foot`, `${side}LowerLeg`, [0, -0.4, 0]],
         );
+        // The thumb points out and forward, as on VRoid models.
         const thumb = ["Metacarpal", "Proximal", "Distal"];
         thumb.forEach((segment, i) =>
             bones.push([
                 `${side}Thumb${segment}`,
                 i ? `${side}Thumb${thumb[i - 1]}` : `${side}Hand`,
-                i ? [0.03 * s, 0, 0] : [0.02 * s, 0, 0.03],
+                i ? [0.02 * s, 0, 0.02] : [0.02 * s, 0, 0.03],
             ]),
         );
         const fingers = { Index: 0.02, Middle: 0, Ring: -0.02, Little: -0.04 };

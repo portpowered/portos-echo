@@ -206,7 +206,7 @@ fn emote_format_refuses_a_valid_definition_over_16_kib() {
 }
 
 #[test]
-fn emote_builtins_are_the_ten_show_emotion_faces_and_each_holds_a_pose() {
+fn emote_builtins_are_the_faces_and_gestures_and_each_holds_a_pose() {
     for text in builtin::DEFINITIONS {
         let parsed = Emote::parse(&serde_json::from_str(text).unwrap());
         assert!(parsed.is_ok(), "{text}: {:?}", parsed.err());
@@ -307,7 +307,7 @@ async fn emote_library_overrides_a_builtin_and_removing_it_restores_the_builtin(
     assert_eq!(library.remove("shrug").await, Ok(false));
     assert!(!library.contains("shrug"));
     assert_eq!(library.get("shrug", None).await, Err(LibraryError::Unknown));
-    assert_eq!(library.list().len(), 10);
+    assert_eq!(library.list().len(), BUILTIN_NAMES.len());
 }
 
 #[tokio::test]
@@ -324,7 +324,7 @@ async fn emote_library_holds_at_most_64_saved_emotes() {
     // Overriding a built-in is a new saved emote too; a new version is not.
     assert_eq!(library.save(named("happy", "Full.")).await, Err(LibraryError::Full));
     assert_eq!(library.save(named("e0", "Again.")).await.unwrap().version, 2);
-    assert_eq!(library.list().len(), 10 + MAX_EMOTES);
+    assert_eq!(library.list().len(), BUILTIN_NAMES.len() + MAX_EMOTES);
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn emote_library_skips_invalid_files_at_load_and_never_serves_them() {
         "shrug/2.json",
         &with(&shrug(), "/keyframes/2/bones/head/0", Some(json!(81))),
     );
-    write("wave/1.json", &shrug());
+    write("twirl/1.json", &shrug());
     write("Bad/1.json", &shrug());
     write("huge/1.json", &json!({"pad": "x".repeat(17_000)}));
     std::fs::create_dir_all(root.join(".removed-left/shrug")).unwrap();
@@ -359,11 +359,11 @@ fn emote_library_skips_invalid_files_at_load_and_never_serves_them() {
             skip(None, None, "name", "bad_name"),
             skip(Some("huge"), Some(1), "emote", "too_large"),
             skip(Some("shrug"), Some(2), "keyframes[2].bones.head[0]", "out_of_range"),
-            skip(Some("wave"), Some(1), "name", "mismatch"),
+            skip(Some("twirl"), Some(1), "name", "mismatch"),
         ]
     );
     assert_eq!(library.current("shrug").map(|(_, version)| version), Some(1));
-    assert!(library.current("wave").is_none() && !library.contains("wave"));
+    assert!(library.current("twirl").is_none() && !library.contains("twirl"));
     assert!(!root.join(".removed-left").exists());
 }
 
@@ -392,7 +392,7 @@ async fn emote_art_draws_library_emotes_only_under_a_vrm_pack() {
         ("smug", true, false, true),
         ("happy", false, true, true),
         ("shrug", false, true, true),
-        ("wave", false, false, false),
+        ("twirl", false, false, false),
     ] {
         assert_eq!(clips.draws(name).await, clip, "{name}");
         assert_eq!(vrm.draws(name).await, model, "{name}");
@@ -400,15 +400,15 @@ async fn emote_art_draws_library_emotes_only_under_a_vrm_pack() {
     }
     // A save is drawn at once and wakes the VRM pack's watchers only.
     let (mut drawn, quiet) = (vrm.changes().await, clips.changes().await);
-    library.save(named("wave", "A wave hello.")).await.unwrap();
-    assert!(vrm.draws("wave").await && !clips.draws("wave").await);
+    library.save(named("twirl", "A twirl.")).await.unwrap();
+    assert!(vrm.draws("twirl").await && !clips.draws("twirl").await);
     assert!(drawn.has_changed() && !quiet.has_changed());
     drawn.changed().await.unwrap();
     // A new version of a known emote changes nothing the screen draws.
-    library.save(named("wave", "A bigger wave.")).await.unwrap();
+    library.save(named("twirl", "A bigger twirl.")).await.unwrap();
     assert!(!drawn.has_changed());
-    library.remove("wave").await.unwrap();
-    assert!(!vrm.draws("wave").await && drawn.has_changed());
+    library.remove("twirl").await.unwrap();
+    assert!(!vrm.draws("twirl").await && drawn.has_changed());
     // Without a library a VRM pack still draws the built-ins.
     let bare = EmoteArt::fixed(&[], true, None);
     assert!(bare.draws("wink").await && !bare.draws("shrug").await && bare.library().is_none());
@@ -465,13 +465,13 @@ async fn emote_routes_serve_current_definitions_to_a_paired_page() {
     let (status, body) = fetch(&shelf, "/emotes/v1?token=synthetic-screen-pair").await;
     assert_eq!(status.as_u16(), 200);
     let emotes = body["emotes"].as_array().unwrap();
-    assert_eq!(emotes.len(), 11);
+    assert_eq!(emotes.len(), BUILTIN_NAMES.len() + 1);
     assert_eq!(
         emotes[0],
         json!({"name":"happy","description":"A bigger grin.","version":1,"builtin":true})
     );
     assert_eq!(
-        emotes[10],
+        emotes[BUILTIN_NAMES.len()],
         json!({"name":"shrug","description":"Palms up and shoulders raised: I don't know.","version":2,"builtin":false})
     );
     let (status, body) = fetch(&shelf, "/emotes/v1/shrug?token=synthetic-screen-pair").await;
@@ -479,7 +479,7 @@ async fn emote_routes_serve_current_definitions_to_a_paired_page() {
     expected["version"] = 2.into();
     assert_eq!((status.as_u16(), body), (200, expected));
     for (uri, code) in [
-        ("/emotes/v1/wave?token=synthetic-screen-pair", 404),
+        ("/emotes/v1/twirl?token=synthetic-screen-pair", 404),
         ("/emotes/v1/Bad?token=synthetic-screen-pair", 404),
         ("/emotes/v1/shrug", 401),
         ("/emotes/v1/shrug?token=wrong", 401),

@@ -120,6 +120,13 @@ for (const [version, vrm] of Object.entries(models)) {
             assert.ok(straight("point", "Index") && curled("point", "Middle"));
             assert.ok(straight("peace", "Middle") && curled("peace", "Ring"));
             assert.ok(curled("thumbs_up", "Index"));
+            assert.ok(straight("three", "Ring") && curled("three", "Little"));
+            assert.ok(straight("four", "Little") && straight("four", "Index"));
+            assert.ok(
+                straight("middle_finger", "Middle") &&
+                    curled("middle_finger", "Index") &&
+                    curled("middle_finger", "Ring"),
+            );
             const thumb = `${side}ThumbDistal`;
             const moved = (shape) => at(shape)(thumb).distanceTo(rest(thumb));
             assert.ok(moved("thumbs_up") < 1e-6, `${side} thumb up`);
@@ -128,6 +135,20 @@ for (const [version, vrm] of Object.entries(models)) {
                 at("fist")(thumb).y < rest(thumb).y,
                 `${side} thumb under`,
             );
+            // Counting folds the thumb across the palm, toward the little finger.
+            const little = rest(`${side}LittleProximal`);
+            for (const shape of [
+                "point",
+                "peace",
+                "three",
+                "four",
+                "middle_finger",
+            ])
+                assert.ok(
+                    at(shape)(thumb).distanceTo(little) <
+                        rest(thumb).distanceTo(little) - 0.01,
+                    `${side} ${shape} thumb across`,
+                );
         }
     });
 }

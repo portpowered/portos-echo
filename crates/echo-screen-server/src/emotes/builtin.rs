@@ -1,14 +1,17 @@
-//! The ten faces `show_emotion` always had, as definitions compiled into the
-//! bridge. A saved emote of the same name overrides one; removing it brings
-//! the built-in back. Rotations follow the table in docs/emotes.md: arms at
+//! The ten faces `show_emotion` always had and a set of hand gestures, as
+//! definitions compiled into the bridge, so every VRM pack can draw them with
+//! nothing to install. A saved emote of the same name overrides one; removing
+//! it brings the built-in back. Rotations follow the table in docs/emotes.md: arms at
 //! her sides are `leftUpperArm` z −70 and `rightUpperArm` z +70. The poses
 //! were checked on a real model in the bust framing, so hands come up to the
-//! chest to stay in view.
+//! chest to stay in view. The gestures raise the right hand by her face, palm
+//! to the viewer (`rightLowerArm` x −75 turns the forearm, `rightHand` x 70
+//! the palm), so a count of fingers reads at a glance.
 use super::format::Emote;
 use std::sync::LazyLock;
 
 /// The built-in names, in the order `show_emotion` always listed them.
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 23] = [
     "happy",
     "sad",
     "angry",
@@ -19,9 +22,22 @@ pub const NAMES: [&str; 10] = [
     "sleepy",
     "wink",
     "thinking",
+    "wave",
+    "nod",
+    "shake_head",
+    "thumbs_up",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "rock",
+    "paper",
+    "scissors",
+    "middle_finger",
 ];
 
-pub(super) const DEFINITIONS: [&str; 10] = [
+pub(super) const DEFINITIONS: [&str; 23] = [
     r#"{"format":1,"name":"happy","description":"A bright smile, chin up and a small bounce: glad, pleased.","duration_ms":1200,"loop":false,"keyframes":[
         {"t_ms":0},
         {"t_ms":350,"ease":"out","bones":{"head":[-6,0,-6],"spine":[-4,0,0]},"expressions":{"happy":0.9}},
@@ -67,6 +83,81 @@ pub(super) const DEFINITIONS: [&str; 10] = [
         {"t_ms":0},
         {"t_ms":700,"bones":{"head":[-8,-12,-8],"rightUpperArm":[0,35,50],"rightLowerArm":[0,150,0]},"hands":{"right":"relaxed"},"look":{"yaw":-15,"pitch":12}},
         {"t_ms":2400,"bones":{"head":[-6,-14,-10],"rightUpperArm":[0,35,50],"rightLowerArm":[0,150,0]},"look":{"yaw":-12,"pitch":14}}]}"#,
+    r#"{"format":1,"name":"wave","description":"A friendly wave by her face, hand open: hello, goodbye.","duration_ms":1900,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":300,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[-3,0,-6]},"hands":{"right":"open"},"expressions":{"happy":0.8}},
+        {"t_ms":400,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-69,140,0],"rightHand":[70,0,18]}},
+        {"t_ms":600,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-81,140,0],"rightHand":[70,0,-18]}},
+        {"t_ms":800,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-69,140,0],"rightHand":[70,0,18]}},
+        {"t_ms":1000,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-81,140,0],"rightHand":[70,0,-18]}},
+        {"t_ms":1200,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-69,140,0],"rightHand":[70,0,18]}},
+        {"t_ms":1400,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-81,140,0],"rightHand":[70,0,-18]}},
+        {"t_ms":1600,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-69,140,0],"rightHand":[70,0,18]}},
+        {"t_ms":1900,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[-2,0,-4]}}]}"#,
+    r#"{"format":1,"name":"nod","description":"Two nods: yes, agreed, got it.","duration_ms":1100,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":220,"bones":{"head":[14,0,0]}},
+        {"t_ms":450,"bones":{"head":[0,0,0]}},
+        {"t_ms":680,"bones":{"head":[12,0,0]}},
+        {"t_ms":1100,"bones":{"head":[2,0,0]}}]}"#,
+    r#"{"format":1,"name":"shake_head","description":"A shake of the head side to side: no, not quite.","duration_ms":1300,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":220,"bones":{"head":[2,16,0]}},
+        {"t_ms":520,"bones":{"head":[2,-16,0]}},
+        {"t_ms":820,"bones":{"head":[2,12,0]}},
+        {"t_ms":1300,"bones":{"head":[0,0,0]}}]}"#,
+    r#"{"format":1,"name":"thumbs_up","description":"A thumbs up at the chest with a smile: nice, well done, sounds good.","duration_ms":1400,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,50,55],"rightLowerArm":[-60,120,0],"head":[-4,0,-5]},"hands":{"right":"thumbs_up"},"expressions":{"happy":0.8}},
+        {"t_ms":1400,"bones":{"rightUpperArm":[0,50,57],"rightLowerArm":[-60,118,0],"head":[-2,0,-4]}}]}"#,
+    r#"{"format":1,"name":"one","description":"One finger up by her face: one, the first, or counting.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[0,0,-4]},"hands":{"right":"point"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[0,0,-2]}}]}"#,
+    r#"{"format":1,"name":"two","description":"Two fingers up by her face: two, or a peace sign.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[0,0,-4]},"hands":{"right":"peace"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[0,0,-2]}}]}"#,
+    r#"{"format":1,"name":"three","description":"Three fingers up by her face: three.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[0,0,-4]},"hands":{"right":"three"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[0,0,-2]}}]}"#,
+    r#"{"format":1,"name":"four","description":"Four fingers up by her face, thumb folded: four.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[0,0,-4]},"hands":{"right":"four"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[0,0,-2]}}]}"#,
+    r#"{"format":1,"name":"five","description":"An open hand up by her face, all five fingers: five, hi, or stop.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[0,0,-4]},"hands":{"right":"open"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[0,0,-2]}}]}"#,
+    r#"{"format":1,"name":"rock","description":"Rock, paper, scissors: her fist shakes twice, then shows rock, a fist.","duration_ms":1700,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":250,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"fist"}},
+        {"t_ms":430,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
+        {"t_ms":610,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]}},
+        {"t_ms":790,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
+        {"t_ms":1050,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"fist"},"expressions":{"happy":0.6}},
+        {"t_ms":1700,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0]}}]}"#,
+    r#"{"format":1,"name":"paper","description":"Rock, paper, scissors: her fist shakes twice, then shows paper, an open hand.","duration_ms":1700,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":250,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"fist"}},
+        {"t_ms":430,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
+        {"t_ms":610,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]}},
+        {"t_ms":790,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
+        {"t_ms":1050,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"open"},"expressions":{"happy":0.6}},
+        {"t_ms":1700,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0]}}]}"#,
+    r#"{"format":1,"name":"scissors","description":"Rock, paper, scissors: her fist shakes twice, then shows scissors, two fingers.","duration_ms":1700,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":250,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"fist"}},
+        {"t_ms":430,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
+        {"t_ms":610,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]}},
+        {"t_ms":790,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
+        {"t_ms":1050,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"peace"},"expressions":{"happy":0.6}},
+        {"t_ms":1700,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0]}}]}"#,
+    r#"{"format":1,"name":"middle_finger","description":"The middle finger with a cheeky grin, as a joke: only when the user asks for it or plays along.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[-4,0,-8]},"hands":{"right":"middle_finger"},"expressions":{"happy":0.7}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[-4,0,-6]}}]}"#,
 ];
 
 static BUILTINS: LazyLock<Vec<Emote>> = LazyLock::new(|| {
