@@ -15,6 +15,26 @@ await build({
     sourcemap: true,
     outfile: "dist/screen.js",
 });
+// The VRM character (ADR 0054): three.js and its runtime, loaded by the page
+// only for a pack whose character is a VRM model.
+await build({
+    entryPoints: ["src/vrm/runtime.ts"],
+    bundle: true,
+    format: "iife",
+    target: "es2020",
+    minify: true,
+    legalComments: "eof",
+    outfile: "dist/vrm.js",
+});
+// The VRM layers the node tests drive; they share three.js from node_modules.
+await build({
+    entryPoints: ["src/vrm/emote.ts", "src/vrm/pose.ts", "src/vrm/apply.ts"],
+    outdir: "dist/lib/vrm",
+    platform: "neutral",
+    format: "esm",
+    bundle: true,
+    external: ["three", "three/*", "@pixiv/three-vrm"],
+});
 await build({
     entryPoints: [
         "src/decoder.ts",

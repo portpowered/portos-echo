@@ -15,6 +15,7 @@
     "lint": "eslint . && tsc --noEmit && prettier --check ."
   },
   "devDependencies": {
+    "@types/three": "0.187.0",
     "esbuild": "0.27.7",
     "eslint": "10.0.1",
     "istanbul-lib-coverage": "3.2.2",
@@ -27,7 +28,9 @@
   "dependencies": {
     "@a2ui/lit": ">=0.17.0",
     "@a2ui/web_core": ">=0.17.0",
+    "@pixiv/three-vrm": ">=3.6.1",
     "lit": ">=3.3.3",
-    "qrcode-generator": ">=2.0.4"
+    "qrcode-generator": ">=2.0.4",
+    "three": ">=0.187.0"
   }
 }
