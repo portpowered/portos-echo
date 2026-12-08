@@ -109,6 +109,7 @@ try {
             "--test-concurrency=2",
             "tests/*.test.mjs",
             "tests/captions/*.test.mjs",
+            "tests/vrm/*.test.mjs",
             "tests/integration/**/*.test.mjs",
             "tests/render-snapshots/*.test.mjs",
         ],

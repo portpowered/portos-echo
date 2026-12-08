@@ -37,7 +37,8 @@ export const manifest = {
     layout,
 };
 
-export async function packPage(t, pack = manifest, vp9 = true) {
+// `before` runs once the harness is in place, before the page script.
+export async function packPage(t, pack = manifest, vp9 = true, before) {
     return pageFor(
         t,
         "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair",
@@ -67,7 +68,28 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                     window.clipRequests = [];
                     // What the stage reports for the bridge's trace.
                     window.stageReports = [];
+                    // A VRM pack: its model, and the emotes it fetches.
+                    window.emoteRequests = [];
                     window.fetch = async (url, options) => {
+                        if (/.vrm?/.test(url))
+                            return window.modelBytes
+                                ? {
+                                      status: 200,
+                                      arrayBuffer: async () =>
+                                          new Uint8Array(window.modelBytes)
+                                              .buffer,
+                                  }
+                                : { status: 404 };
+                        if (url.includes("/emotes/v1/")) {
+                            window.emoteRequests.push(url);
+                            const name = new URL(url).pathname
+                                .split("/")
+                                .at(-1);
+                            const body = window.emoteDefinitions?.[name];
+                            return body
+                                ? { status: 200, json: async () => body }
+                                : { status: 404 };
+                        }
                         if (url.includes("/_screen/stage")) {
                             window.stageReports.push({
                                 url,
@@ -188,6 +210,7 @@ export async function packPage(t, pack = manifest, vp9 = true) {
                 },
                 { pack, vp9 },
             );
+            await before?.(page);
         },
     );
 }
