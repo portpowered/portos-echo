@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "scripts/packs/voice/dots-1.6.0.screenpack.tar.gz"
+ARCHIVE = ROOT / "scripts/packs/voice/dots-1.7.0.screenpack.tar.gz"
 FACES = ["happy", "sad", "angry", "surprised", "laughing", "love", "confused", "sleepy", "wink", "thinking"]
 # Mean absolute difference allowed per channel, for VP9's loss against the lossless rest PNG.
 TOLERANCE = 3.0
@@ -69,6 +69,18 @@ class DotsFaces(unittest.TestCase):
         # The sleeping idle and its wake gesture stay as they were.
         self.assertEqual(states["idle"]["clip"]["mode"], "loop")
         self.assertEqual(states["connecting"]["enter"]["mode"], "once")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg decodes the clips")
+    def test_disabled_holds_a_grey_pose_distinct_from_sleep_and_rest(self):
+        state = self.pack["character"]["states"]["disabled"]
+        self.assertEqual(state, {"clip": {"mode": "loop", "mp4": "disabled.mp4", "webm": "disabled.webm"}})
+        disabled = frame(self.folder / state["clip"]["webm"])
+        cheek = (240 * 768 + 290) * 3
+        rgb = disabled[cheek:cheek+3]
+        self.assertLess(max(rgb) - min(rgb), 5)
+        for other in ("rest.png", "idle.webm"):
+            self.assertGreater(distance(disabled, frame(self.folder / other)), 20)
+        self.assertLess(distance(disabled, frame(self.folder / "disabled.webm", last=True)), TOLERANCE)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg decodes the clips")
     def test_clips_start_and_end_on_the_rest_frame(self):

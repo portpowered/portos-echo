@@ -10,9 +10,9 @@ import tempfile
 
 from art import CARD, SHAPES, SIZE, grok_bot, mascot, muse, orb
 from dots_clips import FACES, FPS as DOTS_FPS, clips as dots_clips
-from dots_faces import render as dots_render
+from dots_faces import DISABLED, render as dots_render
 
-VERSIONS = {"dots": "1.6.0", "voice-orb": "1.4.0", "meta-muse": "1.3.0", "grok-bot": "1.3.0"}
+VERSIONS = {"dots": "1.7.0", "voice-orb": "1.4.0", "meta-muse": "1.3.0", "grok-bot": "1.3.0"}
 # clock top %, date top %, clock size, weight, color, date size and color.
 CLOCKS = {
     "dots": (77, 69, 68, 700, "#F4F7FF", 23, "#9BCDF9"),
@@ -54,6 +54,8 @@ def dots_faces(folder, character):
     poses = dots_clips()
     draw = {name: [dots_render(pose) for pose in frames] for name, frames in poses.items()}
     character["emotes"] = {face: encode(folder, f"face-{face}", draw[face], "once", DOTS_FPS) for face in FACES}
+    character["states"]["disabled"] = {"clip": encode(folder, "disabled", [dots_render(DISABLED)] * 3,
+                                                       "loop", held=True)}
     character["states"]["wake"] = {"clip": encode(folder, "wake", draw["wake"], "loop", DOTS_FPS)}
     character["states"]["thinking"] = {
         "enter": encode(folder, "thinking-in", draw["thinking-in"], "once", DOTS_FPS),

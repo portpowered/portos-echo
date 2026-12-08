@@ -9,7 +9,7 @@ from functools import lru_cache
 import math
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 from art import BACKGROUND, MASTER, SIZE
 
@@ -58,6 +58,7 @@ class Pose:
 
 
 REST = Pose()
+DISABLED = Pose(dy=5, angle=7, sx=1.025, sy=.92).eyes(shape="cross", dy=6)
 
 
 def mix(a, b, k):
@@ -132,7 +133,10 @@ def paint_eye(layer, index, eye):
     w, h = EYE[0] * eye.w * SUPER, EYE[1] * eye.h * SUPER
     shut = y + SHUT * h
     pen = ImageDraw.Draw(layer)
-    if eye.shape == "arc":
+    if eye.shape == "cross":
+        for diagonal in (-1, 1):
+            stroke(pen, [(x - 9*s, y - diagonal*9*s), (x + 9*s, y + diagonal*9*s)], 5*s)
+    elif eye.shape == "arc":
         aw, ah = eye.arc
         stroke(pen, curve(x, shut + ah*s*eye.k/2, w*1.1 + (aw*s - w*1.1)*eye.k, ah*s*eye.k), 5*s)
     elif eye.shape == "heart":
@@ -217,7 +221,10 @@ def place(body, pose):
 
 
 def render(pose):
-    return place(paint_face(pose), pose)
+    body = paint_face(pose)
+    if pose == DISABLED:
+        body = ImageEnhance.Brightness(ImageEnhance.Color(body).enhance(0)).enhance(.78)
+    return place(body, pose)
 
 
 def smooth(k):

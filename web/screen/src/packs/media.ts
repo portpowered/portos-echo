@@ -269,7 +269,14 @@ export function mediaStage(
         const emote = playback.emote;
         // Reduced motion shows a face as its peak frame, standing still.
         const reduced = motion.matches;
-        if (!playback.clip || (reduced && emote?.part !== "rise")) {
+        stage.style.filter =
+            playback.disabled && !playback.clip
+                ? "grayscale(1) brightness(0.55)"
+                : "";
+        if (
+            !playback.clip ||
+            (reduced && !playback.disabled && emote?.part !== "rise")
+        ) {
             rest();
             revealed();
             report({ event: "revealed", clip: null });
