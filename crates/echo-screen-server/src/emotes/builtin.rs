@@ -6,7 +6,8 @@
 //! were checked on a real model in the bust framing, so hands come up to the
 //! chest to stay in view. The gestures raise the right hand by her face, palm
 //! to the viewer (`rightLowerArm` x −75 turns the forearm, `rightHand` x 70
-//! the palm), so a count of fingers reads at a glance.
+//! the palm), so a count of fingers reads at a glance. `middle_finger` turns
+//! the forearm the other way (x 105, bend y −140) to show the back of the hand.
 use super::format::Emote;
 use std::sync::LazyLock;
 
@@ -154,10 +155,10 @@ pub(super) const DEFINITIONS: [&str; 23] = [
         {"t_ms":790,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,112,0],"rightHand":[70,0,0]}},
         {"t_ms":1050,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0]},"hands":{"right":"peace"},"expressions":{"happy":0.6}},
         {"t_ms":1700,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0]}}]}"#,
-    r#"{"format":1,"name":"middle_finger","description":"The middle finger with a cheeky grin, as a joke: only when the user asks for it or plays along.","duration_ms":1500,"loop":false,"keyframes":[
+    r#"{"format":1,"name":"middle_finger","description":"The middle finger, back of the hand out, with a cheeky grin, as a joke: only when the user asks for it or plays along.","duration_ms":1500,"loop":false,"keyframes":[
         {"t_ms":0},
-        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,140,0],"rightHand":[70,0,0],"head":[-4,0,-8]},"hands":{"right":"middle_finger"},"expressions":{"happy":0.7}},
-        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[-75,136,0],"rightHand":[70,0,0],"head":[-4,0,-6]}}]}"#,
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[105,-140,0],"rightHand":[70,0,-35],"head":[-4,0,-8]},"hands":{"right":"middle_finger"},"expressions":{"happy":0.7}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,20,35],"rightLowerArm":[105,-144,0],"rightHand":[70,0,-35],"head":[-4,0,-6]}}]}"#,
 ];
 
 static BUILTINS: LazyLock<Vec<Emote>> = LazyLock::new(|| {
