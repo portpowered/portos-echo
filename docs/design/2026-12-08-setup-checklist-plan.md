@@ -24,6 +24,9 @@ three rows built from the Settings components, and each row opens its existing f
   keyboard (`settings/keyboard.ts`).
 - The ChatGPT and Port OS buttons are disabled until Wi-Fi is done.
 - Port OS counts as done when it is linked or when Port OS is not configured.
+- Wi-Fi is `unavailable` when this bridge cannot manage device Wi-Fi (no device Wi-Fi socket; Settings reports
+  `wifi-unsupported`, as on a PC-hosted bridge). The page then omits the Wi-Fi row, and the account buttons are not
+  gated on it. It counts as done for completion.
 - `Setup` is shown only while some step is todo. Running flows take the slot while they run: `open_ai_relink`,
   `open_ai_signin`, `link_code`, `approval`, `error`, `connect` and `connect_done`. Conversation states (`listening`,
   `thinking`, `speaking`) take the screen as today.
@@ -55,7 +58,8 @@ three rows built from the Settings components, and each row opens its existing f
 
 **Produces:**
 - `UiState::Setup { wifi: Step, chatgpt: Step, portos: Step }`.
-- `#[serde(rename_all = "snake_case")] pub enum Step { Todo, Done }`.
+- `#[serde(rename_all = "snake_case")] pub enum Step { Todo, Done, Unavailable }`. Only `wifi` uses
+  `Unavailable`.
 - `UiAction::SetupWifi`, `UiAction::SetupChatgpt` and `UiAction::SetupPortos`. The wire forms are `{"state":"setup",
   "wifi":"todo",...}` and `{"action":"setup_wifi"}`.
 
@@ -74,8 +78,9 @@ three rows built from the Settings components, and each row opens its existing f
 
 **Consumes:** Task 1 types.
 
-**Produces:** `fn steps(wifi_connected: bool, signed_in: bool, portos: PortosLink) -> Option<[Step; 3]>`. It returns
-`None` once all steps are done or `setup_complete` is set. `PortosLink` is `Linked | Unlinked | NotConfigured`.
+**Produces:** `fn steps(wifi: WifiLink, signed_in: bool, portos: PortosLink) -> Option<[Step; 3]>`. It returns
+`None` once all steps are done or `setup_complete` is set. `PortosLink` is `Linked | Unlinked | NotConfigured`; `WifiLink` is `Connected | Disconnected |
+Unsupported`.
 
 - [ ] Write the failing tests:
   - the step table, including NotConfigured counting as done;
@@ -119,6 +124,7 @@ three rows built from the Settings components, and each row opens its existing f
   - three rows rendered with the Settings classes (`.settings-item-header`, `.settings-actions`) and no new button
     classes;
   - a done row shows a check and no button;
+  - with `wifi: unavailable` the Wi-Fi row is absent and the account buttons are enabled;
   - ChatGPT and Port OS buttons are disabled while Wi-Fi is todo;
   - each button sends its action;
   - Wi-Fi opens Settings at the Wi-Fi section and Back returns to the card;
