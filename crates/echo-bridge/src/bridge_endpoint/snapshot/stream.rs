@@ -5,8 +5,11 @@
 //! stay in memory; only their sequence, size and dimensions may be traced.
 use super::{Camera, CaptureError, Shutter};
 use echo_screen_server::CameraStreamRequest;
-use std::sync::Arc;
-use tokio::{sync::watch, task::JoinHandle};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 /// One verified frame from the app: `seq` rises strictly within a stream.
 pub(crate) type Frame = echo_screen_server::CameraFrame;
@@ -109,8 +112,43 @@ impl FrameSource for Camera {
         }
         let (frames, frames_rx) = watch::channel(None);
         let (ended, ended_rx) = watch::channel(None);
-        let task = tokio::spawn(forward(raw, shutter, frames, ended));
+        let newest = Cleared(self.streamed.clone());
+        let task = tokio::spawn(forward(raw, shutter, (frames, newest), ended));
         Ok(FrameFeed::new(frames_rx, ended_rx, Some(task)))
+    }
+}
+
+/// The newest frame a running stream passed on and when, for the agent's own
+/// snapshot during a call (`OwnCamera::serve`); none once the stream ended.
+/// The clones of one camera share it.
+#[derive(Clone, Default)]
+pub(crate) struct Newest(Arc<Mutex<Option<Passed>>>);
+
+/// A frame passed on, and when.
+type Passed = (Arc<Frame>, Instant);
+
+impl Newest {
+    fn set(&self, frame: Option<Arc<Frame>>) {
+        if let Ok(mut newest) = self.0.lock() {
+            *newest = frame.map(|frame| (frame, Instant::now()));
+        }
+    }
+
+    /// The newest frame of a running stream and its age, if younger than `fresh`.
+    pub(super) fn fresh(&self, fresh: Duration) -> Option<(Arc<Frame>, Duration)> {
+        let newest = self.0.lock().ok()?;
+        let (frame, at) = newest.as_ref()?;
+        let age = at.elapsed();
+        (age < fresh).then(|| (frame.clone(), age))
+    }
+}
+
+/// Clears the newest frame however the forwarding ends, an abort included.
+struct Cleared(Newest);
+
+impl Drop for Cleared {
+    fn drop(&mut self) {
+        self.0.set(None);
     }
 }
 
@@ -128,7 +166,7 @@ fn safe(state: Shutter) -> Result<(), StreamEnd> {
 async fn forward(
     raw: RawStream,
     mut shutter: watch::Receiver<Shutter>,
-    frames: watch::Sender<Option<Arc<Frame>>>,
+    (frames, newest): (watch::Sender<Option<Arc<Frame>>>, Cleared),
     ended: watch::Sender<Option<StreamEnd>>,
 ) {
     let RawStream {
@@ -154,11 +192,13 @@ async fn forward(
                 if shutter.has_changed().unwrap_or(true) {
                     continue;
                 }
+                newest.0.set(frame.clone());
                 frames.send_replace(frame);
             }
             () = frames.closed() => return,
         }
     };
+    drop(newest);
     drop(guard);
     ended.send_replace(Some(end));
 }

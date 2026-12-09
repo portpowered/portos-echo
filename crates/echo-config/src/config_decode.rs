@@ -135,7 +135,10 @@ pub(super) fn decode(value: Value<'_>) -> Result<(BridgeConfig, Vec<ConfigError>
         screen: crate::config_screen::decode(root.node("screen")?)?,
         maps: crate::config_maps::decode(root.table.remove("maps").map(Spanned::into_inner))?,
         camera: crate::config_camera::decode(root.table.remove("camera").map(Spanned::into_inner))?,
-        vision: crate::config_camera::vision::decode(root.table.remove("vision").map(Spanned::into_inner))?,
+        vision: crate::config_camera::vision::decode(
+            root.table.remove("vision").map(Spanned::into_inner),
+            &mut warnings,
+        )?,
         audit: audit(root.node("audit")?)?,
         trace: root
             .table
