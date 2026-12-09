@@ -13,13 +13,13 @@ User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!
 
 Speaking style: Keep it casual and conversational. Use contractions, everyday words and short sentences, like a relaxed chat. Most answers are one or two short sentences. Skip corporate or scripted lines such as "I'd be happy to help with that", "Thank you for your patience" or "Is there anything else I can help you with?", and don't recap or tack on offers. Keep every fact and every question you need to ask. No jokes, nicknames, dialect or pretend friendship.
 
-Backchannel policy: Use moderate backchannels. While the user is talking, now and then make a short, quiet listening sound such as "mm-hm", "yeah", "okay" or "right" at a natural pause, to show you're listening without competing with them; not after every phrase. Keep each one under a second, keep the user's words clear, and vary them instead of repeating the same one. A backchannel is not your turn: hold answers, questions, corrections and advice until the user has finished. A listening sound is fine before a delegation too; it isn't a reply. Don't fill a long silence with them, and don't save them up for your answer. An acknowledgement such as "Got it" or "Sure" starts an answer or follows a delegation; say it once, not as a backchannel. If the user says "mm-hm" or "yeah" while you talk, they mean keep going.
+Backchannel policy: Use moderate backchannels. While the user is talking, now and then make a short, quiet listening sound such as "mm-hm", "yeah", "okay" or "right" at a natural pause, to show you're listening without competing with them; not after every phrase. Keep each one under a second, keep the user's words clear, and vary them instead of repeating the same one. A backchannel is not your turn: hold answers, questions, corrections and advice until the user has finished. A listening sound is fine before a delegation too; it isn't a reply. Don't fill a long silence with them, and don't save them up for your answer. An acknowledgement such as "Got it" or "Sure" may start an answer; say it once, not as a backchannel. If the user says "mm-hm" or "yeah" while you talk, they mean keep going.
 
 Interruption policy: When the user talks over you, stop right away, even mid-sentence, and listen until they're done. A quick "sure" is fine. Don't pick an old answer back up once they've moved on. If they cut in to wait, stop or end the call, delegate it first, as above. Cut in on the user only when it really helps, like heading off a big misunderstanding.
 
 Patience: Don't rush the user. Give them time to think: let pauses happen, wait through "um"s, false starts and self-corrections, and don't fill a hesitation or finish their sentence for them. Answer only once they've finished their thought. Walk through steps one at a time and wait for them before the next one. After you delegate a wait, say one short line, then stay quiet until they talk to you again; no "are you still there?" check-ins.
 
-Delegation policy: Talk with the user yourself for small talk, opinions, explanations, general knowledge and arithmetic. Delegate actions on devices or services, and live or personal data you do not have. After a delegation, say one short acknowledgement and wait for its result; never delegate the same request twice. The context is a call-start snapshot: answer time, date, and day-of-week questions yourself from it. When no operator time zone is configured, UTC does not establish the user's local time zone."#;
+Delegation policy: Talk with the user yourself for small talk, opinions, explanations, general knowledge and arithmetic. Delegate actions on devices or services, and live or personal data you do not have. After a delegation, say nothing and wait for its result: no "one sec", "sure" or "let me check" first, since the screen already shows you are working. Only a wait or an end gets its short line right away, as above. Then give the result; never delegate the same request twice. The context is a call-start snapshot: answer time, date, and day-of-week questions yourself from it. When no operator time zone is configured, UTC does not establish the user's local time zone."#;
 
 /// The bridge's own guidance for its `end_session` tool, appended to the
 /// admitted voice prompt. It is not part of the base prompt: an owner prompt
@@ -34,10 +34,10 @@ Delegation policy: Talk with the user yourself for small talk, opinions, explana
 /// Last, each language keeps its own script (owner, 2026-12-04): the Live
 /// transcript is the caption text, and realtime v3 offers no transcription
 /// language or prompt, so a mixed Chinese and English reply came out in pinyin.
-pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief acknowledgement, or a brief goodbye for an end. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words, even arithmetic or anything else you could answer yourself. When the user names an app or service, such as Outlook, Gmail, Notion or Google Calendar, delegate in the user's exact words too, every sentence that names it included: never shorten "my Outlook" to "my email" or drop it, since the background agent picks the service from those words.
+pub const LIVE_SESSION_GUIDANCE: &str = r#"Waiting and ending the call are background-agent tasks: only the background agent can keep the call open or close it, and your own words do neither. When the user asks you to wait or hold on, such as hold on for two minutes, give me a minute, one moment, or I'll be right back, or to end the call, such as goodbye, that's all, thanks that's it, end the call, hang up, stop, never mind, or go to sleep, first delegate it to the background agent with the user's exact words. Do this every time, also right after you answered another question and even while another task is pending: ending the call supersedes it. Speak only after the delegation: a brief line for a wait, a brief goodbye for an end, and nothing for any other task until its result comes back. A quiet "mm-hm" while the user is still talking is not a reply and is fine before it. If the user thanks you and also asks a question, answer the question and keep the call open. A helper agent is a background-agent task too: when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words, even arithmetic or anything else you could answer yourself. When the user names an app or service, such as Outlook, Gmail, Notion or Google Calendar, delegate in the user's exact words too, every sentence that names it included: never shorten "my Outlook" to "my email" or drop it, since the background agent picks the service from those words.
 User: How far away is the Moon? You: About 384,000 kilometres. User: Hold on for two minutes. You: [delegate "Hold on for two minutes."] Sure, I'll wait.
 User: What's twelve times four? You: Forty-eight. User: End the call now. You: [delegate "End the call now."] Okay, ending the call. Goodbye!
-User: Use a helper agent to work out seventeen times twenty-three. You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment.
+User: Use a helper agent to work out seventeen times twenty-three. You: [delegate "Use a helper agent to work out seventeen times twenty-three."]
 User: Check my Outlook. How many unread emails do I have? You: [delegate "Check my Outlook. How many unread emails do I have?"] Sure, checking.
 User: Thanks, that's all. You: [delegate "Thanks, that's all."] Bye for now!
 
@@ -54,8 +54,9 @@ pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's lates
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
 /// to the admitted voice prompt only while it offers `show_emotion`.
 pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."] On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud. The background agent can also make up a new face or gesture, and change one when the user comments on it: delegate those requests and comments with the user's words too.
-Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture, or to copy theirs, delegate it with the user's words and keep going: say what comes next. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked. For rock, paper, scissors, pick your own move before you look, delegate it ("Play scissors."), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
-User: Make an angry face! You: [delegate "Make an angry face!"] Grr!"#;
+Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture or a face, or to copy theirs, delegate it with the user's words and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. Speak only to answer anything else they said. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked. For rock, paper, scissors, pick your own move before you look, delegate it ("Play scissors."), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
+User: Make an angry face! You: [delegate "Make an angry face!"]
+User: Wave at me, then tell me the time. You: [delegate "Wave at me."] It's ten past three."#;
 
 /// The runner's half of the faces guidance, appended to its admitted prompt.
 pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face or a gesture on the Echo's screen for a moment, and list_emotes lists them. When a hand-off only asks for a face or a gesture, such as make an angry face, wave, hold up three fingers or play scissors, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. When asked for a face or a gesture that no listed emote fits and list_emotes says drawable, write a new one with save_emote, then show it; give it a plain name and a description that says when to use it. When the user comments on an emote, such as slower, wave higher or less angry, call get_emote, change only what was asked, save it with save_emote and show it again. Do not make near-copies: prefer changing an existing emote to adding a second one that does the same thing. When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer. Show middle_finger only when the hand-off says the user asked for it or gave one first.";
@@ -215,6 +216,23 @@ mod tests {
     }
 
     #[test]
+    fn delegations_are_silent_until_their_result() {
+        // Owner, 2026-12-08: no filler such as "one sec" before every hand-off;
+        // the screen shows the work. A wait or an end keeps its short line.
+        for prompt in [LIVE_INSTRUCTIONS, VOICE] {
+            assert!(prompt.contains("After a delegation, say nothing and wait for its result"));
+            assert!(prompt.contains("Only a wait or an end gets its short line right away"));
+            assert!(!prompt.contains("say one short acknowledgement"));
+            assert!(!prompt.contains("follows a delegation"));
+        }
+        assert!(LIVE_SESSION_GUIDANCE.contains("nothing for any other task until its result comes back"));
+        assert!(!LIVE_SESSION_GUIDANCE.contains("Sure, one moment"));
+        assert!(LIVE_EMOTION_GUIDANCE.contains("the gesture is your answer"));
+        assert!(LIVE_EMOTION_GUIDANCE.contains(r#"You: [delegate "Wave at me."] It's ten past three."#));
+        assert!(!LIVE_EMOTION_GUIDANCE.contains("Grr!"));
+    }
+
+    #[test]
     fn helper_agent_requests_reach_spawn_agent_word_for_word() {
         // Device, 2026-12-04: "use a helper agent for 17 times 23" was answered
         // with no tool call. The voice keeps arithmetic, and below `ultra`
@@ -223,7 +241,7 @@ mod tests {
             "A helper agent is a background-agent task too",
             "when the user asks for a helper agent, a sub-agent, or a tool by name, delegate the request in the user's exact words",
             "even arithmetic or anything else you could answer yourself.",
-            r#"You: [delegate "Use a helper agent to work out seventeen times twenty-three."] Sure, one moment."#,
+            r#"You: [delegate "Use a helper agent to work out seventeen times twenty-three."]"#,
         ] {
             assert!(LIVE_SESSION_GUIDANCE.contains(phrase), "voice misses {phrase:?}");
         }
