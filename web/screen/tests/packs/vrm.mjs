@@ -208,3 +208,64 @@ test("pack page: a VRM pack without a layout fills the page; a layout still plac
     // Scale 1 is half of the layout's 80% safe area.
     assert.deepEqual(await box(placed.page), [0.4, 0.4]);
 });
+
+// The device's stream during a story (2026-12-08): each event a clear and
+// its line as two messages 50 ms apart, the frames moving between speaking
+// and connected. The strip shows each line whole, in view, over the figure.
+test("pack page: captions show over a VRM character while it speaks", async (t) => {
+    const { page, errors } = await vrmPage(t, model, {
+        ...pack,
+        layout: undefined,
+    });
+    const caption = (body, at) =>
+        page.evaluate(
+            (data) =>
+                window.streams
+                    .find((stream) => stream.url.includes("captions=1"))
+                    .dispatchEvent(new MessageEvent("caption", { data })),
+            JSON.stringify({ sent_ms: at, at_ms: at, body }),
+        );
+    const line = (line, text) => ({
+        kind: "line",
+        line,
+        lang: "und",
+        segments: [{ kind: "text", text }],
+        done: true,
+    });
+    const strip = () =>
+        page.evaluate(() => {
+            const node = document.querySelector(".caption-strip");
+            const box = node.getBoundingClientRect();
+            return {
+                text: node.textContent,
+                opacity: getComputedStyle(node).opacity,
+                inView:
+                    box.height > 0 &&
+                    box.top >= 0 &&
+                    box.bottom <= innerHeight &&
+                    box.left >= 0 &&
+                    box.right <= innerWidth,
+            };
+        });
+    await send(page, 1, { state: "ready", message: "Ready" });
+    await until(
+        page,
+        () => document.querySelector(".pack-vrm")?.hidden === false,
+    );
+    const story = [
+        "One day, he found a lost scarf in the park.",
+        "He carried it around like a banner until a little girl spotted it and laughed.",
+    ];
+    for (const [index, text] of story.entries()) {
+        const at = 1_304_053 + index * 2600;
+        await send(page, 2 + index * 2, { state: "speaking" });
+        if (index) await caption({ kind: "clear" }, at);
+        await page.clock.runFor(50);
+        await caption(line(56 + index, text), at);
+        await send(page, 3 + index * 2, { state: "connected" });
+        await page.clock.runFor(600);
+        assert.deepEqual(await strip(), { text, opacity: "1", inView: true });
+        await page.clock.runFor(1950);
+    }
+    assert.deepEqual(errors, []);
+});
