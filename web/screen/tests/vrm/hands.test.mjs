@@ -1,6 +1,7 @@
-// Every built-in gesture's hand stays in the VTuber bust: the wrist and each
-// fingertip of every keyframe, on the 16:10 page, idle, speaking and listening
-// (which zooms in), on a generated figure as VRM 1.0 and as VRM 0.x.
+// Every built-in gesture's hand, and every idle variation's, stays in the
+// VTuber bust: the wrist and each fingertip of every keyframe, on the 16:10
+// page, idle, speaking and listening (which zooms in), on a generated figure
+// as VRM 1.0 and as VRM 0.x.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,6 +13,7 @@ import { applyEmote } from "../../dist/lib/vrm/apply.js";
 import { Body } from "../../dist/lib/vrm/body.js";
 import { StateMachine } from "../../dist/lib/vrm/machine.js";
 import { frameBust } from "../../dist/lib/vrm/util.js";
+import { IDLES } from "../../dist/lib/vrm/motion/idle.js";
 
 const source = readFileSync(
     new URL(
@@ -20,9 +22,10 @@ const source = readFileSync(
     ),
     "utf8",
 );
-const gestures = [...source.matchAll(/r#"(\{.*?)"#/gs)]
-    .map((m) => JSON.parse(m[1]))
-    .filter((d) => d.keyframes.some((k) => k.hands));
+const gestures = [
+    ...[...source.matchAll(/r#"(\{.*?)"#/gs)].map((m) => JSON.parse(m[1])),
+    ...IDLES,
+].filter((d) => d.keyframes.some((k) => k.hands));
 const beats = { nod() {}, turn() {}, pulse() {}, brow() {}, blink() {} };
 const tips = ["Index", "Middle", "Ring", "Little", "Thumb"];
 // Inside the frame with a little room: |x| and |y| in clip space.
@@ -65,7 +68,7 @@ for (const version of ["1.0", "0.0"]) {
     camera.lookAt(place.x, place.y, figure.z);
 
     for (const state of ["idle", "speaking", "listening"]) {
-        test(`VRM ${version}, ${state}: every gesture's hand is in frame`, () => {
+        test(`VRM ${version}, ${state}: every gesture's and idle's hand is in frame`, () => {
             const P = settled(state);
             camera.zoom = P.zoom;
             camera.updateProjectionMatrix();

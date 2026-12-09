@@ -67,6 +67,10 @@ The 2026-11-19 deferral is lifted for one pack kind:
   on emphasis, a lean-in on listening, small idle bounces and a hop with squash on cheerful emotes. The sway is
   larger and the spine follows the head. Sleeping and error only breathe. The numbers are in
   [screen packs](../screen-packs.md#vrm-characters).
+- **Talking and idling (owner, 2026-12-08).** Lip sync moves her mouth under every emote: a VRM face takes lip
+  samples under the emotion frame, and while she talks an emotion's mouth-shaping weight is lowered and moved to
+  the eyes and brows. When she is idle and free, six short built-in variations play 8 to 20 s apart, never the same
+  twice in a row, and anything else cuts them at once. Details in [emotes](../emotes.md#the-emote-format).
 
 ## Consequences
 

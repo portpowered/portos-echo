@@ -11,6 +11,7 @@ import { Face, MouthLayer, adoptVroidMorphs } from "./face";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
 import { Bounce, type Motion } from "./motion/bounce";
+import { Idler } from "./motion/idle";
 import { Settle, poseOf, type Schedule } from "./pose";
 import { frameBust, nodShape, type Figure } from "./util";
 import {
@@ -88,6 +89,7 @@ export function mount(options: VrmOptions): VrmCharacter {
     });
     const settle = new Settle((pose) => sm.setState(pose), timer);
     const bounce = new Bounce(options.seed ?? 1);
+    const idler = new Idler(options.seed ?? 1);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 20);
     const light = new THREE.DirectionalLight(0xffffff, Math.PI * 0.95);
@@ -172,7 +174,15 @@ export function mount(options: VrmOptions): VrmCharacter {
         };
         const out = play(fading);
         if (!out) fading = undefined;
-        const shown = [out, play(show)].filter((one) => one !== undefined);
+        // Her idle variations play under the emotes, and only when she is
+        // free: idle, no emote, the mouth still.
+        const idle = idler.update(simT, {
+            state: sm.state,
+            busy: !!show || !!fading || mouth.shape !== undefined,
+        });
+        const shown = [idle, out, play(show)].filter(
+            (one) => one !== undefined,
+        );
         face.update(
             simT,
             dt,
