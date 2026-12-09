@@ -35,6 +35,7 @@ await build({
         "src/vrm/util.ts",
         "src/vrm/machine.ts",
         "src/vrm/body.ts",
+        "src/vrm/face.ts",
         "src/vrm/motion/bounce.ts",
     ],
     outdir: "dist/lib/vrm",

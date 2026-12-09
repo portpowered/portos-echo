@@ -7,7 +7,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import type { VrmCharacter, VrmOptions } from "./api";
 import { Body, HairDroop } from "./body";
-import { Face, MouthLayer } from "./face";
+import { Face, MouthLayer, adoptVroidMorphs } from "./face";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
 import { Bounce, type Motion } from "./motion/bounce";
@@ -188,6 +188,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             if (face.em) applyExpressions(face.em, one, (n) => face.name(n));
             gaze = mixLook(one, gaze);
         }
+        face.talkOver(mouth.talk);
         vrm.humanoid.update();
         face.aim(camera, gaze);
         hair.apply(P.droop);
@@ -252,6 +253,7 @@ export function mount(options: VrmOptions): VrmCharacter {
         if (disposed) return VRMUtils.deepDispose(vrm.scene);
         VRMUtils.removeUnnecessaryVertices(vrm.scene);
         VRMUtils.combineSkeletons(vrm.scene);
+        adoptVroidMorphs(vrm);
         VRMUtils.combineMorphs(vrm);
         VRMUtils.rotateVRM0(vrm);
         vrm.scene.traverse((o) => {
