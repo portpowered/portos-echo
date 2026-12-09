@@ -1,6 +1,7 @@
 // The live VRM character (ADR 0054): loads the pack's model into a canvas on
 // the stage and animates it in layers on a simulation clock: body, state
-// pose, face, mouth, hand IK, and the agent's emotes over all of them.
+// pose, face, mouth, hand IK, the bounce, and the agent's emotes over all of
+// them.
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
@@ -9,6 +10,7 @@ import { Body, HairDroop } from "./body";
 import { Face, MouthLayer } from "./face";
 import { makeHandIK } from "./ik";
 import { StateMachine } from "./machine";
+import { Bounce, type Motion } from "./motion/bounce";
 import { Settle, poseOf, type Schedule } from "./pose";
 import { frameBust, nodShape, type Figure } from "./util";
 import {
@@ -85,12 +87,14 @@ export function mount(options: VrmOptions): VrmCharacter {
         blink: (t, slow) => layers?.face.blink(t, slow),
     });
     const settle = new Settle((pose) => sm.setState(pose), timer);
+    const bounce = new Bounce(options.seed ?? 1);
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(22, 1, 0.05, 20);
     const light = new THREE.DirectionalLight(0xffffff, Math.PI * 0.95);
     light.position.set(0.6, 1, 1.2).normalize();
     scene.add(light, new THREE.AmbientLight(0xffffff, 0.25));
     let figure: Figure | undefined;
+    const origin = new THREE.Vector3();
 
     function fail(reason: string): void {
         if (failed || disposed) return;
@@ -123,13 +127,35 @@ export function mount(options: VrmOptions): VrmCharacter {
             : FPS.idle;
     }
 
+    // The bounce lifts the whole figure, and squashes it about the hips.
+    function place(vrm: VRM, motion: Motion): void {
+        if (!figure) return;
+        const tall = 1 - motion.squash;
+        const wide = 1 + motion.squash / 2;
+        const hips = figure.head - figure.torso;
+        vrm.scene.scale.set(wide, tall, wide);
+        vrm.scene.position.set(
+            origin.x + figure.x * (1 - wide),
+            origin.y + hips * (1 - tall) + motion.lift * figure.torso,
+            origin.z + figure.z * (1 - wide),
+        );
+    }
+
     function tick(dt: number): void {
         simT += dt * 1000;
         if (!layers) return;
         const { vrm, body, face, hair } = layers;
         const P = sm.update(simT, dt, mouth.rawOpen);
         mouth.update(dt, face.smile);
-        body.update(simT, dt, P, mouth.energy);
+        const motion = bounce.update(simT, dt, {
+            state: sm.state,
+            open: mouth.rawOpen,
+            energy: mouth.energy,
+            breath: body.breath,
+            depth: P.breathDepth,
+        });
+        body.update(simT, dt, P, mouth.energy, motion);
+        place(vrm, motion);
         if (Math.abs(camera.zoom - P.zoom) > 1e-5) {
             camera.zoom = P.zoom;
             camera.updateProjectionMatrix();
@@ -232,6 +258,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             o.frustumCulled = false;
         });
         scene.add(vrm.scene);
+        origin.copy(vrm.scene.position);
         const seed = options.seed ?? 1;
         const body = new Body(vrm, seed);
         for (const [key, name] of [
@@ -273,6 +300,7 @@ export function mount(options: VrmOptions): VrmCharacter {
             if (!emote || show !== current) return;
             current.tracks = compile(emote);
             current.start = simT;
+            bounce.emote(simT, current.name);
         } catch {
             // The state pose stays.
             if (show === current) show = undefined;
@@ -291,6 +319,7 @@ export function mount(options: VrmOptions): VrmCharacter {
                 fading = show;
             }
             show = undefined;
+            bounce.emote(simT, undefined);
             if (!name) return;
             if (!/^[a-z][a-z0-9_]{0,31}$/.test(name)) return;
             const next: Show = {

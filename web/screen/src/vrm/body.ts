@@ -1,5 +1,6 @@
 // Body layer: a relaxed rest pose (out of the T-pose), breathing, weight
-// shift, layered-noise sway, fidgets, the state pose and speaking beats. All
+// shift, layered-noise sway with the body following the head a beat later,
+// fidgets, the state pose, speaking beats and the bounce (motion/bounce.ts). All
 // rotations go to three-vrm's normalized humanoid bones, whose rest is the
 // identity with world-aligned axes (the character faces +Z): +x pitches a bone
 // forward and down, +y turns it to her left, +z rolls it to her right.
@@ -7,6 +8,7 @@ import * as THREE from "three";
 import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
 import { makeFbm, Pulses, Spring, mulberry32, clamp } from "./util";
 import type { Params } from "./machine";
+import { STILL, type Motion } from "./motion/bounce";
 
 export const ARM_DOWN = 1.32;
 export const ARM_FWD = 0.1;
@@ -14,17 +16,23 @@ export const ELBOW_BEND = 0.32;
 export const BREATH_PERIOD_S = 4.3;
 const WEIGHT_SHIFT_EVERY_S = [5, 11] as const;
 const FIDGET_EVERY_S = [6, 14] as const;
+// VTubers are never still: the sway is a little larger than a person's.
 const SWAY = {
-    hipsX: 0.008,
-    spineY: 0.02,
-    spineZ: 0.016,
-    chestX: 0.01,
-    neckX: 0.014,
-    neckY: 0.022,
-    headX: 0.024,
-    headY: 0.055,
-    headZ: 0.034,
+    hipsX: 0.011,
+    spineY: 0.028,
+    spineZ: 0.024,
+    chestX: 0.014,
+    neckX: 0.02,
+    neckY: 0.03,
+    headX: 0.034,
+    headY: 0.075,
+    headZ: 0.048,
 };
+// The spine takes this share of the head's sway, this many seconds later.
+const FOLLOW = 0.3;
+const FOLLOW_LAG_S = 0.35;
+// Breathing, rad per unit depth: the chest and shoulders rise on the in-breath.
+const BREATH = { chest: 0.018, upperChest: 0.016, shoulder: 0.03, arm: 0.014 };
 
 export const FINGERS = ["Index", "Middle", "Ring", "Little"] as const;
 export const SEGMENTS = ["Proximal", "Intermediate", "Distal"] as const;
@@ -77,6 +85,8 @@ export class Body {
     private rnd: () => number;
     private n: Record<string, (s: number) => number>;
     private breathPhase = 0;
+    /** The breath this frame, -1 (out) .. 1 (in). */
+    breath = 0;
     private shift = new Spring(0);
     private shiftTarget = 0;
     private nextShiftAt = 0;
@@ -202,14 +212,14 @@ export class Body {
         const b = Math.sin(ph + 0.35 * Math.sin(ph));
         const bd = P.breathDepth;
         this.add("spine", 0.006 * b * bd, 0, 0);
-        this.add("chest", -0.014 * b * bd, 0, 0);
-        this.add("upperChest", -0.012 * b * bd, 0, 0);
-        this.add("neck", 0.01 * b * bd, 0, 0);
-        this.add("head", 0.006 * b * bd, 0, 0);
-        this.add("leftShoulder", 0, 0, 0.022 * b * bd);
-        this.add("rightShoulder", 0, 0, -0.022 * b * bd);
-        this.add("leftUpperArm", 0, 0, -0.012 * b * bd);
-        this.add("rightUpperArm", 0, 0, 0.012 * b * bd);
+        this.add("chest", -BREATH.chest * b * bd, 0, 0);
+        this.add("upperChest", -BREATH.upperChest * b * bd, 0, 0);
+        this.add("neck", 0.012 * b * bd, 0, 0);
+        this.add("head", 0.008 * b * bd, 0, 0);
+        this.add("leftShoulder", 0, 0, BREATH.shoulder * b * bd);
+        this.add("rightShoulder", 0, 0, -BREATH.shoulder * b * bd);
+        this.add("leftUpperArm", 0, 0, -BREATH.arm * b * bd);
+        this.add("rightUpperArm", 0, 0, BREATH.arm * b * bd);
         // Weight shift: a slow side-to-side settle every 5-11 s.
         if (t >= this.nextShiftAt) {
             const sgn = this.shiftTarget > 0 ? -1 : 1;
@@ -245,16 +255,31 @@ export class Body {
             SWAY.headY * s * n.headY!(ts),
             SWAY.headZ * s * n.headZ!(ts),
         );
+        // The body follows the head: a share of its sway, a beat behind.
+        const lag = ts - FOLLOW_LAG_S;
+        this.add(
+            "spine",
+            FOLLOW * SWAY.headX * s * n.headX!(lag),
+            FOLLOW * SWAY.headY * s * n.headY!(lag),
+            FOLLOW * SWAY.headZ * s * n.headZ!(lag),
+        );
         this.add("leftUpperArm", 0.02 * n.armL!(ts), 0, 0.012 * n.armR!(ts));
         this.add("rightUpperArm", 0.02 * n.armR!(ts), 0, 0.012 * n.armL!(ts));
         return b;
     }
 
-    update(t: number, dt: number, P: Params, energy: number): void {
+    update(
+        t: number,
+        dt: number,
+        P: Params,
+        energy: number,
+        motion: Motion = STILL,
+    ): void {
         for (const o of this.off.values()) o[0] = o[1] = o[2] = 0;
         const n = this.n;
         const ts = t / 1000;
         const b = this.breathe(t, dt, P);
+        this.breath = b;
         if (t >= this.nextFidgetAt) {
             if (P.fidget > 0.5) this.fidget(t);
             const [lo, hi] = FIDGET_EVERY_S;
@@ -264,8 +289,8 @@ export class Body {
                     Math.max(0.3, P.fidget);
         }
         const pv = this.pulses.sample(t);
-        const nod = pv.nod ?? 0;
-        const tilt = pv.tilt ?? 0;
+        const nod = (pv.nod ?? 0) + motion.nod;
+        const tilt = (pv.tilt ?? 0) + motion.tilt;
         const turn = pv.turn ?? 0;
         // Thinking "hmm": a slow side-to-side rock of the head.
         const hm = P.hmm * n.hmm!(ts);
@@ -293,7 +318,7 @@ export class Body {
             );
             this.add("head", 0, 0, 0.03 * dz * n.dozeZ!(ts + 3.7));
         }
-        const lean = P.lean + (pv.lean ?? 0);
+        const lean = P.lean + (pv.lean ?? 0) + motion.lean;
         this.add("spine", 0.35 * lean, 0, 0);
         this.add("chest", 0.35 * lean, 0, 0);
         this.add("upperChest", 0.3 * lean, 0, 0);

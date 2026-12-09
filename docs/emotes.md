@@ -105,7 +105,10 @@ returns every channel to the character's own state pose, so `{ "t_ms": 0 }` is "
 | `leftUpperArm`, `rightUpperArm`, `leftLowerArm`, `rightLowerArm` | ±180 |
 | `leftHand`, `rightHand` | ±90 |
 
-Legs are left out on purpose: the stage frames the upper body.
+Legs are left out on purpose: the stage frames a VTuber bust, from just above the hair to the upper chest
+([screen packs](screen-packs.md#vrm-characters)). A hand below the chest leaves the picture, so the built-in gestures
+hold every hand by her face or shoulder: from the arms at her sides, `rightUpperArm` about [0, 56, 39] with
+`rightLowerArm` about [-67, 152, 0] puts the right hand beside her face.
 
 **Rotations** are local Euler angles, applied in the order XYZ, on three-vrm's normalized humanoid bones. Their
 zero is the model's T-pose: the character faces the viewer (+Z) with her arms straight out to her sides. With her
@@ -219,7 +222,8 @@ The Live voice still has no function tools, so a request like "make up a dance" 
   (versions, the cap of 10, atomic writes, built-in override and restore). They also cover the tools' results and
   trace rows, and `show_emotion` drawing a library name only under a VRM pack. The page's tests sample definitions
   at fixed times with a fake clock: easing, channel holds, loop and hold, blend in and out. They also check the
-  rotation table against a generated test model.
+  rotation table against a generated test model, and that every built-in gesture keeps its hands inside the bust
+  frame, idle, speaking and listening.
 - **On the Echo** (a VRM pack pushed locally): ask the agent to make up a new emote and show it, then ask it to
   change one thing about it. The trace must show `emote.saved` version 1, `emotion.shown`, `emote.saved` version 2
   and `emotion.shown`, and the Ring camera must see the movement change.
