@@ -74,6 +74,9 @@ pub(super) trait CameraSource: Send + Sync {
 pub(super) struct Camera {
     pub(super) source: Option<Arc<dyn CameraSource>>,
     capture: Arc<Mutex<()>>,
+    /// The running stream's newest frame, which answers the agent's own
+    /// snapshot during a call.
+    streamed: stream::Newest,
 }
 
 impl Camera {

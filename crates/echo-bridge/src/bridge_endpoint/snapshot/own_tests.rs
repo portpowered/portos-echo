@@ -6,7 +6,7 @@ use crate::bridge_endpoint::snapshot::{
 };
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 /// A synthetic paired endpoint id, its compact form and another endpoint.
@@ -25,6 +25,8 @@ pub(crate) struct FakeCamera {
     stream: Mutex<Option<watch::Sender<Option<Arc<Frame>>>>>,
     pub(crate) requests: Mutex<Vec<FrameRequest>>,
     stops: Arc<AtomicUsize>,
+    /// Whether the app's camera session is attached.
+    attached: AtomicBool,
 }
 
 struct Stop(Arc<AtomicUsize>);
@@ -62,9 +64,22 @@ impl FakeCamera {
     pub(crate) fn stops(&self) -> usize {
         self.stops.load(Ordering::SeqCst)
     }
+
+    /// The app's camera session detaches (`false`), which ends its stream as
+    /// the exchange does, or attaches again.
+    pub(crate) fn attach(&self, attached: bool) {
+        self.attached.store(attached, Ordering::SeqCst);
+        if !attached {
+            self.stream.lock().unwrap().take();
+        }
+    }
 }
 
 impl CameraSource for FakeCamera {
+    fn available(&self) -> bool {
+        self.attached.load(Ordering::SeqCst)
+    }
+
     fn shutter(&self) -> watch::Receiver<Shutter> {
         self.shutter.subscribe()
     }
@@ -107,6 +122,7 @@ pub(crate) fn own_camera(endpoint: Option<&str>) -> (OwnCamera, Arc<FakeCamera>)
         stream: Mutex::default(),
         requests: Mutex::default(),
         stops: Arc::default(),
+        attached: AtomicBool::new(true),
     });
     let camera = Camera {
         source: Some(source.clone()),
@@ -300,19 +316,104 @@ fn own_endpoint_guidance_names_the_compact_id_only_while_paired_with_a_camera() 
     assert_eq!(OwnCamera::new(Camera::default(), paired).guidance(), None);
 }
 
-/// While the call streams its view, each hand-off carries the newest frame:
-/// the runner looks at it and takes a snapshot only for a fresh photo.
+fn viewed(own: OwnCamera) -> OwnCamera {
+    let stream = echo_config::VisionConfig {
+        stream: true,
+        ..echo_config::VisionConfig::default()
+    };
+    own.with_vision(&stream, true)
+}
+
+/// While the call streams its view, each hand-off carries the newest frame,
+/// and the runner never snapshots this device itself (owner, 2026-12-08: "it
+/// still keeps checking the camera, it shouldn't do that").
 #[test]
 fn own_endpoint_guidance_points_the_runner_at_the_hand_off_frame_only_with_a_view() {
     let (own, _) = own_camera(Some(FULL));
     let (runner, _) = own.guidance().unwrap();
     assert!(!runner.contains("hand-off carries"));
-    let stream = echo_config::VisionConfig {
-        stream: true,
-        ..echo_config::VisionConfig::default()
+    let (streaming, voice) = viewed(own).guidance().unwrap();
+    assert_eq!(
+        streaming,
+        format!(
+            "This device is Port OS endpoint {COMPACT}. Its camera faces the room in front of the screen. \
+             {HANDOFF_FRAME} For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it \
+             with control and its own id."
+        )
+    );
+    assert!(
+        !streaming.contains("snapshot/get-snapshot"),
+        "no call to this camera is offered"
+    );
+    assert!(HANDOFF_FRAME.contains("each hand-off carries the newest camera frame as an image after its text"));
+    assert!(HANDOFF_FRAME.contains("Never take a snapshot of this device's camera during the call"));
+    assert_eq!(voice, VISION_GUIDANCE);
+    // The device asked the runner "How many fingers am I holding up right now?" and "What do you see?".
+    assert!(voice.contains("how many fingers am I holding up"));
+    assert!(voice.contains("Never delegate a look: the background agent sees only the same image."));
+    let (unpaired, _) = own_camera(None);
+    assert_eq!(viewed(unpaired).guidance().unwrap().0, HANDOFF_FRAME);
+}
+
+/// T3: while a call streams the camera, the agent's own snapshot gets the
+/// stream's newest frame at once, with no capture; a frame 2 s old, a closed
+/// shutter or a stopped stream takes the still capture path again.
+#[tokio::test(start_paused = true)]
+async fn t3_own_snapshot_during_a_stream_answers_with_the_streamed_frame() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("trace");
+    let trace = Trace::open(&path, "api_key").unwrap();
+    let (own, camera) = own_camera(Some(FULL));
+    let own = viewed(own);
+    let request = FrameRequest {
+        interval: Duration::from_secs(1),
+        max_bytes: 48_912,
+        max_duration: Duration::from_secs(60),
     };
-    let (viewed, _) = own.with_vision(&stream, true).guidance().unwrap();
-    assert_eq!(viewed, format!("{runner} {HANDOFF_FRAME}"));
-    assert!(HANDOFF_FRAME.contains("a hand-off carries the latest camera frame as an image after its text"));
-    assert!(HANDOFF_FRAME.ends_with("snapshot only when the user asks for a fresh photo or no frame is attached."));
+    let feed = own.vision().unwrap().0.start(request).unwrap();
+    camera.frame(9, &JPEG);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let result = own.serve(COMPACT, json!({}), Some(&trace)).await;
+    assert!(!result.is_error);
+    assert_eq!(
+        result.content[1],
+        json!({"type":"image","data":FRAME,"mimeType":"image/jpeg"})
+    );
+    let body: Value = serde_json::from_str(result.content[0]["text"].as_str().unwrap()).unwrap();
+    let image = &body["results"][0]["message"]["body"]["image"];
+    assert_eq!(
+        image,
+        &json!({"mimeType":"image/jpeg","byteLength":4,"width":640,"height":480})
+    );
+    assert_eq!(camera.captures(), 0);
+    let row: Value = serde_json::from_str(std::fs::read_to_string(&path).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(
+        (
+            &row["event"],
+            &row["seq"],
+            &row["width"],
+            &row["jpeg_bytes"],
+            &row["age_ms"]
+        ),
+        (
+            &json!("endpoint.snapshot_streamed"),
+            &json!(9),
+            &json!(640),
+            &json!(4),
+            &json!(1)
+        )
+    );
+    tokio::time::sleep(STREAMED_FRESH).await;
+    assert!(!own.serve(COMPACT, json!({}), None).await.is_error);
+    assert_eq!(camera.captures(), 1, "a stale frame: a still capture");
+    camera.frame(10, &JPEG);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(
+        own.serve(COMPACT, json!([]), None).await.is_error,
+        "an invalid payload is still refused"
+    );
+    drop(feed);
+    tokio::task::yield_now().await;
+    assert!(!own.serve(COMPACT, json!({}), None).await.is_error);
+    assert_eq!(camera.captures(), 2, "the stream stopped: a still capture");
 }

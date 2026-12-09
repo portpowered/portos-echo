@@ -44,37 +44,46 @@ id = "untrusted\nvalue""#,
 }
 
 #[test]
-fn vision_config_defaults_off_and_reads_rates_as_intervals() {
+fn vision_config_defaults_off_and_reads_one_rate_as_an_interval() {
     use std::time::Duration;
-    let parse = |table| BridgeConfig::from_toml_str(&format!("{MINIMAL}\n{table}"));
-    let omitted = parse("").unwrap().vision;
+    let parse = |table| BridgeConfig::from_toml_str_with_warnings(&format!("{MINIMAL}\n{table}"));
+    let (omitted, warnings) = parse("").unwrap();
+    let omitted = omitted.vision;
     assert_eq!(omitted, echo_config::VisionConfig::default());
-    assert!(!omitted.stream);
-    assert_eq!(omitted.speaking_interval, Duration::from_secs(1));
-    assert_eq!(omitted.idle_interval.as_millis(), 3_030);
+    assert!(!omitted.stream && warnings.is_empty());
+    // Owner, 2026-12-08: one frame a second, whatever the user's speech.
+    assert_eq!(omitted.interval, Duration::from_secs(1));
     assert_eq!((omitted.keep_frames, omitted.max_frame_bytes), (3, 61_440));
-    let set =
-        parse("[vision]\nstream = true\nfps_speaking = 2.0\nfps_idle = 0.5\nkeep_frames = 2\nmax_frame_bytes = 32768")
-            .unwrap()
-            .vision;
-    assert!(set.stream);
-    assert_eq!(set.speaking_interval, Duration::from_millis(500));
-    assert_eq!(set.idle_interval, Duration::from_secs(2));
-    assert_eq!((set.keep_frames, set.max_frame_bytes), (2, 32_768));
+    let (set, warnings) =
+        parse("[vision]\nstream = true\nfps = 2.0\nkeep_frames = 2\nmax_frame_bytes = 32768").unwrap();
+    assert!(set.vision.stream && warnings.is_empty());
+    assert_eq!(set.vision.interval, Duration::from_millis(500));
+    assert_eq!((set.vision.keep_frames, set.vision.max_frame_bytes), (2, 32_768));
+    // An older file with the retired speech rates still loads; they change nothing.
+    let (old, warnings) = parse("[vision]\nstream = true\nfps_speaking = 2.0\nfps_idle = 0.33").unwrap();
+    assert_eq!(old.vision.interval, Duration::from_secs(1));
+    let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        [
+            "vision.fps_speaking: deprecated and ignored; vision.fps sets the one rate",
+            "vision.fps_idle: deprecated and ignored; vision.fps sets the one rate",
+        ]
+    );
 }
 
 #[test]
 fn vision_config_refuses_out_of_range_values_without_echoing_them() {
     for (table, message) in [
         (
-            "[vision]\nfps_speaking = 11.0",
-            "vision.fps_speaking: expected frames per second from 1/60 to 10",
+            "[vision]\nfps = 11.0",
+            "vision.fps: expected frames per second from 1/60 to 10",
         ),
         (
-            "[vision]\nfps_idle = 0.0",
-            "vision.fps_idle: expected frames per second from 1/60 to 10",
+            "[vision]\nfps = 0.0",
+            "vision.fps: expected frames per second from 1/60 to 10",
         ),
-        ("[vision]\nfps_idle = 'fast'", "vision.fps_idle: invalid type or value"),
+        ("[vision]\nfps = 'fast'", "vision.fps: invalid type or value"),
         (
             "[vision]\nkeep_frames = 0",
             "vision.keep_frames: expected 1 to 10 frames",

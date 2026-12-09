@@ -198,11 +198,13 @@ async fn a_reply_longer_than_the_cap_plays_whole() {
     );
 }
 
-/// T1: the data channel paces the camera view. The end of the user's speech
-/// holds its frames until the response that answers it is done; a late end of
-/// an earlier reply is not that answer, nor is a response that calls a tool.
+/// T1: the data channel paces the camera view (owner, 2026-12-08: a frame
+/// every second). The end of the user's speech holds its frames only until
+/// the first response for it is created, whose input is then fixed; a late
+/// end of an earlier reply does not end the hold, and a response that calls
+/// a tool does not hold frames again while the tool runs.
 #[tokio::test(start_paused = true)]
-async fn the_speech_end_holds_the_view_until_the_reply_to_it_is_done() {
+async fn the_speech_end_holds_the_view_until_the_reply_to_it_starts() {
     use crate::bridge_vision::{Look, look, run, speech_scope};
     speech_scope(async {
         run(true);
@@ -216,14 +218,19 @@ async fn the_speech_end_holds_the_view_until_the_reply_to_it_is_done() {
         let response = |kind: &str, id: &str, output: &str| {
             serde_json::json!({"type": format!("response.{kind}"), "response": {"id": id, "output": [{"type": output}]}})
         };
-        assert_eq!(feed(input("speech_started")), Look::Speaking);
+        assert_eq!(feed(input("speech_started")), Look::Listening, "frames flow while the user speaks");
         assert_eq!(feed(input("speech_stopped")), Look::Answering);
         assert_eq!(feed(input("committed")), Look::Answering);
         assert_eq!(feed(response("done", "resp_0", "message")), Look::Answering, "an earlier reply");
-        assert_eq!(feed(response("created", "resp_1", "function_call")), Look::Answering);
-        assert_eq!(feed(response("done", "resp_1", "function_call")), Look::Answering, "a tool call");
-        assert_eq!(feed(response("created", "resp_2", "message")), Look::Answering);
+        assert_eq!(feed(response("created", "resp_1", "function_call")), Look::Listening);
+        assert_eq!(feed(response("done", "resp_1", "function_call")), Look::Listening, "a tool call");
+        assert_eq!(feed(input("committed")), Look::Listening, "the tool's reply is due, not a new one");
+        assert_eq!(feed(response("created", "resp_2", "message")), Look::Listening);
         assert_eq!(feed(response("done", "resp_2", "message")), Look::Listening);
+        // The user speaks again and cuts in before the reply starts: the hold ends.
+        assert_eq!(feed(input("speech_started")), Look::Listening);
+        assert_eq!(feed(input("speech_stopped")), Look::Answering);
+        assert_eq!(feed(input("speech_started")), Look::Listening);
     })
     .await;
 }

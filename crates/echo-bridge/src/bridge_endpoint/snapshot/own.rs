@@ -9,7 +9,7 @@ use super::Camera;
 use crate::bridge_trace::Trace;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use echo_agent_api::ToolResult;
-use echo_contracts::endpoint::{CAPABILITY_PREFIX, SnapshotReply, VERSION};
+use echo_contracts::endpoint::{CAPABILITY_PREFIX, GetSnapshot, SnapshotReply, VERSION};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 use tokio::{sync::watch, time::Instant};
@@ -24,18 +24,26 @@ const VOICE_GUIDANCE: &str = "This device has a camera the background agent can 
      the user's exact words and wait for its result. Never say you can't see.";
 /// Replaces `VOICE_GUIDANCE` while the realtime call receives the camera's view
 /// itself: the voice answers the user's question, and uses the view only when
-/// the question is about what is in view, at once and without a hand-off.
-const VISION_GUIDANCE: &str = "During this call the camera's view arrives as images labelled as context. They are \
-     background, not requests: answer what the user actually said, and never describe the scene unless asked. Use \
-     the newest image only when the question is about what is in view or clearly needs it, such as what do you see, \
-     what am I holding or how do I look; then answer from it directly and at once; do not delegate it. Delegate with \
-     the user's exact words only for fine detail the image cannot show clearly, such as reading small text, or when \
-     they ask for an action. Never say you can't see.";
+/// the question is about what is in view, at once and without a hand-off. The
+/// runner sees the same frame and takes no photo of its own (owner, 2026-12-08),
+/// so a look is never delegated.
+const VISION_GUIDANCE: &str = "During this call the camera's view arrives as images labelled as context, a new one \
+     every second. They are background, not requests: answer what the user actually said, and never describe the \
+     scene unless asked. Use the newest image only when the question is about what is in view or clearly needs it, \
+     such as what do you see, what am I holding, how many fingers am I holding up or how do I look; then answer from \
+     it yourself, directly and at once. Never delegate a look: the background agent sees only the same image. \
+     Delegate with the user's exact words only when they also ask for an action. Never say you can't see.";
 /// The runner's line while the call streams the camera's view: each hand-off
-/// carries the view's newest frame (`bridge_vision`), so a look costs no snapshot.
-const HANDOFF_FRAME: &str = "While the camera view is on, a hand-off carries the latest camera frame as an image \
-     after its text. Look at it to see the user, the room or a hand sign, and answer from it. Take a camera \
-     snapshot only when the user asks for a fresh photo or no frame is attached.";
+/// carries the view's newest frame (`bridge_vision`), and the runner takes no
+/// snapshot of this device during the call (owner, 2026-12-08).
+const HANDOFF_FRAME: &str = "During this call the camera view streams: each hand-off carries the newest camera \
+     frame as an image after its text. To see the user, the room or a hand sign, such as what they hold or how many \
+     fingers they show, look at that frame and answer from it. Never take a snapshot of this device's camera during \
+     the call, not even for a fresh photo: the attached frame is already the newest view. If no frame is attached, \
+     say in one short sentence that you can't see the camera right now.";
+/// How old the running stream's newest frame may be to answer the agent's own
+/// snapshot of this device instead of a still capture.
+const STREAMED_FRESH: Duration = Duration::from_secs(2);
 
 /// A cloneable view of the endpoint's camera and its paired endpoint id.
 #[derive(Clone)]
@@ -99,26 +107,61 @@ impl OwnCamera {
             return vision.map(|line| (HANDOFF_FRAME.to_owned(), line.to_owned()));
         };
         let id = compact(&own).unwrap_or(own);
-        let mut runner = format!(
-            "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. To see what is \
-             in front of you, such as when the user asks what you see, what they are holding, how they look, or to \
-             read something, call control directly with id {id}, message snapshot/get-snapshot, payload \
-             {{\"responseFormat\":\"BASE64\"}}, waitForResult true and a new idempotencyKey, then look at the \
-             returned image and answer from it. Do not look this device up with endpoint_query first: this id is \
-             already the one to use. If the result says the shutter is closed, say the camera is \
-             covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
-             same way with its own id."
-        );
-        if vision.is_some() {
-            runner.push(' ');
-            runner.push_str(HANDOFF_FRAME);
-        }
+        let runner = if vision.is_some() {
+            format!(
+                "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. \
+                 {HANDOFF_FRAME} For another camera, such as a Ring or a TV, find it with endpoint_query and \
+                 snapshot it with control and its own id."
+            )
+        } else {
+            format!(
+                "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. To see what \
+                 is in front of you, such as when the user asks what you see, what they are holding, how they look, \
+                 or to read something, call control directly with id {id}, message snapshot/get-snapshot, payload \
+                 {{\"responseFormat\":\"BASE64\"}}, waitForResult true and a new idempotencyKey, then look at the \
+                 returned image and answer from it. Do not look this device up with endpoint_query first: this id is \
+                 already the one to use. If the result says the shutter is closed, say the camera is \
+                 covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
+                 same way with its own id."
+            )
+        };
         let voice = vision.unwrap_or(VOICE_GUIDANCE).to_owned();
         Some((runner, voice))
     }
 
+    /// While a call streams the camera, the stream's newest frame, under
+    /// `STREAMED_FRESH` old, answers the agent's own snapshot at once instead
+    /// of a still capture, as long as the shutter is still open. The frame is
+    /// never traced: only its size and age.
+    fn streamed(&self, target: &str, payload: &Value, trace: Option<&Trace>) -> Option<ToolResult> {
+        let (frame, age) = self.camera.streamed.fresh(STREAMED_FRESH)?;
+        let source = self.camera.source.as_ref()?;
+        let request = payload.is_object() && serde_json::from_value::<GetSnapshot>(payload.clone()).is_ok();
+        if !request || source.shutter_now() != super::Shutter::Open {
+            return None;
+        }
+        let sample = super::Sample {
+            jpeg: frame.jpeg.clone(),
+            width: frame.width,
+            height: frame.height,
+            sampled_at: frame.sampled_at,
+            capture: None,
+        };
+        let (snapshot, sampled_at_ms) = sample.encode().ok()?;
+        if let Some(trace) = trace {
+            let age_ms = u64::try_from(age.as_millis()).unwrap_or(u64::MAX);
+            let fields = json!({"width": frame.width, "height": frame.height, "jpeg_bytes": frame.jpeg.len(),
+                "seq": frame.seq, "age_ms": age_ms});
+            let _ = trace.clone().record("endpoint.snapshot_streamed", None, fields);
+        }
+        Some(answer(target, &snapshot, sampled_at_ms))
+    }
+
     /// Capture under the endpoint camera's rules and answer as Port OS would.
     pub(crate) async fn serve(&self, target: &str, payload: Value, trace: Option<&Trace>) -> ToolResult {
+        if let Some(streamed) = self.streamed(target, &payload, trace) {
+            return streamed;
+        }
         let received = Instant::now();
         let captured = self
             .camera
