@@ -14,31 +14,38 @@ is no longer dropped as stale when its turn completes before the realtime
 task sends it; only another active handoff makes it stale. A v2 text item
 with the developer role (appendText context, such as a wake's refresh) goes
 out as a system item: the Realtime API has no developer role and answers one
-with an error event, which ends the whole conversation. v1 and v3 behave as
-before. Applied by `prepare_source.py --embed` to the pinned release's
+with an error event, which ends the whole conversation. The start request may
+also name the v2 model's reasoning effort (owner, 2026-12-08: low or minimal
+for quick replies), which the call sends as `session.reasoning.effort`; Codex
+had no field for it, so every call ran at the model's default. v1 and v3
+behave as before. Applied by `prepare_source.py --embed` to the pinned release's
 embedded source only.
 
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
 --- a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
-@@ -350,6 +350,9 @@ pub struct ThreadRealtimeStartParams {
+@@ -350,6 +350,12 @@ pub struct ThreadRealtimeStartParams {
      /// Overrides the configured realtime model for this session only.
      #[ts(optional = nullable)]
      pub model: Option<String>,
 +    /// Selects the realtime v2 output voice for this session only.
 +    #[ts(optional = nullable)]
 +    pub voice: Option<codex_protocol::protocol::RealtimeVoice>,
++    /// Selects the realtime v2 model's reasoning effort for this session only.
++    #[ts(optional = nullable)]
++    pub reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
      /// Selects text or audio output for the realtime session.
      pub output_modality: RealtimeOutputModality,
      /// Set to false to start without Codex's startup context. Omitted or null includes it.
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -1421,6 +1421,7 @@ impl TurnRequestProcessor {
+@@ -1421,6 +1421,8 @@ impl TurnRequestProcessor {
                  codex_response_handoff_channel_prefixes: params
                      .codex_response_handoff_channel_prefixes,
                  model: params.model,
 +                voice: params.voice,
++                reasoning_effort: params.reasoning_effort,
                  output_modality: params.output_modality,
                  include_startup_context: params
                      .include_startup_context
@@ -73,16 +80,25 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs b/cod
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
-@@ -146,6 +146,9 @@ pub fn session_update_session_json(config: RealtimeSessionConfig) -> JsonResult<
+@@ -146,7 +146,17 @@ pub fn session_update_session_json(config: RealtimeSessionConfig) -> JsonResult<
              };
              session.id = config.session_id;
              session.model = config.model;
+-            to_value(session)
 +            if let (Some(voice), Some(output)) = (config.voice, session.audio.output.as_mut()) {
 +                output.voice = voice;
 +            }
-             to_value(session)
++            let mut session = to_value(session)?;
++            // Only a v2 session takes a reasoning effort.
++            if let (RealtimeWireAdapter::RealtimeV2, Some(effort)) =
++                (config.event_parser, config.reasoning_effort)
++            {
++                session["reasoning"] = serde_json::json!({ "effort": effort });
++            }
++            Ok(session)
          }
          RealtimeWireAdapter::FramelessBidi => Ok(frameless_session_json(
+             config.model,
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v1.rs
@@ -121,15 +137,16 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v2.rs b/
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
-@@ -40,6 +40,7 @@ pub struct RealtimeSessionConfig {
+@@ -40,6 +40,8 @@ pub struct RealtimeSessionConfig {
      pub initial_items: Vec<ConversationTextParams>,
      pub delegation_ack_filler: Option<bool>,
      pub model: Option<String>,
 +    pub voice: Option<RealtimeVoice>,
++    pub reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
      pub session_id: Option<String>,
      pub event_parser: RealtimeEventParser,
      pub session_mode: RealtimeSessionMode,
-@@ -204,10 +205,31 @@ pub(super) struct SessionAudioOutputFormat {
+@@ -204,10 +206,31 @@ pub(super) struct SessionAudioOutputFormat {
  pub(super) struct ConversationMessageItem {
      #[serde(rename = "type")]
      pub(super) r#type: ConversationItemType,
@@ -183,7 +200,7 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs b
 diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/realtime_conversation.rs
 --- a/codex-rs/core/src/realtime_conversation.rs
 +++ b/codex-rs/core/src/realtime_conversation.rs
-@@ -1811,9 +1811,21 @@ async fn prepare_realtime_start(
+@@ -1816,9 +1816,21 @@ async fn prepare_realtime_start(
          ConversationStartTransport::Webrtc { .. }
          | ConversationStartTransport::ExistingCall { .. } => RealtimeWsVersion::V1,
      });
@@ -206,7 +223,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          }
          ConversationStartTransport::ExistingCall { .. } => {
              if version == RealtimeWsVersion::V2 {
-@@ -1933,15 +1945,7 @@ async fn prepare_realtime_start(
+@@ -1938,15 +1950,7 @@ async fn prepare_realtime_start(
      })
  }
  
@@ -223,15 +240,16 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      if session_type != RealtimeWsMode::Conversational {
          return Err(CodexErr::InvalidRequest(
              "AVAS realtime calls require conversational realtime".to_string(),
-@@ -2053,6 +2057,7 @@ pub(crate) async fn build_realtime_session_config(
+@@ -2058,6 +2062,8 @@ pub(crate) async fn build_realtime_session_config(
          initial_items: params.initial_items.clone(),
          delegation_ack_filler: params.delegation_ack_filler,
          model,
 +        voice: params.voice,
++        reasoning_effort: params.reasoning_effort.clone(),
          session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
              match &params.transport {
                  Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
-@@ -3430,13 +3435,13 @@ async fn handle_handoff_output(
+@@ -3435,13 +3441,13 @@ async fn handle_handoff_output(
                  text,
                  phase: _,
              } => {
@@ -254,12 +272,14 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
-@@ -208,6 +208,8 @@ pub struct ConversationStartParams {
+@@ -208,6 +208,10 @@ pub struct ConversationStartParams {
      pub codex_response_handoff_channel_prefixes: Option<BTreeMap<String, Vec<String>>>,
      /// Overrides the configured realtime model for this session only.
      pub model: Option<String>,
 +    /// Selects the realtime v2 output voice for this session only.
 +    pub voice: Option<RealtimeVoice>,
++    /// Selects the realtime v2 model's reasoning effort for this session only.
++    pub reasoning_effort: Option<crate::openai_models::ReasoningEffort>,
      /// Selects whether the realtime session should produce text or audio output.
      pub output_modality: RealtimeOutputModality,
      /// Whether to append Codex's startup context to the realtime backend prompt.
