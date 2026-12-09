@@ -10,8 +10,8 @@
 //!   one start per user turn, and the earliest.
 //! - the same speech events, the commit and the reply to it pace the camera
 //!   view: it sends no frame from the end of the user's speech until the
-//!   response that answers it is done, so no picture becomes the newest item
-//!   that reply reads.
+//!   first response for it is created, so no picture becomes the newest item
+//!   that reply reads; frames flow again while it plays.
 //! - a finished call to one of the voice's own tools runs here (`client`).
 //!
 //! A held end keeps the events behind it in order; a user's speech, a new
@@ -133,11 +133,13 @@ impl Realtime {
         VecDeque::new()
     }
 
-    /// Pace the camera view by the user's speech and the reply to it. A
-    /// response that calls a tool is not the answer yet: the reply that
-    /// follows its output is, which can say the rest. A call to
-    /// `remain_silent`, or a cancelled one to the voice's own tool, has no
-    /// reply after it (`client::follows`), so that response is the answer.
+    /// Pace the camera view by the user's speech: from its end until the
+    /// first response created for it, the view holds its frames; that
+    /// response's input is then fixed. A response that calls a tool is not
+    /// the answer yet: the reply that follows its output is, which can say
+    /// the rest. A call to `remain_silent`, or a cancelled one to the voice's
+    /// own tool, has no reply after it (`client::follows`). Frames flow
+    /// during both, since each reply's newest input is the tool's output.
     fn answer(&mut self, event: &serde_json::Value) {
         let response = event["response"]["id"].as_str();
         match (event["type"].as_str(), &self.answer) {
@@ -152,15 +154,15 @@ impl Realtime {
             (Some("response.created"), Answer::Due) => {
                 if let Some(response) = response {
                     self.answer = Answer::Replying(response.to_owned());
+                    crate::bridge_vision::reply_started();
                 }
             }
             (Some("response.done"), Answer::Replying(replying)) if response == Some(replying.as_str()) => {
-                if self.follows(&event["response"]) {
-                    self.answer = Answer::Due;
+                self.answer = if self.follows(&event["response"]) {
+                    Answer::Due
                 } else {
-                    self.answer = Answer::None;
-                    crate::bridge_vision::answered();
-                }
+                    Answer::None
+                };
             }
             _ => {}
         }

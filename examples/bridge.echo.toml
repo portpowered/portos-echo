@@ -28,11 +28,10 @@ session_idle_seconds = 120
 # realtime_effort = "minimal"
 
 # Camera vision: a Realtime call sees sampled camera frames. GPT-Live ignores it.
-# Settings > Voice model > Camera vision sets stream; the rates stay here.
+# Settings > Voice model > Camera vision sets stream; the rate stays here.
 # [vision]
 # stream = true
-# fps_speaking = 1.0
-# fps_idle = 0.33
+# fps = 1.0
 # keep_frames = 3
 
 [codex]
