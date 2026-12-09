@@ -273,18 +273,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      async fn mark_finished(
          &mut self,
          writer: &RealtimeWebsocketWriter,
-@@ -1685,7 +1695,9 @@ pub(crate) async fn handle_start(
-     params: ConversationStartParams,
- ) -> CodexResult<()> {
-     let shutdown = &sess.conversation.echo_thread_shutdown;
--    let preparation = prepare_realtime_start(sess, params).or_cancel(shutdown).await?;
-+    let preparation = prepare_realtime_start(sess, params)
-+        .or_cancel(shutdown)
-+        .await?;
-     let mut prepared_start = match preparation {
-         Ok(prepared_start) => prepared_start,
-         Err(err) => {
-@@ -1736,6 +1748,7 @@ struct PreparedRealtimeConversationStart {
+@@ -1736,6 +1746,7 @@ struct PreparedRealtimeConversationStart {
      realtime_end_instructions: Option<String>,
      realtime_call_api_provider: Option<ApiProvider>,
      requested_realtime_session_id: Option<String>,
@@ -292,7 +281,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      version: RealtimeWsVersion,
      session_config: RealtimeSessionConfig,
      transport: ConversationStartTransport,
-@@ -1816,9 +1829,21 @@ async fn prepare_realtime_start(
+@@ -1816,9 +1827,21 @@ async fn prepare_realtime_start(
          ConversationStartTransport::Webrtc { .. }
          | ConversationStartTransport::ExistingCall { .. } => RealtimeWsVersion::V1,
      });
@@ -315,7 +304,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          }
          ConversationStartTransport::ExistingCall { .. } => {
              if version == RealtimeWsVersion::V2 {
-@@ -1932,21 +1957,14 @@ async fn prepare_realtime_start(
+@@ -1932,21 +1955,14 @@ async fn prepare_realtime_start(
          realtime_end_instructions: params.realtime_end_instructions,
          realtime_call_api_provider,
          requested_realtime_session_id,
@@ -339,7 +328,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      if session_type != RealtimeWsMode::Conversational {
          return Err(CodexErr::InvalidRequest(
              "AVAS realtime calls require conversational realtime".to_string(),
-@@ -2058,6 +2076,9 @@ pub(crate) async fn build_realtime_session_config(
+@@ -2058,6 +2074,9 @@ pub(crate) async fn build_realtime_session_config(
          initial_items: params.initial_items.clone(),
          delegation_ack_filler: params.delegation_ack_filler,
          model,
@@ -349,7 +338,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
              match &params.transport {
                  Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
-@@ -2119,6 +2140,7 @@ async fn handle_start_inner(
+@@ -2119,6 +2138,7 @@ async fn handle_start_inner(
          realtime_end_instructions,
          realtime_call_api_provider,
          requested_realtime_session_id,
@@ -357,7 +346,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          version,
          session_config,
          transport,
-@@ -2229,6 +2251,7 @@ async fn handle_start_inner(
+@@ -2229,6 +2249,7 @@ async fn handle_start_inner(
                          &sess_clone,
                          handoff,
                          event_parser == RealtimeEventParser::FramelessBidi,
@@ -365,7 +354,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                      )
                      .await
                      .err();
-@@ -3435,13 +3458,13 @@ async fn handle_handoff_output(
+@@ -3435,13 +3456,13 @@ async fn handle_handoff_output(
                  text,
                  phase: _,
              } => {
@@ -385,7 +374,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  }
                  writer
                      .send_conversation_item_create(text, ConversationTextRole::User)
-@@ -3449,7 +3472,7 @@ async fn handle_handoff_output(
+@@ -3449,7 +3470,7 @@ async fn handle_handoff_output(
              }
              RealtimeOutbound::CompletedHandoff {
                  handoff_id,
@@ -394,7 +383,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  phase: _,
              } => {
                  if let Err(err) = writer
-@@ -3460,6 +3483,9 @@ async fn handle_handoff_output(
+@@ -3460,6 +3481,9 @@ async fn handle_handoff_output(
                      .await
                  {
                      Err(err)
@@ -404,7 +393,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  } else {
                      return response_create_queue
                          .request_create(writer, "handoff")
-@@ -3494,6 +3520,17 @@ async fn handle_realtime_server_event(
+@@ -3494,6 +3518,17 @@ async fn handle_realtime_server_event(
      output_audio_state: &mut Option<OutputAudioState>,
      response_create_queue: &mut RealtimeResponseCreateQueue,
  ) -> anyhow::Result<()> {
