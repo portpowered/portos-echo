@@ -103,6 +103,12 @@ export function vrmStage(
             return false;
         },
         mouth(shape: MouthShape | undefined): void {
+            // An emotion frame hides what the call is doing: a mouth that
+            // moves under it says the voice speaks, and she takes that pose.
+            if (emote && shape && shape !== "closed" && pose !== "speaking") {
+                pose = "speaking";
+                character?.state(pose);
+            }
             character?.mouth(shape);
         },
         dispose(): void {

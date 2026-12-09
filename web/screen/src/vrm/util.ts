@@ -128,10 +128,11 @@ export class Pulses {
     }
 }
 
-// Where the camera stands to frame the character (ADR 0054): a bust with the
-// head near the top. On a wide stage the figure stands left of centre, as the
-// portrait packs draw theirs, so the right side stays free for the clock and
-// cards.
+// Where the camera stands to frame the character (ADR 0054): as VTubers
+// frame theirs, the head big with a little room above the hair and the bottom
+// edge across the chest. On a wide stage the figure stands left of centre, as
+// the portrait packs draw theirs, so the right side stays free for the clock
+// and cards.
 
 /** The rest pose, measured once the model loads: head position and torso, in metres. */
 export interface Figure {
@@ -156,6 +157,14 @@ export const WIDE_ASPECT = 1.25;
 export const WIDE_X = 0.3;
 
 /**
+ * The bust, in torso lengths from the head bone: the top edge `above` it (a
+ * VRoid head's hair reaches about 0.47-0.51, its eyes 0.13), the bottom edge
+ * `below` it (across the chest: the upper chest bone is about 0.39 down), and
+ * the least width a narrow stage shows, which keeps the shoulders inside.
+ */
+export const BUST = { above: 0.53, below: 0.55, width: 1 } as const;
+
+/**
  * The camera's position for a stage of `aspect` (width / height) and a
  * vertical field of view of `fov` degrees. The camera looks straight down
  * -Z, at its own x and y.
@@ -165,14 +174,15 @@ export function frameBust(
     aspect: number,
     fov: number,
 ): { x: number; y: number; z: number } {
-    // A bust with room above the hair; shoulders stay inside a narrow stage.
-    const height = Math.max(figure.torso * 1.4, (figure.torso * 1.1) / aspect);
+    // A narrow stage is as wide as the shoulders need, so it shows more below.
+    const height =
+        figure.torso * Math.max(BUST.above + BUST.below, BUST.width / aspect);
     const distance = height / 2 / Math.tan((fov * Math.PI) / 360);
     // Moving the camera right moves the figure left on the stage.
     const shift = aspect >= WIDE_ASPECT ? height * aspect * (0.5 - WIDE_X) : 0;
     return {
         x: figure.x + shift,
-        y: figure.head - figure.torso * 0.05,
+        y: figure.head + figure.torso * BUST.above - height / 2,
         z: figure.z + distance,
     };
 }

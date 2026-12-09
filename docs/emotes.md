@@ -105,7 +105,10 @@ returns every channel to the character's own state pose, so `{ "t_ms": 0 }` is "
 | `leftUpperArm`, `rightUpperArm`, `leftLowerArm`, `rightLowerArm` | ±180 |
 | `leftHand`, `rightHand` | ±90 |
 
-Legs are left out on purpose: the stage frames the upper body.
+Legs are left out on purpose: the stage frames a VTuber bust, from just above the hair to the upper chest
+([screen packs](screen-packs.md#vrm-characters)). A hand below the chest leaves the picture, so the built-in gestures
+hold every hand by her face or shoulder: from the arms at her sides, `rightUpperArm` about [0, 56, 39] with
+`rightLowerArm` about [-67, 152, 0] puts the right hand beside her face.
 
 **Rotations** are local Euler angles, applied in the order XYZ, on three-vrm's normalized humanoid bones. Their
 zero is the model's T-pose: the character faces the viewer (+Z) with her arms straight out to her sides. With her
@@ -132,6 +135,21 @@ its `duration_ms`. A new emotion while one plays starts at once and the old one 
 that fails to load, or does not parse, leaves the state pose. Bones the emote names replace the state pose's rotation for
 those bones. Breathing and spring bones go on. While the voice speaks, lip sync owns `aa`, `ih`, `ou`, `ee` and
 `oh`, and the emote's weights for them are ignored. A blink is skipped while an emote sets `blink`.
+
+**Talking under an emote.** The emotion frame covers the speaking frame, but a VRM face keeps taking lip samples
+under it, and she takes the speaking pose when one arrives. While the mouth moves, every expression's
+`overrideMouth` is set to `none` (a VRM 1.0 model may set `block`, which would hold the visemes at zero), and
+70% of each emotion's weight above her state's own face moves to the eye and brow parts of a VRoid face
+(`Fcl_EYE_*`, `Fcl_BRW_*`): VRoid's whole-face `Fcl_ALL_*` emotions also shape the mouth. The eyes and brows
+stay readable and the visemes show. The talk weight eases in and out over about 120 ms, and the saved overrides
+return when the voice stops. A clip pack still shuts its mouth under an emote clip.
+
+**Idle variations.** While she is idle and nothing else moves her (no emote, no lip sync), the page plays one of
+six short built-in variations every 8 to 20 s, at random and never the same twice in a row: `look_around`
+(3.6 s), `head_tilt` (2.8 s), `stretch` (3.2 s), `hum_sway` (4.8 s), `touch_hair` (3.0 s, left hand at her ear)
+and `peek` (3.0 s). Each blends in and out of her pose in the emote format. Any other state, an emote or the
+mouth cuts one within 150 ms, and the wait starts over once she is free. Sleeping never gets one. They are page
+code, not library emotes, so the agent cannot show or change them.
 
 ## The library
 
@@ -219,7 +237,10 @@ The Live voice still has no function tools, so a request like "make up a dance" 
   (versions, the cap of 10, atomic writes, built-in override and restore). They also cover the tools' results and
   trace rows, and `show_emotion` drawing a library name only under a VRM pack. The page's tests sample definitions
   at fixed times with a fake clock: easing, channel holds, loop and hold, blend in and out. They also check the
-  rotation table against a generated test model.
+  rotation table against a generated test model, and that every built-in gesture and idle variation keeps its
+  hands inside the bust frame, idle, speaking and listening. Lip sync is checked to open the mouth under every
+  built-in emote on VRM 0.x and 1.0, and the idle variations on a fake clock (only idle, the interval, no repeat,
+  the cut).
 - **On the Echo** (a VRM pack pushed locally): ask the agent to make up a new emote and show it, then ask it to
   change one thing about it. The trace must show `emote.saved` version 1, `emotion.shown`, `emote.saved` version 2
   and `emotion.shown`, and the Ring camera must see the movement change.

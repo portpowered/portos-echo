@@ -2,7 +2,7 @@ import type { UiState } from "../model";
 import { decodePacks, packRequest, packUrl } from "../settings/packs-api";
 import { decodeMouth } from "../decoder";
 import { Player, stateName, type Character } from "./player";
-import { Lips, mouthStills, type MouthSet } from "./mouth";
+import { Lips, lipsFollow, mouthStills, type MouthSet } from "./mouth";
 import { mediaStage, type StageEvent } from "./media";
 import { applyLayout, drawnBox, type Layout } from "./layout";
 import { vrmStage } from "./vrm-stage";
@@ -263,7 +263,9 @@ export function mountPacks(
                 character?.update(state) ??
                 player?.update(state, reduced) ??
                 false;
-            lips?.state(reduced ? "" : stateName(state));
+            lips?.state(
+                reduced ? "" : lipsFollow(stateName(state), !!character),
+            );
             return handled;
         },
         dispose() {
