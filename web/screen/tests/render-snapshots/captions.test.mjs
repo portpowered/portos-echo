@@ -29,10 +29,10 @@ const dir = join(generated, id);
 const manifest = JSON.parse(await readFile(join(dir, "pack.json"), "utf8"));
 const FIRST = "The synthetic forecast says light rain after noon.";
 const SECOND = "Take an umbrella if you head out later.";
+// The longest event the bridge sends: 84 Latin characters. Longer text comes
+// as more events; one too long for two lines is set smaller (page.test.mjs).
 const LONG =
-    "This synthetic answer runs on so the strip has to wrap it, keeping the newest words. ".repeat(
-        4,
-    );
+    "This synthetic answer runs long, so the strip wraps it onto two lines and shows all.";
 // Text over the strip's backdrop, which lets a fifth of the face through.
 const CONTRAST = 4.5;
 
@@ -230,7 +230,7 @@ test("render: captions over the speaking face, a long sentence, a corner clock a
         SECOND,
     ]);
     renders.push(await shoot(page, "captions-two"));
-    await caption(page, line(2, LONG.trim()));
+    await caption(page, line(2, LONG));
     await rubric(page, "long");
     renders.push(await shoot(page, "captions-long"));
     await caption(page, { kind: "clear" });

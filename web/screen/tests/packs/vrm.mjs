@@ -235,6 +235,9 @@ test("pack page: captions show over a VRM character while it speaks", async (t) 
     const strip = () =>
         page.evaluate(() => {
             const node = document.querySelector(".caption-strip");
+            // The fade runs on the compositor's own clock: end it, then read
+            // where it settles.
+            for (const fade of node.getAnimations()) fade.finish();
             const box = node.getBoundingClientRect();
             return {
                 text: node.textContent,
