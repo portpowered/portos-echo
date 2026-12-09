@@ -3,17 +3,32 @@
 //! closes. Unset, a call changes neither. A bridge that stops mid-call leaves
 //! them as the call set them.
 use crate::bridge_trace::Trace;
-use echo_config::AudioConfig;
+use echo_config::{AudioConfig, BridgeConfig};
 use echo_link::{EchoLink, SpeakerRequest, SpeakerState};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// What [`apply`] changed, for [`restore`].
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Applied {
+struct Applied {
     /// The volume before the call and the call's.
     volume: Option<(u8, u8)>,
     asp_index: bool,
+}
+
+/// Runs `call` with `[audio]`'s call settings on the Echo: set before it
+/// starts, put back after it ends however it ends.
+pub(super) async fn around<T>(
+    link: &impl EchoLink,
+    config: Option<&BridgeConfig>,
+    mut trace: Option<Trace>,
+    call: impl Future<Output = T>,
+) -> T {
+    let audio = config.map_or_else(AudioConfig::default, |config| config.audio.clone());
+    let applied = apply(link, &audio, &mut trace).await;
+    let result = call.await;
+    restore(link, applied, &mut trace).await;
+    result
 }
 
 /// The volume the device last reported, without waiting for one.
@@ -28,7 +43,7 @@ async fn volume(link: &impl EchoLink) -> Option<u8> {
 /// Sets the call's volume and ASP volume index and records `call.audio_set`
 /// with what took effect. A device that refuses keeps its own, and the call
 /// goes on; so does a call whose row could not be written.
-pub(super) async fn apply(link: &impl EchoLink, audio: &AudioConfig, trace: &mut Option<Trace>) -> Applied {
+async fn apply(link: &impl EchoLink, audio: &AudioConfig, trace: &mut Option<Trace>) -> Applied {
     let mut applied = Applied::default();
     let mut volume_field = Value::Null;
     if let Some(want) = audio.call_reply_volume {
@@ -65,7 +80,7 @@ pub(super) async fn apply(link: &impl EchoLink, audio: &AudioConfig, trace: &mut
 /// Puts back what [`apply`] set: the volume from before the call unless the
 /// user moved it during the call, and the device's own ASP volume index.
 /// Records `call.audio_restored` when there was anything to put back.
-pub(super) async fn restore(link: &impl EchoLink, applied: Applied, trace: &mut Option<Trace>) {
+async fn restore(link: &impl EchoLink, applied: Applied, trace: &mut Option<Trace>) {
     if applied == Applied::default() {
         return;
     }
