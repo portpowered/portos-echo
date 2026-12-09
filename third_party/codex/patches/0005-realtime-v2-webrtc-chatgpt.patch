@@ -17,8 +17,11 @@ out as a system item: the Realtime API has no developer role and answers one
 with an error event, which ends the whole conversation. The start request may
 also name the v2 model's reasoning effort (owner, 2026-12-08: low or minimal
 for quick replies), which the call sends as `session.reasoning.effort`; Codex
-had no field for it, so every call ran at the model's default. v1 and v3
-behave as before. Applied by `prepare_source.py --embed` to the pinned release's
+had no field for it, so every call ran at the model's default. A v2 handoff
+that completes with an empty result, such as a gesture the agent has already
+shown, gets its function call output but no forced response.create, so the
+voice says nothing instead of "Done." (owner, 2026-12-08: no filler). v1 and
+v3 behave as before. Applied by `prepare_source.py --embed` to the pinned release's
 embedded source only.
 
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
@@ -269,6 +272,25 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  }
                  writer
                      .send_conversation_item_create(text, ConversationTextRole::User)
+@@ -3449,7 +3455,7 @@ async fn handle_handoff_output(
+             }
+             RealtimeOutbound::CompletedHandoff {
+                 handoff_id,
+-                text: _,
++                text,
+                 phase: _,
+             } => {
+                 if let Err(err) = writer
+@@ -3460,6 +3466,9 @@ async fn handle_handoff_output(
+                     .await
+                 {
+                     Err(err)
++                } else if text.trim().is_empty() {
++                    // An empty result, such as a gesture already shown, needs no reply.
++                    Ok(())
+                 } else {
+                     return response_create_queue
+                         .request_create(writer, "handoff")
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
