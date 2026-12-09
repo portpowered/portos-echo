@@ -189,6 +189,9 @@ fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
         realtime_voice: f
             .optional("realtime_voice")?
             .unwrap_or_else(|| crate::REALTIME_VOICE.into()),
+        realtime_effort: f
+            .optional("realtime_effort")?
+            .unwrap_or_else(|| crate::REALTIME_EFFORT.into()),
     };
     f.finish()?;
     Ok(result)

@@ -185,6 +185,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         observed['calls'].append({
             'path': self.path, 'form': content_type.split(';', 1)[0], 'model': session.get('model'),
             'voice': session.get('audio', {}).get('output', {}).get('voice'),
+            'effort': session.get('reasoning', {}).get('effort'),
             'instructions': session.get('instructions'), 'alpha': self.headers.get('OpenAI-Alpha'),
             'tools': [tool.get('name') for tool in session.get('tools', [])],
         })

@@ -7,6 +7,7 @@ const gptLive = {
     protocol: "live",
     realtime_model: "gpt-realtime-2.1",
     realtime_voice: "marin",
+    realtime_effort: "minimal",
     vision_stream: false,
 };
 const realtimeVoices = [
@@ -44,6 +45,7 @@ function controls(page) {
         protocol: form.getByRole("combobox", { name: "Voice model" }),
         voice: form.getByRole("combobox", { name: "Voice", exact: true }),
         model: form.getByRole("textbox", { name: "Realtime model" }),
+        effort: form.getByRole("combobox", { name: "Thinking effort" }),
         vision: form.getByRole("checkbox", { name: "Camera vision" }),
         hint: form.locator(".settings-hint").first(),
         save: form.getByRole("button", { name: "Save voice" }),
@@ -71,7 +73,7 @@ test("settings V2 voice: choices follow the voice model and each pick saves to i
         await c.hint.textContent(),
         "GPT-Live speaks in your ChatGPT voice. Changing it here changes it in ChatGPT everywhere.",
     );
-    for (const control of [c.model, c.vision])
+    for (const control of [c.model, c.effort, c.vision])
         assert.equal(await control.isVisible(), false);
     await c.save.tap();
     assert.equal(await c.status.textContent(), "No settings changed");
@@ -88,11 +90,20 @@ test("settings V2 voice: choices follow the voice model and each pick saves to i
     assert.deepEqual(await labels(c.voice), realtimeVoices);
     assert.equal(await c.voice.inputValue(), "marin");
     assert.equal(await c.model.inputValue(), "gpt-realtime-2.1");
+    assert.deepEqual(await labels(c.effort), [
+        "Minimal",
+        "Low",
+        "Medium",
+        "High",
+        "Extra high",
+    ]);
+    assert.equal(await c.effort.inputValue(), "minimal");
     assert.equal(
         await c.hint.textContent(),
         "Realtime speaks in the voice picked here and is needed for camera vision.",
     );
     await c.voice.selectOption("cedar");
+    await c.effort.selectOption("low");
     await c.vision.check();
     // Switching away and back keeps each model's pick.
     await c.protocol.selectOption("live");
@@ -114,6 +125,7 @@ test("settings V2 voice: choices follow the voice model and each pick saves to i
             live: {
                 protocol: "realtime",
                 realtime_voice: "cedar",
+                realtime_effort: "low",
                 vision_stream: true,
             },
         },
@@ -166,6 +178,7 @@ test("settings V2 omits the voice form without a live value and refuses invalid 
         { ...gptLive, protocol: "v2" },
         { ...gptLive, vision_stream: "true" },
         { ...gptLive, realtime_voice: 7 },
+        { ...gptLive, realtime_effort: "none" },
         { protocol: "live", realtime_model: "gpt-realtime-2.1" },
         { ...gptLive, mode: "api_key" },
     ]) {

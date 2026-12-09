@@ -10,8 +10,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// `live` starts GPT-Live (v3) in the account's voice; `realtime` starts
-    /// the Realtime API (v2) with the configured model and voice, which takes
-    /// no initial items, so its instructions carry the prompt alone.
+    /// the Realtime API (v2) with the configured model, voice and reasoning
+    /// effort, which takes no initial items, so its instructions carry the
+    /// prompt alone.
     pub(super) async fn negotiate(&mut self, options: &Options<'_>, offer: &str) -> Result<String, Error> {
         let (params, fields) = self.realtime_params(options, offer)?;
         let request = self
@@ -41,7 +42,13 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         let thread = self.thread.as_deref().ok_or(Error::Input)?;
         let (start, fields) = match (self.protocol, options.connections) {
             (LiveProtocol::Realtime, Some(config)) => (
-                RealtimeStart::realtime(thread, offer, &config.live.realtime_model, &config.live.realtime_voice),
+                RealtimeStart::realtime(
+                    thread,
+                    offer,
+                    &config.live.realtime_model,
+                    &config.live.realtime_voice,
+                    &config.live.realtime_effort,
+                ),
                 json!({"voice_source":"config","protocol":"realtime"}),
             ),
             _ => (RealtimeStart::new(thread, offer), json!({"voice_source":"account"})),

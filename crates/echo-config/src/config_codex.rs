@@ -10,7 +10,7 @@ pub use delegate_speed::DelegateSpeed;
 pub use exec::CodexExec;
 pub(crate) use exec::validate as validate_exec;
 pub(crate) use live_protocol::validate as validate_live_protocol;
-pub use live_protocol::{LiveProtocol, REALTIME_MODEL, REALTIME_VOICE};
+pub use live_protocol::{LiveProtocol, REALTIME_EFFORT, REALTIME_MODEL, REALTIME_VOICE};
 pub use prompts::{
     LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
     RUNNER_SESSION_GUIDANCE,

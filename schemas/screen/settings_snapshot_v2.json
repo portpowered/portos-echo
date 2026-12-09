@@ -152,11 +152,21 @@
       ]
     },
     "LiveValuesV2": {
-      "description": "The accepted voice model. A GPT-Live call ignores the realtime model, voice\nand camera view.",
+      "description": "The accepted voice model. A GPT-Live call ignores the realtime model, voice,\nreasoning effort and camera view.",
       "type": "object",
       "properties": {
         "protocol": {
           "$ref": "#/$defs/LiveProtocolV2"
+        },
+        "realtime_effort": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
         },
         "realtime_model": {
           "type": "string"
@@ -173,6 +183,7 @@
         "protocol",
         "realtime_model",
         "realtime_voice",
+        "realtime_effort",
         "vision_stream"
       ]
     },

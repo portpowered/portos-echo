@@ -1,5 +1,5 @@
 // Generated from schemas/screen/*_v{1,2}.json by tools/screen-schema.mjs.
-// Schema SHA-256: 78dbc025c2c7a00fdc44598b575918995db76978e7bc05c614289990485a0f3e
+// Schema SHA-256: beda5ced578c3f2e82b7b66c1f33257586ec9839e05b1df3dc48f0f4021236da
 export type AgentValuesV1 = {
     daily_request_cap: DailyCapV1;
     max_tool_calls: number;
@@ -70,6 +70,7 @@ export type LiveValuesV2 = {
     protocol: LiveProtocolV2;
     realtime_model: string;
     realtime_voice: string;
+    realtime_effort: "minimal" | "low" | "medium" | "high" | "xhigh";
     vision_stream: boolean;
 };
 export type MuseProbeReasonV2 =
@@ -172,6 +173,7 @@ export type CodexPatchV2 = {
 };
 export type LivePatchV2 = {
     protocol?: LiveProtocolV2;
+    realtime_effort?: "minimal" | "low" | "medium" | "high" | "xhigh";
     realtime_model?: string;
     realtime_voice?: string;
     vision_stream?: boolean;

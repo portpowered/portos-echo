@@ -266,13 +266,13 @@ fn check_provider(observed: &Value) {
     let instructions = calls[0]["instructions"].as_str().unwrap_or_default();
     assert!(instructions.contains("Realtime voice prompt"), "{observed}");
     // The Platform route: no quicksilver intent or alpha header, the
-    // configured model and voice, and the pin's v2 tools.
+    // configured model, voice and reasoning effort, and the pin's v2 tools.
     let mut call = calls[0].clone();
     call["instructions"] = Value::Null;
     assert_eq!(
         call,
         json!({"path":"/v1/realtime/calls", "form":"multipart/form-data", "model":"gpt-realtime-2.1",
-            "voice":"cedar", "instructions":null, "alpha":null, "tools":["background_agent","remain_silent"]}),
+            "voice":"cedar", "effort":"minimal", "instructions":null, "alpha":null, "tools":["background_agent","remain_silent"]}),
         "{observed}"
     );
     assert_eq!(observed["sidebands"], json!(["/v1/realtime?call_id=rtc_local"]));

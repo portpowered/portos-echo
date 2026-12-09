@@ -12,19 +12,20 @@ fn voice_model_settings_override_the_base_and_merge_sparsely() {
             effective.live.protocol,
             effective.live.realtime_model.as_str(),
             effective.live.realtime_voice.as_str(),
+            effective.live.realtime_effort.as_str(),
             effective.vision.stream,
         ),
-        (LiveProtocol::Realtime, "gpt-realtime-2.1", "cedar", false)
+        (LiveProtocol::Realtime, "gpt-realtime-2.1", "cedar", "minimal", false)
     );
     assert_eq!(effective.live.credential_file, base.live.credential_file);
 
     let all = realtime.merge(&overlay(
-        "[live]\nrealtime_model='gpt-realtime-2'\nrealtime_voice='marin'\n[vision]\nstream=true",
+        "[live]\nrealtime_model='gpt-realtime-2'\nrealtime_voice='marin'\nrealtime_effort='low'\n[vision]\nstream=true",
     ));
     let encoded = all.to_toml_string().unwrap();
     assert_eq!(
         encoded,
-        "[live]\nprotocol = \"realtime\"\nrealtime_model = \"gpt-realtime-2\"\nrealtime_voice = \"marin\"\n\n[vision]\nstream = true\n"
+        "[live]\nprotocol = \"realtime\"\nrealtime_effort = \"low\"\nrealtime_model = \"gpt-realtime-2\"\nrealtime_voice = \"marin\"\n\n[vision]\nstream = true\n"
     );
     assert_eq!(overlay(&encoded), all);
     let effective = all.apply_to(&base).unwrap();
@@ -32,9 +33,10 @@ fn voice_model_settings_override_the_base_and_merge_sparsely() {
         (
             effective.live.realtime_model.as_str(),
             effective.live.realtime_voice.as_str(),
+            effective.live.realtime_effort.as_str(),
             effective.vision.stream
         ),
-        ("gpt-realtime-2", "marin", true)
+        ("gpt-realtime-2", "marin", "low", true)
     );
     // GPT-Live with the camera view on loads, as in the base file; the bridge
     // streams the camera only on a realtime call.
@@ -90,6 +92,10 @@ fn voice_model_settings_are_validated_like_the_base_without_values() {
         (
             "[live]\nrealtime_voice='SYNTHETIC_VALUE'",
             "live.realtime_voice: expected a realtime voice name",
+        ),
+        (
+            "[live]\nrealtime_effort='SYNTHETIC_VALUE'",
+            "live.realtime_effort: expected minimal, low, medium, high or xhigh",
         ),
     ] {
         let error = overlay(input).apply_to(&base).unwrap_err();
