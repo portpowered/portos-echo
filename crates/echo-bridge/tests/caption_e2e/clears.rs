@@ -1,13 +1,13 @@
-//! Mute and the run's end each clear the strip; what is said while the
-//! screen is muted never shows.
+//! Mute and the call's end each clear the strip, and nothing else does;
+//! what is said while the screen is muted never shows.
 use super::*;
 use std::sync::OnceLock;
 
 const BEFORE: &str = "Shown before mute.";
 const HIDDEN: &str = "Hidden-while-muted words. ";
 const AFTER: &str = "Shown after mute.";
-/// Longer than the call: only mute and the run's end may clear.
-const LINGER_MS: u32 = 60_000;
+/// How long the last event stays after the call ends.
+const LINGER_MS: u32 = 700;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "T3 real Wyoming client, loopback device and screen server"]
@@ -51,22 +51,23 @@ async fn clears() {
         .iter()
         .map(|caption| (caption.line, caption.text.as_str(), caption.done))
         .collect();
-    // What was said while muted never shows; the line it took is skipped.
+    // What was said while muted never shows. The sentence after it shows
+    // whole once its audio is all handed: its audio is shorter than the
+    // speaking rate puts it.
     assert_eq!(
         shown,
         [
             (Some(0), BEFORE, true),
             (None, "", true),
-            (Some(2), AFTER, false),
-            (Some(2), AFTER, true),
+            (Some(1), AFTER, true),
             (None, "", true),
         ]
     );
     assert!(!page.holds("Hidden-while-muted"));
-    // 4. Mute clears at once; the run's end clears what the linger would
-    // have kept, after the listen window.
+    // 4. Mute clears at once; the call's end, after the listen window, clears
+    // the last event a linger later.
     let after = ms(*muted.get().unwrap(), captions[1].arrived);
-    let ended = ms(echo::last_audible_at(&wire), captions[4].arrived);
+    let ended = ms(echo::last_audible_at(&wire), captions[3].arrived);
     writeln!(
         std::io::stdout(),
         "CAPTIONS clears: mute_cleared_after_ms={after} end_cleared_after_last_chunk_ms={ended}"
@@ -82,14 +83,25 @@ async fn clears() {
     words.extend(["Hidden-while-muted", "Shown before", "Shown after"]);
     let rows = replies(&stage.finish(&words).await);
     assert_eq!(rows.len(), 1, "one row per reply");
-    row_is(&rows[0], 3, 4, 0, &["mute", "end"]);
+    // The call may end before or after the last event is read and the row closes.
+    let ended = rows[0]["cleared"] == json!(["mute", "end"]);
+    row_is(
+        &rows[0],
+        2,
+        4,
+        0,
+        if ended { &["mute", "end"][..] } else { &["mute"][..] },
+    );
 }
 
 /// Item 4 on the page's DOM: mute empties the strip at once, the run's end
 /// empties it again, and nothing said while muted shows.
 fn on_the_page(shown: &[browser::Shown], muted: Instant, wire: &Wire) {
     browser::bounded(shown, &["Hidden-while-muted", "Ultraviolet"]);
-    let texts: Vec<_> = shown.iter().map(|change| change.lines.join(" / ")).collect();
+    let texts: Vec<_> = browser::steady(shown)
+        .iter()
+        .map(|change| change.lines.join(" / "))
+        .collect();
     assert_eq!(texts, [BEFORE, "", AFTER, ""], "what the page showed");
     let after = ms(muted, shown[1].at);
     let ended = ms(echo::last_audible_at(wire), shown[3].at);

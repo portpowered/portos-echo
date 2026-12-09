@@ -16,10 +16,34 @@ import json
 import sys
 
 ENVELOPE = {"event", "elapsed_ms", "provider_auth_mode", "run_id"}
-FIELDS = {"lines", "pieces", "dropped", "annotated", "lang", "lead_ms", "taken", "cleared"}
-COUNTS = ("lines", "pieces", "dropped", "annotated")
+FIELDS = {
+    "lines",
+    "pieces",
+    "dropped",
+    "skipped",
+    "joined",
+    "annotated",
+    "lang",
+    "lead_ms",
+    "shown_ms",
+    "cps",
+    "behind_ms",
+    "ahead_ms",
+    "taken",
+    "cleared",
+}
+COUNTS = ("lines", "pieces", "dropped", "skipped", "joined", "annotated")
+# Each timing field and its keys, all counts of milliseconds or characters a second.
+SPREADS = {
+    "lead_ms": {"p50", "max"},
+    "shown_ms": {"min", "p50", "max"},
+    "cps": {"p50", "max"},
+    "behind_ms": {"p50", "max"},
+    "ahead_ms": {"p50", "max"},
+}
 LANGS = {"und", "ja", "zh-hans", "zh-hant", "ko"}
-REASONS = {"linger", "cut", "mute", "end", "hidden"}
+# Only these clear the strip: a barge-in cut and the reply's end keep the last event up.
+REASONS = {"mute", "end", "hidden"}
 PROMPTS = {"c1": ("P1", "P2"), "c2": ("P1", "P2", "P3", "P4", "P5")}
 MIN_LINES = {"P1": 2, "P2": 1, "P3": 1, "P4": 1, "P5": 1}
 LANG = {"P1": ["und"], "P2": ["und"], "P3": ["ja"], "P4": ["zh-hans"], "P5": ["ko"]}
@@ -27,6 +51,9 @@ CUT_ROWS = {"barge.cut"}
 RUN_START = "run.started"
 LEAD_P50_MAX_MS = 2000
 LEAD_MAX_MS = 5000
+# The reading speeds the strip holds each event for (Netflix Timed Text Style Guide),
+# plus one for rounding; the median, as a cut ends an event early.
+READING_CPS = {"und": 17, "ja": 8, "zh-hans": 9, "zh-hant": 9, "ko": 12}
 
 
 def is_count(value):
@@ -37,7 +64,10 @@ def structured(row):
     """Only the documented keys, each a number, a boolean or a language tag."""
     if not FIELDS <= set(row) <= FIELDS | ENVELOPE:
         return False
-    lead = row["lead_ms"]
+    spreads = all(
+        isinstance(row[name], dict) and set(row[name]) == keys and all(is_count(value) for value in row[name].values())
+        for name, keys in SPREADS.items()
+    )
     return (
         all(is_count(row[key]) for key in COUNTS)
         and type(row["taken"]) is bool
@@ -45,9 +75,7 @@ def structured(row):
         and all(tag in LANGS for tag in row["lang"])
         and isinstance(row["cleared"], list)
         and all(reason in REASONS for reason in row["cleared"])
-        and isinstance(lead, dict)
-        and set(lead) == {"p50", "max"}
-        and all(is_count(value) for value in lead.values())
+        and spreads
         and is_count(row["elapsed_ms"])
     )
 
@@ -99,10 +127,16 @@ def check(rows, phase):
     each("taken", lambda _, row: row["taken"], lambda row: str(row["taken"]).lower())
     each("lines", lambda prompt, row: row["lines"] >= MIN_LINES[prompt], lambda row: row["lines"])
     each("dropped", lambda _, row: row["dropped"] == 0, lambda row: row["dropped"])
+    each("skipped", lambda _, row: row["skipped"] == 0, lambda row: f"{row['skipped']}/joined={row['joined']}")
     each(
         "lead_ms",
         lambda _, row: row["lead_ms"]["p50"] <= LEAD_P50_MAX_MS and row["lead_ms"]["max"] <= LEAD_MAX_MS,
         lambda row: f"{row['lead_ms']['p50']}/{row['lead_ms']['max']}",
+    )
+    each(
+        "reading speed",
+        lambda prompt, row: row["cps"]["p50"] <= READING_CPS[LANG[prompt][0]] + 1,
+        lambda row: f"{row['cps']['p50']}cps/{row['shown_ms']['min']}ms",
     )
     each("lang", lambda prompt, row: row["lang"] == LANG[prompt], lambda row: ",".join(row["lang"]) or "none")
     each(
@@ -126,15 +160,15 @@ def runs_and_cuts(rows):
 
 
 def cut(runs, cuts, named):
-    """P2's run had a barge-in cut, and the cut cleared its strip.
+    """P2's run had a barge-in cut, and the cut kept what its strip showed.
 
     The bridge writes `barge.cut` just after the cut reply's row, so the cut is looked
     for anywhere in P2's run, not between P1's row and P2's.
     """
     second, row = named["P2"]
     barged = runs[second] in cuts
-    cleared = "cut" in row["cleared"]
-    return (barged and cleared, "P2 cut", f"barge_cut={str(barged).lower()} cleared_cut={str(cleared).lower()}")
+    kept = row["cleared"] == []
+    return (barged and kept, "P2 cut", f"barge_cut={str(barged).lower()} kept={str(kept).lower()}")
 
 
 def main(argv=None):

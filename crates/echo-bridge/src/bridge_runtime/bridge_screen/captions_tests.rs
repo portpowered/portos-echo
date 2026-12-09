@@ -46,14 +46,15 @@ const SPOKEN: &str = "Zebrafish-synthetic-caption-7 swims.";
 const SPOKEN_JA: &str = "今日は家で寿司を食べます。";
 const JA_WORDS: [&str; 10] = ["今日", "家", "寿司", "食べ", "きょう", "いえ", "すし", "た", "は", "を"];
 
-/// Yield to the caption task until the screen has `count` events. The tests
-/// run on a paused clock, so this counts turns rather than time.
+/// Let the caption task run until the screen has `count` events. The tests
+/// run on a paused clock: each step moves it on 10 ms, so an event held for
+/// its reading time can follow.
 async fn until(sink: &Sink, count: usize) {
     for _ in 0..10_000 {
         if sink.count() >= count {
             break;
         }
-        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(
         sink.count() >= count,
@@ -68,7 +69,7 @@ async fn two_replies(sink: &Sink) {
         generation: 1,
         ..Position::default()
     };
-    mark(position, Mark::Reset(Reason::End));
+    mark(position, Mark::Reset(Reset::End));
     piece(position, SPOKEN, false);
     (position.received, position.handed) = (4, 1);
     (position.heard_ms, position.sent_ms) = (640, 600);
@@ -76,7 +77,9 @@ async fn two_replies(sink: &Sink) {
     until(sink, 1).await;
     piece(position, SPOKEN, true);
     mark(position, Mark::Settled);
-    until(sink, 2).await;
+    // The user's turn: the line stays.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(sink.count(), 1);
     piece(position, SPOKEN_JA, true);
     (position.received, position.handed) = (8, 5);
     mark(position, Mark::Handed);
@@ -117,15 +120,18 @@ async fn the_task_shows_handed_text_and_writes_one_text_free_row_per_reply() {
     piece(Position::default(), SPOKEN, false);
     let events = sink.events.lock().unwrap().clone();
     assert_eq!(events.len(), 4);
-    assert_eq!((events[0].sent_ms, events[0].at_ms), (600, 640));
+    // The sentence shows whole, at once: its audio was heard from 620 ms.
+    assert_eq!((events[0].sent_ms, events[0].at_ms), (600, 600));
     assert!(matches!(
-        &events[1].body,
+        &events[0].body,
         CaptionBody::Line {
             line: 0,
             done: true,
             ..
         }
     ));
+    // The next reply's event replaces it; the call's end clears the last.
+    assert_eq!(events[1].body, CaptionBody::Clear);
     let CaptionBody::Line { lang, segments, .. } = &events[2].body else {
         unreachable!("the Japanese line")
     };
@@ -171,7 +177,7 @@ async fn shown_before(sink: &Sink) -> Position {
         generation: 1,
         ..Position::default()
     };
-    mark(position, Mark::Reset(Reason::End));
+    mark(position, Mark::Reset(Reset::End));
     piece(position, &format!("{BEFORE} "), false);
     (position.received, position.handed) = (4, 1);
     mark(position, Mark::Handed);
@@ -190,7 +196,8 @@ fn muted_then_shown(face: &watch::Sender<Face>, mut position: Position, mute: bo
     mark(position, Mark::Handed);
     face.send_replace(Face::Shown);
     piece(position, AFTER, false);
-    (position.received, position.handed) = (12, 9);
+    // On to where the next words are estimated to start.
+    (position.received, position.handed) = (200, 197);
     mark(position, Mark::Handed);
 }
 
@@ -210,7 +217,7 @@ async fn words_handed_while_muted_never_show_when_the_task_lags_behind_unmute() 
     let work = async {
         let position = shown_before(&sink).await;
         muted_then_shown(&face, position, true);
-        until(&sink, 2).await;
+        until(&sink, 3).await;
     };
     scope(Some(task(&sink, faces, &trace)), work).await;
     never_hidden(&sink);
@@ -218,7 +225,8 @@ async fn words_handed_while_muted_never_show_when_the_task_lags_behind_unmute() 
         sink.shown(),
         [
             (Some(0), BEFORE.to_owned(), true),
-            (Some(2), AFTER.to_owned(), false),
+            (None, String::new(), true),
+            (Some(1), AFTER.to_owned(), true),
             (None, String::new(), true),
         ]
     );
@@ -246,7 +254,7 @@ async fn an_unmute_seen_before_the_muted_hand_off_never_shows_the_muted_words() 
             [
                 (Some(0), BEFORE.to_owned(), true),
                 (None, String::new(), true),
-                (Some(2), AFTER.to_owned(), false),
+                (Some(1), AFTER.to_owned(), true),
                 (None, String::new(), true),
             ]
         );
@@ -271,7 +279,7 @@ async fn words_said_while_muted_never_show_when_their_audio_is_handed_after_unmu
             tokio::task::yield_now().await;
         }
         piece(position, AFTER, false);
-        (position.received, position.handed) = (12, 9);
+        (position.received, position.handed) = (200, 197);
         mark(position, Mark::Handed);
         until(&sink, 3).await;
     };
@@ -282,7 +290,7 @@ async fn words_said_while_muted_never_show_when_their_audio_is_handed_after_unmu
         [
             (Some(0), BEFORE.to_owned(), true),
             (None, String::new(), true),
-            (Some(2), AFTER.to_owned(), false),
+            (Some(1), AFTER.to_owned(), true),
             (None, String::new(), true),
         ]
     );

@@ -58,7 +58,8 @@ pairing_token_file = "credentials/screen-pairing.txt"
 # captions = true
 # Ruby readings over Chinese, Japanese and Korean captions: "auto" or "off".
 # caption_readings = "auto"
-# Milliseconds the last line stays after the reply's audio ends (0 to 60000).
+# Milliseconds the last caption stays after the call ends (0 to 60000); within the call
+# it stays until the next reply's first caption replaces it.
 # caption_linger_ms = 2500
 # The clock and the date on the screen; false hides them in every state (for recordings).
 # clock = true

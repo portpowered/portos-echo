@@ -51,19 +51,20 @@ fn words(cases: &[Golden]) -> Vec<String> {
     words
 }
 
-/// One reply speaking `sentences`, each ended by a newline. Each sentence's
-/// first two characters go before its audio, the rest eight frames in, so a
-/// line is read again as it grows (今日 alone reads as Chinese).
+/// One reply speaking `sentences`, each ended by a newline and said over 2 s.
+/// Each sentence's first two characters go before its audio, the rest eight
+/// frames in: the sentence shows whole, never its first characters alone
+/// (今日 alone reads as Chinese).
 async fn speak(script: Script, sentences: Vec<String>) {
     script.said("user", reply::USER, true).await;
     for sentence in &sentences {
         let split = sentence.char_indices().nth(2).map_or(sentence.len(), |(at, _)| at);
         script.said("assistant", &sentence[..split], false).await;
-        script.burst(8, 6000).await;
+        script.paced(8, 6000).await;
         script
             .said("assistant", &format!("{}\n", &sentence[split..]), false)
             .await;
-        script.burst(4, 6000).await;
+        script.paced(92, 6000).await;
     }
     script.done(&sentences.join("\n")).await;
 }
@@ -231,7 +232,8 @@ async fn off() {
         Box::pin(stage.call(|script| speak(script, sentences))),
         whole(&browser, &cases[2].sentence, "readings-off")
     );
-    page.cleared(1).await;
+    // Each sentence after the first replaces the one before; the call's end clears the last.
+    page.cleared(cases.len()).await;
     browser.emptied(1).await;
     let lines = finals(&page.captions());
     let shown = browser.shown();
