@@ -59,6 +59,18 @@ The 2026-11-19 deferral is lifted for one pack kind:
   - when the user comments on an emote ("too slow", "wave higher"), get it, change it, save it and show it again.
 
   The library persists across calls and restarts, so the agent's repertoire grows over time.
+- **VTuber framing and motion (owner, 2026-12-08).** The camera frames a VTuber bust: from 0.53 torso lengths
+  above the head bone (a little room over the hair) to 0.55 below it (the upper chest), left of centre on a wide
+  page, at least a torso wide on a narrow one. The built-in gestures hold every hand by her face or shoulder, and a
+  test checks each keyframe's hands against that frame. Over the body layer a bounce of damped springs, integrated
+  in closed form so every frame rate moves alike, adds a breath lift, a bob and nod per spoken syllable, head tilts
+  on emphasis, a lean-in on listening, small idle bounces and a hop with squash on cheerful emotes. The sway is
+  larger and the spine follows the head. Sleeping and error only breathe. The numbers are in
+  [screen packs](../screen-packs.md#vrm-characters).
+- **Talking and idling (owner, 2026-12-08).** Lip sync moves her mouth under every emote: a VRM face takes lip
+  samples under the emotion frame, and while she talks an emotion's mouth-shaping weight is lowered and moved to
+  the eyes and brows. When she is idle and free, six short built-in variations play 8 to 20 s apart, never the same
+  twice in a row, and anything else cuts them at once. Details in [emotes](../emotes.md#the-emote-format).
 
 ## Consequences
 
@@ -68,6 +80,8 @@ The 2026-11-19 deferral is lifted for one pack kind:
   stay the default.
 - The screen bundle grows by the three.js chunk (about 0.8 MB minified), fetched only by VRM packs.
 - Only VRM packs draw library emotes; a clip pack draws only its own clips, as before.
+- An agent's own emote is drawn in the same tight frame, so a hand it lowers below the chest leaves the picture;
+  the built-ins show where hands stay visible.
 
 ## Packages covered
 

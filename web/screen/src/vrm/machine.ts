@@ -92,7 +92,7 @@ const POSE: Record<Pose, Partial<Record<Key, number>>> = {
     },
     listening: {
         seal: 1,
-        zoom: 1.07,
+        zoom: 1.03,
         lean: 0.17,
         headPitch: -0.01,
         headRoll: 0.2,

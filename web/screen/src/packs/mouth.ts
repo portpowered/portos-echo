@@ -54,6 +54,15 @@ export function mouthShape(
     return sample.open >= OPEN_AT ? "open" : "half";
 }
 
+// The pack state the lips follow for a frame named `name`. An emotion frame
+// covers the frame of what the call is doing, speaking included. A clip
+// pack's emote clip covers the whole character, so its mouth shuts; a live
+// VRM face draws the emote and the voice together, so its lips go on taking
+// samples, which the bridge sends only while the voice plays.
+export function lipsFollow(name: string, live: boolean): string {
+    return live && name === "emotion" ? "speaking" : name;
+}
+
 // Ask the screen server for lip-sync events on this stream.
 export function mouthEvents(events: string): string {
     const url = new URL(events);

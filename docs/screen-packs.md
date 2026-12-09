@@ -415,17 +415,41 @@ WebGL, the chunk or the model fails; the stage reports `revealed` or
 `context`. Changing packs disposes the model and its WebGL context.
 
 Without a `layout`, a VRM pack's stage fills the page; a layout's `stage` still
-places it. The camera frames a bust with the head near the top. On a stage at
-least 1.25 times wider than tall, the figure's centre stands at 30% of the
-width, as the portrait packs draw theirs, so the right side stays free for the
-clock, the date and cards. On a narrower stage it is centred. Draw the rest
-still the same way, at the page's 16:10, so the first frame does not jump.
+places it. The camera frames a VTuber bust, measured in torso lengths (head
+bone to hips) from the head bone when the model loads: the top edge is 0.53
+above it, a little room over the hair, and the bottom edge 0.55 below it,
+across the upper chest, so the head is big and the eyes sit about a third of
+the way down. On a stage at least 1.25 times wider than tall, the figure's
+centre stands at 30% of the width, as the portrait packs draw theirs, so the
+right side stays free for the clock, the date and cards. On a narrower stage
+it is centred and the frame is at least one torso wide, which keeps the
+shoulders in. Gestures raise the hands by her face or shoulder, so every hand
+stays in this frame. Draw the rest still the same way, at the page's 16:10, so
+the first frame does not jump.
 
 The runtime loads VRM 1.0 and 0.x models with MToon materials and spring bones
 and animates them in layers on one clock: breathing, sway and fidgets, the
 state's pose, blinks, saccades and gaze, the mouth, two hand gestures (a hand at
-the collar while thinking, a hand over the mouth while muted) and the agent's
-emotes over all of them. Listening keeps the mouth closed: it never uses
+the collar while thinking, a hand over the mouth while muted), a bounce, and
+the agent's emotes over all of them. Like a VTuber she is never quite still:
+the sway is a little larger than a person's, the spine follows the head's sway
+by 0.35 s at 30% of its size, and the breath lifts the chest, shoulders and the
+whole figure (0.004 torso). The bounce is a set of damped springs integrated in
+closed form, so it moves the same at 10, 20 or 30 frames a second. While she
+speaks, each syllable of the lip sync (the mouth opening 0.3 past its last low
+point, at most one per 250 ms) kicks a bob of about 0.004 torso and a nod of
+about 0.4°, the voice's loudness lifts her about 0.002 torso, and a wide-open
+syllable now and then tilts the head about 1°, alternating sides, at most once
+every 1.5 s. The owner found the first cut "way too bouncy" while she talks
+(2026-12-08): it bobbed three times and nodded and tilted twice as much, at
+up to one syllable per 120 ms. Entering listening leans her in about 0.03 rad
+past the pose and back. Idle, a small bounce (about 0.004 torso) and a head tilt come every
+2.5 to 5.5 s. A cheerful emote starts with a hop of about 0.025 torso, after a
+90 ms crouch, with at most 3% squash and 2% stretch about the hips: `happy`,
+`laughing` (then giggles every 280 ms), `surprised` (no crouch), `wave`,
+`thumbs_up`, and an agent emote whose name starts with one of them and `_`.
+Sleeping and the error faint only breathe, at 60%. Hair and skirts swing on the
+model's own spring bones. Listening keeps the mouth closed: it never uses
 `surprised`, which opens a VRoid mouth, and both listening and thinking shut the
 lips with VRoid's `Fcl_MTH_Neutral` morph until she speaks (a VRoid face rests
 with them a little apart). Thinking looks pensive: eyes lowered aside under

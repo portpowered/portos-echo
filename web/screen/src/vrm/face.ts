@@ -1,7 +1,14 @@
 // Face layer: expression springs, blinks, eye saccades and lookAt toward the
 // viewer, with the visemes from the mouth layer.
 import * as THREE from "three";
-import type { VRM, VRMExpressionManager, VRMLookAt } from "@pixiv/three-vrm";
+import {
+    VRMExpression,
+    VRMExpressionMorphTargetBind,
+    type VRM,
+    type VRMExpressionManager,
+    type VRMExpressionOverrideType,
+    type VRMLookAt,
+} from "@pixiv/three-vrm";
 import { Spring, Pulses, mulberry32, clamp, isVroidMorph } from "./util";
 import { EMOTIONS, type Expression, type Params } from "./machine";
 import type { MouthShape } from "../packs/mouth";
@@ -29,6 +36,10 @@ const SHAPES: Record<MouthShape, Partial<Record<Viseme, number>>> = {
     o: { oh: 0.8 },
 };
 const ATTACK_MS = 40;
+// How fast the talk level follows lip sync starting and stopping.
+const TALK_MS = 120;
+// How much of an emote's mouth-covering expression gives way while she talks.
+export const TALK_DUCK = 0.7;
 const RELEASE_MS = 90;
 const SMILE_DUCK = 0.55;
 const ENERGY_RELEASE_MS = 260;
@@ -38,7 +49,12 @@ export class MouthLayer {
     readonly w: Record<Viseme, number> = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
     energy = 0;
     rawOpen = 0;
+    // 0..1: lip sync is driving the mouth (any shape, closed between words).
+    talk = 0;
     update(dt: number, smile: number): void {
+        const on = this.shape ? 1 : 0;
+        this.talk += (on - this.talk) * (1 - Math.exp(-dt / (TALK_MS / 1000)));
+        if (this.talk < 1e-3) this.talk = 0;
         const target = this.shape ? SHAPES[this.shape] : {};
         const duck = 1 - SMILE_DUCK * clamp(smile);
         let open = 0;
@@ -56,7 +72,55 @@ export class MouthLayer {
 }
 
 const _v = new THREE.Vector3();
-type Morph = { mesh: THREE.Mesh; i: number };
+
+// VRoid face morphs the face drives outside the presets: the brows of Sorrow
+// (its expression opens the mouth too), the closed neutral mouth (a VRoid
+// face rests with the lips a little apart), and each emotion's own eyes and
+// brows, which keep its look while lip sync owns the mouth.
+const SEAL = "MTH_Neutral";
+const BROOD = "BRW_Sorrow";
+const PARTS: Record<Expression, readonly string[]> = {
+    happy: ["EYE_Joy", "BRW_Joy"],
+    relaxed: ["EYE_Fun", "BRW_Fun"],
+    surprised: ["EYE_Surprised", "BRW_Surprised"],
+    angry: ["EYE_Angry", "BRW_Angry"],
+    sad: ["EYE_Sorrow", BROOD],
+};
+const VROID = [SEAL, ...new Set(Object.values(PARTS).flat())];
+export const vroidPart = (morph: string) => `vroid:${morph}`;
+
+// VRMUtils.combineMorphs keeps only the morphs an expression binds, so each
+// VRoid part the face drives becomes an expression of its own before it runs.
+export function adoptVroidMorphs(vrm: VRM): void {
+    const em = vrm.expressionManager;
+    if (!em) return;
+    const adopted = new Map<string, VRMExpression>();
+    vrm.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        const dict = mesh.morphTargetDictionary;
+        if (!dict || !mesh.morphTargetInfluences) return;
+        for (const [morph, index] of Object.entries(dict))
+            for (const part of VROID) {
+                if (!isVroidMorph(morph, part)) continue;
+                const name = vroidPart(part);
+                let expression = adopted.get(name);
+                if (!expression) {
+                    expression = new VRMExpression(name);
+                    adopted.set(name, expression);
+                }
+                expression.addBind(
+                    new VRMExpressionMorphTargetBind({
+                        primitives: [mesh],
+                        index,
+                        weight: 1,
+                    }),
+                );
+            }
+    });
+    for (const expression of adopted.values())
+        if (!em.getExpression(expression.expressionName))
+            em.registerExpression(expression);
+}
 
 interface RangeMap {
     inputMaxValue: number;
@@ -83,11 +147,10 @@ export class Face {
         next: 0,
     };
     private lookAt: VRMLookAt | undefined;
-    // VRoid face morphs driven directly, outside any expression: the brows
-    // of Sorrow (its expression opens the mouth too) and the closed neutral
-    // mouth (a VRoid face rests with the lips a little apart).
-    private brows: Morph[] = [];
-    private closers: Morph[] = [];
+    // Each expression's own overrideMouth, put back when she stops talking.
+    private overrides: [VRMExpression, VRMExpressionOverrideType][] = [];
+    // Her own face this frame, under any emote.
+    private own = {} as Record<Expression, number>;
     private gainH = 1;
     private gainV = 1;
     smile = 0;
@@ -111,18 +174,12 @@ export class Face {
             );
             if (hit) this.alias.set(name, hit);
         }
-        for (const n of EMOTIONS) this.expr.set(n, new Spring(0));
-        vrm.scene.traverse((o) => {
-            const mesh = o as THREE.Mesh;
-            const dict = mesh.morphTargetDictionary;
-            if (!dict || !mesh.morphTargetInfluences) return;
-            for (const [name, i] of Object.entries(dict)) {
-                if (isVroidMorph(name, "BRW_Sorrow"))
-                    this.brows.push({ mesh, i });
-                if (isVroidMorph(name, "MTH_Neutral"))
-                    this.closers.push({ mesh, i });
-            }
-        });
+        for (const n of EMOTIONS) {
+            this.expr.set(n, new Spring(0));
+            this.own[n] = 0;
+        }
+        for (const e of this.em?.expressions ?? [])
+            this.overrides.push([e, e.overrideMouth]);
         this.nextBlinkAt = 1500 + this.rnd() * 2000;
         this.lookAt = vrm.lookAt ?? undefined;
         if (this.lookAt) {
@@ -205,7 +262,7 @@ export class Face {
         holdBlink: boolean,
     ): void {
         const accent = this.pulses.sample(t);
-        const w = {} as Record<Expression, number>;
+        const w = this.own;
         for (const n of EMOTIONS)
             w[n] = clamp(
                 this.expr.get(n)!.step(clamp(target[n]), hl, dt) +
@@ -234,12 +291,16 @@ export class Face {
                 em.setValue(this.name(k), v);
             }
         }
-        // No expression binds these morphs, so the manager leaves them be.
-        // The lips part again as soon as the mouth layer speaks.
-        const seal = clamp(P.seal) * (1 - clamp(mouth.rawOpen * 3));
-        for (const b of this.brows)
-            b.mesh.morphTargetInfluences![b.i] = clamp(P.brood);
-        for (const c of this.closers) c.mesh.morphTargetInfluences![c.i] = seal;
+        // The VRoid parts (adoptVroidMorphs); the lips part again as soon as
+        // the mouth layer speaks.
+        if (em) {
+            for (const part of VROID) em.setValue(vroidPart(part), 0);
+            em.setValue(vroidPart(BROOD), P.brood);
+            em.setValue(
+                vroidPart(SEAL),
+                clamp(P.seal) * (1 - clamp(mouth.rawOpen * 3)),
+            );
+        }
         const s = this.sacc;
         if (t >= s.next) {
             const amp = P.saccade;
@@ -254,6 +315,32 @@ export class Face {
         }
         s.yaw.step(s.ty, SACCADE_HL, dt);
         s.pitch.step(s.tp, SACCADE_HL, dt);
+    }
+
+    /**
+     * While she talks, an emote's expressions give way to lip sync: VRoid's
+     * Fcl_ALL_* shape the mouth too, and a VRM 1.0 preset may block or blend
+     * the visemes out. Only the emote's lift above her own face is scaled
+     * down, by the talk level; a VRoid face keeps that emotion's eyes and
+     * brows. After the emotes are applied, before vrm.update.
+     */
+    talkOver(talk: number): void {
+        const em = this.em;
+        if (!em) return;
+        for (const [e, mode] of this.overrides)
+            e.overrideMouth = talk > 0 ? "none" : mode;
+        if (talk <= 0) return;
+        for (const n of EMOTIONS) {
+            const name = this.name(n);
+            const value = em.getValue(name) ?? 0;
+            const cut = Math.max(0, value - this.own[n]) * TALK_DUCK * talk;
+            if (cut <= 0) continue;
+            em.setValue(name, value - cut);
+            for (const part of PARTS[n]) {
+                const kept = em.getValue(vroidPart(part));
+                if (kept !== null) em.setValue(vroidPart(part), kept + cut);
+            }
+        }
     }
 
     // Where the eyes look, in eye degrees off the viewer: yaw to her left,
