@@ -139,6 +139,55 @@ fn audio_lead_defaults_boundaries_and_safe_errors() {
 }
 
 #[test]
+fn call_audio_settings_default_to_none_and_take_their_ranges() {
+    for suffix in [
+        "",
+        "
+[audio]
+",
+    ] {
+        let audio = BridgeConfig::from_toml_str(&format!("{EXAMPLE}{suffix}"))
+            .unwrap()
+            .audio;
+        assert_eq!((audio.call_reply_volume, audio.call_asp_volume_index), (None, None));
+    }
+    let input = format!(
+        "{EXAMPLE}
+[audio]
+call_reply_volume=0
+call_asp_volume_index=100
+"
+    );
+    let audio = BridgeConfig::from_toml_str(&input).unwrap().audio;
+    assert_eq!(
+        (audio.call_reply_volume, audio.call_asp_volume_index),
+        (Some(0), Some(100))
+    );
+    for value in ["101", "256", "-1", "1.0", "'40'"] {
+        error(
+            &format!(
+                "{EXAMPLE}
+[audio]
+call_reply_volume={value}
+"
+            ),
+            "audio.call_reply_volume",
+        );
+    }
+    for value in ["0", "101", "-1", "true"] {
+        error(
+            &format!(
+                "{EXAMPLE}
+[audio]
+call_asp_volume_index={value}
+"
+            ),
+            "audio.call_asp_volume_index",
+        );
+    }
+}
+
+#[test]
 fn clock_servers_default_to_the_pool_and_reject_unsafe_names() {
     for suffix in ["", "\n[clock]\n"] {
         let clock = BridgeConfig::from_toml_str(&format!("{EXAMPLE}{suffix}"))

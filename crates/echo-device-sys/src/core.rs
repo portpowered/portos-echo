@@ -63,6 +63,12 @@ unsafe extern "C" {
     fn core_error();
 }
 
+#[cfg(target_os = "android")]
+unsafe extern "C" {
+    // The Android backend's build-only addition (build/entry.rs `audio`).
+    fn echo_hassmic_asp_index(index: c_int) -> c_int;
+}
+
 /// Rust implementation of the seven hooks exposed by the native table, plus
 /// connection and event handling inside the non-threaded serve hook.
 pub trait Protocol: Sync {
@@ -175,11 +181,23 @@ pub enum Action<'a> {
     AudioEnd,
     SetVolume(i32),
     SetOutputMute(bool),
+    /// libasp's speaker volume index for a call (1 to 100), or 0 for the
+    /// device's own again; nothing off the Android backend.
+    AspIndex(i32),
     Flush,
     End,
     NoSpeech,
     Error,
 }
+
+#[cfg(target_os = "android")]
+unsafe fn asp_index(index: i32) {
+    // SAFETY: The backend validates the index; its send runs on its own thread.
+    unsafe { echo_hassmic_asp_index(index) };
+}
+
+#[cfg(not(target_os = "android"))]
+const fn asp_index(_index: i32) {}
 
 /// Access to the native core while its mutex is held on this thread.
 pub struct Core {
@@ -209,6 +227,7 @@ impl Core {
                 Action::SetOutputMute(muted) => {
                     core_output_mute(muted.into());
                 }
+                Action::AspIndex(index) => asp_index(index),
                 Action::Flush => core_duplex_flush(),
                 Action::End => core_duplex_end(),
                 Action::NoSpeech => core_no_speech(),

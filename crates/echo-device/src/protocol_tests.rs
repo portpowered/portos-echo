@@ -197,6 +197,9 @@ fn controls_validate_existing_placements_and_preserve_run_order() {
     core.accept(c"hassmic-set-volume", c"{}\n{\"volume\":100}", &[]);
     core.accept(c"hassmic-set-volume", c"{\"data\":{\"volume\":101}}", &[]);
     core.accept(c"hassmic-set-output-mute", c"{}\n{\"mute\":1}", &[]);
+    core.accept(c"hassmic-set-asp-volume", c"{}\n{\"index\":40}", &[]);
+    core.accept(c"hassmic-set-asp-volume", c"{\"data\":{\"index\":0}}", &[]);
+    core.accept(c"hassmic-set-asp-volume", c"{}\n{\"index\":101}", &[]);
     core.accept(c"pause-satellite", c"{}", &[]);
     core.accept(c"detection", c"{}", &[]);
     core.accept(c"hassmic-flush", c"{}", &[]);
@@ -208,6 +211,8 @@ fn controls_validate_existing_placements_and_preserve_run_order() {
         Action::Failsafe(15),
         Action::Link(true, true),
         Action::SetVolume(100),
+        Action::AspIndex(40),
+        Action::AspIndex(0),
         Action::Pause,
         Action::Detection,
         Action::Flush,

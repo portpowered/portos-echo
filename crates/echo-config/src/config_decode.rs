@@ -210,6 +210,8 @@ fn audio(value: Value<'_>) -> Result<crate::AudioConfig, ConfigError> {
     let mut f = Fields::new(value, "audio")?;
     let result = crate::AudioConfig {
         reply_lead_ms: f.optional("reply_lead_ms")?.unwrap_or(200),
+        call_reply_volume: f.optional("call_reply_volume")?,
+        call_asp_volume_index: f.optional("call_asp_volume_index")?,
     };
     f.finish()?;
     Ok(result)

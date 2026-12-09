@@ -57,7 +57,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         .define("main", "echo_hassmic_main")
         .try_compile("echo_hassmic_entry")?;
     let screen = entry::screen(&vendor, out)?;
-    compile_satellite(&mut build, &vendor, &local, &screen, if athena { HOST } else { ATHENA })?;
+    let audio = entry::audio(&vendor, out)?;
+    compile_satellite(
+        &mut build,
+        &vendor,
+        &local,
+        (&screen, &audio),
+        if athena { HOST } else { ATHENA },
+    )?;
     if athena {
         android::wifi_dex(Path::new(&manifest), out)?;
         android::screen_ui(&vendor, Path::new(&manifest), out)?;
@@ -74,7 +81,7 @@ fn compile_satellite(
     build: &mut cc::Build,
     vendor: &Path,
     local: &Path,
-    screen: &Path,
+    (screen, audio): (&Path, &Path),
     other_backend: &[&str],
 ) -> Result<(), Box<dyn Error>> {
     let manifest = fs::read_to_string(vendor.join("sources.sha256"))?;
@@ -91,10 +98,10 @@ fn compile_satellite(
                 && !["main.c", "proto_wyoming.c"].contains(&basename)
                 && !other_backend.contains(&basename)
             {
-                build.file(if basename == "screen.c" {
-                    screen.to_path_buf()
-                } else {
-                    vendor.join(path)
+                build.file(match basename {
+                    "screen.c" => screen.to_path_buf(),
+                    "audio_android.c" => audio.to_path_buf(),
+                    _ => vendor.join(path),
                 });
             }
         }

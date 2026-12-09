@@ -156,6 +156,7 @@ fn handle(core: &impl Satellite, event: &Event<'_>) {
         }
         b"hassmic-set-volume" => set_volume(core, event),
         b"hassmic-set-output-mute" => set_mute(core, event),
+        b"hassmic-set-asp-volume" => set_asp_volume(core, event),
         b"hassmic-flush" => core.apply(Action::Flush),
         b"hassmic-end" => core.apply(Action::End),
         b"error" => server_error(core, event),
@@ -218,6 +219,15 @@ fn set_mute(core: &impl Satellite, event: &Event<'_>) {
         speaker(core, core.volume());
     } else {
         log(b"hassmic-set-output-mute: no mute true or false, ignored", b"");
+    }
+}
+
+/// A call's libasp speaker volume index, `{"index": 1..100}`, or 0 for the
+/// device's own again.
+fn set_asp_volume(core: &impl Satellite, event: &Event<'_>) {
+    match event.integer(c"index").and_then(|index| i32::try_from(index).ok()) {
+        Some(index @ 0..=100) => core.apply(Action::AspIndex(index)),
+        _ => log(b"hassmic-set-asp-volume: no index 0..100, ignored", b""),
     }
 }
 

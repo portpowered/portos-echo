@@ -224,15 +224,28 @@ pub struct LiveConfig {
     pub realtime_turn: RealtimeTurn,
 }
 
-/// Maximum reply audio sent ahead of playback, in complete 20 ms frames.
+/// Reply audio sent ahead of playback, and what a call changes on the Echo
+/// while it is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioConfig {
+    /// Maximum reply audio sent ahead of playback, in complete 20 ms frames.
     pub reply_lead_ms: u16,
+    /// The Echo's speaker volume (0 to 100, as the endpoint's `set-volume`)
+    /// while a call is open; the volume before it comes back after. `None`
+    /// leaves the volume alone.
+    pub call_reply_volume: Option<u8>,
+    /// libasp's speaker volume index (1 to 100) while a call is open; the
+    /// device's own (`state/capture`, 80) comes back after. `None` sends none.
+    pub call_asp_volume_index: Option<u8>,
 }
 
 impl Default for AudioConfig {
     fn default() -> Self {
-        Self { reply_lead_ms: 200 }
+        Self {
+            reply_lead_ms: 200,
+            call_reply_volume: None,
+            call_asp_volume_index: None,
+        }
     }
 }
 

@@ -199,6 +199,8 @@ fn applies(request: SpeakerRequest, speaker: SpeakerState) -> bool {
     match request {
         SpeakerRequest::Volume(volume) => speaker.volume == Some(volume),
         SpeakerRequest::OutputMute(muted) => speaker.muted == Some(muted),
+        // Never one of the endpoint's; the device reports nothing for it.
+        SpeakerRequest::AspVolumeIndex(_) => false,
     }
 }
 

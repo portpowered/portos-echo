@@ -29,6 +29,67 @@ static const char *next_to_me(const char *file, char *buf, size_t n)
     if (echo_screen_dir) { snprintf(buf, n, "%s/%s", echo_screen_dir, file); return buf; }
 "#;
 
+/// The Android audio backend with one build-only change: a call may set its
+/// own ASP volume index over `state/capture`'s and put that one back
+/// (`echo_hassmic_asp_index`). The periodic send then keeps the call's, and
+/// the index is read under the send's lock.
+pub fn audio(vendor: &Path, out: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let mut source = fs::read_to_string(vendor.join("src/hassmic/audio_android.c"))?;
+    if source.matches(ASP_SEND).count() != 1 {
+        return Err("hassmic audio_android no longer contains exactly one `asp_send`".into());
+    }
+    source = source.replacen(ASP_SEND, ASP_INDEX, 1);
+    let audio = out.join("hassmic_audio_android.c");
+    fs::write(&audio, source)?;
+    Ok(audio)
+}
+
+const ASP_SEND: &str = r#"static void asp_send(void)
+{
+    struct afe_call c; char line[120];
+    if (cap_conf.source != CAPSRC_VOICE_COMMUNICATION || capsrc_asp_argv(&c, cap_conf.asp_index)) return;
+    pthread_mutex_lock(&asp_lock);
+    int st = capsrc_run(c.argv, ASP_SEND_TIMEOUT_MS);
+    if (capsrc_asp_say(&asp_last, st)) { capsrc_asp_line(line, sizeof line, cap_conf.asp_index, st); fprintf(stderr, "%s\n", line); }
+    pthread_mutex_unlock(&asp_lock);
+}
+"#;
+
+const ASP_INDEX: &str = r#"static int asp_own = -1;                    /* under asp_lock: state/capture's index once a call set its own */
+static void asp_send(void)
+{
+    struct afe_call c; char line[120];
+    if (cap_conf.source != CAPSRC_VOICE_COMMUNICATION) return;
+    pthread_mutex_lock(&asp_lock);
+    int index = cap_conf.asp_index;
+    if (!capsrc_asp_argv(&c, index)) {
+        int st = capsrc_run(c.argv, ASP_SEND_TIMEOUT_MS);
+        if (capsrc_asp_say(&asp_last, st)) { capsrc_asp_line(line, sizeof line, index, st); fprintf(stderr, "%s\n", line); }
+    }
+    pthread_mutex_unlock(&asp_lock);
+}
+
+static void *asp_send_once(void *arg) { (void)arg; asp_send(); return NULL; }
+
+/* A call's own index (1..100), or 0 for state/capture's again: sent at once on a thread of its own (the service tool
+ * takes ~0.1 s; the caller holds the core lock), then every ASP_SEND_EVERY_S as before.  0 with VOICE_RECOGNITION,
+ * which has no such index. */
+int echo_hassmic_asp_index(int index)
+{
+    pthread_t t;
+    if (index < 0 || index > ASP_INDEX_MAX) return 0;
+    pthread_once(&cap_conf_once, cap_conf_init);
+    if (cap_conf.source != CAPSRC_VOICE_COMMUNICATION) return 0;
+    pthread_mutex_lock(&asp_lock);
+    if (asp_own < 0) asp_own = cap_conf.asp_index;
+    cap_conf.asp_index = index ? index : asp_own;
+    fprintf(stderr, "asp: volume index %d for %s\n", cap_conf.asp_index, index ? "a call" : "the device");
+    pthread_mutex_unlock(&asp_lock);
+    if (!pthread_create(&t, NULL, asp_send_once, NULL)) pthread_detach(t);
+    return 1;
+}
+"#;
+
 // Keep the pinned source available for comparisons. These build-only changes
 // stop the shared dispatcher from selecting excluded optional services.
 pub fn source(vendor: &Path, out: &Path) -> Result<PathBuf, Box<dyn Error>> {

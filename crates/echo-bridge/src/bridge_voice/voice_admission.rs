@@ -327,8 +327,16 @@ where
         }
         observe(ServeNotice::Session(notice))
     };
-    if let Some(tools) = tools {
-        return Box::pin(super::voice_tools::conversation(
+    let link = device.0;
+    let audio = options
+        .call
+        .connections
+        .map(|config| config.audio.clone())
+        .unwrap_or_default();
+    let mut audio_trace = trace.clone();
+    let applied = super::call_audio::apply(link, &audio, &mut audio_trace).await;
+    let result = if let Some(tools) = tools {
+        Box::pin(super::voice_tools::conversation(
             device,
             io,
             media,
@@ -337,18 +345,19 @@ where
             &mut observer,
         ))
         .await
-        .map(|_| ());
-    }
-    super::voice_session::open_traced(
-        device,
-        io,
-        media,
-        (options_call, trace, opened),
-        cancelled.as_mut(),
-        &mut observer,
-    )
-    .await
-    .map(|_| ())
+    } else {
+        super::voice_session::open_traced(
+            device,
+            io,
+            media,
+            (options_call, trace, opened),
+            cancelled.as_mut(),
+            &mut observer,
+        )
+        .await
+    };
+    super::call_audio::restore(link, applied, &mut audio_trace).await;
+    result.map(|_| ())
 }
 
 fn admitted_instructions(

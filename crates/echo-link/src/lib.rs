@@ -40,6 +40,9 @@ pub struct SpeakerState {
 pub enum SpeakerRequest {
     Volume(u8),
     OutputMute(bool),
+    /// libasp's speaker volume index (1 to 100) for a call on the Echo's
+    /// call-mode capture, or 0 for the device's own again. No report follows.
+    AspVolumeIndex(u8),
 }
 /// Closed, secret-free reason for ending an unserved device run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

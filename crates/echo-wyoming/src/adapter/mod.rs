@@ -154,7 +154,10 @@ impl EchoLink for WyomingClient {
                 ("hassmic-set-volume", serde_json::json!({"volume":volume}))
             }
             SpeakerRequest::OutputMute(mute) => ("hassmic-set-output-mute", serde_json::json!({"mute":mute})),
-            SpeakerRequest::Volume(_) => return Err(Error::InvalidOptions),
+            SpeakerRequest::AspVolumeIndex(index) if index <= 100 => {
+                ("hassmic-set-asp-volume", serde_json::json!({"index":index}))
+            }
+            SpeakerRequest::Volume(_) | SpeakerRequest::AspVolumeIndex(_) => return Err(Error::InvalidOptions),
         };
         self.send_speaker(name, data).await.map_err(error)
     }

@@ -74,7 +74,7 @@ fn schema_field(path: &str, key: &str) -> bool {
     let fields: &[&str] = match path {
         "" => ROOT,
         "home" => &["dir"],
-        "audio" => &["reply_lead_ms"],
+        "audio" => &["reply_lead_ms", "call_reply_volume", "call_asp_volume_index"],
         "clock" => &["servers", "interval_seconds"],
         "voice" => &[
             "session_listen_enabled",
@@ -163,6 +163,16 @@ pub(super) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
             "audio.reply_lead_ms",
             "must be a positive multiple of 20",
         ));
+    }
+    if config.audio.call_reply_volume.is_some_and(|volume| volume > 100) {
+        return Err(ConfigError::new("audio.call_reply_volume", "must be 0 to 100"));
+    }
+    if config
+        .audio
+        .call_asp_volume_index
+        .is_some_and(|index| !(1..=100).contains(&index))
+    {
+        return Err(ConfigError::new("audio.call_asp_volume_index", "must be 1 to 100"));
     }
     if config.echo.wyoming_port == 0 {
         return Err(ConfigError::new("echo.wyoming_port", "must be nonzero"));
