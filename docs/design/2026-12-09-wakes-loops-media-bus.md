@@ -218,14 +218,8 @@ is at 09:00…").
 restart fires once if it is less than `missed_grace_seconds` late (default 300). Otherwise it is traced
 `wake.missed`.
 
-**Tools.** These are delegate dynamic tools. `stop_loop` and `list_wakes` are also realtime client tools, so the
-voice can stop a loop at once on "I'm up".
-
-- `set_timer {at | in_seconds, prompt, params?, label?}`
-- `set_schedule {cron, tz, prompt, params?, until?, max_fires?}`
-- `start_loop {every_seconds, prompt, params?, max_minutes?, max_fires?}`
-- `watch {source, condition, prompt, timeout_seconds}`
-- `list_wakes`, `cancel_wake {id}`, `stop_loop {id}`
+**Tools.** Section 4.10 defines them. The runner gets eight, and the voice gets `set_timer`, `list_wakes`,
+`cancel_wake` and `stop_loop`.
 
 The screen shows armed timers and a running loop as an A2UI `Timer` tile with a stop button. The A2UI design §4.6
 left a place for this tile.
@@ -239,7 +233,7 @@ A watcher is a session-scoped entry triggered by a condition instead of a time.
 | `file` | a path under `home/workspace` is created, changed or removed | 1 s poll on the core tick (no new dependency) |
 | `cloud_task` | a Codex Cloud task reaches a terminal state | poll `codex_cloud_task` every 15 s (ADR 0052 client) |
 | `portos_event` | a Port OS attribute or event (motion, door) | a Port OS subscription through the grant owner |
-| `camera` (later) | motion or a person in frame | frame difference over the frame bus first; the on-device Amazon models later |
+| `presence` | someone is present, arrives, leaves or looks at the screen | the presence state machine (section 4.10): motion from the frame bus first, then the follow design's head detector |
 
 When a watcher fires, it posts `Wake {origin: watch}` with its prompt and what it saw (`{path, kind}`,
 `{taskId, status}`).
@@ -333,6 +327,227 @@ The result is 30 fps at almost no CPU cost, and pixels never leave the app.
 The Echo declares `rtc-session` with `SHARED` mode. Subscribers get the frame bus as video and the mic tap as audio
 through `echo-media`'s webrtc-rs peer. None of the three journeys needs this. The frame bus and mic tap are shaped
 so that it adds a consumer, not a new path.
+
+### 4.10 The agent's interface
+
+Two models act on wakes:
+
+- **The voice.** This is the realtime model. It has client tools and sees the camera at 1 fps while vision
+  streams.
+- **The runner.** This is the Codex thread. It has dynamic tools and does the work.
+
+The model for all of this is Claude Code:
+
+| Claude Code | Echo |
+| --- | --- |
+| `ScheduleWakeup` | `set_timer` |
+| `CronCreate` | `set_schedule` |
+| `/loop` | `start_loop` |
+| `Monitor` | `watch` |
+
+**The prompt is the only memory.** Every entry carries a prompt written for whoever receives it. A wake may land
+in a new call, with a fresh voice and a fresh runner thread. So the prompt says what to do and why, and holds any
+result the user is waiting for. `update_wake` lets the runner write a result into an armed entry after it
+finishes the work.
+
+#### Tools
+
+| Tool | Voice | Runner | Arguments | Result |
+| --- | --- | --- | --- | --- |
+| `set_timer` | yes | yes | `label`, `in_seconds` or `at` (RFC 3339), `prompt?`, `params?`, `speak?` | `{id, label, due, in}` |
+| `set_schedule` | no | yes | `label`, `cron` (5 fields), `tz?` (default: the Echo's zone), `prompt`, `params?`, `until?`, `max_fires?` | `{id, label, next, in}` |
+| `start_loop` | no | yes | `label`, `every_seconds` (≥ 5), `prompt`, `params?`, `max_minutes?` (≤ 30), `max_fires?`, `until?: Condition` | `{id, label, every}` |
+| `watch` | no | yes | `label`, `on: Condition`, `prompt`, `params?`, `timeout_seconds` (10–7200), `speak?` | `{id, label, state}` |
+| `update_wake` | no | yes | `id`, `prompt?`, `params?`, `label?` | `{id}` |
+| `list_wakes` | yes | yes | none | `{wakes: [{id, kind, label, next?, state, armed_by}]}` |
+| `cancel_wake` | yes | yes | `id` | `{id, cancelled}` |
+| `stop_loop` | yes | yes | `id?` (none: every loop in this session) | `{stopped: [id]}` |
+
+Notes on the table:
+
+- **Schemas.** Every schema has `additionalProperties: false`.
+- **Times in results.** `due` and `next` are local times with the zone (`"07:00 Mon, Europe/London"`). `in` is a
+  spoken-length duration (`"9 h 12 min"`).
+- **Why the voice gets four tools.** "Set a pasta timer", "what timers do I have", "cancel it" and "I'm up" are the
+  common spoken asks. A hand-off for each would cost seconds and a filler line. The voice's `set_timer` prompt
+  defaults to `Timer "<label>" is done.`
+- **What stays with the runner.** Schedules, loops and watches stay runner-only. Their prompts need the
+  runner's context, and arming one is never urgent.
+- **Lifetimes.** `set_timer` and `set_schedule` are durable. `start_loop` and `watch` last for the session
+  (owner).
+
+#### Conditions
+
+`watch.on` and `start_loop.until` take the same object, tagged by `source`:
+
+| `source` | Fields | Fires when | Facts it adds |
+| --- | --- | --- | --- |
+| `presence` | `state`: `present`, `arrived`, `left` or `looking`; `min_absent_seconds?` (default 30) | below | `{state, method, absent_seconds, people}` |
+| `file` | `path` (under `home/workspace` or `<home>/media`); `change`: `created`, `modified` or `removed` | the change is seen on the 1 s poll | `{path, change}` |
+| `cloud_task` | `task_id` | the task reaches a terminal state | `{taskId, status}` |
+| `portos` | `route`, then `attribute` with `equals?`, or `event` | the attribute takes the value, or the event arrives (a Ring's `person-detected`, a door's contact) | `{route, name, value}` |
+
+**Presence states:**
+
+- **`present`:** someone is in view. It fires at once if someone is already there. This is the one for "tell me
+  when I'm back" after work that may finish while the user is still in the room.
+- **`arrived`:** someone is seen after at least `min_absent_seconds` with nobody seen, counted from arming.
+- **`left`:** nobody has been seen for `min_absent_seconds`.
+- **`looking`:** someone looks at the screen (engaged) for at least 1 s. This is the "they're awake" signal.
+
+A watch fires once. A `timeout_seconds` expiry fires it once with `{timedOut: true}`, so the agent always hears
+back. A loop whose `until` condition fires stops with `loop.stopped {by: condition}`. Its last tick carries the
+facts.
+
+#### What the agent receives
+
+A wake reaches the voice as one conversation item. The item has a header, the prompt, and the params block that
+`wake_text` builds (section 4.1). The facts sit under a reserved `fired` key, next to the agent's own params.
+For example:
+
+````text
+[Wake w_7 · watch "Back from errands" · fired 14:02 · armed 13:20 by the runner]
+They are back. Tell them the inbox summary: three replies need them today (Ana's contract, the dentist, the
+school form); everything else is archived.
+
+Parameters (for you, never read aloud):
+```json
+{"fired": {"presence": {"state": "arrived", "method": "face", "absent_seconds": 2520, "people": 1}}}
+```
+````
+
+A loop tick's header has the tick number, and says whether ticks were missed (coalesced) and how to stop it:
+
+```text
+[Loop w_9 "Wake-up" · tick 4 (1 missed) · 20 s in · stops when they look at the screen, or with stop_loop]
+```
+
+The first text of a new session lists what is still armed, one line each, so the voice can answer "what are you
+waiting for?" without a tool call.
+
+#### Refusals
+
+A refused call returns `{error: <code>, reason: <one sentence the voice can say>}` and arms nothing. The codes:
+
+| Code | Meaning |
+| --- | --- |
+| `too_many` | 32 durable or 8 session entries are already armed |
+| `period_too_short` | `every_seconds` is under 5 |
+| `in_past` | `at` is already past |
+| `bad_cron` | the cron expression does not parse |
+| `bad_zone` | the time zone is not a valid IANA zone |
+| `outside_roots` | a path is outside the allowed roots |
+| `no_session` | a loop was asked for with no live call |
+| `unavailable` | the condition cannot be measured here (a `looking` watch with no head model yet); the reason names what does work |
+| `bad_arguments` | the arguments do not match the schema |
+
+#### Sessions: active and parked (coordinator's call; owner to confirm)
+
+Loops and watches cannot outlive their session (owner). A session that only has watches armed does not need a
+live voice call, though. A long wait with the call open costs a vision frame a second and streams the room for
+nothing. So a session has two states:
+
+- **Active.** The call is open. An armed loop keeps the session active, up to its cap (section 4.3). A loop needs
+  the live voice, because each tick is spoken.
+- **Parked.** When the call would end on its normal idle rules while a watch is still armed, the call closes and
+  the session parks.
+  - The armed watches stay, up to their timeouts, within `[wakes] park_max_minutes` (default 120).
+  - Microphone audio is no longer streamed (the Echo goes back to wake-word listening), and no frames leave the
+    device.
+  - The screen shows a "Waiting: <label>" tile with a cancel button.
+  - A presence watch keeps the camera on for detection on the device only (below).
+  - When a watch fires, it starts a call (`InjectOrStart`) in the same session.
+  - A wake-word start while parked opens a call in the same session. A `present` watch then fires at once,
+    because the user is there.
+  - An explicit end, the tile's cancel, Port OS `end-session` or the park cap ends the session and every entry
+    in it.
+
+#### Presence
+
+Presence is computed on the Echo from samples. It shares the follow-user design's detector
+(`2026-12-09-agent-follows-user.md`, which arms `look` on the camera stream). It has three levels, and the
+`method` fact says which one fired:
+
+| `method` | Source | Gives | Available |
+| --- | --- | --- | --- |
+| `motion` | frame difference on the frame bus: 2 fps, 80x60 grey from the JPEG (`zune-jpeg`, already in `Cargo.lock`) | `arrived`, `left` (weak: a pet or a curtain counts) | after the frame bus (plan Task 9) |
+| `face` | head boxes from the screen app's detector (follow steps 0 and 4: Camera2 face detection or Amazon's head detector) | `present`, `arrived`, `left` | after follow steps 2 and 4 |
+| `looking` | head rotation, engaged by Amazon's Gaussian (threshold 0.5) | `looking` | the same |
+
+**The presence state machine.** It is pure and runs on an injected clock:
+
+- `seen` is a head (or motion) in at least 2 of the last 3 samples;
+- `absent` is no head for 10 s;
+- `looking` is engaged in at least 2 of the last 3 samples for 1 s.
+
+The watch uses the best level that is available. It refuses `unavailable` only when no level can answer the
+state asked for.
+
+**Rate and heat.** Presence asks the camera stream for `look` samples at 2 Hz, with no JPEG frames unless vision
+also streams. The `stream` event needs `look_hz` and `frames` fields next to the follow design's `look` flag
+(a screen-contract change). The camera runs only while a presence watch is armed or vision streams, and it stops
+with the last one.
+
+**Privacy.** These rules hold whatever the level:
+
+- No identity: anyone counts as "someone".
+- Nothing leaves the device while parked.
+- The shutter stops detection. A watch stays armed and its tile says "camera covered".
+- Traces carry state changes and the method, never positions or images.
+
+This is the one place the camera runs without a live call. The follow design's owner rule "only while the agent
+is active" covers the character's eyes. A presence watch is the agent's own explicit wait, so the coordinator
+reads it as active. The owner confirms.
+
+#### Outside the agent: Port OS and tests
+
+Owner rule: every capability is reachable over the endpoint, not only through the agent.
+
+- **`reminders-provider` 1.0** (an existing Port OS interface). The Echo declares one list, `Echo`:
+  - durable timers and schedules show as reminders: `title` is the label, `notes` is the prompt, and `dueDate` is
+    the next fire;
+  - `create-reminder` arms a timer, `delete-reminder` cancels one, and `list-reminders` lists them;
+  - `update-reminder` with `dueDate` set to now makes a timer fire now, which is how T4 and the websocket drive a
+    fire without waiting.
+
+  Loops and watches are not listed, because they belong to a session.
+- **`event-detection-sensor` 1.0** (later, `[wakes] publish_presence = false` by default). The Echo publishes
+  `human-presence-detection-state` (`VIDEO`) while it measures presence, so Port OS automations can use it.
+- **Test injection.** The follow design's endpoint command that injects a look sample also drives presence, so
+  T3 scenarios and the websocket run presence watches with no camera.
+
+#### Guidance in the prompts
+
+Both models get these lines (voice: the four tools; runner: all eight):
+
+- **Write every prompt for a stranger.** Say what to do, why, and the result the user is waiting for.
+- **Prefer a watch to a loop.** A loop is for when the voice must act on every tick, such as pinging someone awake.
+  Never loop to poll something a watch covers.
+- **Use `present` for "when I'm back"** and `arrived` only when they must leave first.
+- **Arm early, fill in late.** For "do X and tell me when I'm back", arm the watch right away, then `update_wake`
+  the prompt with the result when the work is done.
+- **Say what you armed and when it fires.** Then say nothing more about it until it fires.
+
+#### The three new journeys as calls
+
+1. **"Go triage my inbox and tell me when I'm back."**
+   1. The voice hands off.
+   2. The runner calls `watch {label: "Back from errands", on: {source: presence, state: present}, prompt:
+      "Inbox triage is still running…", timeout_seconds: 7200}`, then triages.
+   3. When it is done, it calls `update_wake {id, prompt: "<the summary>"}`.
+   4. If the user is still in the room, the watch fires at once and the voice says the summary. If they left, the
+      session parks. When a face is seen, a call starts and the voice says the summary.
+2. **The 10:00 alarm.**
+   1. A durable timer, or a Port OS flow (section 4.2), starts the session with `{kind: "alarm"}`.
+   2. The voice hands off.
+   3. The runner turns on the lights and calls `play_audio {alarm}` and `start_loop {label: "Wake-up",
+      every_seconds: 5, prompt: "Say their name, a little louder each time; ask if they're up.", until: {source:
+      presence, state: looking}, max_minutes: 20}`.
+   4. The loop stops when they look at the screen, or when the voice hears "I'm up" and calls `stop_loop`.
+3. **"Tell me when the build's done."**
+   - The runner calls `watch {on: {source: cloud_task, task_id}}`.
+   - Or Claude Code, through the Port OS MCP, sends `start-session {initialText, listen: false}` when its own task
+     ends. That is not an Echo tool; it reaches the same inbox (section 4.2).
 
 ## 5. The journeys end to end
 
@@ -499,7 +714,7 @@ Rows 1, 5 and 6 can be built in parallel. Under the one-open-PR rule they still 
 
 ## 8. Non-goals
 
-- No new wake word or gaze wake.
+- No new wake word, and no standing gaze or presence wake. Presence fires only a watch the agent armed.
 - No recording of microphone audio to disk.
 - No change to hassmic's C.
 - Port OS keeps owning authorization. Every new bridge tool joins the exact tool allowlist.

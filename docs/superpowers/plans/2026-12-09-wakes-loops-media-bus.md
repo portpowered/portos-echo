@@ -95,7 +95,10 @@ release builds and the device.
 - `max_durable = 32`, `max_session = 8`, `min_period_seconds = 5`, `loop_max_minutes = 30`,
   `missed_grace_seconds = 300`.
 - The durable store is `<private>/cron/wakes.json`, written atomically (temp file, fsync, rename), mode 0600.
-- Watcher polls: file 1 s, cloud task 15 s. A watch's `timeout_seconds` is 10 to 3600.
+- Watcher polls: file 1 s, cloud task 15 s, presence 2 Hz. A watch's `timeout_seconds` is 10 to 7200.
+- Parking: `park_max_minutes = 120`.
+- The tool names, arguments, results and refusal codes are spec section 4.10, exactly. That section is the agent
+  interface; a lane that wants to change it stops and reports.
 
 **Media**
 
@@ -182,6 +185,8 @@ release builds and the device.
   - `StartSessionReply { session_id, state, delivery: Delivery }` with `pub enum Delivery { Started, Delivered }`,
     serialized `"STARTED"` / `"DELIVERED"`. `StartSessionReply::admitted(id, state)` keeps its signature and sets
     `Started`. Add `StartSessionReply::delivered(id, state)`.
+  - `REMINDERS_PROVIDER = "reminders-provider"` and its five message pairs (create, list, update and delete
+    reminders), mirrored from the Port OS 1.0 schema for Task 20. The Port OS side already exists.
   - Port OS schema text for `start-session`: "Start a conversation on the device, or, while one is live, deliver
     `initialText` into it at its next turn. `whenActive: REFUSE` refuses instead. `context` is structured data
     given to the agent with the text and never spoken. A start without `initialText` is refused while busy, muted
@@ -233,6 +238,9 @@ release builds and the device.
   - Echo catalog component `CameraView { corner: Corner, size: SelfViewSize }`. It only reserves a rectangle and
     carries no URL.
   - `NAMES` grows by two. The route declaration's `supportedComponents` follows from it.
+  - The screen app's `stream` event gains `look_hz: Option<u8>` (1 to 10) and `frames: bool` (default `true`),
+    next to the follow-user design's `look` flag. If that flag has not landed, this change adds it too.
+    `frames: false` means look samples only, with no JPEG (spec section 4.10, presence).
 
 - [ ] **Step 1: Write the failing tests:**
   - `image_accepts_local_media_paths`: the three shapes pass.
@@ -419,14 +427,15 @@ release builds and the device.
   - In `echo-config`: `[wakes]` with the Global Constraints defaults (`max_durable`, `max_session`,
     `min_period_seconds`, `loop_max_minutes`, `missed_grace_seconds`). A value outside 1..=4× the default is
     refused.
-  - Delegate dynamic tools, whose schemas have `additionalProperties: false`:
-    - `set_timer {at?: RFC 3339, in_seconds?: int, prompt, params?, label?}`: exactly one of `at` and
-      `in_seconds`;
-    - `set_schedule {cron, tz, prompt, params?, until?, max_fires?}`;
-    - `list_wakes {}`;
-    - `cancel_wake {id}`.
-
-    Results are short text the runner speaks from, holding the id and the next due local time.
+  - The runner tools `set_timer`, `set_schedule`, `update_wake`, `list_wakes` and `cancel_wake`, with the
+    arguments, results and refusal codes of spec section 4.10.
+    - `set_timer` takes exactly one of `at` and `in_seconds`.
+    - The voice gets `set_timer`, `list_wakes` and `cancel_wake` as realtime client tools, next to
+      `show_emotion`. Its `set_timer` prompt defaults to `Timer "<label>" is done.`
+    - Results are JSON. `due` and `next` are local times with the zone, and `in` is a spoken-length duration.
+  - `wake_text` gains the section 4.10 header line, and the `fired` params key for a watch's facts.
+  - Add tests `update_wake_replaces_prompt_keeps_due`, `refusal_has_code_and_reason` (one per code) and
+    `voice_client_tools_are_four` (with Task 6's `stop_loop`).
 
 - [ ] **Step 1: Write the failing tests** (crate tests with an in-memory `Store` and fixed `Timestamp`s):
   - `in_seconds_fires_once_at_due`;
@@ -484,8 +493,11 @@ release builds and the device.
 - Consumes: Task 5's `Kind::Every`, `Cron::cancel_session` and `Due.loop_id`; Task 3's coalescing; Task 2's
   `Timer`.
 - Produces:
-  - `start_loop {every_seconds: int ≥ 5, prompt, params?, max_minutes?: 1..=30, max_fires?}`, always
-    `Scope::Session`, returning `{id}`.
+  - `start_loop {label, every_seconds: int ≥ 5, prompt, params?, max_minutes?: 1..=30, max_fires?, until?:
+    Condition}`, always `Scope::Session`, returning `{id, label, every}`.
+    - The condition shape is spec section 4.10. In this task `until` accepts only `file` and `cloud_task`; Task 19
+      adds `presence`.
+    - A loop whose `until` fires stops with `by: condition`.
   - `stop_loop {id?}`: with no id, it stops every loop in the session. It is offered to both the delegate and the
     voice.
   - The trace rows `loop.started {id, every_s}` and `loop.stopped {id, by: voice|delegate|cap|session|screen|
@@ -512,14 +524,15 @@ release builds and the device.
 - [ ] **Step 4: Run** the tests and both scenarios with `--driver sim`. Expect PASS.
 - [ ] **Step 5: Commit** `feat(bridge): in-session loops`.
 
-### Task 7: Watchers: file and cloud task
+### Task 7: Watchers: file, cloud task and Port OS
 
 **Files:**
 
 - Create: `crates/echo-svc-cron/src/watch.rs` and its tests.
 - Modify:
   - `crates/echo-bridge/src/bridge_wake/cron.rs` (the `watch` tool and the poll drivers);
-  - `crates/echo-bridge/src/bridge_cloud/bridge_cloud.rs` (a read-only status call for the poller).
+  - `crates/echo-bridge/src/bridge_cloud/bridge_cloud.rs` (a read-only status call for the poller);
+  - the Port OS subscription through the grant owner (`bridge_mcp`), for the `portos` source.
 - Test: crate tests and `tests/scenarios/wake-watch-file.yaml`.
 
 **Interfaces:**
@@ -532,14 +545,20 @@ release builds and the device.
     pub enum WatchSpec {
         File { path: PathBuf, on: FileChange },
         CloudTask { task_id: String },
+        Portos { route: String, target: PortosTarget },
     }
+    pub enum PortosTarget { Attribute { name: String, equals: Option<Value> }, Event { name: String } }
     ```
 
     `FileChange` is `Created | Modified | Removed`.
   - Watches are always `Scope::Session` and fire once.
-  - The `watch {source: "file"|"cloud_task", path?, on?, task_id?, prompt, timeout_seconds}` tool. A `path` must
-    resolve under `home/workspace` or `<home>/media`; anything else is refused.
-  - The fired wake text is the prompt plus `{path, change}` or `{taskId, status}` as params.
+  - The `watch {label, on: Condition, prompt, params?, timeout_seconds, speak?}` tool (spec section 4.10).
+    - This task builds the `file`, `cloud_task` and `portos` sources. A `path` must resolve under
+      `home/workspace` or `<home>/media`; anything else is refused with `outside_roots`.
+    - `presence` is refused `unavailable` until Task 19.
+  - The fired wake carries `{path, change}`, `{taskId, status}` or `{route, name, value}` under `params.fired`.
+  - Add the test `portos_attribute_equals_fires`, with a fake Port OS subscription. Task 14 no longer adds the
+    `portos` source.
   - Timeout fires the wake once with `{timedOut: true}`.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -805,16 +824,14 @@ release builds and the device.
 - [ ] **Step 4: Run** the same and expect PASS.
 - [ ] **Step 5: Commit** `feat(screen): self-view camera tile`.
 
-### Task 14: Mic tap and the `portos_event` watcher
+### Task 14: Mic tap
 
 **Files:**
 
 - Create: `crates/echo-bridge/src/bridge_voice/mic/mod.rs` and `tests.rs` (a new subdirectory; `bridge_voice/`
   is already full).
 - Modify:
-  - `voice_source.rs` (line 250: publish to the tap);
-  - `echo-svc-cron/src/watch.rs` (`WatchSpec::PortosEvent { route, attribute, equals? }`);
-  - `bridge_wake/cron.rs` (subscription through the grant owner).
+  - `voice_source.rs` (line 250: publish to the tap).
 - Test: unit tests and `crates/echo-bridge/tests/world_alloc_t3.rs`.
 
 **Interfaces:**
@@ -822,14 +839,12 @@ release builds and the device.
 - Produces:
   - `pub(crate) struct MicTap`, with `fn subscribe(&self) -> MicSub` (bounded 50 frames, lossy, with a drop
     counter).
-  - `WatchSpec::PortosEvent`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `stalled_tap_never_blocks_voice`: the voice forwards all 100 frames while the tap holds 50 and has dropped 50.
   - `tap_off_without_subscriber`: no publish work.
   - An allocation case: zero allocations per frame with one subscriber.
-  - `portos_event_matches_attribute`.
-- [ ] **Step 2 to Step 5:** as in the earlier tasks. Commit `feat: mic tap and Port OS event watcher`.
+- [ ] **Step 2 to Step 5:** as in the earlier tasks. Commit `feat: mic tap`.
 
 ### Task 15: Docs and the spec catch-up
 
@@ -860,6 +875,149 @@ release builds and the device.
   - a Notion page holds the image;
   - a Claude Code task-done notice is spoken.
 
+### Task 18: Parked sessions
+
+**Files:**
+
+- Create: `crates/echo-bridge/src/bridge_wake/park.rs` and `park_tests.rs`.
+- Modify:
+  - `crates/echo-sub-session/src/wait.rs` and `lib.rs`: the idle end with watches armed parks the session instead
+    of ending it;
+  - `crates/echo-core-api/src/session.rs`: `SessionEvent::Parked` and `SessionEvent::Unparked`;
+  - `bridge_wake/inbox.rs`: a wake for a parked session starts a call in it;
+  - the A2UI owner: the "Waiting: <label>" tile with its cancel action;
+  - `crates/echo-config/src/config_wakes/`: `park_max_minutes = 120`, allowed 1 to 480.
+- Test: `park_tests.rs` and `tests/scenarios/wake-parked-file.yaml`.
+
+**Interfaces:**
+
+- Consumes: Task 7's watches, Task 6's session hold and Task 3's `WakeInbox`.
+- Produces: the active and parked states of spec section 4.10.
+  - A session parks when it would end idle with at least one watch and no loop armed.
+  - While parked: the call is closed, no microphone audio streams, and no frames leave the device.
+  - It ends at an explicit end, the tile's cancel, Port OS `end-session`, the last watch settling, or
+    `park_max_minutes`.
+  - The trace rows are `session.parked {watches}` and `session.unparked {by: wake|wake_word}`.
+  - The first text of a session lists what is still armed, one line each.
+
+- [ ] **Step 1: Write the failing tests** (paused clock, fake call):
+  - `idle_with_watch_parks_not_ends`: the call closes, the session id stays, and `list_wakes` still shows the
+    watch.
+  - `fired_watch_opens_call_in_same_session`: the new call's first item is the wake text, and the session id is
+    unchanged.
+  - `wake_word_while_parked_lists_armed`: the first text lists the watch's label.
+  - `park_cap_ends_session_and_watches`: at 120 min, `session.ended {reason: park_cap}` and 0 armed.
+  - `explicit_end_while_parked_cancels_all`: from the tile's cancel and from Port OS `end-session`.
+  - `loop_never_parks`: a session with a loop armed stays active until the loop's cap.
+  - `no_uplink_while_parked`: the fake peer receives 0 audio frames and 0 image items while parked.
+- [ ] **Step 2: Run** and expect FAIL.
+- [ ] **Step 3: Implement,** and write the scenario `wake-parked-file.yaml`:
+  1. arm a file watch;
+  2. `say` nothing until idle;
+  3. expect `session.parked`;
+  4. write the file;
+  5. expect `session.unparked {by: wake}` and `wake.delivered {origin: watch, via: start}` with the same
+     session id.
+- [ ] **Step 4: Run** and expect PASS.
+- [ ] **Step 5: Commit** `feat(bridge): sessions park while only watches wait`.
+
+### Task 19: The presence watcher
+
+**Files:**
+
+- Create:
+  - `crates/echo-svc-cron/src/presence.rs` and its tests (the pure state machine);
+  - `crates/echo-bridge/src/bridge_wake/presence.rs` (the motion sampler on the frame bus, the look-sample
+    reader, and the camera hold).
+- Modify:
+  - `echo-svc-cron/src/watch.rs` (`WatchSpec::Presence`);
+  - `bridge_wake/cron.rs` (the `presence` condition on `watch` and on `start_loop.until`);
+  - the bridge's `stream` start (it asks for `look_hz: 2, frames: false` while only presence needs the camera).
+- Test: crate tests, bridge tests, `tests/scenarios/wake-presence-back.yaml` and `wake-loop-until-looking.yaml`.
+
+**Interfaces:**
+
+- Consumes: Task 9's `FrameBus`, Task 18's parked state, and the follow-user design's `LookSample` and look
+  injection (its steps 2 and 3).
+  - Until those steps land, only `method: motion` is built.
+  - `present` and `looking` are refused `unavailable`, with a reason naming `arrived` and `left` as what works.
+- Produces:
+  - `pub enum PresenceState { Present, Arrived, Left, Looking }`.
+  - `pub enum Method { Motion, Face, Looking }`.
+  - `pub struct Presence`, with:
+    - `fn sample(&mut self, at: Duration, seen: bool, engaged: Option<bool>)`;
+    - `fn check(&self, want: PresenceState, armed_at: Duration, min_absent: Duration) -> Option<Facts>`.
+
+    Its rules:
+    - seen is true in at least 2 of the last 3 samples;
+    - absent is no sighting for 10 s;
+    - looking is engaged in at least 2 of the last 3 samples, held for 1 s.
+  - `Facts { state, method, absent_seconds, people }`.
+  - Motion: decode each frame to 80x60 grey with `zune-jpeg` (already in `Cargo.lock`; the coordinator signs off
+    its direct use). A frame is "seen" when its mean absolute difference from the previous frame is above
+    `[wakes] motion_threshold` (default 6.0 of 255).
+  - The camera hold: presence keeps the camera stream while a presence watch or loop condition is armed, and
+    drops it when the last one settles. The shutter pauses detection: the watch stays armed, and the tile says
+    "camera covered".
+
+- [ ] **Step 1: Write the failing tests** (`Presence` on fixed `Duration`s, no IO):
+  - `present_fires_at_once_when_seen`;
+  - `arrived_needs_absence_first`: seen from arming, so it never fires; after 30 s unseen and then seen, it fires
+    with `absent_seconds == 30`;
+  - `left_after_min_absent`;
+  - `looking_needs_engaged_for_1s`: 0.9 s does not fire and 1.0 s does;
+  - `one_noisy_sample_ignored`: the pattern seen, unseen, seen stays present;
+  - `motion_threshold`: two equal frames give not-seen, and a 30-level shift over a quarter of the frame gives
+    seen.
+
+  Bridge tests, with `FakeCamera` and a paused clock:
+  - `shutter_pauses_presence`;
+  - `camera_released_after_last_watch`;
+  - `looking_refused_without_head_model`: `{error: "unavailable"}`, with a reason that names `arrived`.
+- [ ] **Step 2: Run** `cargo test -p echo-svc-cron presence` and `cargo test -p echo-bridge presence`. Expect FAIL.
+- [ ] **Step 3: Implement,** and write the scenarios:
+  - **`wake-presence-back.yaml`:**
+    1. arm `watch {presence: arrived}`;
+    2. go idle;
+    3. expect `session.parked`;
+    4. inject no motion for 40 s, then motion;
+    5. expect `watch.fired {method: motion}`, then `wake.delivered {via: start}`.
+  - **`wake-loop-until-looking.yaml`** (runs once the follow steps land; until then it is marked `pending`):
+    1. `start_loop {every_seconds: 5, until: looking}`;
+    2. inject engaged looks at 22 s;
+    3. expect 4 ticks, then `loop.stopped {by: condition}`.
+- [ ] **Step 4: Run** and expect PASS.
+- [ ] **Step 5: Commit** `feat: presence watches (motion now, faces with the follow detector)`.
+
+### Task 20: Durable timers as Port OS reminders
+
+**Files:**
+
+- Modify:
+  - `crates/echo-contracts/src/endpoint/capability.rs` and a new `endpoint/reminders.rs` (coordinator, in Task 1's
+    change): `REMINDERS_PROVIDER` and the five messages;
+  - `crates/echo-bridge/src/bridge_endpoint/commands.rs` (declare the interface; route the messages to the cron
+    service).
+- Test: `bridge_endpoint/command_tests.rs`.
+
+**Interfaces:**
+
+- Consumes: Task 5's `Cron::arm`, `cancel` and `list`.
+- Produces: one list, `listId: "echo"`, `title: "Echo"`.
+  - A reminder is a durable entry: `title` is the label, `notes` is the prompt, `dueDate` is the next fire, and
+    `revision` is the entry's write count.
+  - `create-reminder` arms a timer, and `delete-reminder` cancels one.
+  - `update-reminder` changes the due time or prompt; a `dueDate` at or before now fires the entry at once.
+  - Session entries are not listed.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `create_reminder_arms_timer`;
+  - `list_reminders_shows_durable_only`;
+  - `update_due_now_fires_once`;
+  - `delete_cancels`;
+  - `stale_revision_refused`.
+- [ ] **Step 2 to Step 5:** as in Task 5. Commit `feat(endpoint): durable timers as reminders`.
+
 ### Task 17 (later, its own plan): remote viewers
 
 `rtc-session` `SHARED` with the frame bus and mic tap as tracks (spec 4.9). It is out of this plan; brainstorm and
@@ -881,16 +1039,19 @@ plan it once Tasks 9 and 14 have landed.
 | el-imagegen | 11 | 10 | factory |
 | el-upload | 12 | 10 | factory |
 | el-self-view | 13 | 2, 9 | factory |
+| el-wake-park | 18 | 7 | factory |
+| el-wake-presence | 19 | 9, 18 (follow steps 2–3 for faces) | factory |
+| el-wake-reminders | 20 | 1, 5 | factory |
 | el-mic-tap | 14 | 7, 9 | factory |
-| el-wake-docs | 15 | 3 to 14 | factory |
+| el-wake-docs | 15 | 3 to 14, 18 to 20 | factory |
 | — | 16 | all | coordinator |
 
 **Running in parallel.** Three chains can build at the same time, and land on main one PR at a time:
 
-- 3 → 5 → 6 → 7;
+- 3 → 5 → 6 → 7 → 18 → 19 (19 also needs 9), with 20 after 5;
 - 8;
 - 9 → 10 → 11/12/13.
 
 **Shared files.** Tasks 3, 5, 6, 7, 8 and 11 all add controls to the sim provider
-(`echo-lab/src/lab_run/sim/session/provider.rs`). Tasks 5, 6, 7 and 12 touch `voice_tools.rs` and `catalog.rs`.
+(`echo-lab/src/lab_run/sim/session/provider.rs`). Tasks 5, 6, 7, 12 and 19 touch `voice_tools.rs` and `catalog.rs`.
 Each lane rebases onto main before its final push, and two lanes touching these files never run at once.
