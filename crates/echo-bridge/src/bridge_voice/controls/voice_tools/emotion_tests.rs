@@ -285,7 +285,8 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
 
 /// T3: a realtime (v2) voice's own call (owner, 2026-12-08) runs as the
 /// runner's does, traced first as `emotion.direct`; malformed arguments are
-/// an error output, and the next call still shows.
+/// an error output, and the next call still shows. Each output says what the
+/// reply after it holds: the rest of the turn, silence, or "couldn't".
 #[tokio::test(start_paused = true)]
 async fn t3_a_realtime_voice_shows_a_face_itself() {
     let mut world = world();
@@ -293,15 +294,18 @@ async fn t3_a_realtime_voice_shows_a_face_itself() {
     let shown = faces.direct(r#"{"name":"angry","duration_ms":8000}"#).await;
     assert_eq!(
         shown,
-        json!({"shown":"angry","duration_ms":8000,"capped":false}).to_string()
+        json!({"shown":"angry","duration_ms":8000,"capped":false,"next":SHOWN_NEXT}).to_string()
     );
     assert_eq!(world.states.try_recv().unwrap(), angry());
     assert_eq!(
         faces.direct("{angry").await,
-        json!({"error":"invalid_arguments"}).to_string()
+        json!({"error":"invalid_arguments","next":NOT_SHOWN_NEXT}).to_string()
     );
-    let skipped = json!({"skipped":"sleepy","reason":"no_art"}).to_string();
+    let skipped = json!({"skipped":"sleepy","reason":"no_art","next":NOT_SHOWN_NEXT}).to_string();
     assert_eq!(faces.direct(r#"{"name":"sleepy"}"#).await, skipped);
+    assert!(SHOWN_NEXT.contains("answer out loud anything else the user asked"));
+    assert!(SHOWN_NEXT.ends_with("call remain_silent and say nothing."));
+    assert!(NOT_SHOWN_NEXT.contains("say briefly that you couldn't show it"));
     let direct: Vec<_> = rows(&world.trace, "emotion.direct")
         .iter()
         .map(|row| row["name"].clone())

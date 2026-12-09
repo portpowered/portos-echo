@@ -31,6 +31,13 @@ pub(crate) const TOOL: &str = "show_emotion";
 pub(crate) const TOOLS: [&str; 5] = [TOOL, library::LIST, library::GET, library::SAVE, library::REMOVE];
 /// How long a face shows when the call names no duration.
 pub(super) const DEFAULT_MS: u64 = 4_000;
+/// What a realtime voice does after its own call shows a face: the reply
+/// asked for next answers the rest of the turn, or stays silent.
+pub(crate) const SHOWN_NEXT: &str = "Shown on the screen. Now answer out loud anything else the user asked in \
+     that turn. If they asked for nothing else, call remain_silent and say nothing.";
+/// After a call that showed nothing.
+pub(crate) const NOT_SHOWN_NEXT: &str = "Nothing was shown. If the user asked only for this, say briefly that \
+     you couldn't show it. Otherwise answer out loud the rest of what they asked.";
 /// A face is a moment, never a state: requests are clamped into this range.
 pub(super) const MIN_MS: u64 = 500;
 pub(super) const MAX_MS: u64 = 8_000;
@@ -188,12 +195,22 @@ impl Faces {
 
     /// The voice's own `show_emotion` call: its arguments as the model sent
     /// them (a JSON string), to the result's text. Malformed arguments are an
-    /// error result, like any refused call.
+    /// error result, like any refused call. A reply follows the result, so it
+    /// says what that reply holds (`next`).
     pub(crate) async fn direct(&self, arguments: &str) -> String {
         let args = serde_json::from_str::<Value>(arguments).unwrap_or(Value::Null);
         let name = args["name"].as_str().filter(|name| emotion::face(name).is_some());
         self.record("emotion.direct", json!({ "name": name }));
-        self.call(&args).await.content.to_string()
+        let mut result = self.call(&args).await.content;
+        let next = if result.get("shown").is_some() {
+            SHOWN_NEXT
+        } else {
+            NOT_SHOWN_NEXT
+        };
+        if let Some(fields) = result.as_object_mut() {
+            fields.insert("next".to_owned(), next.into());
+        }
+        result.to_string()
     }
 
     /// End the face early, if one is up: the screen returns to what the call

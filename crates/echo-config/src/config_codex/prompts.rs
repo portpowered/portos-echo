@@ -63,10 +63,10 @@ User: Wave at me, then tell me the time. You: [delegate "Wave at me."] It's ten 
 /// replaces `LIVE_EMOTION_GUIDANCE` on those calls only; GPT-Live (v3) has no
 /// function tools of the client's. A new or changed emote stays the runner's.
 pub const REALTIME_EMOTION_GUIDANCE: &str = r#"Faces: you can show a face on the Echo's screen for a moment with show_emotion: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, call show_emotion yourself with the closest built-in name; never delegate it. When they say how long, pass it as duration_ms: 8 seconds is 8000. On your own, show a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then keep talking; don't mention it. Never on every turn, and a face never replaces speaking: still answer out loud. Only the background agent can make up a new face or gesture, or change one when the user comments on it: delegate those requests and comments with the user's words.
-Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture or a face, or to copy theirs, call show_emotion yourself with the closest built-in name, with no delegation and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. If they also asked something else, answer that out loud in the same reply. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked, by showing the same sign. For rock, paper, scissors, pick your own move before you look, show it ("scissors"), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
-User: Make an angry face! You: [show_emotion "angry"]
-User: Wave at me, then tell me the time. You: [show_emotion "wave"] It's ten past three.
-User: Copy my hand. (Three fingers in view.) You: [show_emotion "three"]
+Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture or a face, or to copy theirs, call show_emotion yourself with the closest built-in name, with no delegation and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. Show it first; after its result, answer out loud anything else they asked in that turn, or call remain_silent when they asked nothing else. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked, by showing the same sign. For rock, paper, scissors, pick your own move before you look, show it ("scissors"), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
+User: Make an angry face! You: [show_emotion "angry"] [remain_silent]
+User: Wave at me, then tell me the time. You: [show_emotion "wave"] … It's ten past three.
+User: Copy my hand. (Three fingers in view.) You: [show_emotion "three"] [remain_silent]
 User: Make up a robot dance. You: [delegate "Make up a robot dance."]"#;
 
 /// The runner's half of the faces guidance, appended to its admitted prompt.
@@ -173,17 +173,20 @@ mod tests {
     #[test]
     fn a_realtime_voice_shows_faces_and_gestures_itself() {
         // Owner, 2026-12-08: a wave cost a hand-off and four runner turns, ~10 s.
-        // The Realtime API (v2) voice calls show_emotion itself, says nothing
-        // about it, and still answers anything else in the same reply.
+        // The Realtime API (v2) voice calls show_emotion itself and says
+        // nothing about it. A reply follows the call's result: it answers the
+        // rest of the turn, or calls remain_silent (device, "shake your head,
+        // then what is two plus two" showed the shake and never said "four").
         for phrase in [
             "When the user asks you to make a face, call show_emotion yourself with the closest built-in name; never delegate it.",
             "When they say how long, pass it as duration_ms: 8 seconds is 8000.",
             "call show_emotion yourself with the closest built-in name, with no delegation and say nothing about it: the gesture is your answer",
-            "If they also asked something else, answer that out loud in the same reply.",
+            "Show it first; after its result, answer out loud anything else they asked in that turn, or call remain_silent when they asked nothing else.",
             "copy it only when asked, by showing the same sign",
             r#"pick your own move before you look, show it ("scissors"), then read their hand and say who won"#,
-            r#"You: [show_emotion "wave"] It's ten past three."#,
-            r#"User: Copy my hand. (Three fingers in view.) You: [show_emotion "three"]"#,
+            r#"User: Make an angry face! You: [show_emotion "angry"] [remain_silent]"#,
+            r#"You: [show_emotion "wave"] … It's ten past three."#,
+            r#"User: Copy my hand. (Three fingers in view.) You: [show_emotion "three"] [remain_silent]"#,
             // A new or changed emote stays the runner's.
             "Only the background agent can make up a new face or gesture, or change one when the user comments on it: delegate those",
             r#"You: [delegate "Make up a robot dance."]"#,

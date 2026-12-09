@@ -51,9 +51,11 @@ pub(super) struct Realtime {
     held: Option<Held>,
     phase: phase::Phase,
     answer: Answer,
-    /// The voice's own tools (`client`), and their calls still running.
+    /// The voice's own tools (`client`), their calls still running, and each
+    /// call's response with word of its output sent.
     tools: Vec<client::ClientTool>,
     running: tokio::task::JoinSet<()>,
+    sent: Vec<(String, tokio::sync::oneshot::Receiver<()>)>,
 }
 
 /// The reply to the user's speech, as far as the server reported it.
@@ -124,7 +126,8 @@ impl Realtime {
             Some("output_audio_buffer.stopped" | "output_audio_buffer.cleared") => self.stopped(response, now),
             Some("input_audio_buffer.speech_started") => return self.order(Event::SpeechStarted, now),
             Some("input_audio_buffer.speech_stopped") => return self.order(Event::SpeechStopped, now),
-            Some("response.output_item.done") => self.client_call(&event["item"]),
+            Some("response.output_item.done") => self.client_call(&event),
+            Some("response.done") => self.client_done(&event["response"]),
             _ => {}
         }
         VecDeque::new()
@@ -132,8 +135,9 @@ impl Realtime {
 
     /// Pace the camera view by the user's speech and the reply to it. A
     /// response that calls a tool is not the answer yet: the reply that
-    /// follows its output is. A call to the voice's own tool has no reply
-    /// after it (`client`), so that response is the answer.
+    /// follows its output is, which can say the rest. A call to
+    /// `remain_silent`, or a cancelled one to the voice's own tool, has no
+    /// reply after it (`client::follows`), so that response is the answer.
     fn answer(&mut self, event: &serde_json::Value) {
         let response = event["response"]["id"].as_str();
         match (event["type"].as_str(), &self.answer) {
@@ -151,11 +155,7 @@ impl Realtime {
                 }
             }
             (Some("response.done"), Answer::Replying(replying)) if response == Some(replying.as_str()) => {
-                let outputs = event["response"]["output"].as_array().map_or(&[][..], Vec::as_slice);
-                if outputs
-                    .iter()
-                    .any(|output| output["type"] == "function_call" && !self.runs(&output["name"]))
-                {
+                if self.follows(&event["response"]) {
                     self.answer = Answer::Due;
                 } else {
                     self.answer = Answer::None;
