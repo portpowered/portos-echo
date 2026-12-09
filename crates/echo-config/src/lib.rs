@@ -18,8 +18,9 @@ pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
-    LiveProtocol, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE,
-    RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
+    LiveProtocol, NoiseReduction, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL, REALTIME_VAD_THRESHOLD,
+    REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, RealtimeTurn, RealtimeVad,
+    VadEagerness, WebSearch,
 };
 pub use config_connections::{
     ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionSource, ConnectionsConfig, EntrySource, PHONE_PORT,
@@ -219,17 +220,32 @@ pub struct LiveConfig {
     pub realtime_model: String,
     pub realtime_voice: String,
     pub realtime_effort: String,
+    /// A `realtime` call's turn detection and noise reduction.
+    pub realtime_turn: RealtimeTurn,
 }
 
-/// Maximum reply audio sent ahead of playback, in complete 20 ms frames.
+/// Reply audio sent ahead of playback, and what a call changes on the Echo
+/// while it is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioConfig {
+    /// Maximum reply audio sent ahead of playback, in complete 20 ms frames.
     pub reply_lead_ms: u16,
+    /// The Echo's speaker volume (0 to 100, as the endpoint's `set-volume`)
+    /// while a call is open; the volume before it comes back after. `None`
+    /// leaves the volume alone.
+    pub call_reply_volume: Option<u8>,
+    /// libasp's speaker volume index (1 to 100) while a call is open; the
+    /// device's own (`state/capture`, 80) comes back after. `None` sends none.
+    pub call_asp_volume_index: Option<u8>,
 }
 
 impl Default for AudioConfig {
     fn default() -> Self {
-        Self { reply_lead_ms: 200 }
+        Self {
+            reply_lead_ms: 200,
+            call_reply_volume: None,
+            call_asp_volume_index: None,
+        }
     }
 }
 

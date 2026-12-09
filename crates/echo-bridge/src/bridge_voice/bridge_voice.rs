@@ -1,4 +1,6 @@
 //! One run joins Codex control/media, device capture, paced reply and played receipt.
+#[path = "device/call_audio.rs"]
+mod call_audio;
 #[path = "earcon/earcon.rs"]
 mod earcon;
 pub(crate) use earcon::connection;

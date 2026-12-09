@@ -364,6 +364,47 @@ Fifth owner run, `echo-bridge` at a7d0f49c with hassmic capturing through the Ec
 The session's transcript of a question trails the start of its answer, so the question held its own
 answer. The session was not transcribing the Echo's speaker in this run.
 
+## Barge-in with quiet speech on the Echo (2026-12-09)
+
+Measured on the Echo with dist 0.2.3-dev.36 (branch `claude/barge-fix`), a v2 call (`protocol = "realtime"`,
+streaming vision on), call-mode capture (source 7, ASP volume index 80), reply volume 15 of 30 (hassmic 60).
+Spoken turns were clips played through the Ring camera's speaker at the owner's usual talking spot: a hot wake
+("what time is it"), a story request, and an interrupt 14 s later, over the story. The interrupt clips are TTS
+scaled linearly to a speech RMS of -26 to -45 dBFS at the source, with no compression. A trial passes when
+`barge.cut` fires on `speech_started` during the story. Runs where the wake was missed are left out.
+
+| Interrupt | Story request | Server turn settings | Passed |
+| --- | --- | --- | --- |
+| Hot clip (-13 dBFS, compressed) | hot | `server_vad` 0.5, `near_field` | 3 of 3 |
+| -26 and -33 dBFS | hot | `server_vad` 0.5, `near_field` | 8 of 8 |
+| -26 and -33 dBFS | -26 and -33 dBFS | `server_vad` 0.5, `near_field` | 8 of 8 |
+| -39 dBFS | -33 dBFS | `server_vad` 0.5, `near_field` | 3 of 5 |
+| -45 dBFS | -33 dBFS | `server_vad` 0.5, `near_field` | 2 of 7 |
+| -39 / -45 dBFS | -33 dBFS | `far_field` | 3 of 3 / 0 of 3 |
+| -39 / -45 dBFS | -33 dBFS | `server_vad` 0.3 | 2 of 2 / 0 of 3 |
+| -39 / -45 dBFS | -33 dBFS | `semantic_vad`, eagerness `high` | 1 of 3 / 0 of 3 |
+| -39 / -45 dBFS | -33 dBFS | no noise reduction | 1 of 3 / 0 of 1, and one cut before the interrupt |
+| -39 / -45 dBFS | -33 dBFS | `server_vad` 0.5, `near_field`, reply volume 10 of 30 | 2 of 2 / 3 of 3 |
+
+A -45 dBFS clip played alone, after the reply, was heard in 1 of 2 tries.
+
+The HAL's capture of hassmic's input (`vendor.streamin.pcm.dump`, 16 kHz, 20 ms frames) shows where the
+quiet interrupt goes. Over the reply the window that holds the -45 dBFS clip matches reply windows without
+one. Alone, the same clip lifts frames out of the floor:
+
+| Window | Frames under -60 dBFS | -60 to -40 dBFS | Over -40 dBFS |
+| --- | --- | --- | --- |
+| Reply, no interrupt | 89% | 6% | 6% |
+| Reply and the -45 dBFS interrupt | 88% | 5% | 6% |
+| The -45 dBFS clip alone | 83% | 17% | 0% |
+| Room, nothing playing | 98% | 1% | 0% |
+
+The call-mode echo canceller removes near-end speech that is not well above the reply's echo, before hassmic
+and the bridge see it. Earlier the same day, with the Ring closer, a louder interrupt reached the same dump
+only 3 to 5 dB under its level alone. No server turn setting brings back speech that is not in the uplink. A
+reply about 6 dB quieter (10 of 30 against 15, by the stock speaker curve, not measured) let the -45 dBFS clip
+through.
+
 ## Lip sync on the Echo (2026-11-20)
 
 Measured on the Echo with the Companion pack and its mouth set. Picture: `adb shell screenrecord --bugreport`, whose

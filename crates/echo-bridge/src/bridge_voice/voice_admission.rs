@@ -327,28 +327,31 @@ where
         }
         observe(ServeNotice::Session(notice))
     };
+    let (link, config) = (device.0, options.call.connections);
     if let Some(tools) = tools {
-        return Box::pin(super::voice_tools::conversation(
+        let call = super::voice_tools::conversation(
             device,
             io,
             media,
             (options_call, tools, opened),
             cancelled.as_mut(),
             &mut observer,
-        ))
-        .await
-        .map(|_| ());
+        );
+        return Box::pin(super::call_audio::around(link, config, trace, Box::pin(call)))
+            .await
+            .map(|_| ());
     }
-    super::voice_session::open_traced(
+    let call = super::voice_session::open_traced(
         device,
         io,
         media,
-        (options_call, trace, opened),
+        (options_call, trace.clone(), opened),
         cancelled.as_mut(),
         &mut observer,
-    )
-    .await
-    .map(|_| ())
+    );
+    Box::pin(super::call_audio::around(link, config, trace, Box::pin(call)))
+        .await
+        .map(|_| ())
 }
 
 fn admitted_instructions(

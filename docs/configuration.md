@@ -615,6 +615,10 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `live.realtime_model` | Default `gpt-realtime-2.1`; read only with `protocol = "realtime"`. Lowercase ASCII letters, digits, `-`, `.` and `_`, at most 64. Settings can set it. | restart / yes |
 | `live.realtime_voice` | Default `marin`; read only with `protocol = "realtime"`. Lowercase ASCII letters, at most 32; the app server refuses the call's start unless it names a Realtime API voice (`alloy`, `ash`, `cedar`, `marin`, `verse` and the others). Settings can set it. | restart / yes |
 | `live.realtime_effort` | Default `minimal`; read only with `protocol = "realtime"`. The Realtime model's reasoning effort: `minimal`, `low`, `medium`, `high` or `xhigh`; lower answers sooner. Sent as `reasoningEffort` on the v2 start, which patch 0005 applies as `session.reasoning.effort`. Settings can set it. | restart / yes |
+| `live.realtime_vad` | Default `server_vad`; read only with `protocol = "realtime"`. How the Realtime server finds the user's turns: `server_vad` (a voice activity detector at `realtime_vad_threshold`) or `semantic_vad` (a model at `realtime_vad_eagerness`). Its speech start is what cuts a reply. Sent in `audioInput`, which patch 0005 merges into `session.audio.input`. | restart / no |
+| `live.realtime_vad_threshold` | Default `0.5`, from 0 to 1 in hundredths; `server_vad` only. Higher needs louder speech. | restart / no |
+| `live.realtime_vad_eagerness` | Default `auto`; `semantic_vad` only: `low`, `medium`, `high` or `auto`. | restart / no |
+| `live.realtime_noise_reduction` | Default `near_field`; `far_field` or `off` (none sent). The server's filter on the input before it detects speech. | restart / no |
 | `voice` | Optional run-listening table, defaults below. | restart / no |
 | `voice.session_listen_enabled` | Boolean, default true; keep listening after reply. | boundary / yes |
 | `voice.session_listen_seconds` | Integer 3–300, default 15; listening window. Must not exceed session_max_seconds. | boundary / yes |
@@ -623,6 +627,8 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `voice.local_barge_cut` | Boolean, default true. True: a sign of the user talking over a reply holds the reply and, once the model yields, cuts it and drops the audio queued for the Echo, once per user turn; the rest of that turn's speech cuts nothing, so the model's backchannels play. False: the bridge never holds or cuts on user speech; the Live model's own yield is the only barge-in, and the Echo plays out the audio already queued (about 0.4–0.6 s). Trace: `barge.cut`, `barge.suppressed_in_turn`, `barge.rearmed`, and `barge.model_only` when false. | restart / no |
 | `audio` | Optional audio policy table. | restart / no |
 | `audio.reply_lead_ms` | Positive u16 multiple of 20 milliseconds, default 200; maximum send lead. | restart / no |
+| `audio.call_reply_volume` | Optional integer 0 to 100, unset by default (the volume is left alone). The Echo's speaker volume, on the endpoint's `set-volume` scale, from the start of a call to its end; the volume from before comes back unless it was moved during the call. Setting it shows the volume on the light ring. See [quiet speech and barge-in](#quiet-speech-and-barge-in). Trace: `call.audio_set`, `call.audio_restored`. | restart / no |
+| `audio.call_asp_volume_index` | Optional integer 1 to 100, unset by default (none sent; the device keeps its own, 80). libasp's speaker volume index on the call-mode capture from the start of a call to its end, then the device's own again. It scales everything the Echo plays while the capture is open. Trace as `audio.call_reply_volume`. | restart / no |
 | `clock` | Optional network-time table. The bridge measures its clock against SNTP servers and tells the model the measured time while the system clock is more than 2 s off; see [architecture](architecture.md#clock). | restart / no |
 | `clock.servers` | Array of at most 8 `host` or `host:port` names (port 123 when omitted). Default: `0.pool.ntp.org` to `3.pool.ntp.org`. `[]` turns measurement off. | restart / no |
 | `clock.interval_seconds` | Integer 60–86400, default 3600; time between measurements after the one at startup. | restart / no |
@@ -795,13 +801,39 @@ GPT-Live. Differences:
 - A v2 call takes no initial items. The Live prompt is the session's instructions, and a Port OS text start's
   text is appended as the user's item (`call.text_sent` `via` `append_text`); the pin requests no reply to it.
 - Server voice activity detection interrupts the reply on its own, and its speech start also reaches the
-  bridge's one-cut-per-turn rule.
+  bridge's one-cut-per-turn rule. `realtime_vad`, `realtime_vad_threshold`, `realtime_vad_eagerness` and
+  `realtime_noise_reduction` set it; the defaults are the values Codex sent before they were settable
+  (`server_vad` at 0.5, 500 ms of silence, `near_field`). `call.realtime_start_sent` records them as `turn`.
 - Image items another client adds to the conversation (streaming vision) are not relayed by the app server.
 
 Change the keys in `bridge.toml` and restart the bridge, or choose the voice model in Settings (ChatGPT > Voice): it saves
 `live.protocol`, `live.realtime_model`, `live.realtime_voice`, `live.realtime_effort` (Thinking effort) and
 `vision.stream` in `settings.toml`, and the bridge restarts the voice once the conversation settles. A saved
 value wins over the base file.
+
+### Quiet speech and barge-in
+
+Known issue, open (`docs/program/decisions.md`). On the Echo a user who speaks quietly over a reply often does not
+interrupt it. The Echo's call-mode capture (source 7) runs libasp's echo canceller and suppressor, and they remove
+near-end speech that is not well above the reply's echo before hassmic, the bridge or the Realtime server sees it.
+Measured at reply volume 15 of 30 (`docs/program/baselines.md`, 2026-12-09): speech at -26 and -33 dBFS interrupted
+every time, at -39 dBFS 3 of 5 and at -45 dBFS 2 of 7. No Realtime turn setting did better. At 10 of 30 both quiet
+levels interrupted every time.
+
+No fix is chosen. The settings to try, all in `bridge.toml`, then restart the bridge:
+
+1. A quieter reply while a call is open: `[audio] call_reply_volume`, for example 40. The measured fix.
+2. A lower ASP volume index with the volume raised to match: `[audio] call_asp_volume_index` below 80 and
+   `call_reply_volume` higher. Untested; the index may set the amplifier as well as the canceller's reference.
+3. The AEC3 fallback on source 6 (VOICE_RECOGNITION) with WebRTC's echo canceller in the bridge. Not in the code:
+   the bridge has no AEC3 path, so there is no setting for it.
+
+The Realtime keys (`live.realtime_vad`, `live.realtime_vad_threshold`, `live.realtime_vad_eagerness`,
+`live.realtime_noise_reduction`) stay at the values Codex sent; they change what the server does with the audio it
+gets, not what the canceller lets through. `call.realtime_start_sent` records them as `turn`, and `call.audio_set`
+records what a call set on the Echo. The Port OS endpoint has no settings command: these keys are set only in
+`bridge.toml`. Its speaker `set-volume` moves the volume itself, and a call puts back the volume from before it
+unless that was moved during the call.
 
 ## Private trace files
 

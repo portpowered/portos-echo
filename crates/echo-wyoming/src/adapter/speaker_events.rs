@@ -185,6 +185,27 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_calls_asp_volume_index_reaches_the_device_and_out_of_range_is_refused() {
+        use crate::{ClientOptions, WyomingClient, wyoming_test_support::receive};
+        use echo_link::{EchoLink, SpeakerRequest};
+        let (io, mut peer) = tokio::io::duplex(65536);
+        let client = WyomingClient::from_io(io, ClientOptions::default());
+        for index in [40, 0] {
+            client
+                .request_speaker(SpeakerRequest::AspVolumeIndex(index))
+                .await
+                .unwrap();
+            let frame = receive(&mut peer).await;
+            assert_eq!(frame.header.r#type, "hassmic-set-asp-volume");
+            assert_eq!(frame.header.data.or(frame.data), Some(json!({"index":index})));
+        }
+        assert_eq!(
+            client.request_speaker(SpeakerRequest::AspVolumeIndex(101)).await,
+            Err(echo_link::Error::InvalidOptions)
+        );
+    }
+
     fn futures_poll<F: std::future::Future>(future: &mut std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
         future
             .as_mut()

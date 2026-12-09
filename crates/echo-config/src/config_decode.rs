@@ -195,6 +195,12 @@ fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
         realtime_effort: f
             .optional("realtime_effort")?
             .unwrap_or_else(|| crate::REALTIME_EFFORT.into()),
+        realtime_turn: crate::config_codex::realtime_turn(
+            f.optional("realtime_vad")?,
+            f.optional("realtime_vad_threshold")?,
+            f.optional("realtime_vad_eagerness")?,
+            f.optional("realtime_noise_reduction")?,
+        )?,
     };
     f.finish()?;
     Ok(result)
@@ -204,6 +210,8 @@ fn audio(value: Value<'_>) -> Result<crate::AudioConfig, ConfigError> {
     let mut f = Fields::new(value, "audio")?;
     let result = crate::AudioConfig {
         reply_lead_ms: f.optional("reply_lead_ms")?.unwrap_or(200),
+        call_reply_volume: f.optional("call_reply_volume")?,
+        call_asp_volume_index: f.optional("call_asp_volume_index")?,
     };
     f.finish()?;
     Ok(result)

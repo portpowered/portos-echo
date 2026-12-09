@@ -26,6 +26,20 @@ session_idle_seconds = 120
 # realtime_model = "gpt-realtime-2.1"
 # realtime_voice = "marin"
 # realtime_effort = "minimal"
+# How the Realtime server hears you start talking, which is what cuts a reply: server_vad
+# (threshold 0 to 1, higher needs louder speech) or semantic_vad (eagerness low, medium,
+# high or auto), and its noise reduction (near_field, far_field or off).
+# realtime_vad = "server_vad"
+# realtime_vad_threshold = 0.5
+# realtime_noise_reduction = "near_field"
+
+# What a call changes on the Echo while it is open, put back when it closes. Unset, a call
+# changes neither. A quieter reply lets quiet speech interrupt it (docs/configuration.md,
+# "Quiet speech and barge-in"): the speaker volume 0 to 100 as the endpoint sets it, and
+# libasp's speaker volume index 1 to 100 (the device's own is 80).
+# [audio]
+# call_reply_volume = 40
+# call_asp_volume_index = 80
 
 # Camera vision: a Realtime call sees sampled camera frames. GPT-Live ignores it.
 # Settings > Voice model > Camera vision sets stream; the rate stays here.

@@ -30,16 +30,22 @@ fn selected_request_envelopes_have_exact_names_and_explicit_v3() -> Result<(), B
     let tool = json!({"type": "function", "name": "show_emotion", "description": "d", "parameters": {}});
     let start = wire::RealtimeStart::realtime("thread-local", "v=0\r\n", "gpt-realtime-2.1", "marin", "minimal")
         .with_client_tools(vec![tool.clone()])
-        .with_handoff_image(Some("/data/private/vision/latest.jpg"));
+        .with_handoff_image(Some("/data/private/vision/latest.jpg"))
+        .with_audio_input(json!({"noise_reduction": null}));
     let start = serde_json::to_value(start)?;
     assert_eq!(start["clientTools"], json!([tool]));
     assert_eq!(start["handoffImagePath"], "/data/private/vision/latest.jpg");
-    assert_eq!(start.as_object().map(serde_json::Map::len), Some(11));
+    assert_eq!(start["audioInput"], json!({"noise_reduction": null}));
+    assert_eq!(start.as_object().map(serde_json::Map::len), Some(12));
     let start = wire::RealtimeStart::realtime("thread-local", "v=0\r\n", "m", "v", "e")
         .with_client_tools(vec![])
         .with_handoff_image(None);
     let start = serde_json::to_value(start)?;
-    assert!(start.get("clientTools").is_none() && start.get("handoffImagePath").is_none());
+    assert!(
+        ["clientTools", "handoffImagePath", "audioInput"]
+            .iter()
+            .all(|key| start.get(key).is_none())
+    );
     assert_eq!(
         wire::initialize_params(),
         json!({

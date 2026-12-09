@@ -6,6 +6,7 @@ mod delegate_speed;
 mod exec;
 mod live_protocol;
 mod prompts;
+mod realtime_turn;
 pub use delegate_speed::DelegateSpeed;
 pub use exec::CodexExec;
 pub(crate) use exec::validate as validate_exec;
@@ -15,6 +16,8 @@ pub use prompts::{
     LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE, REALTIME_EMOTION_GUIDANCE,
     RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE,
 };
+pub(crate) use realtime_turn::realtime_turn;
+pub use realtime_turn::{NoiseReduction, REALTIME_VAD_THRESHOLD, RealtimeTurn, RealtimeVad, VadEagerness};
 
 /// Hosted read-only search modes admitted by the bridge at the pinned server.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
