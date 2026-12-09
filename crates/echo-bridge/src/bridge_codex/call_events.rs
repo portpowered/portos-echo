@@ -48,7 +48,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                     &config.live.realtime_model,
                     &config.live.realtime_voice,
                     &config.live.realtime_effort,
-                ),
+                )
+                .with_client_tools(self.client.specs())
+                .with_handoff_image(self.client.handoff_image()),
                 json!({"voice_source":"config","protocol":"realtime"}),
             ),
             _ => (RealtimeStart::new(thread, offer), json!({"voice_source":"account"})),

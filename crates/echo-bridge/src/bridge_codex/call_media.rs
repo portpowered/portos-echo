@@ -155,7 +155,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer> MediaCall<'a
             self.fail().await;
         } else {
             self.state.send(|call| CallEvent::PeerConnected { call });
-            self.realtime = super::call_realtime::Realtime::new(self.events());
+            self.realtime = super::call_realtime::Realtime::new(self.events()).with_tools(&self.call.client);
         }
         if self.trace_failed.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::Trace);

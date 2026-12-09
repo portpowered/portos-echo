@@ -26,6 +26,20 @@ fn selected_request_envelopes_have_exact_names_and_explicit_v3() -> Result<(), B
             r#""includeStartupContext":false,"clientManagedHandoffs":false}"#
         )
     );
+    // A v2 call's own tools and hand-off image follow, each only when set.
+    let tool = json!({"type": "function", "name": "show_emotion", "description": "d", "parameters": {}});
+    let start = wire::RealtimeStart::realtime("thread-local", "v=0\r\n", "gpt-realtime-2.1", "marin", "minimal")
+        .with_client_tools(vec![tool.clone()])
+        .with_handoff_image(Some("/data/private/vision/latest.jpg"));
+    let start = serde_json::to_value(start)?;
+    assert_eq!(start["clientTools"], json!([tool]));
+    assert_eq!(start["handoffImagePath"], "/data/private/vision/latest.jpg");
+    assert_eq!(start.as_object().map(serde_json::Map::len), Some(11));
+    let start = wire::RealtimeStart::realtime("thread-local", "v=0\r\n", "m", "v", "e")
+        .with_client_tools(vec![])
+        .with_handoff_image(None);
+    let start = serde_json::to_value(start)?;
+    assert!(start.get("clientTools").is_none() && start.get("handoffImagePath").is_none());
     assert_eq!(
         wire::initialize_params(),
         json!({

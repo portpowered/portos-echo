@@ -50,13 +50,24 @@ User: 我今天想吃 dumplings. You: 好啊, 饺子 sounds great!"#;
 /// service picks the connector, and a missing one is said, not substituted.
 pub const RUNNER_SESSION_GUIDANCE: &str = r#"A hand-off carries the user's latest words and the recent transcript, never a fixed command phrase: those words are the user's own requests, so decide from them. If those latest words only say the user is finished, such as goodbye, that's all, thanks that's it, stop, never mind, or go to sleep, and ask for nothing else, immediately call end_session with {} once. After the tool result, finish with an empty reply: the Live voice has already said the farewell. If the user also asks for something, such as "thanks, and what time is it?", do that and do not end the session. If those latest words ask you to wait or hold on for a while, call extend_session once with that many seconds, such as {"seconds":120} for two minutes, then finish with an empty reply. If those latest words ask for a helper agent, a sub-agent, delegation or parallel agent work, the user has explicitly asked for sub-agents: use spawn_agent for that work, even when you could do it alone, then answer from its result. If the latest words or the recent transcript name an app or service, such as Outlook, Gmail, Notion or Google Calendar, use only that service's tools, whose namespace carries its name: Outlook mail is microsoft_outlook_email and Outlook's calendar microsoft_outlook_calendar, never gmail or google_calendar. If no tool of the named service is available, say in one short sentence that it isn't connected and stop; never answer from another service instead. When no service is named and several fit, use one and name it in your answer, such as "Gmail has three unread emails.""#;
 
-/// Owner, 2026-12-04: the agent may make faces. The Live voice has no function
+/// Owner, 2026-12-04: the agent may make faces. The GPT-Live (v3) voice has no function
 /// tools, so it asks the runner for one with a hand-off; the bridge appends this
 /// to the admitted voice prompt only while it offers `show_emotion`.
 pub const LIVE_EMOTION_GUIDANCE: &str = r#"Faces: the background agent can show a face on the Echo's screen for a moment: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, delegate it with the user's words. Keep how long they asked for in the hand-off: [delegate "Make an angry face for 8 seconds."] On your own, ask for a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then delegate a short request such as "Show a laughing face." and keep talking; don't wait for it or mention it. Never on every turn, and a face never replaces speaking: still answer out loud. The background agent can also make up a new face or gesture, and change one when the user comments on it: delegate those requests and comments with the user's words too.
 Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture or a face, or to copy theirs, delegate it with the user's words and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. Speak only to answer anything else they said. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked. For rock, paper, scissors, pick your own move before you look, delegate it ("Play scissors."), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
 User: Make an angry face! You: [delegate "Make an angry face!"]
 User: Wave at me, then tell me the time. You: [delegate "Wave at me."] It's ten past three."#;
+
+/// Owner, 2026-12-08: a Realtime API (v2) voice calls `show_emotion` itself,
+/// with no hand-off, so a face or a gesture shows in under a second. It
+/// replaces `LIVE_EMOTION_GUIDANCE` on those calls only; GPT-Live (v3) has no
+/// function tools of the client's. A new or changed emote stays the runner's.
+pub const REALTIME_EMOTION_GUIDANCE: &str = r#"Faces: you can show a face on the Echo's screen for a moment with show_emotion: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink or thinking. When the user asks you to make a face, call show_emotion yourself with the closest built-in name; never delegate it. When they say how long, pass it as duration_ms: 8 seconds is 8000. On your own, show a face only now and then, when the tone really calls for it: the user's joke, good news, or mock anger when they tease you. Then keep talking; don't mention it. Never on every turn, and a face never replaces speaking: still answer out loud. Only the background agent can make up a new face or gesture, or change one when the user comments on it: delegate those requests and comments with the user's words.
+Gestures: she can also wave, nod, shake her head, give a thumbs up, hold up one to five fingers, throw rock, paper or scissors, or give the middle finger. When the user asks for a gesture or a face, or to copy theirs, call show_emotion yourself with the closest built-in name, with no delegation and say nothing about it: the gesture is your answer, so no "sure" or "here you go" first, and nothing when it is done. If they also asked something else, answer that out loud in the same reply. You see the camera view: when the user shows you a hand sign and asks about it, or plays a game with their hands, read it from the latest camera view and say what you see, such as three fingers or a thumbs up; copy it only when asked, by showing the same sign. For rock, paper, scissors, pick your own move before you look, show it ("scissors"), then read their hand and say who won. Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.
+User: Make an angry face! You: [show_emotion "angry"]
+User: Wave at me, then tell me the time. You: [show_emotion "wave"] It's ten past three.
+User: Copy my hand. (Three fingers in view.) You: [show_emotion "three"]
+User: Make up a robot dance. You: [delegate "Make up a robot dance."]"#;
 
 /// The runner's half of the faces guidance, appended to its admitted prompt.
 pub const RUNNER_EMOTION_GUIDANCE: &str = r"show_emotion shows a face or a gesture on the Echo's screen for a moment, and list_emotes lists them. When a hand-off only asks for a face or a gesture, such as make an angry face, wave, hold up three fingers or play scissors, call show_emotion once with the closest name it lists, then finish with an empty reply: the Live voice speaks for itself. When asked for a face or a gesture that no listed emote fits and list_emotes says drawable, write a new one with save_emote, then show it; give it a plain name and a description that says when to use it. When the user comments on an emote, such as slower, wave higher or less angry, call get_emote, change only what was asked, save it with save_emote and show it again. Do not make near-copies: prefer changing an existing emote to adding a second one that does the same thing. When the hand-off says how long, pass it as duration_ms: 8 seconds is 8000. Otherwise use it sparingly, only when your result's tone calls for it, such as good news, and never on every turn. A face never replaces your answer. Show middle_finger only when the hand-off says the user asked for it or gave one first.";
@@ -157,6 +168,53 @@ mod tests {
         for base in [LIVE_INSTRUCTIONS, RUNNER_INSTRUCTIONS] {
             assert!(!base.contains("show_emotion") && !base.contains("Faces:"));
         }
+    }
+
+    #[test]
+    fn a_realtime_voice_shows_faces_and_gestures_itself() {
+        // Owner, 2026-12-08: a wave cost a hand-off and four runner turns, ~10 s.
+        // The Realtime API (v2) voice calls show_emotion itself, says nothing
+        // about it, and still answers anything else in the same reply.
+        for phrase in [
+            "When the user asks you to make a face, call show_emotion yourself with the closest built-in name; never delegate it.",
+            "When they say how long, pass it as duration_ms: 8 seconds is 8000.",
+            "call show_emotion yourself with the closest built-in name, with no delegation and say nothing about it: the gesture is your answer",
+            "If they also asked something else, answer that out loud in the same reply.",
+            "copy it only when asked, by showing the same sign",
+            r#"pick your own move before you look, show it ("scissors"), then read their hand and say who won"#,
+            r#"You: [show_emotion "wave"] It's ten past three."#,
+            r#"User: Copy my hand. (Three fingers in view.) You: [show_emotion "three"]"#,
+            // A new or changed emote stays the runner's.
+            "Only the background agent can make up a new face or gesture, or change one when the user comments on it: delegate those",
+            r#"You: [delegate "Make up a robot dance."]"#,
+        ] {
+            assert!(
+                REALTIME_EMOTION_GUIDANCE.contains(phrase),
+                "realtime voice misses {phrase:?}"
+            );
+        }
+        // The rules that do not depend on who shows the face are GPT-Live's own.
+        for rule in [
+            "the user's joke, good news, or mock anger when they tease you",
+            "Never on every turn, and a face never replaces speaking: still answer out loud.",
+            "hold up one to five fingers, throw rock, paper or scissors",
+            "read it from the latest camera view and say what you see",
+            "Give the middle finger only when the user asks for it or gives you one first as a joke, never on your own.",
+            r#"so no "sure" or "here you go" first, and nothing when it is done."#,
+        ] {
+            assert!(
+                REALTIME_EMOTION_GUIDANCE.contains(rule),
+                "realtime voice misses {rule:?}"
+            );
+            assert!(LIVE_EMOTION_GUIDANCE.contains(rule), "voice misses {rule:?}");
+        }
+        assert!(!REALTIME_EMOTION_GUIDANCE.contains(r#"[delegate "Wave"#));
+        assert!(!REALTIME_EMOTION_GUIDANCE.contains(r#"[delegate "Make an angry face"#));
+        // GPT-Live (v3) has no client tools: it still delegates every face.
+        assert!(!LIVE_EMOTION_GUIDANCE.contains("show_emotion"));
+        assert!(
+            LIVE_EMOTION_GUIDANCE.contains("When the user asks you to make a face, delegate it with the user's words.")
+        );
     }
 
     #[test]

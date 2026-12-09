@@ -12,6 +12,7 @@
 //!   view: it sends no frame from the end of the user's speech until the
 //!   response that answers it is done, so no picture becomes the newest item
 //!   that reply reads.
+//! - a finished call to one of the voice's own tools runs here (`client`).
 //!
 //! A held end keeps the events behind it in order; a user's speech, a new
 //! reply (its first transcript delta) or the call's end releases it at once.
@@ -50,6 +51,9 @@ pub(super) struct Realtime {
     held: Option<Held>,
     phase: phase::Phase,
     answer: Answer,
+    /// The voice's own tools (`client`), and their calls still running.
+    tools: Vec<client::ClientTool>,
+    running: tokio::task::JoinSet<()>,
 }
 
 /// The reply to the user's speech, as far as the server reported it.
@@ -120,6 +124,7 @@ impl Realtime {
             Some("output_audio_buffer.stopped" | "output_audio_buffer.cleared") => self.stopped(response, now),
             Some("input_audio_buffer.speech_started") => return self.order(Event::SpeechStarted, now),
             Some("input_audio_buffer.speech_stopped") => return self.order(Event::SpeechStopped, now),
+            Some("response.output_item.done") => self.client_call(&event["item"]),
             _ => {}
         }
         VecDeque::new()
@@ -127,7 +132,8 @@ impl Realtime {
 
     /// Pace the camera view by the user's speech and the reply to it. A
     /// response that calls a tool is not the answer yet: the reply that
-    /// follows its output is.
+    /// follows its output is. A call to the voice's own tool has no reply
+    /// after it (`client`), so that response is the answer.
     fn answer(&mut self, event: &serde_json::Value) {
         let response = event["response"]["id"].as_str();
         match (event["type"].as_str(), &self.answer) {
@@ -146,7 +152,10 @@ impl Realtime {
             }
             (Some("response.done"), Answer::Replying(replying)) if response == Some(replying.as_str()) => {
                 let outputs = event["response"]["output"].as_array().map_or(&[][..], Vec::as_slice);
-                if outputs.iter().any(|output| output["type"] == "function_call") {
+                if outputs
+                    .iter()
+                    .any(|output| output["type"] == "function_call" && !self.runs(&output["name"]))
+                {
                     self.answer = Answer::Due;
                 } else {
                     self.answer = Answer::None;
@@ -257,6 +266,9 @@ impl Realtime {
     }
 }
 
+mod client;
 mod phase;
+pub(super) use client::Client;
+pub(crate) use client::ClientTool;
 #[cfg(test)]
 mod tests;
