@@ -337,7 +337,7 @@ where
             cancelled.as_mut(),
             &mut observer,
         );
-        return super::call_audio::around(link, config, trace, Box::pin(call))
+        return Box::pin(super::call_audio::around(link, config, trace, Box::pin(call)))
             .await
             .map(|_| ());
     }
@@ -349,7 +349,9 @@ where
         cancelled.as_mut(),
         &mut observer,
     );
-    super::call_audio::around(link, config, trace, call).await.map(|_| ())
+    Box::pin(super::call_audio::around(link, config, trace, Box::pin(call)))
+        .await
+        .map(|_| ())
 }
 
 fn admitted_instructions(
