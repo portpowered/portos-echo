@@ -339,7 +339,8 @@ pub struct ScreenConfig {
     /// Show the agent's speech at the bottom of the screen.
     pub captions: bool,
     pub caption_readings: CaptionReadings,
-    /// How long the last line stays after the reply's audio ends.
+    /// How long the last caption stays after the call ends; until then it
+    /// stays up until the next reply's first caption replaces it.
     pub caption_linger_ms: u32,
     /// An agent surface with no touch for this long is closed.
     pub surface_idle_seconds: u32,

@@ -29,6 +29,11 @@ const BOTTOM_PX = 16;
 const GAP_PX = 12;
 // How long the strip fades before its text goes.
 export const FADE_MS = 150;
+// A caption too long for two lines at the strip's size is set smaller, down
+// to this, in steps of `FIT_STEP_PX`; past it the strip grows taller. No word
+// is ever clipped.
+export const MIN_FONT_PX = 20;
+const FIT_STEP_PX = 2;
 const CLOCKS = ".pack-clock, .pack-date, .home-clock";
 
 // Segments become text nodes and ruby elements, never markup: caption text
@@ -98,6 +103,18 @@ function overflows(strip: HTMLElement): boolean {
     return first instanceof HTMLElement && first.offsetTop < -1;
 }
 
+// The one caption left fits whole: smaller type first, then a taller strip.
+function fit(strip: HTMLElement): void {
+    strip.style.removeProperty("font-size");
+    strip.style.removeProperty("max-height");
+    let size = parseFloat(getComputedStyle(strip).fontSize);
+    while (overflows(strip) && size > MIN_FONT_PX) {
+        size = Math.max(MIN_FONT_PX, size - FIT_STEP_PX);
+        strip.style.fontSize = `${size}px`;
+    }
+    if (overflows(strip)) strip.style.maxHeight = "none";
+}
+
 export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
     const strip = document.createElement("div");
     strip.className = "caption-strip";
@@ -119,12 +136,15 @@ export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
         strip.replaceChildren(...lines.map((line) => lineNode(line, unseen)));
         strip.toggleAttribute("data-ruby", !!strip.querySelector("ruby"));
         place(strip);
-        // Two sentences that need more than two lines: the older one goes
-        // whole rather than showing its tail. One sentence that needs more
-        // keeps its newest words. The strip packs its lines to the bottom, so
-        // what does not fit overflows above the top (never scrollable).
+        // Two captions that need more than two lines: the older one goes
+        // whole rather than showing its tail. The strip packs its lines to
+        // the bottom, so what does not fit overflows above the top (never
+        // scrollable). The one left always shows whole.
+        strip.style.removeProperty("font-size");
+        strip.style.removeProperty("max-height");
         while (strip.childElementCount > 1 && overflows(strip))
             strip.firstElementChild?.remove();
+        fit(strip);
         strip.setAttribute("data-shown", "");
     }
     const captions = new Captions(show);
@@ -138,7 +158,9 @@ export function mountCaptions(root: HTMLElement, stream: StreamEvents) {
     // A new stream replays no captions: what showed is stale.
     const opened = () => captions.reset();
     const resized = () => {
-        if (strip.hasAttribute("data-shown")) place(strip);
+        if (!strip.hasAttribute("data-shown")) return;
+        place(strip);
+        fit(strip);
     };
     stream.addEventListener("caption", received as EventListener);
     stream.addEventListener("open", opened);

@@ -1,8 +1,8 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
-status: implementation plan; owner questions answered 2026-12-02 (section 8); end-to-end acceptance added 2026-12-03 (section 7); CJK font probe done 2026-12-03 (section 5)
+last modified: 2026, december, 8
+status: implementation plan; owner questions answered 2026-12-02 (section 8); end-to-end acceptance added 2026-12-03 (section 7); CJK font probe done 2026-12-03 (section 5); subtitle pacing, no omission and staying up redesigned 2026-12-08 (section 1.2)
 ---
 
 # Captions of the agent's speech on the Echo screen
@@ -59,10 +59,12 @@ The transcript carries no timing, so each piece is anchored to the audio stream 
    received so far (in 20 ms frames) and sends `(anchor, text)` to the caption task.
 2. The pacer publishes the position of the last frame handed to the Echo, and its hand-off time, on a
    `watch` channel each time it hands a frame.
-3. The caption task releases a piece once the handed position reaches its anchor, stamped
-   `at_ms = hand-off + mouth_delay_ms` on the sender clock that lip batches use.
+3. The caption task takes a piece into its events once the handed position passes its anchor (or
+   the reply settles), and shows each event by the estimate of when its words are heard (section
+   1.2), on the sender clock that lip batches use.
 
-So a piece appears as the audio received alongside it starts to play. A barge-in cut clears the
+The pacer may hand audio well ahead of its sound, so the strip times events by what is heard:
+the handed position less the audio still to play, `heard_ms - now`. A barge-in cut clears the
 pacer's ring: anchors past the cut are discarded, so **the screen never shows words the Echo did not
 say**. The 2026-11-18 stream-order rule still applies: assistant text after a cut and before the
 replacement's first item belongs to the cut utterance and is ignored.
@@ -70,15 +72,45 @@ replacement's first item belongs to the cut utterance and is ignored.
 The lead between a piece's arrival and its release is recorded (`lead_ms`, section 6) so the first
 device run shows whether the anchor is early or late, and by how much.
 
-### 1.2 Sentences, lines and clearing
+### 1.2 Events, pacing and clearing (redesigned 2026-12-08)
 
-- The caption task keeps the current sentence and re-sends it whole on each released piece
-  (replace, not append). This lets the annotator see whole words even when a delta splits one.
-- A sentence ends at `。！？.!?` or a newline, or at `transcript/done`. The strip shows the current
-  sentence and the one before it, at most two lines; older text scrolls off.
-- The strip clears `caption_linger_ms` after the reply's last audio plays (default 2500), on a
-  barge-in cut immediately, on mute, on run end and on any state that hides the face (link code,
-  sign-in, error, approval).
+The owner reported on 2026-12-08 that "the subtitles come in faster than the agent is talking":
+the strip grew each sentence word by word as pieces were released and showed its whole text seconds
+before its last word was said (a three-sentence reply measured 2.7 s and 5.4 s early on its first
+words, and its sentences whole 5.5 s and 8.0 s before their last words). The owner added that
+showing a caption a little before it is said is fine, but each section must be readable. So the
+strip now follows subtitling practice: pop-on events, each a whole linguistic unit, held for the time
+it takes to read.
+
+- **Pop-on events, never word by word.** The caption task cuts the transcript into events at
+  sentence ends (`。！？.!?`, a newline, or `transcript/done`), and a sentence too long for one event
+  at clause marks (`,;:` and their CJK forms, dashes), then between words, then between characters
+  (BBC Subtitle Guidelines; Ofcom's guidance on subtitling quality: break at linguistic units). An
+  event is at most two lines of the script's line length: 42 characters a line for Latin, 16 for
+  Chinese and Korean, 13 for Japanese, so 84, 32, 32 and 26 characters an event (Netflix Timed Text
+  Style Guide). The strip shows one event at a time; the next replaces it whole (a `Clear` and the
+  `Line` at the same `at_ms`).
+- **Nothing is ever left out.** Every character of the transcript shows, in order, in some event:
+  a long sentence becomes several events, never a clipped or skipped one. When the voice runs
+  ahead of reading, the next events whose audio has started join the current one while they fit
+  its two lines; past that, each event still shows for its reading time. Only a queue of more than
+  64 events waiting (the transcript minutes ahead of its audio) skips the newest and counts it
+  (`skipped`).
+- **Shown with its audio, held for its reading time.** An event shows when its first word is
+  estimated to be heard, up to 300 ms early: the estimate is where its anchor falls in the audio
+  plus the share of that audio its earlier words take, at a learned speaking rate (defaults 67, 200,
+  133 and 143 ms a character for Latin, Chinese, Japanese and Korean, learned per reply from what
+  was said and heard). It stays at least its reading time, `chars / cps` between 833 ms and 7 s
+  (17 characters a second for Latin, 9 for Chinese, 8 for Japanese, 12 for Korean; Netflix's 5/6 s
+  minimum and 7 s maximum), and gives way after 7 s even while the audio stalls.
+- **The last event stays until the agent talks again** (owner, 2026-12-08: "the subtitles should
+  stay in frame until the agent talks again"). The user speaking, a barge-in cut and the reply's
+  end clear nothing: the last event stays until the next reply's first event replaces it. A cut
+  stops the cut reply's later events from showing; what is on screen stays.
+- **Only three things clear the strip.** Mute, at once; a state that covers the face (link code,
+  sign-in, error, approval), at once; and the call's end, `caption_linger_ms` (default 2500) after
+  it. Turning captions off in Settings applies when the bridge restarts at the next idle boundary,
+  so the call's end clears the strip then.
 - Words said, or whose audio is handed, while the face is muted or hidden never show, and never
   join the words after them. Mute is ordered on the voice path: the voice loop stamps each piece
   and each hand-off with the face the screen showed, and the handed-position `watch` keeps the
@@ -196,18 +228,20 @@ in place, so a lookup touches a few pages of read-only data and nothing is copie
   `try_send`. The `Notice::Transcript` arm in `voice_view.rs` stays a no-op.
 - **Pacer** (`echo-sub-pacer`): expose the received-frame count and the last handed position and
   time. The cut and `RemoteEnd` paths already clear the ring; they also bump a generation so the
-  caption task drops anchors from before the cut. Any new pacer input variant goes through the same
+  caption task drops anchors from before the cut. The generation carries why it moved (`Reset`:
+  `Cut` for a barge-in, `End` for the remote end, a new run or the port closing); only `End` clears
+  the strip. Any new pacer input variant goes through the same
   review as the A2 pacer variants (ADR 0036).
 - **Screen** ([`bridge_screen.rs`](../../crates/echo-bridge/src/bridge_runtime/bridge_screen.rs)):
   `captions(config)` next to `lips(config)`, returning `None` with no screen or with captions off.
-  Mute, run end and face-hiding states send `Clear`.
+  Mute, the call's end and face-hiding states send `Clear`.
 - **Config** (`[screen]`, documented in `docs/configuration.md` and `examples/bridge.example.toml`):
 
   | Key | Default | Meaning |
   | --- | --- | --- |
   | `captions` | `true` | Show the agent's speech at the bottom of the screen. |
   | `caption_readings` | `"auto"` | `"auto"` adds ruby readings to Chinese, Japanese and Korean lines; `"off"` never does. |
-  | `caption_linger_ms` | `2500` | How long the last line stays after the reply's audio ends. |
+  | `caption_linger_ms` | `2500` | How long the last caption stays after the call ends. Within a call it stays until the next reply's first caption replaces it. |
 
   Pinyin with tone marks and Korean romanization are fixed choices, not settings.
 
@@ -241,7 +275,11 @@ beside it (owner 2026-12-04) edits `screen.clock` the same way; that one applies
 
 - Fixed strip at the bottom, between the corners, clear of the bottom-right corner clock in pack mode
   and above the centred home clock (`.home-clock`, `bottom: 24px`).
-- At most two lines, newest at the bottom; the strip grows upward to fit the ruby line.
+- At most two lines, newest at the bottom; the strip grows upward to fit the ruby line. The
+  bridge sends events that fit two lines at the line lengths of section 1.2. A caption that still
+  needs more lines at the page's width is set smaller, down to 20 px, and past that the strip grows;
+  it is never clipped (owner, 2026-12-08: a long line was omitted, because the strip's two-line
+  `max-height` and `overflow: hidden` kept only its newest words).
 - `ruby-position: over`; `rt` at 0.5em; line height leaves room for the `rt` line so readings never
   overlap the line above. The ruby line height (2) is set on each line, since the page's own `p` rule
   (28 px, 1.4) would otherwise win, and a ruby strip pads its top 4 px: the line box holds only a
@@ -266,10 +304,15 @@ need the same font, and with `caption_readings = "off"` a line has no readings a
 
 ## 6. Trace and privacy
 
-- One structure-only event per reply, `caption.reply`: `lines`, `pieces`, `dropped`, `annotated`
-  (lines with readings), `lang` (set of languages seen), `lead_ms` (p50/max from arrival to
-  release), `taken` (whether any screen took them), `cleared` (what cleared the strip: `linger`,
-  `cut`, `mute`, `end` or `hidden`). Never text, readings or lengths of individual pieces.
+- One structure-only event per reply, `caption.reply`: `lines` (events shown), `pieces`,
+  `dropped`, `skipped` (events past the 64-event queue cap), `joined` (events joined to the one
+  before because the voice ran ahead of reading), `annotated` (lines with readings), `lang` (set of
+  languages seen), `lead_ms` (p50/max from arrival to release), `shown_ms` (min/p50/max time each
+  event stayed), `cps` (p50/max characters a second), `behind_ms` and `ahead_ms` (p50/max an event
+  showed after or before its words' estimated start), `taken` (whether any screen took them),
+  `cleared` (what cleared the strip while the reply's row was open: `mute`, `end` or `hidden`).
+  A row closes once the reply has settled and its last event has stayed its reading time; that event
+  stays on screen. Never text, readings or lengths of individual pieces.
 - A unit test writes a reply with a distinctive sentence through the bridge and asserts the trace
   bytes never contain it.
 - Caption text exists only in memory, on the loopback screen stream and on the page. No logging.
@@ -322,16 +365,17 @@ required `test-sim-suites` check, which provisions the screen page's npm cache a
 
 Assertions (values, not presence):
 
-1. The strip's text equals the scripted assistant sentences, in order, and never holds more than
-   the last two.
-2. No sentence appears before the hand-off of the first audio frame received with it, plus
-   `mouth_delay_ms` (a 30 ms allowance for the two processes' clocks), nor later than that frame's
-   play-out (up to the reply lead) plus the delay, plus 250 ms.
-3. A barge-in cut clears the strip within 250 ms of the cut, and no word whose audio the cut threw
-   away ever appears. The voice loop takes an assistant transcript after a cut as the next reply
-   and plays its audio, so captions show it: they follow what is heard.
-4. Mute, run end and the linger each clear it: the linger case clears `caption_linger_ms` after the
-   reply's audio ends (the Echo plays what it holds, up to the reply lead, after the stop), ±250 ms.
+1. The strip's text equals the scripted assistant sentences, in order, one event at a time.
+2. No sentence appears more than 300 ms before its audio is heard (a 30 ms allowance for the two
+   processes' clocks), nor later than that frame's play-out (up to the reply lead) plus the delay,
+   plus 250 ms.
+3. A barge-in cut clears nothing: the sentence on screen stays through the flush until the answer's
+   first event replaces it, and no word whose audio the cut threw away ever appears. The voice loop
+   takes an assistant transcript after a cut as the next reply and plays its audio, so captions
+   show it: they follow what is heard.
+4. Mute and the call's end each clear it, and nothing else does: the last sentence stays through
+   the reply's end, and the call's end, sent after the reply's audio, clears it `caption_linger_ms`
+   later.
 5. The user's scripted words never appear in the DOM, the stream or the trace.
 6. With `screen.captions = false` the stream carries no `caption` event and the strip stays empty.
 7. With the client's queue held full, captions are dropped and counted, every frame still arrives
@@ -388,7 +432,9 @@ held a second, stray utterance 1 s after "Computer.").
 | `lines` | P1 at least 2; P2 at least 1; P3 to P5 at least 1 |
 | `dropped` | 0 for every reply |
 | `lead_ms` p50 / max | p50 between 0 and 2,000, max at most 5,000 |
-| P2 cut | the reply has a barge-in cut in the same run (the bridge writes `barge.cut` just after the cut reply's row) and `cleared` includes `cut` |
+| reading speed | `cps` p50 at most the script's reading speed plus one (17, 9, 8 or 12) |
+| `skipped` | 0 for every reply (`joined` is printed alongside) |
+| P2 cut | the reply has a barge-in cut in the same run (the bridge writes `barge.cut` just after the cut reply's row) and its `cleared` is empty: the cut kept what showed |
 | `lang` | P1 and P2 `und`; P3 `ja`; P4 `zh-hans`; P5 `ko` |
 | `annotated` | P1 and P2 0; P3 to P5 equal to `lines` |
 | no text | every `caption.reply` holds only the documented keys, all numbers, booleans or language tags |
@@ -432,7 +478,9 @@ prompt; for P2 also right after "Stop.".
 #### During an answer
 
 - Legible at arm's length: at least 28 CSS px text on the 960x600 page.
-- At most two lines and two sentences; nothing clipped at either edge or at the top of a ruby line.
+- One event of at most two lines; nothing clipped at either edge or at the top of a ruby line, and
+  no words missing from a long answer.
+- Each event readable before the next replaces it.
 - Clear of the clock in the bottom right and of the face's mouth area, so lip sync stays visible.
 - Readable contrast over any pack art (the page's own backing, not the pack's colours).
 - The text plausibly matches the spoken answer (the owner compares it with the Ring audio or the
@@ -445,8 +493,9 @@ prompt; for P2 also right after "Stop.".
 - Korean romanization is spaced by word, as the hangul is.
 - No tofu boxes: every CJK glyph draws in a real font.
 
-**After the answer.** The strip is empty `caption_linger_ms` (2.5 s) after the last audio; after the
-P2 cut it is empty at once.
+**After the answer.** The last event stays on screen through the user's next turn, until the next
+answer's first event replaces it; after the P2 cut what showed stays until the reply to "Stop."
+replaces it. The strip is empty `caption_linger_ms` (2.5 s) after the call ends.
 
 ### 7.4 Size and memory
 
@@ -474,4 +523,5 @@ and verifies one more file). Measure both against the golden sentences before ch
 3. **Dictionaries:** built into the binary.
 4. **Default:** captions are a config setting (`screen.captions`), on by default.
 5. **The user's own words:** never shown, for now.
-6. **Length:** the last two sentences.
+6. **Length:** the last two sentences. Superseded on 2026-12-08: one event of at most two lines,
+   paced for reading, staying until the agent talks again (section 1.2).

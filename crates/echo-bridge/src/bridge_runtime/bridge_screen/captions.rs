@@ -8,7 +8,7 @@
 //! each hand-off with what the screen showed, and the caption task reads the
 //! face before it applies any input. Words said or handed while muted stay off
 //! the screen however late the task sees them or the unmute.
-use super::caption_strip::{Audio, CaptionSink, Piece, Readings, Reason, Strip};
+use super::caption_strip::{Audio, CaptionSink, Piece, Readings, Reset, Strip};
 use crate::bridge_mcp::bridge_presentation::Face;
 use crate::bridge_trace::Trace;
 use echo_config::{CaptionReadings, ScreenConfig};
@@ -41,7 +41,7 @@ enum Input {
 #[derive(Clone, Copy)]
 pub(crate) enum Mark {
     Handed,
-    Reset(Reason),
+    Reset(Reset),
     Settled,
 }
 
@@ -218,13 +218,13 @@ impl Feeds {
 
 async fn run<S: CaptionSink>(mut strip: Strip<S>, mut feeds: Feeds, mut trace: Trace) {
     loop {
-        let due = strip.linger_due();
+        let due = strip.due();
         let open = tokio::select! {
             input = feeds.inputs.recv() => feeds.input(&mut strip, input).await,
             changed = feeds.audios.changed() => feeds.audio(&mut strip, changed.is_ok()).await,
             changed = feeds.faces.changed(), if feeds.faces_open => feeds.faced(&mut strip, changed.is_ok()).await,
             () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                strip.linger(Instant::now()).await;
+                strip.tick(Instant::now()).await;
                 true
             }
         };
