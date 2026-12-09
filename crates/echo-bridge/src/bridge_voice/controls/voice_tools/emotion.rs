@@ -127,7 +127,9 @@ impl Faces {
                 sparingly, when the tone calls for it, and never instead of an answer."
                 .into(),
             input_schema: json!({"type":"object","properties":{
-                    "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
+                    "name":{"type":"string","description":format!(
+                        "An emote's name. Built in: {}. list_emotes also lists those saved on this Echo.",
+                        echo_screen_server::BUILTIN_EMOTES.join(", "))},
                     "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
                         "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
                 "required":["name"],"additionalProperties":false}),

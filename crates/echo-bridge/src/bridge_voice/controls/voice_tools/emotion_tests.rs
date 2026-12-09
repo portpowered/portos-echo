@@ -78,7 +78,7 @@ fn t3_show_emotion_spec_names_any_emote_and_bounds_the_duration() {
     assert_eq!(
         spec.input_schema,
         json!({"type":"object","properties":{
-                "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
+                "name":{"type":"string","description":"An emote's name. Built in: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink, thinking, wave, nod, shake_head, thumbs_up, one, two, three, four, five, rock, paper, scissors, middle_finger. list_emotes also lists those saved on this Echo."},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
                     "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
             "required":["name"],"additionalProperties":false})
