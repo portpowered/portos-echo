@@ -1,5 +1,8 @@
 use crate::{BridgeConfig, LiveMode, McpAuth};
 
+#[path = "config_audio/audio_tests.rs"]
+mod audio_tests;
+
 const EXAMPLE: &str = include_str!("../../../examples/bridge.example.toml");
 
 #[test]
@@ -97,93 +100,6 @@ fn agent_tools_rejects_duplicates_and_invalid_types_without_input_leaks() {
     ] {
         let input = format!("{EXAMPLE}\n[home]\ndir='{}'\nagent_tools={value}\n", home.display());
         assert_eq!(error(&input, "home.agent_tools"), format!("home.agent_tools: {reason}"));
-    }
-}
-
-#[test]
-fn audio_lead_defaults_boundaries_and_safe_errors() {
-    for suffix in ["", "\n[audio]\n"] {
-        assert_eq!(
-            BridgeConfig::from_toml_str(&format!("{EXAMPLE}{suffix}"))
-                .unwrap()
-                .audio
-                .reply_lead_ms,
-            200
-        );
-    }
-    for value in [20, 200, 65520] {
-        let input = format!("{EXAMPLE}\n[audio]\nreply_lead_ms={value}\n");
-        assert_eq!(BridgeConfig::from_toml_str(&input).unwrap().audio.reply_lead_ms, value);
-    }
-    for value in [
-        "0",
-        "1",
-        "201",
-        "65535",
-        "65536",
-        "-20",
-        "1.0",
-        "true",
-        "'SYNTHETIC_VALUE'",
-    ] {
-        error(
-            &format!("{EXAMPLE}\n[audio]\nreply_lead_ms={value}\n"),
-            "audio.reply_lead_ms",
-        );
-    }
-    error(&format!("{EXAMPLE}\n[audio]\nSYNTHETIC_VALUE=1\n"), "audio");
-    error(
-        &format!("{EXAMPLE}\n[audio]\nreply_lead_ms={{secret='SYNTHETIC_VALUE'}}\n"),
-        "audio.reply_lead_ms.secret",
-    );
-}
-
-#[test]
-fn call_audio_settings_default_to_none_and_take_their_ranges() {
-    for suffix in [
-        "",
-        "
-[audio]
-",
-    ] {
-        let audio = BridgeConfig::from_toml_str(&format!("{EXAMPLE}{suffix}"))
-            .unwrap()
-            .audio;
-        assert_eq!((audio.call_reply_volume, audio.call_asp_volume_index), (None, None));
-    }
-    let input = format!(
-        "{EXAMPLE}
-[audio]
-call_reply_volume=0
-call_asp_volume_index=100
-"
-    );
-    let audio = BridgeConfig::from_toml_str(&input).unwrap().audio;
-    assert_eq!(
-        (audio.call_reply_volume, audio.call_asp_volume_index),
-        (Some(0), Some(100))
-    );
-    for value in ["101", "256", "-1", "1.0", "'40'"] {
-        error(
-            &format!(
-                "{EXAMPLE}
-[audio]
-call_reply_volume={value}
-"
-            ),
-            "audio.call_reply_volume",
-        );
-    }
-    for value in ["0", "101", "-1", "true"] {
-        error(
-            &format!(
-                "{EXAMPLE}
-[audio]
-call_asp_volume_index={value}
-"
-            ),
-            "audio.call_asp_volume_index",
-        );
     }
 }
 
