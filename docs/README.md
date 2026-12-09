@@ -83,6 +83,7 @@ status: active; documentation index
 - [The look rubric for new screens](design/look-rubric.md)
 - [The A2UI render checklist](design/a2ui-render-checklist.md)
 - [Connections implementation plan](superpowers/plans/2026-12-02-mcp-connections.md)
+- [Wakes, loops and media bus implementation plan](superpowers/plans/2026-12-09-wakes-loops-media-bus.md)
 
 ## Checking documentation
 
