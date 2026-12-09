@@ -232,6 +232,7 @@ fn live_from_v2(live: LivePatchV2) -> SettingsLive {
         }),
         realtime_model: live.realtime_model,
         realtime_voice: live.realtime_voice,
+        realtime_effort: live.realtime_effort,
         vision_stream: live.vision_stream,
     }
 }
@@ -244,6 +245,7 @@ fn live_to_v2(config: &BridgeConfig) -> LiveValuesV2 {
         },
         realtime_model: config.live.realtime_model.clone(),
         realtime_voice: config.live.realtime_voice.clone(),
+        realtime_effort: config.live.realtime_effort.clone(),
         vision_stream: config.vision.stream,
     }
 }

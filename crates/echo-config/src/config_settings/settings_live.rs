@@ -1,5 +1,5 @@
 //! The voice-model leaves the Settings overlay may carry: the call's protocol,
-//! the Realtime API model and voice, and the camera view.
+//! the Realtime API model, voice and reasoning effort, and the camera view.
 use crate::{BridgeConfig, ConfigError, LiveProtocol, config_decode::Fields};
 use std::collections::BTreeMap;
 use toml::de::{DeTable, DeValue};
@@ -11,6 +11,7 @@ pub struct SettingsLive {
     pub protocol: Option<LiveProtocol>,
     pub realtime_model: Option<String>,
     pub realtime_voice: Option<String>,
+    pub realtime_effort: Option<String>,
     /// `vision.stream`; a GPT-Live call ignores it, as with the base file.
     pub vision_stream: Option<bool>,
 }
@@ -34,6 +35,7 @@ impl SettingsLive {
             result.protocol = live.optional("protocol")?;
             result.realtime_model = live.optional("realtime_model")?;
             result.realtime_voice = live.optional("realtime_voice")?;
+            result.realtime_effort = live.optional("realtime_effort")?;
             live.finish()?;
         }
         if let Some(mut vision) = fields.section("vision")? {
@@ -54,6 +56,9 @@ impl SettingsLive {
         if let Some(voice) = &self.realtime_voice {
             config.live.realtime_voice.clone_from(voice);
         }
+        if let Some(effort) = &self.realtime_effort {
+            config.live.realtime_effort.clone_from(effort);
+        }
         if let Some(stream) = self.vision_stream {
             config.vision.stream = stream;
         }
@@ -64,6 +69,7 @@ impl SettingsLive {
             protocol: patch.protocol.or(self.protocol),
             realtime_model: patch.realtime_model.clone().or_else(|| self.realtime_model.clone()),
             realtime_voice: patch.realtime_voice.clone().or_else(|| self.realtime_voice.clone()),
+            realtime_effort: patch.realtime_effort.clone().or_else(|| self.realtime_effort.clone()),
             vision_stream: patch.vision_stream.or(self.vision_stream),
         }
     }
@@ -81,6 +87,7 @@ impl SettingsLive {
         );
         leaf("live", "realtime_model", self.realtime_model.clone().map(Into::into));
         leaf("live", "realtime_voice", self.realtime_voice.clone().map(Into::into));
+        leaf("live", "realtime_effort", self.realtime_effort.clone().map(Into::into));
         leaf("vision", "stream", self.vision_stream.map(Into::into));
     }
 }

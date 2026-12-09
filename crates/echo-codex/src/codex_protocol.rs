@@ -115,7 +115,8 @@ pub fn initialize_params() -> Value {
 }
 
 /// The selected WebRTC-only realtime start surface. The version is always explicit:
-/// v3 is GPT-Live with the account's voice; v2 is the Realtime API with a named model and voice.
+/// v3 is GPT-Live with the account's voice; v2 is the Realtime API with a named
+/// model, voice and reasoning effort.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RealtimeStart<'a> {
@@ -127,6 +128,8 @@ pub struct RealtimeStart<'a> {
     model: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     voice: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
     include_startup_context: bool,
     client_managed_handoffs: bool,
 }
@@ -147,6 +150,7 @@ impl<'a> RealtimeStart<'a> {
             version: "v3",
             model: None,
             voice: None,
+            reasoning_effort: None,
             include_startup_context: false,
             client_managed_handoffs: false,
         }
@@ -154,11 +158,12 @@ impl<'a> RealtimeStart<'a> {
 
     /// A Realtime API (v2) call; patch 0005 creates it on the Platform route.
     #[must_use]
-    pub fn realtime(thread_id: &'a str, sdp: &'a str, model: &'a str, voice: &'a str) -> Self {
+    pub fn realtime(thread_id: &'a str, sdp: &'a str, model: &'a str, voice: &'a str, effort: &'a str) -> Self {
         Self {
             version: "v2",
             model: Some(model),
             voice: Some(voice),
+            reasoning_effort: Some(effort),
             ..Self::new(thread_id, sdp)
         }
     }

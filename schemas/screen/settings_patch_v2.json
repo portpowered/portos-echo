@@ -118,6 +118,17 @@
         "protocol": {
           "$ref": "#/$defs/LiveProtocolV2"
         },
+        "realtime_effort": {
+          "description": "How long the Realtime model reasons before it speaks.",
+          "type": "string",
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        },
         "realtime_model": {
           "type": "string",
           "maxLength": 64,

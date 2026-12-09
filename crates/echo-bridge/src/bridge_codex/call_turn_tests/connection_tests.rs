@@ -258,7 +258,8 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
 }
 
 /// `live.protocol = "realtime"` starts a Realtime API (v2) call with the
-/// configured model and voice and no initial items; the call reports it.
+/// configured model and voice, the default minimal reasoning effort and no
+/// initial items; the call reports it.
 #[tokio::test(start_paused = true)]
 async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
     let root = tempfile::tempdir().unwrap();
@@ -300,7 +301,7 @@ async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
         request["params"],
         json!({
             "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
-            "version":"v2","model":"gpt-realtime-2.1","voice":"cedar",
+            "version":"v2","model":"gpt-realtime-2.1","voice":"cedar","reasoningEffort":"minimal",
             "includeStartupContext":false,"clientManagedHandoffs":false,"prompt":"Live prompt"
         })
     );

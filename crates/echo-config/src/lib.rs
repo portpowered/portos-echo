@@ -18,7 +18,7 @@ pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
-    LiveProtocol, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
+    LiveProtocol, REALTIME_EFFORT, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
     RUNNER_SESSION_GUIDANCE, WebSearch,
 };
 pub use config_connections::{
@@ -214,9 +214,11 @@ pub struct LiveConfig {
     pub session_idle_seconds: u64,
     /// GPT-Live (the default) or the standard Realtime API.
     pub protocol: LiveProtocol,
-    /// The model and output voice a `realtime` call asks for; `live` ignores both.
+    /// The model, output voice and reasoning effort a `realtime` call asks
+    /// for; `live` ignores all three.
     pub realtime_model: String,
     pub realtime_voice: String,
+    pub realtime_effort: String,
 }
 
 /// Maximum reply audio sent ahead of playback, in complete 20 ms frames.

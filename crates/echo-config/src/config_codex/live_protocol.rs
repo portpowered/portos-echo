@@ -1,4 +1,5 @@
-//! The Codex realtime protocol a call runs on, with the model and voice only `realtime` uses.
+//! The Codex realtime protocol a call runs on, with the model, voice and
+//! reasoning effort only `realtime` uses.
 use crate::{BridgeConfig, ConfigError};
 
 /// `live` is GPT-Live (Codex realtime v3, the account's voice); `realtime` is the
@@ -26,6 +27,11 @@ impl LiveProtocol {
 pub const REALTIME_MODEL: &str = "gpt-realtime-2.1";
 /// The `realtime` protocol's voice when `live.realtime_voice` is absent.
 pub const REALTIME_VOICE: &str = "marin";
+/// The `realtime` protocol's reasoning effort when `live.realtime_effort` is
+/// absent: the quickest to answer (owner, 2026-12-08).
+pub const REALTIME_EFFORT: &str = "minimal";
+/// The reasoning efforts the Realtime API takes.
+const REALTIME_EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
 /// Shapes only: the app server refuses a model or voice the Realtime API lacks.
 pub(crate) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
@@ -46,6 +52,12 @@ pub(crate) fn validate(config: &BridgeConfig) -> Result<(), ConfigError> {
         return Err(ConfigError::new(
             "live.realtime_voice",
             "expected a realtime voice name",
+        ));
+    }
+    if !REALTIME_EFFORTS.contains(&config.live.realtime_effort.as_str()) {
+        return Err(ConfigError::new(
+            "live.realtime_effort",
+            "expected minimal, low, medium, high or xhigh",
         ));
     }
     Ok(())
@@ -72,9 +84,10 @@ mod tests {
             (
                 live.protocol,
                 live.realtime_model.as_str(),
-                live.realtime_voice.as_str()
+                live.realtime_voice.as_str(),
+                live.realtime_effort.as_str()
             ),
-            (LiveProtocol::Live, "gpt-realtime-2.1", "marin")
+            (LiveProtocol::Live, "gpt-realtime-2.1", "marin", "minimal")
         );
     }
 
@@ -91,6 +104,10 @@ mod tests {
             (LiveProtocol::Realtime, "gpt-realtime-2", "cedar")
         );
         assert_eq!(live("protocol = \"live\"").unwrap().protocol, LiveProtocol::Live);
+        for effort in ["minimal", "low", "medium", "high", "xhigh"] {
+            let decoded = live(&format!("realtime_effort = \"{effort}\"")).unwrap();
+            assert_eq!(decoded.realtime_effort, effort);
+        }
     }
 
     #[test]
@@ -112,6 +129,14 @@ mod tests {
             (
                 "realtime_voice = \"\"",
                 "live.realtime_voice: expected a realtime voice name",
+            ),
+            (
+                "realtime_effort = \"Minimal\"",
+                "live.realtime_effort: expected minimal, low, medium, high or xhigh",
+            ),
+            (
+                "realtime_effort = \"none\"",
+                "live.realtime_effort: expected minimal, low, medium, high or xhigh",
             ),
         ] {
             assert_eq!(live(line).unwrap_err(), error, "{line}");

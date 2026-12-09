@@ -26,7 +26,8 @@ async fn t3_settings_voice_model_save_writes_live_leaves_and_requests_restart() 
     let journey = async {
         assert_eq!(
             live_values(&fixture).await,
-            json!({"protocol":"live","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","vision_stream":false})
+            json!({"protocol":"live","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
+                "realtime_effort":"minimal","vision_stream":false})
         );
         // The base file's validation refuses the save, without the value, and writes nothing.
         let (status, body) = patch_v2(&fixture, json!({"realtime_voice":"SYNTHETIC"})).await;
@@ -36,16 +37,28 @@ async fn t3_settings_voice_model_save_writes_live_leaves_and_requests_restart() 
             json!({"version":2,"message":"live.realtime_voice: expected a realtime voice name"})
         );
         assert_eq!(fixture.overlay(), "");
-        let (status, body) = patch_v2(&fixture, json!({"protocol":"realtime","vision_stream":true})).await;
+        let (status, body) = patch_v2(&fixture, json!({"realtime_effort":"SYNTHETIC"})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body,
+            json!({"version":2,"message":"live.realtime_effort: expected minimal, low, medium, high or xhigh"})
+        );
+        assert_eq!(fixture.overlay(), "");
+        let (status, body) = patch_v2(
+            &fixture,
+            json!({"protocol":"realtime","realtime_effort":"low","vision_stream":true}),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, json!({"version":2,"restart_pending":true}));
         assert_eq!(
             fixture.overlay(),
-            "[live]\nprotocol = \"realtime\"\n\n[vision]\nstream = true\n"
+            "[live]\nprotocol = \"realtime\"\nrealtime_effort = \"low\"\n\n[vision]\nstream = true\n"
         );
         assert_eq!(
             live_values(&fixture).await,
-            json!({"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","vision_stream":true})
+            json!({"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
+                "realtime_effort":"low","vision_stream":true})
         );
         stop.send(()).unwrap();
     };

@@ -19,11 +19,13 @@ voice = "default"
 session_idle_seconds = 120
 # The call's voice model: "live" (default) is GPT-Live in your ChatGPT account's voice;
 # "realtime" is the Realtime API, which camera vision needs. Settings > Voice model sets
-# these three keys too, and a value saved there wins over this file.
+# these keys too, and a value saved there wins over this file.
 # protocol = "realtime"
-# The Realtime API model and voice; GPT-Live ignores both.
+# The Realtime API model, voice and reasoning effort (minimal, low, medium, high or
+# xhigh; lower answers sooner); GPT-Live ignores all three.
 # realtime_model = "gpt-realtime-2.1"
 # realtime_voice = "marin"
+# realtime_effort = "minimal"
 
 # Camera vision: a Realtime call sees sampled camera frames. GPT-Live ignores it.
 # Settings > Voice model > Camera vision sets stream; the rates stay here.

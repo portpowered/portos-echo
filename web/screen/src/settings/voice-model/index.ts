@@ -1,4 +1,4 @@
-import { protocols } from "../api-v2";
+import { efforts, protocols } from "../api-v2";
 import {
     actions,
     element,
@@ -19,6 +19,15 @@ const protocolHints = {
 } as const;
 const UNREADABLE_HINT =
     "Your ChatGPT voice can't be read right now. Sign in to ChatGPT, then open Settings again.";
+const effortLabels = {
+    minimal: "Minimal",
+    low: "Low",
+    medium: "Medium",
+    high: "High",
+    xhigh: "Extra high",
+} as const;
+const EFFORT_HINT =
+    "Lower is quicker to answer; higher thinks longer before it speaks.";
 const APPLY_HINT =
     "A new voice model applies when the bridge restarts, after the current conversation.";
 // The bridge reports this alone while the ChatGPT account's voice is unreadable.
@@ -46,7 +55,7 @@ function title(name: string) {
 // speaks in. GPT-Live speaks in the ChatGPT account's voice, so the list holds
 // the account's voices and a pick writes the account (owner, 2026-12-04).
 // Realtime speaks in its own voice from the Realtime API's list, with its
-// model and camera vision. Each model keeps its own pick while the operator
+// model, thinking effort and camera vision. Each model keeps its own pick while the operator
 // switches between them; only changed leaves are sent.
 export function voiceForm(
     snapshot: SnapshotV2,
@@ -86,6 +95,15 @@ export function voiceForm(
     hint.className = "settings-hint";
     const model = element("input");
     model.value = saved.realtime_model;
+    const effort = element("select");
+    for (const name of efforts) {
+        const option = element("option", effortLabels[name]);
+        option.value = name;
+        effort.append(option);
+    }
+    effort.value = saved.realtime_effort;
+    const effortHint = element("p", EFFORT_HINT);
+    effortHint.className = "settings-hint";
     const vision = element("input");
     vision.type = "checkbox";
     vision.checked = saved.vision_stream;
@@ -93,6 +111,8 @@ export function voiceForm(
     realtime.className = "settings-group";
     realtime.append(
         field("Realtime model", model),
+        field("Thinking effort", effort),
+        effortHint,
         field("Camera vision", vision),
     );
     const applies = element("p", APPLY_HINT);
@@ -149,6 +169,9 @@ export function voiceForm(
             (patch.live ??= {}).realtime_model = model.value;
         if (voice.value !== saved.realtime_voice)
             (patch.live ??= {}).realtime_voice = voice.value;
+        const picked = efforts.find((name) => name === effort.value);
+        if (picked && picked !== saved.realtime_effort)
+            (patch.live ??= {}).realtime_effort = picked;
         if (vision.checked !== saved.vision_stream)
             (patch.live ??= {}).vision_stream = vision.checked;
         return patch;

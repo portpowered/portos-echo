@@ -105,6 +105,7 @@ fn schema_field(path: &str, key: &str) -> bool {
             "protocol",
             "realtime_model",
             "realtime_voice",
+            "realtime_effort",
         ],
         "agent" => &["max_tool_calls", "task_deadline_seconds", "daily_request_cap", "model"],
         "muse" => &["state_dir", "ca_file", "url", "credential_file"],

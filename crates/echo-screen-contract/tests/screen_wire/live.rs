@@ -15,11 +15,13 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
             },
         ),
         (
-            json!({"protocol":"live","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","vision_stream":false}),
+            json!({"protocol":"live","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin",
+                "realtime_effort":"low","vision_stream":false}),
             LivePatchV2 {
                 protocol: Some(LiveProtocolV2::Live),
                 realtime_model: Some("gpt-realtime-2.1".into()),
                 realtime_voice: Some("marin".into()),
+                realtime_effort: Some("low".into()),
                 vision_stream: Some(false),
             },
         ),
@@ -38,6 +40,7 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
         json!({"protocol":"v2"}),
         json!({"vision_stream":"true"}),
         json!({"realtime_model":7}),
+        json!({"realtime_effort":Value::Null}),
         json!({"mode":"api_key"}),
     ] {
         assert!(from_value::<SettingsPatchV2>(body(live)).is_err());
@@ -47,9 +50,13 @@ fn settings_v2_live_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
             protocol: LiveProtocolV2::Realtime,
             realtime_model: "gpt-realtime-2.1".into(),
             realtime_voice: "marin".into(),
+            realtime_effort: "minimal".into(),
             vision_stream: true,
         },
-        r#"{"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","vision_stream":true}"#,
+        concat!(
+            r#"{"protocol":"realtime","realtime_model":"gpt-realtime-2.1","realtime_voice":"marin","#,
+            r#""realtime_effort":"minimal","vision_stream":true}"#
+        ),
     )?;
     assert!(from_value::<LiveValuesV2>(json!({"protocol":"live"})).is_err());
     Ok(())

@@ -169,6 +169,7 @@ export const groups = ["notes", "prompts"] as const;
 export const shownGroups = ["prompts"] as const;
 export const readingModes = ["auto", "off"] as const;
 export const protocols = ["live", "realtime"] as const;
+export const efforts = ["minimal", "low", "medium", "high", "xhigh"] as const;
 
 function decodeV2(value: unknown): SnapshotV2 {
     const data = record(value);
@@ -219,12 +220,14 @@ function decodeV2(value: unknown): SnapshotV2 {
             "protocol",
             "realtime_model",
             "realtime_voice",
+            "realtime_effort",
             "vision_stream",
         ]);
         if (
             !protocols.some((protocol) => protocol === live.protocol) ||
             typeof live.realtime_model !== "string" ||
             typeof live.realtime_voice !== "string" ||
+            !efforts.some((effort) => effort === live.realtime_effort) ||
             typeof live.vision_stream !== "boolean"
         )
             invalid();

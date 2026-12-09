@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 6
+last modified: 2026, december, 8
 status: proposed
 ---
 
@@ -32,7 +32,9 @@ Patch `0005-realtime-v2-webrtc-chatgpt.patch`, applied by `prepare_source.py --e
 - creates a v2 WebRTC call on the Platform route at the sideband's API base (`https://api.openai.com/v1` by
   default), with the API's multipart body and no `quicksilver` intent, under the session's own sign-in;
 - sends no sideband `session.update` for v2, since the call carries its session from creation;
-- adds an optional `voice` to `thread/realtime/start`, applied to `session.audio.output.voice`;
+- adds an optional `voice` to `thread/realtime/start`, applied to `session.audio.output.voice`, and an optional
+  `reasoningEffort`, applied to `session.reasoning.effort`; the bridge sends `live.realtime_effort` (default
+  `minimal`, owner 2026-12-08) there;
 - drops `conversation.item.added` and `.created` items whose content holds an `input_image`: they are not the
   app server's to relay; the vision path adds and deletes them itself;
 - sends a v2 hand-off's answer even when its turn completes before the realtime task drains the queue. The

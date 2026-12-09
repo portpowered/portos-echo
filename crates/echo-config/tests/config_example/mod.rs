@@ -48,6 +48,7 @@ fn committed_example_loads_with_all_expected_values() {
             protocol: echo_config::LiveProtocol::Live,
             realtime_model: "gpt-realtime-2.1".into(),
             realtime_voice: "marin".into(),
+            realtime_effort: "minimal".into(),
         },
         agent: AgentConfig {
             max_tool_calls: 8,
