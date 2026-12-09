@@ -3,7 +3,7 @@
 //! nothing to install. A saved emote of the same name overrides one; removing
 //! it brings the built-in back. Rotations follow the table in docs/emotes.md: arms at
 //! her sides are `leftUpperArm` z −70 and `rightUpperArm` z +70. The camera
-//! frames a VTuber bust that ends at the upper chest, so every hand comes up
+//! frames a streamer-style bust that ends at the upper chest, so every hand comes up
 //! by her face or shoulder to stay in view; tests/vrm/hands.test.mjs in
 //! web/screen checks each keyframe's hands against the frame. The gestures
 //! raise the right hand beside her face, palm to the viewer (`rightLowerArm`
