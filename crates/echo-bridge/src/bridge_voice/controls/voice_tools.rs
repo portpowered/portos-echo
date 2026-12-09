@@ -279,7 +279,7 @@ impl Tools {
         });
         self.trace = Some(trace.clone());
         self.a2ui = screen.a2ui();
-        self.faces = emotion::Faces::offered(screen, trace);
+        self.faces = emotion::Faces::offered(screen, trace).map(|faces| faces.voiced(config.live.protocol));
         self.connections = connections::Offer::open(config, screen, trace);
         self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
@@ -435,8 +435,8 @@ where
     P: echo_media::MediaPeer,
 {
     let (options, tools, opened) = options;
-    let mut call = crate::bridge_codex::MediaCall::new(io, peer);
-    call.hold_text_reply(tools.own_camera.as_ref().is_some_and(|own| own.vision().is_some()));
+    let mut call = crate::bridge_codex::MediaCall::new(io, peer).with_client_tools(tools.client_tools());
+    crate::bridge_vision::prepare(tools.own_camera.as_ref(), &mut call);
     tokio::pin!(cancelled);
     let work = async {
         // Discovery can outlast the chime. Keep its receipt, ordered mute and

@@ -31,6 +31,11 @@ const VISION_GUIDANCE: &str = "During this call the camera's view arrives as ima
      what am I holding or how do I look; then answer from it directly and at once; do not delegate it. Delegate with \
      the user's exact words only for fine detail the image cannot show clearly, such as reading small text, or when \
      they ask for an action. Never say you can't see.";
+/// The runner's line while the call streams the camera's view: each hand-off
+/// carries the view's newest frame (`bridge_vision`), so a look costs no snapshot.
+const HANDOFF_FRAME: &str = "While the camera view is on, a hand-off carries the latest camera frame as an image \
+     after its text. Look at it to see the user, the room or a hand sign, and answer from it. Take a camera \
+     snapshot only when the user asks for a fresh photo or no frame is attached.";
 
 /// A cloneable view of the endpoint's camera and its paired endpoint id.
 #[derive(Clone)]
@@ -91,10 +96,10 @@ impl OwnCamera {
         self.camera.source.as_ref()?;
         let vision = self.vision.as_ref().map(|_| VISION_GUIDANCE);
         let Some(own) = self.endpoint.borrow().clone() else {
-            return vision.map(|line| (String::new(), line.to_owned()));
+            return vision.map(|line| (HANDOFF_FRAME.to_owned(), line.to_owned()));
         };
         let id = compact(&own).unwrap_or(own);
-        let runner = format!(
+        let mut runner = format!(
             "This device is Port OS endpoint {id}. Its camera faces the room in front of the screen. To see what is \
              in front of you, such as when the user asks what you see, what they are holding, how they look, or to \
              read something, call control directly with id {id}, message snapshot/get-snapshot, payload \
@@ -104,6 +109,10 @@ impl OwnCamera {
              covered. For another camera, such as a Ring or a TV, find it with endpoint_query and snapshot it the \
              same way with its own id."
         );
+        if vision.is_some() {
+            runner.push(' ');
+            runner.push_str(HANDOFF_FRAME);
+        }
         let voice = vision.unwrap_or(VOICE_GUIDANCE).to_owned();
         Some((runner, voice))
     }

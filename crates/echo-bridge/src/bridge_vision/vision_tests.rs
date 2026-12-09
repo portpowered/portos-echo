@@ -14,14 +14,14 @@ use std::sync::{
 
 const ITEM_7: &str = r#"{"type":"conversation.item.create","item":{"id":"vis_7","type":"message","role":"user","content":[{"type":"input_text","text":"Camera view, for context only; not a request."},{"type":"input_image","image_url":"data:image/jpeg;base64,/9j/2Q=="}]}}"#;
 
-struct Channel {
+pub(super) struct Channel {
     max_message: usize,
     sent: Mutex<Vec<String>>,
     fail: AtomicBool,
 }
 
 impl Channel {
-    fn new(max_message: usize) -> Arc<Self> {
+    pub(super) fn new(max_message: usize) -> Arc<Self> {
         Arc::new(Self {
             max_message,
             sent: Mutex::default(),
@@ -29,7 +29,7 @@ impl Channel {
         })
     }
 
-    fn sent(&self) -> Vec<String> {
+    pub(super) fn sent(&self) -> Vec<String> {
         self.sent.lock().unwrap().clone()
     }
 }
@@ -51,14 +51,14 @@ impl EventChannel for Channel {
 }
 
 /// A stream the test drives frame by frame.
-struct Source {
+pub(super) struct Source {
     frames: watch::Sender<Option<Arc<Frame>>>,
     ended: watch::Sender<Option<StreamEnd>>,
     requests: Mutex<Vec<FrameRequest>>,
 }
 
 impl Source {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             frames: watch::channel(None).0,
             ended: watch::channel(None).0,
@@ -66,7 +66,7 @@ impl Source {
         })
     }
 
-    fn push(&self, seq: u64) {
+    pub(super) fn push(&self, seq: u64) {
         self.frames.send_replace(Some(Arc::new(frame(seq, &seq.to_be_bytes()))));
     }
 }
@@ -88,7 +88,7 @@ fn frame(seq: u64, jpeg: &[u8]) -> Frame {
     }
 }
 
-fn config() -> VisionConfig {
+pub(super) fn config() -> VisionConfig {
     VisionConfig {
         stream: true,
         ..VisionConfig::default()

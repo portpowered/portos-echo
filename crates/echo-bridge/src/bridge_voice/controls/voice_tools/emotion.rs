@@ -4,9 +4,11 @@
 //! `UiState::Emotion` through the presentation, like the spoof MCP's
 //! `ui.show_emotion`, and the active pack's emote clip draws it. A name the
 //! pack has no clip for is skipped: the pack's own face stays and no text
-//! face is drawn (owner, 2026-12-04). The Live voice has no function tools at
-//! the pinned app server, so the voice asks the runner for a face with a
-//! hand-off. A refused call is a tool error and never ends the turn. Under a
+//! face is drawn (owner, 2026-12-04). The GPT-Live (v3) voice has no function
+//! tools, so it asks the runner for a face with a hand-off; a Realtime API (v2)
+//! voice calls `show_emotion` itself, from the call's data channel (owner,
+//! 2026-12-08), traced first as `emotion.direct`. A refused call is a tool
+//! error and never ends the turn. Under a
 //! VRM pack the face may be any emote in the library, which the runner reads
 //! and writes with the tools in `emotes/library.rs` (ADR 0054).
 use super::Tools;
@@ -88,6 +90,8 @@ pub(crate) struct Faces {
     presentation: Presentation,
     trace: Trace,
     art: Art,
+    /// The voice calls `show_emotion` itself: a Realtime API (v2) call.
+    direct: bool,
 }
 
 impl Faces {
@@ -96,7 +100,15 @@ impl Faces {
             presentation,
             trace,
             art,
+            direct: false,
         }
+    }
+
+    /// The voice of a call on `protocol`: a realtime (v2) one shows faces itself.
+    #[must_use]
+    pub(crate) fn voiced(mut self, protocol: echo_config::LiveProtocol) -> Self {
+        self.direct = protocol == echo_config::LiveProtocol::Realtime;
+        self
     }
 
     /// Whether the screen can draw the face `name` now.
@@ -174,6 +186,16 @@ impl Faces {
         }
     }
 
+    /// The voice's own `show_emotion` call: its arguments as the model sent
+    /// them (a JSON string), to the result's text. Malformed arguments are an
+    /// error result, like any refused call.
+    pub(crate) async fn direct(&self, arguments: &str) -> String {
+        let args = serde_json::from_str::<Value>(arguments).unwrap_or(Value::Null);
+        let name = args["name"].as_str().filter(|name| emotion::face(name).is_some());
+        self.record("emotion.direct", json!({ "name": name }));
+        self.call(&args).await.content.to_string()
+    }
+
     /// End the face early, if one is up: the screen returns to what the call
     /// is doing. Traced as `emotion.cleared`; false when the screen is gone.
     pub(crate) fn clear(&self) -> bool {
@@ -213,12 +235,29 @@ impl Tools {
     /// The faces' guidance joins whatever prompts were admitted, so an owner
     /// prompt file that predates the tool cannot leave it unused.
     pub(super) fn append_faces(&self, runner: &mut String, voice: &mut String) {
-        if self.faces.is_some() {
+        if let Some(faces) = &self.faces {
             runner.push_str("\n\n");
             runner.push_str(echo_config::RUNNER_EMOTION_GUIDANCE);
             voice.push_str("\n\n");
-            voice.push_str(echo_config::LIVE_EMOTION_GUIDANCE);
+            voice.push_str(if faces.direct {
+                echo_config::REALTIME_EMOTION_GUIDANCE
+            } else {
+                echo_config::LIVE_EMOTION_GUIDANCE
+            });
         }
+    }
+
+    /// The voice's own tools on a realtime (v2) call: `show_emotion` while the
+    /// screen draws faces. The library tools stay with the runner.
+    pub(in crate::bridge_voice) fn client_tools(&self) -> Vec<crate::bridge_codex::ClientTool> {
+        let Some(faces) = self.faces.clone().filter(|faces| faces.direct) else {
+            return Vec::new();
+        };
+        let run = move |arguments: String| {
+            let faces = faces.clone();
+            async move { faces.direct(&arguments).await }
+        };
+        vec![crate::bridge_codex::ClientTool::new(Faces::spec(), run)]
     }
 
     pub(super) fn faces(&self) -> Option<Faces> {
