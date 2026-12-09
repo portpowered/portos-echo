@@ -846,8 +846,9 @@ repeating capture while a run of the call is open and sends the newest frame as 
 `fps` frames per second whatever the user's speech. The only wait is from the end of the user's speech until the
 reply to it starts (at most one second), so that reply's newest input is the user's question. A frame identical to
 the last one sent is skipped. If the stream ends during a run (the app's camera session detached, the shutter, a
-camera error), the bridge starts it again after 250 ms, doubling up to 2 s, until the run ends. Only the newest `keep_frames` stay in the conversation; the bridge deletes older items,
-because the model bills every image still in the conversation again on each reply. Settings (ChatGPT > Voice) turns
+camera error), the bridge starts it again after 250 ms, doubling up to 2 s, until the run ends. Only the newest
+`keep_frames` stay in the conversation; the bridge deletes older items, because the model bills every image still
+in the conversation again on each reply. Settings (ChatGPT > Voice) turns
 `stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
 
 ```toml
