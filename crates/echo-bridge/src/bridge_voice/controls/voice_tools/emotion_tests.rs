@@ -78,7 +78,7 @@ fn t3_show_emotion_spec_names_any_emote_and_bounds_the_duration() {
     assert_eq!(
         spec.input_schema,
         json!({"type":"object","properties":{
-                "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
+                "name":{"type":"string","description":"An emote's name. Built in: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink, thinking, wave, nod, shake_head, thumbs_up, one, two, three, four, five, rock, paper, scissors, middle_finger. list_emotes also lists those saved on this Echo."},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
                     "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
             "required":["name"],"additionalProperties":false})
@@ -281,4 +281,68 @@ async fn t3_show_emotion_is_offered_and_routed_only_with_a_served_screen() {
         .map(|row| (row["name"].clone(), row["reason"].clone()))
         .collect();
     assert_eq!(skipped, [(json!("surprised"), json!("no_art"))]);
+}
+
+/// T3: a realtime (v2) voice's own call (owner, 2026-12-08) runs as the
+/// runner's does, traced first as `emotion.direct`; malformed arguments are
+/// an error output, and the next call still shows. Each output says what the
+/// reply after it holds: the rest of the turn, silence, or "couldn't".
+#[tokio::test(start_paused = true)]
+async fn t3_a_realtime_voice_shows_a_face_itself() {
+    let mut world = world();
+    let faces = world.faces.clone().voiced(echo_config::LiveProtocol::Realtime);
+    let shown = faces.direct(r#"{"name":"angry","duration_ms":8000}"#).await;
+    assert_eq!(
+        shown,
+        json!({"shown":"angry","duration_ms":8000,"capped":false,"next":SHOWN_NEXT}).to_string()
+    );
+    assert_eq!(world.states.try_recv().unwrap(), angry());
+    assert_eq!(
+        faces.direct("{angry").await,
+        json!({"error":"invalid_arguments","next":NOT_SHOWN_NEXT}).to_string()
+    );
+    let skipped = json!({"skipped":"sleepy","reason":"no_art","next":NOT_SHOWN_NEXT}).to_string();
+    assert_eq!(faces.direct(r#"{"name":"sleepy"}"#).await, skipped);
+    assert!(SHOWN_NEXT.contains("answer out loud anything else the user asked"));
+    assert!(SHOWN_NEXT.ends_with("call remain_silent and say nothing."));
+    assert!(NOT_SHOWN_NEXT.contains("say briefly that you couldn't show it"));
+    let direct: Vec<_> = rows(&world.trace, "emotion.direct")
+        .iter()
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(direct, [json!("angry"), Value::Null, json!("sleepy")]);
+    assert_eq!(rows(&world.trace, "emotion.shown").len(), 1);
+    assert_eq!(rows(&world.trace, "emotion.skipped").len(), 1);
+}
+
+/// T3: only a realtime (v2) voice gets `show_emotion` as its own tool, never
+/// the library tools, and the guidance that calls it; GPT-Live delegates.
+#[tokio::test]
+async fn t3_only_a_realtime_voice_gets_show_emotion_and_its_guidance() {
+    use echo_config::LiveProtocol;
+    let root = tempfile::tempdir().unwrap();
+    let text = include_str!("../../../../../../examples/bridge.example.toml");
+    let mut config = BridgeConfig::from_toml_str(text).unwrap();
+    config.mcp.server.clear();
+    config.audit.log_dir = root.path().join("audit");
+    let mut trace = Trace::open(&root.path().join("trace"), "api_key").unwrap();
+    let mut screen = served_screen(root.path()).await;
+    let spec = Faces::spec();
+    let tool =
+        json!({"type":"function","name":spec.name,"description":spec.description,"parameters":spec.input_schema});
+    for protocol in [LiveProtocol::Live, LiveProtocol::Realtime] {
+        config.live.protocol = protocol;
+        let realtime = protocol == LiveProtocol::Realtime;
+        let mut tools = Tools::new(&config, Arc::new(|| 0));
+        tools.open(&config, &screen, &mut trace, None).await.unwrap();
+        let specs: Vec<_> = tools.client_tools().iter().map(|tool| tool.spec().clone()).collect();
+        assert_eq!(specs, realtime.then(|| tool.clone()).into_iter().collect::<Vec<_>>());
+        let (mut runner, mut voice) = (String::new(), String::new());
+        tools.append_guidance(&mut runner, &mut voice);
+        assert!(runner.contains(echo_config::RUNNER_EMOTION_GUIDANCE));
+        assert_eq!(voice.contains(echo_config::REALTIME_EMOTION_GUIDANCE), realtime);
+        assert_eq!(voice.contains(echo_config::LIVE_EMOTION_GUIDANCE), !realtime);
+        tools.close().await;
+    }
+    screen.close().await.unwrap();
 }

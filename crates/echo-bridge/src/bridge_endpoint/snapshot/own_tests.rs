@@ -299,3 +299,20 @@ fn own_endpoint_guidance_names_the_compact_id_only_while_paired_with_a_camera() 
     let (_, paired) = watch::channel(Some(FULL.to_owned()));
     assert_eq!(OwnCamera::new(Camera::default(), paired).guidance(), None);
 }
+
+/// While the call streams its view, each hand-off carries the newest frame:
+/// the runner looks at it and takes a snapshot only for a fresh photo.
+#[test]
+fn own_endpoint_guidance_points_the_runner_at_the_hand_off_frame_only_with_a_view() {
+    let (own, _) = own_camera(Some(FULL));
+    let (runner, _) = own.guidance().unwrap();
+    assert!(!runner.contains("hand-off carries"));
+    let stream = echo_config::VisionConfig {
+        stream: true,
+        ..echo_config::VisionConfig::default()
+    };
+    let (viewed, _) = own.with_vision(&stream, true).guidance().unwrap();
+    assert_eq!(viewed, format!("{runner} {HANDOFF_FRAME}"));
+    assert!(HANDOFF_FRAME.contains("a hand-off carries the latest camera frame as an image after its text"));
+    assert!(HANDOFF_FRAME.ends_with("snapshot only when the user asks for a fresh photo or no frame is attached."));
+}

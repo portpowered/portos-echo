@@ -4,9 +4,11 @@
 //! `UiState::Emotion` through the presentation, like the spoof MCP's
 //! `ui.show_emotion`, and the active pack's emote clip draws it. A name the
 //! pack has no clip for is skipped: the pack's own face stays and no text
-//! face is drawn (owner, 2026-12-04). The Live voice has no function tools at
-//! the pinned app server, so the voice asks the runner for a face with a
-//! hand-off. A refused call is a tool error and never ends the turn. Under a
+//! face is drawn (owner, 2026-12-04). The GPT-Live (v3) voice has no function
+//! tools, so it asks the runner for a face with a hand-off; a Realtime API (v2)
+//! voice calls `show_emotion` itself, from the call's data channel (owner,
+//! 2026-12-08), traced first as `emotion.direct`. A refused call is a tool
+//! error and never ends the turn. Under a
 //! VRM pack the face may be any emote in the library, which the runner reads
 //! and writes with the tools in `emotes/library.rs` (ADR 0054).
 use super::Tools;
@@ -29,6 +31,13 @@ pub(crate) const TOOL: &str = "show_emotion";
 pub(crate) const TOOLS: [&str; 5] = [TOOL, library::LIST, library::GET, library::SAVE, library::REMOVE];
 /// How long a face shows when the call names no duration.
 pub(super) const DEFAULT_MS: u64 = 4_000;
+/// What a realtime voice does after its own call shows a face: the reply
+/// asked for next answers the rest of the turn, or stays silent.
+pub(crate) const SHOWN_NEXT: &str = "Shown on the screen. Now answer out loud anything else the user asked in \
+     that turn. If they asked for nothing else, call remain_silent and say nothing.";
+/// After a call that showed nothing.
+pub(crate) const NOT_SHOWN_NEXT: &str = "Nothing was shown. If the user asked only for this, say briefly that \
+     you couldn't show it. Otherwise answer out loud the rest of what they asked.";
 /// A face is a moment, never a state: requests are clamped into this range.
 pub(super) const MIN_MS: u64 = 500;
 pub(super) const MAX_MS: u64 = 8_000;
@@ -88,6 +97,8 @@ pub(crate) struct Faces {
     presentation: Presentation,
     trace: Trace,
     art: Art,
+    /// The voice calls `show_emotion` itself: a Realtime API (v2) call.
+    direct: bool,
 }
 
 impl Faces {
@@ -96,7 +107,15 @@ impl Faces {
             presentation,
             trace,
             art,
+            direct: false,
         }
+    }
+
+    /// The voice of a call on `protocol`: a realtime (v2) one shows faces itself.
+    #[must_use]
+    pub(crate) fn voiced(mut self, protocol: echo_config::LiveProtocol) -> Self {
+        self.direct = protocol == echo_config::LiveProtocol::Realtime;
+        self
     }
 
     /// Whether the screen can draw the face `name` now.
@@ -127,7 +146,9 @@ impl Faces {
                 sparingly, when the tone calls for it, and never instead of an answer."
                 .into(),
             input_schema: json!({"type":"object","properties":{
-                    "name":{"type":"string","description":"An emote's name: call list_emotes for them."},
+                    "name":{"type":"string","description":format!(
+                        "An emote's name. Built in: {}. list_emotes also lists those saved on this Echo.",
+                        echo_screen_server::BUILTIN_EMOTES.join(", "))},
                     "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
                         "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
                 "required":["name"],"additionalProperties":false}),
@@ -172,6 +193,26 @@ impl Faces {
         }
     }
 
+    /// The voice's own `show_emotion` call: its arguments as the model sent
+    /// them (a JSON string), to the result's text. Malformed arguments are an
+    /// error result, like any refused call. A reply follows the result, so it
+    /// says what that reply holds (`next`).
+    pub(crate) async fn direct(&self, arguments: &str) -> String {
+        let args = serde_json::from_str::<Value>(arguments).unwrap_or(Value::Null);
+        let name = args["name"].as_str().filter(|name| emotion::face(name).is_some());
+        self.record("emotion.direct", json!({ "name": name }));
+        let mut result = self.call(&args).await.content;
+        let next = if result.get("shown").is_some() {
+            SHOWN_NEXT
+        } else {
+            NOT_SHOWN_NEXT
+        };
+        if let Some(fields) = result.as_object_mut() {
+            fields.insert("next".to_owned(), next.into());
+        }
+        result.to_string()
+    }
+
     /// End the face early, if one is up: the screen returns to what the call
     /// is doing. Traced as `emotion.cleared`; false when the screen is gone.
     pub(crate) fn clear(&self) -> bool {
@@ -211,12 +252,29 @@ impl Tools {
     /// The faces' guidance joins whatever prompts were admitted, so an owner
     /// prompt file that predates the tool cannot leave it unused.
     pub(super) fn append_faces(&self, runner: &mut String, voice: &mut String) {
-        if self.faces.is_some() {
+        if let Some(faces) = &self.faces {
             runner.push_str("\n\n");
             runner.push_str(echo_config::RUNNER_EMOTION_GUIDANCE);
             voice.push_str("\n\n");
-            voice.push_str(echo_config::LIVE_EMOTION_GUIDANCE);
+            voice.push_str(if faces.direct {
+                echo_config::REALTIME_EMOTION_GUIDANCE
+            } else {
+                echo_config::LIVE_EMOTION_GUIDANCE
+            });
         }
+    }
+
+    /// The voice's own tools on a realtime (v2) call: `show_emotion` while the
+    /// screen draws faces. The library tools stay with the runner.
+    pub(in crate::bridge_voice) fn client_tools(&self) -> Vec<crate::bridge_codex::ClientTool> {
+        let Some(faces) = self.faces.clone().filter(|faces| faces.direct) else {
+            return Vec::new();
+        };
+        let run = move |arguments: String| {
+            let faces = faces.clone();
+            async move { faces.direct(&arguments).await }
+        };
+        vec![crate::bridge_codex::ClientTool::new(Faces::spec(), run)]
     }
 
     pub(super) fn faces(&self) -> Option<Faces> {

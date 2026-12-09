@@ -132,6 +132,13 @@ pub struct RealtimeStart<'a> {
     reasoning_effort: Option<&'a str>,
     include_startup_context: bool,
     client_managed_handoffs: bool,
+    /// Realtime API function tools the client runs itself from its data
+    /// channel (v2 only); Codex appends them to the session's tools.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    client_tools: Vec<Value>,
+    /// A local image Codex attaches to each hand-off while it is fresh (v2 only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handoff_image_path: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -153,6 +160,8 @@ impl<'a> RealtimeStart<'a> {
             reasoning_effort: None,
             include_startup_context: false,
             client_managed_handoffs: false,
+            client_tools: Vec::new(),
+            handoff_image_path: None,
         }
     }
 
@@ -166,6 +175,21 @@ impl<'a> RealtimeStart<'a> {
             reasoning_effort: Some(effort),
             ..Self::new(thread_id, sdp)
         }
+    }
+
+    /// Function tools, each `{"type":"function","name","description","parameters"}`,
+    /// that the client answers on its own data channel; none are sent when empty.
+    #[must_use]
+    pub fn with_client_tools(mut self, tools: Vec<Value>) -> Self {
+        self.client_tools = tools;
+        self
+    }
+
+    /// The absolute path of an image each hand-off carries while it is fresh.
+    #[must_use]
+    pub fn with_handoff_image(mut self, path: Option<&'a str>) -> Self {
+        self.handoff_image_path = path;
+        self
     }
 }
 

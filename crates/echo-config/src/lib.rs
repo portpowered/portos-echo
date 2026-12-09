@@ -18,8 +18,8 @@ pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
-    LiveProtocol, REALTIME_EFFORT, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS,
-    RUNNER_SESSION_GUIDANCE, WebSearch,
+    LiveProtocol, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE,
+    RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
 };
 pub use config_connections::{
     ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionSource, ConnectionsConfig, EntrySource, PHONE_PORT,
