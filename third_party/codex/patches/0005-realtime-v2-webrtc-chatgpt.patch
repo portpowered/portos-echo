@@ -20,8 +20,14 @@ for quick replies), which the call sends as `session.reasoning.effort`; Codex
 had no field for it, so every call ran at the model's default. A v2 handoff
 that completes with an empty result, such as a gesture the agent has already
 shown, gets its function call output but no forced response.create, so the
-voice says nothing instead of "Done." (owner, 2026-12-08: no filler). v1 and
-v3 behave as before. Applied by `prepare_source.py --embed` to the pinned release's
+voice says nothing instead of "Done." (owner, 2026-12-08: no filler).
+
+A v2 handoff's response.create can race the response the server's VAD starts
+when the user speaks as the handoff completes. The server refuses it with an
+"active response in progress" error event, and every error event ended the
+conversation: the call dropped. That refusal now defers the create until the
+active response is done, as a refused send already did. v1 and v3 behave as
+before. Applied by `prepare_source.py --embed` to the pinned release's
 embedded source only.
 
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
@@ -203,7 +209,21 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol_v2.rs b
 diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/realtime_conversation.rs
 --- a/codex-rs/core/src/realtime_conversation.rs
 +++ b/codex-rs/core/src/realtime_conversation.rs
-@@ -1816,9 +1816,21 @@ async fn prepare_realtime_start(
+@@ -540,6 +540,13 @@ impl RealtimeResponseCreateQueue {
+         self.active_default_response = true;
+     }
+ 
++    /// The server refused a create because a response, such as one its VAD
++    /// started for new user speech, is still active: create again after it.
++    fn defer_after_active(&mut self) {
++        self.active_default_response = true;
++        self.pending_create = true;
++    }
++
+     async fn mark_finished(
+         &mut self,
+         writer: &RealtimeWebsocketWriter,
+@@ -1816,9 +1823,21 @@ async fn prepare_realtime_start(
          ConversationStartTransport::Webrtc { .. }
          | ConversationStartTransport::ExistingCall { .. } => RealtimeWsVersion::V1,
      });
@@ -226,7 +246,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          }
          ConversationStartTransport::ExistingCall { .. } => {
              if version == RealtimeWsVersion::V2 {
-@@ -1938,15 +1950,7 @@ async fn prepare_realtime_start(
+@@ -1938,15 +1957,7 @@ async fn prepare_realtime_start(
      })
  }
  
@@ -243,7 +263,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      if session_type != RealtimeWsMode::Conversational {
          return Err(CodexErr::InvalidRequest(
              "AVAS realtime calls require conversational realtime".to_string(),
-@@ -2058,6 +2062,8 @@ pub(crate) async fn build_realtime_session_config(
+@@ -2058,6 +2069,8 @@ pub(crate) async fn build_realtime_session_config(
          initial_items: params.initial_items.clone(),
          delegation_ack_filler: params.delegation_ack_filler,
          model,
@@ -252,7 +272,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
              match &params.transport {
                  Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
-@@ -3435,13 +3441,13 @@ async fn handle_handoff_output(
+@@ -3435,13 +3448,13 @@ async fn handle_handoff_output(
                  text,
                  phase: _,
              } => {
@@ -272,7 +292,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  }
                  writer
                      .send_conversation_item_create(text, ConversationTextRole::User)
-@@ -3449,7 +3455,7 @@ async fn handle_handoff_output(
+@@ -3449,7 +3462,7 @@ async fn handle_handoff_output(
              }
              RealtimeOutbound::CompletedHandoff {
                  handoff_id,
@@ -281,7 +301,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  phase: _,
              } => {
                  if let Err(err) = writer
-@@ -3460,6 +3466,9 @@ async fn handle_handoff_output(
+@@ -3460,6 +3473,9 @@ async fn handle_handoff_output(
                      .await
                  {
                      Err(err)
@@ -291,6 +311,24 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  } else {
                      return response_create_queue
                          .request_create(writer, "handoff")
+@@ -3494,6 +3510,17 @@ async fn handle_realtime_server_event(
+     output_audio_state: &mut Option<OutputAudioState>,
+     response_create_queue: &mut RealtimeResponseCreateQueue,
+ ) -> anyhow::Result<()> {
++    if session_kind == RealtimeSessionKind::V2
++        && let RealtimeEvent::Error(message) = &event
++        && message.starts_with(REALTIME_ACTIVE_RESPONSE_ERROR_PREFIX)
++    {
++        // A handoff's response.create can race the response the server's VAD
++        // starts for user speech. The refusal arrives as an error event; it
++        // must not end the call.
++        warn!("realtime response.create raced an active response; deferring");
++        response_create_queue.defer_after_active();
++        return Ok(());
++    }
+     let should_stop = match &event {
+         RealtimeEvent::AudioOut(frame) => {
+             match session_kind {
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
