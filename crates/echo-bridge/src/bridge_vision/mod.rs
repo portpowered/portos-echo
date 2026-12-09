@@ -14,6 +14,10 @@
 //! item a reply reads is the user's question, never a picture. Frames sent
 //! while the user speaks go before the speech's item, and the first frame
 //! after the reply goes at once.
+//!
+//! Each frame sent is also the newest frame on disk (`latest`), which every
+//! hand-off to the runner carries, until the view stops.
+mod latest;
 mod policy;
 
 use crate::{
@@ -26,9 +30,10 @@ use crate::{
 };
 use echo_config::VisionConfig;
 use echo_media::{Error as MediaError, EventChannel};
+use latest::Latest;
 use policy::Policy;
 use serde_json::json;
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{future::Future, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     sync::{oneshot, watch},
     task::JoinHandle,
@@ -162,6 +167,19 @@ impl Vision {
     }
 }
 
+/// Before the call starts: with a camera view, a realtime text start's reply
+/// request waits for its first frame, and each hand-off carries its newest.
+pub(crate) fn prepare<R, W, P>(own: Option<&OwnCamera>, call: &mut MediaCall<'_, R, W, P>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+    P: echo_media::MediaPeer,
+{
+    let viewed = own.is_some_and(|own| own.vision().is_some());
+    call.hold_text_reply(viewed);
+    call.handoff_image(latest::path().filter(|_| viewed).as_deref());
+}
+
 /// Start the call's camera view when the camera may stream into it. A text
 /// start's held reply request goes after the view's first frame, or at once
 /// without a view.
@@ -191,14 +209,26 @@ fn camera_view(own: Option<&OwnCamera>, events: Option<Arc<dyn EventChannel>>, t
     let look = LOOK
         .try_with(watch::Sender::subscribe)
         .unwrap_or_else(|_| watch::channel(Look::Listening).1);
-    Some(spawn(source, config, (events?, look), trace))
+    Some(spawn_saving(source, config, (events?, look), trace, latest::path()))
 }
 
+#[cfg(test)]
 pub(crate) fn spawn(
+    source: Arc<dyn FrameSource>,
+    config: VisionConfig,
+    channels: (Arc<dyn EventChannel>, watch::Receiver<Look>),
+    trace: Option<Trace>,
+) -> Vision {
+    spawn_saving(source, config, channels, trace, None)
+}
+
+/// Run a view that also keeps its newest frame at `latest`.
+fn spawn_saving(
     source: Arc<dyn FrameSource>,
     config: VisionConfig,
     (events, look): (Arc<dyn EventChannel>, watch::Receiver<Look>),
     trace: Option<Trace>,
+    latest: Option<PathBuf>,
 ) -> Vision {
     let (stop, stopped) = oneshot::channel();
     let (shown, seen) = watch::channel(false);
@@ -209,6 +239,7 @@ pub(crate) fn spawn(
         trace,
         shown,
         sends: Sends::default(),
+        latest: Latest::new(latest),
     };
     Vision {
         stop: Some(stop),
@@ -225,6 +256,8 @@ struct View {
     trace: Option<Trace>,
     shown: watch::Sender<bool>,
     sends: Sends,
+    /// The newest frame sent, on disk; removed when the stream stops.
+    latest: Latest,
 }
 
 /// One stream's `oai-events` sends: how long each took to queue, how many
@@ -280,6 +313,7 @@ impl View {
             self.sends = Sends::default();
             let _ = self.events.buffered_high();
             let reason = self.send(feed, &mut policy, &mut stopped).await;
+            self.latest.remove();
             let sends = self.sends.fields(self.events.buffered_high());
             self.note("vision.stream_stopped", json!({ "reason": reason, "sends": sends }));
             if reason != "run_ended" {
@@ -385,6 +419,7 @@ impl View {
                 json!({"seq": frame.seq, "bytes": frame.jpeg.len(), "width": frame.width, "height": frame.height});
             self.note("vision.frame_sent", fields);
             self.shown.send_replace(true);
+            self.latest.write(&frame.jpeg);
             policy.sent(frame);
             // Prune at once so the conversation never bills more than `keep`.
             self.prune(policy).await?;
@@ -423,5 +458,7 @@ impl View {
     }
 }
 
+#[cfg(test)]
+mod latest_tests;
 #[cfg(test)]
 mod vision_tests;
