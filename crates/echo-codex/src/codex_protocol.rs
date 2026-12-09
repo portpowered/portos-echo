@@ -139,6 +139,10 @@ pub struct RealtimeStart<'a> {
     /// A local image Codex attaches to each hand-off while it is fresh (v2 only).
     #[serde(skip_serializing_if = "Option::is_none")]
     handoff_image_path: Option<&'a str>,
+    /// Input audio settings, such as `turn_detection` and `noise_reduction`,
+    /// each set over Codex's own (v2 only, patch 0005).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_input: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -162,6 +166,7 @@ impl<'a> RealtimeStart<'a> {
             client_managed_handoffs: false,
             client_tools: Vec::new(),
             handoff_image_path: None,
+            audio_input: None,
         }
     }
 
@@ -189,6 +194,14 @@ impl<'a> RealtimeStart<'a> {
     #[must_use]
     pub fn with_handoff_image(mut self, path: Option<&'a str>) -> Self {
         self.handoff_image_path = path;
+        self
+    }
+
+    /// The session's `audio.input` settings, an object whose keys each replace
+    /// Codex's own.
+    #[must_use]
+    pub fn with_audio_input(mut self, settings: Value) -> Self {
+        self.audio_input = Some(settings);
         self
     }
 }

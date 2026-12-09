@@ -18,8 +18,9 @@ pub use config_camera::{CameraConfig, vision::VisionConfig};
 pub use config_clock::{ClockConfig, DEFAULT_TIME_SERVERS};
 pub use config_codex::{
     CodexConfig, CodexExec, DelegateSpeed, LIVE_EMOTION_GUIDANCE, LIVE_INSTRUCTIONS, LIVE_SESSION_GUIDANCE,
-    LiveProtocol, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL, REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE,
-    RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, WebSearch,
+    LiveProtocol, NoiseReduction, REALTIME_EFFORT, REALTIME_EMOTION_GUIDANCE, REALTIME_MODEL, REALTIME_VAD_THRESHOLD,
+    REALTIME_VOICE, RUNNER_EMOTION_GUIDANCE, RUNNER_INSTRUCTIONS, RUNNER_SESSION_GUIDANCE, RealtimeTurn, RealtimeVad,
+    VadEagerness, WebSearch,
 };
 pub use config_connections::{
     ApprovalMode, CatalogEntry, ChatGptApp, Connection, ConnectionSource, ConnectionsConfig, EntrySource, PHONE_PORT,
@@ -219,6 +220,8 @@ pub struct LiveConfig {
     pub realtime_model: String,
     pub realtime_voice: String,
     pub realtime_effort: String,
+    /// A `realtime` call's turn detection and noise reduction.
+    pub realtime_turn: RealtimeTurn,
 }
 
 /// Maximum reply audio sent ahead of playback, in complete 20 ms frames.

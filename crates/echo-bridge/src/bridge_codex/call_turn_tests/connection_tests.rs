@@ -302,7 +302,12 @@ async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
         json!({
             "threadId":"thread-1","outputModality":"audio","transport":{"type":"webrtc","sdp":"fixture-offer"},
             "version":"v2","model":"gpt-realtime-2.1","voice":"cedar","reasoningEffort":"minimal",
-            "includeStartupContext":false,"clientManagedHandoffs":false,"prompt":"Live prompt"
+            "includeStartupContext":false,"clientManagedHandoffs":false,"prompt":"Live prompt",
+            "audioInput":{
+                "turn_detection":{"type":"server_vad","threshold":0.5,"silence_duration_ms":500,
+                    "create_response":true,"interrupt_response":true},
+                "noise_reduction":{"type":"far_field"}
+            }
         })
     );
     let sent: Vec<Value> = std::fs::read_to_string(root.path().join("trace"))

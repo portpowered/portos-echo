@@ -35,13 +35,19 @@ and the client answers them on its events channel, so the voice can show a
 face or gesture without a handoff (owner, 2026-12-08). A v2 call can name an
 image the client keeps current (`handoffImagePath`); each handoff attaches it
 while it is under 10 s old, so the background agent sees what the voice saw
-without taking a snapshot (owner, 2026-12-08). Applied by
+without taking a snapshot (owner, 2026-12-08).
+
+A v2 call can also set its own input audio settings (`audioInput`), each
+key over Codex's own `audio.input`: Codex fixes `near_field` noise reduction
+and `server_vad` at the default threshold, made for a headset, and the
+Echo's microphone is across the room, where the server must hear the user
+over the Echo's own voice for a barge-in. Applied by
 `prepare_source.py --embed` to the pinned release's embedded source only.
 
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
 --- a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs
-@@ -350,6 +350,18 @@ pub struct ThreadRealtimeStartParams {
+@@ -350,6 +350,22 @@ pub struct ThreadRealtimeStartParams {
      /// Overrides the configured realtime model for this session only.
      #[ts(optional = nullable)]
      pub model: Option<String>,
@@ -57,13 +63,17 @@ diff --git a/codex-rs/app-server-protocol/src/protocol/v2/realtime.rs b/codex-rs
 +    /// An image the client keeps current, attached to each realtime v2 handoff while fresh.
 +    #[ts(optional = nullable)]
 +    pub handoff_image_path: Option<std::path::PathBuf>,
++    /// Realtime v2 input audio settings for this session only, such as `turn_detection` and
++    /// `noise_reduction`, each set over Codex's own.
++    #[ts(optional = nullable)]
++    pub audio_input: Option<JsonValue>,
      /// Selects text or audio output for the realtime session.
      pub output_modality: RealtimeOutputModality,
      /// Set to false to start without Codex's startup context. Omitted or null includes it.
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -1421,6 +1421,10 @@ impl TurnRequestProcessor {
+@@ -1421,6 +1421,11 @@ impl TurnRequestProcessor {
                  codex_response_handoff_channel_prefixes: params
                      .codex_response_handoff_channel_prefixes,
                  model: params.model,
@@ -71,6 +81,7 @@ diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/code
 +                reasoning_effort: params.reasoning_effort,
 +                client_tools: params.client_tools.unwrap_or_default(),
 +                handoff_image_path: params.handoff_image_path,
++                audio_input: params.audio_input,
                  output_modality: params.output_modality,
                  include_startup_context: params
                      .include_startup_context
@@ -105,7 +116,7 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs b/cod
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.rs
-@@ -146,7 +146,23 @@ pub fn session_update_session_json(config: RealtimeSessionConfig) -> JsonResult<
+@@ -146,7 +146,33 @@ pub fn session_update_session_json(config: RealtimeSessionConfig) -> JsonResult<
              };
              session.id = config.session_id;
              session.model = config.model;
@@ -125,6 +136,16 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_common.r
 +                && let Some(tools) = session["tools"].as_array_mut()
 +            {
 +                tools.extend(config.client_tools);
++            }
++            // A v2 client's own input audio settings, each over Codex's: its turn
++            // detection and noise reduction suit the client's microphone.
++            if config.event_parser == RealtimeWireAdapter::RealtimeV2
++                && let (Some(serde_json::Value::Object(settings)), Some(input)) = (
++                    config.audio_input,
++                    session["audio"]["input"].as_object_mut(),
++                )
++            {
++                input.extend(settings);
 +            }
 +            Ok(session)
          }
@@ -168,7 +189,7 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods_v2.rs b/
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs
-@@ -40,6 +40,10 @@ pub struct RealtimeSessionConfig {
+@@ -40,6 +40,12 @@ pub struct RealtimeSessionConfig {
      pub initial_items: Vec<ConversationTextParams>,
      pub delegation_ack_filler: Option<bool>,
      pub model: Option<String>,
@@ -176,10 +197,12 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs b/co
 +    pub reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
 +    /// Extra v2 function tools, handled by the client from its own events channel.
 +    pub client_tools: Vec<serde_json::Value>,
++    /// v2 input audio settings, such as `turn_detection`, each set over Codex's own.
++    pub audio_input: Option<serde_json::Value>,
      pub session_id: Option<String>,
      pub event_parser: RealtimeEventParser,
      pub session_mode: RealtimeSessionMode,
-@@ -204,10 +208,31 @@ pub(super) struct SessionAudioOutputFormat {
+@@ -204,10 +210,31 @@ pub(super) struct SessionAudioOutputFormat {
  pub(super) struct ConversationMessageItem {
      #[serde(rename = "type")]
      pub(super) r#type: ConversationItemType,
@@ -328,17 +351,18 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      if session_type != RealtimeWsMode::Conversational {
          return Err(CodexErr::InvalidRequest(
              "AVAS realtime calls require conversational realtime".to_string(),
-@@ -2058,6 +2074,9 @@ pub(crate) async fn build_realtime_session_config(
+@@ -2058,6 +2074,10 @@ pub(crate) async fn build_realtime_session_config(
          initial_items: params.initial_items.clone(),
          delegation_ack_filler: params.delegation_ack_filler,
          model,
 +        voice: params.voice,
 +        reasoning_effort: params.reasoning_effort.clone(),
 +        client_tools: params.client_tools.clone(),
++        audio_input: params.audio_input.clone(),
          session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
              match &params.transport {
                  Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
-@@ -2119,6 +2138,7 @@ async fn handle_start_inner(
+@@ -2119,6 +2139,7 @@ async fn handle_start_inner(
          realtime_end_instructions,
          realtime_call_api_provider,
          requested_realtime_session_id,
@@ -346,7 +370,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          version,
          session_config,
          transport,
-@@ -2229,6 +2249,7 @@ async fn handle_start_inner(
+@@ -2229,6 +2250,7 @@ async fn handle_start_inner(
                          &sess_clone,
                          handoff,
                          event_parser == RealtimeEventParser::FramelessBidi,
@@ -354,7 +378,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                      )
                      .await
                      .err();
-@@ -3435,13 +3456,13 @@ async fn handle_handoff_output(
+@@ -3435,13 +3457,13 @@ async fn handle_handoff_output(
                  text,
                  phase: _,
              } => {
@@ -374,7 +398,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  }
                  writer
                      .send_conversation_item_create(text, ConversationTextRole::User)
-@@ -3449,7 +3470,7 @@ async fn handle_handoff_output(
+@@ -3449,7 +3471,7 @@ async fn handle_handoff_output(
              }
              RealtimeOutbound::CompletedHandoff {
                  handoff_id,
@@ -383,7 +407,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  phase: _,
              } => {
                  if let Err(err) = writer
-@@ -3460,6 +3481,9 @@ async fn handle_handoff_output(
+@@ -3460,6 +3482,9 @@ async fn handle_handoff_output(
                      .await
                  {
                      Err(err)
@@ -393,7 +417,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  } else {
                      return response_create_queue
                          .request_create(writer, "handoff")
-@@ -3494,6 +3518,17 @@ async fn handle_realtime_server_event(
+@@ -3494,6 +3519,17 @@ async fn handle_realtime_server_event(
      output_audio_state: &mut Option<OutputAudioState>,
      response_create_queue: &mut RealtimeResponseCreateQueue,
  ) -> anyhow::Result<()> {
@@ -507,7 +531,7 @@ diff --git a/codex-rs/core/src/session/realtime_handoff.rs b/codex-rs/core/src/s
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
-@@ -208,6 +208,14 @@ pub struct ConversationStartParams {
+@@ -208,6 +208,16 @@ pub struct ConversationStartParams {
      pub codex_response_handoff_channel_prefixes: Option<BTreeMap<String, Vec<String>>>,
      /// Overrides the configured realtime model for this session only.
      pub model: Option<String>,
@@ -519,6 +543,8 @@ diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.
 +    pub client_tools: Vec<serde_json::Value>,
 +    /// An image the client keeps current, attached to each realtime v2 handoff while fresh.
 +    pub handoff_image_path: Option<std::path::PathBuf>,
++    /// Realtime v2 input audio settings, each set over Codex's own.
++    pub audio_input: Option<serde_json::Value>,
      /// Selects whether the realtime session should produce text or audio output.
      pub output_modality: RealtimeOutputModality,
      /// Whether to append Codex's startup context to the realtime backend prompt.

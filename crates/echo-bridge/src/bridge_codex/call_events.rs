@@ -4,9 +4,27 @@ use echo_codex::{
     codex_protocol::{KnownNotification, Message, RealtimeStart},
     codex_rpc::RpcError,
 };
-use echo_config::LiveProtocol;
+use echo_config::{LiveProtocol, RealtimeTurn, RealtimeVad};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
+
+/// A v2 call's `audio.input` turn detection and noise reduction. The server's
+/// speech start alone cuts a reply, so it must hear the user over the Echo's
+/// own voice; its end creates the reply, after Codex's 500 ms of silence.
+pub(super) fn audio_input(turn: RealtimeTurn) -> serde_json::Value {
+    let detection = match turn.vad {
+        RealtimeVad::Server { threshold } => json!({
+            "type": "server_vad", "threshold": f64::from(threshold) / 100.0, "silence_duration_ms": 500,
+            "create_response": true, "interrupt_response": true
+        }),
+        RealtimeVad::Semantic { eagerness } => json!({
+            "type": "semantic_vad", "eagerness": eagerness.as_str(),
+            "create_response": true, "interrupt_response": true
+        }),
+    };
+    let noise = turn.noise_reduction.as_str().map(|kind| json!({ "type": kind }));
+    json!({ "turn_detection": detection, "noise_reduction": noise })
+}
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// `live` starts GPT-Live (v3) in the account's voice; `realtime` starts
@@ -50,8 +68,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                     &config.live.realtime_effort,
                 )
                 .with_client_tools(self.client.specs())
-                .with_handoff_image(self.client.handoff_image()),
-                json!({"voice_source":"config","protocol":"realtime"}),
+                .with_handoff_image(self.client.handoff_image())
+                .with_audio_input(audio_input(config.live.realtime_turn)),
+                json!({"voice_source":"config","protocol":"realtime",
+                    "turn": audio_input(config.live.realtime_turn)}),
             ),
             _ => (RealtimeStart::new(thread, offer), json!({"voice_source":"account"})),
         };
