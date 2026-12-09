@@ -70,11 +70,6 @@ impl Policy {
         }
     }
 
-    /// Whether a frame of this stream was sent yet.
-    pub(super) fn started(&self) -> bool {
-        self.last.is_some()
-    }
-
     /// A new stream: its numbers start past every item sent before it.
     pub(super) fn restart(&mut self) {
         self.last = None;

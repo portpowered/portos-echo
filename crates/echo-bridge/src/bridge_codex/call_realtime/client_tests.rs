@@ -168,8 +168,8 @@ async fn the_reply_follows_once_its_response_is_done_and_the_outputs_are_sent() 
 }
 
 /// A reply follows a completed response that called the voice's own tool, so
-/// that reply is the answer the camera view waits for, as after Codex's
-/// hand-off. No reply follows `remain_silent` or a cancelled call.
+/// that reply is still due, as after Codex's hand-off. No reply follows
+/// `remain_silent` or a cancelled call.
 #[tokio::test(start_paused = true)]
 async fn the_reply_after_a_face_answers_the_speech() {
     use crate::bridge_vision::{Look, look, run, speech_scope};
@@ -184,25 +184,20 @@ async fn the_reply_after_a_face_answers_the_speech() {
             json!({"type": format!("response.{kind}"), "response": {"id": id, "status": status,
                 "output": [{"type": "function_call", "name": name}]}})
         };
-        let stopped = json!({"type": "input_audio_buffer.speech_stopped"});
-        assert_eq!(feed(stopped.clone()), Look::Answering);
-        for (id, status, name, look) in [
-            ("resp_1", "completed", "handoff_to_agent", Look::Answering),
-            ("resp_2", "completed", "show_emotion", Look::Answering),
-            ("resp_3", "completed", "remain_silent", Look::Listening),
+        // The camera holds frames only until a response starts; after one that
+        // a reply follows, a commit is not new speech and holds nothing.
+        let committed = json!({"type": "input_audio_buffer.committed"});
+        assert_eq!(feed(committed.clone()), Look::Answering);
+        for (id, status, name, after) in [
+            ("resp_1", "completed", "handoff_to_agent", Look::Listening),
+            ("resp_2", "completed", "show_emotion", Look::Listening),
+            ("resp_3", "completed", "remain_silent", Look::Answering),
+            ("resp_4", "cancelled", "show_emotion", Look::Answering),
         ] {
-            assert_eq!(feed(response("created", id, "in_progress", name)), Look::Answering);
-            assert_eq!(feed(response("done", id, status, name)), look);
+            assert_eq!(feed(response("created", id, "in_progress", name)), Look::Listening);
+            assert_eq!(feed(response("done", id, status, name)), Look::Listening);
+            assert_eq!(feed(committed.clone()), after, "after {id}");
         }
-        assert_eq!(feed(stopped), Look::Answering);
-        assert_eq!(
-            feed(response("created", "resp_4", "in_progress", "show_emotion")),
-            Look::Answering
-        );
-        assert_eq!(
-            feed(response("done", "resp_4", "cancelled", "show_emotion")),
-            Look::Listening
-        );
     })
     .await;
 }
