@@ -454,7 +454,7 @@ nothing. So a session has two states:
   - The armed watches stay, up to their timeouts, within `[wakes] park_max_minutes` (default 120).
   - Microphone audio is no longer streamed (the Echo goes back to wake-word listening), and no frames leave the
     device.
-  - The screen shows a "Waiting: <label>" tile with a cancel button.
+  - The screen shows a "Waiting: `<label>`" tile with a cancel button.
   - A presence watch keeps the camera on for detection on the device only (below).
   - When a watch fires, it starts a call (`InjectOrStart`) in the same session.
   - A wake-word start while parked opens a call in the same session. A `present` watch then fires at once,
@@ -587,14 +587,14 @@ Tests follow the standing rules: fake clocks, the smallest test that gives the c
 
 ### T1 (unit, paused clock, no IO)
 
-**Cron**
+#### Cron
 
 - Parsing `at`, `in`, cron+zone and `every`, including DST gaps and repeats in `Europe/London` and
   `America/New_York`.
 - `next_due` across a restart, the missed-fire grace, the caps.
 - The store round trip in a temp dir, where a torn write keeps the last good store.
 
-**Timers reducer in World**
+#### Timers reducer in World
 
 - `TimerDue` produces exactly one `DeliverWake`.
 - Session end cancels loops and watches and keeps timers and schedules.
@@ -616,7 +616,7 @@ Tests follow the standing rules: fake clocks, the smallest test that gives the c
 - A shutter change ends every subscription.
 - A stalled subscriber drops and counts frames while the others still receive.
 
-**Mic tap**
+#### Mic tap
 
 - A stalled tap never blocks the voice path.
 - A zero-allocation case in `world_alloc_t3.rs`.
@@ -629,7 +629,7 @@ Tests follow the standing rules: fake clocks, the smallest test that gives the c
 - The limiter holds peaks under full scale.
 - Lip samples come from the reply source alone.
 
-**Files**
+#### Files
 
 - The 24 h sweep under the fake clock, and the byte cap.
 - The screen server refuses `..`, symlinks out of the roots, and listing.
@@ -650,8 +650,8 @@ Tests follow the standing rules: fake clocks, the smallest test that gives the c
 
 - **Gateway test peer** (`bridge_endpoint/voice_tests.rs`):
   - `start-session` while idle starts a session (`delivery: STARTED`);
-  - `start-session` during a run is delivered (`delivery: DELIVERED`, the live `sessionId`), and the fake realtime provider sees exactly one
-    `conversation.item.create` and one `response.create`.
+  - `start-session` during a run is delivered (`delivery: DELIVERED`, the live `sessionId`), and the fake realtime
+    provider sees exactly one `conversation.item.create` and one `response.create`.
 - **Screen render goldens** (headless Chromium, `page.clock`): an `Image` from `/files/photos/…`, the self-view
   rectangle in each corner, and the `Timer` tile at a fixed time.
 - **JVM** (`StreamCaptureTest.java`): the capture session has preview and reader outputs, and the shutter hides the
@@ -681,8 +681,8 @@ tool, stop on tick N, write a file, and emit an image-generation item.
 ### T4 (Port OS pilot, test principal)
 
 - A pilot flow `scheduler` → `endpoint-dispatch` `start-session` reaches the sim bridge.
-- An MCP `control` `assistant-session/start-session`, as Claude would send it, reaches the sim bridge, and the session state is reported
-  back.
+- An MCP `control` `assistant-session/start-session`, as Claude would send it, reaches the sim bridge, and the session
+  state is reported back.
 
 ### T5 (bench, coordinator only, closing the loop through the Ring)
 

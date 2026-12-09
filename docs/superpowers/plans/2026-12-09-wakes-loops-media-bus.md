@@ -10,11 +10,13 @@ status: proposal; waiting on the owner's review
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 > In this repository the coordinator runs each task as a factory lane (`docs/program/coordinator.md`). The task text
-> is the lane payload. Tasks 1, 2, 4 and 16 are the coordinator's own work: contracts, a second repository, and the device checks.
+> is the lane payload. Tasks 1, 2, 4, 16 and 26 are the coordinator's own work: contracts, a second repository, the
+> device checks, and the model-checking setup.
 
 **Goal:** Port OS, timers, in-session loops, watchers and any part of the Echo can wake the agent, or reach the
 session that is already live. The delegate can play audio over the voice, show and edit photos, upload them to
-Notion, and show the owner's camera on screen.
+Notion, and show the owner's camera on screen. The session machines this touches are model-checked, and the four
+state-machine bugs the survey confirmed are fixed first (Part 2).
 
 **Architecture:**
 
@@ -26,6 +28,9 @@ Notion, and show the owner's camera on screen.
   the voice. Pictures are files under `<home>/media`, served by the screen server.
 - **Photo edit.** Uses Codex's built-in `image_gen.imagegen`.
 - **Remote viewers** (`rtc-session` `SHARED`, spec 4.9) get their own plan later; see Task 17.
+- **State machines** (Part 2). Exhaustive Rust tests guard the pure reducers, with each reducer's `check` as the
+  oracle. TLA+ specs under `specs/tla/`, checked by TLC on hosted CI, guard the machines with several concurrent
+  actors: wakes and park first, then remote admission, then reply and cut.
 
 **Tech stack:**
 
@@ -39,6 +44,8 @@ Notion, and show the owner's camera on screen.
 
 **Spec:** [docs/design/2026-12-09-wakes-loops-media-bus.md](../../design/2026-12-09-wakes-loops-media-bus.md).
 Read it first. Where they differ, this plan says so under "Changes from the spec", and Task 15 updates the spec.
+Part 2 argues from [the state-machine survey](../../design/2026-12-09-state-machines-tla.md); its bug numbers are
+the survey's.
 
 **Testing (owner, 2026-12-04):** verify each task on hosted CI with targeted runs, not pe-ci. pe-ci is only for
 release builds and the device.
@@ -61,9 +68,44 @@ release builds and the device.
    ranges, steps), evaluated in an IANA zone with `jiff`. No cron crate is added. `jiff` reads Android's tzdata.
 5. **The file watcher polls on the core tick** at 1 s, as the spec says. `notify` is not used.
 
+## Diagrams
+
+The session's states (spec section 4.10). Idle holds durable timers only. Active has the voice call open. Parked
+has the call closed, with watches running on the Echo and nothing sent out. Task 26 model-checks this machine.
+
+```mermaid
+stateDiagram-v2
+    Idle: Idle (durable timers only)
+    Active: Active (call open)
+    Parked: Parked (call closed)
+    [*] --> Idle
+    Idle --> Active: wake word, start-session, timer fires
+    Active --> Parked: idle, only watches left
+    Parked --> Active: watch fires, or wake word
+    Active --> Idle: nothing armed, or explicit end
+    Parked --> Idle: cancel, end-session, or 120 min cap
+    note left of Active: stays Active on a loop tick or an injected wake
+    note right of Parked: stays Parked on a presence sample or a poll
+```
+
+Parking, step by step. While Active, audio and frames go to OpenAI. While Parked, only the Echo works, and
+nothing is sent.
+
+```mermaid
+flowchart TD
+    ask["User asks; the runner arms a watch"] --> active["Active session<br/>voice call open"]
+    active --> idle{"Call goes idle:<br/>only watches left?"}
+    idle -- "no, a loop is armed" --> stay["Stays active"]
+    idle -- yes --> parked["Parked<br/>call closed, camera local"]
+    parked --> fires["Watch fires<br/>face seen, file, task"]
+    parked --> ends["Session ends<br/>cancel or 120 min"]
+    fires --> reopen["New call, same session<br/>the wake is the first message"]
+    reopen -- "active again" --> active
+```
+
 ## Global Constraints
 
-**Platform, privacy and rules**
+### Platform, privacy and rules
 
 - Linux is the only supported platform. Workers run tiers T0 to T4 only: never the Echo, the Ring, Notion,
   Port OS production or a real account.
@@ -76,7 +118,7 @@ release builds and the device.
 - Tests use fake clocks (`tokio::time::pause`/`advance`, an injected clock, Playwright `page.clock`). No real sleep
   decides a pass. Assert values, not presence.
 
-**Contracts and dependencies**
+### Contracts and dependencies
 
 - Contracts change only in the coordinator's own change (Tasks 1 and 2). A worker that finds it needs a contract
   change stops and reports.
@@ -84,13 +126,13 @@ release builds and the device.
   `echo-svc-cron` and `echo-bridge`.
 - A new crate adds its `lanes.toml` entry and the generated `Cargo.lock` change in the same lane.
 
-**Wake inbox and Port OS**
+### Wake inbox and Port OS
 
 - `context` / `params`: at most 8192 bytes of serialized JSON, an object.
 - The wake inbox queue holds 8. It delivers only at a turn boundary, never during user speech, and never cuts a
   reply.
 
-**Cron service** (`[wakes]` defaults)
+### Cron service (`[wakes]` defaults)
 
 - `max_durable = 32`, `max_session = 8`, `min_period_seconds = 5`, `loop_max_minutes = 30`,
   `missed_grace_seconds = 300`.
@@ -100,7 +142,7 @@ release builds and the device.
 - The tool names, arguments, results and refusal codes are spec section 4.10, exactly. That section is the agent
   interface; a lane that wants to change it stops and reports.
 
-**Media**
+### Media
 
 - Mixer: 24 kHz mono s16, 20 ms (480-sample) frames. Duck −12 dB with 50 ms attack and 300 ms release, soft limit
   below full scale.
@@ -110,7 +152,7 @@ release builds and the device.
 - Frame bus: at most 5 frames a second for JPEG readers. Any shutter change or Unknown reading ends every
   subscription.
 
-**Traces**
+### Traces
 
 - Wake text, params, image bytes, upload URLs and headers are never traced, logged or echoed in a tool result.
   Traces carry origins, ids, counts, sizes and hosts.
@@ -121,7 +163,19 @@ release builds and the device.
   - audio: `clip.started`, `clip.ended`;
   - media: `media.saved`, `media.uploaded`.
 
-**Commits**
+### State machines (Part 2)
+
+- A reducer's `check` is the oracle in every new reducer test. A sequence that breaks `check` is a finding:
+  - fix it in the lane if the fix stays inside that reducer and is under 30 lines;
+  - otherwise stop and report the shortest failing sequence.
+- TLA+ specs live in `specs/tla/<Name>.tla` with `<Name>.cfg`.
+  - TLC comes from the latest `tla2tools.jar` release. It runs on hosted CI only when `specs/tla/**` or a spec's
+    mapped files change. No Cargo dependency is added.
+  - Every spec ships with a mutant config (`<Name>_mutant.cfg`) that turns on a known bug. TLC must fail on it,
+    which proves the invariant can bite.
+  - Constants stay small: at most 2 sessions, 3 wakes and 2 turns, and clocks bounded at 4 ticks.
+
+### Commits
 
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
@@ -373,6 +427,8 @@ release builds and the device.
     `CommandKind` entries);
   - `crates/echo-sub-timers/src/lib.rs` and `tests.rs`;
   - `crates/echo-bridge/src/bridge_voice/controls/world/mod.rs` (apply `TimersCommand`);
+  - `crates/echo-bridge/src/bridge_trace.rs` (the World ticker re-arms on any reducer's deadline, not only on trace
+    activity);
   - `crates/echo-bridge/src/bridge_voice/controls/voice_tools.rs` (specs and routing);
   - `crates/echo-delegation/src/codex_dispatch/catalog.rs` (reserved names).
 - Test: the crate's `tests/`, `echo-sub-timers/src/tests.rs`, and `tests/scenarios/wake-timer-durable.yaml`.
@@ -456,12 +512,21 @@ release builds and the device.
   - `due_emits_one_deliver_wake`;
   - `session_end_emits_cancel_session`;
   - `next_deadline_is_earliest_due`.
+
+  Ticker test in `crates/echo-bridge/src/bridge_trace.rs` tests, paused clock (survey item 14):
+  - `ticker_fires_a_timers_deadline_with_no_trace_activity`: arm a timer 60 s out and enqueue no trace row.
+    `advance(60 s)` gives exactly 1 `core_tick`.
+  - `ticker_takes_an_earlier_deadline_armed_while_sleeping`: sleep toward 60 s, arm 10 s, then `advance(10 s)`.
+    That gives 1 tick at 10 s.
+
+  The ticker loop waits on `tick_needed` only when `core_deadline()` is `None`. Otherwise it `select!`s that notify
+  against `sleep_until(deadline)`, so a new, earlier deadline re-arms the sleep.
 - [ ] **Step 2: Run** `cargo test -p echo-svc-cron -p echo-sub-timers -p echo-config` and expect FAIL.
 - [ ] **Step 3: Implement.** The bridge's service task sleeps until `next_due` under Tokio's clock (paused in
   tests), posts `TimersEvent::Due`, and carries out `DeliverWake` with `WakeInbox::post`:
   - origin `Timer` or `Schedule`;
   - mode `InjectOrStart`;
-  - text: the stored prompt plus "(set <local time>, label <label>)".
+  - text: the stored prompt plus `"(set <local time>, label <label>)"`.
 
   A missed fire is traced `wake.missed`. Scenario `wake-timer-durable.yaml`:
   1. the provider calls `set_timer {in_seconds: 600}`;
@@ -885,7 +950,7 @@ release builds and the device.
     of ending it;
   - `crates/echo-core-api/src/session.rs`: `SessionEvent::Parked` and `SessionEvent::Unparked`;
   - `bridge_wake/inbox.rs`: a wake for a parked session starts a call in it;
-  - the A2UI owner: the "Waiting: <label>" tile with its cancel action;
+  - the A2UI owner: the "Waiting: `<label>`" tile with its cancel action;
   - `crates/echo-config/src/config_wakes/`: `park_max_minutes = 120`, allowed 1 to 480.
 - Test: `park_tests.rs` and `tests/scenarios/wake-parked-file.yaml`.
 
@@ -1023,6 +1088,255 @@ release builds and the device.
 `rtc-session` `SHARED` with the frame bus and mic tap as tracks (spec 4.9). It is out of this plan; brainstorm and
 plan it once Tasks 9 and 14 have landed.
 
+## Part 2: state machines
+
+These tasks come from [the state-machine survey](../../design/2026-12-09-state-machines-tla.md). Tasks 21 to 24
+fix the four bugs it confirmed, each behind a failing test first. Task 25 makes every reducer's `check` run
+everywhere. Tasks 26 to 28 add the TLA+ specs. Paths are under `crates/` unless they say otherwise.
+
+### Task 21: Device link: capture opens only when it may (survey bug 1)
+
+**Files:**
+
+- Modify: `echo-core-api/src/device.rs` (`DeviceLink::apply`).
+- Test: `echo-sub-device/src/tests.rs`.
+
+**Interfaces:** none change. `check` in `echo-sub-device/src/lib.rs` is unchanged and is the oracle.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `run_opened_while_paused_keeps_capture_closed`: `Connected`, `Registered{false}`, `RunOpened`, with the mic
+    unmuted, gives `capture_open == false`.
+  - `unregistering_closes_capture`: an open capture, then `Registered{false}`, gives `capture_open == false`.
+  - `capture_changed_open_is_refused_when_muted_latched_paused_or_without_a_run`: four cases, all closed.
+  - `every_sequence_of_five_events_keeps_check`:
+    - The alphabet is the 10 events `Connected`, `Disconnected`, `Registered{true}`, `Registered{false}`,
+      `RunOpened`, `RunClosed`, `CaptureChanged{true}`, `CaptureChanged{false}`, `MicMuteObserved{true}` and
+      `MicMuteObserved{false}`, all on generation 1.
+    - Every sequence up to length 5 is tried, 111,110 in all.
+    - After each event, `check` returns `Ok`.
+- [ ] **Step 2: Run** `cargo test -p echo-sub-device` and expect FAIL on the first, second and fourth tests.
+- [ ] **Step 3: Implement.** Capture may be open only when
+  `run_open && link != Paused && !mic_muted && !mute_latched`:
+  - `RunOpened` sets capture to that rule;
+  - `Registered{false}` closes capture;
+  - `CaptureChanged{open: true}` applies only if the rule holds.
+- [ ] **Step 4: Run** `cargo test -p echo-sub-device -p echo-bridge device` and expect PASS.
+- [ ] **Step 5: Commit** `fix(device): capture never opens while paused, muted or without a run`.
+
+### Task 22: Remote capture never leaks a device run (survey bug 2)
+
+**Files:**
+
+- Modify: `echo-bridge/src/bridge_voice/recovery/remote_admission.rs` (`capture`).
+- Test: `echo-bridge/src/bridge_voice/recovery/tests/`.
+
+**Interfaces:** none change.
+
+- [ ] **Step 1: Write the failing tests** (paused clock, scripted link):
+  - `remote_capture_admitted_at_the_deadline_is_read_and_ended`:
+    - The link queues `RunOpened` for the request 1 ms before the deadline.
+    - The test advances the clock to the deadline before the loop polls `events`.
+    - Expected: the capture is `Matched`, or the outcome is a refusal with exactly 1 `end_run`.
+    - Expected either way: the scripted device has 0 open runs.
+  - `refused_capture_never_leaves_a_device_run_open`: cover lease change, gate, `ending`, and deadline. In each, a
+    queued `RunOpened` gives exactly 1 `end_run`.
+- [ ] **Step 2: Run** `cargo test -p echo-bridge remote_capture` and expect FAIL.
+- [ ] **Step 3: Implement.** Before any `break` and before the deadline branch decides, drain the events already
+  queued, using `try_recv` through `capture_event`. A match found by that drain is handled like one from
+  `events.recv()`. The `end_run` after the loop then covers every refusal.
+- [ ] **Step 4: Run** `cargo test -p echo-bridge remote` and the `echo-wyoming` remote-capture tests. Expect PASS.
+- [ ] **Step 5: Commit** `fix(voice): a remote capture admitted at the deadline is read or ended`.
+
+### Task 23: Delegation: a cancelled request always frees the slot (survey bug 3)
+
+**Files:**
+
+- Modify:
+  - `echo-core-api/src/delegation.rs`: `PendingTool` gains `turn: String` and `cancelled_at: Option<Duration>`,
+    on the reducer clock.
+  - `echo-sub-delegation/src/lib.rs`: `cancel`, `finish`, `settle` and `next_deadline`.
+- Test: `echo-sub-delegation/src/tests.rs`.
+
+**Interfaces:** `next_deadline` returns `cancelled_at + INTERRUPT_GRACE` (2 s) for a cancelled pending request.
+
+- [ ] **Step 1: Write the failing tests** (`PausedClock`):
+  - `cancelled_request_without_settle_frees_the_slot_after_grace`:
+    - Dispatch, then cancel, then `advance(2 s)` and tick.
+    - `pending` is `None`, and the request is answered once with the reply a cancelled `Settled` gets today.
+    - A new `ToolRequested` is accepted.
+  - `late_settle_after_the_turn_finished_is_not_answered_in_the_next_turn`: dispatch in turn A, finish A, start B,
+    then `Settled` for A's request. Nothing is emitted into B, and `pending` is `None`.
+  - `settle_after_the_grace_expired_is_ignored`: gives 0 commands.
+- [ ] **Step 2: Run** `cargo test -p echo-sub-delegation` and expect FAIL.
+- [ ] **Step 3: Implement.**
+  - `cancel` records `cancelled_at`.
+  - The tick past the grace answers and clears the request.
+  - `finish(turn)` with a pending request from that turn cancels it if it is not already cancelled. `Cancel` is
+    still issued at most once.
+  - `settle` ignores a request whose `turn` is not the current turn.
+- [ ] **Step 4: Run** `cargo test -p echo-sub-delegation -p echo-bridge delegation` and expect PASS.
+- [ ] **Step 5: Commit** `fix(delegation): a cancelled tool request frees its slot and never answers a later turn`.
+
+### Task 24: Connections: one attempt per server (survey bug 4)
+
+Coordinator's call: a second "connect Notion" while a Notion login is pending reuses that attempt and shows its
+screen again. It does not start a second login. That way no stale completion can settle a newer attempt.
+
+**Files:**
+
+- Modify: `echo-bridge/src/bridge_connections/login.rs` and `owner.rs`.
+- Test: `echo-bridge/src/bridge_connections/tests/connect.rs`.
+
+**Interfaces:** the connect tool's result is unchanged. A repeat returns the pending attempt's status.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `connecting_the_same_server_twice_keeps_one_attempt`: two connects for `notion` give 1 `oauthLogin` request
+    to the fake app server.
+  - `one_completion_gives_one_login_row`: after the two connects, one completion gives exactly 1
+    `connection.login` row.
+  - `second_connect_cancels_the_first` still passes for different names.
+- [ ] **Step 2: Run** `cargo test -p echo-bridge connect` and expect FAIL.
+- [ ] **Step 3: Implement.** In the connect path, an existing `pending` with the same `name` is re-shown and
+  returned. `login_completed` is unchanged.
+- [ ] **Step 4: Run** `cargo test -p echo-bridge connections` and expect PASS.
+- [ ] **Step 5: Commit** `fix(connections): connecting a server twice reuses its pending login`.
+
+### Task 25: `World::check` everywhere, and exhaustive reducer tests
+
+**Files:**
+
+- Modify:
+  - `echo-bridge/src/bridge_voice/controls/world/mod.rs`: `check` runs after every applied event when
+    `cfg(debug_assertions)` or a witness is attached. It records the first violation, exposed as
+    `Controller::violation() -> Option<Broken>`.
+  - The shared bridge test fixture that builds the World controller: asserts `violation() == None` when it drops.
+- Test (each `every_sequence_up_to_n_keeps_check`, with n chosen to stay under 200,000 sequences):
+  - `echo-sub-pacer/src/tests.rs`: `InputOpened`, `PcmPushed`, `Played`, `InputFinished`, `Cut`.
+  - `echo-sub-call/src/tests.rs` and `uplink/tests.rs`: setup stages, `PeerConnected`, `ClosePeer`, `PeerClosed`,
+    `Writable`, `Result{Ok, Full, Failed}`, eviction.
+  - `echo-sub-trace/src/tests.rs`: rows, `TraceFlushed` with a matching and a mismatched `through`, ticks.
+  - `echo-sub-portos/src/tests.rs` and `echo-sub-tools/src/tests.rs`: their event enums at bound 2.
+
+  Each exhaustive test also asserts one liveness rule: from every reached state, a short fixed suffix of events
+  returns the reducer to an idle state. Examples: `PeerClosed` leaves Closing, and a matching flush clears
+  `in_flight`.
+
+- [ ] **Step 1: Write** the fixture assertion and the exhaustive tests.
+- [ ] **Step 2: Run** `cargo test -p echo-sub-pacer -p echo-sub-call -p echo-sub-trace -p echo-sub-portos
+  -p echo-sub-tools -p echo-bridge`.
+  - Every failure is a finding. Fix it in the lane or report it, per Global Constraints.
+  - Expect the survey's suspicions to show up here: call Closing, the uplink eviction stall, and trace `in_flight`.
+- [ ] **Step 3: Run again.** Expect PASS, or a report listing each shortest failing sequence that the lane did
+  not fix.
+- [ ] **Step 4: Commit** `test(world): run every reducer's check in debug and in all bridge tests`.
+
+### Task 26: TLC on CI and the wakes spec (coordinator)
+
+**Files:**
+
+- Create:
+  - `specs/tla/README.md`: how to run TLC, the spec-to-code map, and the scenario list for trace validation.
+  - `specs/tla/Wakes.tla`, `Wakes.cfg` and `Wakes_mutant.cfg`.
+  - `.github/workflows/tla.yml`: hosted, path-filtered, Java 21 plus `tla2tools.jar`.
+- Modify:
+  - `docs/design/2026-12-09-wakes-loops-media-bus.md` section 4.10, with anything TLC finds;
+  - `docs/README.md`: a link to `specs/tla/README.md`.
+
+**The model.** It follows the state diagram above:
+
+- **Variables:**
+  - `state` ∈ {Idle, Active, Parked};
+  - `callOpen`;
+  - `wakes`: each wake has `kind` ∈ {timer, loop, watch}, `durable`, `armed`, `cancelled` and `fired`;
+  - `parkedFor` and `clock`, both bounded at 4.
+- **Constant:** `ParkedCamera` ∈ {TRUE, FALSE}. Both values are checked, which covers the open owner question.
+- **Actions:**
+  - `WakeWord`, `StartSession`, `TimerDue`, `LoopTick`, `WatchFires`;
+  - `GoIdle`, `Park`, `Cancel`, `EndSession`, `ParkCap`;
+  - `InjectWhileActive`, `Tick`.
+- **Safety:**
+  - `AtMostOneCall`;
+  - `ActiveIffCallOpen`;
+  - `ParkedHoldsOnlyWatches`;
+  - `CancelledNeverFires`;
+  - `DueTimerFiresOnce`;
+  - `InjectNeverOpensASecondCall`;
+  - `CameraWhileParkedOnlyIfAllowed`.
+- **Liveness**, with weak fairness on `Tick`, `ParkCap` and `TimerDue`:
+  - `Parked ~> (Active \/ Idle)`;
+  - `[](armed durable timer ~> fired \/ cancelled)`.
+- **Mutant:** the mutant config lets `WatchFires` open a call while one is already open.
+
+- [ ] **Step 1: Write** the spec, both configs, and the workflow.
+- [ ] **Step 2: Run** `java -cp tla2tools.jar tlc2.TLC -workers auto -config Wakes.cfg Wakes.tla`. Expect
+  `Model checking completed. No error has been found.`
+- [ ] **Step 3: Run** the same command with `Wakes_mutant.cfg`. Expect `Invariant AtMostOneCall is violated.`
+- [ ] **Step 4:** Fold any real finding into spec section 4.10 before Task 18 starts.
+- [ ] **Step 5: Commit** `spec(tla): model-check wakes and parked sessions`.
+
+### Task 27: The remote admission spec, with trace validation
+
+**Files:**
+
+- Create:
+  - `specs/tla/Admission.tla`, `Admission.cfg` and `Admission_mutant.cfg`;
+  - `specs/tla/trace/admission.py`: reads an echo-lab trace and writes a TLA+ behaviour file. Python 3.12, standard
+    library only.
+- Modify: `specs/tla/README.md` (map and scenarios).
+
+**The model:**
+
+- **Processes:** Port OS start and end jobs (2 each), the voice task, the Wyoming router, the device, and a clock.
+- **Windows:** text 8, mic 2.5, capture 2, screen 12 and end 1, in half-second ticks.
+- **Constant:** `BiasedDeadline`. TRUE models the loop before Task 22, FALSE the loop after it.
+- **Safety:**
+  - `AtMostOneActiveSession`;
+  - `EveryStartGetsOneReply`;
+  - `NoLeakedRun`;
+  - `OneRunPerCaptureWindow`;
+  - `BusyOrDeliveredInWindow`.
+- **Liveness:** `Admitted ~> EndedOnce`.
+
+- [ ] **Step 1: Write** the spec. `Admission_mutant.cfg` sets `BiasedDeadline = TRUE`.
+- [ ] **Step 2: Run** TLC on `Admission.cfg` (expect no error), then on the mutant (expect `NoLeakedRun`
+  violated). This confirms survey bug 2 and that Task 22 fixes it.
+- [ ] **Step 3: Trace validation.** For every echo-lab scenario that issues `start-session` or `end-session`
+  (listed in the README), run it with `--driver sim`, convert the trace, and check it with TLC. Expect every
+  behaviour to be allowed.
+- [ ] **Step 4: Commit** `spec(tla): remote admission, with trace validation`.
+
+### Task 28: The reply, cut and speaker spec
+
+**Files:**
+
+- Create: `specs/tla/Reply.tla`, `Reply.cfg` and `Reply_mutant.cfg`.
+- Modify: `specs/tla/README.md`.
+
+**The model:**
+
+- **Processes:** the Realtime call (speech, reply start, audio, reply end), the device (`Played`, `CaptureEnded`),
+  the earcon, the pacer, and timers (barge window, quiet, hand-back grace).
+- **State:** the `Run` phase, `cut_receipts`, `Receipt`, `Floor{spent, turn}`, the pacer queue depth (0 to 2), and
+  the speaker owner.
+- **Safety:**
+  - `OneCutPerUserTurn`;
+  - `DelayedReceiptNeverCompletesReplacement`;
+  - `NoAudioQueuedWhileRefusing`;
+  - `OneSpeakerOwner`;
+  - `EveryPlayOneOutcome`;
+  - `ClosedImpliesMicFinished`.
+- **Liveness:** `Run ~> Closed`.
+
+- [ ] **Step 1: Write** the spec. The mutant lets `CutSettled` be applied while Listening (survey suspicion 6).
+- [ ] **Step 2: Run** TLC on both configs. The base config may also fail. If it does, add a failing Rust test in
+  `echo-sub-session` that replays the counterexample, then stop and report: the fix is its own task.
+- [ ] **Step 3: Commit** `spec(tla): reply, cut and speaker ownership`.
+
+### Later: delegation and camera specs
+
+Survey specs 3 (delegation hand-off) and 4 (shutter, stream and vision) follow the pattern of Tasks 27 and 28. Write
+each when that code next changes.
+
 ## Order and lanes
 
 | Lane | Task | Depends on | Owner |
@@ -1039,18 +1353,28 @@ plan it once Tasks 9 and 14 have landed.
 | el-imagegen | 11 | 10 | factory |
 | el-upload | 12 | 10 | factory |
 | el-self-view | 13 | 2, 9 | factory |
-| el-wake-park | 18 | 7 | factory |
+| el-wake-park | 18 | 7, 26 | factory |
 | el-wake-presence | 19 | 9, 18 (follow steps 2–3 for faces) | factory |
 | el-wake-reminders | 20 | 1, 5 | factory |
 | el-mic-tap | 14 | 7, 9 | factory |
 | el-wake-docs | 15 | 3 to 14, 18 to 20 | factory |
 | — | 16 | all | coordinator |
+| el-sm-device | 21 | none | factory |
+| el-sm-remote-capture | 22 | none | factory |
+| el-sm-delegation | 23 | none | factory |
+| el-sm-connect | 24 | none | factory |
+| el-sm-world-check | 25 | 21 | factory |
+| — | 26 | none | coordinator (CI workflow, first spec) |
+| el-tla-admission | 27 | 22, 26 | factory |
+| el-tla-reply | 28 | 25, 26 | factory |
 
-**Running in parallel.** Three chains can build at the same time, and land on main one PR at a time:
+**Running in parallel.** Four chains can build at the same time, and land on main one PR at a time:
 
 - 3 → 5 → 6 → 7 → 18 → 19 (19 also needs 9), with 20 after 5;
 - 8;
-- 9 → 10 → 11/12/13.
+- 9 → 10 → 11/12/13;
+- Part 2: 21 → 25 → 28, and 22, 23, 24 at any time, and 26 → 27. Part 2 lands first: Tasks 21 to 24 are fixes to
+  code that is live on the Echo today, and Task 26 feeds Task 18.
 
 **Shared files.** Tasks 3, 5, 6, 7, 8 and 11 all add controls to the sim provider
 (`echo-lab/src/lab_run/sim/session/provider.rs`). Tasks 5, 6, 7, 12 and 19 touch `voice_tools.rs` and `catalog.rs`.

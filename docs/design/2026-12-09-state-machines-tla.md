@@ -32,7 +32,7 @@ and the camera, install and peripheral code. Paths are relative to `crates/`.
 production sends that exact sequence is not proven. Everything else is a suspicion from reading.
 
 | # | Where | Finding | Status |
-|---|-------|---------|--------|
+| --- | --- | --- | --- |
 | 1 | `echo-core-api/src/device.rs:73-120` | The order `Connected` → `Registered{false}` (link Paused) → `RunOpened` with the mic unmuted sets `capture_open = true` while Paused. `echo-sub-device`'s own `check` (`lib.rs:24-43`) rejects that state. `Registered{false}` doesn't close capture, and `CaptureChanged{open}` is applied unconditionally, so it can open capture while muted or with no run. | Confirmed |
 | 2 | `echo-bridge/src/bridge_voice/recovery/remote_admission.rs:182-215` | The router admits a remote capture while `now < deadline` (`echo-wyoming/src/wyoming_route.rs:48-62`). The bridge's `capture()` loop is `biased`, with `sleep_until(deadline)` above `events.recv()`. An admitted `RunOpened` still queued at the deadline is never read: `matched` stays `None`, `end_run` is skipped, and the device run stays open until the device ends it. | Confirmed |
 | 3 | `echo-sub-delegation/src/lib.rs:116-155` | `cancel()` marks the pending request cancelled but leaves it pending, and `request()` refuses while anything is pending. If `Settled` never comes, every later tool request is refused, and World has no deadline for it (`next_deadline` is `None`). `finish()` also clears the turn without clearing `pending`, so a late `Settled` may answer inside the next turn. | Confirmed (liveness gap) |
@@ -141,7 +141,7 @@ wherever the transport allows. Counts are bounded at 2 or 3. All five fit TLC on
 ## Rust tests instead of specs
 
 | Machine | Test |
-|---------|------|
+| --- | --- |
 | Device link (`echo-core-api/src/device.rs`) | Exhaustive: every sequence of ≤ 5 `DeviceEvent`s, calling `check` after each. Finds bug 1. |
 | Pacer input × queue, uplink backlog, trace `in_flight`, Port OS grants, tools effect table | The same exhaustive pattern, or a proptest, with each reducer's `check` as the oracle. |
 | Call lifecycle (`echo-sub-call`) | Exhaustive over setup stages, plus a bridge test that drops `peer.close()` mid-await (suspicion 7). |
@@ -171,12 +171,15 @@ The setup cost is a tool decision:
 - `loom` is already a dev dependency (ADR 0012), but it explores thread interleavings, not protocol states between
   actors. It doesn't replace these specs.
 
-## Recommended order
+## Plan
 
-1. **Fix bugs 1 to 4.** Each is small, and each gets a failing test first.
-2. **Turn on `World::check` in debug builds and all bridge tests**, and add the exhaustive reducer tests from the
-   table above.
-3. **Write spec 5 (wakes and park)** while the plan is still unbuilt, and fix item 14 in that plan.
-4. **Write spec 1 (admission)**, then spec 2 (reply and cut), each with trace validation against the matching
-   echo-lab scenarios.
-5. **Write specs 3 and 4** as the delegation and camera code next changes.
+This survey is merged into [the wakes, loops and media bus plan](../superpowers/plans/2026-12-09-wakes-loops-media-bus.md),
+Part 2:
+
+- **Tasks 21 to 24** fix bugs 1 to 4, each with a failing test first.
+- **Task 25** runs `World::check` in debug builds and all bridge tests, and adds the exhaustive reducer tests.
+- **Task 5** fixes item 14, the ticker.
+- **Task 26** sets up TLC on CI and writes spec 5 (wakes and park) before Task 18.
+- **Tasks 27 and 28** write specs 1 and 2, with trace validation.
+
+Specs 3 and 4 wait until the delegation and camera code next changes.
