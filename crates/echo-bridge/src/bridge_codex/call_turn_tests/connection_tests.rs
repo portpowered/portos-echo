@@ -306,7 +306,7 @@ async fn realtime_protocol_starts_v2_with_the_configured_model_and_voice() {
             "audioInput":{
                 "turn_detection":{"type":"server_vad","threshold":0.5,"silence_duration_ms":500,
                     "create_response":true,"interrupt_response":true},
-                "noise_reduction":{"type":"far_field"}
+                "noise_reduction":{"type":"near_field"}
             }
         })
     );

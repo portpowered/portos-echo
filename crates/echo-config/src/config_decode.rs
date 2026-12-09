@@ -195,7 +195,12 @@ fn live(value: Value<'_>) -> Result<LiveConfig, ConfigError> {
         realtime_effort: f
             .optional("realtime_effort")?
             .unwrap_or_else(|| crate::REALTIME_EFFORT.into()),
-        realtime_turn: crate::config_codex::decode_realtime_turn(&mut f)?,
+        realtime_turn: crate::config_codex::realtime_turn(
+            f.optional("realtime_vad")?,
+            f.optional("realtime_vad_threshold")?,
+            f.optional("realtime_vad_eagerness")?,
+            f.optional("realtime_noise_reduction")?,
+        )?,
     };
     f.finish()?;
     Ok(result)

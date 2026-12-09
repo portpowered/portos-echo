@@ -3,7 +3,7 @@
 //! judges when the user starts speaking, and its speech start is what cuts a
 //! reply (barge-in), so these decide whether speech over the Echo's own voice
 //! is heard. `live` ignores them.
-use crate::{ConfigError, config_decode::Fields};
+use crate::ConfigError;
 
 /// `server_vad`'s activation threshold when `live.realtime_vad_threshold` is
 /// absent, in hundredths.
@@ -48,7 +48,7 @@ impl VadEagerness {
 pub enum NoiseReduction {
     /// For a close microphone, such as a headset.
     NearField,
-    /// For a microphone across the room, such as the Echo's.
+    /// For a microphone across the room.
     FarField,
     Off,
 }
@@ -72,33 +72,38 @@ pub struct RealtimeTurn {
     pub noise_reduction: NoiseReduction,
 }
 
+/// What Codex sent before these were settable. Over the Echo's own voice,
+/// `far_field`, a lower threshold, `semantic_vad` and no noise reduction
+/// heard quiet speech no better (`docs/program/baselines.md`).
 impl Default for RealtimeTurn {
     fn default() -> Self {
         Self {
             vad: RealtimeVad::Server {
                 threshold: REALTIME_VAD_THRESHOLD,
             },
-            noise_reduction: NoiseReduction::FarField,
+            noise_reduction: NoiseReduction::NearField,
         }
     }
 }
 
+/// `live.realtime_vad`.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum VadKind {
+pub(crate) enum VadKind {
     ServerVad,
     SemanticVad,
 }
 
 /// `live.realtime_vad`, `realtime_vad_threshold` (`server_vad`, 0 to 1),
-/// `realtime_vad_eagerness` (`semantic_vad`) and `realtime_noise_reduction`.
-pub(crate) fn decode(f: &mut Fields<'_>) -> Result<RealtimeTurn, ConfigError> {
-    let kind: Option<VadKind> = f.optional("realtime_vad")?;
-    let threshold: Option<f64> = f.optional("realtime_vad_threshold")?;
-    let eagerness: Option<VadEagerness> = f.optional("realtime_vad_eagerness")?;
-    let noise_reduction = f
-        .optional("realtime_noise_reduction")?
-        .unwrap_or(RealtimeTurn::default().noise_reduction);
+/// `realtime_vad_eagerness` (`semantic_vad`) and `realtime_noise_reduction`,
+/// as `config_decode` reads them.
+pub(crate) fn realtime_turn(
+    kind: Option<VadKind>,
+    threshold: Option<f64>,
+    eagerness: Option<VadEagerness>,
+    noise_reduction: Option<NoiseReduction>,
+) -> Result<RealtimeTurn, ConfigError> {
+    let noise_reduction = noise_reduction.unwrap_or(RealtimeTurn::default().noise_reduction);
     let vad = match (kind.unwrap_or(VadKind::ServerVad), threshold, eagerness) {
         (VadKind::ServerVad, _, Some(_)) => {
             return Err(ConfigError::new(
@@ -146,10 +151,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_server_vad_at_half_with_far_field_noise_reduction() {
+    fn defaults_to_server_vad_at_half_with_near_field_noise_reduction() {
         let expected = RealtimeTurn {
             vad: RealtimeVad::Server { threshold: 50 },
-            noise_reduction: NoiseReduction::FarField,
+            noise_reduction: NoiseReduction::NearField,
         };
         assert_eq!(turn(""), Ok(expected));
     }
