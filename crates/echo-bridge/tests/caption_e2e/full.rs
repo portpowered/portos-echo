@@ -1,5 +1,7 @@
-//! A page that stops reading: its queue fills, captions are dropped and
-//! counted, and every screen frame still arrives in order.
+//! A page that stops reading: captions it cannot take are dropped and
+//! counted, and every screen frame still arrives in order. The transcript
+//! runs minutes ahead of its audio: events past the strip's queue cap are
+//! skipped and counted.
 use super::*;
 use echo_screen_contract::UiState;
 
@@ -86,22 +88,23 @@ async fn full() {
     counted(&rows[0], captions.len(), frames.len());
 }
 
-/// The stalled page lost captions, and the row has the reply's counts. The
-/// row's `dropped` counts captions no screen took; the page reading beside
-/// the stalled one takes most of them, so how many is a matter of scheduling
-/// and only its bound is checked.
+/// The row has the reply's counts. Its `dropped` counts captions no screen
+/// took; the page reading beside the stalled one takes most of them, so how
+/// many is a matter of scheduling and only its bound is checked. Each event
+/// shows for its reading time: most of the flood is past the queue cap.
 fn counted(row: &Value, read: usize, frames: usize) {
     let total = u64::try_from(BATCHES * PER_BATCH).unwrap();
     let dropped = row["dropped"].as_u64().unwrap();
     writeln!(
         std::io::stdout(),
-        "CAPTIONS full queue: lines={} caption_events_read={read} dropped={dropped} frames={frames} row={row}",
-        row["lines"],
+        "CAPTIONS full queue: lines={} skipped={} caption_events_read={read} dropped={dropped} frames={frames} row={row}",
+        row["lines"], row["skipped"],
     )
     .unwrap();
     assert!(read < BATCHES * PER_BATCH && dropped <= total);
-    let counts = (row["lines"].as_u64(), row["pieces"].as_u64());
-    assert_eq!(counts, (Some(total), Some(total + 1)));
+    let (lines, skipped) = (row["lines"].as_u64().unwrap(), row["skipped"].as_u64().unwrap());
+    assert!(lines > 0 && lines < total && skipped > 0, "{row}");
+    assert_eq!(row["pieces"].as_u64(), Some(total + 1));
     let flags = (row["taken"].clone(), row["lang"].clone(), row["annotated"].clone());
     assert_eq!(flags, (json!(true), json!(["und"]), json!(0)));
 }

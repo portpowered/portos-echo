@@ -133,15 +133,47 @@ test("captions page: the strip rises above the home clock and hides under Settin
         `strip ${JSON.stringify(boxes)}`,
     );
     assert.ok(boxes.strip.left >= 0 && boxes.strip.right <= 960);
-    // A long sentence keeps its newest words in at most two text lines.
-    const lineHeight = await page
-        .locator(".caption-strip")
-        .evaluate((node) => parseFloat(getComputedStyle(node).lineHeight));
-    assert.ok(boxes.strip.height <= 2 * lineHeight + 16 + 1, "two lines");
+    // A caption longer than two lines at the smallest size grows the strip
+    // upwards: every word shows.
+    const fitted = await fitting(page);
+    assert.equal(fitted.size, 20);
+    assert.ok(fitted.whole && fitted.lines > 2, JSON.stringify(fitted));
     await page.evaluate(() => {
         document.querySelector(".screen-presentation").hidden = true;
     });
     assert.equal(await page.locator(".caption-strip").isVisible(), false);
+});
+
+// The one caption's size, its text lines, and whether all of it shows.
+const fitting = (page) =>
+    page.evaluate(() => {
+        const strip = document.querySelector(".caption-strip");
+        const line = strip.lastElementChild;
+        const style = getComputedStyle(strip);
+        return {
+            size: parseFloat(style.fontSize),
+            lines: Math.round(line.offsetHeight / parseFloat(style.lineHeight)),
+            whole:
+                line.offsetTop >= 0 &&
+                line.offsetTop + line.offsetHeight <= strip.clientHeight,
+        };
+    });
+
+test("captions page: a caption too long for two lines is set smaller, never clipped", async (t) => {
+    const page = await pageFor(t, undefined, false, undefined, {
+        viewport: { width: 640, height: 600 },
+    });
+    // Two lines of 42 characters, the most one event holds.
+    const words =
+        "The keeper climbed the long spiral stairs, and he lit the lamp before the ships came";
+    await caption(page, line(0, [text(words)]));
+    const fitted = await fitting(page);
+    assert.ok(fitted.size < 30 && fitted.size >= 20, JSON.stringify(fitted));
+    assert.ok(fitted.whole && fitted.lines <= 2, JSON.stringify(fitted));
+    // The next caption starts again at the strip's own size.
+    await caption(page, event({ kind: "clear" }));
+    await caption(page, line(1, [text("Short.")]));
+    assert.equal((await fitting(page)).size, 30);
 });
 
 test("captions page: a reopened stream drops what showed", async (t) => {

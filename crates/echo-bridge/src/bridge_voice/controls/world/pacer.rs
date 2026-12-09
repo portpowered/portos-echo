@@ -124,11 +124,11 @@ impl PacerPort {
 
 /// What captions learn from a pacer input: hand-offs, discarded queues and reply ends.
 fn caption_mark(event: &PacerEvent) -> Option<Mark> {
-    use crate::bridge_runtime::bridge_screen::caption_strip::Reason;
+    use crate::bridge_runtime::bridge_screen::caption_strip::Reset;
     match event {
         PacerEvent::FrameHanded { .. } => Some(Mark::Handed),
-        PacerEvent::Cut => Some(Mark::Reset(Reason::Cut)),
-        PacerEvent::RemoteEnd | PacerEvent::RunOpened { .. } => Some(Mark::Reset(Reason::End)),
+        PacerEvent::Cut => Some(Mark::Reset(Reset::Cut)),
+        PacerEvent::RemoteEnd | PacerEvent::RunOpened { .. } => Some(Mark::Reset(Reset::End)),
         PacerEvent::ReplySettled => Some(Mark::Settled),
         _ => None,
     }
@@ -137,7 +137,7 @@ fn caption_mark(event: &PacerEvent) -> Option<Mark> {
 impl Drop for PacerPort {
     fn drop(&mut self) {
         self.dispatch(&mut PacerEvent::RunClosed);
-        let end = Mark::Reset(crate::bridge_runtime::bridge_screen::caption_strip::Reason::End);
+        let end = Mark::Reset(crate::bridge_runtime::bridge_screen::caption_strip::Reset::End);
         captions::mark(self.read(State::position), end);
     }
 }

@@ -175,10 +175,11 @@ fn replies(rows: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-const ROW_KEYS: [&str; 8] = [
+const ROW_KEYS: [&str; 9] = [
     "lines",
     "pieces",
     "dropped",
+    "skipped",
     "annotated",
     "lang",
     "lead_ms",
@@ -186,10 +187,11 @@ const ROW_KEYS: [&str; 8] = [
     "cleared",
 ];
 
-/// A reply row's counts: lines, pieces, dropped, and what cleared it.
+/// A reply row's counts: lines, pieces, dropped, and what cleared it. No
+/// event was passed over.
 fn row_is(row: &Value, lines: u64, pieces: u64, dropped: u64, cleared: &[&str]) {
-    let expected = json!({"lines": lines, "pieces": pieces, "dropped": dropped, "annotated": 0,
-        "lang": ["und"], "taken": true, "cleared": cleared});
+    let expected = json!({"lines": lines, "pieces": pieces, "dropped": dropped, "skipped": 0,
+        "annotated": 0, "lang": ["und"], "taken": true, "cleared": cleared});
     let mut row = row.clone();
     row.as_object_mut().unwrap().remove("lead_ms");
     assert_eq!(row, expected);

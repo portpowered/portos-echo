@@ -75,10 +75,16 @@ impl Browser {
         }
     }
 
-    /// Wait until the strip has emptied `count` times.
+    /// Wait until the strip has emptied `count` times, not counting an
+    /// event replacing the one before.
     pub(super) async fn emptied(&self, count: usize) {
-        self.wait(|seen| seen.shown.iter().filter(|change| change.lines.is_empty()).count() >= count)
-            .await;
+        self.wait(|seen| {
+            let changes = steady(&seen.shown);
+            let settled = seen.shown.last().is_some_and(|last| last.at.elapsed() >= REPLACED);
+            let empties = changes.iter().filter(|change| change.lines.is_empty()).count();
+            settled && empties >= count
+        })
+        .await;
     }
 
     /// Write `web/screen/test-results/e2e-captions/<name>.png`.
@@ -142,10 +148,31 @@ fn wall_ms() -> i64 {
     i64::try_from(since.as_millis()).unwrap()
 }
 
-/// The strip never held more than two lines, nor any of `words`.
+/// How soon after the strip empties a new event may show and count as
+/// replacing the one before: the bridge sends a clear and the next line for
+/// the same moment, and the page may apply them in two turns.
+const REPLACED: Duration = Duration::from_millis(50);
+
+/// The strip's changes without the instant it was empty between one event
+/// and the next.
+pub(super) fn steady(shown: &[Shown]) -> Vec<Shown> {
+    let replaced = |index: usize| {
+        let (change, next) = (&shown[index], shown.get(index + 1));
+        change.lines.is_empty()
+            && next
+                .is_some_and(|next| !next.lines.is_empty() && next.at.saturating_duration_since(change.at) < REPLACED)
+    };
+    (0..shown.len())
+        .filter(|index| !replaced(*index))
+        .map(|index| shown[index].clone())
+        .collect()
+}
+
+/// The strip held at most one event, of two lines, at a time, and none of
+/// `words`.
 pub(super) fn bounded(shown: &[Shown], words: &[&str]) {
     for change in shown {
-        assert!(change.lines.len() <= 2, "the strip held {} lines", change.lines.len());
+        assert!(change.lines.len() <= 1, "the strip held {} events", change.lines.len());
         assert_eq!(change.ruby.len(), change.lines.len(), "one reading list per line");
         for word in words {
             assert!(
@@ -156,22 +183,10 @@ pub(super) fn bounded(shown: &[Shown], words: &[&str]) {
     }
 }
 
-/// Each complete line the strip showed, once, in the order it was completed.
-pub(super) fn completed(shown: &[Shown], sentences: &[String]) -> Vec<String> {
-    let mut seen: Vec<String> = Vec::new();
-    for change in shown {
-        for line in &change.lines {
-            if sentences.contains(line) && !seen.contains(line) {
-                seen.push(line.clone());
-            }
-        }
-    }
-    seen
-}
-
-/// When the strip first emptied after `from`.
+/// When the strip first emptied after `from`. An event replaced by the next
+/// is not an emptying.
 pub(super) fn emptied(shown: &[Shown], from: Instant) -> Instant {
-    shown
+    steady(shown)
         .iter()
         .find(|change| change.at >= from && change.lines.is_empty())
         .expect("the strip emptied")
