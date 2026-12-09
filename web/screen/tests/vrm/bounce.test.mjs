@@ -65,7 +65,7 @@ test("bounce: a hop is bounded, settles and looks the same at 10 or 30 fps", () 
     assert.deepEqual(at(30), fast);
 });
 
-test("bounce: speaking bobs her with the syllables; idle stays small", () => {
+test("bounce: speaking bobs her gently with the syllables; idle stays small", () => {
     // A syllable every 200 ms: the mouth opens to 0.8 and closes.
     const voice = (t) => ({
         state: "speaking",
@@ -78,11 +78,37 @@ test("bounce: speaking bobs her with the syllables; idle stays small", () => {
         breath: 1,
         depth: 1,
     }));
-    assert.ok(peak(talking, "lift") > 0.008);
-    assert.ok(peak(talking, "nod") > 0.005);
-    assert.ok(peak(talking, "lift") > 1.5 * peak(idle, "lift"));
+    // Owner 2026-12-08, "way too bouncy": about 0.005 torso and 0.3 degrees
+    // of nod, where the first cut bobbed 0.014 and nodded 0.7.
+    assert.ok(peak(talking, "lift") > 0.003 && peak(talking, "lift") < 0.0065);
+    assert.ok(peak(talking, "nod") > 0.003 && peak(talking, "nod") < 0.007);
+    assert.ok(peak(talking, "tilt") < 0.02);
     assert.ok(peak(idle, "lift") < 0.01 && peak(idle, "lift") > 0);
     assert.ok(peak(idle, "tilt") < 0.02 && peak(idle, "squash") === 0);
+});
+
+test("bounce: syllables kick at most every 250 ms, emphasis tilts every 1.5 s", () => {
+    const b = new Bounce(2);
+    let now = 0;
+    const kicks = { bob: [], tilt: [] };
+    for (const name of ["bob", "tilt"]) {
+        const spring = b[name];
+        const kick = spring.kick.bind(spring);
+        spring.kick = (dv) => {
+            kicks[name].push(now);
+            kick(dv);
+        };
+    }
+    // Wide syllables every 100 ms for 20 s: more than either rule allows.
+    run(b, 30, 0, 20000, (t) => {
+        now = t;
+        return { state: "speaking", open: t % 100 < 50 ? 0.9 : 0, energy: 1 };
+    });
+    const gaps = (times) => times.slice(1).map((t, i) => t - times[i]);
+    assert.ok(kicks.bob.length > 40);
+    assert.ok(Math.min(...gaps(kicks.bob)) >= BOUNCE.syllableGapMs);
+    assert.ok(kicks.tilt.length >= 4);
+    assert.ok(Math.min(...gaps(kicks.tilt)) >= BOUNCE.tiltGapMs);
 });
 
 test("bounce: listening leans her in, then she settles back", () => {

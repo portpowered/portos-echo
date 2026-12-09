@@ -72,15 +72,20 @@ export interface Drive {
 // Amplitudes in torso lengths (lift) and rad; kicks in units per second.
 export const BOUNCE = {
     breathLift: 0.004,
-    talkLift: 0.006,
-    // A syllable's kick at full openness: a bob of about 0.012 torso.
-    syllable: 0.36,
-    syllableGapMs: 120,
+    // Owner 2026-12-08, "way too bouncy" while talking: the talk lift and
+    // the syllable bob are a third of their first size, the nod and the
+    // emphasis tilt half, and syllables and tilts come less often.
+    talkLift: 0.002,
+    // A syllable's kick at full openness: a bob of about 0.004 torso.
+    syllable: 0.12,
+    syllableGapMs: 250,
     // How far the mouth must open past its last low point to count.
     syllableRise: 0.3,
-    // A syllable dips the head about 0.8 degrees; an emphasis tilts it about 2.
-    nodKick: 0.5,
-    tiltKick: 0.6,
+    // A syllable dips the head about 0.4 degrees; an emphasis tilts it about
+    // 1, at most once every 1.5 s.
+    nodKick: 0.25,
+    tiltKick: 0.3,
+    tiltGapMs: 1500,
     // A hop's kick: about 0.025 torso high, after a 90 ms crouch.
     hop: 0.42,
     crouch: -0.012,
@@ -125,6 +130,7 @@ export class Bounce {
     private state: Pose = "idle";
     private trough = 0;
     private lastSyllable = -1e9;
+    private lastTilt = -1e9;
     private hop: { at: number; kick: number } | undefined;
     private giggleAt = Infinity;
     private nextIdleAt: number;
@@ -176,7 +182,12 @@ export class Bounce {
         this.bob.kick(BOUNCE.syllable * (0.4 + 0.6 * open));
         this.nod.kick(BOUNCE.nodKick * open);
         // Now and then an emphasis tilts the head, alternating sides.
-        if (open > 0.7 && this.rnd() < 0.3) {
+        if (
+            open > 0.7 &&
+            t - this.lastTilt >= BOUNCE.tiltGapMs &&
+            this.rnd() < 0.3
+        ) {
+            this.lastTilt = t;
             this.tiltSide = -this.tiltSide;
             this.tilt.kick(BOUNCE.tiltKick * this.tiltSide);
         }

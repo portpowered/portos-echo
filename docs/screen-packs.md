@@ -437,10 +437,13 @@ by 0.35 s at 30% of its size, and the breath lifts the chest, shoulders and the
 whole figure (0.004 torso). The bounce is a set of damped springs integrated in
 closed form, so it moves the same at 10, 20 or 30 frames a second. While she
 speaks, each syllable of the lip sync (the mouth opening 0.3 past its last low
-point, at most one per 120 ms) kicks a bob of about 0.012 torso and a nod of
-about 0.8°, and a wide-open syllable now and then tilts the head about 2°,
-alternating sides. Entering listening leans her in about 0.03 rad past the pose
-and back. Idle, a small bounce (about 0.004 torso) and a head tilt come every
+point, at most one per 250 ms) kicks a bob of about 0.004 torso and a nod of
+about 0.4°, the voice's loudness lifts her about 0.002 torso, and a wide-open
+syllable now and then tilts the head about 1°, alternating sides, at most once
+every 1.5 s. The owner found the first cut "way too bouncy" while she talks
+(2026-12-08): it bobbed three times and nodded and tilted twice as much, at
+up to one syllable per 120 ms. Entering listening leans her in about 0.03 rad
+past the pose and back. Idle, a small bounce (about 0.004 torso) and a head tilt come every
 2.5 to 5.5 s. A cheerful emote starts with a hop of about 0.025 torso, after a
 90 ms crouch, with at most 3% squash and 2% stretch about the hips: `happy`,
 `laughing` (then giggles every 280 ms), `surprised` (no crouch), `wave`,
