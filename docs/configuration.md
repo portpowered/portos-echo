@@ -658,8 +658,7 @@ applies at once, with no restart. Prompt editing is independent of these rows.
 | `camera.id` | Exact Android Camera2 ID, default `"0"`. Use a nonblank string without control characters. | restart / no |
 | `vision` | Optional table for the realtime call's camera view; see [camera vision stream](#camera-vision-stream). | see individual keys |
 | `vision.stream` | Boolean, default false. Sends sampled camera frames to the realtime call; a GPT-Live call ignores it. Settings **Camera vision** can set it. | restart / yes |
-| `vision.fps_speaking` | Frames per second while the user speaks, a float from 1/60 to 10, default 1.0. | restart / no |
-| `vision.fps_idle` | Frames per second otherwise, a float from 1/60 to 10, default 0.33. | restart / no |
+| `vision.fps` | Frames per second sent during a run, a float from 1/60 to 10, default 1.0. The retired `fps_speaking` and `fps_idle` load with a warning and are ignored. | restart / no |
 | `vision.keep_frames` | Frames kept in the conversation, integer 1–10, default 3; older frames are deleted. | restart / no |
 | `vision.max_frame_bytes` | Largest JPEG in bytes, integer 4096–262144, default 61440; the call's data-channel limit can lower it. | restart / no |
 | `connections` | Optional table for connection sign-ins (user MCP servers; see the [connections design](design/2026-12-02-mcp-connections.md)). Unknown keys are rejected. In `settings.toml` the same name is the `[[connections]]` list below, not this table. | restart / no |
@@ -843,17 +842,19 @@ holds the image in memory and the full request expires after three seconds.
 ### Camera vision stream
 
 With `stream = true`, a realtime voice call sees the camera continuously. The bridge asks the screen app for a
-repeating capture once the call's data channel opens and sends the newest frame as a user `input_image` item:
-`fps_speaking` frames per second while the user speaks and `fps_idle` otherwise. A frame identical to the last
-one sent is skipped. Only the newest `keep_frames` stay in the conversation; the bridge deletes older items,
-because the model bills every image still in the conversation again on each reply. Settings (ChatGPT > Voice) turns
+repeating capture while a run of the call is open and sends the newest frame as a user `input_image` item,
+`fps` frames per second whatever the user's speech. The only wait is from the end of the user's speech until the
+reply to it starts (at most one second), so that reply's newest input is the user's question. A frame identical to
+the last one sent is skipped. If the stream ends during a run (the app's camera session detached, the shutter, a
+camera error), the bridge starts it again after 250 ms, doubling up to 2 s, until the run ends. Only the newest
+`keep_frames` stay in the conversation; the bridge deletes older items, because the model bills every image still
+in the conversation again on each reply. Settings (ChatGPT > Voice) turns
 `stream` on or off with **Camera vision**, which needs **Realtime**; the rates and limits stay in the base file.
 
 ```toml
 [vision]
 stream = true
-fps_speaking = 1.0
-fps_idle = 0.33
+fps = 1.0
 keep_frames = 3
 max_frame_bytes = 61440
 ```
@@ -862,7 +863,9 @@ Each frame must fit one data-channel message, so the JPEG budget is the smaller 
 three quarters of the peer's `max-message-size` (48 KiB at the default 64 KiB). The app steps JPEG quality and
 size down to fit a full 4:3 view. The stream follows the snapshot rules: a closed or unreadable shutter stops it
 with no frame, and each frame carries the app's pairing proof. Traces hold sequence numbers, sizes and
-dimensions only, never pixels. A still snapshot during the stream pauses it for the capture and resumes it.
+dimensions only, never pixels. While a stream is running, an agent snapshot of this device is answered with the
+stream's newest frame when it is under 2 s old and the shutter is open (`endpoint.snapshot_streamed`); otherwise a
+still snapshot pauses the stream for the capture and resumes it.
 
 ## Last-known-good state and snapshots
 
