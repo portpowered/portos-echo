@@ -27,7 +27,33 @@ struct Playback {
     audible_samples: usize,
     minimum: Option<i16>,
     maximum: Option<i16>,
+    signed_frames: usize,
     frames: Vec<(usize, usize, usize)>,
+}
+
+impl Playback {
+    fn chunk(&mut self, event: &Event, earcon: bool) {
+        self.earcon |= earcon;
+        self.bytes += event.payload.len();
+        let mut minimum = i16::MAX;
+        let mut maximum = i16::MIN;
+        let mut nonzero = 0;
+        let mut audible = 0;
+        for bytes in event.payload.as_chunks::<2>().0 {
+            let sample = i16::from_le_bytes(*bytes);
+            minimum = minimum.min(sample);
+            maximum = maximum.max(sample);
+            nonzero += usize::from(sample != 0);
+            audible += usize::from(sample.unsigned_abs() > 64);
+        }
+        if minimum <= maximum {
+            self.minimum = Some(self.minimum.map_or(minimum, |old| old.min(minimum)));
+            self.maximum = Some(self.maximum.map_or(maximum, |old| old.max(maximum)));
+        }
+        self.signed_frames += usize::from(event.payload.len() == 960 && minimum < 0 && maximum > 0);
+        self.audible_samples += audible;
+        self.frames.push((event.payload.len(), nonzero, audible));
+    }
 }
 
 impl Session {
@@ -99,20 +125,7 @@ impl Session {
                     self.streams.push(Playback::default());
                     self.streams.len() - 1
                 });
-                let stream = &mut self.streams[index];
-                stream.earcon |= earcon;
-                stream.bytes += event.payload.len();
-                let mut nonzero = 0;
-                let mut audible = 0;
-                for bytes in event.payload.as_chunks::<2>().0 {
-                    let sample = i16::from_le_bytes(*bytes);
-                    stream.minimum = Some(stream.minimum.map_or(sample, |old| old.min(sample)));
-                    stream.maximum = Some(stream.maximum.map_or(sample, |old| old.max(sample)));
-                    nonzero += usize::from(sample != 0);
-                    audible += usize::from(sample.unsigned_abs() > 64);
-                }
-                stream.audible_samples += audible;
-                stream.frames.push((event.payload.len(), nonzero, audible));
+                self.streams[index].chunk(event, earcon);
             }
             "audio-stop" => self.stop(now, "stop"),
             "hassmic-flush" => self.stop(now, "flush"),
@@ -151,6 +164,18 @@ impl Session {
 }
 
 impl super::Timing {
+    pub(in crate::lab_run::sim) fn active_stream(&self) -> Option<usize> {
+        self.session.active
+    }
+
+    /// Count complete frames with samples of both signs on this wire stream.
+    pub(in crate::lab_run::sim) fn signed_frames(&self, stream: usize) -> usize {
+        self.session
+            .streams
+            .get(stream)
+            .map_or(0, |stream| stream.signed_frames)
+    }
+
     pub(in crate::lab_run::sim) fn reply_frames(&self) -> Vec<&[(usize, usize, usize)]> {
         self.session
             .streams

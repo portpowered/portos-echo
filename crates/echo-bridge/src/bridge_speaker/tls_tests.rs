@@ -27,9 +27,11 @@ async fn peer(listener: TcpListener, tls: tokio_rustls::TlsAcceptor, body: Body)
     let credentials = request_credentials(&mut stream).await;
     let client = stream.get_mut();
     if matches!(body, Body::Downgrade) {
-        let port = listener.local_addr().unwrap().port();
+        let address = listener.local_addr().unwrap();
+        let loopback = "http://127.0.0.1";
         let response = format!(
-            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 302 Found\r\nLocation: {loopback}:{}/refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            address.port()
         );
         client.write_all(response.as_bytes()).await.unwrap();
         let _ = client.shutdown().await;

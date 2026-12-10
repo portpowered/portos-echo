@@ -14,6 +14,13 @@ pub(in crate::lab_run) const ID: &str = "audio-clip-ducked";
 const START: &str = "Play the test clip.";
 const MARKER: &str = "Read the test marker.";
 const ANSWER: &str = "The test marker.";
+const CLIP_LEVEL: i16 = 1800;
+
+struct ReplyStart {
+    stream: usize,
+    voiced_before: usize,
+    signed_before: usize,
+}
 
 pub(in crate::lab_run) fn utterance(value: &str) -> Result<Step, String> {
     if matches!(value, START | MARKER) {
@@ -148,7 +155,7 @@ fn configure(root: &Path) -> Result<(), String> {
     wav.extend_from_slice(&48_000_u32.to_le_bytes());
     wav.extend_from_slice(b"\x02\0\x10\0data");
     wav.extend_from_slice(&size.to_le_bytes());
-    wav.extend((0..frames).flat_map(|_| 1800_i16.to_le_bytes()));
+    wav.extend((0..frames).flat_map(|_| CLIP_LEVEL.to_le_bytes()));
     std::fs::write(media.join("marker.wav"), wav).map_err(|_| "audio clip: fixture write failed")?;
     let path = root.join("configured.private/bridge.toml");
     let text = std::fs::read_to_string(&path).map_err(|_| "audio clip: fixture configuration")?;
@@ -162,13 +169,27 @@ fn configure(root: &Path) -> Result<(), String> {
 impl World {
     async fn delegate(&mut self) -> Result<(), String> {
         self.provider.control(Control::Delegate(0)).await?;
-        self.wait("runner handback", |w| w.provider.count("appends") == 1, 20)
-            .await
+        self.wait(
+            "runner handback",
+            |w| w.provider.count("appends") == 1 && w.count("delegation.resolved") == 1,
+            0,
+        )
+        .await
     }
 
     async fn marker(&mut self, barge: bool) -> Result<(), String> {
+        let bed_before = self.bed_frames();
+        self.wait("idle clip between replies", |w| w.bed_frames() > bed_before, 20)
+            .await?;
+        let idle = self.active_stream().ok_or("audio clip: missing idle stream")?;
         self.satellite.speak(false).await?;
         self.transcript("audio-marker", "user", MARKER, true).await?;
+        self.wait(
+            "marker's Wyoming stream",
+            |w| w.active_stream().is_some_and(|stream| stream > idle),
+            0,
+        )
+        .await?;
         self.clip_voice(ANSWER, barge).await?;
         let forwarded = self.voiced_frames();
         self.wait("clip end", |w| w.count("clip.ended") == 1, 20).await?;
@@ -191,33 +212,76 @@ impl World {
         })
     }
 
-    async fn first_voice(&mut self, text: &str) -> Result<usize, String> {
-        let before = self.voiced_frames();
+    fn active_stream(&self) -> Option<usize> {
+        self.satellite.observed.borrow().active_stream()
+    }
+
+    fn signed_frames(&self, stream: usize) -> usize {
+        self.satellite.observed.borrow().signed_frames(stream)
+    }
+
+    fn wire(&self) -> Value {
+        self.satellite.observed.borrow().session_observation()
+    }
+
+    async fn first_voice(&mut self, text: &str) -> Result<ReplyStart, String> {
+        let sent = self.provider.count("events_sent");
         self.transcript("audio-voice", "assistant", text, false).await?;
+        // The sideband and RTP arrive independently. Hold simulated time while
+        // the provider sends the delta and the bridge opens its Wyoming stream.
+        self.wait(
+            "provider delta and Wyoming start",
+            |w| w.provider.count("events_sent") > sent && w.active_stream().is_some(),
+            0,
+        )
+        .await?;
+        let stream = self.active_stream().ok_or("audio clip: missing reply stream")?;
+        let before = ReplyStart {
+            stream,
+            voiced_before: self.voiced_frames(),
+            signed_before: self.signed_frames(stream),
+        };
         self.provider.control(Control::Audio(0..5)).await?;
-        self.wait("forwarded reply PCM", |w| w.voiced_frames() >= before + 3, 20)
-            .await?;
+        self.wait_for_voice("forwarded reply PCM", &before, 3).await?;
         Ok(before)
     }
 
-    async fn finish_voice(&mut self, text: &str, before: usize) -> Result<(), String> {
-        let played = self.count("reply.played");
-        self.finish_utterance(text, before).await?;
-        self.wait("reply Played", |w| w.count("reply.played") == played + 1, 20)
-            .await
+    async fn wait_for_voice(&mut self, phase: &str, before: &ReplyStart, frames: usize) -> Result<(), String> {
+        self.wait(
+            phase,
+            |w| {
+                w.voiced_frames() >= before.voiced_before + frames
+                    && w.signed_frames(before.stream) >= before.signed_before + frames
+            },
+            0,
+        )
+        .await
     }
 
-    async fn finish_utterance(&mut self, text: &str, before: usize) -> Result<(), String> {
+    async fn finish_voice(&mut self, text: &str, before: &ReplyStart) -> Result<(), String> {
+        let played = self.count("reply.played");
+        self.finish_utterance(text, before).await?;
+        self.wait(
+            "reply Played",
+            |w| w.count("reply.played") == played + 1 && wire_ended(&w.wire(), before.stream, "stop"),
+            20,
+        )
+        .await
+    }
+
+    async fn finish_utterance(&mut self, text: &str, before: &ReplyStart) -> Result<(), String> {
         self.provider.control(Control::Audio(5..11)).await?;
-        self.wait("reply tail on Wyoming", |w| w.voiced_frames() >= before + 9, 20)
-            .await?;
-        self.transcript("audio-done", "assistant", text, true).await
+        self.wait_for_voice("reply tail on Wyoming", before, 9).await?;
+        let sent = self.provider.count("events_sent");
+        self.transcript("audio-done", "assistant", text, true).await?;
+        self.wait("provider done", |w| w.provider.count("events_sent") > sent, 0)
+            .await
     }
 
     async fn clip_voice(&mut self, text: &str, barge: bool) -> Result<(), String> {
         let before = self.first_voice(text).await?;
         if !barge {
-            return self.finish_voice(text, before).await;
+            return self.finish_voice(text, &before).await;
         }
         let played = self.count("reply.played");
         let voiced_at_barge = self.voiced_frames();
@@ -231,14 +295,28 @@ impl World {
                 ],
             ))
             .await?;
-        self.wait("cut receipt", |w| w.count("reply.played") == played + 1, 20)
-            .await?;
+        self.wait(
+            "marker flush and Played receipt",
+            |w| w.count("reply.played") == played + 1 && wire_ended(&w.wire(), before.stream, "flush"),
+            20,
+        )
+        .await?;
         let forwarded_at_cut = self.voiced_frames();
         let bed_at_cut = self.bed_frames();
-        self.wait("clip PCM after cut", |w| w.bed_frames() > bed_at_cut, 20)
-            .await?;
-        if self.voiced_frames() != forwarded_at_cut || forwarded_at_cut > voiced_at_barge + 2 {
-            return Err("audio clip: stale reply PCM after flush".into());
+        self.wait(
+            "clip PCM after marker flush",
+            |w| {
+                w.count("clip.ended") == 1
+                    || (w.bed_frames() > bed_at_cut && wire_has_clip_after(&w.wire(), before.stream))
+            },
+            20,
+        )
+        .await?;
+        if self.count("clip.ended") != 0
+            || self.voiced_frames() != forwarded_at_cut
+            || forwarded_at_cut > voiced_at_barge + 2
+        {
+            return Err("audio clip: expected continuing clip PCM without stale reply after flush".into());
         }
         Ok(())
     }
@@ -281,7 +359,7 @@ impl World {
             .filter(|row| row["event"] == "reply.quality")
             .and_then(|row| row["ducked_frames"].as_u64())
             .ok_or("audio clip: missing ducked frames")?;
-        let wire = self.satellite.observed.borrow().session_observation();
+        let wire = self.wire();
         if !(start < reply && reply < end && ducked > 0 && self.bed_frames() > 0) {
             return Err("audio clip: start, ducked reply and end are out of order".into());
         }
@@ -291,6 +369,27 @@ impl World {
             "clip_pcm_frames":self.bed_frames(),"wire":wire}),
         )
     }
+}
+
+fn wire_ended(wire: &Value, stream: usize, ending: &str) -> bool {
+    let row = &wire["streams"][stream];
+    row["ending"] == ending
+        && row["stopped_us"]
+            .as_u64()
+            .zip(row["played_us"].as_u64())
+            .is_some_and(|(stop, ack)| stop <= ack)
+}
+
+fn wire_has_clip_after(wire: &Value, stream: usize) -> bool {
+    wire["streams"].as_array().is_some_and(|streams| {
+        streams.iter().skip(stream + 1).any(|row| {
+            row["pcm_bytes"].as_u64().is_some_and(|bytes| bytes >= 960)
+                && row["minimum"].as_i64().is_some_and(|minimum| minimum > 0)
+                && row["maximum"]
+                    .as_i64()
+                    .is_some_and(|maximum| maximum <= i64::from(CLIP_LEVEL))
+        })
+    })
 }
 
 fn position(rows: &[Value], test: impl Fn(&Value) -> bool) -> Result<usize, String> {
@@ -340,7 +439,7 @@ async fn stop_case(options: &Options, root: &Path) -> Result<Value, String> {
         .await?;
     // The in-flight runner's answer follows its filler within the same
     // reply. Finish both voiced utterances before expecting Played.
-    world.finish_utterance(filler, first).await?;
+    world.finish_utterance(filler, &first).await?;
     world.clip_voice("Clips stopped.", false).await?;
     let evidence = stopped_receipts(&world, after_target)?;
     world.close().await?;
