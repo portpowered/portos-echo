@@ -182,7 +182,7 @@ fn check_eviction_receipt(state: &mut State, owner: SessionHandle) {
 }
 
 fn recover_capture(state: &mut State, owner: SessionHandle, depth: i16, history: &[HistoryStep]) {
-    step(state, owner, UplinkEvent::CaptureClosed);
+    apply(state, owner, UplinkEvent::CaptureClosed);
     assert_eq!(
         LiveCall::check(state),
         Ok(()),
