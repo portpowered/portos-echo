@@ -19,6 +19,31 @@ fn clip_alone_plays_at_gain() {
 }
 
 #[test]
+fn alarm_loops_until_stopped() {
+    let mut mixer = Mixer::default();
+    let alarm = mixer.add(Source::Alarm);
+    let first = mixer.next_frame(None);
+    assert_ne!(first, [0; SAMPLES]);
+    for _ in 1..25 {
+        assert_ne!(mixer.next_frame(None), [0; SAMPLES]);
+    }
+    for _ in 0..25 {
+        assert_eq!(mixer.next_frame(None), [0; SAMPLES]);
+    }
+    assert_eq!(mixer.next_frame(None), first);
+    clip(&mut mixer, &[2000; 2 * SAMPLES], 0.5);
+    mixer.stop(Some(alarm));
+    assert_eq!(mixer.next_frame(None), [1000; SAMPLES]);
+    mixer.stop(None);
+    assert_eq!(mixer.next_frame(Some(&[100; SAMPLES])), [100; SAMPLES]);
+}
+
+#[test]
+fn decode_refuses_oversize() {
+    assert_eq!(super::clip::bounded(vec![0; 11 * 1024 * 1024]), Err("too_large"));
+}
+
+#[test]
 fn reply_ducks_clip_minus_12db() {
     let mut mixer = Mixer::default();
     clip(&mut mixer, &[4000; 3 * SAMPLES], 1.0);

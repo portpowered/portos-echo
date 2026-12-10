@@ -11,9 +11,10 @@ const DUCK_GAIN: f32 = 0.251;
 
 pub(super) enum Source {
     Earcon(Arc<[i16]>),
-    // Clip admission attaches to this mixer in the next story.
     #[cfg(test)]
     Clip(Decoded),
+    #[cfg(test)]
+    Alarm,
 }
 
 #[cfg(test)]
@@ -38,6 +39,8 @@ impl Track {
             Source::Earcon(pcm) => (pcm, false, 1.0, false),
             #[cfg(test)]
             Source::Clip(clip) => (clip.pcm, clip.looping, clip.gain, true),
+            #[cfg(test)]
+            Source::Alarm => (super::alarm::samples().into(), true, 1.0, true),
         };
         Self {
             id,

@@ -1,5 +1,7 @@
 //! Bridge-owned playback and PCM mixing for one connected device.
 mod mixer;
+mod alarm;
+mod clip;
 
 use crate::Error;
 use echo_core_api::ReplyFrame;
