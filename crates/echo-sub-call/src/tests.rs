@@ -26,7 +26,7 @@ enum PeerStep {
 }
 
 impl PeerStep {
-    fn apply(self, state: &mut State, call: CallHandle, history: &[Self]) {
+    fn apply(self, reducer: &mut State, call: CallHandle, history: &[Self]) {
         let event = match self {
             Self::OpenRequested => CallEvent::OpenRequested { call },
             Self::Setup(stage) => CallEvent::SetupStage { call, stage },
@@ -34,13 +34,13 @@ impl PeerStep {
             Self::CloseRequested => CallEvent::CloseRequested { call },
             Self::PeerClosed => CallEvent::PeerClosed { call },
         };
-        let before = state.view().phase;
-        let output = step(state, event);
-        assert_eq!(LiveCall::check(state), Ok(()), "{history:?} applied {self:?}");
+        let before = reducer.view().phase;
+        let output = step(reducer, event);
+        assert_eq!(LiveCall::check(reducer), Ok(()), "{history:?} applied {self:?}");
         match self {
             Self::CloseRequested if !matches!(before, CallPhase::Closing | CallPhase::Closed) => {
                 assert_eq!(output, (Some(CallCommand::ClosePeer(call)), None), "{history:?}");
-                assert_eq!(state.view().phase, CallPhase::Closing, "{history:?}");
+                assert_eq!(reducer.view().phase, CallPhase::Closing, "{history:?}");
             }
             Self::CloseRequested | Self::PeerClosed => assert_eq!(output, (None, None), "{history:?}"),
             _ => {}

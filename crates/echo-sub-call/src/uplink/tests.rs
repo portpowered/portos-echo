@@ -181,6 +181,24 @@ fn check_eviction_receipt(state: &mut State, owner: SessionHandle) {
     .unwrap();
 }
 
+fn recover_capture(state: &mut State, owner: SessionHandle, depth: i16, history: &[HistoryStep]) {
+    step(state, owner, UplinkEvent::CaptureClosed);
+    assert_eq!(
+        LiveCall::check(state),
+        Ok(()),
+        "depth {depth}: {history:?} -> CaptureClosed"
+    );
+    assert_eq!(
+        (
+            state.view().uplink_run,
+            state.view().backlog_depth,
+            state.uplink.offered
+        ),
+        (None, 0, None),
+        "depth {depth}: {history:?} -> CaptureClosed"
+    );
+}
+
 #[test]
 fn every_sequence_up_to_n_keeps_check() {
     use HistoryStep::{CaptureClosed, DropBacklog, MicFrame, Result, StaleAccepted, Writable};
@@ -218,21 +236,7 @@ fn every_sequence_up_to_n_keeps_check() {
                         &history[..=index]
                     );
                 }
-                CaptureClosed.apply(&mut state, owner, first);
-                assert_eq!(
-                    LiveCall::check(&state),
-                    Ok(()),
-                    "depth {depth}: {history:?} -> CaptureClosed"
-                );
-                assert_eq!(
-                    (
-                        state.view().uplink_run,
-                        state.view().backlog_depth,
-                        state.uplink.offered
-                    ),
-                    (None, 0, None),
-                    "depth {depth}: {history:?} -> CaptureClosed"
-                );
+                recover_capture(&mut state, owner, depth, history);
                 count += 1;
             }
         }
