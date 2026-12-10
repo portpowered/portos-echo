@@ -139,6 +139,13 @@ pub(super) fn report(state: &State, first_violation: Option<&Broken>) -> Report 
     Report::new(snapshot, violation, state.world.pacer.playback.quiescent())
 }
 
+fn render(broken: &Broken) -> String {
+    format!(
+        "{}: expected {}, actual {}",
+        broken.field, broken.expected, broken.actual
+    )
+}
+
 // The fixed-diagnostic and malformed-report cases live with the shape in echo-contracts.
 #[cfg(test)]
 #[test]
@@ -280,11 +287,4 @@ mod tests {
         observe_volume(&unattached, generation, 100);
         assert_eq!(unattached.violation(), cfg!(debug_assertions).then_some(SPEAKER_VOLUME));
     }
-}
-
-fn render(broken: &Broken) -> String {
-    format!(
-        "{}: expected {}, actual {}",
-        broken.field, broken.expected, broken.actual
-    )
 }
