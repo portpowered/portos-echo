@@ -26,6 +26,7 @@ status: active; documentation index
 - [Decisions](program/decisions.md)
 - [Technical debt](tech-debt/README.md)
 - [Required checks and branch protection](program/branch-protection.md)
+- [TLA+ model checking](../specs/tla/README.md)
 
 ## Architecture decisions
 
