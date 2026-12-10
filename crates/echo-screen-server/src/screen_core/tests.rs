@@ -35,6 +35,7 @@ async fn drain_preserves_queued_failure_while_revocation_cancels() {
                 ScreenFrame {
                     seq: index as u64 + 1,
                     hide_clock: false,
+                    self_view: None,
                     state
                 }
             );
@@ -154,6 +155,7 @@ async fn bounded_stalled_writer_and_snapshot_sequence() {
             ScreenFrame {
                 seq,
                 hide_clock: false,
+                self_view: None,
                 state: UiState::Connected
             }
         );

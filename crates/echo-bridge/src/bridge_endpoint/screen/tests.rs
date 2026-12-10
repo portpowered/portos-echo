@@ -420,6 +420,8 @@ async fn get_components_answers_every_descriptor_from_the_catalogs() {
         .filter(|name| *name != "Map")
         .collect();
     assert_eq!(names, expected, "Map only with a Maps key");
+    assert_eq!(&names[names.len() - 2..], &[json!("Timer"), json!("CameraView")]);
+    assert_eq!(commands::generative_ui(true).components[19].name, "Map");
     let text = &components["components"][0]["properties"]["properties"]["component"];
     assert_eq!(text, &json!({"const":"Text"}));
     let extra = world.send(GENERATIVE_UI, "get-components", json!({"all":true})).await;
@@ -449,14 +451,11 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
         json!({"widthPx":1280,"heightPx":800,"widthDp":960,"heightDp":600,"density":4.0 / 3.0,
             "safeAreaInsetDp":0,"viewingDistance":"ARM_LENGTH"})
     );
-    let names: Vec<_> = NAMES
-        .iter()
-        .map(|(name, _)| *name)
-        .filter(|name| *name != "Map")
-        .collect();
+    let names = "Text Image Icon Video AudioPlayer Row Column List Card Tabs Modal Divider Button TextField \
+        CheckBox ChoicePicker Slider DateTimeInput Gallery WebVideo Timer CameraView";
     assert_eq!(
         ui["supportedComponents"],
-        json!(names),
+        json!(names.split_whitespace().collect::<Vec<_>>()),
         "names only; descriptors answer get-components"
     );
     assert!(ui.get("components").is_none());

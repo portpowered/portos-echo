@@ -239,9 +239,39 @@ fn https(at: &str, url: Option<&DynamicString>) -> Result<(), Invalid> {
     }
 }
 
+/// Checks the raw URL of a screen-owned image, without decoding or normalizing it.
+#[must_use]
+pub fn local_media(url: &str) -> bool {
+    if url == "/camera/latest.jpg" {
+        return true;
+    }
+    let Some(name) = url
+        .strip_prefix("/media/photos/")
+        .or_else(|| url.strip_prefix("/media/images/"))
+    else {
+        return false;
+    };
+    (1..=128).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+fn image_url(at: &str, url: &str) -> Result<(), Invalid> {
+    if url.starts_with("https://") || local_media(url) {
+        Ok(())
+    } else {
+        refuse(Code::Url, at, "image URLs are https or supported local media paths")
+    }
+}
+
 fn fields(id: &str, kind: &Kind) -> Result<(), Invalid> {
     match kind {
-        Kind::Image(image) => https(id, Some(&image.url)),
+        Kind::Image(image) => match &image.url {
+            Dynamic::Literal(url) => image_url(id, url),
+            _ => Ok(()),
+        },
         Kind::Video(video) => https(id, Some(&video.url)).and(https(id, video.poster_url.as_ref())),
         Kind::AudioPlayer(audio) => https(id, Some(&audio.url)),
         Kind::Icon(icon) => match &icon.name {
@@ -262,8 +292,8 @@ fn fields(id: &str, kind: &Kind) -> Result<(), Invalid> {
             if gallery.images.is_empty() || gallery.images.len() > GALLERY_MAX_IMAGES {
                 return refuse(Code::Value, id, "a Gallery holds 1 to 24 images");
             }
-            if gallery.images.iter().any(|image| !image.url.starts_with("https://")) {
-                return refuse(Code::Url, id, "URLs are https");
+            for image in &gallery.images {
+                image_url(id, &image.url)?;
             }
             Ok(())
         }
