@@ -199,12 +199,16 @@ impl World {
 
     async fn finish_voice(&mut self, text: &str, before: usize) -> Result<(), String> {
         let played = self.count("reply.played");
+        self.finish_utterance(text, before).await?;
+        self.wait("reply Played", |w| w.count("reply.played") == played + 1, 20)
+            .await
+    }
+
+    async fn finish_utterance(&mut self, text: &str, before: usize) -> Result<(), String> {
         self.provider.control(Control::Audio(5..11)).await?;
         self.wait("reply tail on Wyoming", |w| w.voiced_frames() >= before + 9, 20)
             .await?;
-        self.transcript("audio-done", "assistant", text, true).await?;
-        self.wait("reply Played", |w| w.count("reply.played") == played + 1, 20)
-            .await
+        self.transcript("audio-done", "assistant", text, true).await
     }
 
     async fn clip_voice(&mut self, text: &str, barge: bool) -> Result<(), String> {
@@ -321,7 +325,8 @@ async fn stop_case(options: &Options, root: &Path) -> Result<Value, String> {
     world
         .wait("remaining clip PCM", |w| w.bed_frames() > after_target, 20)
         .await?;
-    let first = world.first_voice("Clips stopped.").await?;
+    let filler = "One moment.";
+    let first = world.first_voice(filler).await?;
     world.provider.control(Control::ReleaseGoodbye).await?;
     world
         .wait(
@@ -330,7 +335,10 @@ async fn stop_case(options: &Options, root: &Path) -> Result<Value, String> {
             20,
         )
         .await?;
-    world.finish_voice("Clips stopped.", first).await?;
+    // The in-flight runner's answer follows its filler within the same
+    // reply. Finish both voiced utterances before expecting Played.
+    world.finish_utterance(filler, first).await?;
+    world.clip_voice("Clips stopped.", false).await?;
     let evidence = stopped_receipts(&world, after_target)?;
     world.close().await?;
     Ok(evidence)
