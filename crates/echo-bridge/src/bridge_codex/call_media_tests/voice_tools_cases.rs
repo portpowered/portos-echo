@@ -8,7 +8,124 @@ use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
 use echo_delegation::codex_dispatch::Catalog;
 use serde_json::Value;
 use std::future::Future;
-use tokio::sync::Notify;
+use tokio::{io::AsyncBufReadExt, sync::Notify};
+
+async fn poll_once<F: Future>(future: F) -> std::task::Poll<F::Output> {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+}
+
+async fn assert_grace_reply<R, W, P, H>(
+    session: &mut ToolSession<'_, '_, R, W, P, H>,
+    server: &mut Server,
+    mouth_world: Option<Arc<crate::bridge_world::Controller>>,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+    P: MediaPeer,
+    H: ToolHost + 'static,
+{
+    use std::{task::Poll, time::Duration};
+    use tokio::time::Instant;
+
+    let cancelled_at = Instant::now();
+    tokio::time::advance(Duration::from_millis(1_999)).await;
+    assert!(poll_once(session.next()).await.is_pending());
+    assert!(poll_once(server.fill_buf()).await.is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    if let Some(world) = mouth_world {
+        crate::bridge_world::scope(world, None, async {
+            let pacer = crate::bridge_world::PacerPort::open(0, false);
+            assert_eq!(pacer.mouth_change(), None);
+            session.flush_session_answer().await.unwrap();
+        })
+        .await;
+    } else {
+        assert!(
+            matches!(poll_once(session.next()).await, Poll::Ready(Ok(event)) if matches!(event.control_event(), Some(Event::Other))),
+            "no cancellation answer at the 2 s deadline"
+        );
+    }
+    assert_eq!(Instant::now() - cancelled_at, Duration::from_secs(2));
+    assert!(
+        matches!(session.next().await.unwrap().control_event(), Some(Event::TurnCompleted { turn, .. }) if turn == "turn-1")
+    );
+    assert!(poll_once(session.next()).await.is_pending());
+    assert_eq!(
+        read(server).await,
+        json!({"id":"slow","result":{"contentItems":[{"type":"inputText","text":"tool request cancelled"}],"success":false}})
+    );
+    assert!(poll_once(server.fill_buf()).await.is_pending());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_tool_call_is_answered_once_after_grace_with_no_settle() {
+    for mouth_wake in [false, true] {
+        cancelled_tool_call_grace(mouth_wake).await;
+    }
+}
+
+async fn cancelled_tool_call_grace(mouth_wake: bool) {
+    let (mut io, mut server) = fixture();
+    let (peer, _, _tx) = peer(true, None);
+    let mut call = MediaCall::new(&mut io, peer);
+    let options = options();
+    let (started, _) = tokio::join!(
+        call.start(&options, catalog().tools().to_vec(), deadline()),
+        start(&mut server)
+    );
+    started.unwrap();
+    let state = Arc::new(HostState::default());
+    let host = Host {
+        state: state.clone(),
+        stalled: false,
+        error: false,
+    };
+    let budget = budget();
+    let mouth_world = mouth_wake.then(|| budget.world());
+    let mut session = ToolSession::new(&mut call, host, catalog(), budget).unwrap();
+
+    turn(&mut server, "turn/started", "turn-1").await;
+    assert!(matches!(
+        session.next().await.unwrap().control_event(),
+        Some(Event::TurnStarted { .. })
+    ));
+    write(
+        &mut server,
+        json!({"id":"slow","method":"item/tool/call","params":{
+            "threadId":"thread-1","turnId":"turn-1","callId":"call-1","tool":"test_echo","arguments":{"text":"stall"}
+        }}),
+    )
+    .await;
+    assert!(matches!(
+        session.next().await.unwrap().control_event(),
+        Some(Event::Other)
+    ));
+    assert!(poll_once(session.next()).await.is_pending());
+    assert_eq!(state.calls.lock().unwrap().len(), 1);
+    session.hold_work_for_fixture();
+    turn(&mut server, "turn/completed", "turn-1").await;
+    assert!(matches!(
+        session.next().await.unwrap().control_event(),
+        Some(Event::Other)
+    ));
+    assert_grace_reply(&mut session, &mut server, mouth_world).await;
+
+    turn(&mut server, "turn/started", "turn-2").await;
+    tool(&mut server, json!("next"), "turn-2", "call-2").await;
+    let remote = async {
+        assert_eq!(
+            read(&mut server).await,
+            json!({"id":"next","result":{"contentItems":[{"type":"inputText","text":"{\"text\":\"echo\"}"}],"success":true}})
+        );
+        done(&mut server).await;
+    };
+    tokio::join!(finish(&mut session), remote);
+    assert_eq!(state.calls.lock().unwrap().len(), 2);
+    drop(session);
+    let (closed, ()) = tokio::join!(call.close(deadline()), stop(&mut server));
+    closed.unwrap();
+}
 
 struct Host {
     state: Arc<HostState>,
@@ -31,7 +148,7 @@ impl ToolHost for Host {
             .unwrap()
             .push((name.into(), args.clone(), key.into()));
         self.state.entered.notify_one();
-        if self.stalled {
+        if self.stalled || args["text"] == "stall" {
             std::future::pending::<()>().await;
         }
         if self.error {

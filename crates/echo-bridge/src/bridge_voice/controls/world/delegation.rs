@@ -3,9 +3,10 @@
 //! apply the commands after the guard is released; no borrow crosses an await.
 use super::{Controller, State, pacer};
 use echo_core_api::{
-    BudgetHandle, Commands, DelegationCommand, DelegationEvent, DelegationHandle, DelegationView, EffectHandle,
-    EffectOutcome, Event, Reservation, ToolsCommand, ToolsEvent,
+    BudgetHandle, Clock, Commands, DelegationCommand, DelegationEvent, DelegationHandle, DelegationView, EffectHandle,
+    EffectOutcome, Event, Reservation, Subsystem, ToolsCommand, ToolsEvent,
 };
+use echo_sub_delegation::Delegation;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -51,7 +52,8 @@ impl DelegationPort {
         let call = {
             let mut state = world.state();
             world.delegation_step(&mut state, DelegationEvent::Bind);
-            state.world.pacer.delegation.view().handle?
+            state.delegation_answer = None;
+            state.world.pacer.delegation.handle()?
         };
         Some(Self { world, call })
     }
@@ -76,7 +78,7 @@ impl DelegationPort {
     pub(crate) fn turn(&self) -> Option<String> {
         let state = self.world.state();
         let delegation = &state.world.pacer.delegation;
-        if delegation.view().handle == Some(self.call) {
+        if delegation.handle() == Some(self.call) {
             delegation.turn().map(str::to_owned)
         } else {
             None
@@ -86,17 +88,55 @@ impl DelegationPort {
     pub(crate) fn is_turn(&self, turn: &str) -> bool {
         let state = self.world.state();
         let delegation = &state.world.pacer.delegation;
-        delegation.view().handle == Some(self.call) && delegation.turn() == Some(turn)
+        delegation.handle() == Some(self.call) && delegation.turn() == Some(turn)
     }
 
     pub(crate) fn deadline(&self, due: Duration) -> Instant {
         self.world.instant_at(due)
     }
+
+    pub(crate) fn cancellation_deadline(&self) -> Option<Instant> {
+        let state = self.world.state();
+        let delegation = &state.world.pacer.delegation;
+        if delegation.handle() != Some(self.call) {
+            return None;
+        }
+        if state.delegation_answer.is_some() {
+            return Some(Instant::now());
+        }
+        state
+            .world
+            .clock
+            .start
+            .checked_add(Delegation::next_deadline(delegation)?)
+    }
+
+    pub(crate) fn tick_cancellation(&self) -> Option<DelegationCommand> {
+        let mut state = self.world.state();
+        if state.world.pacer.delegation.handle() != Some(self.call) {
+            return None;
+        }
+        // A coincident mouth wake may already have produced this reply.
+        if let Some(answer) = state.delegation_answer.take() {
+            return Some(answer);
+        }
+        Delegation::next_deadline(&state.world.pacer.delegation)?;
+        let now = state.world.clock.now();
+        let mut out = Commands::default();
+        Delegation::on_tick(&mut state.world.pacer.delegation, now, &mut out);
+        self.world.check_step(&mut state);
+        out.take_delegation()
+    }
 }
 
 impl Drop for DelegationPort {
     fn drop(&mut self) {
-        self.send(|call| DelegationEvent::Release { call });
+        let mut state = self.world.state();
+        if state.world.pacer.delegation.handle() == Some(self.call) {
+            state.delegation_answer = None;
+        }
+        self.world
+            .delegation_step(&mut state, DelegationEvent::Release { call: self.call });
     }
 }
 

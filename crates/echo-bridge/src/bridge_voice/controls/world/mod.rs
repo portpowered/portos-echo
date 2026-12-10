@@ -1,8 +1,8 @@
 //! The session controller composes the ordered device, session, pacer, call, delegation, tools,
 //! Port OS, timers and trace World.
 use echo_core_api::{
-    Broken, Clock, Command, Commands, DeviceControl, DeviceEvent, DeviceState, DeviceView, EntropyUnavailable, Event,
-    Now, OsRng, PendingTrace, Rng, SeededRng, TraceDrain, TraceFailure, World,
+    Broken, Clock, Command, Commands, DelegationCommand, DeviceControl, DeviceEvent, DeviceState, DeviceView,
+    EntropyUnavailable, Event, Now, OsRng, PendingTrace, Rng, SeededRng, TraceDrain, TraceFailure, World,
 };
 use echo_link::LinkConnector;
 use echo_sub_device::Device;
@@ -72,6 +72,7 @@ type SessionWorld = World<
 
 struct State {
     world: SessionWorld,
+    delegation_answer: Option<DelegationCommand>,
     runs: Slots<()>,
     tools: tools::ToolSlots,
     first_violation: Option<Broken>,
@@ -132,6 +133,7 @@ impl Controller {
                     },
                     rng: seed.map_or(SessionRng::Os(OsRng), |seed| SessionRng::Seeded(SeededRng::new(seed))),
                 },
+                delegation_answer: None,
                 runs: Slots::new(1),
                 tools: tools::ToolSlots::new(),
                 first_violation: None,

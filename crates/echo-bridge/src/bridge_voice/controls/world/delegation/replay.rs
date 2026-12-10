@@ -187,7 +187,7 @@ async fn replay(recording: &[(u64, Ingress)]) -> Vec<Frame> {
 /// The first differing field of each differing tick.
 fn diff(left: &[Frame], right: &[Frame]) -> Vec<String> {
     let fields = |frame: &Frame| -> Vec<(&'static str, String)> {
-        let (d, t) = (frame.delegation, frame.tools);
+        let (d, t) = (frame.delegation.clone(), frame.tools);
         vec![
             ("tick", format!("{}", frame.tick)),
             ("reported", format!("{:?}", frame.reported)),
@@ -249,7 +249,7 @@ async fn world_delegation_replay_is_identical_per_tick() {
         .enumerate()
         .filter(|(_, pair)| {
             let (before, after) = (&pair[0], &pair[1]);
-            (before.delegation, &before.turn, before.tools) == (after.delegation, &after.turn, after.tools)
+            (&before.delegation, &before.turn, before.tools) == (&after.delegation, &after.turn, after.tools)
         })
         .map(|(index, _)| index + 1)
         .collect();

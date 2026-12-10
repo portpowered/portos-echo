@@ -102,6 +102,9 @@ impl PacerPort {
         let mut state = self.0.state();
         let mut out = Commands::default();
         state.world.tick_pacer(&mut out);
+        if let Some(answer) = out.take_delegation() {
+            state.delegation_answer = Some(answer);
+        }
         self.0.check_step(&mut state);
         match out.take_pacer().notification() {
             Some(Command::Pacer(PacerCommand::MouthChanged(open))) => Some(open),

@@ -65,12 +65,18 @@ impl Subsystem for VoiceReducers {
 
     fn on_tick(state: &mut State, now: Now, out: &mut Commands) {
         Pacer::on_tick(&mut state.playback, now, out);
+        Delegation::on_tick(&mut state.delegation, now, out);
     }
 
     fn next_deadline(state: &State) -> Option<Duration> {
-        let session = Session::next_deadline(&state.session);
-        let pacer = Pacer::next_deadline(&state.playback);
-        session.zip(pacer).map(|(a, b)| a.min(b)).or(session).or(pacer)
+        [
+            Session::next_deadline(&state.session),
+            Pacer::next_deadline(&state.playback),
+            Delegation::next_deadline(&state.delegation),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn check(state: &State) -> Result<(), Broken> {
