@@ -163,17 +163,7 @@ async fn t3_exact_sequence_actions_and_reconnect() -> Result {
         assert_eq!(frame(&mut b).await?, expected);
     }
     let mut late = events(server.bound_addr).await?;
-    assert_eq!(
-        frame(&mut late).await?,
-        ScreenFrame {
-            seq: 4,
-            hide_clock: false,
-            self_view: None,
-            state: UiState::Ready {
-                message: "Echo Live ready".into()
-            }
-        }
-    );
+    assert_reconnect_snapshot(&frame(&mut late).await?);
     for action in [
         UiAction::Tap {
             target: "primary".into(),
@@ -199,6 +189,20 @@ async fn t3_exact_sequence_actions_and_reconnect() -> Result {
     );
     server.shutdown().await?;
     Ok(())
+}
+
+fn assert_reconnect_snapshot(snapshot: &ScreenFrame) {
+    assert_eq!(
+        snapshot,
+        &ScreenFrame {
+            seq: 4,
+            hide_clock: false,
+            self_view: None,
+            state: UiState::Ready {
+                message: "Echo Live ready".into()
+            }
+        }
+    );
 }
 
 #[tokio::test]
