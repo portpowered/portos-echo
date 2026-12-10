@@ -88,6 +88,13 @@ impl Connections {
             Ok(name) => name,
             Err(text) => return refused(text),
         };
+        if let Some(attempt) = &self.pending
+            && attempt.name == name
+            && let Some(qr) = attempt.device_qr()
+        {
+            self.show(Some(qr), None);
+            return self.status();
+        }
         let Ok(address) = (self.options.address)() else {
             return refused(
                 "The Echo is not on Wi-Fi, so a phone cannot finish signing in. Connect the Echo to Wi-Fi first.",
@@ -200,24 +207,21 @@ impl Connections {
             .map_err(|_| Error::Unavailable)?
             .saturating_add(self.options.timeout)
             .as_secs();
-        self.show(
-            Some(UiState::Connect {
-                attempt_id: id.clone(),
-                service: display.to_owned(),
-                authorization_url: url,
-                expires_at_unix,
-                muted: false,
-            }),
-            None,
-        );
-        self.record("connection.connect", json!({"name": name, "source": "device"}));
-        self.pending = Some(Attempt {
+        let attempt = Attempt {
             id,
             name: name.to_owned(),
             display: display.to_owned(),
             deadline: Instant::now() + self.options.timeout,
-            waiting: Waiting::Device { state, front },
-        });
+            waiting: Waiting::Device {
+                authorization_url: url,
+                expires_at_unix,
+                state,
+                front,
+            },
+        };
+        self.show(attempt.device_qr(), None);
+        self.record("connection.connect", json!({"name": name, "source": "device"}));
+        self.pending = Some(attempt);
         Ok(())
     }
 
@@ -309,7 +313,7 @@ impl Connections {
     pub(super) async fn abandon(&mut self, app: &mut impl AppServer, reason: &str) -> Option<String> {
         let attempt = self.pending.take()?;
         let fields = match attempt.waiting {
-            Waiting::Device { state, front } => {
+            Waiting::Device { state, front, .. } => {
                 app.await_login(None);
                 cancel_through_listener(self.options.codex_port, &state).await;
                 let callbacks = front.forwarded();

@@ -11,6 +11,7 @@ use super::{
 use crate::{Error, bridge_codex::config_edits, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
 use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, SettingsOverlay, connection_catalog};
+use echo_screen_contract::UiState;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -64,14 +65,37 @@ pub(super) struct Attempt {
 
 /// What a sign-in waits for.
 pub(super) enum Waiting {
-    /// Codex's own login: the authorization URL's `state`, for cancelling
-    /// through Codex's listener, and the callback front.
-    Device { state: String, front: CallbackFront },
+    /// Codex's login: the original QR details, the callback front and the
+    /// URL's `state` for cancelling through Codex's listener.
+    Device {
+        authorization_url: String,
+        expires_at_unix: u64,
+        state: String,
+        front: CallbackFront,
+    },
     /// The user linking a `ChatGPT` connector, checked at `next_poll`.
     ChatGpt { next_poll: Instant },
 }
 
 impl Attempt {
+    pub(super) fn device_qr(&self) -> Option<UiState> {
+        let Waiting::Device {
+            authorization_url,
+            expires_at_unix,
+            ..
+        } = &self.waiting
+        else {
+            return None;
+        };
+        Some(UiState::Connect {
+            attempt_id: self.id.clone(),
+            service: self.display.clone(),
+            authorization_url: authorization_url.clone(),
+            expires_at_unix: *expires_at_unix,
+            muted: false,
+        })
+    }
+
     /// When the owner next has work: a `ChatGPT` check or the deadline.
     fn due(&self) -> Instant {
         match self.waiting {
@@ -333,7 +357,7 @@ impl Connections {
         }
     }
 
-    fn status(&self) -> ToolResult {
+    pub(super) fn status(&self) -> ToolResult {
         match &self.pending {
             Some(attempt) => {
                 let left = attempt
