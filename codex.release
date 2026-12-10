@@ -6,13 +6,13 @@
 # bot/codex-bump; a person merges it. `minimum` is the floor for a local CODEX_RELEASE override:
 # the first release whose app server lists the v3 voices.
 repo = "https://github.com/openai/codex"
-tag = "rust-v0.174.0"
-commit = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+tag = "rust-v0.175.0"
+commit = "e238de1bcd1053af0d24da373a37391f5dd4df63"
 minimum = "0.164.0"
 license = "Apache-2.0"
 notice = "OpenAI Codex, Copyright 2025 OpenAI"
 
 # SHA-256 digests GitHub publishes for the Linux x86_64 app-server assets of `tag`.
 [assets]
-"codex-x86_64-unknown-linux-musl.tar.gz" = "f724403204e9c42ce4d4f7d4a3de15b1d7aadb267cd0dd86e1f8d6e6da54aca1"
-"codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz" = "9cdd310f36f72e7cab61856a9e21820512235bd41923eab1f86cf73623d11e74"
+"codex-x86_64-unknown-linux-musl.tar.gz" = "9ed2110b4f0a2792faa7ee5a6bec2c56c14204470affbdef0f03c4c184299c42"
+"codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz" = "be7a350db0abde72fe8a945f8939852b5ef4390dc3e12be0aaa7043f23bf2bca"

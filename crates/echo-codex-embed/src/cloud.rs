@@ -35,12 +35,7 @@ impl CloudError {
         }
     }
 
-    /// Categorize an upstream error by the status its text names, never by its body.
-    pub(crate) fn from_upstream(text: &str) -> Self {
-        status_in(text).map_or(Self::Unavailable, Self::from_status)
-    }
-
-    /// Categorize a failed response's status.
+    /// Categorize a failed response's status, never its body.
     pub(crate) fn from_status(status: u16) -> Self {
         match status {
             401 | 403 => Self::NotSignedIn,
@@ -49,20 +44,6 @@ impl CloudError {
             status => Self::Http(status),
         }
     }
-}
-
-/// The status in upstream's `"<METHOD> <url> failed: <status> ..."` errors.
-/// Wrapped errors (`"list_tasks failed: GET u failed: 404 ..."`) name it after a later marker.
-fn status_in(text: &str) -> Option<u16> {
-    const MARKER: &str = " failed: ";
-    text.match_indices(MARKER).find_map(|(at, _)| {
-        let digits = text.get(at + MARKER.len()..at + MARKER.len() + 3)?;
-        digits
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| digits.parse().ok())
-            .flatten()
-    })
 }
 
 /// One Codex Cloud environment the signed-in workspace can run tasks in.
@@ -140,24 +121,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upstream_errors_map_by_status_only() {
+    fn failed_responses_map_by_status_only() {
         let cases = [
-            (
-                "GET /wham/tasks/list failed: 401 Unauthorized; body=secret",
-                "not_signed_in",
-            ),
-            (
-                "list_tasks failed: POST u failed: 429 Too Many Requests; body={}",
-                "quota_exhausted",
-            ),
-            ("get_task_details failed: GET u failed: 404 Not Found", "not_found"),
-            ("GET u failed: 503 Service Unavailable", "http_error"),
-            ("connection refused", "unavailable"),
+            (401, "not_signed_in"),
+            (403, "not_signed_in"),
+            (402, "quota_exhausted"),
+            (429, "quota_exhausted"),
         ];
-        for (text, code) in cases {
-            assert_eq!(CloudError::from_upstream(text).code(), code, "{text}");
+        for (status, code) in cases {
+            assert_eq!(CloudError::from_status(status).code(), code, "{status}");
         }
-        assert_eq!(CloudError::from_upstream("GET u failed: 503 x"), CloudError::Http(503));
+        assert_eq!(CloudError::from_status(404), CloudError::NotFound);
+        assert_eq!(CloudError::from_status(503), CloudError::Http(503));
     }
 
     #[test]
