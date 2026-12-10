@@ -366,6 +366,9 @@ async fn t3_own_snapshot_during_a_stream_answers_with_the_streamed_frame() {
     let (own, camera) = own_camera(Some(FULL));
     let own = viewed(own);
     let request = FrameRequest {
+        look: false,
+        look_hz: None,
+        frames: true,
         interval: Duration::from_secs(1),
         max_bytes: 48_912,
         max_duration: Duration::from_secs(60),

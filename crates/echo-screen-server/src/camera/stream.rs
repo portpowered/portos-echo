@@ -28,6 +28,7 @@ const MAX_END_BYTES: usize = 256;
 const INTERVAL_MS: std::ops::RangeInclusive<u64> = 100..=60_000;
 const MAX_MS: std::ops::RangeInclusive<u64> = 1_000..=3_600_000;
 const MAX_BYTES: std::ops::RangeInclusive<usize> = 4_096..=super::MAX_JPEG_BYTES;
+const LOOK_HZ: std::ops::RangeInclusive<u8> = 1..=10;
 
 /// What the bridge asks of a stream: the capture interval, the most bytes one
 /// JPEG may hold, and how long the app may stream before it stops by itself.
@@ -36,6 +37,11 @@ pub struct StreamRequest {
     pub interval: Duration,
     pub max_bytes: usize,
     pub max_duration: Duration,
+    /// Request look samples from a peer with a sampler.
+    pub look: bool,
+    pub look_hz: Option<u8>,
+    /// Existing JPEG consumers set this to true. False requests look samples only.
+    pub frames: bool,
 }
 
 /// One verified stream frame. `seq` rises strictly within a stream.
@@ -75,7 +81,11 @@ impl Camera {
     pub fn stream(&self, camera_id: &str, request: StreamRequest) -> Result<FrameStream, CaptureError> {
         let interval_ms = u64::try_from(request.interval.as_millis()).unwrap_or(u64::MAX);
         let max_ms = u64::try_from(request.max_duration.as_millis()).unwrap_or(u64::MAX);
-        if !INTERVAL_MS.contains(&interval_ms) || !MAX_MS.contains(&max_ms) || !MAX_BYTES.contains(&request.max_bytes) {
+        if !INTERVAL_MS.contains(&interval_ms)
+            || !MAX_MS.contains(&max_ms)
+            || !MAX_BYTES.contains(&request.max_bytes)
+            || request.look_hz.is_some_and(|rate| !LOOK_HZ.contains(&rate))
+        {
             return Err(CaptureError::Camera);
         }
         let mut lock = self.session.lock().map_err(|_| CaptureError::Camera)?;
@@ -90,6 +100,9 @@ impl Camera {
             interval_ms,
             max_bytes: request.max_bytes,
             max_ms,
+            look: request.look,
+            look_hz: request.look_hz,
+            frames: request.frames,
         };
         session.events.try_send(event).map_err(|_| CaptureError::Unavailable)?;
         let (frames, frames_rx) = watch::channel(None);

@@ -5,6 +5,7 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -47,10 +48,11 @@ public final class CameraTest {
         health(wire, nonce, vectors.get(6).split("\t"));
         replay(wire, sse(vectors.get(1)), sse(vectors.get(2)));
         streams(wire, nonce, vectors);
+        lookOnly(wire, sse(vectors.get(11)));
         replay(wire, sse(vectors.get(1)), sse(vectors.get(7)));
         pairing();
         System.out.println("camera JVM: signed vectors, capture report and decoded luma, stream events and frame"
-                + " proofs, replay refusal, pairing");
+                + " proofs, lookHz=1..10, frames=false reports camera_error with 0 JPEG starts, replay refusal, pairing");
     }
 
     /** The capture report is signed after the digest; dropping or changing it breaks the proof. */
@@ -97,6 +99,7 @@ public final class CameraTest {
         CameraWire.Frame stream = wire.frame(new StringReader(opened));
         check("stream".equals(stream.event) && nonce.equals(stream.id) && "0".equals(stream.camera)
                 && stream.interval == 1000 && stream.maxBytes == 49152 && stream.maxMs == 1800000);
+        check(!stream.look && stream.lookHz == null && stream.frames);
         declined(wire, opened.replace("1000", "1001"));
         CameraWire.Frame stop = wire.frame(new StringReader(sse(vectors.get(8))));
         check("stream_stop".equals(stop.event) && nonce.equals(stop.id) && stop.camera == null);
@@ -120,6 +123,40 @@ public final class CameraTest {
         check(!wire.frame(nonce, 8, "image/jpeg", "640", "480", "125", jpeg).equals(frame[0]));
         byte[] ended = "{\"error\":\"camera_error\"}".getBytes(StandardCharsets.UTF_8);
         check(wire.frame(nonce, 8, "application/json", "", "", "", ended).equals(vectors.get(10).split("\t")[0]));
+    }
+
+    private static void lookOnly(CameraWire wire, String signed) throws Exception {
+        CameraWire.Frame frame = wire.frame(new StringReader(signed));
+        check("stream".equals(frame.event) && wire.nonce.equals(frame.id) && "0".equals(frame.camera)
+                && frame.look && frame.lookHz == 2 && !frame.frames);
+        declined(wire, signed.replace("\"lookHz\":2", "\"lookHz\":3"));
+        declined(wire, signed.replace("\"frames\":false", "\"frames\":true"));
+        String data = signed.split("\n")[2].substring("data: ".length());
+        for (int rate : new int[] {1, 10}) {
+            check(CameraWire.decode("stream", data.replace("\"lookHz\":2", "\"lookHz\":" + rate)).lookHz == rate);
+        }
+        for (String refused : Arrays.asList(data.replace("\"lookHz\":2", "\"lookHz\":0"),
+                data.replace("\"lookHz\":2", "\"lookHz\":11"), data.replace("\"lookHz\":2", "\"lookHz\":\"2\""),
+                data.replace("\"look\":true", "\"look\":1"), data.replace("\"frames\":false", "\"frames\":\"false\""),
+                data.replace("\"look\":true", "\"unrelated\":\"x\""))) {
+            try {
+                CameraWire.decode("stream", refused);
+                throw new AssertionError("invalid stream options accepted");
+            } catch (IOException expected) {
+                // Malformed options never select a capture path.
+            }
+        }
+        captureSelection(frame, CameraWire.decode("stream", data.replace("\"frames\":false", "\"frames\":true")));
+    }
+
+    private static void captureSelection(CameraWire.Frame lookOnly, CameraWire.Frame withFrames) {
+        int[] starts = {0};
+        Runnable startJpeg = () -> starts[0]++;
+        List<StillCapture.Failure> failures = new ArrayList<>();
+        NativeCameraClient.selectStreamCapture(lookOnly.frames, startJpeg, failures::add);
+        check(starts[0] == 0 && failures.equals(Arrays.asList(StillCapture.Failure.CAMERA)));
+        NativeCameraClient.selectStreamCapture(withFrames.frames, startJpeg, failures::add);
+        check(starts[0] == 1 && failures.equals(Arrays.asList(StillCapture.Failure.CAMERA)));
     }
 
     private static StillCapture.Capture report() {
