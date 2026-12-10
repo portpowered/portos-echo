@@ -11,19 +11,25 @@ use std::{sync::atomic::Ordering, time::Duration};
 const LOGIN: Duration = Duration::from_secs(300);
 const ADDRESS: &str = "echo.test";
 
-/// The QR code on screen now, as (attempt id, service, URL).
-fn shown_qr(world: &mut World) -> (String, String, String) {
+/// The QR code on screen now, as (attempt id, service, URL, expiry).
+fn shown_qr(world: &mut World) -> (String, String, String, u64) {
     let screens = world.screens();
     let Some(UiState::Connect {
         attempt_id,
         service,
         authorization_url,
+        expires_at_unix,
         ..
     }) = screens.last()
     else {
         unreachable!("no QR code on screen");
     };
-    (attempt_id.clone(), service.clone(), authorization_url.clone())
+    (
+        attempt_id.clone(),
+        service.clone(),
+        authorization_url.clone(),
+        *expires_at_unix,
+    )
 }
 
 fn shown_done(world: &mut World) -> (String, bool) {
@@ -60,7 +66,7 @@ async fn connect_writes_config_opens_front_and_shows_qr() {
     assert!(login.phone_open);
     assert_eq!(login.params["name"], "notion");
     assert_eq!(world.app.logins, [Some("notion".to_owned())]);
-    let (_, service, url) = shown_qr(&mut world);
+    let (_, service, url, _) = shown_qr(&mut world);
     assert_eq!((service.as_str(), url), ("Notion", login_url()));
     assert!(world.owner().waiting());
     // The QR code covers the face, so the caption strip clears.
@@ -73,6 +79,66 @@ async fn connect_writes_config_opens_front_and_shows_qr() {
     );
     assert!(!world.trace_text().contains("auth.example.test"));
     assert!(!world.trace_text().contains(STATE));
+}
+
+#[tokio::test]
+async fn connecting_the_same_server_twice_keeps_one_attempt() {
+    let mut world = world(Some(ADDRESS), LOGIN).await;
+    connect(&mut world, json!({"name": "notion"})).await;
+    let first = shown_qr(&mut world);
+    let deadline = world.owner().deadline();
+    let requests = world.app.seen.len();
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::resume();
+    let repeat = connect(&mut world, json!({"name": " Notion "})).await;
+
+    let starts = world
+        .app
+        .methods()
+        .iter()
+        .filter(|&&method| method == "mcpServer/oauth/login")
+        .count();
+    assert_eq!(starts, 1);
+    assert_eq!(world.app.seen.len(), requests);
+    assert_eq!(world.app.logins, [Some("notion".to_owned())]);
+    assert_eq!(world.rows("connection.login").len(), 0);
+    assert_eq!(shown_qr(&mut world), first);
+    assert_eq!(world.owner().deadline(), deadline);
+    assert!(port_open(world.phone_port));
+    let status = world.call(ConnectionTool::Status, json!({})).await;
+    assert!(!repeat.is_error);
+    assert_eq!(repeat.content, status.content);
+    assert_eq!(
+        World::text(&repeat),
+        "The QR code for Notion is on the screen, waiting for the phone: about 4 minutes left."
+    );
+
+    world.owner.as_mut().unwrap().end(&mut world.app).await;
+}
+
+#[tokio::test]
+async fn one_completion_gives_one_login_row() {
+    let mut world = world(Some(ADDRESS), LOGIN).await;
+    connect(&mut world, json!({"name": "notion"})).await;
+    connect(&mut world, json!({"name": "notion"})).await;
+    world
+        .owner
+        .as_mut()
+        .unwrap()
+        .login_completed(&mut world.app, "notion", true)
+        .await;
+
+    let rows = world.rows("connection.login");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["name"], "notion");
+    assert_eq!(rows[0]["success"], true);
+    assert_eq!(rows[0]["reason"], "completed");
+    assert_eq!(shown_done(&mut world), ("Notion".to_owned(), true));
+    assert!(!world.owner().waiting());
+    assert!(!port_open(world.phone_port));
+    assert_eq!(world.saves.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -174,7 +240,7 @@ async fn second_connect_cancels_the_first() {
     let result = connect(&mut world, json!({"name": "docs", "url": DOCS})).await;
     assert!(!result.is_error, "{}", World::text(&result));
     assert_eq!(world.codex_line().await, denial());
-    let (second, service, _) = shown_qr(&mut world);
+    let (second, service, _, _) = shown_qr(&mut world);
     assert_ne!(first, second);
     assert_eq!(service, "docs");
     let logins = [Some("notion".to_owned()), None, Some("docs".to_owned())];
