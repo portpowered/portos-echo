@@ -117,6 +117,11 @@ flowchart TD
     New code there goes in a new module directory (`config_wakes/`, `media/`, `bridge_wake/` and so on).
 - Tests use fake clocks (`tokio::time::pause`/`advance`, an injected clock, Playwright `page.clock`). No real sleep
   decides a pass. Assert values, not presence.
+- A task's **Files** list names where its work lives; it is not an allowlist. A lane may make narrow edits to
+  existing wiring that its named acceptance needs: module declarations, tool catalog registration and dispatch,
+  trace writers, the idle supervisor, echo-lab sim journey registration and its oracle, and struct literals
+  that a new field breaks (filled with defaults that keep current behaviour). It lists each such path in the PR
+  body. Contracts, CI workflows and another lane's new modules are still off limits.
 
 ### Contracts and dependencies
 
@@ -210,13 +215,15 @@ flowchart TD
 
 **Files:**
 
-- Modify (portos-backend):
+- Modify (portos-backend, in Task 4's change, not this lane):
   - `api/ci/assistant-session/1.0/messages/AssistantSessionInterfaceStartSessionMessage.yaml`
   - `.../AssistantSessionInterfaceStartSessionResponseMessage.yaml`
   - then the generated outputs (`make` targets of that repository); the published reference updates from them.
-- Modify (portos-echo): `crates/echo-contracts/src/endpoint/session.rs`, `crates/echo-contracts/src/endpoint/wire.rs`
+- Modify (portos-echo; the lane `el-wake-contracts` does only this side): `crates/echo-contracts/src/endpoint/session.rs`, `crates/echo-contracts/src/endpoint/wire.rs`
   (the `start-session` row of the error table stays), `docs/design/2026-12-05-endpoint-commands.md` (the
-  `assistant-session` table).
+  `assistant-session` table), and the existing `StartSession` literal in
+  `crates/echo-bridge/src/bridge_a2ui/route.rs` (new fields set to `context: None`, `when_active: Deliver`, so
+  behaviour is unchanged; Task 3 changes it later).
 - Test: `crates/echo-contracts/tests/` (the endpoint contract tests next to the existing `StartSession` cases).
 
 **Interfaces:**
@@ -239,8 +246,9 @@ flowchart TD
   - `StartSessionReply { session_id, state, delivery: Delivery }` with `pub enum Delivery { Started, Delivered }`,
     serialized `"STARTED"` / `"DELIVERED"`. `StartSessionReply::admitted(id, state)` keeps its signature and sets
     `Started`. Add `StartSessionReply::delivered(id, state)`.
-  - `REMINDERS_PROVIDER = "reminders-provider"` and its five message pairs (create, list, update and delete
-    reminders), mirrored from the Port OS 1.0 schema for Task 20. The Port OS side already exists.
+  - `REMINDERS_PROVIDER = "reminders-provider"` and its four message pairs (create, list, update and delete
+    reminders), mirrored from the Port OS 1.0 schema for Task 20 (verified 2026-12-10: the schema has exactly
+    these four). The Port OS side already exists.
   - Port OS schema text for `start-session`: "Start a conversation on the device, or, while one is live, deliver
     `initialText` into it at its next turn. `whenActive: REFUSE` refuses instead. `context` is structured data
     given to the agent with the text and never spoken. A start without `initialText` is refused while busy, muted
@@ -258,10 +266,9 @@ flowchart TD
     `{"sessionId":"s1","state":"THINKING","delivery":"STARTED"}`, and `delivered(..)` gives `"DELIVERED"`.
 - [ ] **Step 2: Run** `cargo test -p echo-contracts endpoint` and expect FAIL.
 - [ ] **Step 3: Implement** the fields with `#[serde(rename_all = "camelCase", deny_unknown_fields)]`, as the
-  struct has today. Edit the Port OS schema YAML to match and regenerate there.
-- [ ] **Step 4: Run** `cargo test -p echo-contracts` and expect PASS. In portos-backend, run its schema generation
-  and the capability-interface tests it names, and expect PASS.
-- [ ] **Step 5: Commit** each repository separately: `contracts: assistant-session start-session delivers into a
+  struct has today. The Port OS schema YAML is Task 4's.
+- [ ] **Step 4: Run** `cargo test -p echo-contracts -p echo-bridge` and expect PASS.
+- [ ] **Step 5: Commit** `contracts: assistant-session start-session delivers into a
   live session and takes context`.
 
 ### Task 2: Contract: screen media paths, self-view, `Timer` and `CameraView` (coordinator)
@@ -394,6 +401,8 @@ flowchart TD
 
 **Files:**
 
+- Modify: the `assistant-session` 1.0 `start-session` message and response schemas and their generated outputs
+  (moved here from Task 1 on 2026-12-10, so each repository's change stays in that repository).
 - Modify: `plugins/portos/skills/connected-home/SKILL.md` (one paragraph: to message a voice assistant, use
   `assistant-session/start-session` with `initialText`, `listen: false` for a notice, and `context` for data).
 - Create:
@@ -650,7 +659,12 @@ flowchart TD
   - `crates/echo-bridge/src/bridge_voice/bridge_voice.rs` (lines 207-225: reply frames go through the mixer);
   - `crates/echo-bridge/src/bridge_voice/earcon/earcon.rs` (earcons become a mixer source);
   - `crates/echo-bridge/src/bridge_codex/call_audio.rs` (lip samples taken before the mix);
-  - `crates/echo-bridge/Cargo.toml` (`symphonia` with the `wav` and `mp3` features).
+  - `crates/echo-bridge/Cargo.toml` (`symphonia` with the `wav` and `mp3` features);
+  - wiring (narrow edits): the bridge module declaration and idle supervisor hook for the speaker owner; the tool
+    catalog and local dispatch (`bridge_voice/controls/voice_tools.rs`, `Tools::catalog`, `local_catalog`, and
+    `voice_tools/session_host.rs` `Session::call_tool`) for `play_audio` and `stop_audio`;
+    `bridge_voice/voice_view.rs` `View::reply_completed` for `reply.quality.ducked_frames`; and the echo-lab sim
+    journey table (`crates/echo-lab/src/lab_run/sim/session/`) and its oracle for `audio-clip-ducked`.
 - Test: `bridge_speaker/tests.rs`, the earcon tests (unchanged expectations), and
   `tests/scenarios/audio-clip-ducked.yaml`.
 
@@ -1060,7 +1074,7 @@ flowchart TD
 
 - Modify:
   - `crates/echo-contracts/src/endpoint/capability.rs` and a new `endpoint/reminders.rs` (coordinator, in Task 1's
-    change): `REMINDERS_PROVIDER` and the five messages;
+    change): `REMINDERS_PROVIDER` and the four messages;
   - `crates/echo-bridge/src/bridge_endpoint/commands.rs` (declare the interface; route the messages to the cron
     service).
 - Test: `bridge_endpoint/command_tests.rs`.
@@ -1155,7 +1169,13 @@ everywhere. Tasks 26 to 28 add the TLA+ specs. Paths are under `crates/` unless 
   - `echo-core-api/src/delegation.rs`: `PendingTool` gains `turn: String` and `cancelled_at: Option<Duration>`,
     on the reducer clock.
   - `echo-sub-delegation/src/lib.rs`: `cancel`, `finish`, `settle` and `next_deadline`.
-- Test: `echo-sub-delegation/src/tests.rs`.
+  - The bridge adapter (verified 2026-12-10, main 34d29d45): `VoiceReducers::on_tick` ticks only playback today;
+    it must also tick delegation. `ToolSession::next` in `crates/echo-bridge/src/bridge_codex/call_tools.rs` waits
+    for the work to finish before it sends the cancellation reply; it must send the reply the reducer emits at
+    the deadline instead.
+  - `DelegationView` stops being `Copy` once `turn` is a `String`; the bridge replay test that copies it from a
+    borrowed frame clones it instead.
+- Test: `echo-sub-delegation/src/tests.rs`, and a bridge test with a paused clock.
 
 **Interfaces:** `next_deadline` returns `cancelled_at + INTERRUPT_GRACE` (2 s) for a cancelled pending request.
 
@@ -1167,6 +1187,9 @@ everywhere. Tasks 26 to 28 add the TLA+ specs. Paths are under `crates/` unless 
   - `late_settle_after_the_turn_finished_is_not_answered_in_the_next_turn`: dispatch in turn A, finish A, start B,
     then `Settled` for A's request. Nothing is emitted into B, and `pending` is `None`.
   - `settle_after_the_grace_expired_is_ignored`: gives 0 commands.
+  - Bridge, paused clock: `cancelled_tool_call_is_answered_once_after_grace_with_no_settle`: a delegated call is
+    cancelled and its work never settles; after `advance(2 s)` the tool session sends exactly one cancellation
+    reply, and the next tool request is accepted.
 - [ ] **Step 2: Run** `cargo test -p echo-sub-delegation` and expect FAIL.
 - [ ] **Step 3: Implement.**
   - `cancel` records `cancelled_at`.
