@@ -164,6 +164,7 @@ async fn mic_start(
     advance(Duration::from_millis(1)).await;
     let reply = outcome(mock, "mic").await["startSession"].clone();
     assert_eq!(reply["state"], "LISTENING");
+    assert_eq!(reply["delivery"], "STARTED");
     assert!((Duration::from_secs(2)..=Duration::from_millis(2500)).contains(&at.elapsed()));
     finish_capture(app, device).await;
     assert_end(mock, reply["sessionId"].as_str().unwrap(), "REMOTE", "COMPLETED").await;
@@ -230,6 +231,7 @@ pub(super) async fn begin_text(
     assert_eq!(start["params"]["initialItems"][1], json!({"role":"user","text":text}));
     let reply = outcome(mock, request).await["startSession"].clone();
     assert_eq!(reply["state"], "THINKING");
+    assert_eq!(reply["delivery"], "STARTED");
     assert!(at.elapsed() < crate::bridge_endpoint::remote_start::TEXT_START_WINDOW);
     reply
 }

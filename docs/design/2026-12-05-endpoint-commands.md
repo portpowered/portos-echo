@@ -77,7 +77,7 @@ A reply goes to `/messages` with `context.correlationToken` set to the command's
 | --- | --- | --- |
 | `speaker/set-volume`, `adjust-volume`, `set-mute` | `control-routes-provider/attribute-report` | the resulting `volume` and `muted` |
 | `snapshot/get-snapshot` | `snapshot/get-snapshot-response` | `{image: {mimeType: "image/jpeg", width, height, data}, timeOfSample}` |
-| `assistant-session/start-session` | `assistant-session/start-session-response` | the start reply |
+| `assistant-session/start-session` | `assistant-session/start-session-response` | `{sessionId, state, delivery}`, with `STARTED` for an admitted start and `DELIVERED` for delivery into a live session |
 | `assistant-session/end-session` | `assistant-session/end-session-response` | the end reply |
 | `generative-ui/show-surface`, `update-surface`, `close-surface`, `get-surface` | `generative-ui/get-surface-response` | the surface the command left |
 | `generative-ui/get-components` | `generative-ui/get-components-response` | answered by the Echo from its catalog |
@@ -141,9 +141,13 @@ implementation.
 | `list_connections`, `connect_service`, `connect_status`, `cancel_connect`, `disconnect_service`, `set_connection_approval` | a `connections` interface | the tools' own arguments | the call's connection session | Follow-up |
 | Speaker volume and output mute | `speaker/set-volume`, `adjust-volume`, `set-mute` (exist) | `{volume}`, `{volumeDelta}`, `{mute}` | the voice session's speaker link | Exists |
 | Snapshot of this Echo (Port OS MCP `get-snapshot`) | `snapshot/get-snapshot` (exists) | `{}` | the endpoint camera | Exists |
-| Remote start | `assistant-session/start-session` (exists) | `{reason, initialText?, listen?}` | the voice session | Exists |
+| Remote start | `assistant-session/start-session` (exists) | `{reason, initialText?, listen?, context?, whenActive?}` | the voice session | Start admission implemented; live delivery follows in Task 3 |
 | Captions | a `captions` interface | `{enabled}` | the caption scope | Follow-up |
 | Timers and alarms | none on the bridge: hassmic and the Port OS timer tools own them | | | Not on the bridge |
+
+`context` is an optional JSON object limited to 8192 bytes in compact JSON. `whenActive` accepts `DELIVER`
+(the default) or `REFUSE`. The Echo currently sends `STARTED` for admitted commands. Task 3 wires the new fields
+into live delivery, and Task 4 updates the Port OS validator before rollout.
 
 ## generative-ui 1.0
 

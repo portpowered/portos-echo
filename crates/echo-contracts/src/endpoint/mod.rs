@@ -13,10 +13,13 @@ pub use portos_types::endpoint::{
 };
 
 pub mod capability;
+pub mod reminders;
 pub mod screen;
 mod session;
 pub mod wire;
-pub use session::{EndSession, EndSessionReply, EndedReason, SessionEnded, StartSession, StartSessionReply};
+pub use session::{
+    Delivery, EndSession, EndSessionReply, EndedReason, SessionEnded, StartSession, StartSessionReply, WhenActive,
+};
 
 /// The `pluginId` of the Port OS Device plugin, used by the pairing exchange.
 pub const ECHO_PLUGIN_ID: &str = "port1/systems/zero/plugins/ba3ab3a3-c7ea-4eaa-90a7-4ecd28fe856f";
