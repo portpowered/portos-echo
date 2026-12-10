@@ -39,6 +39,12 @@ fn screen_frame_without_self_view_omits_key() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn screen_frame_rejects_null_self_view() {
+    let wire = r#"{"seq":7,"state":{"state":"connected"},"self_view":null}"#;
+    assert!(serde_json::from_str::<ScreenFrame>(wire).is_err());
+}
+
+#[test]
 fn settings_v2_screen_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     use echo_screen_contract::settings_v2::{
         CaptionReadingsV2 as Readings, ScreenPatchV2, ScreenValuesV2, SettingsPatchV2,

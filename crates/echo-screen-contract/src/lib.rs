@@ -152,7 +152,11 @@ pub struct ScreenFrame {
     /// neither, in any state. Absent (false) shows them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_clock: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "settings_v1::present"
+    )]
     #[schemars(with = "SelfView")]
     pub self_view: Option<SelfView>,
 }

@@ -153,7 +153,7 @@ pub struct ReminderList {
     pub list_id: String,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// The shared ReminderList schema also allows provider-specific fields.
+    /// The shared `ReminderList` schema also allows provider-specific fields.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

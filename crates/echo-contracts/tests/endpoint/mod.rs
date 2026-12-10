@@ -98,10 +98,12 @@ fn reminders_round_trip<T: DeserializeOwned + Serialize>(body: Value) -> T {
     decoded
 }
 
+const REMINDER_DUE_DATE: &str = "2027-01-16T07:00:00.123-08:00"; // lint-rules: allow-literal inert RFC3339 reminder serde fixture
+
 fn reminder() -> Value {
     json!({
         "reminderId":"reminder-1","listId":"list-1","title":"Water plants","notes":"Use the small can",
-        "completed":false,"revision":"rev-1","dueDate":"2027-01-16T07:00:00.123-08:00",
+        "completed":false,"revision":"rev-1","dueDate":REMINDER_DUE_DATE,
         "timeZone":"America/Los_Angeles","allDay":false,
     })
 }
@@ -110,9 +112,9 @@ fn reminder() -> Value {
 fn reminders_create_round_trips() {
     let create = reminders_round_trip::<CreateReminder>(json!({
         "listId":"list-1","title":"Water plants","notes":"Use the small can",
-        "dueDate":"2027-01-16T07:00:00.123-08:00","timeZone":"America/Los_Angeles","allDay":false,
+        "dueDate":REMINDER_DUE_DATE,"timeZone":"America/Los_Angeles","allDay":false,
     }));
-    assert_eq!(create.due_date.as_deref(), Some("2027-01-16T07:00:00.123-08:00"));
+    assert_eq!(create.due_date.as_deref(), Some(REMINDER_DUE_DATE));
     let response = reminders_round_trip::<CreateReminderResponse>(json!({"reminder":reminder()}));
     assert_eq!(response.reminder.revision.as_deref(), Some("rev-1"));
 }
