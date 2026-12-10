@@ -219,7 +219,8 @@ flowchart TD
   - `api/ci/assistant-session/1.0/messages/AssistantSessionInterfaceStartSessionMessage.yaml`
   - `.../AssistantSessionInterfaceStartSessionResponseMessage.yaml`
   - then the generated outputs (`make` targets of that repository); the published reference updates from them.
-- Modify (portos-echo; the lane `el-wake-contracts` does only this side): `crates/echo-contracts/src/endpoint/session.rs`, `crates/echo-contracts/src/endpoint/wire.rs`
+- Modify (portos-echo; the lane `el-wake-contracts` does only this side):
+  `crates/echo-contracts/src/endpoint/session.rs`, `crates/echo-contracts/src/endpoint/wire.rs`
   (the `start-session` row of the error table stays), `docs/design/2026-12-05-endpoint-commands.md` (the
   `assistant-session` table), and the existing `StartSession` literal in
   `crates/echo-bridge/src/bridge_a2ui/route.rs` (new fields set to `context: None`, `when_active: Deliver`, so
