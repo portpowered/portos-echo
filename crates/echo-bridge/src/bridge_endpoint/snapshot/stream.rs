@@ -72,7 +72,7 @@ pub(crate) struct FrameFeed {
 impl FrameFeed {
     #[cfg(test)]
     pub(crate) fn new(
-        frames: watch::Receiver<FrameUpdate>,
+        mut frames: watch::Receiver<Option<Arc<Frame>>>,
         ended: watch::Receiver<Option<StreamEnd>>,
         task: Option<tokio::task::JoinHandle<()>>,
     ) -> Self {
@@ -86,12 +86,25 @@ impl FrameFeed {
             }
         }
 
+        // The legacy fixture drives one frame at a time through its own watch.
+        // The bus's coalescing tests use the counted camera source instead.
+        let first = frames.borrow_and_update().clone();
+        let (updates, observed) = watch::channel((u64::from(first.is_some()), first));
+        let adapter = tokio::spawn(async move {
+            while frames.changed().await.is_ok() {
+                let frame = frames.borrow_and_update().clone();
+                updates.send_modify(|(count, latest)| {
+                    *count += u64::from(frame.is_some());
+                    *latest = frame;
+                });
+            }
+        });
         Self {
             watch: FeedWatch {
-                frames,
+                frames: observed,
                 end: FeedEnd::Fake(ended),
             },
-            guard: Box::new(Abort(task)),
+            guard: Box::new((Abort(task), Abort(Some(adapter)))),
         }
     }
 
