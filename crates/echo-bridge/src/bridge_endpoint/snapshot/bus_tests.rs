@@ -135,7 +135,7 @@ async fn first_subscriber_starts_last_stops() {
     camera.frame(7);
     assert_eq!(second.recv().await.unwrap().seq, 7);
     let step = Duration::from_millis(1);
-    tokio::time::advance(FRESH - step).await;
+    tokio::time::advance(FRESH.checked_sub(step).unwrap()).await;
     assert_eq!(bus.newest(FRESH).unwrap().seq, 7);
     tokio::time::advance(step).await;
     assert_eq!(bus.newest(FRESH), None);
