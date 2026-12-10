@@ -74,6 +74,8 @@ if (
     )
 )
     throw new Error("screen_frame.$defs.UiState differs from ui_state schema");
+for (const [key, value] of Object.entries(sources.screen_frame.$defs))
+    if (key !== "UiState") models[key] = shape(value);
 const fingerprint = createHash("sha256")
     .update(JSON.stringify(sources))
     .digest("hex");

@@ -58,6 +58,7 @@ impl Screen {
             ScreenFrame {
                 seq: 1,
                 hide_clock: false,
+                self_view: None,
                 state: UiState::Speaking
             }
         );
