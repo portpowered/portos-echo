@@ -324,3 +324,71 @@ fn pacer_position_counts_received_and_handed_frames_and_bumps_on_discard() {
     step(&mut world, PacerEvent::RunClosed);
     assert_eq!(world.pacer.position().generation, opened + 3);
 }
+
+#[derive(Clone, Copy, Debug)]
+enum InputStep {
+    ReplyOpened,
+    PcmPushed,
+    Played,
+    InputFinished,
+    Cut,
+}
+
+impl InputStep {
+    fn apply(self, world: &mut TestWorld, scratch: Box<ReplyFrame>) -> Box<ReplyFrame> {
+        let event = match self {
+            Self::ReplyOpened => PacerEvent::ReplyOpened,
+            Self::PcmPushed => return push(world, scratch),
+            Self::Played => PacerEvent::Played,
+            Self::InputFinished => PacerEvent::InputFinished,
+            Self::Cut => PacerEvent::Cut,
+        };
+        step(world, event);
+        scratch
+    }
+}
+
+#[test]
+fn every_sequence_up_to_n_keeps_check() {
+    use InputStep::{Cut, InputFinished, PcmPushed, Played, ReplyOpened};
+    const N: u32 = 6;
+    let alphabet = [ReplyOpened, PcmPushed, Played, InputFinished, Cut];
+    let mut count = 0;
+    let mut world = world();
+    let mut scratch = Box::new(frame(1));
+    for length in 0..=N {
+        for mut encoded in 0..alphabet.len().pow(length) {
+            let mut history = [Cut; N as usize];
+            let history = &mut history[..length as usize];
+            for action in history.iter_mut().rev() {
+                *action = alphabet[encoded % alphabet.len()];
+                encoded /= alphabet.len();
+            }
+            open(&mut world, 200, false);
+            assert_eq!(world.check(), Ok(()));
+            for (index, &action) in history.iter().enumerate() {
+                scratch = action.apply(&mut world, scratch);
+                assert_eq!(world.check(), Ok(()), "{:?}", &history[..=index]);
+            }
+            step(&mut world, PacerEvent::RunClosed);
+            assert_eq!(world.check(), Ok(()), "{history:?} -> RunClosed");
+            assert_eq!(
+                (
+                    world.pacer.view(),
+                    world.pacer.staged.is_none(),
+                    world.pacer.wait.is_none(),
+                    world.pacer.quiescent()
+                ),
+                (PacerView::default(), true, true, true),
+                "{history:?} -> RunClosed"
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 19_531);
+    writeln!(
+        std::io::stdout().lock(),
+        "pacer sequences={count} bound={N} depth=0 staged=None wait=None quiescent=true"
+    )
+    .unwrap();
+}

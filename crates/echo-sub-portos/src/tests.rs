@@ -1,13 +1,19 @@
 use super::*;
+use std::io::{self, Write};
 
 fn step(state: &mut State, event: PortosEvent<'_>) -> Option<PortosCommand> {
+    let out = apply(state, event);
+    assert_eq!(Portos::check(state), Ok(()));
+    out
+}
+
+fn apply(state: &mut State, event: PortosEvent<'_>) -> Option<PortosCommand> {
     let mut out = Commands::default();
     let now = Now {
         monotonic: Duration::ZERO,
         wall: std::time::UNIX_EPOCH,
     };
     Portos::on_event(state, &mut Event::Portos(event), now, &mut out);
-    assert_eq!(Portos::check(state), Ok(()));
     out.take_portos()
 }
 
@@ -146,4 +152,113 @@ fn retired_and_evicted_grants_read_blocked_and_ignore_events() {
     assert_eq!(step(&mut state, PortosEvent::Close { grant: second }), None);
     assert_eq!((state.view().open, state.view().ignored), (3, 2));
     assert_eq!(state.view().opened, 5);
+}
+
+const NO_GRANT: GrantHandle = GrantHandle {
+    index: u8::MAX,
+    generation: NonZeroU64::MIN,
+};
+
+#[derive(Clone, Copy, Debug)]
+enum GrantStep {
+    Open,
+    Close,
+    Block,
+    Unauthorized,
+    Admit { new_link: bool },
+    ScopeDenied,
+    Failed(GrantFailure),
+}
+
+impl GrantStep {
+    fn event(self, state: &State) -> PortosEvent<'static> {
+        let grant = state.newest().unwrap_or(NO_GRANT);
+        match self {
+            Self::Open => PortosEvent::Open,
+            Self::Close => PortosEvent::Close { grant },
+            Self::Block => PortosEvent::Block { grant },
+            Self::Unauthorized => PortosEvent::Unauthorized { grant },
+            Self::Admit { new_link } => PortosEvent::Admit { grant, new_link },
+            Self::ScopeDenied => PortosEvent::ScopeDenied {
+                grant,
+                generation: state.grant(grant).scope_generation,
+                tool: "fixture",
+                scope: "endpoint:read",
+            },
+            Self::Failed(part) => PortosEvent::Failed { grant, part },
+        }
+    }
+}
+
+fn grant_history(seeded: bool, history: &[GrantStep]) {
+    let mut state = State::default();
+    let mut issued = [None; 3];
+    if seeded {
+        issued[0] = Some(open(&mut state));
+    }
+    assert_eq!(Portos::check(&state), Ok(()));
+    for (index, &action) in history.iter().enumerate() {
+        let event = action.event(&state);
+        apply(&mut state, event);
+        assert_eq!(
+            Portos::check(&state),
+            Ok(()),
+            "seeded={seeded}: {:?}",
+            &history[..=index]
+        );
+        if matches!(action, GrantStep::Open) {
+            issued[index + 1] = Some(state.newest().unwrap());
+        }
+    }
+    for _ in 0..issued.len() {
+        let grant = state.newest().unwrap_or(NO_GRANT);
+        apply(&mut state, PortosEvent::Close { grant });
+        assert_eq!(Portos::check(&state), Ok(()), "seeded={seeded}: {history:?} -> Close");
+    }
+    assert_eq!(
+        (state.view().open, state.newest()),
+        (0, None),
+        "seeded={seeded}: {history:?}"
+    );
+    for grant in issued.into_iter().flatten() {
+        assert_eq!(state.grant(grant), GrantView::RETIRED, "seeded={seeded}: {history:?}");
+    }
+}
+
+#[test]
+fn every_sequence_up_to_n_keeps_check() {
+    use GrantStep::{Admit, Block, Close, Failed, Open, ScopeDenied, Unauthorized};
+    const N: u32 = 2;
+    let alphabet = [
+        Open,
+        Close,
+        Block,
+        Unauthorized,
+        Admit { new_link: false },
+        Admit { new_link: true },
+        ScopeDenied,
+        Failed(GrantFailure::Trace),
+        Failed(GrantFailure::Screen),
+    ];
+    let mut count = 0;
+    for length in 0..=N {
+        for mut encoded in 0..alphabet.len().pow(length) {
+            let mut history = [Open; N as usize];
+            let history = &mut history[..length as usize];
+            for action in history.iter_mut().rev() {
+                *action = alphabet[encoded % alphabet.len()];
+                encoded /= alphabet.len();
+            }
+            for seeded in [false, true] {
+                grant_history(seeded, history);
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 182);
+    writeln!(
+        io::stdout().lock(),
+        "portos sequences={count} bound={N} open=0 issued_handles=retired"
+    )
+    .unwrap();
 }

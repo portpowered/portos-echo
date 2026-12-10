@@ -1,13 +1,19 @@
 use super::*;
+use std::io::{self, Write};
 
 fn step(state: &mut State, event: ToolsEvent) -> Option<ToolsCommand> {
+    let out = apply(state, event);
+    assert_eq!(Tools::check(state), Ok(()));
+    out
+}
+
+fn apply(state: &mut State, event: ToolsEvent) -> Option<ToolsCommand> {
     let mut out = Commands::default();
     let now = Now {
         monotonic: Duration::ZERO,
         wall: std::time::UNIX_EPOCH,
     };
     Tools::on_event(state, &mut Event::Tools(event), now, &mut out);
-    assert_eq!(Tools::check(state), Ok(()));
     out.take_tools()
 }
 
@@ -149,4 +155,148 @@ fn abandoned_and_failed_effects_free_the_slot_and_stale_ids_do_not() {
     let view = state.view();
     assert_eq!((view.abandoned, view.failed, view.refused, view.ignored), (1, 1, 0, 2));
     assert_eq!((view.reserving, view.running), (0, 0));
+}
+
+const NO_EFFECT: EffectHandle = EffectHandle(NonZeroU64::MAX);
+
+#[derive(Clone, Copy, Debug)]
+enum ToolStep {
+    OpenBudget,
+    CheckCall,
+    AdmitTurn,
+    Reserve,
+    Reserved(Reservation),
+    Completed(EffectOutcome),
+    Abandoned,
+}
+
+fn effect_in(state: &State, phase: EffectPhase) -> Option<EffectHandle> {
+    state
+        .slots
+        .iter()
+        .flatten()
+        .find_map(|&(effect, held)| (held == phase).then_some(effect))
+}
+
+impl ToolStep {
+    fn event(self, state: &State) -> ToolsEvent {
+        let budget = state.view().budget.handle.unwrap_or(BudgetHandle(NonZeroU64::MAX));
+        let reserving = effect_in(state, EffectPhase::Reserving);
+        let running = effect_in(state, EffectPhase::Running);
+        match self {
+            Self::OpenBudget => ToolsEvent::OpenBudget { cap: 1 },
+            Self::CheckCall => ToolsEvent::CheckCall { budget, day: 1 },
+            Self::AdmitTurn => ToolsEvent::AdmitTurn { budget, day: 1 },
+            Self::Reserve => ToolsEvent::Reserve,
+            Self::Reserved(receipt) => ToolsEvent::Reserved {
+                effect: reserving.unwrap_or(NO_EFFECT),
+                receipt,
+            },
+            Self::Completed(outcome) => ToolsEvent::Completed {
+                effect: running.unwrap_or(NO_EFFECT),
+                outcome,
+            },
+            Self::Abandoned => ToolsEvent::Abandoned {
+                effect: reserving.or(running).unwrap_or(NO_EFFECT),
+            },
+        }
+    }
+}
+
+fn seed_effects(state: &mut State) -> [EffectHandle; 2] {
+    let budget = budget(state, 1);
+    assert_eq!(
+        step(state, ToolsEvent::AdmitTurn { budget, day: 1 }),
+        Some(ToolsCommand::BudgetAdmitted)
+    );
+    let effect = reserve(state);
+    assert_eq!(
+        step(
+            state,
+            ToolsEvent::Reserved {
+                effect,
+                receipt: Reservation::Written
+            }
+        ),
+        Some(ToolsCommand::RunEffect(effect))
+    );
+    [effect, reserve(state)]
+}
+
+fn tool_history(seeded: bool, history: &[ToolStep]) {
+    let mut state = State::default();
+    let mut issued = [NO_EFFECT; 4];
+    if seeded {
+        issued[..2].copy_from_slice(&seed_effects(&mut state));
+    }
+    assert_eq!(Tools::check(&state), Ok(()));
+    for (index, &action) in history.iter().enumerate() {
+        let event = action.event(&state);
+        let command = apply(&mut state, event);
+        assert_eq!(
+            Tools::check(&state),
+            Ok(()),
+            "seeded={seeded}: {:?}",
+            &history[..=index]
+        );
+        if let Some(ToolsCommand::WriteReservation(effect)) = command {
+            issued[index + 2] = effect;
+        }
+    }
+    for effect in issued {
+        assert_eq!(
+            apply(&mut state, ToolsEvent::Abandoned { effect }),
+            None,
+            "seeded={seeded}: {history:?} -> Abandoned"
+        );
+        assert_eq!(
+            Tools::check(&state),
+            Ok(()),
+            "seeded={seeded}: {history:?} -> Abandoned"
+        );
+    }
+    let view = state.view();
+    assert_eq!((view.reserving, view.running), (0, 0), "seeded={seeded}: {history:?}");
+    assert!(view.budget.used <= view.budget.cap, "seeded={seeded}: {history:?}");
+}
+
+#[test]
+fn every_sequence_up_to_n_keeps_check() {
+    use ToolStep::{Abandoned, AdmitTurn, CheckCall, Completed, OpenBudget, Reserve, Reserved};
+    const N: u32 = 2;
+    let alphabet = [
+        OpenBudget,
+        CheckCall,
+        AdmitTurn,
+        Reserve,
+        Reserved(Reservation::Written),
+        Reserved(Reservation::Duplicate),
+        Reserved(Reservation::Failed),
+        Completed(EffectOutcome::Succeeded),
+        Completed(EffectOutcome::ToolError),
+        Completed(EffectOutcome::Failed),
+        Completed(EffectOutcome::Denied),
+        Abandoned,
+    ];
+    let mut count = 0;
+    for length in 0..=N {
+        for mut encoded in 0..alphabet.len().pow(length) {
+            let mut history = [OpenBudget; N as usize];
+            let history = &mut history[..length as usize];
+            for action in history.iter_mut().rev() {
+                *action = alphabet[encoded % alphabet.len()];
+                encoded /= alphabet.len();
+            }
+            for seeded in [false, true] {
+                tool_history(seeded, history);
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 314);
+    writeln!(
+        io::stdout().lock(),
+        "tools sequences={count} bound={N} reserving=0 running=0 cleanup_run_commands=0 spent_within_cap=true"
+    )
+    .unwrap();
 }
