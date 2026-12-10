@@ -2,18 +2,18 @@ use super::*;
 use echo_contracts::endpoint::StartSession;
 use echo_link::{CutStats, Error as LinkError, MicFrame, PcmFormat, PlayOutcome, ReplySink, RunFailure, RunStats};
 use std::{
-    future::pending,
+    future::{pending, poll_fn, ready},
     num::NonZeroUsize,
     pin::{Pin, pin},
     sync::{Mutex, Weak},
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
 };
 use tokio::{sync::mpsc, time::advance};
 
 #[derive(Default)]
 struct Device {
     request: Option<(Weak<str>, Instant)>,
-    open_runs: usize,
+    current: Option<&'static str>,
     end_calls: usize,
 }
 
@@ -26,21 +26,31 @@ impl Link {
         let (request, deadline) = device.request.take().expect("the bridge sent the capture request");
         assert!(Instant::now() < deadline);
         let request_id = request.upgrade().unwrap().to_string();
-        device.open_runs += 1;
-        tx.try_send(LinkEvent::RemoteCapture { request_id, run: Mic }).unwrap();
+        assert_eq!(device.current.replace("remote"), None);
+        tx.try_send(LinkEvent::RemoteCapture {
+            request_id,
+            run: Mic(String::new()),
+        })
+        .unwrap();
+    }
+
+    fn queue_replacement_wake(&self, tx: &mpsc::Sender<LinkEvent<Mic>>) {
+        // Wyoming closes the previous run as it opens the replacement.
+        assert_eq!(self.0.lock().unwrap().current.replace("Computer"), Some("remote"));
+        tx.try_send(LinkEvent::Wake(Mic("Computer".into()))).unwrap();
     }
 
     fn counts(&self) -> (usize, usize) {
         let device = self.0.lock().unwrap();
-        (device.end_calls, device.open_runs)
+        (device.end_calls, usize::from(device.current.is_some()))
     }
 }
 
-struct Mic;
+struct Mic(String);
 
 impl MicrophoneRun for Mic {
     fn wake_phrase(&self) -> &str {
-        ""
+        &self.0
     }
     async fn recv(&mut self) -> Result<Option<MicFrame>, LinkError> {
         pending().await
@@ -63,8 +73,8 @@ impl LinkEvents for Events {
 struct Sink;
 
 impl ReplySink for Sink {
-    async fn send(&self, _: Vec<u8>) -> Result<(), LinkError> {
-        unreachable!("capture does not send reply frames")
+    fn send(&self, _: Vec<u8>) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(|_| unreachable!("capture does not send reply frames"))
     }
 }
 
@@ -79,37 +89,48 @@ impl EchoLink for Link {
     fn reply_channel(&self, _: NonZeroUsize) -> (Sink, ()) {
         unreachable!("capture does not play replies")
     }
-    async fn enable_capture(&self, _: u32) -> Result<(), LinkError> {
-        unreachable!()
+    fn enable_capture(&self, _: u32) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
-    async fn probe(&self) -> Result<(), LinkError> {
-        unreachable!()
+    fn probe(&self) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
-    async fn request_remote_capture(&self, id: Weak<str>, deadline: std::time::Instant) -> Result<(), LinkError> {
-        let previous = self.0.lock().unwrap().request.replace((id, deadline.into()));
-        assert!(previous.is_none());
-        Ok(())
+    fn request_remote_capture(
+        &self,
+        id: Weak<str>,
+        deadline: std::time::Instant,
+    ) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(move |_| {
+            let previous = self.0.lock().unwrap().request.replace((id.clone(), deadline.into()));
+            assert!(previous.is_none());
+            Poll::Ready(Ok(()))
+        })
     }
-    async fn play_with_timeout(&self, _: PcmFormat, _: (), _: Duration) -> Result<PlayOutcome, LinkError> {
-        unreachable!()
+    fn play_with_timeout(
+        &self,
+        _: PcmFormat,
+        (): (),
+        _: Duration,
+    ) -> impl Future<Output = Result<PlayOutcome, LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
-    async fn cut_with_stats(&self) -> Result<CutStats, LinkError> {
-        unreachable!()
+    fn cut_with_stats(&self) -> impl Future<Output = Result<CutStats, LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
-    async fn end_run(&self) -> Result<(), LinkError> {
+    fn end_run(&self) -> impl Future<Output = Result<(), LinkError>> + Send {
         let mut device = self.0.lock().unwrap();
         device.end_calls += 1;
-        device.open_runs = device.open_runs.checked_sub(1).expect("one open run to end");
-        Ok(())
+        device.current.take().expect("one open run to end");
+        ready(Ok(()))
     }
-    async fn fail_run(&self, _: RunFailure) -> Result<(), LinkError> {
-        unreachable!()
+    fn fail_run(&self, _: RunFailure) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
-    async fn pause(&self) -> Result<(), LinkError> {
-        unreachable!()
+    fn pause(&self) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
-    async fn close(&self) -> Result<(), LinkError> {
-        unreachable!()
+    fn close(&self) -> impl Future<Output = Result<(), LinkError>> + Send {
+        poll_fn(|_| unreachable!())
     }
 }
 
@@ -172,6 +193,7 @@ async fn remote_capture_admitted_at_the_deadline_is_read_and_ended() {
 enum Refusal {
     Lease,
     Gate,
+    GateAtDeadline,
     Ending,
 }
 
@@ -196,12 +218,22 @@ async fn refuse_queued(cause: Refusal) -> (Reply, (usize, usize)) {
         &mut observe,
     ));
     assert_pending(capture.as_mut());
+    if matches!(cause, Refusal::GateAtDeadline) {
+        advance(Duration::from_millis(1999)).await;
+        tx.try_send(LinkEvent::Other).unwrap();
+        // After consuming Other, the gate's next poll is beyond the deadline.
+        assert_pending(capture.as_mut());
+    }
     link.queue_match(&tx);
     match cause {
         Refusal::Lease => lease.send(()).unwrap(),
         Refusal::Gate => {
             std::fs::write(&marker, []).unwrap();
             advance(Duration::from_millis(20)).await;
+        }
+        Refusal::GateAtDeadline => {
+            std::fs::write(&marker, []).unwrap();
+            advance(Duration::from_millis(1)).await;
         }
         Refusal::Ending => end_tx.send(()).unwrap(),
     }
@@ -247,6 +279,7 @@ async fn refused_capture_never_leaves_a_device_run_open() {
     for (cause, code) in [
         (Refusal::Lease, "NOT_READY"),
         (Refusal::Gate, "DISABLED"),
+        (Refusal::GateAtDeadline, "DISABLED"),
         (Refusal::Ending, "NOT_READY"),
     ] {
         let (reply, counts) = refuse_queued(cause).await;
@@ -256,5 +289,50 @@ async fn refused_capture_never_leaves_a_device_run_open() {
     assert_eq!((admitted, end_calls, open_runs), (false, 1, 0), "withdrawn at deadline");
     for (cause, reply, code, counts) in outcomes {
         assert_eq!((reply, counts), (Reply::refused(code), (1, 0)), "{cause:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_local_wake_replaces_remote_capture() {
+    for lose_lease in [false, true] {
+        let voice = Voice::default();
+        let (lease, rx) = watch::channel(());
+        let mut reply = pin!(mic_start(&voice, rx));
+        assert_pending(reply.as_mut());
+        let start = voice.next_start().await;
+        let link = Link::default();
+        let (tx, rx) = mpsc::channel(2);
+        let (mut events, mut muted, mut gate) = (Events(rx), false, Gate::new(None));
+        let mut observe = |_| Ok(());
+        let mut capture = pin!(capture(
+            (&link, &mut events),
+            &start,
+            (&mut muted, &mut gate),
+            pending(),
+            &mut observe,
+        ));
+        assert_pending(capture.as_mut());
+        advance(Duration::from_millis(1999)).await;
+        link.queue_match(&tx);
+        link.queue_replacement_wake(&tx);
+        let refusal = if lose_lease {
+            lease.send(()).unwrap();
+            unavailable()
+        } else {
+            advance(Duration::from_millis(1)).await;
+            no_capture()
+        };
+        let Capture::Wake(run, outcome) = capture.await.unwrap() else {
+            unreachable!(
+                "replacement wake lost ownership, lose_lease={lose_lease}, counts={:?}",
+                link.counts()
+            );
+        };
+        assert_eq!(
+            (run.wake_phrase(), outcome, link.counts()),
+            ("Computer", refusal, (0, 1))
+        );
+        link.end_run().await.unwrap();
+        assert_eq!(link.counts(), (1, 0));
     }
 }
