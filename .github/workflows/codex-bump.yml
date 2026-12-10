@@ -2,7 +2,10 @@
 # each newer stable openai/codex release as one pull request on bot/codex-bump. It never merges:
 # a person or the coordinator does, once CI is green. A pull request opened with the workflow token
 # starts no pull_request run, so the job dispatches CI and the targeted release build on the branch;
-# their checks land on the branch head and show on the pull request.
+# their checks land on the branch head and show on the pull request. The owner cannot turn on
+# "Allow GitHub Actions to create and approve pull requests" (2026-12-09), so when the token may not
+# open the pull request the job opens or updates one issue with the compare link instead, and a
+# person opens the pull request from the branch.
 name: Codex bump
 on:
   schedule:
@@ -23,6 +26,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write
       actions: write
     env:
       BUMP_BRANCH: bot/codex-bump
@@ -40,25 +44,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/codex_bump.py check . | tee -a "$GITHUB_OUTPUT"
-      - name: Find the open bump pull request
+      - name: Find the open bump pull request or issue
         id: open
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BUMP_BRANCH" --base main --state open \
             --json number --jq '.[0].number // empty')
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' \
+            --search 'in:title "Pin Codex"' --json number --jq '.[0].number // empty')
           proposed=
-          if [ -n "$number" ] && git fetch --quiet origin "$BUMP_BRANCH"; then
+          if [ -n "$number$issue" ] && git fetch --quiet origin "$BUMP_BRANCH"; then
             proposed=$(git show FETCH_HEAD:codex.release | sed -n 's/^tag = "\(.*\)"$/\1/p')
           fi
-          printf 'number=%s\nproposed=%s\n' "$number" "$proposed" | tee -a "$GITHUB_OUTPUT"
+          printf 'number=%s\nissue=%s\nproposed=%s\n' "$number" "$issue" "$proposed" | tee -a "$GITHUB_OUTPUT"
       - name: Close a bump that main has caught up with
-        if: steps.check.outputs.newer == 'false' && steps.open.outputs.number != ''
+        if: steps.check.outputs.newer == 'false' && (steps.open.outputs.number != '' || steps.open.outputs.issue != '')
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ steps.open.outputs.number }}
+          ISSUE: ${{ steps.open.outputs.issue }}
           CURRENT: ${{ steps.check.outputs.current }}
-        run: gh pr close "$NUMBER" --repo "$GITHUB_REPOSITORY" --comment "main already pins $CURRENT, the newest stable release."
+        run: |
+          comment="main already pins $CURRENT, the newest stable release."
+          if [ -n "$NUMBER" ]; then gh pr close "$NUMBER" --repo "$GITHUB_REPOSITORY" --comment "$comment"; fi
+          if [ -n "$ISSUE" ]; then gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "$comment"; fi
       # An open pull request that already proposes the newest release is left alone, with any fixes
       # people pushed to its branch. A newer upstream release rebuilds the branch from main.
       - name: Rewrite the pin
@@ -103,13 +113,14 @@ jobs:
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BUMP_BRANCH"
           gh workflow run targeted.yml --repo "$GITHUB_REPOSITORY" --ref "$BUMP_BRANCH" \
             -f codex_embed_source=true -f release_bundle=true
-      - name: Open or update the bump pull request
+      - name: Open or update the bump pull request, or its issue
         if: steps.bump.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.bump.outputs.tag }}
           CURRENT: ${{ steps.check.outputs.current }}
           NUMBER: ${{ steps.open.outputs.number }}
+          ISSUE: ${{ steps.open.outputs.issue }}
           STATUS: ${{ steps.lock.outputs.status }}
         run: |
           body="$RUNNER_TEMP/codex-bump-body.md"
@@ -126,10 +137,20 @@ jobs:
           when every required check is green.
           EOF
           title="Pin Codex $TAG"
+          compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BUMP_BRANCH"
           if [ -n "$NUMBER" ]; then
             gh pr edit "$NUMBER" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
-          elif ! gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BUMP_BRANCH" --title "$title" --body-file "$body"; then
-            printf '::error::The workflow token may not open pull requests here. Enable "Allow GitHub Actions to create and approve pull requests" or open it by hand: %s\n' \
-              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BUMP_BRANCH"
-            exit 1
+          elif gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BUMP_BRANCH" --title "$title" --body-file "$body"; then
+            if [ -n "$ISSUE" ]; then
+              gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "The pull request is open."
+            fi
+          else
+            # The workflow token may not open pull requests here: one issue carries the proposal.
+            printf '\nOpen the pull request from the branch: %s\n' "$compare" >> "$body"
+            if [ -n "$ISSUE" ]; then
+              gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+            fi
+            printf '::warning::The workflow token may not open pull requests here. Open it from %s\n' "$compare"
           fi
