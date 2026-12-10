@@ -1,7 +1,11 @@
 use super::*;
 use crate::{LiveCall, State};
 use echo_core_api::{CallEvent, Commands, Event, Now, Subsystem};
-use std::{num::NonZeroU64, time::Duration};
+use std::{
+    io::{self, Write},
+    num::NonZeroU64,
+    time::Duration,
+};
 
 fn run(generation: u64) -> SessionHandle {
     SessionHandle {
@@ -11,13 +15,18 @@ fn run(generation: u64) -> SessionHandle {
 }
 
 fn step(state: &mut State, run: SessionHandle, event: UplinkEvent<'_>) -> CallCommands {
+    let out = apply(state, run, event);
+    assert_eq!(LiveCall::check(state), Ok(()));
+    out
+}
+
+fn apply(state: &mut State, run: SessionHandle, event: UplinkEvent<'_>) -> CallCommands {
     let mut out = Commands::default();
     let now = Now {
         monotonic: Duration::ZERO,
         wall: std::time::UNIX_EPOCH,
     };
     LiveCall::on_event(state, &mut Event::Call(CallEvent::Uplink { run, event }), now, &mut out);
-    assert_eq!(LiveCall::check(state), Ok(()));
     out.take_call()
 }
 
@@ -104,4 +113,139 @@ fn mute_and_warm_run_release_invalidate_offers_without_popping_new_speech() {
     assert_eq!(state.view().backlog_depth, 1);
     receipt(&mut state, next, active, UplinkReceipt::Accepted);
     assert_eq!(state.view().backlog_depth, 0);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HistoryStep {
+    MicFrame,
+    Writable,
+    Result(UplinkReceipt),
+    StaleAccepted,
+    DropBacklog,
+    CaptureClosed,
+}
+
+impl HistoryStep {
+    fn apply(self, state: &mut State, owner: SessionHandle, first: u64) -> CallCommands {
+        use UplinkReceipt::Accepted;
+        let event = match self {
+            Self::MicFrame => UplinkEvent::MicFrame(&[1500; 320]),
+            Self::Writable => UplinkEvent::Writable,
+            Self::Result(receipt) => UplinkEvent::Result {
+                attempt: state.uplink.offered.unwrap_or(first),
+                receipt,
+            },
+            Self::StaleAccepted => UplinkEvent::Result {
+                attempt: if state.uplink.offered == Some(first) {
+                    u64::MAX
+                } else {
+                    first
+                },
+                receipt: Accepted,
+            },
+            Self::DropBacklog => UplinkEvent::DropBacklog,
+            Self::CaptureClosed => UplinkEvent::CaptureClosed,
+        };
+        apply(state, owner, event)
+    }
+}
+
+fn seed_backlog(state: &mut State, owner: SessionHandle, depth: i16) -> u64 {
+    step(state, owner, UplinkEvent::CaptureOpened);
+    let first = offer(step(state, owner, UplinkEvent::MicFrame(&[0; 320])), owner, 0);
+    for marker in 1..depth {
+        assert_eq!(
+            step(state, owner, UplinkEvent::MicFrame(&[marker; 320])).into_parts(),
+            (None, None)
+        );
+    }
+    assert_eq!(state.uplink.offered, Some(first));
+    first
+}
+
+fn check_eviction_receipt(state: &mut State, owner: SessionHandle) {
+    let first = seed_backlog(state, owner, 1500);
+    let out = HistoryStep::MicFrame.apply(state, owner, first);
+    assert!(out.uplink_evicted);
+    assert_eq!(out.into_parts(), (None, None));
+    assert_eq!(LiveCall::check(state), Ok(()), "MicFrame evicts marker 0");
+    receipt(state, owner, first, UplinkReceipt::Accepted);
+    assert_eq!((state.view().backlog_depth, state.view().uplink_dropped), (1500, 1));
+    let retry = offer(step(state, owner, UplinkEvent::Writable), owner, 1);
+    assert_ne!(retry, first);
+    step(state, owner, UplinkEvent::CaptureClosed);
+    writeln!(
+        io::stdout().lock(),
+        "uplink after eviction depth=1500 dropped=1 next_pcm=1 attempt={first}->{retry}"
+    )
+    .unwrap();
+}
+
+fn recover_capture(state: &mut State, owner: SessionHandle, depth: i16, history: &[HistoryStep]) {
+    apply(state, owner, UplinkEvent::CaptureClosed);
+    assert_eq!(
+        LiveCall::check(state),
+        Ok(()),
+        "depth {depth}: {history:?} -> CaptureClosed"
+    );
+    assert_eq!(
+        (
+            state.view().uplink_run,
+            state.view().backlog_depth,
+            state.uplink.offered
+        ),
+        (None, 0, None),
+        "depth {depth}: {history:?} -> CaptureClosed"
+    );
+}
+
+#[test]
+fn every_sequence_up_to_n_keeps_check() {
+    use HistoryStep::{CaptureClosed, DropBacklog, MicFrame, Result, StaleAccepted, Writable};
+    use UplinkReceipt::{Accepted, Failed, Full};
+    const N: u32 = 3;
+    let alphabet = [
+        MicFrame,
+        Writable,
+        Result(Accepted),
+        Result(Full),
+        Result(Failed),
+        StaleAccepted,
+        DropBacklog,
+        CaptureClosed,
+    ];
+    let mut count = 0;
+    let mut state = State::default();
+    let owner = run(1);
+    for length in 0..=N {
+        for depth in [1, 1500] {
+            for mut encoded in 0..alphabet.len().pow(length) {
+                let mut history = [CaptureClosed; N as usize];
+                let history = &mut history[..length as usize];
+                for action in history.iter_mut().rev() {
+                    *action = alphabet[encoded % alphabet.len()];
+                    encoded /= alphabet.len();
+                }
+                let first = seed_backlog(&mut state, owner, depth);
+                for (index, &action) in history.iter().enumerate() {
+                    action.apply(&mut state, owner, first);
+                    assert_eq!(
+                        LiveCall::check(&state),
+                        Ok(()),
+                        "depth {depth}: {:?}",
+                        &history[..=index]
+                    );
+                }
+                recover_capture(&mut state, owner, depth, history);
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 1170);
+    check_eviction_receipt(&mut state, owner);
+    writeln!(
+        io::stdout().lock(),
+        "uplink sequences={count} bound={N} owner=None depth=0 offer=None"
+    )
+    .unwrap();
 }

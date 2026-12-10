@@ -7,7 +7,7 @@ use echo_core_api::{
 use echo_link::LinkConnector;
 use echo_sub_device::Device;
 use echo_wyoming::{ClientOptions, Endpoint};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use tokio::time::Instant;
 
 mod call;
@@ -75,13 +75,16 @@ struct State {
     delegation_answer: Option<DelegationCommand>,
     runs: Slots<()>,
     tools: tools::ToolSlots,
-    first_violation: Option<Broken>,
     trace_held: bool,
 }
 
 pub(crate) struct Controller {
     state: Mutex<State>,
     witness: Option<Witness>,
+    // Written under the World lock and retained for the life of the controller.
+    first_violation: OnceLock<Broken>,
+    #[cfg(test)]
+    check_on_drop: bool,
 }
 
 impl Controller {
@@ -91,7 +94,9 @@ impl Controller {
 
     #[cfg(test)]
     pub(crate) fn for_voice_fixture() -> Arc<Self> {
-        Self::with_pacer(None, echo_sub_pacer::State::new(false))
+        let mut fixture = Self::with_pacer(None, echo_sub_pacer::State::new(false));
+        Arc::get_mut(&mut fixture).unwrap().check_on_drop = true;
+        fixture
     }
 
     /// A fresh World on the fixed epoch and seed, as a witness run has.
@@ -136,10 +141,12 @@ impl Controller {
                 delegation_answer: None,
                 runs: Slots::new(1),
                 tools: tools::ToolSlots::new(),
-                first_violation: None,
                 trace_held: false,
             }),
             witness,
+            first_violation: OnceLock::new(),
+            #[cfg(test)]
+            check_on_drop: false,
         })
     }
 
@@ -148,9 +155,19 @@ impl Controller {
     }
 
     fn check_step(&self, state: &mut State) {
-        if self.witness.is_some() && state.first_violation.is_none() {
-            state.first_violation = state.world.check().err();
+        if checks_enabled(cfg!(debug_assertions), self.witness.is_some())
+            && let Err(broken) = state.world.check()
+        {
+            let _ = self.first_violation.set(broken);
         }
+    }
+
+    pub(crate) fn violation(&self) -> Option<Broken> {
+        self.first_violation.get().map(|broken| Broken {
+            field: broken.field,
+            expected: broken.expected,
+            actual: broken.actual,
+        })
     }
 
     fn apply(&self, state: &mut State, generation: u64, change: DeviceEvent) -> DeviceView {
@@ -167,7 +184,9 @@ impl Controller {
 
     pub(crate) fn publish(&self) -> Result<(), crate::Error> {
         self.witness.as_ref().map_or(Ok(()), |witness| {
-            let report = witness::report(&self.state());
+            let state = self.state();
+            let report = witness::report(&state, self.violation().as_ref());
+            drop(state);
             witness.publish(&report)
         })
     }
@@ -251,6 +270,19 @@ impl Controller {
             .trace
             .set_run(run);
         Ok(())
+    }
+}
+
+const fn checks_enabled(debug: bool, witness: bool) -> bool {
+    debug || witness
+}
+
+#[cfg(test)]
+impl Drop for Controller {
+    fn drop(&mut self) {
+        if self.check_on_drop && !std::thread::panicking() {
+            assert_eq!(self.violation(), None, "voice fixture recorded a World violation");
+        }
     }
 }
 
