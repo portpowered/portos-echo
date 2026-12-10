@@ -73,7 +73,10 @@ impl<'a> Clips<'a> {
                     refusal_case(options, &artifacts.root),
                 )?;
                 for measurement in [normal, barge, stops, refusal] {
-                    artifacts.measurement(measurement)?;
+                    let event = measurement["event"]
+                        .as_str()
+                        .ok_or("audio clip: missing evidence event")?;
+                    artifacts.event(event, None, Some(&measurement.to_string()))?;
                 }
             }
             _ => return Err("audio clip: unexpected journey step".into()),

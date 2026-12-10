@@ -427,12 +427,17 @@ fn session_tools_catalog_appends_exact_builtins_and_refuses_shadowing() {
     let allowed = vec!["test.echo".to_owned()];
     let catalog = session_catalog(vec![spec("test.echo")], &allowed).unwrap();
     let names: Vec<_> = catalog.tools().iter().map(|tool| tool.name.as_str()).collect();
-    assert_eq!(names, ["test_echo", EXTEND, END]);
+    assert_eq!(names, ["test_echo", EXTEND, END, "play_audio", "stop_audio"]);
     assert_eq!(catalog.resolve(EXTEND), Some(EXTEND));
     assert_eq!(catalog.resolve(END), Some(END));
     // An unallowed similar name is filtered; an exact duplicate never is.
     session_catalog(vec![spec("end.session")], &allowed).unwrap();
-    for (discovered, allow) in [(EXTEND, "test.echo"), ("end.session", "end.session")] {
+    for (discovered, allow) in [
+        (EXTEND, "test.echo"),
+        ("end.session", "end.session"),
+        ("play.audio", "play.audio"),
+        ("stop_audio", "test.echo"),
+    ] {
         let allowed = vec![allow.to_owned()];
         assert_eq!(
             session_catalog(vec![spec(discovered)], &allowed).err(),

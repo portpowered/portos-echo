@@ -2,6 +2,7 @@ use super::{
     Speaker,
     mixer::{Decoded, Mixer, SAMPLES, Source},
 };
+use std::io::Write as _;
 
 fn clip(mixer: &mut Mixer, pcm: &[i16], gain: f32) {
     mixer.add(Source::Clip(Decoded {
@@ -114,7 +115,6 @@ fn warmed_mixer_core_does_not_allocate() {
         }
     });
     assert_eq!(counts.count_total, 0);
-    use std::io::Write as _;
     writeln!(std::io::stdout(), "ALLOC warmed_mixer core={}", counts.count_total).unwrap();
 }
 
@@ -136,7 +136,7 @@ fn reply_ducks_clip_minus_12db() {
 #[test]
 fn release_returns_in_300ms() {
     let mut mixer = Mixer::default();
-    clip(&mut mixer, &[4000; 18 * SAMPLES], 1.0);
+    clip(&mut mixer, &vec![4000; 18 * SAMPLES], 1.0);
     let reply = [1000; SAMPLES];
     for _ in 0..3 {
         mixer.next_frame(Some(&reply));
@@ -191,9 +191,9 @@ use std::{
 struct Wire(Mutex<Vec<Vec<u8>>>);
 
 impl ReplySink for Wire {
-    async fn send(&self, frame: Vec<u8>) -> Result<(), echo_link::Error> {
+    fn send(&self, frame: Vec<u8>) -> impl Future<Output = Result<(), echo_link::Error>> + Send {
         self.0.lock().unwrap().push(frame);
-        Ok(())
+        std::future::ready(Ok(()))
     }
 }
 
@@ -274,7 +274,7 @@ async fn replacement_waits_for_the_cut_owner() {
     let (sink, source) = super::channel(&client);
     let mut playback = Box::pin(output.play(source, budget));
     assert_pending(playback.as_mut()).await;
-    let reply = super::wire_bytes([1000; SAMPLES]).try_into().unwrap();
+    let reply = super::wire_bytes(&[1000; SAMPLES]).try_into().unwrap();
     assert!(speaker.write_reply(&sink, &reply).await.unwrap());
     assert_pending(playback.as_mut()).await;
     assert_eq!(super::cut(&client).await.unwrap().dropped_frames, 0);
@@ -300,11 +300,11 @@ async fn replacement_waits_for_the_cut_owner() {
         [
             Command::Connect,
             Command::Start(crate::bridge_audio::format(24_000), budget),
-            Command::Frame(super::wire_bytes([4001; SAMPLES])),
+            Command::Frame(super::wire_bytes(&[4001; SAMPLES])),
             Command::Cut(0),
             Command::Stop,
             Command::Start(crate::bridge_audio::format(24_000), budget),
-            Command::Frame(super::wire_bytes([4802; SAMPLES])),
+            Command::Frame(super::wire_bytes(&[4802; SAMPLES])),
             Command::Stop,
         ]
     );
@@ -349,8 +349,8 @@ async fn idle_clip_opens_own_run() {
         let commands = observer.commands();
         assert_eq!(commands.len(), 5);
         assert!(matches!(commands[1], Command::Start(format, _) if format == crate::bridge_audio::format(24_000)));
-        assert_eq!(commands[2], Command::Frame(super::wire_bytes([900; SAMPLES])));
-        assert_eq!(commands[3], Command::Frame(super::wire_bytes([1400; SAMPLES])));
+        assert_eq!(commands[2], Command::Frame(super::wire_bytes(&[900; SAMPLES])));
+        assert_eq!(commands[3], Command::Frame(super::wire_bytes(&[1400; SAMPLES])));
         assert_eq!(commands[4], Command::Stop);
     })
     .await;

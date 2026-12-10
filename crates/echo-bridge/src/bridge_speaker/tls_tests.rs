@@ -24,6 +24,24 @@ enum Body {
 async fn peer(listener: TcpListener, tls: tokio_rustls::TlsAcceptor, body: Body) -> (bool, usize) {
     let (client, _) = listener.accept().await.unwrap();
     let mut stream = BufReader::new(tls.accept(client).await.unwrap());
+    let credentials = request_credentials(&mut stream).await;
+    let client = stream.get_mut();
+    if matches!(body, Body::Downgrade) {
+        let port = listener.local_addr().unwrap().port();
+        let response = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        client.write_all(response.as_bytes()).await.unwrap();
+        let _ = client.shutdown().await;
+        // A refused redirect cannot place a request on the same listener.
+        let pending = std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await;
+        assert!(pending);
+        return (credentials, 0);
+    }
+    (credentials, stream_body(client, body).await)
+}
+
+async fn request_credentials(stream: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> bool {
     let mut line = String::new();
     stream.read_line(&mut line).await.unwrap();
     assert_eq!(line, "GET /clip.mp3 HTTP/1.1\r\n");
@@ -39,19 +57,10 @@ async fn peer(listener: TcpListener, tls: tokio_rustls::TlsAcceptor, body: Body)
             .iter()
             .any(|header| lower.starts_with(header));
     }
-    let client = stream.get_mut();
-    if matches!(body, Body::Downgrade) {
-        let port = listener.local_addr().unwrap().port();
-        let response = format!(
-            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
-        client.write_all(response.as_bytes()).await.unwrap();
-        client.shutdown().await.unwrap();
-        // A refused redirect cannot place a request on the same listener.
-        let pending = std::future::poll_fn(|cx| std::task::Poll::Ready(listener.poll_accept(cx).is_pending())).await;
-        assert!(pending);
-        return (credentials, 0);
-    }
+    credentials
+}
+
+async fn stream_body(client: &mut (impl tokio::io::AsyncWrite + Unpin), body: Body) -> usize {
     client
         .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
         .await
@@ -74,12 +83,12 @@ async fn peer(listener: TcpListener, tls: tokio_rustls::TlsAcceptor, body: Body)
             || client.write_all(chunk).await.is_err()
             || client.write_all(b"\r\n").await.is_err()
         {
-            return (credentials, sent);
+            return sent;
         }
         sent += chunk.len();
     }
     let _ = client.write_all(b"0\r\n\r\n").await;
-    (credentials, sent)
+    sent
 }
 
 #[tokio::test]

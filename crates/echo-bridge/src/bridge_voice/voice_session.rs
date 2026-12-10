@@ -361,8 +361,7 @@ async fn drive<L: EchoLink>(
         )
         .await;
         let closed = call.run_open(false).await;
-        let stats = stats?;
-        closed?;
+        let stats = stats.and_then(|stats| closed.map(|()| stats))?;
         if crate::bridge_endpoint::voice::close_requested() {
             // A remote end retires the call before the next wake can borrow it.
             options.idle = Duration::ZERO;

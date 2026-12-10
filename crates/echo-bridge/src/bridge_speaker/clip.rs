@@ -85,16 +85,16 @@ pub(super) fn decode(bytes: &[u8], limit: Duration) -> Result<Decoded, ClipError
         return Err(ClipError::TooLong);
     }
     let expected_frames = if wav { track.num_frames } else { None };
-    let decoder = symphonia::default::get_codecs()
+    let codec = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| ClipError::Decode)?;
-    let decoded = packets(format.as_mut(), decoder, id, rate, max_frames)?;
+    let mono = packets(format.as_mut(), codec, id, rate, max_frames)?;
     if let Some(expected) = expected_frames
-        && u64::try_from(decoded.len()).ok() != Some(expected)
+        && u64::try_from(mono.len()).ok() != Some(expected)
     {
         return Err(ClipError::Decode);
     }
-    let pcm = resample(&decoded, rate)?;
+    let pcm = resample(&mono, rate)?;
     if pcm.is_empty() {
         return Err(ClipError::Decode);
     }
@@ -124,7 +124,7 @@ fn packets(
     rate: u32,
     max_frames: u64,
 ) -> Result<Vec<i16>, ClipError> {
-    let mut decoded = Vec::new();
+    let mut mono = Vec::new();
     let mut packet_pcm = Vec::<i16>::new();
     while let Some(packet) = format.next_packet().map_err(|_| ClipError::Decode)? {
         if packet.track_id != id {
@@ -134,13 +134,13 @@ fn packets(
         if audio.spec().rate() != rate || !matches!(audio.num_planes(), 1 | 2) {
             return Err(ClipError::Decode);
         }
-        if u64::try_from(decoded.len().saturating_add(audio.frames())).unwrap_or(u64::MAX) > max_frames {
+        if u64::try_from(mono.len().saturating_add(audio.frames())).unwrap_or(u64::MAX) > max_frames {
             return Err(ClipError::TooLong);
         }
         audio.copy_to_vec_interleaved(&mut packet_pcm);
-        decoded.extend(packet_pcm.chunks_exact(audio.num_planes()).map(downmix));
+        mono.extend(packet_pcm.chunks_exact(audio.num_planes()).map(downmix));
     }
-    Ok(decoded)
+    Ok(mono)
 }
 
 fn mpeg_sync(bytes: &[u8]) -> bool {

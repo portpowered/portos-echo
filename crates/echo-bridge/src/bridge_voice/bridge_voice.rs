@@ -365,9 +365,7 @@ async fn step<E: LinkEvents>(
             *bed_due = Instant::now() + bridge_speaker::FRAME_DURATION;
             if pending.take().is_some() {
                 source.wrote();
-                if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
-                    clock.submitted("reply")?;
-                }
+                bridge_speaker::submitted("reply")?;
             }
             source.stats.reply_sent += 1;
             source.stats.reply_ducked += u64::from(ducked);

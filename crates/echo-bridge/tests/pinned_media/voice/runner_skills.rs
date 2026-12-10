@@ -357,7 +357,7 @@ pub(super) fn declarations(enabled: bool, mcp: Option<&str>) -> Vec<Value> {
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         crate::pinned_media::show_emotion_tool(),
     ];
-    tools.extend(crate::pinned_media::emote_tools());
+    tools.extend(crate::pinned_media::emote_and_audio_tools());
     if enabled {
         tools.push(json!({"name":"read_skill","description":"Read the Markdown body of an enabled owner skill.",
             "inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false}}));

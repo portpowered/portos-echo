@@ -126,14 +126,14 @@ impl Speaker {
         for (sample, &bytes) in reply.iter_mut().zip(clean.as_chunks::<2>().0) {
             *sample = i16::from_le_bytes(bytes);
         }
-        let wire = wire_bytes(mixer.render(Some(&reply)));
+        let wire = wire_bytes(&mixer.render(Some(&reply)));
         (wire, mixer.has_clip(), mixer.cursor_fence())
     }
 
     async fn write_bed(&self, sink: &impl ReplySink) -> Result<(), echo_link::Error> {
         let (wire, through) = {
             let mut mixer = self.mixer();
-            (wire_bytes(mixer.render(None)), mixer.cursor_fence())
+            (wire_bytes(&mixer.render(None)), mixer.cursor_fence())
         };
         sink.send(wire).await?;
         self.mixer().advance(false, through);
@@ -187,8 +187,8 @@ impl Drop for Foreground<'_> {
     }
 }
 
-fn wire_bytes(frame: Frame) -> Vec<u8> {
-    frame.into_iter().flat_map(i16::to_le_bytes).collect()
+fn wire_bytes(frame: &Frame) -> Vec<u8> {
+    frame.iter().copied().flat_map(i16::to_le_bytes).collect()
 }
 
 pub(crate) fn channel<L: EchoLink>(client: &L) -> (L::ReplySink, L::ReplySource) {
@@ -210,7 +210,7 @@ pub(crate) async fn reply_bed(
     submitted("clip")
 }
 
-fn submitted(source: &'static str) -> Result<(), Error> {
+pub(crate) fn submitted(source: &'static str) -> Result<(), Error> {
     if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
         clock.submitted(source)?;
     }
