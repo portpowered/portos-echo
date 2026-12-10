@@ -5,8 +5,8 @@ CONSTANTS ParkedCamera, WatchOpensSecondCall
 ASSUME /\ ParkedCamera \in BOOLEAN
        /\ WatchOpensSecondCall \in BOOLEAN
 
-VARIABLES state, callOpen, wakes, parkedFor, clock, cameraOn
-vars == <<state, callOpen, wakes, parkedFor, clock, cameraOn>>
+VARIABLES state, callOpen, wakes, parkedFor, clock, cameraOn, lastDelivery
+vars == <<state, callOpen, wakes, parkedFor, clock, cameraOn, lastDelivery>>
 
 MaxTick == 4
 TimerDeadline == 2
@@ -25,44 +25,51 @@ Init ==
     /\ parkedFor = 0
     /\ clock = 0
     /\ cameraOn = FALSE
+    /\ lastDelivery = [origin |-> "none", via |-> "none", odd |-> FALSE]
 
-OpenCall ==
+\* Toggle one bit so consecutive deliveries from the same origin stay visible.
+RecordDelivery(origin, via) ==
+    lastDelivery' = [origin |-> origin, via |-> via, odd |-> ~lastDelivery.odd]
+
+OpenCall(origin) ==
     /\ state # "Active"
     /\ state' = "Active"
     /\ callOpen' = {"primary"}
     /\ parkedFor' = 0
     /\ cameraOn' = FALSE
+    /\ RecordDelivery(origin, "start")
 
-InjectWhileActive ==
+InjectWhileActive(origin) ==
     /\ state = "Active"
+    /\ RecordDelivery(origin, "inject")
     /\ UNCHANGED <<state, callOpen, parkedFor, cameraOn>>
 
-DeliverWake == OpenCall \/ InjectWhileActive
+DeliverWake(origin) == OpenCall(origin) \/ InjectWhileActive(origin)
 
-WakeWord == OpenCall /\ UNCHANGED <<wakes, clock>>
+WakeWord == OpenCall("wake_word") /\ UNCHANGED <<wakes, clock>>
 
 \* StartSession represents an admitted start with text. An admitted wake
 \* without a live call reuses the logical session slot when it is parked.
-StartSession == DeliverWake /\ UNCHANGED <<wakes, clock>>
+StartSession == DeliverWake("remote") /\ UNCHANGED <<wakes, clock>>
 
 Arm(id, presence) ==
     /\ state = "Active"
     /\ ~wakes[id].armed
     /\ wakes' = [wakes EXCEPT ![id] = Wake(id, TRUE, presence)]
-    /\ UNCHANGED <<state, callOpen, parkedFor, clock, cameraOn>>
+    /\ UNCHANGED <<state, callOpen, parkedFor, clock, cameraOn, lastDelivery>>
 
 TimerDue ==
     /\ wakes["timer"].armed
     /\ clock >= TimerDeadline
     /\ wakes' = [wakes EXCEPT !["timer"].armed = FALSE, !["timer"].fired = @ + 1]
-    /\ DeliverWake
+    /\ DeliverWake("timer")
     /\ UNCHANGED clock
 
 LoopTick ==
     /\ wakes["loop"].armed
     /\ wakes' = [wakes EXCEPT !["loop"].armed = (wakes["loop"].fired + 1 < LoopCap),
                              !["loop"].fired = @ + 1]
-    /\ InjectWhileActive
+    /\ InjectWhileActive("loop")
     /\ UNCHANGED clock
 
 WatchFires ==
@@ -71,8 +78,9 @@ WatchFires ==
     /\ wakes' = [wakes EXCEPT !["watch"].armed = FALSE, !["watch"].fired = @ + 1]
     /\ IF WatchOpensSecondCall /\ state = "Active"
        THEN /\ callOpen' = callOpen \cup {"duplicate"}
+            /\ RecordDelivery("watch", "start")
             /\ UNCHANGED <<state, parkedFor, cameraOn>>
-       ELSE DeliverWake
+       ELSE DeliverWake("watch")
     /\ UNCHANGED clock
 
 ScopedArmed == {id \in WakeIds : wakes[id].armed /\ ~wakes[id].durable}
@@ -87,14 +95,14 @@ GoIdle ==
     /\ ScopedArmed = {}
     /\ CloseTo("Idle")
     /\ cameraOn' = FALSE
-    /\ UNCHANGED <<wakes, clock>>
+    /\ UNCHANGED <<wakes, clock, lastDelivery>>
 
 Park ==
     /\ state = "Active"
     /\ ScopedArmed = {"watch"}
     /\ CloseTo("Parked")
     /\ cameraOn' = (ParkedCamera /\ wakes["watch"].presence)
-    /\ UNCHANGED <<wakes, clock>>
+    /\ UNCHANGED <<wakes, clock, lastDelivery>>
 
 \* A cancelled arming has no further deliveries. Prior ticks of a loop are
 \* discarded with that arming. A later Arm starts a fresh scoped entry.
@@ -106,14 +114,14 @@ Cancel(id) ==
     /\ IF state = "Parked" /\ ScopedArmed = {id}
        THEN CloseTo("Idle") /\ cameraOn' = FALSE
        ELSE UNCHANGED <<state, callOpen, parkedFor, cameraOn>>
-    /\ UNCHANGED clock
+    /\ UNCHANGED <<clock, lastDelivery>>
 
 EndSession ==
     /\ state # "Idle"
     /\ CloseTo("Idle")
     /\ cameraOn' = FALSE
     /\ wakes' = [id \in WakeIds |-> IF id \in ScopedArmed THEN Cancelled(wakes[id]) ELSE wakes[id]]
-    /\ UNCHANGED clock
+    /\ UNCHANGED <<clock, lastDelivery>>
 
 ParkCap == state = "Parked" /\ parkedFor = MaxTick /\ EndSession
 
@@ -122,7 +130,7 @@ Tick ==
     /\ clock < MaxTick \/ (state = "Parked" /\ parkedFor < MaxTick)
     /\ clock' = IF clock < MaxTick THEN clock + 1 ELSE clock
     /\ parkedFor' = IF state = "Parked" /\ parkedFor < MaxTick THEN parkedFor + 1 ELSE parkedFor
-    /\ UNCHANGED <<state, callOpen, wakes, cameraOn>>
+    /\ UNCHANGED <<state, callOpen, wakes, cameraOn, lastDelivery>>
 
 Next ==
     \/ WakeWord \/ StartSession \/ TimerDue \/ LoopTick \/ WatchFires
@@ -142,6 +150,8 @@ TypeOK ==
     /\ parkedFor \in 0..MaxTick
     /\ clock \in 0..MaxTick
     /\ cameraOn \in BOOLEAN
+    /\ lastDelivery \in [origin : WakeIds \cup {"none", "wake_word", "remote"},
+                         via : {"none", "start", "inject"}, odd : BOOLEAN]
 
 AtMostOneCall == Cardinality(callOpen) <= 1
 ActiveIffCallOpen == (state = "Active") <=> (callOpen # {})
@@ -157,7 +167,8 @@ CameraWhileParkedOnlyIfAllowed ==
     cameraOn => (state = "Parked" /\ ParkedCamera /\ wakes["watch"].armed /\ wakes["watch"].presence)
 
 InjectNeverOpensASecondCall ==
-    [][(state = "Active" /\ state' = "Active") => callOpen' = callOpen]_vars
+    [][(lastDelivery' # lastDelivery /\ state = "Active") =>
+        (lastDelivery'.via = "inject" /\ state' = "Active" /\ callOpen' = callOpen)]_vars
 ParkedEventuallyLeaves == (state = "Parked") ~> (state \in {"Active", "Idle"})
 DurableTimerEventuallyResolves ==
     wakes["timer"].armed ~> (wakes["timer"].fired = 1 \/ wakes["timer"].cancelled)

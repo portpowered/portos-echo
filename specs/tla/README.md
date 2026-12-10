@@ -43,8 +43,10 @@ commit, Java runtime, jar digest and TLC verdicts.
 Wakes explores interleavings in one logical session slot with three wake
 entries (one durable timer, a loop, and a file or presence watch). An admitted
 wake opens the call in Idle or resumes the same session in Parked. Active
-delivery preserves the call. `GoIdle` and `Park` are held back while a loop is
-armed. Closing a session drops its scoped entries and retains the timer.
+delivery preserves the call. `lastDelivery` records the origin and whether
+it started or injected, with a toggling bit to distinguish consecutive wakes.
+`GoIdle` and `Park` are held back while a loop is armed. Closing a session
+drops its scoped entries and retains the timer.
 
 The logical timer clock and the elapsed park counter each cap at four. The
 park counter keeps advancing after the timer clock saturates. Weak fairness on
