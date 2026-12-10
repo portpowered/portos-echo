@@ -19,6 +19,9 @@ const REQUEST: FrameRequest = FrameRequest {
     interval: SLOW,
     max_bytes: 48_912,
     max_duration: Duration::from_secs(3_600),
+    look: false,
+    look_hz: None,
+    frames: true,
 };
 
 struct FakeCamera {

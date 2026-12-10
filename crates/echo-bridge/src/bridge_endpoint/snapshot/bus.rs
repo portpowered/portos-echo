@@ -179,6 +179,9 @@ fn combine(first: FrameRequest, second: FrameRequest) -> FrameRequest {
         interval: first.interval.min(second.interval),
         max_bytes: first.max_bytes.min(second.max_bytes),
         max_duration: first.max_duration.min(second.max_duration),
+        look: false,
+        look_hz: None,
+        frames: true,
     }
 }
 

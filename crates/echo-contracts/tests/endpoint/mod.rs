@@ -60,10 +60,12 @@ fn start_session_unknown_key_refused() {
 }
 
 fn assert_start_refused(body: Value, expected: &str) {
-    let Err(error) = from_value::<StartSession>(body) else {
-        panic!("accepted invalid start");
-    };
-    assert!(error.to_string().contains(expected), "{error}");
+    let result = from_value::<StartSession>(body);
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains(expected)),
+        "expected start-session refusal containing {expected:?}, got {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -92,10 +94,10 @@ fn start_reply_serializes_delivery() {
     }
 }
 
-fn reminders_round_trip<T: DeserializeOwned + Serialize>(body: Value) -> T {
-    let decoded = from_value::<T>(body.clone()).unwrap();
-    assert_eq!(to_value(&decoded).unwrap(), body);
-    decoded
+fn reminders_round_trip<T: DeserializeOwned + Serialize>(body: &Value) -> serde_json::Result<T> {
+    let decoded = T::deserialize(body)?;
+    assert_eq!(&to_value(&decoded)?, body);
+    Ok(decoded)
 }
 
 const REMINDER_DUE_DATE: &str = "2027-01-16T07:00:00.123-08:00"; // lint-rules: allow-literal inert RFC3339 reminder serde fixture
@@ -109,48 +111,52 @@ fn reminder() -> Value {
 }
 
 #[test]
-fn reminders_create_round_trips() {
-    let create = reminders_round_trip::<CreateReminder>(json!({
+fn reminders_create_round_trips() -> serde_json::Result<()> {
+    let create = reminders_round_trip::<CreateReminder>(&json!({
         "listId":"list-1","title":"Water plants","notes":"Use the small can",
         "dueDate":REMINDER_DUE_DATE,"timeZone":"America/Los_Angeles","allDay":false,
-    }));
+    }))?;
     assert_eq!(create.due_date.as_deref(), Some(REMINDER_DUE_DATE));
-    let response = reminders_round_trip::<CreateReminderResponse>(json!({"reminder":reminder()}));
+    let response = reminders_round_trip::<CreateReminderResponse>(&json!({"reminder":reminder()}))?;
     assert_eq!(response.reminder.revision.as_deref(), Some("rev-1"));
+    Ok(())
 }
 
 #[test]
-fn reminders_list_round_trips() {
-    let list = reminders_round_trip::<ListReminders>(json!({
+fn reminders_list_round_trips() -> serde_json::Result<()> {
+    let list = reminders_round_trip::<ListReminders>(&json!({
         "listId":"list-1","includeCompleted":true,"cursor":"first-page","maxResults":7,
-    }));
+    }))?;
     assert!(list.includes_completed());
-    let response = reminders_round_trip::<ListRemindersResponse>(json!({
+    let response = reminders_round_trip::<ListRemindersResponse>(&json!({
         "reminderLists":[{"listId":"list-1","title":"Home","providerField":7}],
         "reminders":[reminder()],"nextCursor":"next-page",
-    }));
+    }))?;
     assert_eq!(response.next_cursor.as_deref(), Some("next-page"));
+    Ok(())
 }
 
 #[test]
-fn reminders_update_round_trips() {
-    let update = reminders_round_trip::<UpdateReminder>(json!({
+fn reminders_update_round_trips() -> serde_json::Result<()> {
+    let update = reminders_round_trip::<UpdateReminder>(&json!({
         "reminderId":"reminder-1","revision":"rev-1","title":"Water plants","notes":"",
         "completed":true,"clearDueDate":true,
-    }));
+    }))?;
     assert_eq!(update.revision, "rev-1");
     let mut updated = reminder();
     updated["completed"] = json!(true);
     updated["revision"] = json!("rev-2");
-    let response = reminders_round_trip::<UpdateReminderResponse>(json!({"reminder":updated}));
+    let response = reminders_round_trip::<UpdateReminderResponse>(&json!({"reminder":updated}))?;
     assert_eq!(response.reminder.revision.as_deref(), Some("rev-2"));
+    Ok(())
 }
 
 #[test]
-fn reminders_delete_round_trips() {
-    let delete = reminders_round_trip::<DeleteReminder>(json!({"reminderId":"reminder-1","revision":"rev-2"}));
+fn reminders_delete_round_trips() -> serde_json::Result<()> {
+    let delete = reminders_round_trip::<DeleteReminder>(&json!({"reminderId":"reminder-1","revision":"rev-2"}))?;
     assert_eq!(delete.reminder_id, "reminder-1");
-    reminders_round_trip::<DeleteReminderResponse>(json!({}));
+    reminders_round_trip::<DeleteReminderResponse>(&json!({}))?;
+    Ok(())
 }
 
 #[test]
@@ -175,15 +181,16 @@ fn reminders_names_build_canonical_message_headers() {
 }
 
 #[test]
-fn reminders_list_omission_and_page_limits_are_preserved() {
-    let all_lists = reminders_round_trip::<ListReminders>(json!({}));
+fn reminders_list_omission_and_page_limits_are_preserved() -> serde_json::Result<()> {
+    let all_lists = reminders_round_trip::<ListReminders>(&json!({}))?;
     assert_eq!(all_lists.list_id, None);
     assert!(!all_lists.includes_completed());
     for limit in [1, 1000] {
-        let list = reminders_round_trip::<ListReminders>(json!({"maxResults":limit,"includeCompleted":false}));
+        let list = reminders_round_trip::<ListReminders>(&json!({"maxResults":limit,"includeCompleted":false}))?;
         assert_eq!(list.max_results, Some(limit));
         assert!(!list.includes_completed());
     }
+    Ok(())
 }
 
 #[test]
