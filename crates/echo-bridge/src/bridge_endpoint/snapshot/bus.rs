@@ -1,7 +1,8 @@
 //! One repeating feed per camera, with a single newest frame and independent readers.
-use super::{FeedWatch, Frame, FrameFeed, FrameRequest, FrameSource, StreamEnd};
+use super::{FeedWatch, Frame, FrameFeed, FrameRequest, FrameSource, FrameUpdate, StreamEnd};
 use std::{
     collections::BTreeMap,
+    future::{Future, poll_fn},
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
@@ -37,7 +38,8 @@ struct Active {
     request: FrameRequest,
     /// A new native feed can restart its sequence without ending the subscriptions.
     revision: u64,
-    published: u64,
+    /// Accepted frames from previous feeds in this subscription generation.
+    previous_frames: u64,
     latest: Option<Published>,
 }
 
@@ -57,6 +59,7 @@ impl Drop for Forwarder {
 struct Published {
     frame: Arc<StreamFrame>,
     at: Instant,
+    ordinal: u64,
 }
 
 pub(crate) struct FrameSub {
@@ -100,13 +103,14 @@ impl FrameBus {
                 running,
                 request,
                 revision: id,
-                published: 0,
+                previous_frames: 0,
                 latest: None,
             });
         }
         let active = state.active.as_mut().ok_or(StreamEnd::Unavailable)?;
         active.readers.insert(id, request);
-        let seen = active.published.saturating_sub(u64::from(active.latest.is_some()));
+        // A joining reader can take the newest frame without owing drops on older uploads.
+        let seen = active.previous_frames + active.running.feed.frame_count().saturating_sub(1);
         Ok(FrameSub {
             bus: self.clone(),
             id,
@@ -140,11 +144,12 @@ impl FrameBus {
             readers,
             updates,
             running,
-            published,
+            previous_frames,
             ..
         } = active;
         let Running { forwarder, feed } = running;
         drop(forwarder);
+        let previous = feed.watch();
         let revision = state.next_id;
         state.next_id += 1;
         match feed.replace(request, || self.source.start(request)) {
@@ -155,7 +160,8 @@ impl FrameBus {
                     running: self.forward(feed, revision),
                     request,
                     revision,
-                    published,
+                    // The old guard is gone, so this includes uploads the forwarder never saw.
+                    previous_frames: previous_frames + previous.frames.borrow().0,
                     latest: None,
                 });
                 Ok(())
@@ -177,6 +183,10 @@ fn combine(first: FrameRequest, second: FrameRequest) -> FrameRequest {
 }
 
 impl State {
+    fn reader(&self, id: u64) -> Option<&Active> {
+        self.active.as_ref().filter(|active| active.readers.contains_key(&id))
+    }
+
     /// Test the upstream observations before returning any cached pixels, even
     /// if the forwarding task has yet to be scheduled.
     fn validate(&mut self) {
@@ -218,13 +228,27 @@ impl FrameSub {
     }
 
     /// Wait for end even when vision's send pacing is holding a frame.
-    pub(crate) async fn wait_end(&mut self) -> StreamEnd {
-        while self.updates.changed().await.is_ok() {
-            if let Some(reason) = *self.updates.borrow() {
-                return reason;
-            }
+    pub(crate) async fn wait_end(&self) -> StreamEnd {
+        let mut updates = self.updates.clone();
+        updates
+            .wait_for(Option::is_some)
+            .await
+            .map_or_else(|_| self.end_reason(), |end| end.unwrap_or(StreamEnd::Unavailable))
+    }
+
+    /// Cancel pending delivery on revocation and protect each enqueue poll
+    /// with the same observations that gate access to the frame.
+    pub(crate) async fn until_end<T>(&self, work: impl Future<Output = T>) -> Result<T, StreamEnd> {
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            end = self.wait_end() => Err(end),
+            result = poll_fn(|cx| {
+                let state = self.bus.newest.0.lock().map_err(|_| StreamEnd::Camera)?;
+                let active = state.reader(self.id).ok_or_else(|| self.end_reason())?;
+                active.running.feed.while_live(|| work.as_mut().poll(cx))?.map(Ok)
+            }) => result,
         }
-        self.end_reason()
     }
 
     pub(crate) fn end_reason(&self) -> StreamEnd {
@@ -249,17 +273,13 @@ impl FrameSub {
     fn read(&mut self, only_unread: bool) -> Result<Option<(Arc<StreamFrame>, u64)>, StreamEnd> {
         let mut state = self.bus.newest.0.lock().map_err(|_| StreamEnd::Camera)?;
         state.validate();
-        let active = state
-            .active
-            .as_ref()
-            .filter(|active| active.readers.contains_key(&self.id))
-            .ok_or_else(|| self.end_reason())?;
+        let active = state.reader(self.id).ok_or_else(|| self.end_reason())?;
         let Some(latest) = &active.latest else { return Ok(None) };
-        if only_unread && active.published == self.seen {
+        if latest.ordinal < self.seen || (only_unread && latest.ordinal == self.seen) {
             return Ok(None);
         }
-        self.dropped += active.published.saturating_sub(self.seen).saturating_sub(1);
-        self.seen = active.published;
+        self.dropped += latest.ordinal.saturating_sub(self.seen).saturating_sub(1);
+        self.seen = latest.ordinal;
         Ok(Some((latest.frame.clone(), active.revision)))
     }
 }
@@ -285,31 +305,29 @@ impl Drop for FrameSub {
 
 async fn forward(state: Weak<Mutex<State>>, revision: u64, mut feed: FeedWatch) {
     loop {
-        let frame = feed.frames.borrow_and_update().clone();
-        if !publish(&state, revision, frame) {
+        let update = feed.frames.borrow_and_update().clone();
+        if !publish(&state, revision, update) {
             return;
         }
         feed.changed().await;
     }
 }
 
-fn publish(state: &Weak<Mutex<State>>, revision: u64, frame: Option<Arc<StreamFrame>>) -> bool {
+fn publish(state: &Weak<Mutex<State>>, revision: u64, (count, frame): FrameUpdate) -> bool {
     let Some(state) = state.upgrade() else { return false };
     let Ok(mut state) = state.lock() else { return false };
     state.validate();
     let Some(active) = state.active.as_mut().filter(|active| active.revision == revision) else {
         return false;
     };
+    let ordinal = active.previous_frames + count;
     if let Some(frame) = frame
-        && active
-            .latest
-            .as_ref()
-            .is_none_or(|latest| !Arc::ptr_eq(&latest.frame, &frame))
+        && active.latest.as_ref().is_none_or(|latest| latest.ordinal != ordinal)
     {
-        active.published += 1;
         active.latest = Some(Published {
             frame,
             at: Instant::now(),
+            ordinal,
         });
         active.updates.send_replace(None);
     }

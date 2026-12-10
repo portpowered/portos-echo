@@ -2,7 +2,7 @@
 //! channel, paused time and the call's trace file.
 use super::{pace::ANSWER_WAIT, policy::Policy, *};
 use crate::bridge_endpoint::{
-    camera_stream::{Frame, FrameFeed, FrameRequest, StreamEnd},
+    camera_stream::{Frame, FrameFeed, FrameRequest, FrameUpdate, StreamEnd, push_frame},
     own_tests::{JPEG, own_camera},
 };
 use echo_media::{Error as MediaError, EventFuture};
@@ -53,7 +53,7 @@ impl EventChannel for Channel {
 
 /// A stream the test drives frame by frame; `refuse` fails its starts.
 pub(super) struct Source {
-    frames: watch::Sender<Option<Arc<Frame>>>,
+    frames: watch::Sender<FrameUpdate>,
     ended: watch::Sender<Option<StreamEnd>>,
     requests: Mutex<Vec<FrameRequest>>,
     refuse: Mutex<Option<StreamEnd>>,
@@ -62,7 +62,7 @@ pub(super) struct Source {
 impl Source {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
-            frames: watch::channel(None).0,
+            frames: watch::channel((0, None)).0,
             ended: watch::channel(None).0,
             requests: Mutex::default(),
             refuse: Mutex::default(),
@@ -70,7 +70,7 @@ impl Source {
     }
 
     pub(super) fn push(&self, seq: u64) {
-        self.frames.send_replace(Some(Arc::new(frame(seq, &seq.to_be_bytes()))));
+        push_frame(&self.frames, frame(seq, &seq.to_be_bytes()));
     }
 }
 

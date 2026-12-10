@@ -136,7 +136,7 @@ async fn stream_needs_an_app_bounds_and_one_owner_and_stops_on_drop() {
 async fn stream_keeps_the_newest_frame_requires_rising_seq_and_ends_on_report() {
     let camera = Camera::default();
     let (_connection, mut events) = camera.attach(ID.into()).unwrap();
-    let mut stream = camera.stream("0", request(1_000)).unwrap();
+    let stream = camera.stream("0", request(1_000)).unwrap();
     let id = opened(events.recv().await).unwrap().0;
     let frame = |seq| {
         Ok(StreamFrame {
@@ -152,10 +152,10 @@ async fn stream_keeps_the_newest_frame_requires_rising_seq_and_ends_on_report() 
     assert_eq!(take(frame(3)), Some(Ok(StatusCode::NO_CONTENT)));
     assert_eq!(take(frame(3)), Some(Err(StatusCode::CONFLICT)));
     assert_eq!(take(frame(2)), Some(Err(StatusCode::CONFLICT)));
-    assert_eq!(
-        stream.frames.borrow_and_update().as_ref().map(|frame| frame.seq),
-        Some(3)
-    );
+    {
+        let update = stream.frames.borrow();
+        assert_eq!((update.0, update.1.as_ref().map(|frame| frame.seq)), (2, Some(3)));
+    }
     assert_eq!(
         camera.with_stream("f123456789abcdef0123456789abcdef", &id, |_| ()),
         None

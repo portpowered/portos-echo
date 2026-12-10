@@ -303,7 +303,7 @@ impl View {
         if !feed.still_latest(&frame).map_err(Stop::Camera)? {
             return Ok(false);
         }
-        if !self.deliver(item).await? {
+        if !feed.until_end(self.deliver(item)).await.map_err(Stop::Camera)?? {
             return Ok(false);
         }
         let fields = json!({"seq": frame.seq, "bytes": frame.jpeg.len(), "width": frame.width, "height": frame.height});

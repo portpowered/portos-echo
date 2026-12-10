@@ -2,7 +2,10 @@
 use super::*;
 use crate::bridge_endpoint::{
     own_tests::{COMPACT, FRAME, FULL, JPEG, own_camera},
-    snapshot::{Camera, CameraSource, CaptureError, CaptureFuture, Shutter, stream::RawStream},
+    snapshot::{
+        Camera, CameraSource, CaptureError, CaptureFuture, Shutter,
+        stream::{RawStream, push_frame},
+    },
 };
 use crate::bridge_vision::{camera_view, run, speech_scope};
 use echo_media::{EventChannel, EventFuture};
@@ -32,7 +35,7 @@ struct Upstream {
 }
 
 struct Stream {
-    frames: watch::Sender<Option<Arc<Frame>>>,
+    frames: watch::Sender<FrameUpdate>,
     ended: watch::Sender<Option<CaptureError>>,
 }
 
@@ -60,7 +63,7 @@ impl CameraSource for FakeCamera {
     }
 
     fn stream(&self, request: FrameRequest) -> Result<RawStream, CaptureError> {
-        let (frames, frames_rx) = watch::channel(None);
+        let (frames, frames_rx) = watch::channel((0, None));
         let (ended, ended_rx) = watch::channel(None);
         let mut upstream = self.upstream.lock().unwrap();
         let id = upstream.requests.len();
@@ -91,13 +94,16 @@ impl FakeCamera {
     fn frame(&self, seq: u64) {
         let upstream = self.upstream.lock().unwrap();
         let (_, stream) = upstream.running.last_key_value().unwrap();
-        stream.frames.send_replace(Some(Arc::new(Frame {
-            seq,
-            jpeg: JPEG.to_vec(),
-            width: 640,
-            height: 480,
-            sampled_at: crate::bridge_time::now(),
-        })));
+        push_frame(
+            &stream.frames,
+            Frame {
+                seq,
+                jpeg: JPEG.to_vec(),
+                width: 640,
+                height: 480,
+                sampled_at: crate::bridge_time::now(),
+            },
+        );
     }
 
     fn fail(&self) {
@@ -243,10 +249,57 @@ async fn stalled_subscriber_drops_counted() {
     assert_eq!(active.dropped, 0);
     assert_eq!(stalled.recv().await.unwrap().seq, 10);
     assert_eq!(stalled.dropped, 9);
-    writeln!(stdout(), "active={sequences:?} dropped=0; stalled=10 dropped=9").unwrap();
+    for seq in (11..=20).map(|seq| seq * 3) {
+        camera.frame(seq);
+    }
+    assert_eq!(active.recv().await.unwrap().seq, 60);
+    assert_eq!(active.dropped, 9, "nine accepted frames coalesced upstream");
+    assert_eq!(stalled.recv().await.unwrap().seq, 60);
+    assert_eq!(stalled.dropped, 18);
+    writeln!(
+        stdout(),
+        "active={sequences:?} dropped=0; stalled=10 dropped=9; burst latest=60 active drops=9 stalled total=18"
+    )
+    .unwrap();
 }
 
-struct Events(tokio::sync::mpsc::UnboundedSender<String>);
+#[tokio::test(start_paused = true)]
+async fn drop_baseline_survives_feed_replacement() {
+    let (camera, bus) = FakeCamera::new();
+    let mut slow = bus.subscribe(SLOW).unwrap();
+    camera.frame(7);
+    camera.frame(9);
+    let mut late = bus.subscribe(SLOW).unwrap();
+    assert_eq!(slow.recv().await.unwrap().seq, 9);
+    assert_eq!(late.recv().await.unwrap().seq, 9);
+    assert_eq!((slow.dropped, late.dropped), (1, 0));
+
+    camera.frame(11);
+    camera.frame(15);
+    let mut fast = bus.subscribe(FAST).unwrap();
+    camera.frame(1);
+    camera.frame(3);
+    assert_eq!(slow.recv().await.unwrap().seq, 3);
+    assert_eq!(late.recv().await.unwrap().seq, 3);
+    assert_eq!(fast.recv().await.unwrap().seq, 3);
+    assert_eq!((slow.dropped, late.dropped, fast.dropped), (4, 3, 1));
+    writeln!(
+        stdout(),
+        "late joins at seq=9 drops=0; restarted seq=3 slow/late/fast total drops=4/3/1"
+    )
+    .unwrap();
+}
+
+struct Events {
+    sent: tokio::sync::mpsc::UnboundedSender<String>,
+    hold: Mutex<Option<HoldSend>>,
+}
+
+struct HoldSend {
+    started: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+    done: tokio::sync::oneshot::Sender<()>,
+}
 
 impl EventChannel for Events {
     fn max_message(&self) -> usize {
@@ -254,8 +307,18 @@ impl EventChannel for Events {
     }
 
     fn send_event(&self, event: String) -> EventFuture {
-        let queued = self.0.send(event).is_ok();
-        Box::pin(async move { Ok(queued) })
+        let sent = self.sent.clone();
+        let hold = self.hold.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.started.send(()).unwrap();
+                hold.release.await.unwrap();
+                let queued = sent.send(event).is_ok();
+                drop(hold.done);
+                return Ok(queued);
+            }
+            Ok(sent.send(event).is_ok())
+        })
     }
 }
 
@@ -267,10 +330,14 @@ async fn vision_uses_bus() {
         ..echo_config::VisionConfig::default()
     };
     let own = own.with_vision(&config, true);
-    let (events, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    let (sender, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    let events = Arc::new(Events {
+        sent: sender,
+        hold: Mutex::default(),
+    });
     speech_scope(async {
         run(true);
-        let view = camera_view(Some(&own), Some(Arc::new(Events(events))), None).unwrap();
+        let view = camera_view(Some(&own), Some(events.clone()), None).unwrap();
         let bus = FrameBus::new(own.vision().unwrap().0, REQUEST);
         let mut second = bus.subscribe(SLOW).unwrap();
         camera.frame(7, &JPEG);
@@ -291,11 +358,18 @@ async fn vision_uses_bus() {
         assert_eq!(*camera.requests.lock().unwrap(), [REQUEST]);
         assert_eq!(camera.captures(), 0);
 
-        camera.close();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release_send, release) = tokio::sync::oneshot::channel();
+        let (done, settled) = tokio::sync::oneshot::channel();
+        *events.hold.lock().unwrap() = Some(HoldSend { started, release, done });
+        drop(events);
         camera.frame(8, &[0xFF, 0xD8, 8, 0xD9]);
+        ready.await.unwrap();
+        camera.close();
         assert_eq!(second.recv().await, None);
         assert_eq!(bus.newest(FRESH), None);
-        tokio::time::sleep(SLOW).await;
+        let _ = release_send.send(());
+        assert!(settled.await.is_err());
         view.finish().await;
         assert_eq!(
             sent.try_recv(),

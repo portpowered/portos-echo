@@ -48,11 +48,14 @@ pub struct StreamFrame {
     pub sampled_at: SystemTime,
 }
 
+/// The feed-local count of accepted JPEGs and the newest accepted frame.
+type FrameUpdate = (u64, Option<Arc<StreamFrame>>);
+
 /// The bridge's side of one stream. The newest frame replaces the last;
 /// `ended` carries the app's reason when it stops by itself. Both channels
 /// close when the native connection goes. Dropping this stops the stream.
 pub struct FrameStream {
-    pub frames: watch::Receiver<Option<Arc<StreamFrame>>>,
+    pub frames: watch::Receiver<FrameUpdate>,
     pub ended: watch::Receiver<Option<CaptureError>>,
     _guard: Guard,
 }
@@ -61,7 +64,7 @@ pub(super) struct Active {
     pub(super) id: String,
     max_bytes: usize,
     last_seq: Option<u64>,
-    frames: watch::Sender<Option<Arc<StreamFrame>>>,
+    frames: watch::Sender<FrameUpdate>,
     ended: watch::Sender<Option<CaptureError>>,
     upload: Arc<tokio::sync::Mutex<()>>,
 }
@@ -92,7 +95,7 @@ impl Camera {
             max_ms,
         };
         session.events.try_send(event).map_err(|_| CaptureError::Unavailable)?;
-        let (frames, frames_rx) = watch::channel(None);
+        let (frames, frames_rx) = watch::channel((0, None));
         let (ended, ended_rx) = watch::channel(None);
         session.stream = Some(Active {
             id: id.clone(),
@@ -203,7 +206,10 @@ fn accept(session: &mut Session, result: Result<StreamFrame, (u64, CaptureError)
     active.last_seq = Some(seq);
     match result {
         Ok(frame) => {
-            active.frames.send_replace(Some(Arc::new(frame)));
+            active.frames.send_modify(|(count, latest)| {
+                *count += 1;
+                *latest = Some(Arc::new(frame));
+            });
         }
         Err((_, error)) => {
             active.ended.send_replace(Some(error));

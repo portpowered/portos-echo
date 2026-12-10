@@ -11,6 +11,15 @@ pub(crate) use bus::{FrameBus, FrameSub, Newest};
 /// One verified frame from the app: `seq` rises strictly within a stream.
 pub(crate) type Frame = echo_screen_server::CameraFrame;
 pub(crate) type FrameRequest = CameraStreamRequest;
+pub(crate) type FrameUpdate = (u64, Option<Arc<Frame>>);
+
+#[cfg(test)]
+pub(crate) fn push_frame(frames: &watch::Sender<FrameUpdate>, frame: Frame) {
+    frames.send_modify(|(count, latest)| {
+        *count += 1;
+        *latest = Some(Arc::new(frame));
+    });
+}
 
 /// Why a stream did not start or stopped. Each has one fixed trace word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,7 +57,7 @@ impl StreamEnd {
 
 /// The native stream and the guard that stops it synchronously on drop.
 pub(crate) struct RawStream {
-    pub frames: watch::Receiver<Option<Arc<Frame>>>,
+    pub frames: watch::Receiver<FrameUpdate>,
     pub ended: watch::Receiver<Option<CaptureError>>,
     pub guard: Box<dyn Send + Sync>,
 }
@@ -63,7 +72,7 @@ pub(crate) struct FrameFeed {
 impl FrameFeed {
     #[cfg(test)]
     pub(crate) fn new(
-        frames: watch::Receiver<Option<Arc<Frame>>>,
+        frames: watch::Receiver<FrameUpdate>,
         ended: watch::Receiver<Option<StreamEnd>>,
         task: Option<tokio::task::JoinHandle<()>>,
     ) -> Self {
@@ -91,7 +100,36 @@ impl FrameFeed {
     }
 
     pub(super) fn reason(&self) -> Option<StreamEnd> {
-        self.watch.reason()
+        self.while_live(|| ()).err()
+    }
+
+    pub(super) fn frame_count(&self) -> u64 {
+        self.watch.frames.borrow().0
+    }
+
+    /// Keep revocation from interleaving with one poll of a pending send.
+    /// The observations are released before the caller can yield.
+    pub(super) fn while_live<T>(&self, work: impl FnOnce() -> T) -> Result<T, StreamEnd> {
+        let checked = |end: Option<StreamEnd>| match end.or_else(|| closed(&self.watch.frames)) {
+            Some(end) => Err(end),
+            None => Ok(work()),
+        };
+        match &self.watch.end {
+            FeedEnd::Native { shutter, ended, .. } => {
+                let shutter_state = shutter.borrow();
+                let failure = ended.borrow();
+                checked(
+                    shutter_end(shutter, *shutter_state)
+                        .or_else(|| failure.map(StreamEnd::from_capture))
+                        .or_else(|| closed(ended)),
+                )
+            }
+            #[cfg(test)]
+            FeedEnd::Fake(ended) => {
+                let failure = ended.borrow();
+                checked((*failure).or_else(|| closed(ended)))
+            }
+        }
     }
 
     /// Keep observing the same shutter through a cadence change.
@@ -116,7 +154,7 @@ impl FrameFeed {
 
 #[derive(Clone)]
 pub(super) struct FeedWatch {
-    pub(super) frames: watch::Receiver<Option<Arc<Frame>>>,
+    pub(super) frames: watch::Receiver<FrameUpdate>,
     end: FeedEnd,
 }
 
@@ -132,17 +170,6 @@ enum FeedEnd {
 }
 
 impl FeedWatch {
-    fn reason(&self) -> Option<StreamEnd> {
-        let end = match &self.end {
-            FeedEnd::Native { shutter, ended, .. } => {
-                shutter_end(shutter).or_else(|| ended.borrow().map(StreamEnd::from_capture).or_else(|| closed(ended)))
-            }
-            #[cfg(test)]
-            FeedEnd::Fake(ended) => (*ended.borrow()).or_else(|| closed(ended)),
-        };
-        end.or_else(|| closed(&self.frames))
-    }
-
     pub(super) async fn changed(&mut self) {
         match &mut self.end {
             FeedEnd::Native { shutter, ended, .. } => {
@@ -167,10 +194,10 @@ fn closed<T>(receiver: &watch::Receiver<T>) -> Option<StreamEnd> {
     receiver.has_changed().is_err().then_some(StreamEnd::Unavailable)
 }
 
-fn shutter_end(shutter: &watch::Receiver<Shutter>) -> Option<StreamEnd> {
+fn shutter_end(shutter: &watch::Receiver<Shutter>, observed: Shutter) -> Option<StreamEnd> {
     match shutter.has_changed() {
         Ok(false) => None,
-        Ok(true) if *shutter.borrow() != Shutter::Unknown => Some(StreamEnd::Shuttered),
+        Ok(true) if observed != Shutter::Unknown => Some(StreamEnd::Shuttered),
         _ => Some(StreamEnd::Camera),
     }
 }
@@ -211,11 +238,11 @@ fn native_feed(
     shutter: watch::Receiver<Shutter>,
     request: FrameRequest,
 ) -> Result<FrameFeed, StreamEnd> {
-    if let Some(end) = shutter_end(&shutter) {
+    if let Some(end) = shutter_end(&shutter, *shutter.borrow()) {
         return Err(end);
     }
     let raw = source.stream(request).map_err(StreamEnd::from_capture)?;
-    if let Some(end) = shutter_end(&shutter) {
+    if let Some(end) = shutter_end(&shutter, *shutter.borrow()) {
         return Err(end);
     }
     Ok(FrameFeed {
