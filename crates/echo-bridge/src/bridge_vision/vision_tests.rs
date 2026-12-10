@@ -204,6 +204,9 @@ async fn t1_vision_sends_the_newest_frame_every_second_and_keeps_the_newest_thre
     ];
     assert_eq!(ids(&channel.sent()), expected);
     let request = FrameRequest {
+        look: false,
+        look_hz: None,
+        frames: true,
         interval: Duration::from_secs(1),
         max_bytes: 48_912,
         max_duration: MAX_STREAM,

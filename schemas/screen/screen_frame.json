@@ -8,6 +8,9 @@
       "description": "The operator turned the clock and date off in Settings: the page shows\nneither, in any state. Absent (false) shows them.",
       "type": "boolean"
     },
+    "self_view": {
+      "$ref": "#/$defs/SelfView"
+    },
     "seq": {
       "type": "integer",
       "format": "uint64",
@@ -22,6 +25,51 @@
     "state"
   ],
   "$defs": {
+    "Corner": {
+      "description": "The corner reserved for a camera preview.",
+      "type": "string",
+      "enum": [
+        "top_left",
+        "top_right",
+        "bottom_left",
+        "bottom_right"
+      ]
+    },
+    "SelfView": {
+      "description": "Whether and where the screen should show its local camera preview.",
+      "type": "object",
+      "properties": {
+        "corner": {
+          "$ref": "#/$defs/Corner"
+        },
+        "size": {
+          "$ref": "#/$defs/SelfViewSize"
+        },
+        "visible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "visible",
+        "corner",
+        "size"
+      ]
+    },
+    "SelfViewSize": {
+      "description": "The display size of a camera preview.",
+      "oneOf": [
+        {
+          "description": "240 × 180 dp.",
+          "type": "string",
+          "const": "small"
+        },
+        {
+          "description": "320 × 240 dp.",
+          "type": "string",
+          "const": "medium"
+        }
+      ]
+    },
     "Step": {
       "description": "Progress of a setup step. A bridge without device Wi-Fi reports it as unavailable.",
       "type": "string",
