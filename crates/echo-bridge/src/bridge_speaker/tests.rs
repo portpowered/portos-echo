@@ -126,7 +126,7 @@ async fn lips_measure_reply_only() {
             .unwrap();
         mouth.push_pcm(&clean);
         let pending = mouth.stage(false).await.unwrap();
-        speaker.write_reply(&sink, &pending).await.unwrap();
+        assert!(speaker.write_reply(&sink, &pending).await.unwrap());
         mouth.handed();
 
         assert_eq!(pending, clean);
@@ -144,40 +144,69 @@ async fn lips_measure_reply_only() {
     .await;
 }
 
+#[tokio::test]
+async fn reply_without_clip_leaves_pcm_unchanged_and_reports_zero_ducked_frames() {
+    let speaker = Speaker::default();
+    let sink = Wire::default();
+    let clean = [42; SAMPLES * 2];
+    let ducked = speaker.write_reply(&sink, &clean).await.unwrap();
+    assert_eq!(u64::from(ducked), 0);
+    assert_eq!(sink.0.lock().unwrap().as_slice(), [clean]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn replacement_waits_for_the_cut_owner() {
     let observer = Observer::default();
     let client = FakeConnector::new(observer.clone()).connect().await.unwrap();
     let speaker = Speaker::default();
+    let mut pcm = [4000; 2 * SAMPLES];
+    pcm[SAMPLES..].fill(6000);
+    clip(&mut speaker.mixer(), &pcm, 1.0);
     let budget = Duration::from_secs(2);
     let output = speaker.claim().await;
-    let (_sink, source) = super::channel(&client);
+    let (sink, source) = super::channel(&client);
     let mut playback = Box::pin(output.play(&client, source, budget));
-    poll_fn(|cx| {
-        assert!(playback.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
+    assert_pending(playback.as_mut()).await;
+    let reply = super::wire_bytes([1000; SAMPLES]).try_into().unwrap();
+    assert!(speaker.write_reply(&sink, &reply).await.unwrap());
+    assert_pending(playback.as_mut()).await;
     assert_eq!(super::cut(&client).await.unwrap().dropped_frames, 0);
 
     let replacement = speaker.claim();
     tokio::pin!(replacement);
-    poll_fn(|cx| {
-        assert!(replacement.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
+    assert_pending(replacement.as_mut()).await;
     observer.finish(Ok(()));
     assert_eq!(playback.await, Ok(PlayOutcome::Cut));
     drop(output);
-    let _replacement = replacement.await;
+    let output = replacement.await;
+    let (next_sink, source) = super::channel(&client);
+    let mut playback = Box::pin(output.play(&client, source, budget));
+    assert_pending(playback.as_mut()).await;
+    speaker.write_bed(&next_sink).await.unwrap();
+    drop(next_sink);
+    assert_pending(playback.as_mut()).await;
+    observer.finish(Ok(()));
+    assert_eq!(playback.await, Ok(PlayOutcome::Played));
+
     assert_eq!(
         observer.commands(),
         [
             Command::Connect,
             Command::Start(crate::bridge_audio::format(24_000), budget),
+            Command::Frame(super::wire_bytes([4001; SAMPLES])),
             Command::Cut(0),
-            Command::Stop
+            Command::Stop,
+            Command::Start(crate::bridge_audio::format(24_000), budget),
+            Command::Frame(super::wire_bytes([4802; SAMPLES])),
+            Command::Stop,
         ]
     );
+}
+
+async fn assert_pending(mut future: std::pin::Pin<&mut impl Future>) {
+    poll_fn(|cx| {
+        assert!(future.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
 }

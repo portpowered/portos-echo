@@ -292,13 +292,14 @@ async fn voice_muted_capture_reports_each_suppression_and_propagates_observer_fa
     let mut mic = microphone(&mut events).await;
     let (mut port, _tx) = port();
     let mut source = Source::new(200, true).unwrap();
+    let speaker = Speaker::default();
     let mut dropped = 0;
     assert_eq!(
         step(
             &mut events,
             &mut mic,
             &mut port,
-            Some(&Stalled),
+            (&speaker, Some(&Stalled)),
             &mut source,
             &mut None,
             &mut |notice| {
@@ -388,6 +389,7 @@ async fn voice_backpressure_keeps_pending_pcm_and_continues_control() {
     source.reply.push_pcm(&[12; 960]);
     let mut pending = source.reply.stage(false).await;
     assert_eq!(pending, Some([12; 960]));
+    let speaker = Speaker::default();
     let mut notices = Vec::new();
     for text in ["first", "second"] {
         tx.send(Ok(MediaEvent::control(Event::Transcript {
@@ -401,7 +403,7 @@ async fn voice_backpressure_keeps_pending_pcm_and_continues_control() {
             &mut events,
             &mut mic,
             &mut port,
-            Some(&Stalled),
+            (&speaker, Some(&Stalled)),
             &mut source,
             &mut pending,
             &mut |notice| {
