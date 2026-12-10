@@ -1,15 +1,12 @@
-//! The camera's repeating stream, for the realtime call's own view.
-//!
-//! The stream starts only on a fresh open shutter observation and stops at
-//! the first closed or unreadable one: no frame is passed on after it. Frames
-//! stay in memory; only their sequence, size and dimensions may be traced.
-use super::{Camera, CaptureError, Shutter};
+//! The endpoint camera's repeating feed and its shutter observation.
+use super::{Camera, CameraSource, CaptureError, Shutter};
 use echo_screen_server::CameraStreamRequest;
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-use tokio::{sync::watch, task::JoinHandle, time::Instant};
+use std::sync::Arc;
+use tokio::sync::watch;
+
+#[path = "bus.rs"]
+pub(crate) mod bus;
+pub(crate) use bus::{FrameBus, FrameSub, Newest};
 
 /// One verified frame from the app: `seq` rises strictly within a stream.
 pub(crate) type Frame = echo_screen_server::CameraFrame;
@@ -49,52 +46,144 @@ impl StreamEnd {
     }
 }
 
-/// What a camera source hands back for a stream: the app's newest frame, its
-/// own end report and whatever keeps the stream running until dropped.
+/// The native stream and the guard that stops it synchronously on drop.
 pub(crate) struct RawStream {
     pub frames: watch::Receiver<Option<Arc<Frame>>>,
     pub ended: watch::Receiver<Option<CaptureError>>,
     pub guard: Box<dyn Send + Sync>,
 }
 
-/// A running stream. `frames` holds the newest frame passed on; `ended` its
-/// end reason. Dropping the feed stops the stream.
+/// The upstream feed owned by the bus. Its guard stays with the owner while
+/// the forwarding task waits on a clone of the observations.
 pub(crate) struct FrameFeed {
-    pub frames: watch::Receiver<Option<Arc<Frame>>>,
-    pub ended: watch::Receiver<Option<StreamEnd>>,
-    _task: Abort,
+    watch: FeedWatch,
+    guard: Box<dyn Send + Sync>,
 }
 
 impl FrameFeed {
-    /// A feed driven by the caller's own senders, for fakes.
+    #[cfg(test)]
     pub(crate) fn new(
         frames: watch::Receiver<Option<Arc<Frame>>>,
         ended: watch::Receiver<Option<StreamEnd>>,
-        task: Option<JoinHandle<()>>,
+        task: Option<tokio::task::JoinHandle<()>>,
     ) -> Self {
+        struct Abort(Option<tokio::task::JoinHandle<()>>);
+
+        impl Drop for Abort {
+            fn drop(&mut self) {
+                if let Some(task) = self.0.take() {
+                    task.abort();
+                }
+            }
+        }
+
         Self {
-            frames,
-            ended,
-            _task: Abort(task),
+            watch: FeedWatch {
+                frames,
+                end: FeedEnd::Fake(ended),
+            },
+            guard: Box::new(Abort(task)),
+        }
+    }
+
+    pub(super) fn watch(&self) -> FeedWatch {
+        self.watch.clone()
+    }
+
+    pub(super) fn reason(&self) -> Option<StreamEnd> {
+        self.watch.reason()
+    }
+
+    /// Keep observing the same shutter through a cadence change.
+    pub(super) fn replace(
+        self,
+        request: FrameRequest,
+        restart: impl FnOnce() -> Result<Self, StreamEnd>,
+    ) -> Result<Self, StreamEnd> {
+        let Self { watch, guard } = self;
+        // The exchange cannot accept a new stream until the previous guard is gone.
+        drop(guard);
+        match watch.end {
+            FeedEnd::Native { shutter, source, .. } => {
+                drop(restart);
+                native_feed(source, shutter, request)
+            }
+            #[cfg(test)]
+            FeedEnd::Fake(_) => restart(),
         }
     }
 }
 
-struct Abort(Option<JoinHandle<()>>);
+#[derive(Clone)]
+pub(super) struct FeedWatch {
+    pub(super) frames: watch::Receiver<Option<Arc<Frame>>>,
+    end: FeedEnd,
+}
 
-impl Drop for Abort {
-    fn drop(&mut self) {
-        if let Some(task) = self.0.take() {
-            task.abort();
+#[derive(Clone)]
+enum FeedEnd {
+    Native {
+        source: Arc<dyn CameraSource>,
+        shutter: watch::Receiver<Shutter>,
+        ended: watch::Receiver<Option<CaptureError>>,
+    },
+    #[cfg(test)]
+    Fake(watch::Receiver<Option<StreamEnd>>),
+}
+
+impl FeedWatch {
+    fn reason(&self) -> Option<StreamEnd> {
+        let end = match &self.end {
+            FeedEnd::Native { shutter, ended, .. } => {
+                shutter_end(shutter).or_else(|| ended.borrow().map(StreamEnd::from_capture).or_else(|| closed(ended)))
+            }
+            #[cfg(test)]
+            FeedEnd::Fake(ended) => (*ended.borrow()).or_else(|| closed(ended)),
+        };
+        end.or_else(|| closed(&self.frames))
+    }
+
+    pub(super) async fn changed(&mut self) {
+        match &mut self.end {
+            FeedEnd::Native { shutter, ended, .. } => {
+                tokio::select! {
+                    _ = shutter.changed() => {}
+                    _ = ended.changed() => {}
+                    _ = self.frames.changed() => {}
+                }
+            }
+            #[cfg(test)]
+            FeedEnd::Fake(ended) => {
+                tokio::select! {
+                    _ = ended.changed() => {}
+                    _ = self.frames.changed() => {}
+                }
+            }
         }
     }
 }
 
-/// Starts camera streams; the production source is the endpoint camera.
+fn closed<T>(receiver: &watch::Receiver<T>) -> Option<StreamEnd> {
+    receiver.has_changed().is_err().then_some(StreamEnd::Unavailable)
+}
+
+fn shutter_end(shutter: &watch::Receiver<Shutter>) -> Option<StreamEnd> {
+    match shutter.has_changed() {
+        Ok(false) => None,
+        Ok(true) if *shutter.borrow() != Shutter::Unknown => Some(StreamEnd::Shuttered),
+        _ => Some(StreamEnd::Camera),
+    }
+}
+
+/// Starts camera feeds; the production source is the endpoint camera.
 pub(crate) trait FrameSource: Send + Sync {
     /// # Errors
     /// The fixed reason the stream could not start.
     fn start(&self, request: FrameRequest) -> Result<FrameFeed, StreamEnd>;
+
+    fn shared_stream(&self) -> Option<Newest> {
+        None
+    }
 }
 
 impl FrameSource for Camera {
@@ -104,101 +193,40 @@ impl FrameSource for Camera {
             return Err(StreamEnd::Unavailable);
         }
         let mut shutter = source.shutter();
-        safe(*shutter.borrow_and_update())?;
-        let raw = source.stream(request).map_err(StreamEnd::from_capture)?;
-        // The observation may have moved while the app took the request.
-        if shutter.has_changed().unwrap_or(true) {
-            return Err(StreamEnd::Shuttered);
+        match *shutter.borrow_and_update() {
+            Shutter::Open => {}
+            Shutter::Closed => return Err(StreamEnd::Shuttered),
+            Shutter::Unknown => return Err(StreamEnd::Camera),
         }
-        let (frames, frames_rx) = watch::channel(None);
-        let (ended, ended_rx) = watch::channel(None);
-        let newest = Cleared(self.streamed.clone());
-        let task = tokio::spawn(forward(raw, shutter, (frames, newest), ended));
-        Ok(FrameFeed::new(frames_rx, ended_rx, Some(task)))
+        native_feed(source, shutter, request)
+    }
+
+    fn shared_stream(&self) -> Option<Newest> {
+        Some(self.streamed.clone())
     }
 }
 
-/// The newest frame a running stream passed on and when, for the agent's own
-/// snapshot during a call (`OwnCamera::serve`); none once the stream ended.
-/// The clones of one camera share it.
-#[derive(Clone, Default)]
-pub(crate) struct Newest(Arc<Mutex<Option<Passed>>>);
-
-/// A frame passed on, and when.
-type Passed = (Arc<Frame>, Instant);
-
-impl Newest {
-    fn set(&self, frame: Option<Arc<Frame>>) {
-        if let Ok(mut newest) = self.0.lock() {
-            *newest = frame.map(|frame| (frame, Instant::now()));
-        }
+fn native_feed(
+    source: Arc<dyn CameraSource>,
+    shutter: watch::Receiver<Shutter>,
+    request: FrameRequest,
+) -> Result<FrameFeed, StreamEnd> {
+    if let Some(end) = shutter_end(&shutter) {
+        return Err(end);
     }
-
-    /// The newest frame of a running stream and its age, if younger than `fresh`.
-    pub(super) fn fresh(&self, fresh: Duration) -> Option<(Arc<Frame>, Duration)> {
-        let newest = self.0.lock().ok()?;
-        let (frame, at) = newest.as_ref()?;
-        let age = at.elapsed();
-        (age < fresh).then(|| (frame.clone(), age))
+    let raw = source.stream(request).map_err(StreamEnd::from_capture)?;
+    if let Some(end) = shutter_end(&shutter) {
+        return Err(end);
     }
-}
-
-/// Clears the newest frame however the forwarding ends, an abort included.
-struct Cleared(Newest);
-
-impl Drop for Cleared {
-    fn drop(&mut self) {
-        self.0.set(None);
-    }
-}
-
-fn safe(state: Shutter) -> Result<(), StreamEnd> {
-    match state {
-        Shutter::Open => Ok(()),
-        Shutter::Closed => Err(StreamEnd::Shuttered),
-        Shutter::Unknown => Err(StreamEnd::Camera),
-    }
-}
-
-/// Pass the app's frames on while the shutter stays open. The first unsafe
-/// observation, the app's end report or a detach ends the stream; dropping
-/// the guard then tells the app to stop.
-async fn forward(
-    raw: RawStream,
-    mut shutter: watch::Receiver<Shutter>,
-    (frames, newest): (watch::Sender<Option<Arc<Frame>>>, Cleared),
-    ended: watch::Sender<Option<StreamEnd>>,
-) {
-    let RawStream {
-        frames: mut app,
-        ended: mut ended_by_app,
-        guard,
-    } = raw;
-    let end = loop {
-        tokio::select! {
-            biased;
-            changed = shutter.changed() => break match (changed, *shutter.borrow()) {
-                (Ok(()), Shutter::Closed | Shutter::Open) => StreamEnd::Shuttered,
-                _ => StreamEnd::Camera,
+    Ok(FrameFeed {
+        watch: FeedWatch {
+            frames: raw.frames,
+            end: FeedEnd::Native {
+                source,
+                shutter,
+                ended: raw.ended,
             },
-            changed = ended_by_app.changed() => {
-                break changed.ok().and_then(|()| *ended_by_app.borrow()).map_or(StreamEnd::Unavailable, StreamEnd::from_capture);
-            }
-            changed = app.changed() => {
-                if changed.is_err() {
-                    break StreamEnd::Unavailable;
-                }
-                let frame = app.borrow_and_update().clone();
-                if shutter.has_changed().unwrap_or(true) {
-                    continue;
-                }
-                newest.0.set(frame.clone());
-                frames.send_replace(frame);
-            }
-            () = frames.closed() => return,
-        }
-    };
-    drop(newest);
-    drop(guard);
-    ended.send_replace(Some(end));
+        },
+        guard: raw.guard,
+    })
 }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::bridge_endpoint::snapshot::{
     CameraSource, CaptureError, CaptureFuture, Sample, Shutter,
-    stream::{Frame, FrameRequest, RawStream},
+    stream::{Frame, FrameBus, FrameRequest, RawStream},
 };
 use std::sync::{
     Arc, Mutex,
@@ -370,7 +370,8 @@ async fn t3_own_snapshot_during_a_stream_answers_with_the_streamed_frame() {
         max_bytes: 48_912,
         max_duration: Duration::from_secs(60),
     };
-    let feed = own.vision().unwrap().0.start(request).unwrap();
+    let bus = FrameBus::new(own.vision().unwrap().0, request);
+    let feed = bus.subscribe(request.interval).unwrap();
     camera.frame(9, &JPEG);
     tokio::time::sleep(Duration::from_millis(1)).await;
     let result = own.serve(COMPACT, json!({}), Some(&trace)).await;
