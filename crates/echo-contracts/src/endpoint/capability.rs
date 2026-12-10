@@ -14,6 +14,8 @@ pub const SNAPSHOT: &str = "snapshot";
 pub const SPEAKER: &str = "speaker";
 /// The assistant-session interface (`start-session`, `end-session`).
 pub const ASSISTANT_SESSION: &str = "assistant-session";
+/// The reminders-provider wire interface.
+pub const REMINDERS_PROVIDER: &str = "reminders-provider";
 /// The connectivity interface: declared, with no messages.
 pub const CONNECTIVITY: &str = "connectivity";
 

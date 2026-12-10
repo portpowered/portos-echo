@@ -2,11 +2,13 @@
 use echo_contracts::endpoint::{
     AdjustVolume, AssistantReport, AssistantState, ECHO_PLUGIN_ID, EndSession, EndSessionReply, EndedReason, Frame,
     InstallRequest, RETIRED_PLUGIN_ID, Reply, Report, SessionEnded, SessionOrigin, SetOutputMute, SetVolume,
-    SpeakerReport, StartSession, StartSessionReply, VERSION, wire,
+    SpeakerReport, StartSession, StartSessionReply, VERSION, WhenActive, wire,
 };
 use echo_contracts::{ids::DelegationId, live::*, wyoming::*};
 use serde_json::to_value;
 use serde_json::{Value, json};
+
+mod endpoint;
 
 #[test]
 fn endpoint_speaker_payloads_take_numbers_and_boolean_output_mute() {
@@ -158,6 +160,8 @@ fn endpoint_start_command_frame_names_interface_device_and_id() {
     assert_eq!(payload.initial_text.as_deref(), Some(text.as_str()));
     assert!(payload.listen);
     assert_eq!(payload.reason, "synthetic reason");
+    assert_eq!(payload.context, None);
+    assert_eq!(payload.when_active, WhenActive::Deliver);
 }
 
 #[test]
@@ -173,6 +177,8 @@ fn endpoint_command_rejects_bad_wire_types() {
     let mic: StartSession = serde_json::from_value(json!({"reason":"mic","listen":false})).unwrap();
     assert_eq!(mic.initial_text, None);
     assert!(!mic.listen);
+    assert_eq!(mic.context, None);
+    assert_eq!(mic.when_active, WhenActive::Deliver);
     let missing_context = json!({
         "header":{"namespace":"assistant-session","name":"end-session","version":VERSION,"id":"request-2"},
         "body":{}
@@ -205,7 +211,7 @@ fn endpoint_session_replies_are_declared_responses_correlated_by_the_command_id(
             "header":{"namespace":format!("{CI}assistant-session"),"name":"start-session-response","version":"1.0"},
             "target":{"type":"ROUTE","value":"synthetic-device"},
             "context":{"correlationToken":"request-1"},
-            "payload":{"sessionId":"session-1","state":"THINKING"}
+            "payload":{"sessionId":"session-1","state":"THINKING","delivery":"STARTED"}
         })
     );
     let end: EndSession = serde_json::from_value(json!({"sessionId":"session-1"})).unwrap();
