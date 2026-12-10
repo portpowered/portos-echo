@@ -67,13 +67,12 @@ for (const source of [
 ])
     for (const [key, value] of Object.entries(source.$defs))
         models[key] = shape(value);
-if (
-    !isDeepStrictEqual(
-        shape(sources.screen_frame.$defs.UiState),
-        models.UiState,
-    )
-)
-    throw new Error("screen_frame.$defs.UiState differs from ui_state schema");
+for (const [key, value] of Object.entries(sources.screen_frame.$defs)) {
+    const model = shape(value);
+    if (models[key] && !isDeepStrictEqual(models[key], model))
+        throw new Error(`Conflicting screen_frame definition: ${key}`);
+    models[key] = model;
+}
 const fingerprint = createHash("sha256")
     .update(JSON.stringify(sources))
     .digest("hex");

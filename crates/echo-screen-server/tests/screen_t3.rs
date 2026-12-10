@@ -82,6 +82,7 @@ async fn t3_terminal_publication_survives_graceful_close_200_times() -> Result {
             ScreenFrame {
                 seq: 1,
                 state,
+                self_view: None,
                 hide_clock: false
             }
         );
@@ -124,6 +125,7 @@ async fn t3_graceful_shutdown_delivers_committed_failure_before_stream_eof() -> 
             ScreenFrame {
                 seq: index as u64 + 1,
                 hide_clock: false,
+                self_view: None,
                 state
             }
         );
@@ -154,6 +156,7 @@ async fn t3_exact_sequence_actions_and_reconnect() -> Result {
         let expected = ScreenFrame {
             seq: u64::try_from(index)? + 1,
             hide_clock: false,
+            self_view: None,
             state,
         };
         assert_eq!(frame(&mut a).await?, expected);
@@ -165,6 +168,7 @@ async fn t3_exact_sequence_actions_and_reconnect() -> Result {
         ScreenFrame {
             seq: 4,
             hide_clock: false,
+            self_view: None,
             state: UiState::Ready {
                 message: "Echo Live ready".into()
             }

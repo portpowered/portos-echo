@@ -175,6 +175,7 @@ impl Core {
             seq,
             state,
             hide_clock: self.hide_clock,
+            self_view: None,
         };
         let Ok(wire) = serde_json::to_string(&frame) else {
             return false;

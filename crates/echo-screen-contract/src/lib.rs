@@ -114,6 +114,34 @@ pub enum UiState {
     },
 }
 
+/// The corner reserved for a camera preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// The display size of a camera preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfViewSize {
+    /// 240 × 180 dp.
+    Small,
+    /// 320 × 240 dp.
+    Medium,
+}
+
+/// Whether and where the screen should show its local camera preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SelfView {
+    pub visible: bool,
+    pub corner: Corner,
+    pub size: SelfViewSize,
+}
+
 /// An ordered presentation. Sequence lifecycle is owned by the screen server.
 /// Consumers must preserve the full unsigned integer range, including in JS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -124,6 +152,9 @@ pub struct ScreenFrame {
     /// neither, in any state. Absent (false) shows them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_clock: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SelfView")]
+    pub self_view: Option<SelfView>,
 }
 
 /// A touch intent. Consumers validate correlation and execute any action.
