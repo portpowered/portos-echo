@@ -10,14 +10,11 @@ workspace = true
 
 [features]
 embedded = [
-    "dep:anyhow",
     "dep:chrono",
     "dep:codex-api",
     "dep:codex-app-server-client",
     "dep:codex-app-server-protocol",
     "dep:codex-arg0",
-    "dep:codex-backend-client",
-    "dep:codex-cloud-tasks-client",
     "dep:codex-config",
     "dep:codex-core",
     "dep:codex-exec-server",
@@ -43,14 +40,11 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-anyhow = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 codex-api = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/codex-api", optional = true }
 codex-app-server-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/app-server-client", optional = true }
 codex-app-server-protocol = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/app-server-protocol", optional = true }
 codex-arg0 = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/arg0", optional = true }
-codex-backend-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/backend-client", optional = true }
-codex-cloud-tasks-client = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/cloud-tasks-client", optional = true }
 codex-config = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/config", optional = true }
 codex-core = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/core", optional = true }
 codex-exec-server = { version = ">=0.164.0", path = "../../.cache/codex-embed/codex-rs/exec-server", optional = true }

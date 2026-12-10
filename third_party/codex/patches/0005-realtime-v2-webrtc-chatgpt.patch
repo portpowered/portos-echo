@@ -88,7 +88,7 @@ diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/code
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_call.rs b/codex-rs/codex-api/src/endpoint/realtime_call.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_call.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_call.rs
-@@ -136,7 +136,9 @@ impl<T: HttpTransport> RealtimeCallClient<T> {
+@@ -142,7 +142,9 @@ impl<T: HttpTransport> RealtimeCallClient<T> {
          // WebRTC can begin inference as soon as the peer connection comes up, so the initial
          // session payload is sent with call creation. Legacy sidebands still send session.update
          // after joining; Frameless sidebands attach to the session that is already running.
@@ -102,7 +102,7 @@ diff --git a/codex-rs/codex-api/src/endpoint/realtime_call.rs b/codex-rs/codex-a
 diff --git a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
 --- a/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
 +++ b/codex-rs/codex-api/src/endpoint/realtime_websocket/methods.rs
-@@ -1145,8 +1145,9 @@ impl RealtimeWebsocketClient {
+@@ -1139,8 +1139,9 @@ impl RealtimeWebsocketClient {
          );
          let initialize_session = match session_initialization {
              RealtimeSessionInitialization::NewSession => true,
@@ -265,24 +265,25 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
  use std::sync::Arc;
  use std::sync::atomic::AtomicBool;
  use std::sync::atomic::Ordering;
-@@ -218,6 +220,7 @@ impl RealtimeHandoffAdmission {
-         session: &Arc<Session>,
+@@ -226,6 +228,7 @@ impl RealtimeHandoffAdmission {
          handoff: &RealtimeHandoffRequested,
          preserve_transcript: bool,
+         source: Option<&AttestedHandoffSource>,
 +        image: Option<&Path>,
      ) -> Result<(), &'static str> {
          let Ok(_permit) = self.gate.acquire().await else {
              return Ok(());
-@@ -228,7 +231,7 @@ impl RealtimeHandoffAdmission {
+@@ -236,7 +239,8 @@ impl RealtimeHandoffAdmission {
          // Stop cancels the input producer; events already parsed into fanout still own their
          // admission attempt and are drained before carryover under the same deadline.
          // Bound the layout of the handoff future while retaining the admission permit.
--        Box::pin(session.route_realtime_handoff(handoff, preserve_transcript)).await?;
-+        Box::pin(session.route_realtime_handoff(handoff, preserve_transcript, image)).await?;
+-        Box::pin(session.route_realtime_handoff(handoff, preserve_transcript, source)).await?;
++        Box::pin(session.route_realtime_handoff(handoff, preserve_transcript, source, image))
++            .await?;
          Ok(())
      }
  
-@@ -540,6 +543,13 @@ impl RealtimeResponseCreateQueue {
+@@ -544,6 +548,13 @@ impl RealtimeResponseCreateQueue {
          self.active_default_response = true;
      }
  
@@ -296,7 +297,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      async fn mark_finished(
          &mut self,
          writer: &RealtimeWebsocketWriter,
-@@ -1736,6 +1746,7 @@ struct PreparedRealtimeConversationStart {
+@@ -1736,6 +1747,7 @@ struct PreparedRealtimeConversationStart {
      realtime_end_instructions: Option<String>,
      realtime_call_api_provider: Option<ApiProvider>,
      requested_realtime_session_id: Option<String>,
@@ -304,7 +305,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      version: RealtimeWsVersion,
      session_config: RealtimeSessionConfig,
      transport: ConversationStartTransport,
-@@ -1816,9 +1827,21 @@ async fn prepare_realtime_start(
+@@ -1816,9 +1828,21 @@ async fn prepare_realtime_start(
          ConversationStartTransport::Webrtc { .. }
          | ConversationStartTransport::ExistingCall { .. } => RealtimeWsVersion::V1,
      });
@@ -327,7 +328,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          }
          ConversationStartTransport::ExistingCall { .. } => {
              if version == RealtimeWsVersion::V2 {
-@@ -1932,21 +1955,14 @@ async fn prepare_realtime_start(
+@@ -1932,21 +1956,14 @@ async fn prepare_realtime_start(
          realtime_end_instructions: params.realtime_end_instructions,
          realtime_call_api_provider,
          requested_realtime_session_id,
@@ -351,7 +352,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
      if session_type != RealtimeWsMode::Conversational {
          return Err(CodexErr::InvalidRequest(
              "AVAS realtime calls require conversational realtime".to_string(),
-@@ -2058,6 +2074,10 @@ pub(crate) async fn build_realtime_session_config(
+@@ -2058,6 +2075,10 @@ pub(crate) async fn build_realtime_session_config(
          initial_items: params.initial_items.clone(),
          delegation_ack_filler: params.delegation_ack_filler,
          model,
@@ -362,7 +363,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          session_id: Some(params.realtime_session_id.clone().unwrap_or_else(|| {
              match &params.transport {
                  Some(ConversationStartTransport::ExistingCall { call_id, .. }) => call_id.clone(),
-@@ -2119,6 +2139,7 @@ async fn handle_start_inner(
+@@ -2119,6 +2140,7 @@ async fn handle_start_inner(
          realtime_end_instructions,
          realtime_call_api_provider,
          requested_realtime_session_id,
@@ -370,15 +371,15 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
          version,
          session_config,
          transport,
-@@ -2229,6 +2250,7 @@ async fn handle_start_inner(
-                         &sess_clone,
+@@ -2254,6 +2276,7 @@ async fn handle_start_inner(
                          handoff,
                          event_parser == RealtimeEventParser::FramelessBidi,
+                         source,
 +                        handoff_image_path.as_deref(),
                      )
                      .await
                      .err();
-@@ -3435,13 +3457,13 @@ async fn handle_handoff_output(
+@@ -3473,13 +3496,13 @@ async fn handle_handoff_output(
                  text,
                  phase: _,
              } => {
@@ -398,7 +399,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  }
                  writer
                      .send_conversation_item_create(text, ConversationTextRole::User)
-@@ -3449,7 +3471,7 @@ async fn handle_handoff_output(
+@@ -3487,7 +3510,7 @@ async fn handle_handoff_output(
              }
              RealtimeOutbound::CompletedHandoff {
                  handoff_id,
@@ -407,7 +408,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  phase: _,
              } => {
                  if let Err(err) = writer
-@@ -3460,6 +3482,9 @@ async fn handle_handoff_output(
+@@ -3498,6 +3521,9 @@ async fn handle_handoff_output(
                      .await
                  {
                      Err(err)
@@ -417,7 +418,7 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
                  } else {
                      return response_create_queue
                          .request_create(writer, "handoff")
-@@ -3494,6 +3519,17 @@ async fn handle_realtime_server_event(
+@@ -3532,6 +3558,17 @@ async fn handle_realtime_server_event(
      output_audio_state: &mut Option<OutputAudioState>,
      response_create_queue: &mut RealtimeResponseCreateQueue,
  ) -> anyhow::Result<()> {
@@ -438,26 +439,25 @@ diff --git a/codex-rs/core/src/realtime_conversation.rs b/codex-rs/core/src/real
 diff --git a/codex-rs/core/src/session/realtime_handoff.rs b/codex-rs/core/src/session/realtime_handoff.rs
 --- a/codex-rs/core/src/session/realtime_handoff.rs
 +++ b/codex-rs/core/src/session/realtime_handoff.rs
-@@ -183,7 +183,9 @@ impl Session {
-         self: &Arc<Self>,
+@@ -186,7 +186,9 @@ impl Session {
          handoff: &codex_protocol::protocol::RealtimeHandoffRequested,
          preserve_transcript: bool,
+         source: Option<&AttestedHandoffSource>,
 +        image: Option<&std::path::Path>,
      ) -> Result<(), &'static str> {
 +        let image = fresh_handoff_image(image);
          let history = match &self.realtime_history {
              Some(history) if history.lock().await.frames_enabled() => history,
              _ => {
-@@ -191,7 +193,7 @@ impl Session {
-                     handoff,
-                     preserve_transcript,
-                 ) {
--                    return self.route_realtime_text_input(text).await;
-+                    return self.route_realtime_text_input(text, image).await;
+@@ -198,6 +200,7 @@ impl Session {
+                         .route_realtime_text_input(
+                             text,
+                             source.map(|source| source.media_call_id.as_str()),
++                            image,
+                         )
+                         .await;
                  }
-                 return Ok(());
-             }
-@@ -231,12 +233,12 @@ impl Session {
+@@ -244,12 +247,12 @@ impl Session {
          } else {
              TurnInputMode::StartOrSteer
          };
@@ -474,37 +474,31 @@ diff --git a/codex-rs/core/src/session/realtime_handoff.rs b/codex-rs/core/src/s
 +            ..Default::default()
 +        });
          request.user_item_uuid = Some(prepared.id);
-         match turn_input::handle_realtime_handoff(
+         match turn_input::admit(
              self,
-@@ -271,16 +273,20 @@ impl Session {
-         }
-     }
- 
--    async fn route_realtime_text_input(self: &Arc<Self>, text: String) -> Result<(), &'static str> {
-+    async fn route_realtime_text_input(
-+        self: &Arc<Self>,
-+        text: String,
+@@ -292,14 +295,15 @@ impl Session {
+         self: &Arc<Self>,
+         text: String,
+         media_call_id: Option<&str>,
 +        image: Option<ResolvedUserInput>,
-+    ) -> Result<(), &'static str> {
+     ) -> Result<(), &'static str> {
          let submission_id = Uuid::now_v7().to_string();
+-        let request = TurnInputRequest::user_input(vec![ResolvedUserInput::text(text)]).on_start(
+-            TurnStartOptions {
+-                turn_trigger: Some("realtime".to_string()),
+-                ..Default::default()
+-            },
+-        );
 +        let mut input = vec![ResolvedUserInput::text(text)];
 +        input.extend(image);
-         let submission = turn_input::handle(
++        let request = TurnInputRequest::user_input(input).on_start(TurnStartOptions {
++            turn_trigger: Some("realtime".to_string()),
++            ..Default::default()
++        });
+         let submission = turn_input::admit(
              self,
--            TurnInputRequest::user_input(vec![ResolvedUserInput::text(text)]).on_start(
--                TurnStartOptions {
--                    turn_trigger: Some("realtime".to_string()),
--                    ..Default::default()
--                },
--            ),
-+            TurnInputRequest::user_input(input).on_start(TurnStartOptions {
-+                turn_trigger: Some("realtime".to_string()),
-+                ..Default::default()
-+            }),
-             TurnInputMode::StartOrSteer,
-             submission_id.clone(),
-         )
-@@ -540,3 +546,23 @@ impl Session {
+             &tracing::Span::none(),
+@@ -581,3 +585,23 @@ impl Session {
          })
      }
  }

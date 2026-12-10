@@ -14,6 +14,7 @@ const LONG: usize = 2_500;
 
 /// One request to the fake backend, as it arrived.
 struct Seen {
+    method: String,
     target: String,
     head: String,
     body: String,
@@ -33,6 +34,7 @@ fn answer(method: &str, target: &str) -> (&'static str, String) {
         }
         ("GET", "/backend-api/wham/tasks/list") => ("200 OK", list().to_string()),
         ("GET", "/backend-api/wham/tasks/task_e_1") => ("200 OK", details().to_string()),
+        ("GET", "/backend-api/wham/tasks/task_e_2") => ("200 OK", diff_details().to_string()),
         _ => ("404 Not Found", r#"{"detail":"missing"}"#.to_owned()),
     }
 }
@@ -62,6 +64,31 @@ fn details() -> Value {
                 message("one".to_owned()), message("two".to_owned()),
                 message("three".to_owned()), message("x".repeat(LONG)),
             ]
+        }
+    })
+}
+
+/// A task whose counts come from its unified diff and whose text is in its worklog.
+fn diff_details() -> Value {
+    let diff = "diff --git a/x b/x
+--- a/x
++++ b/x
+@@ -1 +1,2 @@
+-old
++new
++more
+";
+    let worklog = |role: &str, part: Value| json!({"author": {"role": role}, "content": {"parts": [part]}});
+    json!({
+        "task": {"id": "task_e_2", "task_status_display": {"state": "applied"}},
+        "current_diff_task_turn": {"output_items": [{"type": "pr", "output_diff": {"diff": diff}}]},
+        "current_assistant_turn": {
+            "turn_status": "cancelled",
+            "worklog": {"messages": [
+                worklog("Assistant", json!({"content_type": "TEXT", "text": "patched"})),
+                worklog("assistant", json!("  ")),
+                worklog("user", json!("not mine")),
+            ]}
         }
     })
 }
@@ -98,6 +125,7 @@ async fn wham() -> (String, mpsc::UnboundedReceiver<Seen>) {
             let (method, target) = (line.next().unwrap_or_default(), line.next().unwrap_or_default());
             let (status, reply) = answer(method, target);
             let _ = seen.send(Seen {
+                method: method.to_owned(),
                 target: target.to_owned(),
                 head: head.to_ascii_lowercase(),
                 body,
@@ -197,22 +225,19 @@ async fn wham_starts_lists_and_reads_with_the_signed_in_account() {
     );
 }
 
-/// Environments, create, list, then the read's two GETs, each with the
-/// account's bearer token and account header; the create body as upstream sends it.
+/// Environments, create, list, then the read's GET, each with the account's
+/// bearer token and account header; the create body and list query as upstream sent them.
 fn assert_requests(requests: &[Seen], access: &str) {
-    let targets: Vec<&str> = requests
+    let targets: Vec<(&str, &str)> = requests
         .iter()
-        .map(|seen| seen.target.split('?').next().unwrap_or_default())
+        .map(|seen| (seen.method.as_str(), seen.target.split('?').next().unwrap_or_default()))
         .collect();
-    let wham = |path: &str| format!("/backend-api/wham/{path}");
-    let task = wham("tasks/task_e_1");
-    let expected = [
-        wham("environments"),
-        wham("tasks"),
-        wham("tasks/list"),
-        task.clone(),
-        task,
-    ];
+    let paths =
+        ["environments", "tasks", "tasks/list", "tasks/task_e_1"].map(|path| format!("/backend-api/wham/{path}"));
+    let expected: Vec<(&str, &str)> = ["GET", "POST", "GET", "GET"]
+        .into_iter()
+        .zip(paths.iter().map(String::as_str))
+        .collect();
     assert_eq!(targets, expected);
     let access = access.to_ascii_lowercase();
     for request in requests {
@@ -234,7 +259,29 @@ fn assert_requests(requests: &[Seen], access: &str) {
     assert_eq!(body["new_task"], new_task);
     assert_eq!(body["input_items"][0]["content"][0]["text"], BRIEF);
     assert_eq!(body["input_items"].as_array().map(Vec::len), Some(1));
-    assert!(requests[2].target.contains("limit=5") && requests[2].target.contains("environment_id=env-1"));
+    assert_eq!(
+        requests[2].target.split_once('?').map(|(_, query)| query),
+        Some("limit=5&task_filter=current&environment_id=env-1")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wham_reads_diff_counts_and_worklog_text_when_the_display_has_none() {
+    let (base, _seen) = wham().await;
+    let (home, _access) = home();
+    let cloud = Wham::new(home.path()).with_base_url(&base);
+
+    let detail = cloud.task("task_e_2").await.unwrap();
+
+    let read = (detail.status, detail.attempt_status, detail.title.as_str());
+    assert_eq!(read, ("applied", "pending", "<untitled>"));
+    assert_eq!(detail.messages, ["patched"]);
+    let counts = (
+        detail.diff.files_changed,
+        detail.diff.lines_added,
+        detail.diff.lines_removed,
+    );
+    assert_eq!(counts, (1, 2, 1));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

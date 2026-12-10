@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 4
+last modified: 2026, december, 9
 status: accepted
 ---
 
@@ -42,6 +42,26 @@ Turned down:
 - Writing our own WHAM client: the task details format is upstream's and changes with it.
 
 Owner (2026-11-21): no version pins. The Codex crates follow `codex.release`.
+
+## Codex 0.175: our own four requests
+
+Codex `rust-v0.175.0` deleted `codex-cloud-tasks-client` and the task calls and types of `codex-backend-client`.
+The cloud-worker plan stays (owner, 2026-12-02), so `echo-codex-embed` makes the four requests itself and no
+longer depends on either crate, or on `anyhow`:
+
+- `GET /wham/environments`, `POST /wham/tasks`,
+  `GET /wham/tasks/list?limit=…&task_filter=current[&environment_id=…]`
+  and `GET /wham/tasks/{id}`, with the paths, queries and create body of Codex 0.174's clients.
+- Each request carries the Codex user agent and the account's auth headers from `codex-model-provider`'s
+  `ClientAuth` over `codex-login`'s `AuthManager`, through one `codex-http-client` pool without redirects or
+  request logging.
+- The answers are read as JSON values for only the fields the bridge uses, with 0.174's rules: status from the
+  latest turn else the task state, diff counts from `diff_stats` else the unified diff, assistant text from the
+  output messages and the worklog. A read is one `GET /wham/tasks/{id}`, where 0.174's client made two.
+- Errors map by HTTP status alone; no body text reaches the bridge.
+
+This supersedes the 0.174 decision above to use upstream's client, and the turned-down option "writing our own
+WHAM client": upstream no longer ships one.
 
 ## Packages covered
 
