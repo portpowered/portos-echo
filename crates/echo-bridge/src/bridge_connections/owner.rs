@@ -12,7 +12,6 @@ use crate::{Error, bridge_codex::config_edits, bridge_mcp::bridge_presentation::
 use echo_agent_api::ToolResult;
 use echo_config::{ApprovalMode, BridgeConfig, Connection, SettingsConnection, SettingsOverlay, connection_catalog};
 use echo_contracts::secret::Secret;
-use echo_screen_contract::UiState;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -79,24 +78,6 @@ pub(super) enum Waiting {
 }
 
 impl Attempt {
-    pub(super) fn device_qr(&self) -> Option<UiState> {
-        let Waiting::Device {
-            authorization_url,
-            expires_at_unix,
-            ..
-        } = &self.waiting
-        else {
-            return None;
-        };
-        Some(UiState::Connect {
-            attempt_id: self.id.clone(),
-            service: self.display.clone(),
-            authorization_url: authorization_url.expose().clone(),
-            expires_at_unix: *expires_at_unix,
-            muted: false,
-        })
-    }
-
     /// When the owner next has work: a `ChatGPT` check or the deadline.
     fn due(&self) -> Instant {
         match self.waiting {

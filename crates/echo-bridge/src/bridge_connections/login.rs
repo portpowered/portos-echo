@@ -43,6 +43,26 @@ enum Failure {
     Start,
 }
 
+impl Attempt {
+    fn device_qr(&self) -> Option<UiState> {
+        let Waiting::Device {
+            authorization_url,
+            expires_at_unix,
+            ..
+        } = &self.waiting
+        else {
+            return None;
+        };
+        Some(UiState::Connect {
+            attempt_id: self.id.clone(),
+            service: self.display.clone(),
+            authorization_url: authorization_url.expose().clone(),
+            expires_at_unix: *expires_at_unix,
+            muted: false,
+        })
+    }
+}
+
 impl Connections {
     pub(super) async fn connect(&mut self, app: &mut impl AppServer, spoken: &str, url: Option<&str>) -> ToolResult {
         match self.source(spoken, url) {
