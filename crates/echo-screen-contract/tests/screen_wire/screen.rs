@@ -10,6 +10,31 @@ pub(crate) fn shown(seq: u64, state: UiState) -> ScreenFrame {
 }
 
 #[test]
+fn screen_frame_self_view_round_trips() -> Result<(), Box<dyn Error>> {
+    use serde_json::{from_value, json, to_value};
+
+    for (visible, corner, size) in [(true, "bottom_right", "small"), (false, "top_left", "medium")] {
+        let wire = json!({"seq":u64::MAX,"state":{"state":"connected"},"hide_clock":true,
+            "self_view":{"visible":visible,"corner":corner,"size":size}});
+        let frame: ScreenFrame = from_value(wire.clone())?;
+        assert_eq!((frame.seq, frame.state.clone(), frame.hide_clock), (u64::MAX, UiState::Connected, true));
+        assert_eq!(to_value(frame)?, wire);
+    }
+    let bad = json!({"seq":7,"state":{"state":"connected"},
+        "self_view":{"visible":true,"corner":"bottom_left","size":"large"}});
+    assert!(from_value::<ScreenFrame>(bad).is_err());
+    Ok(())
+}
+
+#[test]
+fn screen_frame_without_self_view_omits_key() -> Result<(), Box<dyn Error>> {
+    round_trip(
+        &shown(7, UiState::Connected),
+        r#"{"seq":7,"state":{"state":"connected"}}"#,
+    )
+}
+
+#[test]
 fn settings_v2_screen_patch_is_sparse_and_strict() -> Result<(), Box<dyn Error>> {
     use echo_screen_contract::settings_v2::{
         CaptionReadingsV2 as Readings, ScreenPatchV2, ScreenValuesV2, SettingsPatchV2,
