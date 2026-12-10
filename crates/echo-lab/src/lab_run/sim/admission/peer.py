@@ -148,6 +148,7 @@ class Wyoming(socketserver.StreamRequestHandler):
                 with CONDITION:
                     PIPELINES += 1
                     OPEN += 1
+                emit("capture.sent")
             elif kind == "hassmic-flush":
                 self.send("played")
             elif kind == "hassmic-end":

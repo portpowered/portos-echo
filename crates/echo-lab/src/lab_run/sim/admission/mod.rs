@@ -107,16 +107,16 @@ impl World {
         command.args(["--sim-epoch", &EPOCH.to_string()]);
         self.bridge = Some(Process::start_bridge(&mut command, true)?);
         self.bridge()?.expect("bridge.ready").await?;
-        self.advance(500).await?;
         self.peer()?.send(&json!({"action":"ready"})).await?;
-        self.peer()?.expect("gateway.ready").await?;
+        self.wait_with_clock("gateway.ready", 3000).await?;
         Ok(())
     }
 
     async fn start(&mut self) -> Result<(), String> {
         self.peer()?.send(&json!({"action":"start"})).await?;
-        self.peer()?.expect("capture.ready").await?;
-        self.advance(2000).await?;
+        self.peer()?.expect("capture.sent").await?;
+        let elapsed = self.wait_with_clock("capture.ready", 1800).await?;
+        self.advance(2000 - elapsed).await?;
         self.peer()?.send(&json!({"action":"started"})).await?;
         let reply = self.peer()?.expect("gateway.started").await?;
         let reports = replies(&reply, 1)?;
@@ -174,14 +174,31 @@ impl World {
     }
 
     async fn advance(&mut self, milliseconds: u64) -> Result<(), String> {
-        let bridge = self.bridge()?;
-        bridge
-            .send(&json!({"action":"advance_clock","milliseconds":milliseconds}))
-            .await?;
-        if bridge.expect("bridge.clock_advanced").await?["milliseconds"] != milliseconds {
-            return Err("admission: incorrect fake clock receipt".into());
+        step_clock(self.bridge()?, milliseconds).await
+    }
+
+    async fn wait_with_clock(&mut self, event: &str, bound: u64) -> Result<u64, String> {
+        let bridge = self.bridge.as_mut().ok_or("admission: missing bridge")?;
+        let peer = self.peer.as_mut().ok_or("admission: missing loopback peers")?;
+        let ready = peer.expect(event);
+        tokio::pin!(ready);
+        // The gateway coalesces state changes over 250 ms of bridge time.
+        // Keep the same read pending while moving the injected clock.
+        let mut elapsed = 0;
+        while elapsed < bound {
+            let advance = step_clock(bridge, 20);
+            tokio::pin!(advance);
+            tokio::select! {
+                result = &mut ready => {
+                    result?;
+                    advance.await?;
+                    return Ok(elapsed + 20);
+                }
+                result = &mut advance => result?,
+            }
+            elapsed += 20;
         }
-        Ok(())
+        Err(format!("admission: missing {event} by {bound} ms of fake time"))
     }
 
     fn peer(&mut self) -> Result<&mut Process, String> {
@@ -231,15 +248,25 @@ impl World {
 
     fn retain(&self, artifacts: &mut Artifacts) -> Result<(), String> {
         let trace = self.trace(true)?;
-        lifecycle(&trace)?;
         fs::copy(
             self.root.join("bridge.private.jsonl"),
             artifacts.root.join("session.trace.jsonl"),
         )
         .map_err(|_| "admission: cannot retain payload-free trace")?;
         artifacts.evidence.push("session.trace.jsonl".into());
+        lifecycle(&trace)?;
         Ok(())
     }
+}
+
+async fn step_clock(bridge: &mut Process, milliseconds: u64) -> Result<(), String> {
+    bridge
+        .send(&json!({"action":"advance_clock","milliseconds":milliseconds}))
+        .await?;
+    if bridge.expect("bridge.clock_advanced").await?["milliseconds"] != milliseconds {
+        return Err("admission: incorrect fake clock receipt".into());
+    }
+    Ok(())
 }
 
 fn replies(outcome: &Value, count: usize) -> Result<&[Value], String> {
