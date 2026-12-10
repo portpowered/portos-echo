@@ -23,6 +23,7 @@ mod bridge_private;
 pub mod bridge_runtime;
 #[path = "bridge_settings/bridge_settings.rs"]
 pub mod bridge_settings;
+mod bridge_speaker;
 #[path = "bridge_state/mod.rs"]
 pub mod bridge_state;
 #[path = "bridge_time/bridge_time.rs"]
