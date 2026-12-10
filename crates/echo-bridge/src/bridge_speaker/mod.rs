@@ -1,14 +1,25 @@
 //! Bridge-owned playback and PCM mixing for one connected device.
+pub(crate) mod alarm;
+mod clip;
+mod idle;
+mod intake;
 mod mixer;
+pub(crate) use idle::FRAME as FRAME_DURATION;
+pub(crate) mod tools;
 
 use crate::Error;
+use crate::bridge_trace::Trace;
+use clip::ClipError;
 use echo_core_api::ReplyFrame;
 use echo_link::{CutStats, EchoLink, PlayOutcome, ReplySink};
 use mixer::{ClipId, Frame, Mixer, SAMPLES, Source};
 use std::{
     future::Future,
     num::NonZeroUsize,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -19,6 +30,49 @@ mod tests;
 pub(crate) struct Speaker {
     owner: tokio::sync::Mutex<()>,
     mixer: Mutex<Mixer>,
+    changed: tokio::sync::Notify,
+    foreground: AtomicUsize,
+    idle_receipts: AtomicUsize,
+    loading: Admission,
+}
+
+struct Admission(Arc<tokio::sync::Semaphore>);
+
+impl Default for Admission {
+    fn default() -> Self {
+        Self(Arc::new(tokio::sync::Semaphore::new(2)))
+    }
+}
+
+struct Lifecycle {
+    trace: Trace,
+    run: Option<String>,
+}
+
+impl Lifecycle {
+    fn started(mut trace: Trace, id: ClipId) -> Result<Self, ClipError> {
+        let run = trace.current_run().map_err(|_| ClipError::Unavailable)?;
+        trace
+            .record(
+                "clip.started",
+                run.as_deref(),
+                serde_json::json!({"clip_id":clip_id(id)}),
+            )
+            .map_err(|_| ClipError::Unavailable)?;
+        Ok(Self { trace, run })
+    }
+
+    fn end(&self, id: ClipId, by: &'static str) {
+        let _ = self.trace.clone().record(
+            "clip.ended",
+            self.run.as_deref(),
+            serde_json::json!({"clip_id":clip_id(id),"by":by}),
+        );
+    }
+}
+
+fn clip_id(id: ClipId) -> String {
+    format!("clip-{id}")
 }
 
 tokio::task_local! { static CURRENT: Arc<Speaker>; }
@@ -33,8 +87,12 @@ impl Speaker {
     }
 
     pub(crate) async fn claim<'a, L: EchoLink>(&'a self, client: &'a L) -> Output<'a, L> {
+        self.foreground.fetch_add(1, Ordering::Relaxed);
+        let demand = Foreground(self);
+        self.changed.notify_waiters();
         Output {
             _owner: self.owner.lock().await,
+            _demand: demand,
             client,
         }
     }
@@ -51,30 +109,79 @@ impl Speaker {
     }
 
     pub(crate) async fn write_reply(&self, sink: &impl ReplySink, clean: &ReplyFrame) -> Result<bool, Error> {
-        let (wire, ducked) = self.reply_bytes(clean);
+        let (wire, ducked, through) = self.reply_bytes(clean);
         sink.send(wire).await?;
-        self.mixer().advance(true);
+        self.mixer().advance(true, through);
         Ok(ducked)
     }
 
-    fn reply_bytes(&self, clean: &ReplyFrame) -> (Vec<u8>, bool) {
+    fn reply_bytes(&self, clean: &ReplyFrame) -> (Vec<u8>, bool, ClipId) {
         let mut mixer = self.mixer();
         if !mixer.has_tracks() {
-            return (clean.to_vec(), false);
+            return (clean.to_vec(), false, 0);
         }
         let mut reply = [0; SAMPLES];
         for (sample, &bytes) in reply.iter_mut().zip(clean.as_chunks::<2>().0) {
             *sample = i16::from_le_bytes(bytes);
         }
         let wire = wire_bytes(mixer.render(Some(&reply)));
-        (wire, mixer.has_clip())
+        (wire, mixer.has_clip(), mixer.cursor_fence())
     }
 
     async fn write_bed(&self, sink: &impl ReplySink) -> Result<(), echo_link::Error> {
-        let wire = wire_bytes(self.mixer().render(None));
+        let (wire, through) = {
+            let mut mixer = self.mixer();
+            (wire_bytes(mixer.render(None)), mixer.cursor_fence())
+        };
         sink.send(wire).await?;
-        self.mixer().advance(false);
+        self.mixer().advance(false, through);
         Ok(())
+    }
+
+    fn admit(&self, clip: mixer::Decoded, trace: Option<Trace>) -> Result<ClipId, ClipError> {
+        let mut mixer = self.mixer();
+        if mixer.clip_count() == mixer::MAX_CLIPS {
+            return Err(ClipError::Busy);
+        }
+        let id = mixer.add(Source::Clip(clip));
+        if let Some(trace) = trace {
+            match Lifecycle::started(trace, id) {
+                Ok(lifecycle) => mixer.observe(id, lifecycle),
+                Err(error) => {
+                    mixer.stop(Some(id));
+                    return Err(error);
+                }
+            }
+        }
+        self.changed.notify_waiters();
+        Ok(id)
+    }
+
+    pub(crate) fn stop_all_clips(&self) {
+        self.stop_clip(None);
+    }
+
+    fn stop_clip(&self, id: Option<ClipId>) {
+        self.mixer().stop_clip(id);
+        self.changed.notify_waiters();
+    }
+
+    pub(crate) fn has_bed(&self) -> bool {
+        self.mixer().clip_count() != 0
+    }
+
+    pub(crate) async fn bed_at(&self, sink: &impl ReplySink, when: tokio::time::Instant) -> Result<(), Error> {
+        tokio::time::sleep_until(when).await;
+        self.write_bed(sink).await.map_err(Error::from)
+    }
+}
+
+struct Foreground<'a>(&'a Speaker);
+
+impl Drop for Foreground<'_> {
+    fn drop(&mut self) {
+        self.0.foreground.fetch_sub(1, Ordering::Relaxed);
+        self.0.changed.notify_waiters();
     }
 }
 
@@ -90,9 +197,28 @@ pub(crate) async fn cut(client: &impl EchoLink) -> Result<CutStats, echo_link::E
     client.cut_with_stats().await
 }
 
+pub(crate) async fn reply_bed(
+    speaker: &Speaker,
+    sink: Option<&impl ReplySink>,
+    due: tokio::time::Instant,
+) -> Result<(), Error> {
+    let sink = sink.ok_or(Error::Wyoming)?;
+    speaker.ready_bed().await;
+    speaker.bed_at(sink, due).await?;
+    submitted("clip")
+}
+
+fn submitted(source: &'static str) -> Result<(), Error> {
+    if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
+        clock.submitted(source)?;
+    }
+    Ok(())
+}
+
 /// Held through the device outcome and any additional source receipt fence.
 pub(crate) struct Output<'a, L> {
     _owner: tokio::sync::MutexGuard<'a, ()>,
+    _demand: Foreground<'a>,
     client: &'a L,
 }
 

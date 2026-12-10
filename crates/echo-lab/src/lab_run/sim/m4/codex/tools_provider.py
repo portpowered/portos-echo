@@ -50,6 +50,18 @@ SESSION_TOOLS = [
                     ' the built-in back.',
      'inputSchema': {'type': 'object', 'properties': {'name': EMOTE_NAME},
                      'required': ['name'], 'additionalProperties': False}},
+    {'name': 'play_audio',
+     'description': 'Play a WAV or MP3 from a local path or HTTPS URL.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'path': {'type': 'string'}, 'url': {'type': 'string'},
+         'volume': {'type': 'number'}, 'loop': {'type': 'boolean'}},
+         'oneOf': [{'type': 'object', 'properties': {}, 'required': ['path']},
+                   {'type': 'object', 'properties': {}, 'required': ['url']}],
+         'additionalProperties': False}},
+    {'name': 'stop_audio',
+     'description': 'Stop one clip by ID, or all clips when no ID is supplied.',
+     'inputSchema': {'type': 'object', 'properties': {'clip_id': {'type': 'string'}},
+                     'additionalProperties': False}},
 ]
 SESSION_NAMES = [tool['name'] for tool in SESSION_TOOLS]
 # Codex's own default tools, declared ahead of the bridge's catalog on a

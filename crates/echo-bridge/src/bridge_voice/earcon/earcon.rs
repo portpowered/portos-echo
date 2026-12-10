@@ -144,6 +144,9 @@ pub(super) fn failed() -> impl Future<Output = ()> {
 /// Only the existing event consumer calls this, including during negotiation.
 /// The first Played belongs to this operation until both receipts settle.
 pub(super) fn receipt<R>(event: &LinkEvent<R>) -> bool {
+    if matches!(event, LinkEvent::Played) && Speaker::idle_played() {
+        return true;
+    }
     let Some(context) = current() else {
         return false;
     };

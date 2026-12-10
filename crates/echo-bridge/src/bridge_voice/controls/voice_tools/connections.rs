@@ -74,6 +74,7 @@ impl Tools {
         let host = self.host.as_ref().ok_or(Error::Unavailable)?.clone();
         let screen = (self.a2ui.clone(), self.faces());
         let session = Session::new(host, self.skills.clone(), requests, active, screen)
+            .with_audio(super::audio::Audio::new(self.audio_home.clone(), self.trace.clone()))
             .with_cloud(self.cloud.as_ref().map(crate::bridge_cloud::Cloud::for_call));
         let (session, connections) = match &self.connections {
             Some(offer) => {

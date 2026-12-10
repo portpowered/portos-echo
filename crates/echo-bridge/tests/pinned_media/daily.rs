@@ -285,8 +285,8 @@ async fn success(root: &Path, provider: &mut Provider, identity: &str) -> Value 
     assert_eq!(
         snapshot["models"],
         json!([
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote"],"outputs":0},
-            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote"],"outputs":1}
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio"],"outputs":0},
+            {"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio"],"outputs":1}
         ])
     );
     assert_eq!(snapshot["appends"], json!([identity]));
@@ -319,7 +319,7 @@ async fn release_refused_model(provider: &mut Provider) -> Vec<Value> {
     let ingress = released["ingress"].as_array().unwrap();
     assert!(ingress.is_empty() || ingress == &[json!("refused")]);
     vec![
-        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote"],"outputs":0});
+        json!({"tools":["test_echo","test_wait","test_requires_approval","ui_show_emotion","extend_session","end_session","show_emotion","list_emotes","get_emote","save_emote","remove_emote","play_audio","stop_audio"],"outputs":0});
         ingress.len()
     ]
 }

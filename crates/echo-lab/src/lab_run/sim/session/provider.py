@@ -110,8 +110,12 @@ class Script:
             assert release_goodbye.wait(20), 'runner was not released at the scripted boundary'
             release_goodbye.clear()
         if 'call' in step:
+            arguments = step['arguments']
+            if 'clip_from' in step:
+                source = json.loads(mine[step['clip_from']]['output'])
+                arguments = {'clip_id': source['clip_id']}
             item = {'type': 'function_call', 'id': f'fc-{turn}-{self.step}', 'call_id': f'session-{turn}-{self.step}',
-                    'name': step['call'], 'arguments': json.dumps(step['arguments']), 'status': 'completed'}
+                    'name': step['call'], 'arguments': json.dumps(arguments), 'status': 'completed'}
             if native:
                 item['namespace'] = 'functions'
         elif 'say' in step:

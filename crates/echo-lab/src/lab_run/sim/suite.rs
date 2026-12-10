@@ -47,7 +47,14 @@ pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
         if matches!(scenario["milestone"].as_str(), Some("M1" | "M2"))
             || matches!(
                 scenario["id"].as_str(),
-                Some("m3-full-duplex" | "m4-spoof-tool" | "m6-emotion" | "m7-muse" | super::production::wifi::ID)
+                Some(
+                    "m3-full-duplex"
+                        | "m4-spoof-tool"
+                        | "m6-emotion"
+                        | "m7-muse"
+                        | super::session::audio::ID
+                        | super::production::wifi::ID
+                )
             )
             || scenario["id"].as_str().is_some_and(|id| id.starts_with("session-"))
         {
