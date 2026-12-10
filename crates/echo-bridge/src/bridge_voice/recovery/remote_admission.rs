@@ -8,11 +8,17 @@ use crate::{
         voice::{Voice, unavailable},
     },
 };
-use echo_contracts::endpoint::AssistantState;
+use echo_contracts::endpoint::{AssistantState, Reply};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, MicrophoneRun};
+use futures_util::FutureExt as _;
 use std::{cell::Cell, future::Future, sync::Arc, time::Duration};
 use tokio::sync::watch;
+use tokio::task::coop::unconstrained;
 use tokio::time::{Instant, sleep_until, timeout_at};
+
+#[cfg(test)]
+#[path = "tests/remote_capture_cases.rs"]
+mod remote_capture_cases;
 
 type DeviceRun<L> = <<L as EchoLink>::Events as LinkEvents>::Run;
 
@@ -118,45 +124,64 @@ pub(super) async fn prepare<L: EchoLink>(
         return Ok(None);
     }
     let id = endpoint.begin_remote(AssistantState::Listening)?;
-    let capture = capture((link.0, &mut *link.1), &start, (muted, gate), observe).await;
-    match capture {
+    let stopped = match capture(
+        (link.0, &mut *link.1),
+        &start,
+        (muted, gate),
+        crate::bridge_endpoint::voice::ending(),
+        observe,
+    )
+    .await
+    {
         Ok(Capture::Matched((microphone, frames))) if !start.cancelled() => {
             let followup = start.payload.listen;
             endpoint.remote_admitted(&id);
-            Ok(Some(Admission {
+            return Ok(Some(Admission {
                 microphone: (options.buffered)(microphone, frames),
                 remote: Some(start.admit(&id, false)),
                 followup,
-            }))
+            }));
         }
-        other => {
-            endpoint.remote_failed();
-            match other? {
-                Capture::Wake(microphone) => {
-                    start.refuse(no_capture());
-                    Ok(Some(Admission::wake(microphone)))
-                }
-                Capture::Refused(outcome) => {
-                    start.refuse(outcome);
-                    Ok(None)
-                }
-                Capture::Matched(_) => {
-                    link.0.end_run().await?;
-                    Ok(None)
-                }
-            }
+        stopped => stopped,
+    };
+    endpoint.remote_failed();
+    match stopped? {
+        Capture::Wake(microphone, outcome) => {
+            start.refuse(outcome);
+            Ok(Some(Admission::wake(microphone)))
+        }
+        Capture::Refused(outcome) => {
+            start.refuse(outcome);
+            Ok(None)
+        }
+        Capture::Matched(_) => {
+            link.0.end_run().await?;
+            Ok(None)
         }
     }
 }
 
 enum Capture<R> {
-    Wake(R),
+    Wake(R, Reply),
     Matched((R, BufferedCapture)),
-    Refused(echo_contracts::endpoint::Reply),
+    Refused(Reply),
 }
 
-async fn buffer<R: MicrophoneRun>(pending: Option<&mut (R, BufferedCapture)>) -> Result<(), Error> {
-    if let Some((run, frames)) = pending.filter(|(_, frames)| !frames.ended()) {
+enum OpenCapture<R> {
+    Wake(R),
+    Remote((R, BufferedCapture)),
+}
+
+enum CaptureStop {
+    Deadline,
+    Refused(Reply),
+    Blocked(Reply),
+}
+
+async fn buffer<R: MicrophoneRun>(open: &mut Option<OpenCapture<R>>) -> Result<(), Error> {
+    if let Some(OpenCapture::Remote((run, frames))) = open
+        && !frames.ended()
+    {
         frames.push(run.recv().await?)
     } else {
         std::future::pending().await
@@ -167,85 +192,168 @@ async fn capture<L: EchoLink>(
     (client, events): (&L, &mut L::Events),
     start: &Start,
     (muted, gate): (&mut bool, &mut Gate<'_>),
+    ending: impl Future<Output = ()>,
     observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
 ) -> Result<Capture<DeviceRun<L>>, Error> {
-    let request: Arc<str> = echo_mcp_auth::new_request_id().map_err(|_| Error::Unavailable)?.into();
+    let mut open = None;
+    let outcome = capture_outcome((client, events), start, (muted, gate), ending, observe, &mut open).await;
+    if open.is_some() {
+        client.end_run().await?;
+    }
+    outcome
+}
+
+async fn capture_outcome<L: EchoLink>(
+    (client, events): (&L, &mut L::Events),
+    start: &Start,
+    (muted, gate): (&mut bool, &mut Gate<'_>),
+    ending: impl Future<Output = ()>,
+    observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
+    open: &mut Option<OpenCapture<DeviceRun<L>>>,
+) -> Result<Capture<DeviceRun<L>>, Error> {
+    let request = echo_mcp_auth::new_request_id().map_err(|_| Error::Unavailable)?;
+    let reservation = Arc::<str>::from(request.as_str());
+    let stop = wait_for_capture_stop(
+        (client, events),
+        start,
+        (muted, gate),
+        ending,
+        observe,
+        open,
+        &reservation,
+    )
+    .await;
+    // Close the reservation to new responses while retaining the ID for events already queued.
+    drop(reservation);
+    let deadline_reached = matches!(stop, Ok(CaptureStop::Deadline));
+    let drained = drain_capture(events, &request, open, muted, observe, deadline_reached);
+    let stop = stop?;
+    let muted = drained? || *muted;
+    // The wait timer can still be pending when the deadline branch wins.
+    let killed = (deadline_reached || matches!(open, Some(OpenCapture::Wake(_)))) && gate.sync(observe)?;
+    Ok(resolve_capture(stop, open, muted, killed))
+}
+
+async fn wait_for_capture_stop<L: EchoLink>(
+    (client, events): (&L, &mut L::Events),
+    start: &Start,
+    (muted, gate): (&mut bool, &mut Gate<'_>),
+    ending: impl Future<Output = ()>,
+    observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
+    open: &mut Option<OpenCapture<DeviceRun<L>>>,
+    reservation: &Arc<str>,
+) -> Result<CaptureStop, Error> {
     let deadline = start.received + Duration::from_secs(2);
-    let send = timeout_at(
-        deadline,
-        client.request_remote_capture(Arc::downgrade(&request), deadline.into_std()),
-    );
-    tokio::pin!(send);
+    let send = client.request_remote_capture(Arc::downgrade(reservation), deadline.into_std());
     let mut lease = start.lease();
-    let mut matched = None;
+    tokio::pin!(send, ending);
     let mut issued = false;
-    let refusal = loop {
+    loop {
         tokio::select! {
             biased;
-            _ = lease.changed() => break unavailable(),
-            () = gate.wait() => {
-                gate.sync(observe)?;
-                break refusal("DISABLED");
-            }
-            () = crate::bridge_endpoint::voice::ending() => break no_capture(),
-            () = sleep_until(deadline) => {
-                if let Some(run) = matched.take() {
-                    return Ok(Capture::Matched(run));
-                }
-                break no_capture();
-            }
+            _ = lease.changed() => break Ok(CaptureStop::Refused(unavailable())),
+            () = gate.wait() => break gate.sync(observe).map(|_| CaptureStop::Blocked(refusal("DISABLED"))),
+            () = &mut ending => break Ok(CaptureStop::Refused(no_capture())),
+            () = sleep_until(deadline) => break Ok(CaptureStop::Deadline),
             result = &mut send, if !issued => {
-                if !matches!(result, Ok(Ok(()))) {
-                    break no_capture();
+                if result.is_err() {
+                    break Ok(CaptureStop::Refused(no_capture()));
                 }
                 issued = true;
             }
             event = events.recv() => {
-                if let Some(outcome) = capture_event(event?.ok_or(Error::Wyoming)?, &request, &mut matched, muted, observe)? {
-                    match outcome {
-                        Capture::Refused(outcome) => break outcome,
-                        admitted => return Ok(admitted),
-                    }
+                let event = event?.ok_or(Error::Wyoming)?;
+                if capture_event(event, reservation, open, muted, observe)? {
+                    break Ok(CaptureStop::Blocked(refusal("MUTED")));
+                }
+                if matches!(open, Some(OpenCapture::Wake(_))) {
+                    break Ok(CaptureStop::Refused(no_capture()));
                 }
             }
-            result = buffer(matched.as_mut()) => result?,
+            result = buffer(open) => result?,
         }
-    };
-    if matched.is_some() {
-        client.end_run().await?;
     }
-    Ok(Capture::Refused(refusal))
+}
+
+fn drain_capture<E: LinkEvents>(
+    events: &mut E,
+    request: &str,
+    open: &mut Option<OpenCapture<E::Run>>,
+    muted: &mut bool,
+    observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
+    drain_pcm: bool,
+) -> Result<bool, Error> {
+    let mut result = Ok(false);
+    loop {
+        // A cooperative yield is not an empty queue. Poll the cancellation-safe
+        // receive once without charging its budget or waiting for another event.
+        let Some(event) = unconstrained(events.recv()).now_or_never() else {
+            // The adapter may hold a mute event until the run yields its queued PCM and EOF.
+            if drain_pcm && let Some(buffered) = unconstrained(buffer(open)).now_or_never() {
+                match buffered {
+                    Ok(()) => continue,
+                    Err(error) => return result.and(Err(error)),
+                }
+            }
+            return result;
+        };
+        match event.map_err(Error::from).and_then(|event| event.ok_or(Error::Wyoming)) {
+            Ok(event) => {
+                let observed = capture_event(event, request, open, muted, observe);
+                result = result.and_then(|seen_mute| observed.map(|blocked| seen_mute || blocked));
+            }
+            Err(error) => return result.and(Err(error)),
+        }
+    }
+}
+
+fn resolve_capture<R>(stop: CaptureStop, open: &mut Option<OpenCapture<R>>, muted: bool, killed: bool) -> Capture<R> {
+    let allow_remote = matches!(stop, CaptureStop::Deadline);
+    let reply = match stop {
+        CaptureStop::Blocked(outcome) => return Capture::Refused(outcome),
+        CaptureStop::Refused(outcome) => outcome,
+        CaptureStop::Deadline if killed => return Capture::Refused(refusal("DISABLED")),
+        CaptureStop::Deadline if muted => return Capture::Refused(refusal("MUTED")),
+        CaptureStop::Deadline => no_capture(),
+    };
+    match open.take() {
+        Some(OpenCapture::Remote(run)) if allow_remote => Capture::Matched(run),
+        Some(OpenCapture::Wake(run)) if !muted && !killed => Capture::Wake(run, reply),
+        remaining => {
+            *open = remaining;
+            Capture::Refused(reply)
+        }
+    }
 }
 
 fn capture_event<R>(
     event: LinkEvent<R>,
     request: &str,
-    matched: &mut Option<(R, BufferedCapture)>,
+    open: &mut Option<OpenCapture<R>>,
     muted: &mut bool,
     observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
-) -> Result<Option<Capture<R>>, Error> {
+) -> Result<bool, Error> {
     match event {
         LinkEvent::RemoteCapture { request_id, run } if request_id == request => {
-            *matched = Some((run, BufferedCapture::default()));
+            *open = Some(OpenCapture::Remote((run, BufferedCapture::default())));
         }
-        LinkEvent::Wake(run) if matched.is_none() => return Ok(Some(Capture::Wake(run))),
+        // A new wake replaces the adapter's current run, including a queued remote run.
+        LinkEvent::Wake(run) => *open = Some(OpenCapture::Wake(run)),
         LinkEvent::Mute(value) => {
             *muted = value;
             observe(ServeNotice::Device(LinkEvent::Mute(value)))?;
-            if value {
-                return Ok(Some(Capture::Refused(refusal("MUTED"))));
-            }
+            return Ok(value);
         }
         LinkEvent::RemoteCapture { .. } | LinkEvent::StaleRemoteCapture => {
             observe(ServeNotice::Device(LinkEvent::StaleRemoteCapture))?;
         }
         LinkEvent::MicrophoneDropped(count) => observe(ServeNotice::Device(LinkEvent::MicrophoneDropped(count)))?,
-        LinkEvent::Wake(_) | LinkEvent::Played | LinkEvent::Other => {}
+        LinkEvent::Played | LinkEvent::Other => {}
     }
-    Ok(None)
+    Ok(false)
 }
 
-fn no_capture() -> echo_contracts::endpoint::Reply {
+fn no_capture() -> Reply {
     refusal("NOT_READY")
 }
 
