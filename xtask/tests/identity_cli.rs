@@ -50,7 +50,7 @@ mod tests {
             .as_nanos();
         let scratch = Scratch(std::env::temp_dir().join(format!("echo-identity-{}-{nonce}", std::process::id())));
         let root = &scratch.0;
-        std::fs::create_dir_all(root.join("docs/adr")).unwrap();
+        std::fs::create_dir_all(root).unwrap();
         git(root, &["init", "--quiet"]);
         std::fs::write(root.join("Cargo.lock"), "version = 4\n").unwrap();
         gate(root, 0);

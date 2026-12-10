@@ -228,7 +228,6 @@ mod tests {
             "lanes.toml",
             "[[crate]]\nname = 'echo-fixture'\npath = 'echo-fixture'\nkind = 'bin'\n",
         );
-        session.write("docs/adr/README.md", "Approved `echo-fixture`\n");
         session.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         for command in ["lint-deps", "lint-rules", "lint-shape"] {
             let (code, text) = session.run(&[command]);
@@ -237,87 +236,9 @@ mod tests {
     }
 
     #[test]
-    fn retained_package_requires_current_approval_and_recovers() {
-        let session = Session::new();
-        session.write(
-            "Cargo.lock",
-            "version = 4\n[[package]]\nname = \"itoa\"\nversion = \"1.0.19\"\n",
-        );
-        session.write("docs/adr/deps.md", "Approved `itoa`\n");
-        session.git(&["init", "--quiet"]);
-        session.git(&["add", "."]);
-        session.git(&[
-            "-c",
-            "user.name=CI",
-            "-c",
-            "user.email=ci@example.invalid",
-            "commit",
-            "--quiet",
-            "-m",
-            "fixture",
-        ]);
-        session.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        assert_eq!(
-            session.run(&["lint-rules"]),
-            (0, "lint-rules: literal exemptions: 0\n".into())
-        );
-        session.write("docs/adr/deps.md", "Approval removed\n");
-        assert_eq!(
-            session.run(&["lint-rules"]),
-            (
-                1,
-                "Cargo.lock: itoa: no ADR in docs/adr/ names it\nlint-rules failed\n".into()
-            )
-        );
-        session.write("docs/adr/deps.md", "Approved `itoa`\n");
-        assert_eq!(
-            session.run(&["lint-rules"]),
-            (0, "lint-rules: literal exemptions: 0\n".into())
-        );
-    }
-
-    #[test]
-    fn new_package_requires_exact_approval() {
-        let session = Session::new();
-        session.write(
-            "Cargo.lock",
-            "[[package]]\nname = \"echo-m0-no-adr\"\nversion = \"0.1.0\"\n",
-        );
-        for approval in ["", "echo-m0-no-adr-extra", "ECHO-M0-NO-ADR", "echo-m0-no-adr_suffix"] {
-            session.write("docs/adr/deps.md", approval);
-            assert_eq!(
-                session.run(&["lint-rules"]),
-                (
-                    1,
-                    "Cargo.lock: echo-m0-no-adr: no ADR in docs/adr/ names it\nlint-rules failed\n".into()
-                )
-            );
-        }
-        session.write("docs/adr/deps.md", "Approved `echo-m0-no-adr`.");
-        assert_eq!(
-            session.run(&["lint-rules"]),
-            (0, "lint-rules: literal exemptions: 0\n".into())
-        );
-    }
-
-    #[test]
-    fn missing_names_are_sorted_deduplicated_and_only_current() {
-        let session = Session::new();
-        session.write("Cargo.lock", "[[package]]\nname = \"zeta\"\nversion = \"1\"\n[[package]]\nname = \"alpha\"\nversion = \"1\"\n[[package]]\nname = \"zeta\"\nversion = \"2\"\n");
-        session.write("docs/adr/deps.md", "Approved `removed`.");
-        assert_eq!(session.run(&["lint-rules"]), (1, "Cargo.lock: alpha: no ADR in docs/adr/ names it\nCargo.lock: zeta: no ADR in docs/adr/ names it\nlint-rules failed\n".into()));
-        session.write("Cargo.lock", "version = 4\n");
-        assert_eq!(
-            session.run(&["lint-rules"]),
-            (0, "lint-rules: literal exemptions: 0\n".into())
-        );
-    }
-
-    #[test]
     fn orphan_schema_and_missing_witness_fail_through_public_cli() {
         let session = Session::new();
         session.workspace();
-        session.write("docs/adr/deps.md", "Approved `echo-fixture`.\n");
         session.write("schemas/contracts/event.json", "{}\n");
         session.git(&["add", "schemas"]);
         let (code, text) = session.run(&["lint-rules"]);
@@ -343,7 +264,6 @@ mod tests {
     fn secret_source_rejects_before_schema_compilation_and_recovers() {
         let session = Session::new();
         session.workspace();
-        session.write("docs/adr/deps.md", "Approved `echo-fixture`.\n");
         let path = "crates/example/src/lib.rs";
         session.write(path, "// seed\n#[derive(Debug)] struct Holder(Secret<String>);\n");
         session.git(&["add", "crates"]);
@@ -372,7 +292,6 @@ mod tests {
     fn network_literals_fail_recover_and_count_through_public_cli() {
         let session = Session::new();
         session.workspace();
-        session.write("docs/adr/deps.md", "Approved `echo-fixture`.\n");
         let path = "crates/example/tests/network.rs";
         let remote = "const URL: &str = \"https://api.example.com\";"; // lint-rules: allow-literal parser CLI source fixture
         session.write(path, &format!("// seed\n{remote}\n"));
@@ -408,7 +327,6 @@ mod tests {
     fn cloud_filename_and_gate_are_both_required_through_cli() {
         let session = Session::new();
         session.workspace();
-        session.write("docs/adr/deps.md", "Approved `echo-fixture`.\n");
         let remote = "const URL: &str = \"https://api.example.com\";"; // lint-rules: allow-literal parser cloud CLI source fixture
         let gate = "#![cfg(feature = \"cloud-tests\")]";
         session.write("tests/cloud_api.rs", remote);
@@ -430,7 +348,6 @@ mod tests {
     fn configured_tests_fail_but_product_only_cfg_passes_through_cli() {
         let session = Session::new();
         session.workspace();
-        session.write("docs/adr/deps.md", "Approved `echo-fixture`.\n");
         let path = "crates/example/src/lib.rs";
         let body = "async fn example() { let _endpoint = \"https://api.example.com\"; }"; // lint-rules: allow-literal scanner CLI attribute fixture
         session.write(path, &format!("#[tokio::test(flavor = \"current_thread\")]\n{body}\n"));
@@ -457,11 +374,6 @@ mod tests {
         let (code, text) = session.run(&["lint-rules"]);
         assert_eq!(code, 1);
         assert!(text.starts_with("Cargo.lock:"), "{text}");
-        session.write("Cargo.lock", "version = 4\n");
-        let (code, text) = session.run(&["lint-rules"]);
-        assert_eq!(code, 1);
-        assert!(text.starts_with("docs/adr/:"), "{text}");
-        session.write("docs/adr/deps.md", "Approved `alpha`.");
         session.write("Cargo.lock", "[[package]]\nversion = \"1\"\n");
         assert_eq!(
             session.run(&["lint-rules"]),

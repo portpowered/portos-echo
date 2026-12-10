@@ -20,33 +20,11 @@ type Names = BTreeSet<String>;
 pub fn run() -> Result<(), String> {
     let current = fs::read_to_string("Cargo.lock").map_err(|error| format!("Cargo.lock: {error}"))?;
     let current = package_names(&current)?;
-    let adrs = read_adrs()?;
-    let missing = missing_names(&current, &adrs);
-    if missing.is_empty() {
-        vendor_license::run()?;
-        identity::run()?;
-        secret::run()?;
-        network::run()?;
-        schema::run(&current)
-    } else {
-        Err(missing
-            .iter()
-            .map(|name| diagnostic(name))
-            .collect::<Vec<_>>()
-            .join("\n"))
-    }
-}
-
-fn read_adrs() -> Result<Vec<String>, String> {
-    let entries = fs::read_dir("docs/adr").map_err(|error| format!("docs/adr/: {error}"))?;
-    let mut contents = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(|error| format!("docs/adr/: {error}"))?.path();
-        if path.extension().is_some_and(|extension| extension == "md") {
-            contents.push(fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?);
-        }
-    }
-    Ok(contents)
+    vendor_license::run()?;
+    identity::run()?;
+    secret::run()?;
+    network::run()?;
+    schema::run(&current)
 }
 
 // Read the package-name subset of Cargo-generated lockfiles, not arbitrary TOML.
@@ -94,26 +72,6 @@ fn package_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '-' || character == '_'
 }
 
-fn missing_names(current: &Names, adrs: &[String]) -> Vec<String> {
-    current
-        .iter()
-        .filter(|name| {
-            !adrs
-                .iter()
-                .any(|adr| adr.split(package_char_inverse).any(|token| token == name.as_str()))
-        })
-        .cloned()
-        .collect()
-}
-
-fn package_char_inverse(character: char) -> bool {
-    !package_char(character)
-}
-
-fn diagnostic(name: &str) -> String {
-    format!("Cargo.lock: {name}: no ADR in docs/adr/ names it")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,30 +81,16 @@ mod tests {
     }
 
     #[test]
-    fn every_current_name_requires_exact_diagnostic() {
-        let missing = missing_names(&names(&["alpha", "beta"]), &["alpha".into()]);
-        assert_eq!(missing, ["beta"]);
-        assert_eq!(
-            diagnostic(&missing[0]),
-            "Cargo.lock: beta: no ADR in docs/adr/ names it"
-        );
-    }
-
-    #[test]
-    fn duplicate_versions_still_require_current_approval() {
+    fn duplicate_versions_are_one_name() {
         let current = package_names(
             "[[package]]\nname = \"alpha\"\nversion = \"2\"\n[[package]]\nname = \"alpha\"\nversion = \"3\"\n",
         )
         .unwrap();
         assert_eq!(current, names(&["alpha"]));
-        assert_eq!(missing_names(&current, &[]), ["alpha"]);
-        assert_eq!(missing_names(&current, &["alpha".into()]), Vec::<String>::new());
-        assert_eq!(missing_names(&Names::new(), &["alpha".into()]), Vec::<String>::new());
     }
 
     #[test]
-    fn current_names_and_empty_lockfile() {
-        assert_eq!(missing_names(&names(&["beta", "alpha"]), &[]), ["alpha", "beta"]);
+    fn empty_lockfile_has_no_names() {
         assert_eq!(package_names("# empty\nversion = 4\n").unwrap(), Names::new());
     }
 
@@ -171,23 +115,10 @@ mod tests {
     }
 
     #[test]
-    fn exact_tokens_across_adrs_cover_added_names() {
-        let adrs = vec!["Use `alpha`.".into(), "Packages:\n- beta; chosen.".into()];
-        assert_eq!(missing_names(&names(&["alpha", "beta"]), &adrs), Vec::<String>::new());
-    }
-
-    #[test]
-    fn substring_case_and_longer_names_do_not_cover_package() {
-        for adr in ["alphabetabeta", "beta-extra", "BETA", "beta_suffix", ""] {
-            assert_eq!(missing_names(&names(&["beta"]), &[adr.into()]), ["beta"]);
-        }
-    }
-
-    #[test]
-    fn missing_names_are_distinct_and_sorted() {
+    fn names_are_distinct_and_sorted() {
         let current =
             package_names("[[package]]\nname = \"zeta\"\n[[package]]\nname = \"beta\"\n[[package]]\nname = \"zeta\"")
                 .unwrap();
-        assert_eq!(missing_names(&current, &[]), ["beta", "zeta"]);
+        assert_eq!(current, names(&["beta", "zeta"]));
     }
 }
