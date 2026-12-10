@@ -2,7 +2,7 @@
 author: Port OS Team
 owner: Port OS Team
 last modified: 2026, december, 9
-status: evaluation spike (desk research and a host probe); not a product decision
+status: evaluation spike (desk research and host probes); not a product decision
 ---
 
 # A Vocaloid voice for the VRoid character
@@ -17,7 +17,8 @@ start quickly, take interruptions and move the mouth.
   lifts the formants. It adds about one pacer frame of delay and needs no licence.
 - **For a voice that is a character:** pick a voice we have the right to use. That is a licensed character voice, or
   an original voice recorded or designed for us. Then run it one of two ways:
-  - convert the Realtime audio with a small streaming conversion model on a PC or Port OS host;
+  - convert the Realtime audio with a small streaming conversion model in the bridge on the PC. LLVC ran at a
+    third of real time on one PC core, with about 25–40 ms of delay;
   - or speak the Realtime text with a reference-conditioned text-to-speech model.
 - **Not Miku's own voice.** It is a real person's voice under Crypton's licence. Cloning it, or a voicebank's output,
   is not open to us.
@@ -51,7 +52,7 @@ transcript. Each route below either changes that audio on the way, or replaces i
 | Route | Sounds like | Runs where | Added delay | Fits today's call | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | 1. Post-processing | The account voice, tuned, raised and brighter | Echo | About 20–30 ms | Yes: a stage at hand-off | **Do first** |
-| 2. Audio-to-audio conversion model | A target voice we have rights to | PC or Port OS host; maybe the Echo | 20–110 ms plus the trip there and back | Yes: same place as 1 | Next, after a CPU probe |
+| 2. Audio-to-audio conversion model | A target voice we have rights to | The bridge on the PC; not the Echo | LLVC 25–40 ms; MeanVC 2 about 200 ms | Yes: a stage in the bridge | **Next: LLVC**, once we have a voice |
 | 3. Reference-conditioned text-to-speech | Any voice from a 10–30 s reference we have rights to | PC with a GPU, or a cloud service | 150–750 ms to first sound | Partly: Realtime gives text, the delivery is lost | Later, behind a setting |
 | 4. Another speech-to-speech provider | A custom voice made from a clip | The provider's cloud | Like today | No: a new provider and account | Owner decision |
 
@@ -93,12 +94,40 @@ delivery.
 | Model | Kind | Reported delay | Reported cost | Notes |
 | --- | --- | --- | --- | --- |
 | LLVC (Koe AI, 2023) | Any voice to one trained voice | Under 20 ms at 16 kHz | 2.8× faster than real time on a consumer CPU | Open; trained per target voice |
-| MeanVC 2 (2026) | Zero-shot from a reference clip | 110 ms end to end, 40 ms chunks | 18 M parameters; one server core | Open on GitHub and Hugging Face |
+| MeanVC 2 (2026) | Zero-shot from a reference clip | 110 ms end to end, 40 ms chunks | 18 M parameters; RTF under 0.633 on one core | Open on GitHub and Hugging Face |
 | StreamVC (Google, 2024) | Zero-shot | 70.8 ms on a phone | Mobile | Weights not confirmed public |
 | RVC | Any voice to one trained voice | 90–190 ms | Needs a GPU to be comfortable | The community standard for character voices |
 
-- **Where it runs:** on the PC or a Port OS host first. The Echo's eight Mediatek cores already give 0.9–1.3 of one
-  core to the character. LLVC might fit beside it, but only a probe on the device can say.
+The probe timed LLVC and MeanVC 2 on the PC's CPU (Intel i7-13700K), streaming the same 7.2 s Echo reply, resampled
+to 16 kHz. It used their published weights and their own streaming loops in PyTorch 2.15. LLVC converts to its demo
+voice, a LibriSpeech reader. MeanVC 2 had a random speaker embedding in place of a reference clip; that changes the
+voice, not the cost. The first three chunks were left out as warm-up.
+
+| Model and chunk | Threads | Compute per chunk, median (p95) | Real-time factor | Delay: chunk, look-ahead and compute | Whisper transcript |
+| --- | --- | --- | --- | --- | --- |
+| LLVC, 13 ms | 1 | 8.6 ms (14.6) | 0.66 | About 24 ms | One word changed |
+| LLVC, 26 ms | 1 | 9.4 ms (12.0) | 0.36 | About 37 ms | |
+| LLVC, 52 ms | 1 | 11.9 ms (21.5) | 0.23 | About 66 ms | |
+| LLVC, 13 ms | 4 | 5.8 ms (9.3) | 0.45 | About 21 ms | |
+| MeanVC 2, 120 ms model, 160 ms feed | 1 | 42 ms (67) | 0.26 | About 200 ms or more | Two words wrong |
+| MeanVC 2, 40 ms model, 160 ms feed | 1 | 106 ms (158) | 0.67 | About 270 ms or more | Two words wrong |
+
+- **LLVC is fast enough.** One PC core converts the voice at a third to two thirds of real time, adding 25–40 ms. More
+  threads barely help: the work per chunk is small.
+- **MeanVC 2 as shipped is slower to start.** Its runtime feeds 160 ms at a time and turns each feed into 160 ms of
+  features, whatever the model's chunk. Its 110 ms would need that loop reworked. It is the zero-shot option: a clip,
+  not training.
+- **Intelligibility mostly holds.** Whisper (`base.en`) heard LLVC's output with one word changed. It heard both
+  MeanVC 2 outputs with two words wrong, perhaps because of the random speaker.
+- **ONNX works, roughly.** LLVC's streaming step exports to a 13 MB ONNX graph. ONNX Runtime ran it in 3.9–7.6 ms per
+  13 ms chunk on one core, but its output drifts from PyTorch's (up to 0.08 at 13 ms chunks, and 1.0 at 52 ms), so
+  the export needs fixing before the bridge can use it. ONNX Runtime in the bridge would be a new dependency.
+- **Where it runs:** in the bridge on the PC. The bridge already runs there, beside the Realtime session, so the
+  conversion adds no trip. The Echo's cores are about an order of magnitude slower than one PC core and already give
+  0.9–1.3 of one core to the character. That would put even LLVC well past real time there: an estimate, not
+  measured on the Echo.
+- **The mouth and interruptions** work as in route 1: the lip analyser reads the voice before conversion, and a cut
+  drops the model's state with the queue. A model at 16 kHz also needs resampling from and back to 24 kHz.
 - **The target voice is the hard part.** Every model needs recordings of the target voice:
   - a trained model like LLVC needs about an hour;
   - a zero-shot model like MeanVC 2 needs a clip.
@@ -158,8 +187,8 @@ It would need an API key, a new protocol client and new device tests.
 
 - **Listen to the probe's samples.** Choose a default shift and formant lift for route 1, or drop it.
 - **Measure route 1 on the Echo:** its CPU beside the VRM character, and its delay in a real call.
-- **Probe route 2:** time LLVC and MeanVC 2 on the PC's CPU and on the Echo, converting the recorded reply into a
-  licensed corpus voice. This needs their code and weights downloaded.
+- **Route 2 with a real voice:** train LLVC on a voice we may use, such as a licensed corpus, and listen to it.
+  Fix the ONNX export, or decide how the bridge runs the model.
 - **Owner decisions:**
   - Is a Vocaloid-style sound enough, or do people want a named character's voice? Which voice may we use?
   - Is a second provider (route 4) open for discussion, given the ChatGPT-account decision?
