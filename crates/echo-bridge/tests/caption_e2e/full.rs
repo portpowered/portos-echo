@@ -92,6 +92,9 @@ async fn full() {
 /// took; the page reading beside the stalled one takes most of them, so how
 /// many is a matter of scheduling and only its bound is checked. Each event
 /// shows for its reading time: most of the flood is past the queue cap.
+/// The voice loop never waits for the caption task: a piece it cannot hand
+/// over is counted in `dropped`, not in `pieces`, so every piece is in one
+/// of the two.
 fn counted(row: &Value, read: usize, frames: usize) {
     let total = u64::try_from(BATCHES * PER_BATCH).unwrap();
     let dropped = row["dropped"].as_u64().unwrap();
@@ -104,7 +107,8 @@ fn counted(row: &Value, read: usize, frames: usize) {
     assert!(read < BATCHES * PER_BATCH && dropped <= total);
     let (lines, skipped) = (row["lines"].as_u64().unwrap(), row["skipped"].as_u64().unwrap());
     assert!(lines > 0 && lines < total && skipped > 0, "{row}");
-    assert_eq!(row["pieces"].as_u64(), Some(total + 1));
+    let pieces = row["pieces"].as_u64().unwrap();
+    assert!(pieces <= total + 1 && pieces + dropped > total, "{row}");
     let flags = (row["taken"].clone(), row["lang"].clone(), row["annotated"].clone());
     assert_eq!(flags, (json!(true), json!(["und"]), json!(0)));
 }
