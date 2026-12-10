@@ -82,7 +82,7 @@ impl World {
             return Err("admission: requires the prebuilt production echo-bridge".into());
         }
         let private = Root::new()?;
-        self.root = private.0.clone();
+        self.root.clone_from(&private.0);
         self.private = Some(private);
         let scope = echo_contracts::endpoint::ENDPOINT_SCOPES.join(" ");
         let mut peer = Process::start(
@@ -107,8 +107,9 @@ impl World {
         command.args(["--sim-epoch", &EPOCH.to_string()]);
         self.bridge = Some(Process::start_bridge(&mut command, true)?);
         self.bridge()?.expect("bridge.ready").await?;
+        self.advance(500).await?;
         self.peer()?.send(&json!({"action":"ready"})).await?;
-        self.wait_with_clock("gateway.ready", 3000).await?;
+        self.peer()?.expect("gateway.ready").await?;
         Ok(())
     }
 
@@ -126,14 +127,28 @@ impl World {
             .filter(|id| !id.is_empty())
             .ok_or("admission: missing session ID")?;
         self.session = Some(session.to_owned());
-        // The existing provider remains silent while the mic run stays active.
+        self.finish_media_setup().await
+    }
+
+    async fn finish_media_setup(&mut self) -> Result<(), String> {
+        // The reply can precede completion of bridge-side media setup.
         let live = self.live.as_ref().ok_or("admission: missing provider")?;
-        live.observed
-            .subscribe()
-            .wait_for(|receipt| receipt.active || receipt.failure.is_some())
-            .await
-            .map_err(|_| "admission: provider receipt unavailable")?;
-        live.snapshot().await?;
+        let mut observations = live.observed.subscribe();
+        while !self
+            .trace(false)?
+            .records
+            .iter()
+            .any(|row| row["event"] == "call.live_connected")
+        {
+            observations
+                .changed()
+                .await
+                .map_err(|_| "admission: provider observation unavailable")?;
+            if let Some(error) = &observations.borrow_and_update().failure {
+                return Err(error.clone());
+            }
+            self.advance(20).await?;
+        }
         Ok(())
     }
 
@@ -161,14 +176,17 @@ impl World {
         if outcome["pipelines"] != 1 || outcome["ends"] != 1 || outcome["open_runs"] != 0 {
             return Err("admission: expected one pipeline, one hassmic-end and zero open device runs".into());
         }
-        self.bridge()?.expect("bridge.run_completed").await?;
-        let trace = self.trace(false)?;
+        let trace = self.wait_trace("bridge.run_completed").await?;
         let end_ms = lifecycle(&trace)?;
-        artifacts.measurement(
-            json!({"event":"sim.remote_admission","final_reports":2,"start_state":"LISTENING",
-            "end_state":"IDLE","same_session":true,"ended_reports":1,"origin":"REMOTE","reason":"REMOTE",
-            "pipelines":1,"hassmic_end":1,"open_runs":0,"end_duration_ms":end_ms}),
+        artifacts.event(
+            "sim.remote_admission",
+            None,
+            Some(&format!(
+                "final_reports=2 start_state=LISTENING end_state=IDLE same_session=true ended_reports=1 \
+                 origin=REMOTE reason=REMOTE pipelines=1 hassmic_end=1 open_runs=0 end_duration_ms={end_ms}"
+            )),
         )?;
+        artifacts.checks.insert("remote_admission".into(), true);
         self.ended = true;
         Ok(())
     }
@@ -216,6 +234,23 @@ impl World {
             trace.finish()?;
         }
         Ok(trace)
+    }
+
+    async fn wait_trace(&self, event: &str) -> Result<Trace, String> {
+        loop {
+            let trace = self.trace(false)?;
+            if trace.records.iter().any(|row| row["event"] == event) {
+                return Ok(trace);
+            }
+            if trace
+                .records
+                .iter()
+                .any(|row| matches!(row["event"].as_str(), Some("bridge.error" | "bridge.recovering")))
+            {
+                return Err(format!("admission: bridge lost the run before {event}"));
+            }
+            tokio::task::yield_now().await;
+        }
     }
 
     async fn close(&mut self, artifacts: &mut Artifacts) -> Result<(), String> {
@@ -320,6 +355,8 @@ fn configure(root: &Path, origin: &str, scope: &str) -> Result<(), String> {
     let path = root.join("configured.private/bridge.toml");
     let config = fs::read_to_string(&path).map_err(|_| "admission: missing configuration")?;
     let home = root.join("portos");
+    let settings = root.join("agent-home");
+    fs::create_dir(&settings).map_err(|_| "admission: cannot create settings home")?;
     let resource = format!("{origin}/mcp");
     let mcp = format!(
         "[mcp]\nstate_dir='{}'\noperator_listen='127.0.0.1:0'\n[[mcp.server]]\nname='portos'\nurl='{resource}'\nauth='portos_device_code'\n",
@@ -329,8 +366,8 @@ fn configure(root: &Path, origin: &str, scope: &str) -> Result<(), String> {
     let config = config
         .replace("[mcp]\nserver = []\n", &mcp)
         .replace("payloads = true", "payloads = false");
-    fs::write(path, format!("{config}\nca_file='{}'\n[portos_endpoint]\nenabled=true\ndevice_name='{NAME}'\nremote_mic=true\napi_base='{origin}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n[clock]\nservers=[]\n",
-        root.join("endpoint.crt").display())).map_err(|_| "admission: cannot write configuration")?;
+    fs::write(path, format!("{config}\nca_file='{}'\n[portos_endpoint]\nenabled=true\ndevice_name='{NAME}'\nremote_mic=true\napi_base='{origin}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n[clock]\nservers=[]\n[home]\ndir='{}'\n",
+        root.join("endpoint.crt").display(), settings.display())).map_err(|_| "admission: cannot write configuration")?;
     seed_installation(&home, origin, &resource, scope)
 }
 

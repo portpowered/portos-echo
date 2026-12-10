@@ -40,21 +40,14 @@ pub fn bundled_bridge() -> Result<PathBuf, String> {
 }
 
 pub fn default_bridge(scenario: &serde_json::Value) -> Result<PathBuf, String> {
-    if scenario["milestone"] == "M5" {
+    if scenario["milestone"] == "M5" || scenario["id"] == super::admission::ID {
         return production_bridge();
     }
     prebuilt(
         if matches!(scenario["milestone"].as_str(), Some("M1" | "M2"))
             || matches!(
                 scenario["id"].as_str(),
-                Some(
-                    "m3-full-duplex"
-                        | "m4-spoof-tool"
-                        | "m6-emotion"
-                        | "m7-muse"
-                        | super::production::wifi::ID
-                        | super::admission::ID
-                )
+                Some("m3-full-duplex" | "m4-spoof-tool" | "m6-emotion" | "m7-muse" | super::production::wifi::ID)
             )
             || scenario["id"].as_str().is_some_and(|id| id.starts_with("session-"))
         {
@@ -150,17 +143,11 @@ fn run_suite(
 
 fn scenario_command(bridge: &Path, name: &str, scenario: &serde_json::Value) -> Result<Vec<String>, String> {
     let production;
-    let selected = if matches!(scenario["milestone"].as_str(), Some("M1" | "M2" | "M5"))
+    let selected = if scenario["id"] == super::admission::ID
+        || matches!(scenario["milestone"].as_str(), Some("M1" | "M2" | "M5"))
         || matches!(
             scenario["id"].as_str(),
-            Some(
-                "m3-full-duplex"
-                    | "m4-spoof-tool"
-                    | "m6-emotion"
-                    | "m7-muse"
-                    | super::production::wifi::ID
-                    | super::admission::ID
-            )
+            Some("m3-full-duplex" | "m4-spoof-tool" | "m6-emotion" | "m7-muse" | super::production::wifi::ID)
         )
         || scenario["id"].as_str().is_some_and(|id| id.starts_with("session-"))
     {
