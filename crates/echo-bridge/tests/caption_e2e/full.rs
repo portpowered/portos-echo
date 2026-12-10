@@ -108,7 +108,7 @@ fn counted(row: &Value, read: usize, frames: usize) {
     let (lines, skipped) = (row["lines"].as_u64().unwrap(), row["skipped"].as_u64().unwrap());
     assert!(lines > 0 && lines < total && skipped > 0, "{row}");
     let pieces = row["pieces"].as_u64().unwrap();
-    assert!(pieces <= total + 1 && pieces + dropped >= total + 1, "{row}");
+    assert!(pieces <= total + 1 && pieces + dropped > total, "{row}");
     let flags = (row["taken"].clone(), row["lang"].clone(), row["annotated"].clone());
     assert_eq!(flags, (json!(true), json!(["und"]), json!(0)));
 }
