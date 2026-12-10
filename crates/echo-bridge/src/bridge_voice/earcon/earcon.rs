@@ -11,10 +11,10 @@ mod waveform;
 pub(super) use capture::{during as capture_during, recv as microphone};
 
 use crate::Error;
+use crate::bridge_speaker::{self, Speaker};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, PlayOutcome, ReplySink};
 use std::{
     future::Future,
-    num::NonZeroUsize,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -210,13 +210,13 @@ pub(super) fn scope<L: EchoLink>(
 ) -> impl Future<Output = Result<(), Error>> {
     // Box the conversation before moving it through the scoped speaker supervisor.
     let work = Box::pin(work);
-    async move {
+    Speaker::scope(async move {
         if enabled {
             own(client, Sound::Wake, work).await
         } else {
             work.await
         }
-    }
+    })
 }
 
 async fn own<L: EchoLink, T>(
@@ -228,18 +228,17 @@ async fn own<L: EchoLink, T>(
         sound,
         ..Context::default()
     };
-    CURRENT
-        .scope(context.clone(), async {
-            let borrower = async {
-                let result = work.await;
-                context.state().closing = true;
-                context.changed.notify_waiters();
-                result
-            };
-            let (result, cleanup) = tokio::join!(borrower, supervise(client, &context));
-            result.and_then(|value| cleanup.map(|()| value))
-        })
-        .await
+    Speaker::scope(CURRENT.scope(context.clone(), async {
+        let borrower = async {
+            let result = work.await;
+            context.state().closing = true;
+            context.changed.notify_waiters();
+            result
+        };
+        let (result, cleanup) = tokio::join!(borrower, supervise(client, &context));
+        result.and_then(|value| cleanup.map(|()| value))
+    }))
+    .await
 }
 
 async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
@@ -266,16 +265,15 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
 }
 
 async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
-    let (sink, source) = client.reply_channel(NonZeroUsize::MIN);
+    let speaker = Speaker::current();
+    let owner = speaker.claim().await;
+    let (sink, source) = bridge_speaker::channel(client);
     let budget = if context.sound == Sound::Connect {
         SETTLE + waveform::CONNECT_DURATION
     } else {
         SETTLE
     };
-    let playback = timeout(
-        budget,
-        client.play_with_timeout(crate::bridge_audio::format(24_000), source, budget),
-    );
+    let playback = timeout(budget, owner.play(client, source, budget));
     let producer = produce(client, &sink, context);
     // Keep the sender alive through the deliberate capture-preserving cut.
     // Even on producer failure the operation is bounded and joined.
@@ -303,9 +301,11 @@ async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Contex
     } else {
         waveform::samples()
     };
+    let frames = waveform.len() / 480;
+    let speaker = Speaker::current();
+    let earcon = speaker.earcon(waveform.into());
     let mut sent = 0_u32;
-    for frame in waveform.as_chunks::<480>().0 {
-        let frame = frame.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+    for _ in 0..frames {
         tokio::select! {
             biased;
             () = context.until(|state| state.stop || state.closing) => break,
@@ -314,7 +314,7 @@ async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Contex
                 if sent != 0 {
                     tokio::time::sleep_until(origin + FRAME * sent).await;
                 }
-                timeout(SETTLE, sink.send(frame)).await.map_err(|_| echo_link::Error::Timeout)?
+                timeout(SETTLE, earcon.write(sink)).await.map_err(|_| echo_link::Error::Timeout)?
             } => result?,
         }
         if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
@@ -327,7 +327,7 @@ async fn produce(client: &impl EchoLink, sink: &impl ReplySink, context: &Contex
         () = context.until(|state| state.stop || state.closing) => (),
         () = tokio::time::sleep_until(origin + FRAME * sent + OUTPUT_DELAY) => (),
     }
-    let cut = timeout(SETTLE, client.cut_with_stats())
+    let cut = timeout(SETTLE, bridge_speaker::cut(client))
         .await
         .map_err(|_| Error::Deadline)??;
     if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {

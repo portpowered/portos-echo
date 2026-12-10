@@ -66,9 +66,10 @@ mod voice_tests;
 use crate::Error;
 use crate::bridge_codex::{Event, MediaEvent};
 pub use crate::bridge_runtime::bridge_pacing::{BargeTrigger, Endpoint, FirstAudio, Heard, ReplyQuality};
+use crate::bridge_speaker::{self, Speaker};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, PlayOutcome, ReplySink};
 use echo_media::PcmFrame;
-use std::{future::Future, num::NonZeroUsize, time::Duration};
+use std::{future::Future, time::Duration};
 use tokio::time::{Instant, timeout};
 use voice_source::Source;
 pub use voice_source::Stats;
@@ -206,7 +207,8 @@ async fn generation<L: EchoLink>(
 ) -> Result<(), Error> {
     let (events, microphone) = input;
     let (source, drain) = context;
-    let (sink, reply) = client.reply_channel(NonZeroUsize::MIN);
+    let speaker = Speaker::current();
+    let (sink, reply) = bridge_speaker::channel(client);
     // Keep the producer alive until cut is acknowledged. Closing it first can
     // race the cut command with an ordinary audio-stop in the device owner.
     let mut sink = Some(sink);
@@ -221,10 +223,9 @@ async fn generation<L: EchoLink>(
     let playback_started = std::cell::Cell::new(false);
     let playback = async {
         earcon::idle().await?;
+        let owner = speaker.claim().await;
         playback_started.set(true);
-        let result = client
-            .play_with_timeout(crate::bridge_audio::format(24_000), reply, ceiling)
-            .await;
+        let result = owner.play(client, reply, ceiling).await;
         playback_result.set(Some(result));
         result.map_err(Error::from).and_then(|outcome| match outcome {
             PlayOutcome::Played => Ok(()),
@@ -236,7 +237,7 @@ async fn generation<L: EchoLink>(
         tokio::select! {
             biased;
             () = cancelled => Err(Error::Control),
-            result = drive((client, events, microphone), port, &mut sink, (source, drain), options, observe) => result,
+            result = drive((client, events, microphone), port, (&speaker, &mut sink), (source, drain), options, observe) => result,
         }
     };
     let result = tokio::try_join!(&mut playback, producer).map(|_| ());
@@ -260,7 +261,7 @@ async fn generation<L: EchoLink>(
             )
             .await?;
         } else {
-            let _ = timeout(Duration::from_secs(1), client.cut_with_stats()).await;
+            let _ = timeout(Duration::from_secs(1), bridge_speaker::cut(client)).await;
         }
         return Err(error);
     }
@@ -270,7 +271,7 @@ async fn generation<L: EchoLink>(
 async fn drive<L: EchoLink>(
     link: (&L, &mut L::Events, &mut <L::Events as LinkEvents>::Run),
     port: &mut impl VoicePort,
-    sink: &mut Option<impl ReplySink>,
+    (speaker, sink): (&Speaker, &mut Option<impl ReplySink>),
     context: (
         &mut Source,
         &mut Option<crate::bridge_mcp::bridge_clock::receipt::VoiceDrain>,
@@ -308,7 +309,7 @@ async fn drive<L: EchoLink>(
                     observe(notice)?;
                 }
             },
-            result = step(events, microphone, port, sink.as_ref(), source, &mut pending, observe) => result?,
+            result = step(events, microphone, port, (speaker, sink.as_ref()), source, &mut pending, observe) => result?,
             () = async {
                 match drain {
                     Some(drain) => drain.acknowledge().await,
@@ -329,7 +330,7 @@ async fn step<E: LinkEvents>(
     events: &mut E,
     microphone: &mut E::Run,
     port: &mut impl VoicePort,
-    sink: Option<&impl ReplySink>,
+    (speaker, sink): (&Speaker, Option<&impl ReplySink>),
     source: &mut Source,
     pending: &mut Option<echo_core_api::ReplyFrame>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
@@ -357,7 +358,7 @@ async fn step<E: LinkEvents>(
             *pending = frame;
             Ok(())
         },
-        result = voice_listen::forward(sink, pending.as_ref().map(echo_core_api::ReplyFrame::as_slice)), if pending.is_some() => {
+        result = voice_listen::forward(speaker, sink, pending.as_ref()), if pending.is_some() => {
             result.inspect_err(|_| { source.failure = "reply_send"; })?;
             if pending.take().is_some() {
                 source.wrote();
