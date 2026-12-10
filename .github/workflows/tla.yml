@@ -35,15 +35,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Download latest official TLC release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release download --repo tlaplus/tlaplus --pattern tla2tools.jar
+          --output "$RUNNER_TEMP/tla2tools.jar"
       - name: Check models and their negative controls
         shell: bash
         run: |
           git rev-parse HEAD
           scratch=$(mktemp -d "$RUNNER_TEMP/tlc.XXXXXX")
           cp -R specs/tla/. "$scratch/"
+          cp "$RUNNER_TEMP/tla2tools.jar" "$scratch/"
           cd "$scratch"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --output tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
           java --version
           sha256sum tla2tools.jar
           shopt -s nullglob
