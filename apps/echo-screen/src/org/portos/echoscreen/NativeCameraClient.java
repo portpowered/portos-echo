@@ -199,7 +199,7 @@ final class NativeCameraClient implements AutoCloseable {
             return;
         }
         StreamCapture.Request request = new StreamCapture.Request(current.interval, current.maxBytes, remaining);
-        current.capture = streams.start(current.camera, request, new StreamCapture.Sink() {
+        current.capture = startStreamCapture(streams, current.frames, current.camera, request, new StreamCapture.Sink() {
             @Override public void frame(StreamCapture.Frame frame) {
                 frameReady(current, frame);
             }
@@ -208,6 +208,16 @@ final class NativeCameraClient implements AutoCloseable {
                 streamEnded(current, failure);
             }
         });
+    }
+
+    static StillCapture.Cancel startStreamCapture(StreamCapture streams, boolean frames, String camera,
+            StreamCapture.Request request, StreamCapture.Sink sink) {
+        if (!frames) {
+            // The app has no look sampler yet. Report the failure without opening JPEG capture.
+            sink.ended(StillCapture.Failure.CAMERA);
+            return null;
+        }
+        return streams.start(camera, request, sink);
     }
 
     /** The newest frame goes out when no upload is in flight; otherwise it is dropped. */
@@ -325,6 +335,7 @@ final class NativeCameraClient implements AutoCloseable {
         final HttpURLConnection owner;
         final int interval;
         final int maxBytes;
+        final boolean frames;
         final long deadline;
         /** The running capture; null while a still has paused the stream. */
         StillCapture.Cancel capture;
@@ -338,6 +349,7 @@ final class NativeCameraClient implements AutoCloseable {
             this.owner = owner;
             this.interval = frame.interval;
             this.maxBytes = frame.maxBytes;
+            this.frames = frame.frames;
             this.deadline = now + frame.maxMs;
         }
     }

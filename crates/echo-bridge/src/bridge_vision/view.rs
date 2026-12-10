@@ -101,6 +101,9 @@ impl View {
             return self.note("vision.stream_stopped", json!({"reason": "budget"}));
         }
         let request = FrameRequest {
+            look: false,
+            look_hz: None,
+            frames: true,
             interval: self.config.interval,
             max_bytes,
             max_duration: MAX_STREAM,

@@ -77,6 +77,9 @@ pub(super) enum Event {
         interval_ms: u64,
         max_bytes: usize,
         max_ms: u64,
+        look: bool,
+        look_hz: Option<u8>,
+        frames: bool,
     },
     StreamStop(String),
 }

@@ -1,7 +1,7 @@
-//! Our catalog, `urn:portos:echo:a2ui:catalog:v1`: `Gallery`, `Map` and
-//! `WebVideo`, and the renderer functions the bridge calls for voice control.
+//! Our catalog, `urn:portos:echo:a2ui:catalog:v1`, and its renderer functions.
 
-use super::values::DynamicNumber;
+use super::values::{Action, DynamicNumber, DynamicString};
+use crate::{Corner, SelfViewSize};
 use serde::{Deserialize, Serialize};
 
 /// The renderer functions of our catalog. The bridge sends them with
@@ -29,7 +29,7 @@ pub enum GalleryFit {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GalleryImage {
-    /// An `https:` picture URL.
+    /// An HTTPS or supported local picture URL.
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
@@ -128,4 +128,23 @@ pub struct WebVideo {
     pub start: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autoplay: Option<bool>,
+}
+
+/// A countdown ending at the given Unix time in milliseconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Timer {
+    pub label: DynamicString,
+    pub ends_at_ms: DynamicNumber,
+    /// The action invoked by the stop control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<Action>,
+}
+
+/// A rectangle reserved for the local camera preview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraView {
+    pub corner: Corner,
+    pub size: SelfViewSize,
 }
