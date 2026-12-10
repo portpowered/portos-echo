@@ -42,7 +42,7 @@ async fn assert_catalog(
         .iter()
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>();
-    let mut expected = vec!["extend_session", "end_session"];
+    let mut expected = vec!["extend_session", "end_session", "play_audio", "stop_audio"];
     if enabled {
         expected.push("ask_muse");
         assert_eq!(

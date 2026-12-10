@@ -376,7 +376,7 @@ async fn t3_agent_tools_independent_groups_catalog_and_disabled_calls_are_inert(
         let catalog = tools.catalog().await.unwrap();
         let names: Vec<_> = catalog.tools().iter().map(|tool| tool.name.as_str()).collect();
         // The notes group selects nothing since the notes tools retired (B6).
-        let mut expected = vec!["extend_session", "end_session"];
+        let mut expected = vec!["extend_session", "end_session", "play_audio", "stop_audio"];
         if selection.prompts {
             expected.extend(["prompt_read", "prompt_write"]);
         }

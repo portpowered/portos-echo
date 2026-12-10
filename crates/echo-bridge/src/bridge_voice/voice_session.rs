@@ -380,7 +380,8 @@ async fn drive<L: EchoLink>(
             return Ok(completed);
         }
         let expires = Instant::now().checked_add(options.idle);
-        let next = wait(events, call, expires, &mut options.muted, cancelled.as_mut(), observe).await?;
+        let idle = wait(events, call, expires, &mut options.muted, cancelled.as_mut(), observe);
+        let next = crate::bridge_speaker::Speaker::idle_scope(client, Box::pin(idle)).await?;
         let Some(next) = next else {
             return Ok(completed);
         };
@@ -457,7 +458,8 @@ async fn idle_step<E: LinkEvents>(
     tokio::select! {
         event = events.recv() => match event?.ok_or(Error::Wyoming)? {
             LinkEvent::Wake(run) if !*muted => return Ok(Some(run)),
-            LinkEvent::Wake(_) | LinkEvent::Played | LinkEvent::Other => (),
+            LinkEvent::Played => { crate::bridge_speaker::Speaker::idle_played(); }
+            LinkEvent::Wake(_) | LinkEvent::Other => (),
             LinkEvent::StaleRemoteCapture | LinkEvent::RemoteCapture { .. } => {
                 observe(SessionNotice::Run(Notice::Device(LinkEvent::StaleRemoteCapture)))?;
             }

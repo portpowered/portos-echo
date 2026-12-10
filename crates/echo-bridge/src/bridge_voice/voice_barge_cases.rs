@@ -315,12 +315,13 @@ async fn voice_barge_discards_unflushed_converter_and_pending_backpressure_frame
     tx.send(Ok(MediaEvent::control(Event::SpeechStarted))).await.unwrap();
     // This step only arms the barge-in; the quiet stretch fires it below.
     let speaker = Speaker::default();
+    let mut bed_due = Instant::now();
     let (sink, observe) = (Some(&Stalled), &mut |_| Ok(()));
     let step = step(
         &mut events,
         &mut mic,
         &mut port,
-        (&speaker, sink),
+        (&speaker, sink, &mut bed_due),
         &mut source,
         &mut pending_frame,
         observe,

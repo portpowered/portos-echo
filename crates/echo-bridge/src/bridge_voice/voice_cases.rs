@@ -299,7 +299,7 @@ async fn voice_muted_capture_reports_each_suppression_and_propagates_observer_fa
             &mut events,
             &mut mic,
             &mut port,
-            (&speaker, Some(&Stalled)),
+            (&speaker, Some(&Stalled), &mut Instant::now()),
             &mut source,
             &mut None,
             &mut |notice| {
@@ -403,7 +403,7 @@ async fn voice_backpressure_keeps_pending_pcm_and_continues_control() {
             &mut events,
             &mut mic,
             &mut port,
-            (&speaker, Some(&Stalled)),
+            (&speaker, Some(&Stalled), &mut Instant::now()),
             &mut source,
             &mut pending,
             &mut |notice| {
