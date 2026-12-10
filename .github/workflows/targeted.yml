@@ -58,6 +58,20 @@ jobs:
         with:
           target: test-sim
           sim: 'true'
+      - name: Check the endpoint contract test with Clippy
+        run: cargo clippy --locked -p echo-contracts --test contracts_events -- -D warnings
+      - name: Regenerate and verify the screen contract
+        shell: bash
+        run: |
+          UPDATE_SCHEMAS=1 cargo test --locked -p echo-screen-contract --test screen_schema schema_snapshots -- --exact
+          (
+            cd web/screen
+            npm ci --offline=false
+            npm run generate:schema
+            npm run check:schema
+            npx --offline tsc --noEmit
+          )
+          git diff --exit-code -- schemas/screen web/screen/src/model.ts web/screen/src/settings/model.ts
       - name: Execute requested selections
         id: selections
         shell: sh
