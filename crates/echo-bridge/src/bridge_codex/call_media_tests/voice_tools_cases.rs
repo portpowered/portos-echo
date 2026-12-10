@@ -10,6 +10,86 @@ use serde_json::Value;
 use std::future::Future;
 use tokio::sync::Notify;
 
+async fn poll_once<F: Future>(future: F) -> std::task::Poll<F::Output> {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_tool_call_is_answered_once_after_grace_with_no_settle() {
+    use std::{task::Poll, time::Duration};
+    use tokio::{io::AsyncBufReadExt, time::Instant};
+
+    let (mut io, mut server) = fixture();
+    let (peer, _, _tx) = peer(true, None);
+    let mut call = MediaCall::new(&mut io, peer);
+    let options = options();
+    let (started, _) = tokio::join!(
+        call.start(&options, catalog().tools().to_vec(), deadline()),
+        start(&mut server)
+    );
+    started.unwrap();
+    let state = Arc::new(HostState::default());
+    let host = Host {
+        state: state.clone(),
+        stalled: false,
+        error: false,
+    };
+    let mut session = ToolSession::new(&mut call, host, catalog(), budget()).unwrap();
+
+    turn(&mut server, "turn/started", "turn-1").await;
+    assert!(matches!(
+        session.next().await.unwrap().control_event(),
+        Some(Event::TurnStarted { .. })
+    ));
+    tool(&mut server, json!("slow"), "turn-1", "call-1").await;
+    assert!(matches!(
+        session.next().await.unwrap().control_event(),
+        Some(Event::Other)
+    ));
+    session.hold_work_for_fixture();
+    turn(&mut server, "turn/completed", "turn-1").await;
+    assert!(matches!(
+        session.next().await.unwrap().control_event(),
+        Some(Event::Other)
+    ));
+    let cancelled_at = Instant::now();
+
+    tokio::time::advance(Duration::from_millis(1_999)).await;
+    assert!(poll_once(session.next()).await.is_pending());
+    assert!(poll_once(server.fill_buf()).await.is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(
+        matches!(poll_once(session.next()).await, Poll::Ready(Ok(event)) if matches!(event.control_event(), Some(Event::Other))),
+        "no cancellation answer at the 2 s deadline"
+    );
+    assert_eq!(Instant::now() - cancelled_at, Duration::from_secs(2));
+    assert!(
+        matches!(session.next().await.unwrap().control_event(), Some(Event::TurnCompleted { turn, .. }) if turn == "turn-1")
+    );
+    assert!(poll_once(session.next()).await.is_pending());
+    assert_eq!(
+        read(&mut server).await,
+        json!({"id":"slow","result":{"contentItems":[{"type":"inputText","text":"tool request cancelled"}],"success":false}})
+    );
+    assert!(poll_once(server.fill_buf()).await.is_pending());
+
+    turn(&mut server, "turn/started", "turn-2").await;
+    tool(&mut server, json!("next"), "turn-2", "call-2").await;
+    let remote = async {
+        assert_eq!(
+            read(&mut server).await,
+            json!({"id":"next","result":{"contentItems":[{"type":"inputText","text":"{\"text\":\"echo\"}"}],"success":true}})
+        );
+        done(&mut server).await;
+    };
+    tokio::join!(finish(&mut session), remote);
+    assert_eq!(state.calls.lock().unwrap().len(), 1);
+    drop(session);
+    let (closed, ()) = tokio::join!(call.close(deadline()), stop(&mut server));
+    closed.unwrap();
+}
+
 struct Host {
     state: Arc<HostState>,
     stalled: bool,

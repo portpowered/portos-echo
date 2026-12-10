@@ -94,6 +94,15 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         self.delegation.view().pending
     }
 
+    #[cfg(test)]
+    pub(super) fn hold_work_for_fixture(&mut self) {
+        let work = self.work.take().unwrap();
+        self.work = Some(Box::pin(async move {
+            std::future::pending::<()>().await;
+            work.await
+        }));
+    }
+
     fn is_active(&self, thread: &str, turn: &str) -> bool {
         thread == self.thread && self.delegation.is_turn(turn)
     }

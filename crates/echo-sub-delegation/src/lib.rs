@@ -23,7 +23,7 @@ pub struct State {
 impl State {
     #[must_use]
     pub fn view(&self) -> DelegationView {
-        self.view
+        self.view.clone()
     }
 
     /// The admitted turn of the bound session, if any.
@@ -137,6 +137,8 @@ impl State {
             work,
             session_answer: false,
             cancelled: false,
+            turn: self.turn.clone(),
+            cancelled_at: None,
         });
         *out = Some(DelegationCommand::Dispatch { call, request });
         true
@@ -155,7 +157,12 @@ impl State {
     }
 
     fn settle(&mut self, call: DelegationHandle, request: u64, out: &mut Option<DelegationCommand>) -> bool {
-        if self.view.pending.is_none_or(|pending| pending.request != request) {
+        if self
+            .view
+            .pending
+            .as_ref()
+            .is_none_or(|pending| pending.request != request)
+        {
             return false;
         }
         self.view.pending = None;
@@ -205,7 +212,11 @@ impl Subsystem for Delegation {
         if view.refused != view.interrupt_due.is_some() || (view.refused && !view.turn_active) {
             return broken("delegation.refused", "one interrupt for the active turn", "mismatch");
         }
-        if view.pending.is_some_and(|pending| pending.request > state.next_request) {
+        if view
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.request > state.next_request)
+        {
             return broken("delegation.pending", "issued request", "future ordinal");
         }
         Ok(())
