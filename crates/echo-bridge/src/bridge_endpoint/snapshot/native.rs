@@ -66,7 +66,7 @@ impl CameraSource for NativeCamera {
     fn stream(&self, request: super::stream::FrameRequest) -> Result<super::stream::RawStream, super::CaptureError> {
         let stream = self.exchange.stream(&self.id, request)?;
         Ok(super::stream::RawStream {
-            frames: stream.frames.clone(),
+            frames: stream.counted_frames(),
             ended: stream.ended.clone(),
             guard: Box::new(stream),
         })

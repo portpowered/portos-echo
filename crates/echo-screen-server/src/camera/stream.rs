@@ -52,20 +52,31 @@ pub struct StreamFrame {
 type FrameUpdate = (u64, Option<Arc<StreamFrame>>);
 
 /// The bridge's side of one stream. The newest frame replaces the last;
-/// `ended` carries the app's reason when it stops by itself. Both channels
+/// `ended` carries the app's reason when it stops by itself. The channels
 /// close when the native connection goes. Dropping this stops the stream.
 pub struct FrameStream {
-    pub frames: watch::Receiver<FrameUpdate>,
+    pub frames: watch::Receiver<Option<Arc<StreamFrame>>>,
     pub ended: watch::Receiver<Option<CaptureError>>,
+    counted: watch::Receiver<FrameUpdate>,
     _guard: Guard,
+}
+
+impl FrameStream {
+    /// Observe the newest JPEG and the number accepted in this stream, including
+    /// updates overwritten before a receiver reads them. Each stream starts at zero.
+    #[must_use]
+    pub fn counted_frames(&self) -> watch::Receiver<(u64, Option<Arc<StreamFrame>>)> {
+        self.counted.clone()
+    }
 }
 
 pub(super) struct Active {
     pub(super) id: String,
     max_bytes: usize,
     last_seq: Option<u64>,
-    frames: watch::Sender<FrameUpdate>,
+    frames: watch::Sender<Option<Arc<StreamFrame>>>,
     ended: watch::Sender<Option<CaptureError>>,
+    counted: watch::Sender<FrameUpdate>,
     upload: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -95,19 +106,22 @@ impl Camera {
             max_ms,
         };
         session.events.try_send(event).map_err(|_| CaptureError::Unavailable)?;
-        let (frames, frames_rx) = watch::channel((0, None));
+        let (frames, frames_rx) = watch::channel(None);
         let (ended, ended_rx) = watch::channel(None);
+        let (counted, counted_rx) = watch::channel((0, None));
         session.stream = Some(Active {
             id: id.clone(),
             max_bytes: request.max_bytes,
             last_seq: None,
             frames,
             ended,
+            counted,
             upload: Arc::default(),
         });
         Ok(FrameStream {
             frames: frames_rx,
             ended: ended_rx,
+            counted: counted_rx,
             _guard: Guard {
                 owner: self.clone(),
                 id,
@@ -206,10 +220,12 @@ fn accept(session: &mut Session, result: Result<StreamFrame, (u64, CaptureError)
     active.last_seq = Some(seq);
     match result {
         Ok(frame) => {
-            active.frames.send_modify(|(count, latest)| {
+            let frame = Arc::new(frame);
+            active.counted.send_modify(|(count, latest)| {
                 *count += 1;
-                *latest = Some(Arc::new(frame));
+                *latest = Some(Arc::clone(&frame));
             });
+            active.frames.send_replace(Some(frame));
         }
         Err((_, error)) => {
             active.ended.send_replace(Some(error));
