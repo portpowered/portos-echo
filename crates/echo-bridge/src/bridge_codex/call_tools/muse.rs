@@ -104,18 +104,25 @@ pub(super) async fn invoke(
     args: &Value,
     mut stop: oneshot::Receiver<()>,
 ) -> ToolResult {
-    let Some(invocation) = invocation else {
+    let Some(Invocation {
+        backend,
+        trace,
+        run,
+        deadline,
+        delegation,
+    }) = invocation
+    else {
         return reply("tool request refused", false);
     };
     let Some(request) = request(args) else {
         return reply("tool request refused", false);
     };
-    let remaining = invocation.deadline.saturating_duration_since(Instant::now());
+    let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() || stop.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
         return reply("tool request cancelled", false);
     }
     let task = Task {
-        delegation_id: invocation.delegation,
+        delegation_id: delegation,
         instructions: request.into(),
         context: Value::Null,
         deadline_seconds: remaining
@@ -124,7 +131,24 @@ pub(super) async fn invoke(
         // Required by the existing Muse wire. The service does not enforce this field.
         max_tool_calls: 8,
     };
-    match bridge_muse_work::execute(&*invocation.backend, task, &invocation.run, invocation.trace, stop).await {
+    execute(&*backend, task, &run, trace, stop).await
+}
+
+async fn execute(
+    backend: &impl AgentBackend,
+    task: Task,
+    run: &str,
+    trace: Trace,
+    stop: oneshot::Receiver<()>,
+) -> ToolResult {
+    #[cfg(not(test))]
+    let result = bridge_muse_work::execute(backend, task, run, trace, stop).await;
+    #[cfg(test)]
+    let result = match tests::BACKEND.try_with(Arc::clone) {
+        Ok(fixture) => bridge_muse_work::execute(&*fixture, task, run, trace, stop).await,
+        Err(_) => bridge_muse_work::execute(backend, task, run, trace, stop).await,
+    };
+    match result {
         Ok(Some(result)) => reply(&result.text, result.success()),
         Ok(None) => reply("tool request cancelled", false),
         Err(_) => reply(bridge_muse_work::UNAVAILABLE, false),
@@ -145,4 +169,4 @@ fn reply(text: &str, success: bool) -> ToolResult {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::bridge_codex) mod tests;

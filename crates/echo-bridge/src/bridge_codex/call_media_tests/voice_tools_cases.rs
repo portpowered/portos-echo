@@ -10,6 +10,9 @@ use serde_json::Value;
 use std::future::Future;
 use tokio::sync::Notify;
 
+#[path = "voice_tools_grace.rs"]
+mod grace;
+
 struct Host {
     state: Arc<HostState>,
     stalled: bool,
@@ -31,7 +34,7 @@ impl ToolHost for Host {
             .unwrap()
             .push((name.into(), args.clone(), key.into()));
         self.state.entered.notify_one();
-        if self.stalled {
+        if self.stalled || args["text"] == "stall" {
             std::future::pending::<()>().await;
         }
         if self.error {
@@ -44,13 +47,19 @@ impl ToolHost for Host {
     }
 }
 fn catalog() -> Catalog {
-    Catalog::new(
+    catalog_with_local(Vec::new())
+}
+
+fn catalog_with_local(local: Vec<ToolSpec>) -> Catalog {
+    Catalog::with_local(
         vec![ToolSpec {
             name: "test.echo".into(),
             description: "Echo text".into(),
             input_schema: json!({"type":"object"}),
         }],
         &["test.echo".into()],
+        local,
+        &[crate::bridge_muse::TOOL],
     )
     .unwrap()
 }

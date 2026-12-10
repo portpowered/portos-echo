@@ -97,15 +97,17 @@ pub struct DelegationCommands {
     pub command: Option<DelegationCommand>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingTool {
     pub request: u64,
     pub work: ToolWork,
     pub session_answer: bool,
     pub cancelled: bool,
+    pub turn: String,
+    pub cancelled_at: Option<Duration>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DelegationView {
     pub handle: Option<DelegationHandle>,
     pub turn_active: bool,

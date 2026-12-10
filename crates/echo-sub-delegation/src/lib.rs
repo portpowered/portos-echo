@@ -23,7 +23,13 @@ pub struct State {
 impl State {
     #[must_use]
     pub fn view(&self) -> DelegationView {
-        self.view
+        self.view.clone()
+    }
+
+    /// Read the generation without copying the pending request's turn ID.
+    #[must_use]
+    pub fn handle(&self) -> Option<DelegationHandle> {
+        self.view.handle
     }
 
     /// The admitted turn of the bound session, if any.
@@ -70,7 +76,7 @@ impl State {
         }
     }
 
-    /// Apply an event of the bound generation; false when it changes nothing.
+    /// Apply an event of the bound generation. A stale settle can retire its slot without answering.
     fn current(&mut self, event: DelegationEvent<'_>, now: Duration, out: &mut Option<DelegationCommand>) -> bool {
         match event {
             DelegationEvent::Bind => false,
@@ -80,14 +86,14 @@ impl State {
             }
             DelegationEvent::TurnStarted { turn, .. } => self.start(turn),
             DelegationEvent::BudgetRefused { call } => self.refuse(call, now, out),
-            DelegationEvent::TurnFinished { turn, .. } => self.finish(turn),
-            DelegationEvent::TurnCompleting { call, turn } => self.turn() == Some(turn) && self.cancel(call, out),
+            DelegationEvent::TurnFinished { call, turn } => self.finish(call, turn, now, out),
+            DelegationEvent::TurnCompleting { call, turn } => self.turn() == Some(turn) && self.cancel(call, now, out),
             DelegationEvent::ToolRequested { call, work } => self.request(call, work, out),
             DelegationEvent::SessionRequested { .. } => self.view.pending.as_mut().is_some_and(|pending| {
                 pending.session_answer = true;
                 true
             }),
-            DelegationEvent::CancelRequested { call } => self.cancel(call, out),
+            DelegationEvent::CancelRequested { call } => self.cancel(call, now, out),
             DelegationEvent::Settled { call, request } => self.settle(call, request, out),
         }
     }
@@ -113,9 +119,18 @@ impl State {
         true
     }
 
-    fn finish(&mut self, turn: &str) -> bool {
+    fn finish(
+        &mut self,
+        call: DelegationHandle,
+        turn: &str,
+        now: Duration,
+        out: &mut Option<DelegationCommand>,
+    ) -> bool {
         if self.turn() != Some(turn) {
             return false;
+        }
+        if self.view.pending.as_ref().is_some_and(|pending| pending.turn == turn) {
+            self.cancel(call, now, out);
         }
         self.turn.clear();
         self.view.turn_active = false;
@@ -137,16 +152,19 @@ impl State {
             work,
             session_answer: false,
             cancelled: false,
+            turn: self.turn.clone(),
+            cancelled_at: None,
         });
         *out = Some(DelegationCommand::Dispatch { call, request });
         true
     }
 
-    fn cancel(&mut self, call: DelegationHandle, out: &mut Option<DelegationCommand>) -> bool {
+    fn cancel(&mut self, call: DelegationHandle, now: Duration, out: &mut Option<DelegationCommand>) -> bool {
         let Some(pending) = self.view.pending.as_mut().filter(|pending| !pending.cancelled) else {
             return false;
         };
         pending.cancelled = true;
+        pending.cancelled_at = Some(now);
         *out = Some(DelegationCommand::Cancel {
             call,
             request: pending.request,
@@ -155,10 +173,14 @@ impl State {
     }
 
     fn settle(&mut self, call: DelegationHandle, request: u64, out: &mut Option<DelegationCommand>) -> bool {
-        if self.view.pending.is_none_or(|pending| pending.request != request) {
+        let Some(pending) = self.view.pending.as_ref().filter(|pending| pending.request == request) else {
+            return false;
+        };
+        let current = pending.turn == self.turn;
+        self.view.pending = None;
+        if !current {
             return false;
         }
-        self.view.pending = None;
         self.view.answered = self.view.answered.saturating_add(1);
         *out = Some(DelegationCommand::Answer { call, request });
         true
@@ -189,9 +211,22 @@ impl Subsystem for Delegation {
         }
     }
 
-    /// The interrupt deadline is enforced at the service's RPC fence.
-    fn next_deadline(_state: &State) -> Option<Duration> {
-        None
+    fn on_tick(state: &mut State, now: Now, out: &mut Commands) {
+        if Self::next_deadline(state).is_some_and(|due| now.monotonic >= due)
+            && let (Some(call), Some(pending)) = (state.view.handle, &state.view.pending)
+        {
+            state.settle(call, pending.request, &mut out.delegation().command);
+        }
+    }
+
+    /// The interrupt deadline is enforced separately at the service's RPC fence.
+    fn next_deadline(state: &State) -> Option<Duration> {
+        state
+            .view
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.cancelled_at)
+            .map(|at| at.saturating_add(INTERRUPT_GRACE))
     }
 
     fn check(state: &State) -> Result<(), Broken> {
@@ -205,8 +240,23 @@ impl Subsystem for Delegation {
         if view.refused != view.interrupt_due.is_some() || (view.refused && !view.turn_active) {
             return broken("delegation.refused", "one interrupt for the active turn", "mismatch");
         }
-        if view.pending.is_some_and(|pending| pending.request > state.next_request) {
+        if view
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.request > state.next_request)
+        {
             return broken("delegation.pending", "issued request", "future ordinal");
+        }
+        if view
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.cancelled != pending.cancelled_at.is_some())
+        {
+            return broken(
+                "delegation.cancelled",
+                "time recorded for a cancelled request",
+                "mismatch",
+            );
         }
         Ok(())
     }

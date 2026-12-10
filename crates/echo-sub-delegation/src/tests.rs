@@ -153,3 +153,118 @@ fn turn_ids_are_bounded() {
     assert_eq!(state.turn(), None);
     assert_eq!(state.view().ignored, 2);
 }
+
+mod delegation_grace {
+    use super::*;
+    use echo_core_api::{Clock, PausedClock};
+
+    struct Rig {
+        state: State,
+        clock: PausedClock,
+        call: DelegationHandle,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let mut state = State::default();
+            let call = bind(&mut state);
+            let clock = PausedClock::new(std::time::UNIX_EPOCH);
+            let mut rig = Self { state, clock, call };
+            assert_eq!(rig.event(DelegationEvent::TurnStarted { call, turn: "A" }), None);
+            assert_eq!(rig.request(), Some(DelegationCommand::Dispatch { call, request: 1 }));
+            rig
+        }
+
+        fn event(&mut self, event: DelegationEvent<'_>) -> Option<DelegationCommand> {
+            let mut out = Commands::default();
+            Delegation::on_event(
+                &mut self.state,
+                &mut Event::Delegation(event),
+                self.clock.now(),
+                &mut out,
+            );
+            assert_eq!(Delegation::check(&self.state), Ok(()));
+            out.take_delegation()
+        }
+
+        fn request(&mut self) -> Option<DelegationCommand> {
+            self.event(DelegationEvent::ToolRequested {
+                call: self.call,
+                work: ToolWork::Dispatch,
+            })
+        }
+
+        fn tick(&mut self) -> Option<DelegationCommand> {
+            let mut out = Commands::default();
+            Delegation::on_tick(&mut self.state, self.clock.now(), &mut out);
+            assert_eq!(Delegation::check(&self.state), Ok(()));
+            out.take_delegation()
+        }
+    }
+
+    #[test]
+    fn cancelled_request_without_settle_frees_the_slot_after_grace() {
+        let mut rig = Rig::new();
+        let call = rig.call;
+        let cancel = DelegationEvent::CancelRequested { call };
+        assert_eq!(Delegation::next_deadline(&rig.state), None);
+        let at = Duration::from_millis(50);
+        rig.clock.advance(at);
+        assert_eq!(rig.event(cancel), Some(DelegationCommand::Cancel { call, request: 1 }));
+        let pending = rig.state.view().pending.unwrap();
+        assert_eq!((pending.turn.as_str(), pending.cancelled_at), ("A", Some(at)));
+        let due = Some(at + Duration::from_secs(2));
+        assert_eq!(Delegation::next_deadline(&rig.state), due);
+        rig.clock.advance(Duration::from_millis(1_999));
+        assert_eq!(rig.event(cancel), None);
+        assert_eq!(Delegation::next_deadline(&rig.state), due);
+        assert_eq!(rig.tick(), None);
+        assert_eq!(rig.state.view().answered, 0);
+        rig.clock.advance(Duration::from_millis(1));
+        assert_eq!(rig.tick(), Some(DelegationCommand::Answer { call, request: 1 }));
+        assert_eq!(rig.state.view().pending, None);
+        assert_eq!(rig.state.view().answered, 1);
+        assert_eq!(Delegation::next_deadline(&rig.state), None);
+        assert_eq!(rig.tick(), None);
+        assert_eq!(rig.request(), Some(DelegationCommand::Dispatch { call, request: 2 }));
+    }
+
+    #[test]
+    fn late_settle_after_the_turn_finished_is_not_answered_in_the_next_turn() {
+        for cancelled in [true, false] {
+            let mut rig = Rig::new();
+            let call = rig.call;
+            let cancel = Some(DelegationCommand::Cancel { call, request: 1 });
+            if cancelled {
+                assert_eq!(rig.event(DelegationEvent::CancelRequested { call }), cancel);
+            }
+            assert_eq!(
+                rig.event(DelegationEvent::TurnFinished { call, turn: "A" }),
+                if cancelled { None } else { cancel }
+            );
+            assert_eq!(rig.event(DelegationEvent::TurnStarted { call, turn: "B" }), None);
+            assert_eq!(rig.event(DelegationEvent::Settled { call, request: 1 }), None);
+            assert_eq!(rig.state.view().pending, None);
+            assert_eq!(rig.state.view().answered, 0);
+            assert_eq!(rig.state.turn(), Some("B"));
+        }
+    }
+
+    #[test]
+    fn settle_after_the_grace_expired_is_ignored() {
+        let mut rig = Rig::new();
+        let call = rig.call;
+        assert_eq!(
+            rig.event(DelegationEvent::CancelRequested { call }),
+            Some(DelegationCommand::Cancel { call, request: 1 })
+        );
+        rig.clock.advance(Duration::from_secs(2));
+        assert_eq!(rig.tick(), Some(DelegationCommand::Answer { call, request: 1 }));
+        assert_eq!(rig.request(), Some(DelegationCommand::Dispatch { call, request: 2 }));
+        let pending = rig.state.view().pending;
+        assert_eq!(pending.as_ref().map(|request| request.request), Some(2));
+        assert_eq!(rig.event(DelegationEvent::Settled { call, request: 1 }), None);
+        assert_eq!(rig.state.view().answered, 1);
+        assert_eq!(rig.state.view().pending, pending);
+    }
+}

@@ -8,6 +8,36 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::Notify;
 
+tokio::task_local! {
+    pub(in crate::bridge_codex) static BACKEND: Arc<HeldMuse>;
+}
+
+#[derive(Default)]
+pub(in crate::bridge_codex) struct HeldMuse {
+    pub(in crate::bridge_codex) submissions: Mutex<Vec<Task>>,
+    pub(in crate::bridge_codex) receipt: Notify,
+    pub(in crate::bridge_codex) cancellations: Mutex<Vec<TaskId>>,
+    pub(in crate::bridge_codex) release: Notify,
+}
+
+impl AgentBackend for HeldMuse {
+    async fn submit(&self, task: Task) -> Result<TaskId, AgentError> {
+        self.submissions.lock().unwrap().push(task);
+        self.receipt.notified().await;
+        Ok(TaskId::new("held-task").unwrap())
+    }
+
+    fn next_event<'a>(&'a self, _: &'a TaskId) -> impl Future<Output = Option<TaskEvent>> + Send + 'a {
+        std::future::pending()
+    }
+
+    async fn cancel(&self, id: &TaskId) -> Result<(), AgentError> {
+        self.cancellations.lock().unwrap().push(id.clone());
+        self.release.notified().await;
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct BackendFake {
     tasks: Mutex<Vec<Task>>,
@@ -86,21 +116,25 @@ async fn muse_tool_correlates_and_rounds_remaining_run_time_and_refuses_replay()
     let catalog = Catalog::new(vec![tool], &[crate::bridge_muse::TOOL.into()]).unwrap();
     let mut dispatcher = Dispatcher::new(UnreachableMcp(effects.clone()), catalog, "thread-7".into()).unwrap();
     dispatcher.start_turn("thread-7", "turn-7").unwrap();
-    let call = serde_json::from_value(json!({"threadId":"thread-7","turnId":"turn-7",
-        "callId":"call-7","tool":crate::bridge_muse::TOOL,"arguments":{"request":" Read the test light state. "}}))
-    .unwrap();
-    let invoke = async |args: &Value| {
-        let (_cancel, stop) = oneshot::channel();
-        invoke(
-            Some(invocation(root.path(), backend.clone(), Duration::from_millis(4001))),
-            args,
-            stop,
-        )
-        .await
+    let call = || {
+        serde_json::from_value(json!({"threadId":"thread-7","turnId":"turn-7",
+            "callId":"call-7","tool":crate::bridge_muse::TOOL,"arguments":{"request":" Read the test light state. "}}))
+        .unwrap()
     };
-    let output = dispatcher.dispatch_local(&call, crate::bridge_muse::TOOL, invoke).await;
+    let invoke = |args: Value| {
+        let context = invocation(root.path(), backend.clone(), Duration::from_millis(4001));
+        async move {
+            let (_cancel, stop) = oneshot::channel();
+            invoke(Some(context), &args, stop).await
+        }
+    };
+    let output = dispatcher
+        .dispatch_local(call(), crate::bridge_muse::TOOL, invoke)
+        .await;
     assert_reply(output, "Muse test job completed", true);
-    let replay = dispatcher.dispatch_local(&call, crate::bridge_muse::TOOL, invoke).await;
+    let replay = dispatcher
+        .dispatch_local(call(), crate::bridge_muse::TOOL, invoke)
+        .await;
     assert_reply(replay, "stale or duplicate tool request", false);
     assert_eq!(effects.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert_eq!(

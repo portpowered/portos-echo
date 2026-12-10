@@ -13,7 +13,7 @@ pub use catalog::Catalog;
 
 use echo_agent_api::{ToolError, ToolHost};
 use echo_codex::codex_protocol::{ToolCall, ToolContent, ToolResult, TurnInterrupt};
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DispatchError {
@@ -179,18 +179,30 @@ impl<H: ToolHost> Dispatcher<H> {
         }
     }
 
-    /// Dispatch a bridge-local operation with runtime context owned by the IO caller.
-    /// This uses the same catalog, turn admission, and replay protection as MCP.
-    pub async fn dispatch_local(
+    /// Reserve a bridge-local operation using the same admission and replay
+    /// protection as MCP. The returned work can outlive this dispatcher borrow.
+    pub fn dispatch_local<F, Effect>(
         &mut self,
-        call: &ToolCall,
+        call: ToolCall,
         name: &str,
-        effect: impl AsyncFnOnce(&serde_json::Value) -> ToolResult,
-    ) -> ToolResult {
-        match self.admit(call) {
-            Ok(admitted) if admitted == name => effect(&call.arguments).await,
-            Ok(_) => failed(&DispatchError::Refused.to_string()),
-            Err(error) => failed(&error.to_string()),
+        effect: Effect,
+    ) -> impl Future<Output = ToolResult> + use<H, F, Effect>
+    where
+        F: Future<Output = ToolResult>,
+        Effect: FnOnce(serde_json::Value) -> F,
+    {
+        let admission = self.admit(&call).and_then(|admitted| {
+            if admitted == name {
+                Ok(())
+            } else {
+                Err(DispatchError::Refused)
+            }
+        });
+        async move {
+            match admission {
+                Ok(()) => effect(call.arguments).await,
+                Err(error) => failed(&error.to_string()),
+            }
         }
     }
 
