@@ -152,11 +152,14 @@ The scenario asserts the Port OS command and reply IDs, the session ID
 used by the end command and terminal report, and zero open device runs
 before shutdown. The bridge trace carries one run ID on its lifecycle rows
 and the redacted command names, codes and durations on its audit rows.
-The converter checks unique attribution in this single-run journey,
-checks the reply duration bounds, and projects the observed lifecycle and
-command outcomes in file order. It normalizes the one correlated run and
-its command pair to the model's job labels. Gateway IDs and the hidden
-router queue remain outside the trace projection.
+The converter checks unique attribution in this single-run journey and
+validates reply durations before projecting lifecycle and command outcomes
+in file order. The model allows a successful mic start reply from the capture
+deadline (four half-second ticks) through the mic deadline (five ticks), so its
+`duration_ms` must be 2,000–2,500 inclusive. An explicit end can reply in
+0–1,000 ms inclusive. The converter normalizes the correlated run and its
+command pair to the model's job labels. Gateway IDs and the hidden router
+queue remain outside the trace projection.
 
 The replay succeeds only when TLC reports exit 12 and
 “Error: Invariant ReplayPending is violated.” That marker means a normal
@@ -166,6 +169,9 @@ the replay.
 
 For the missing-row control, remove `wyoming.run_ended` from a scratch
 copy of the JSONL and convert to a fresh path. Expect exit 2 with the
-missing event and run ID. For the order control, copy the replay directory
-and move its `wyoming-end` entry ahead of `wyoming-open` in `Observed`.
-TLC must complete without the `ReplayPending` marker.
+missing event and run ID. For the timing control, change only `duration_ms`
+on the successful `start-session` audit row to `0` in another scratch copy.
+Expect exit 2 with `start-session duration_ms must be an integer in 2000..2500`
+and no replay files. For the order control, copy the replay directory and
+move its `wyoming-end` entry ahead of `wyoming-open` in `Observed`. TLC
+must complete without the `ReplayPending` marker.

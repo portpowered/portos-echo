@@ -15,7 +15,15 @@ LIFECYCLE = {
     "wyoming.run_ended": ("wyoming-end", ""),
     "bridge.run_completed": ("bridge-end", ""),
 }
-WINDOWS = {"start-session": 2500, "end-session": 1000}
+TICK_MS = 500
+CAPTURE_WINDOW_TICKS = 4
+MIC_WINDOW_TICKS = 5
+END_WINDOW_TICKS = 2
+# ReplyStart can succeed for mic only once the capture window has elapsed.
+AUDIT_WINDOWS = {
+    "start-session": (CAPTURE_WINDOW_TICKS * TICK_MS, MIC_WINDOW_TICKS * TICK_MS),
+    "end-session": (0, END_WINDOW_TICKS * TICK_MS),
+}
 RUN_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 
 
@@ -53,13 +61,14 @@ def audit(number, row):
     name = row.get("name")
     if not isinstance(name, str) or not name:
         raise ValueError(f"row {number}: endpoint.command missing name")
-    if name not in WINDOWS:
+    if name not in AUDIT_WINDOWS:
         return None
     if row.get("run_id") is not None:
         raise ValueError(f"row {number}: unexpected run_id on endpoint.command")
     duration = row.get("duration_ms")
-    if type(duration) is not int or not 0 <= duration <= WINDOWS[name]:
-        raise ValueError(f"row {number}: {name} missing or outside its duration_ms window")
+    earliest, latest = AUDIT_WINDOWS[name]
+    if type(duration) is not int or not earliest <= duration <= latest:
+        raise ValueError(f"row {number}: {name} duration_ms must be an integer in {earliest}..{latest}")
     if row.get("code") != "OK":
         raise ValueError(f"row {number}: {name} missing successful command outcome")
     return name, "OK"
@@ -93,7 +102,7 @@ def observe(trace):
             raise ValueError(f"row {number}: ambiguous duplicate {event}")
         found[event] += 1
         observations.append(observation)
-    for event in (*LIFECYCLE, *WINDOWS):
+    for event in (*LIFECYCLE, *AUDIT_WINDOWS):
         if not found[event]:
             owner = f" for run {run}" if run is not None and event in LIFECYCLE else ""
             raise ValueError(f"missing {event}{owner}")
@@ -129,18 +138,18 @@ ReplayPending == matched < Len(Observed)
 ============================================================================
 """
 
-CONFIG = """INIT ReplayInit
+CONFIG = f"""INIT ReplayInit
 NEXT ReplayNext
 CHECK_DEADLOCK FALSE
 CONSTANTS
     BiasedDeadline = FALSE
-    StartJobs = {1}
-    EndJobs = {1}
+    StartJobs = {{1}}
+    EndJobs = {{1}}
     TextWindow = 16
-    MicWindow = 5
-    CaptureWindow = 4
+    MicWindow = {MIC_WINDOW_TICKS}
+    CaptureWindow = {CAPTURE_WINDOW_TICKS}
     ScreenWindow = 24
-    EndWindow = 2
+    EndWindow = {END_WINDOW_TICKS}
 INVARIANT ReplayPending
 """
 
