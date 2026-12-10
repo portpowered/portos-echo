@@ -205,7 +205,7 @@ fn endpoint_session_replies_are_declared_responses_correlated_by_the_command_id(
             "header":{"namespace":format!("{CI}assistant-session"),"name":"start-session-response","version":"1.0"},
             "target":{"type":"ROUTE","value":"synthetic-device"},
             "context":{"correlationToken":"request-1"},
-            "payload":{"sessionId":"session-1","state":"THINKING"}
+            "payload":{"sessionId":"session-1","state":"THINKING","delivery":"STARTED"}
         })
     );
     let end: EndSession = serde_json::from_value(json!({"sessionId":"session-1"})).unwrap();
