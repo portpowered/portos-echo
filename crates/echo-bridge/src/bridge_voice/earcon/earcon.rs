@@ -266,14 +266,14 @@ async fn supervise(client: &impl EchoLink, context: &Context) -> Result<(), Erro
 
 async fn play(client: &impl EchoLink, context: &Context) -> Result<(), Error> {
     let speaker = Speaker::current();
-    let owner = speaker.claim().await;
+    let owner = speaker.claim(client).await;
     let (sink, source) = bridge_speaker::channel(client);
     let budget = if context.sound == Sound::Connect {
         SETTLE + waveform::CONNECT_DURATION
     } else {
         SETTLE
     };
-    let playback = timeout(budget, owner.play(client, source, budget));
+    let playback = timeout(budget, owner.play(source, budget));
     let producer = produce(client, &sink, context);
     // Keep the sender alive through the deliberate capture-preserving cut.
     // Even on producer failure the operation is bounded and joined.

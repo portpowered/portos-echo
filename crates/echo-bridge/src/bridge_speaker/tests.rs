@@ -120,7 +120,14 @@ async fn lips_measure_reply_only() {
         clip(&mut speaker.mixer(), &[8000; 2 * SAMPLES], 1.0);
         let mut mouth = ReplyAudio::mouth_fixture();
         let clean: ReplyFrame = (0..SAMPLES)
-            .flat_map(|sample| if (sample / 27) % 2 == 0 { 1500_i16 } else { -1500 }.to_le_bytes())
+            .flat_map(|sample| {
+                if (sample / 27).is_multiple_of(2) {
+                    1500_i16
+                } else {
+                    -1500
+                }
+                .to_le_bytes()
+            })
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
@@ -163,16 +170,16 @@ async fn replacement_waits_for_the_cut_owner() {
     pcm[SAMPLES..].fill(6000);
     clip(&mut speaker.mixer(), &pcm, 1.0);
     let budget = Duration::from_secs(2);
-    let output = speaker.claim().await;
+    let output = speaker.claim(&client).await;
     let (sink, source) = super::channel(&client);
-    let mut playback = Box::pin(output.play(&client, source, budget));
+    let mut playback = Box::pin(output.play(source, budget));
     assert_pending(playback.as_mut()).await;
     let reply = super::wire_bytes([1000; SAMPLES]).try_into().unwrap();
     assert!(speaker.write_reply(&sink, &reply).await.unwrap());
     assert_pending(playback.as_mut()).await;
     assert_eq!(super::cut(&client).await.unwrap().dropped_frames, 0);
 
-    let replacement = speaker.claim();
+    let replacement = speaker.claim(&client);
     tokio::pin!(replacement);
     assert_pending(replacement.as_mut()).await;
     observer.finish(Ok(()));
@@ -180,7 +187,7 @@ async fn replacement_waits_for_the_cut_owner() {
     drop(output);
     let output = replacement.await;
     let (next_sink, source) = super::channel(&client);
-    let mut playback = Box::pin(output.play(&client, source, budget));
+    let mut playback = Box::pin(output.play(source, budget));
     assert_pending(playback.as_mut()).await;
     speaker.write_bed(&next_sink).await.unwrap();
     drop(next_sink);
