@@ -32,9 +32,10 @@ impl Speaker {
         CURRENT.try_with(Arc::clone).unwrap_or_default()
     }
 
-    pub(crate) async fn claim(&self) -> Output<'_> {
+    pub(crate) async fn claim<'a, L: EchoLink>(&'a self, client: &'a L) -> Output<'a, L> {
         Output {
             _owner: self.owner.lock().await,
+            client,
         }
     }
 
@@ -90,18 +91,14 @@ pub(crate) async fn cut(client: &impl EchoLink) -> Result<CutStats, echo_link::E
 }
 
 /// Held through the device outcome and any additional source receipt fence.
-pub(crate) struct Output<'a> {
+pub(crate) struct Output<'a, L> {
     _owner: tokio::sync::MutexGuard<'a, ()>,
+    client: &'a L,
 }
 
-impl Output<'_> {
-    pub(crate) async fn play<L: EchoLink>(
-        &self,
-        client: &L,
-        source: L::ReplySource,
-        budget: Duration,
-    ) -> Result<PlayOutcome, echo_link::Error> {
-        client
+impl<L: EchoLink> Output<'_, L> {
+    pub(crate) async fn play(&self, source: L::ReplySource, budget: Duration) -> Result<PlayOutcome, echo_link::Error> {
+        self.client
             .play_with_timeout(crate::bridge_audio::format(24_000), source, budget)
             .await
     }

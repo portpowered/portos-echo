@@ -223,9 +223,9 @@ async fn generation<L: EchoLink>(
     let playback_started = std::cell::Cell::new(false);
     let playback = async {
         earcon::idle().await?;
-        let owner = speaker.claim().await;
+        let owner = speaker.claim(client).await;
         playback_started.set(true);
-        let result = owner.play(client, reply, ceiling).await;
+        let result = owner.play(reply, ceiling).await;
         playback_result.set(Some(result));
         result.map_err(Error::from).and_then(|outcome| match outcome {
             PlayOutcome::Played => Ok(()),
