@@ -1,0 +1,90 @@
+name: TLA+
+on:
+  pull_request:
+    paths: &model_paths
+      - 'specs/tla/**'
+      - 'crates/echo-bridge/src/bridge_wake/**'
+      - 'crates/echo-bridge/src/bridge_endpoint/voice.rs'
+      - 'crates/echo-bridge/src/bridge_endpoint/remote_start.rs'
+      - 'crates/echo-bridge/src/bridge_codex/call_text/**'
+      - 'crates/echo-bridge/src/bridge_voice/controls/world/session.rs'
+      - 'crates/echo-bridge/src/bridge_trace.rs'
+      - 'crates/echo-bridge/src/bridge_endpoint/snapshot/**'
+      - 'crates/echo-core-api/src/session.rs'
+      - 'crates/echo-core-api/src/timers.rs'
+      - 'crates/echo-sub-call/src/**'
+      - 'crates/echo-sub-session/src/**'
+      - 'crates/echo-sub-timers/src/**'
+      - 'crates/echo-svc-cron/src/**'
+      - 'crates/echo-config/src/config_wakes/**'
+  push:
+    branches: [main]
+    paths: *model_paths
+permissions:
+  contents: read
+jobs:
+  tlc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check models and their negative controls
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          scratch=$(mktemp -d "$RUNNER_TEMP/tlc.XXXXXX")
+          cp -R specs/tla/. "$scratch/"
+          cd "$scratch"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --output tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+          java --version
+          sha256sum tla2tools.jar
+          shopt -s nullglob
+          configs=(*.cfg)
+          if (( ${#configs[@]} == 0 )); then
+            echo 'TLC: no model configurations found'
+            exit 1
+          fi
+
+          check() {
+            local config=$1 module=$2 expected=$3 pattern=$4 status=0
+            printf 'java -cp tla2tools.jar tlc2.TLC -workers auto -config %s %s.tla\n' "$config" "$module"
+            java -cp tla2tools.jar tlc2.TLC -workers auto -config "$config" "$module.tla" \
+              >"$config.log" 2>&1 || status=$?
+            cat "$config.log"
+            printf 'TLC %s exit=%s expected=%s\n' "$config" "$status" "$expected"
+            if [[ $status != "$expected" ]] || ! grep -Eq "$pattern" "$config.log"; then
+              printf 'TLC: unexpected verdict for %s (expected exit %s and %s)\n' "$config" "$expected" "$pattern"
+              exit 1
+            fi
+          }
+
+          for config in "${configs[@]}"; do
+            stem=${config%.cfg}
+            module=${stem%_mutant}
+            if [[ ! -f "$module.tla" || ! -f "$module.cfg" || ! -f "${module}_mutant.cfg" ]]; then
+              printf 'TLC: incomplete model/config pair for %s\n' "$module"
+              exit 1
+            fi
+            if [[ $stem == "$module" ]]; then
+              check "$config" "$module" 0 '^Model checking completed\. No error has been found\.$'
+            elif [[ $module == Wakes ]]; then
+              check "$config" "$module" 12 '^Error: Invariant AtMostOneCall is violated\.$'
+            else
+              check "$config" "$module" 12 '^Error: Invariant [[:alnum:]_]+ is violated\.$'
+            fi
+          done
+
+          if [[ -f Wakes.cfg ]]; then
+            grep -E '^[[:space:]]*ParkedCamera = TRUE$' Wakes.cfg
+            sed 's/ParkedCamera = TRUE/ParkedCamera = FALSE/' Wakes.cfg > Wakes-camera-off.cfg
+            grep -E '^[[:space:]]*ParkedCamera = FALSE$' Wakes-camera-off.cfg
+            check Wakes-camera-off.cfg Wakes 0 '^Model checking completed\. No error has been found\.$'
+          fi
