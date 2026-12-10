@@ -49,6 +49,12 @@ struct McpControl {
     action: McpAction,
 }
 
+#[derive(Clone, Copy)]
+pub enum EndpointAction {
+    Start,
+    End,
+}
+
 /// One step representation and dispatcher, shared by future drivers.
 pub enum Step {
     SayFile(PathBuf),
@@ -63,6 +69,7 @@ pub enum Step {
     Restart { process: String, count: u64, say: PathBuf },
     LinkCounts(LinkCounts),
     Mcp(McpAction),
+    Endpoint(EndpointAction),
     Inject,
     TraceAbsent(Vec<serde_json::Value>),
     Unsupported,
@@ -394,6 +401,9 @@ fn driver<'a>(
         return Ok(Box::new(run_device::Device::new(options)));
     }
     let scenario = crate::lab_validate::load(&options.scenarios[0])?;
+    if scenario["id"] == sim::admission::ID {
+        return Ok(Box::new(sim::admission::Admission::new(options)?));
+    }
     if scenario["id"] == "m2-live-connect" {
         return Ok(Box::new(sim::m2::M2::new(options)?));
     }

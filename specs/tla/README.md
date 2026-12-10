@@ -85,3 +85,87 @@ checks run on the model. Trace conversion and comparison are separate work.
 
 The existing [session-two-turns](../../tests/scenarios/session-two-turns.yaml)
 simulation is the Task 26 regression for one run with two played replies.
+
+## Run Admission
+
+Use the Linux and Java setup above. From the repository root, copy the model
+and both configs into a fresh directory. Run the TLC commands separately.
+
+```bash
+repo=$PWD
+work=$(mktemp -d)
+jar="$scratch/tla2tools.jar"
+mkdir "$work/model"
+cp specs/tla/Admission.{tla,cfg} specs/tla/Admission_mutant.cfg "$work/model/"
+cd "$work/model"
+java -cp "$jar" tlc2.TLC -workers auto -config Admission.cfg Admission.tla
+java -cp "$jar" tlc2.TLC -workers auto -config Admission_mutant.cfg Admission.tla
+cd "$repo"
+```
+
+The normal config exits 0 and prints
+“Model checking completed. No error has been found.” The mutant exits 12
+with “Error: Invariant NoLeakedRun is violated.” Its shortest witness has
+a device capture queued under a live reservation, followed by a clock
+deadline and the old refusal path leaving the queued run unowned.
+
+The two start jobs and two end jobs can interleave with one voice owner,
+a router and its device peer. The logical clock measures half-second ticks
+in phases of up to four. The text, mic, capture, screen and end windows
+are respectively 16, 5, 4, 24 and 2 ticks. The text window models the
+internal admission deadline in code. Program plan section 9 still says
+one second for the text reply, while the existing component fixture
+exercises a three-second setup. This scenario exercises mic admission.
+
+| Model action | Rust owner |
+| --- | --- |
+| Start and end jobs, reply deadlines and outcomes | `crates/echo-bridge/src/bridge_endpoint/voice.rs`, `remote_start.rs` |
+| Capture reservation, deadline and refusal cleanup | `crates/echo-bridge/src/bridge_voice/recovery/remote_admission.rs` |
+| Correlated pipeline admission | `crates/echo-wyoming/src/wyoming_route.rs` |
+| Lifecycle and command audit | `crates/echo-bridge/src/bridge_voice/voice_view.rs`, `crates/echo-bridge/src/bridge_endpoint/commands.rs` |
+
+### Admission trace replay
+
+| Sim scenario | Observation |
+| --- | --- |
+| [remote-admission-start-end](../../tests/scenarios/remote-admission-start-end.yaml) | One remote mic start and explicit end, two correlated replies, one terminal session report, one device run closed |
+
+Run from the repository root with Python 3.12 and the same-head Linux
+binaries. Repeat the run, conversion and TLC check for each scenario
+listed in the table using fresh output directories.
+
+```bash
+make sim-prereqs
+bin="${CARGO_TARGET_DIR:-target}/debug"
+"$bin/echo-lab" validate tests/scenarios/remote-admission-start-end.yaml
+"$bin/echo-lab" run tests/scenarios/remote-admission-start-end.yaml --driver sim \
+  --bridge "$bin/echo-bridge" --out "$work/remote-admission-start-end"
+python3.12 specs/tla/trace/admission.py \
+  "$work/remote-admission-start-end/session.trace.jsonl" "$work/replay"
+cp specs/tla/Admission.tla "$work/replay/"
+cd "$work/replay"
+java -cp "$jar" tlc2.TLC -workers auto -config AdmissionReplay.cfg AdmissionReplay.tla
+cd "$repo"
+```
+
+The scenario asserts the Port OS command and reply IDs, the session ID
+used by the end command and terminal report, and zero open device runs
+before shutdown. The bridge trace carries one run ID on its lifecycle rows
+and the redacted command names, codes and durations on its audit rows.
+The converter checks unique attribution in this single-run journey,
+checks the reply duration bounds, and projects the observed lifecycle and
+command outcomes in file order. It normalizes the one correlated run and
+its command pair to the model's job labels. Gateway IDs and the hidden
+router queue remain outside the trace projection.
+
+The replay succeeds only when TLC reports exit 12 and
+“Error: Invariant ReplayPending is violated.” That marker means a normal
+model execution consumed the entire sequence with each next observed
+action matching the trace. A completed search without the marker rejects
+the replay.
+
+For the missing-row control, remove `wyoming.run_ended` from a scratch
+copy of the JSONL and convert to a fresh path. Expect exit 2 with the
+missing event and run ID. For the order control, copy the replay directory
+and move its `wyoming-end` entry ahead of `wyoming-open` in `Observed`.
+TLC must complete without the `ReplayPending` marker.
