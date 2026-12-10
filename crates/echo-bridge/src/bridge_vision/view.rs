@@ -7,7 +7,7 @@
 //! camera path or no budget end the view for the call.
 use super::{Look, MAX_STREAM, latest::Latest, pace::Pace, policy, policy::Policy};
 use crate::{
-    bridge_endpoint::camera_stream::{Frame, FrameFeed, FrameRequest, FrameSource, StreamEnd},
+    bridge_endpoint::camera_stream::{FrameBus, FrameRequest, FrameSource, FrameSub, StreamEnd},
     bridge_trace::Trace,
 };
 use echo_config::VisionConfig;
@@ -105,13 +105,11 @@ impl View {
             max_bytes,
             max_duration: MAX_STREAM,
         };
+        let bus = FrameBus::new(source, request);
         let mut policy = Policy::new(self.config.keep_frames, max_message);
         // Each run streams anew, however the last run's stream ended.
         while self.opened(&mut stopped).await {
-            if !self
-                .stream_run(source.as_ref(), request, &mut policy, &mut stopped)
-                .await
-            {
+            if !self.stream_run(&bus, request, &mut policy, &mut stopped).await {
                 return;
             }
         }
@@ -137,7 +135,7 @@ impl View {
     /// end; true once the run ended, false once the view ends for the call.
     async fn stream_run(
         &mut self,
-        source: &dyn FrameSource,
+        bus: &FrameBus,
         request: FrameRequest,
         policy: &mut Policy,
         stopped: &mut oneshot::Receiver<()>,
@@ -145,7 +143,7 @@ impl View {
         let mut outage: Option<Outage> = None;
         let mut delay = RETRY_FIRST;
         loop {
-            let stop = match source.start(request) {
+            let stop = match bus.subscribe(request.interval) {
                 Ok(feed) => {
                     self.started(outage.take(), request);
                     let (stop, sent) = self.stream(feed, policy, stopped).await;
@@ -207,7 +205,7 @@ impl View {
     /// Run one stream until it stops, and trace its end; whether it sent a frame.
     async fn stream(
         &mut self,
-        feed: FrameFeed,
+        feed: FrameSub,
         policy: &mut Policy,
         stopped: &mut oneshot::Receiver<()>,
     ) -> (Stop, bool) {
@@ -242,28 +240,22 @@ impl View {
 
     /// Send the newest frame once a second until the stream, the channel, the
     /// run or the call ends; then the feed drops and the app stops.
-    async fn send(&mut self, mut feed: FrameFeed, policy: &mut Policy, stopped: &mut oneshot::Receiver<()>) -> Stop {
+    async fn send(&mut self, mut feed: FrameSub, policy: &mut Policy, stopped: &mut oneshot::Receiver<()>) -> Stop {
         let mut look = *self.look.borrow_and_update();
         if look == Look::Idle {
             return Stop::Run;
         }
         let mut pace = Pace::new(self.config.interval, Instant::now(), look);
         let mut look_open = true;
+        let mut revision = None;
         loop {
-            if let Some(end) = *feed.ended.borrow_and_update() {
-                return Stop::Camera(end);
-            }
+            let wants_frame = pace.wants_frame();
             tokio::select! {
                 biased;
                 _ = &mut *stopped => return Stop::Call,
-                changed = feed.ended.changed() => {
-                    if changed.is_err() && feed.ended.borrow().is_none() {
-                        return Stop::Camera(StreamEnd::Unavailable);
-                    }
-                }
-                changed = feed.frames.changed(), if pace.wants_frame() => {
-                    if changed.is_err() {
-                        return Stop::Camera(StreamEnd::Unavailable);
+                result = frame_ready(&mut feed, wants_frame) => {
+                    if let Err(end) = result {
+                        return Stop::Camera(end);
                     }
                     pace.frame(Instant::now());
                 }
@@ -277,8 +269,7 @@ impl View {
                 }
                 () = sleep_until(pace.next()) => {
                     if pace.tick(Instant::now()) {
-                        let frame = feed.frames.borrow_and_update().clone();
-                        match self.tick(policy, frame).await {
+                        match self.tick(policy, &mut feed, &mut revision).await {
                             Ok(sent) => pace.sent(sent),
                             Err(stop) => return stop,
                         }
@@ -290,13 +281,29 @@ impl View {
 
     /// Delete what fell out of the window, then send the newest frame if new;
     /// whether it went.
-    async fn tick(&mut self, policy: &mut Policy, frame: Option<Arc<Frame>>) -> Result<bool, Stop> {
+    async fn tick(
+        &mut self,
+        policy: &mut Policy,
+        feed: &mut FrameSub,
+        revision: &mut Option<u64>,
+    ) -> Result<bool, Stop> {
         self.prune(policy).await?;
-        let Some(frame) = frame else { return Ok(false) };
+        let Some((frame, current)) = feed.latest().map_err(Stop::Camera)? else {
+            return Ok(false);
+        };
+        if revision.replace(current).is_some_and(|previous| previous != current) {
+            policy.restart();
+        }
+        if frame.jpeg.len() > policy::budget(self.config.max_frame_bytes, self.events.max_message()) {
+            return Ok(false);
+        }
         let Ok(item) = policy.item(&frame) else {
             return Ok(false);
         };
-        if !self.deliver(item).await? {
+        if !feed.still_latest(&frame).map_err(Stop::Camera)? {
+            return Ok(false);
+        }
+        if !feed.until_end(self.deliver(item)).await.map_err(Stop::Camera)?? {
             return Ok(false);
         }
         let fields = json!({"seq": frame.seq, "bytes": frame.jpeg.len(), "width": frame.width, "height": frame.height});
@@ -339,5 +346,13 @@ impl View {
         if let Some(trace) = &self.trace {
             let _ = trace.clone().record(event, None, fields);
         }
+    }
+}
+
+async fn frame_ready(feed: &mut FrameSub, wants_frame: bool) -> Result<(), StreamEnd> {
+    if wants_frame {
+        feed.recv().await.map(|_| ()).ok_or_else(|| feed.end_reason())
+    } else {
+        Err(feed.wait_end().await)
     }
 }

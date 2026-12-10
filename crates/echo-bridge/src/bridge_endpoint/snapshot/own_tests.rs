@@ -2,7 +2,7 @@
 use super::*;
 use crate::bridge_endpoint::snapshot::{
     CameraSource, CaptureError, CaptureFuture, Sample, Shutter,
-    stream::{Frame, FrameRequest, RawStream},
+    stream::{Frame, FrameBus, FrameRequest, FrameUpdate, RawStream, push_frame},
 };
 use std::sync::{
     Arc, Mutex,
@@ -22,7 +22,7 @@ pub(crate) struct FakeCamera {
     shutter: watch::Sender<Shutter>,
     captures: AtomicUsize,
     /// The running stream's frame sender and the requests it was started with.
-    stream: Mutex<Option<watch::Sender<Option<Arc<Frame>>>>>,
+    stream: Mutex<Option<watch::Sender<FrameUpdate>>>,
     pub(crate) requests: Mutex<Vec<FrameRequest>>,
     stops: Arc<AtomicUsize>,
     /// Whether the app's camera session is attached.
@@ -56,7 +56,7 @@ impl FakeCamera {
             sampled_at: crate::bridge_time::now(),
         };
         if let Some(stream) = self.stream.lock().unwrap().as_ref() {
-            stream.send_replace(Some(Arc::new(frame)));
+            push_frame(stream, frame);
         }
     }
 
@@ -90,7 +90,7 @@ impl CameraSource for FakeCamera {
 
     fn stream(&self, request: FrameRequest) -> Result<RawStream, CaptureError> {
         self.requests.lock().unwrap().push(request);
-        let (frames, frames_rx) = watch::channel(None);
+        let (frames, frames_rx) = watch::channel((0, None));
         let (ended, ended_rx) = watch::channel(None);
         *self.stream.lock().unwrap() = Some(frames);
         Ok(RawStream {
@@ -370,7 +370,8 @@ async fn t3_own_snapshot_during_a_stream_answers_with_the_streamed_frame() {
         max_bytes: 48_912,
         max_duration: Duration::from_secs(60),
     };
-    let feed = own.vision().unwrap().0.start(request).unwrap();
+    let bus = FrameBus::new(own.vision().unwrap().0, request);
+    let feed = bus.subscribe(request.interval).unwrap();
     camera.frame(9, &JPEG);
     tokio::time::sleep(Duration::from_millis(1)).await;
     let result = own.serve(COMPACT, json!({}), Some(&trace)).await;

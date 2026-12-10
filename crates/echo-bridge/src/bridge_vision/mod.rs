@@ -200,7 +200,11 @@ where
     vision
 }
 
-fn camera_view(own: Option<&OwnCamera>, events: Option<Arc<dyn EventChannel>>, trace: Option<Trace>) -> Option<Vision> {
+pub(crate) fn camera_view(
+    own: Option<&OwnCamera>,
+    events: Option<Arc<dyn EventChannel>>,
+    trace: Option<Trace>,
+) -> Option<Vision> {
     let (source, config) = own?.vision()?;
     // Outside a call's scope there are no runs: the view streams at once.
     let look = LOOK
