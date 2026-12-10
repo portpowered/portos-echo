@@ -4,7 +4,7 @@ mod mixer;
 use crate::Error;
 use echo_core_api::ReplyFrame;
 use echo_link::{CutStats, EchoLink, PlayOutcome, ReplySink};
-use mixer::{ClipId, Mixer, SAMPLES, Source};
+use mixer::{ClipId, Frame, Mixer, SAMPLES, Source};
 use std::{
     future::Future,
     num::NonZeroUsize,
@@ -49,28 +49,36 @@ impl Speaker {
         }
     }
 
-    pub(crate) async fn write_reply(&self, sink: &impl ReplySink, clean: &ReplyFrame) -> Result<(), Error> {
-        let wire = self.reply_bytes(clean);
+    pub(crate) async fn write_reply(&self, sink: &impl ReplySink, clean: &ReplyFrame) -> Result<bool, Error> {
+        let (wire, ducked) = self.reply_bytes(clean);
         sink.send(wire).await?;
         self.mixer().advance(true);
-        Ok(())
+        Ok(ducked)
     }
 
-    fn reply_bytes(&self, clean: &ReplyFrame) -> Vec<u8> {
-        let mixer = self.mixer();
+    fn reply_bytes(&self, clean: &ReplyFrame) -> (Vec<u8>, bool) {
+        let mut mixer = self.mixer();
         if !mixer.has_tracks() {
-            return clean.to_vec();
+            return (clean.to_vec(), false);
         }
         let mut reply = [0; SAMPLES];
         for (sample, &bytes) in reply.iter_mut().zip(clean.as_chunks::<2>().0) {
             *sample = i16::from_le_bytes(bytes);
         }
-        mixer
-            .render(Some(&reply))
-            .into_iter()
-            .flat_map(i16::to_le_bytes)
-            .collect()
+        let wire = wire_bytes(mixer.render(Some(&reply)));
+        (wire, mixer.has_clip())
     }
+
+    async fn write_bed(&self, sink: &impl ReplySink) -> Result<(), echo_link::Error> {
+        let wire = wire_bytes(self.mixer().render(None));
+        sink.send(wire).await?;
+        self.mixer().advance(false);
+        Ok(())
+    }
+}
+
+fn wire_bytes(frame: Frame) -> Vec<u8> {
+    frame.into_iter().flat_map(i16::to_le_bytes).collect()
 }
 
 pub(crate) fn channel<L: EchoLink>(client: &L) -> (L::ReplySink, L::ReplySource) {
@@ -106,16 +114,7 @@ pub(crate) struct Earcon<'a> {
 
 impl Earcon<'_> {
     pub(crate) async fn write(&self, sink: &impl ReplySink) -> Result<(), echo_link::Error> {
-        let wire = self
-            .speaker
-            .mixer()
-            .render(None)
-            .into_iter()
-            .flat_map(i16::to_le_bytes)
-            .collect();
-        sink.send(wire).await?;
-        self.speaker.mixer().advance(false);
-        Ok(())
+        self.speaker.write_bed(sink).await
     }
 }
 

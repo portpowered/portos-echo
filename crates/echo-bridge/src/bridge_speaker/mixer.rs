@@ -59,11 +59,22 @@ impl Track {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Mixer {
     tracks: Vec<Track>,
     next_id: ClipId,
     duck: u8,
+    mix: [Sample; SAMPLES],
+}
+
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            tracks: Vec::new(),
+            next_id: 0,
+            duck: 0,
+            mix: [Sample::default(); SAMPLES],
+        }
+    }
 }
 
 impl Mixer {
@@ -88,12 +99,12 @@ impl Mixer {
         }
     }
 
-    pub(super) fn render(&self, reply: Option<&Frame>) -> Frame {
+    pub(super) fn render(&mut self, reply: Option<&Frame>) -> Frame {
         let duck = f32::from(self.next_duck(reply.is_some())) / f32::from(RELEASE_FRAMES);
         let clip_gain = 1.0 - (1.0 - DUCK_GAIN) * duck;
-        let mut mix = [Sample::default(); SAMPLES];
+        self.mix.fill(Sample::default());
         if let Some(reply) = reply {
-            for (sample, &voice) in mix.iter_mut().zip(reply) {
+            for (sample, &voice) in self.mix.iter_mut().zip(reply) {
                 sample.add(f32::from(voice));
             }
         }
@@ -103,13 +114,13 @@ impl Mixer {
             } else {
                 track.gain
             };
-            for (offset, sample) in mix.iter_mut().enumerate() {
+            for (offset, sample) in self.mix.iter_mut().enumerate() {
                 if let Some(&pcm) = track.pcm.get(track.position(offset)) {
                     sample.add(f32::from(pcm) * gain);
                 }
             }
         }
-        mix.map(Sample::pcm)
+        std::array::from_fn(|offset| self.mix[offset].pcm())
     }
 
     /// Commit only after the bounded transport accepts the frame. A cancelled
@@ -124,6 +135,10 @@ impl Mixer {
 
     pub(super) fn has_tracks(&self) -> bool {
         !self.tracks.is_empty()
+    }
+
+    pub(super) fn has_clip(&self) -> bool {
+        self.tracks.iter().any(|track| track.duckable && track.gain > 0.0)
     }
 
     #[cfg(test)]

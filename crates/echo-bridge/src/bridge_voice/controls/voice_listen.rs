@@ -26,7 +26,7 @@ pub(super) async fn forward(
     speaker: &Speaker,
     sink: Option<&impl ReplySink>,
     pending: Option<&ReplyFrame>,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let sink = sink.ok_or(Error::Wyoming)?;
     let frame = pending.ok_or(Error::Audio)?;
     super::earcon::preempt();
@@ -276,6 +276,7 @@ fn settled(
     stats.reply_received -= previous.reply_received;
     stats.reply_sent -= previous.reply_sent;
     stats.reply_dropped -= previous.reply_dropped;
+    stats.reply_ducked -= previous.reply_ducked;
     *stats.quality = source.settle(port.rtp_lost());
     source.controller.reply_settled();
     *previous = totals;

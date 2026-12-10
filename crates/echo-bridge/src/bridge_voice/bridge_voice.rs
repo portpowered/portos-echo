@@ -359,7 +359,7 @@ async fn step<E: LinkEvents>(
             Ok(())
         },
         result = voice_listen::forward(speaker, sink, pending.as_ref()), if pending.is_some() => {
-            result.inspect_err(|_| { source.failure = "reply_send"; })?;
+            let ducked = result.inspect_err(|_| { source.failure = "reply_send"; })?;
             if pending.take().is_some() {
                 source.wrote();
                 if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
@@ -367,6 +367,7 @@ async fn step<E: LinkEvents>(
                 }
             }
             source.stats.reply_sent += 1;
+            source.stats.reply_ducked += u64::from(ducked);
             Ok(())
         },
     }
