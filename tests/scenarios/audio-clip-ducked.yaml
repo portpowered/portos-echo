@@ -7,7 +7,7 @@ steps:
   - say: "Read the test marker."
   - expect_trace:
       - clip.started
-      - "reply.played {outcome: played}"
+      - "reply.played {outcome: played, count: 2}"
       - "clip.ended {by: end}"
 budgets: {}
 negative: []

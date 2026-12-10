@@ -171,11 +171,17 @@ fn resample(input: &[i16], rate: u32) -> Result<Vec<i16>, ClipError> {
             normalized = input.chunks(2).map(downmix).collect::<Vec<_>>();
             (normalized.as_slice(), 22_050)
         }
+        rate if rate < OUTPUT_RATE => {
+            // Upsample narrowband input straight to the speaker rate. No
+            // intermediate 48 kHz buffer or downconversion is necessary.
+            normalized = interpolate(input, rate, OUTPUT_RATE)?;
+            (normalized.as_slice(), OUTPUT_RATE)
+        }
         _ => {
             // Normalize rates outside the shared converter's input vocabulary.
             // Keep interpolation in integer PCM and use the shared anti-alias
             // filter for the final conversion into the speaker clock.
-            normalized = interpolate(input, rate)?;
+            normalized = interpolate(input, rate, 48_000)?;
             (normalized.as_slice(), 48_000)
         }
     };
@@ -207,13 +213,12 @@ fn resample(input: &[i16], rate: u32) -> Result<Vec<i16>, ClipError> {
     Ok(output)
 }
 
-fn interpolate(samples: &[i16], rate: u32) -> Result<Vec<i16>, ClipError> {
-    const RATE: usize = 48_000;
-    let rate = usize::try_from(rate).map_err(|_| ClipError::Decode)?;
+fn interpolate(samples: &[i16], rate: u32, target: u32) -> Result<Vec<i16>, ClipError> {
     // Use u64 phase so long clips also work on ARMv7.
     let length = u64::try_from(samples.len()).map_err(|_| ClipError::Decode)?;
-    let rate = u64::try_from(rate).map_err(|_| ClipError::Decode)?;
-    let den = u64::try_from(RATE).map_err(|_| ClipError::Decode)?;
+    let rate = u64::from(rate);
+    let den = u64::from(target);
+    let scale = i32::try_from(target).map_err(|_| ClipError::Decode)?;
     (0..(length * den).div_ceil(rate))
         .map(|sample| {
             let phase = sample * rate;
@@ -221,7 +226,7 @@ fn interpolate(samples: &[i16], rate: u32) -> Result<Vec<i16>, ClipError> {
             let weight = i32::try_from(phase % den).map_err(|_| ClipError::Decode)?;
             let left = i32::from(samples[index]);
             let right = samples.get(index + 1).map_or(left, |&sample| i32::from(sample));
-            i16::try_from((left * (48_000 - weight) + right * weight) / 48_000).map_err(|_| ClipError::Decode)
+            i16::try_from((left * (scale - weight) + right * weight) / scale).map_err(|_| ClipError::Decode)
         })
         .collect()
 }
