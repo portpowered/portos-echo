@@ -252,3 +252,31 @@ mod latest_tests;
 mod resume_tests;
 #[cfg(test)]
 mod vision_tests;
+
+#[cfg(test)]
+mod bus_tests {
+    use super::*;
+    use crate::bridge_endpoint::{
+        camera_stream::FrameRequest,
+        own_tests::{JPEG, own_camera},
+    };
+
+    #[tokio::test(start_paused = true)]
+    async fn vision_uses_bus() {
+        let (own, camera) = own_camera(None);
+        let own = own.with_vision(&vision_tests::config(), true);
+        let events = vision_tests::Channel::new(65_536);
+        let view = camera_view(Some(&own), Some(events.clone()), None).unwrap();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        camera.frame(7, &JPEG);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(vision_tests::ids(&events.sent()), ["vis_7"]);
+        let _second_reader = own.vision().unwrap().0.start(FrameRequest {
+            interval: Duration::from_secs(1),
+            max_bytes: 48_912,
+            max_duration: MAX_STREAM,
+        }).unwrap();
+        assert_eq!(camera.requests.lock().unwrap().len(), 1, "one upstream stream for both readers");
+        view.finish().await;
+    }
+}
