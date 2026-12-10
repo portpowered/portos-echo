@@ -243,10 +243,30 @@ async fn stalled_subscriber_drops_counted() {
     assert_eq!(active.dropped, 0);
     assert_eq!(stalled.recv().await.unwrap().seq, 10);
     assert_eq!(stalled.dropped, 9);
-    writeln!(stdout(), "active={sequences:?} dropped=0; stalled=10 dropped=9").unwrap();
+    for seq in (11..=20).map(|seq| seq * 3) {
+        camera.frame(seq);
+    }
+    assert_eq!(active.recv().await.unwrap().seq, 60);
+    assert_eq!(active.dropped, 9, "nine accepted frames coalesced upstream");
+    assert_eq!(stalled.recv().await.unwrap().seq, 60);
+    assert_eq!(stalled.dropped, 18);
+    writeln!(
+        stdout(),
+        "active={sequences:?} dropped=0; stalled=10 dropped=9; burst latest=60 active drops=9 stalled total=18"
+    )
+    .unwrap();
 }
 
-struct Events(tokio::sync::mpsc::UnboundedSender<String>);
+struct Events {
+    sent: tokio::sync::mpsc::UnboundedSender<String>,
+    hold: Mutex<Option<HoldSend>>,
+}
+
+struct HoldSend {
+    started: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+    done: tokio::sync::oneshot::Sender<()>,
+}
 
 impl EventChannel for Events {
     fn max_message(&self) -> usize {
@@ -254,8 +274,18 @@ impl EventChannel for Events {
     }
 
     fn send_event(&self, event: String) -> EventFuture {
-        let queued = self.0.send(event).is_ok();
-        Box::pin(async move { Ok(queued) })
+        let sent = self.sent.clone();
+        let hold = self.hold.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.started.send(()).unwrap();
+                hold.release.await.unwrap();
+                let queued = sent.send(event).is_ok();
+                drop(hold.done);
+                return Ok(queued);
+            }
+            Ok(sent.send(event).is_ok())
+        })
     }
 }
 
@@ -267,10 +297,14 @@ async fn vision_uses_bus() {
         ..echo_config::VisionConfig::default()
     };
     let own = own.with_vision(&config, true);
-    let (events, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    let (sender, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    let events = Arc::new(Events {
+        sent: sender,
+        hold: Mutex::default(),
+    });
     speech_scope(async {
         run(true);
-        let view = camera_view(Some(&own), Some(Arc::new(Events(events))), None).unwrap();
+        let view = camera_view(Some(&own), Some(events.clone()), None).unwrap();
         let bus = FrameBus::new(own.vision().unwrap().0, REQUEST);
         let mut second = bus.subscribe(SLOW).unwrap();
         camera.frame(7, &JPEG);
@@ -291,11 +325,18 @@ async fn vision_uses_bus() {
         assert_eq!(*camera.requests.lock().unwrap(), [REQUEST]);
         assert_eq!(camera.captures(), 0);
 
-        camera.close();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release_send, release) = tokio::sync::oneshot::channel();
+        let (done, settled) = tokio::sync::oneshot::channel();
+        *events.hold.lock().unwrap() = Some(HoldSend { started, release, done });
+        drop(events);
         camera.frame(8, &[0xFF, 0xD8, 8, 0xD9]);
+        ready.await.unwrap();
+        camera.close();
         assert_eq!(second.recv().await, None);
         assert_eq!(bus.newest(FRESH), None);
-        tokio::time::sleep(SLOW).await;
+        let _ = release_send.send(());
+        assert!(settled.await.is_err());
         view.finish().await;
         assert_eq!(
             sent.try_recv(),
