@@ -5,7 +5,7 @@
 //! owner's start (`new_delegation`). A busy or refused start is `refused`.
 use super::A2ui;
 use crate::bridge_endpoint::voice::Voice;
-use echo_contracts::endpoint::{Reply, StartSession};
+use echo_contracts::endpoint::{Reply, StartSession, WhenActive};
 use echo_screen_contract::a2ui::ActionReport;
 use serde_json::{Map, Value};
 use std::sync::PoisonError;
@@ -133,6 +133,8 @@ impl A2ui {
                 initial_text: Some(action.text),
                 listen: false,
                 reason: "screen action".into(),
+                context: None,
+                when_active: WhenActive::Deliver,
             };
             let outcome = match voice.start_for_screen(payload, lease).await {
                 Reply::StartSession(_) => "new_delegation",
