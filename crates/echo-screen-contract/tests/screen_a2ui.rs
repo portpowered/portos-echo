@@ -57,7 +57,32 @@ fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> 
     }
     let names: BTreeSet<_> = NAMES.iter().map(|(name, _)| *name).collect();
     assert_eq!(seen, names);
-    assert_eq!(names.len(), 21);
+    assert_eq!(names.len(), 23);
+    Ok(())
+}
+
+#[test]
+fn timer_and_camera_view_in_names() -> Result<(), Box<dyn Error>> {
+    let echo = a2ui::ECHO_CATALOG_ID;
+    for wire in [
+        json!({"id":"timer","component":"Timer","@catalogId":echo,"label":"Pasta","endsAtMs":12345,
+            "action":{"event":{"name":"stop"}}}),
+        json!({"id":"timer","component":"Timer","@catalogId":echo,"label":{"@path":"/label"},
+            "endsAtMs":{"@path":"/deadline"}}),
+        json!({"id":"preview","component":"CameraView","@catalogId":echo,"corner":"top_right","size":"medium"}),
+    ] {
+        let component: Component = round_trip(&wire)?;
+        assert!(NAMES.contains(&(component.kind.name(), a2ui::Catalog::Echo)));
+        assert_eq!(code(&create(&json!([wire])), MAP), None);
+    }
+    refused::<Component>(
+        json!({"id":"timer","component":"Timer","label":"Pasta"}),
+        &["`timer` (Timer)", "missing field `endsAtMs`"],
+    );
+    refused::<Component>(
+        json!({"id":"preview","component":"CameraView","corner":"top_right","size":"medium","url":"/camera/latest.jpg"}),
+        &["`preview` (CameraView)", "unknown field `url`"],
+    );
     Ok(())
 }
 
@@ -166,6 +191,91 @@ fn code(message: &ServerMessage, offer: Offer) -> Option<(Code, String)> {
     validate::check(message, None, offer)
         .err()
         .map(|invalid| (invalid.code, invalid.at))
+}
+
+#[test]
+fn image_accepts_local_media_paths() -> Result<(), Box<dyn Error>> {
+    let https = "https://example.invalid/image.png"; // lint-rules: allow-literal URL validation fixture, never fetched
+    let longest = format!("/media/photos/{}", "a".repeat(128));
+    for url in [
+        "/camera/latest.jpg",
+        "/media/photos/p.jpg",
+        "/media/images/example-1_2.png",
+        "/media/photos/a",
+        &longest,
+        https,
+    ] {
+        let wire = json!({"id":"img","component":"Image","url":url});
+        let message = create(&json!([wire]));
+        assert_eq!(code(&message, MAP), None, "{url:?}");
+        assert_eq!(
+            serde_json::to_value(&message)?["createSurface"]["components"][0]["url"],
+            url
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn image_refuses_other_local_paths() {
+    let longest = format!("/media/photos/{}", "a".repeat(129));
+    for url in [
+        "/media/photos/../x",
+        "/media/x.jpg",
+        "/media/photos/",
+        "/events",
+        "file:///x",
+        "//host/x",
+        "/media/photos/a/b.jpg",
+        "/media/photos/.x",
+        "/media/photos/%61.jpg",
+        "/media/photos/a.jpg?v=1",
+        "/media/photos/a.jpg#part",
+        "/media/images/a\n",
+        "/media/images/a\\b",
+        "/camera/latest.jpg?x=1",
+        &longest,
+    ] {
+        let message = create(&json!([{"id":"img","component":"Image","url":url}]));
+        assert_eq!(code(&message, MAP), Some((Code::Url, "img".into())), "{url:?}");
+    }
+}
+
+#[test]
+fn gallery_accepts_local_and_https_images() -> Result<(), Box<dyn Error>> {
+    let https = "https://example.invalid/image.png"; // lint-rules: allow-literal URL validation fixture, never fetched
+    let gallery = |local| {
+        create(
+            &json!([{"id":"photos","component":"Gallery","@catalogId":a2ui::ECHO_CATALOG_ID,
+        "images":[{"url":local},{"url":https}]}]),
+        )
+    };
+    let message = gallery("/media/images/a.png");
+    assert_eq!(code(&message, MAP), None);
+    assert_eq!(
+        serde_json::to_value(&message)?["createSurface"]["components"][0]["images"],
+        json!([{"url":"/media/images/a.png"},{"url":https}])
+    );
+    assert_eq!(code(&gallery("/events"), MAP), Some((Code::Url, "photos".into())));
+    Ok(())
+}
+
+#[test]
+fn video_still_https_only() {
+    let https = "https://example.invalid/content"; // lint-rules: allow-literal URL validation fixture, never fetched
+    let video = |url, poster| create(&json!([{"id":"v","component":"Video","url":url,"posterUrl":poster}]));
+    assert_eq!(
+        code(&video("/media/images/a.mp4", https), MAP),
+        Some((Code::Url, "v".into()))
+    );
+    assert_eq!(
+        code(&video(https, "/camera/latest.jpg"), MAP),
+        Some((Code::Url, "v".into()))
+    );
+    assert_eq!(code(&video(https, https), MAP), None);
+    let audio = |url| create(&json!([{"id":"a","component":"AudioPlayer","url":url}]));
+    assert_eq!(code(&audio("/media/images/a.mp3"), MAP), Some((Code::Url, "a".into())));
+    assert_eq!(code(&audio(https), MAP), None);
 }
 
 #[test]

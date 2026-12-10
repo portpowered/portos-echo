@@ -261,5 +261,20 @@
     "videoId": "aqz-KE-bpKQ",
     "start": 5,
     "autoplay": true
+  },
+  {
+    "id": "timer",
+    "component": "Timer",
+    "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
+    "label": "Pasta",
+    "endsAtMs": 12345,
+    "action": {"event": {"name": "stop"}}
+  },
+  {
+    "id": "preview",
+    "component": "CameraView",
+    "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
+    "corner": "top_right",
+    "size": "medium"
   }
 ]
