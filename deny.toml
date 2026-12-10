@@ -43,6 +43,7 @@ exceptions = [
     { name = "smoltcp", version = "=0.14.0", allow = ["0BSD"] },
     { name = "symphonia", version = "=0.6.0", allow = ["MPL-2.0"] },
     { name = "symphonia-bundle-mp3", version = "=0.6.0", allow = ["MPL-2.0"] },
+    { name = "symphonia-codec-pcm", version = "=0.6.0", allow = ["MPL-2.0"] },
     { name = "symphonia-common", version = "=0.6.0", allow = ["MPL-2.0"] },
     { name = "symphonia-core", version = "=0.6.0", allow = ["MPL-2.0"] },
     { name = "symphonia-format-isomp4", version = "=0.6.0", allow = ["MPL-2.0"] },

@@ -32,3 +32,5 @@ The choice, rationale, and consequences.
 List the exact Cargo.lock package names covered by this decision.
 
 Every ADR starts with author, owner, last modified, and status frontmatter.
+
+- [0055 PCM WAV and MP3 clip decoding](0055-speaker-clip-decoding.md)

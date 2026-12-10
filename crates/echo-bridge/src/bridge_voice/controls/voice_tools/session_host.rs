@@ -14,6 +14,24 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
+/// Discovered tools cannot impersonate a bridge-owned alias.
+pub(super) fn local_catalog(
+    specs: Vec<ToolSpec>,
+    allowed: &[String],
+    local: Vec<ToolSpec>,
+) -> Result<super::Catalog, crate::Error> {
+    let mut reserved = crate::bridge_notes::NAMES.to_vec();
+    reserved.extend(crate::bridge_a2ui::NAMES);
+    reserved.extend([crate::bridge_muse::TOOL].into_iter().chain(super::emotion::TOOLS));
+    reserved.extend(crate::bridge_connections::tools::NAMES);
+    reserved.extend(crate::bridge_cloud::NAMES);
+    reserved.extend(super::audio::NAMES);
+    if local.iter().any(|spec| spec.name == READ_SKILL) {
+        reserved.push(READ_SKILL);
+    }
+    super::Catalog::with_local(specs, allowed, local, &reserved).map_err(|_| crate::Error::Input)
+}
+
 /// Bridge-owned session tools, advertised after the discovered MCP tools.
 pub(in crate::bridge_voice) fn session_specs() -> [ToolSpec; 2] {
     [
@@ -47,6 +65,7 @@ pub(in crate::bridge_voice) struct Session<H> {
     connections: Option<mpsc::Sender<ConnectionRequest>>,
     /// The Codex Cloud tools; none outside `ChatGPT` mode.
     cloud: Option<Cloud>,
+    audio: Option<super::audio::Audio>,
 }
 
 impl<H> Session<H> {
@@ -66,6 +85,7 @@ impl<H> Session<H> {
             faces,
             connections: None,
             cloud: None,
+            audio: None,
         }
     }
 
@@ -80,6 +100,12 @@ impl<H> Session<H> {
         self.cloud = cloud;
         self
     }
+
+    #[must_use]
+    pub(in crate::bridge_voice) fn with_audio(mut self, audio: super::audio::Audio) -> Self {
+        self.audio = Some(audio);
+        self
+    }
 }
 
 impl<H: ToolHost + Sync> ToolHost for Session<H> {
@@ -87,6 +113,12 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         self.host.list_tools().await
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
+        if super::audio::NAMES.contains(&name)
+            && let Some(audio) = &self.audio
+            && let Some(result) = Box::pin(audio.call(name, &args)).await
+        {
+            return Ok(result);
+        }
         if let Some(a2ui) = &self.a2ui
             // Boxed: the screen tools stay off the stack of every other tool call.
             && let Some(result) = Box::pin(a2ui.call_tool(name, &args)).await

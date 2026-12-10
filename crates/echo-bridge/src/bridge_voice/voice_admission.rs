@@ -124,7 +124,11 @@ where
         publish,
         (context, endpoint.as_ref()),
     ));
-    let work = super::earcon::scope(client, earcon, work);
+    let work = super::earcon::scope(client, earcon, async {
+        let result = work.await;
+        crate::bridge_speaker::Speaker::current().stop_all_clips();
+        result
+    });
     let result = if let Some(endpoint) = &endpoint {
         Box::pin(endpoint.with_speaker(client, work)).await
     } else {
@@ -173,7 +177,8 @@ where
             cancelled.as_mut(),
             &mut publish,
         );
-        let Some(admission) = super::connection::idle_scope(client, Box::pin(admission)).await? else {
+        let idle = super::connection::idle_scope(client, Box::pin(admission));
+        let Some(admission) = crate::bridge_speaker::Speaker::idle_scope(client, Box::pin(idle)).await? else {
             return Ok(());
         };
         let stopped = std::cell::Cell::new(false);

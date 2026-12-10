@@ -19,6 +19,106 @@ fn clip_alone_plays_at_gain() {
 }
 
 #[test]
+fn alarm_loops_until_stopped() {
+    let mut mixer = Mixer::default();
+    let alarm = mixer.add(Source::Alarm);
+    let first = mixer.next_frame(None);
+    assert_ne!(first, [0; SAMPLES]);
+    for _ in 1..25 {
+        assert_ne!(mixer.next_frame(None), [0; SAMPLES]);
+    }
+    for _ in 0..25 {
+        assert_eq!(mixer.next_frame(None), [0; SAMPLES]);
+    }
+    assert_eq!(mixer.next_frame(None), first);
+    clip(&mut mixer, &[2000; 2 * SAMPLES], 0.5);
+    mixer.stop(Some(alarm));
+    assert_eq!(mixer.next_frame(None), [1000; SAMPLES]);
+    mixer.stop(None);
+    assert_eq!(mixer.next_frame(Some(&[100; SAMPLES])), [100; SAMPLES]);
+}
+
+#[test]
+fn decode_refuses_oversize() {
+    use super::clip::{ClipError, DURATION, LIMIT, check_size, decode};
+    assert_eq!(check_size(LIMIT), Ok(()));
+    assert_eq!(
+        decode(&vec![0; 11 * 1024 * 1024], DURATION).err(),
+        Some(ClipError::TooLarge)
+    );
+    let long = super::alarm::wav(&vec![0; 601 * 8000], 8000);
+    assert_eq!(decode(&long, DURATION).err(), Some(ClipError::TooLong));
+    let exact = super::alarm::wav(&vec![0; 600 * 8000], 8000);
+    assert_eq!(decode(&exact, DURATION).unwrap().pcm.len(), 600 * 24_000);
+}
+
+#[test]
+fn play_audio_path_outside_roots_refused() {
+    use super::{clip::ClipError, intake};
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    for name in ["media", "workspace"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join(format!("{name}.wav")), name).unwrap();
+    }
+    let outside = root.join("outside.wav");
+    std::fs::write(&outside, b"outside").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("media/escape.wav")).unwrap();
+    std::os::unix::fs::symlink(root, root.join("workspace/escape-dir")).unwrap();
+    for path in [
+        "../outside.wav",
+        "escape.wav",
+        "escape-dir/outside.wav",
+        outside.to_str().unwrap(),
+    ] {
+        assert_eq!(intake::read(root, path), Err(ClipError::InvalidArguments));
+    }
+    for name in ["media", "workspace"] {
+        assert_eq!(intake::read(root, &format!("{name}.wav")).unwrap(), name.as_bytes());
+    }
+    std::fs::write(root.join("workspace/media.wav"), b"ambiguous").unwrap();
+    assert_eq!(intake::read(root, "media.wav"), Err(ClipError::InvalidArguments));
+    assert_eq!(
+        intake::read(root, root.join("media/media.wav").to_str().unwrap()).unwrap(),
+        b"media"
+    );
+}
+
+#[test]
+fn wav_voice_rate_and_partial_tail() {
+    use super::clip::{DURATION, decode};
+    let pcm = [1800; SAMPLES + 5];
+    let decoded = decode(&super::alarm::wav(&pcm, 24_000), DURATION).unwrap();
+    assert_eq!(&*decoded.pcm, &pcm);
+    let mut mixer = Mixer::default();
+    mixer.add(Source::Clip(decoded));
+    assert_eq!(mixer.next_frame(None), [1800; SAMPLES]);
+    let mut tail = [0; SAMPLES];
+    tail[..5].fill(1800);
+    assert_eq!(mixer.next_frame(None), tail);
+    assert_eq!(mixer.next_frame(None), [0; SAMPLES]);
+    let decoded = decode(&super::alarm::wav(&[1500; 4410], 44_100), DURATION).unwrap();
+    assert_eq!(decoded.pcm.len(), 2400);
+    assert!(decoded.pcm[400..2000].iter().all(|sample| sample.abs_diff(1500) <= 1));
+}
+
+#[test]
+fn warmed_mixer_core_does_not_allocate() {
+    let mut mixer = Mixer::default();
+    mixer.add(Source::Alarm);
+    let voice = [1600; SAMPLES];
+    std::hint::black_box(mixer.next_frame(Some(&voice)));
+    let counts = allocation_counter::measure(|| {
+        for _ in 0..100 {
+            std::hint::black_box(mixer.next_frame(Some(&voice)));
+        }
+    });
+    assert_eq!(counts.count_total, 0);
+    use std::io::Write as _;
+    writeln!(std::io::stdout(), "ALLOC warmed_mixer core={}", counts.count_total).unwrap();
+}
+
+#[test]
 fn reply_ducks_clip_minus_12db() {
     let mut mixer = Mixer::default();
     clip(&mut mixer, &[4000; 3 * SAMPLES], 1.0);
@@ -214,6 +314,151 @@ async fn assert_pending(mut future: std::pin::Pin<&mut impl Future>) {
     poll_fn(|cx| {
         assert!(future.as_mut().poll(cx).is_pending());
         Poll::Ready(())
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_clip_opens_own_run() {
+    let observer = Observer::default();
+    let client = FakeConnector::new(observer.clone()).connect().await.unwrap();
+    Speaker::scope(async {
+        let speaker = Speaker::current();
+        let home = tempfile::tempdir().unwrap();
+        let media = home.path().join("media");
+        std::fs::create_dir(&media).unwrap();
+        let mut pcm = [900; 2 * SAMPLES];
+        pcm[SAMPLES..].fill(1400);
+        std::fs::write(media.join("tone.wav"), super::alarm::wav(&pcm, 24_000)).unwrap();
+        let audio = super::tools::Audio::new(Some(home.path().into()), None);
+        let result = audio
+            .call("play_audio", &serde_json::json!({"path":"tone.wav"}))
+            .await
+            .unwrap();
+        assert!(!result.is_error);
+        assert!(result.content["clip_id"].as_str().unwrap().starts_with("clip-"));
+        let played = async {
+            while observer.commands().last() != Some(&Command::Stop) {
+                tokio::time::sleep(super::FRAME_DURATION).await;
+            }
+            observer.finish(Ok(()));
+            Ok(())
+        };
+        Speaker::idle_scope(&client, played).await.unwrap();
+        assert!(!speaker.has_bed());
+        let commands = observer.commands();
+        assert_eq!(commands.len(), 5);
+        assert!(matches!(commands[1], Command::Start(format, _) if format == crate::bridge_audio::format(24_000)));
+        assert_eq!(commands[2], Command::Frame(super::wire_bytes([900; SAMPLES])));
+        assert_eq!(commands[3], Command::Frame(super::wire_bytes([1400; SAMPLES])));
+        assert_eq!(commands[4], Command::Stop);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnected_idle_owner_clears_clips_and_allows_a_fresh_admission() {
+    let observer = Observer::default();
+    let client = FakeConnector::new(observer.clone()).connect().await.unwrap();
+    Speaker::scope(async {
+        let speaker = Speaker::current();
+        let old = speaker
+            .admit(
+                Decoded {
+                    pcm: Arc::from([1800; SAMPLES]),
+                    looping: true,
+                    gain: 1.0,
+                },
+                None,
+            )
+            .unwrap();
+        let disconnected = async {
+            while !observer
+                .commands()
+                .iter()
+                .any(|command| matches!(command, Command::Frame(_)))
+            {
+                tokio::time::sleep(super::FRAME_DURATION).await;
+            }
+            observer.finish(Err(echo_link::Error::Closed));
+            std::future::pending::<Result<(), crate::Error>>().await
+        };
+        assert_eq!(
+            Speaker::idle_scope(&client, disconnected).await,
+            Err(crate::Error::Wyoming)
+        );
+        assert_eq!(speaker.mixer().clip_count(), 0);
+        let next = speaker
+            .admit(
+                Decoded {
+                    pcm: Arc::from([1234; SAMPLES]),
+                    looping: false,
+                    gain: 1.0,
+                },
+                None,
+            )
+            .unwrap();
+        assert_ne!(old, next);
+        assert_eq!(speaker.mixer().next_frame(None), [1234; SAMPLES]);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_tools_validate_and_refuse_full_admission_without_stale_sources() {
+    use serde_json::json;
+    Speaker::scope(async {
+        let speaker = Speaker::current();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("media")).unwrap();
+        std::fs::write(
+            home.path().join("media/valid.wav"),
+            super::alarm::wav(&[1600; SAMPLES], 24_000),
+        )
+        .unwrap();
+        std::fs::write(home.path().join("media/invalid.wav"), b"invalid").unwrap();
+        let audio = super::tools::Audio::new(Some(home.path().into()), None);
+        for args in [
+            json!({}),
+            json!({"path":"valid.wav","url":"https://localhost/a"}),
+            json!({"url":"http://localhost/a"}),
+            json!({"path":"valid.wav","loop":null}),
+            json!({"path":"valid.wav","volume":1.01}),
+            json!({"path":"valid.wav","volume":"1"}),
+            json!({"path":"valid.wav","unknown":true}),
+        ] {
+            let result = audio.call("play_audio", &args).await.unwrap();
+            assert!(result.is_error);
+            assert_eq!(result.content, json!({"error":"invalid_arguments"}));
+            assert_eq!(speaker.mixer().clip_count(), 0);
+        }
+        let bad = audio.call("play_audio", &json!({"path":"invalid.wav"})).await.unwrap();
+        assert!(bad.is_error);
+        assert_eq!(bad.content, json!({"error":"decode_failed"}));
+        let silent = audio
+            .call("play_audio", &json!({"path":"valid.wav","volume":0}))
+            .await
+            .unwrap();
+        assert_eq!(speaker.mixer().next_frame(None), [0; SAMPLES]);
+        let full = audio
+            .call("play_audio", &json!({"path":"valid.wav","volume":1,"loop":true}))
+            .await
+            .unwrap();
+        assert_ne!(full.content["clip_id"], silent.content["clip_id"]);
+        assert_eq!(speaker.mixer().next_frame(None), [1600; SAMPLES]);
+        assert_eq!(speaker.mixer().next_frame(None), [1600; SAMPLES]);
+        let old = audio.call("stop_audio", &silent.content).await.unwrap();
+        assert_eq!(old.content, json!({}));
+        assert_eq!(speaker.mixer().clip_count(), 1);
+        let loading = speaker.loading.0.acquire_many(2).await.unwrap();
+        let refused = audio.call("play_audio", &json!({"path":"valid.wav"})).await.unwrap();
+        assert_eq!(refused.content, json!({"error":"busy"}));
+        drop(loading);
+        let _ = audio.call("stop_audio", &json!({})).await.unwrap();
+        let next = audio.call("play_audio", &json!({"path":"valid.wav"})).await.unwrap();
+        assert_ne!(next.content["clip_id"], full.content["clip_id"]);
+        assert_eq!(speaker.mixer().next_frame(None), [1600; SAMPLES]);
+        assert_eq!(speaker.mixer().next_frame(None), [0; SAMPLES]);
     })
     .await;
 }

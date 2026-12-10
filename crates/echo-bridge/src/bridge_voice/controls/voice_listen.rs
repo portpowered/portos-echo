@@ -186,15 +186,15 @@ async fn after_reply<L: EchoLink>(
     }
     source.controller.listen_after_reply(window(source, options)?)?;
     think(client, source, observe).await?;
-    listen(
+    let listening = listen(
         (events, microphone),
         port,
         (source, drain),
         followup,
         cancelled.as_mut(),
         observe,
-    )
-    .await
+    );
+    crate::bridge_speaker::Speaker::idle_scope(client, Box::pin(listening)).await
 }
 
 /// A delegated turn ended. The hand-off never says why the voice delegated,

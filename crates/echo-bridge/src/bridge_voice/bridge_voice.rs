@@ -243,6 +243,7 @@ async fn generation<L: EchoLink>(
     let result = tokio::try_join!(&mut playback, producer).map(|_| ());
     if let Err(error) = result {
         if error == Error::Wyoming {
+            speaker.stop_all_clips();
             voice_source::playback_failure(source.failure, &error, source, sink.is_some(), playback_result.get());
         }
         // The earcon scope still owns the speaker until reply playback starts.
@@ -282,6 +283,7 @@ async fn drive<L: EchoLink>(
     let (client, events, microphone) = link;
     let (source, drain) = context;
     let mut pending = None;
+    let mut bed_due = Instant::now();
     let mut played = None;
     loop {
         if source.controller.cutting() {
@@ -309,7 +311,7 @@ async fn drive<L: EchoLink>(
                     observe(notice)?;
                 }
             },
-            result = step(events, microphone, port, (speaker, sink.as_ref()), source, &mut pending, observe) => result?,
+            result = step(events, microphone, port, (speaker, sink.as_ref(), &mut bed_due), source, &mut pending, observe) => result?,
             () = async {
                 match drain {
                     Some(drain) => drain.acknowledge().await,
@@ -330,7 +332,7 @@ async fn step<E: LinkEvents>(
     events: &mut E,
     microphone: &mut E::Run,
     port: &mut impl VoicePort,
-    (speaker, sink): (&Speaker, Option<&impl ReplySink>),
+    (speaker, sink, bed_due): (&Speaker, Option<&impl ReplySink>, &mut Instant),
     source: &mut Source,
     pending: &mut Option<echo_core_api::ReplyFrame>,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
@@ -360,6 +362,7 @@ async fn step<E: LinkEvents>(
         },
         result = voice_listen::forward(speaker, sink, pending.as_ref()), if pending.is_some() => {
             let ducked = result.inspect_err(|_| { source.failure = "reply_send"; })?;
+            *bed_due = Instant::now() + bridge_speaker::FRAME_DURATION;
             if pending.take().is_some() {
                 source.wrote();
                 if let Some(clock) = crate::bridge_mcp::bridge_clock::receipt::Context::current() {
@@ -368,6 +371,14 @@ async fn step<E: LinkEvents>(
             }
             source.stats.reply_sent += 1;
             source.stats.reply_ducked += u64::from(ducked);
+            Ok(())
+        },
+        result = async {
+            earcon::idle().await?;
+            bridge_speaker::reply_bed(speaker, sink, *bed_due).await
+        }, if pending.is_none() && sink.is_some() => {
+            result?;
+            *bed_due = Instant::now() + bridge_speaker::FRAME_DURATION;
             Ok(())
         },
     }

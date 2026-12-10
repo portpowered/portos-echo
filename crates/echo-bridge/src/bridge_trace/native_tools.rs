@@ -163,7 +163,7 @@ fn local_kind(name: &str) -> &'static str {
     match name {
         "prompt_read" | "prompt_write" | "ask_muse" => "agent",
         "extend_session" | "end_session" | "screen_render" | "screen_close" | "screen_control" | "show_emotion"
-        | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" => "home",
+        | "list_emotes" | "get_emote" | "save_emote" | "remove_emote" | "play_audio" | "stop_audio" => "home",
         _ => "mcp",
     }
 }

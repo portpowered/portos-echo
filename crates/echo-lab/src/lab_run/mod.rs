@@ -94,6 +94,7 @@ fn ordinary_say(value: &str, scenario: &str, options: &Options) -> Result<Step, 
             Some(sim::session::time_answers::ID | sim::session::time_answers::REFRESH_ID) => {
                 return sim::session::time_answers::utterance(value);
             }
+            Some(sim::session::audio::ID) => return sim::session::audio::utterance(value),
             Some(id) if sim::session::admits(id) => return sim::session::utterance(value),
             Some("m4-spoof-tool") => return sim::m4::utterance(value),
             Some("m5-twin-room-lights") => return sim::mcp::utterance(value),
@@ -411,6 +412,9 @@ fn driver<'a>(
     }
     if scenario["id"].as_str().is_some_and(sim::session::admits) {
         return Ok(Box::new(sim::session::Persistent::new(options)?));
+    }
+    if scenario["id"] == sim::session::audio::ID {
+        return Ok(Box::new(sim::session::audio::Clips::new(options)?));
     }
     if scenario["milestone"] == "M5" {
         return Ok(Box::new(sim::mcp::M5::new(
