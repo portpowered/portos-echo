@@ -110,7 +110,7 @@ impl Context {
 
     pub(crate) fn submitted(&self, source: &'static str) -> Result<(), Error> {
         let mut state = self.0.state.lock().map_err(|_| Error::Control)?;
-        if !matches!(source, "reply" | "earcon") || state.sources.len() >= 8192 {
+        if !matches!(source, "reply" | "earcon" | "clip") || state.sources.len() >= 8192 {
             return Err(Error::Control);
         }
         state.submitted = state.submitted.checked_add(1).ok_or(Error::Control)?;
@@ -124,11 +124,12 @@ impl Context {
         let mut state = self.0.state.lock().map_err(|_| Error::Control)?;
         let pending = state.submitted.checked_sub(state.written).ok_or(Error::Control)?;
         let size = usize::try_from(count).map_err(|_| Error::Control)?;
-        if count > pending || state.sources.iter().rev().take(size).any(|owner| *owner != source) {
+        let owned = |owner| owner == source || (source == "reply" && owner == "clip");
+        if count > pending || state.sources.iter().rev().take(size).any(|owner| !owned(*owner)) {
             return Err(Error::Control);
         }
         for _ in 0..count {
-            if state.sources.pop_back() != Some(source) {
+            if !state.sources.pop_back().is_some_and(owned) {
                 return Err(Error::Control);
             }
             state.submitted = state.submitted.checked_sub(1).ok_or(Error::Control)?;

@@ -22,6 +22,10 @@ pub(in crate::lab_run::sim::session) struct Satellite {
 
 impl Satellite {
     pub async fn bind() -> Result<Self, String> {
+        Self::open(false).await
+    }
+
+    pub async fn open(audio: bool) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|_| "duplex: Wyoming bind failed")?;
@@ -30,7 +34,7 @@ impl Satellite {
         let (inputs, receive) = mpsc::channel(1);
         let task = tokio::spawn(async move {
             let (peer, _) = listener.accept().await.map_err(|_| "duplex: Wyoming accept failed")?;
-            serve(peer, receive, observe).await
+            serve(peer, receive, observe, audio).await
         });
         Ok(Self {
             address,
@@ -77,9 +81,13 @@ async fn serve(
     peer: TcpStream,
     mut inputs: mpsc::Receiver<Input>,
     observed: watch::Sender<Timing>,
+    audio: bool,
 ) -> Result<(), String> {
     let (mut read, mut write) = peer.into_split();
     let mut timing = Timing::default();
+    if audio {
+        timing.allow_idle_audio();
+    }
     let mut playing = false;
     let started = Instant::now();
     loop {
@@ -105,6 +113,7 @@ async fn serve(
             "describe" => {
                 send(&mut write, "info", json!({"satellite":{"name":"synthetic"}}), vec![]).await?;
             }
+            "audio-start" if playing => return Err("duplex: concurrent speaker streams".into()),
             "audio-start" => playing = true,
             "audio-stop" | "hassmic-flush" if playing => {
                 let played = send(&mut write, "played", json!({}), vec![]).await?;

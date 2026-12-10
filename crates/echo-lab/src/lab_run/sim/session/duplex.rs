@@ -37,13 +37,23 @@ impl World {
         script: &Value,
         configure: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, String> {
+        Self::start_audio(options, output, script, configure, false).await
+    }
+
+    pub async fn start_audio(
+        options: &Options,
+        output: PathBuf,
+        script: &Value,
+        configure: impl FnOnce(&Path) -> Result<(), String>,
+        idle_audio: bool,
+    ) -> Result<Self, String> {
         let bridge = options
             .bridge
             .as_deref()
             .filter(|path| production::selected(path))
             .ok_or("duplex: requires the prebuilt production bridge")?;
         let root = Root::create(output)?;
-        let satellite = Satellite::bind().await?;
+        let satellite = Satellite::open(idle_audio).await?;
         let provider = Provider::start(&options.python, script).await?;
         let mut command = tokio::process::Command::new(bridge);
         crate::lab_run::sim::m3::configure(&mut command, &root.0, satellite.address.port(), &provider.origin)?;
