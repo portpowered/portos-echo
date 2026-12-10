@@ -1,3 +1,10 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 10
+status: survey; merged into the wakes plan, Part 2
+---
+
 # Implicit state machines and where a model checker pays
 
 Status: survey, 2026-12-09. Read-only: nothing here changes code.
