@@ -421,6 +421,7 @@ impl Device<'_> {
             | Step::Ui(_)
             | Step::Press(_)
             | Step::Budget(_, _)
+            | Step::Endpoint(_)
             | Step::Mcp(_) => Err("step: capability is not implemented by device driver".into()),
             Step::Speech(phrases) => self.speech(phrases),
             Step::Screen(golden) => self.screen(golden, index, artifacts),

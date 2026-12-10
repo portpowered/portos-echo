@@ -167,6 +167,9 @@ fn load(options: &Options) -> Result<(String, String, Vec<Step>), String> {
             tier = "T3".into();
         }
         for step in scenario["steps"].as_array().ok_or("scenario: missing steps")? {
+            if !options.sim && step.get("endpoint").is_some() {
+                return Err("run: endpoint step requires the sim driver".into());
+            }
             steps.push(match step["say"].as_str() {
                 Some(value) => say(value, path, options)?,
                 None if options.sim => sim::parse_step(step, path)?,

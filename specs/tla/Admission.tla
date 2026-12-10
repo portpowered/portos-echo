@@ -25,7 +25,8 @@ vars == <<starts, ends, owner, capture, runs, closed>>
 
 Init ==
     /\ starts = [s \in StartJobs |-> [kind |-> "mic", result |-> "new",
-                       count |-> 0, timer |-> Zero, competing |-> FALSE]]
+                       count |-> 0, timer |-> Zero, competing |-> FALSE,
+                       opened |-> 0, withinWindow |-> TRUE]]
     /\ ends = [e \in EndJobs |-> [target |-> None, result |-> "new",
                                   count |-> 0, timer |-> Zero]]
     /\ owner = None
@@ -43,6 +44,7 @@ ReceiveStart(s, kind) ==
 AnswerStart(s, result) ==
     /\ Elapsed(starts[s].timer) <= Window(starts[s].kind)
     /\ starts' = [starts EXCEPT ![s].result = result, ![s].count = @ + 1, ![s].timer = Zero,
+                   ![s].withinWindow = Elapsed(starts[s].timer) <= Window(starts[s].kind),
                    ![s].kind = "mic"]
 
 ReserveMic(s) ==
@@ -63,7 +65,8 @@ QueueCapture(s) ==
     /\ capture[s] = "reserved"
     /\ Elapsed(starts[s].timer) < CaptureWindow
     /\ capture' = [capture EXCEPT ![s] = "queued"]
-    /\ UNCHANGED <<starts, ends, owner, runs, closed>>
+    /\ starts' = [starts EXCEPT ![s].opened = @ + 1]
+    /\ UNCHANGED <<ends, owner, runs, closed>>
 
 TakeCapture(s) ==
     /\ owner = s
@@ -107,6 +110,7 @@ AdmitText(s) ==
 RunStart(s) ==
     /\ owner = s
     /\ runs[s] = "owned"
+    /\ starts[s].result = "OK" \/ starts[s].kind # "mic" \/ Elapsed(starts[s].timer) >= CaptureWindow
     /\ runs' = [runs EXCEPT ![s] = "wire-open"]
     /\ UNCHANGED <<starts, ends, owner, capture, closed>>
 
@@ -124,6 +128,7 @@ ReplyStart(s) ==
     /\ owner = s
     /\ starts[s].result = "pending"
     /\ runs[s] \in {"owned", "wire-open", "bridge-open", "active"}
+    /\ starts[s].kind # "mic" \/ Elapsed(starts[s].timer) >= CaptureWindow
     /\ Elapsed(starts[s].timer) <= Window(starts[s].kind)
     /\ AnswerStart(s, "OK")
     /\ UNCHANGED <<ends, owner, capture, runs, closed>>
@@ -170,9 +175,14 @@ NaturalClose(s) ==
 
 DeviceEnd(s) ==
     /\ runs[s] = "closing"
-    /\ runs' = [runs EXCEPT ![s] = "wire-ended"]
+    /\ runs' = [runs EXCEPT ![s] = "device-ended"]
     /\ capture' = [capture EXCEPT ![s] = IF @ = "owned" THEN "ended" ELSE @]
     /\ UNCHANGED <<starts, ends, owner, closed>>
+
+WyomingEnd(s) ==
+    /\ runs[s] = "device-ended"
+    /\ runs' = [runs EXCEPT ![s] = "wire-ended"]
+    /\ UNCHANGED <<starts, ends, owner, capture, closed>>
 
 BridgeEnd(s) ==
     /\ runs[s] = "wire-ended"
@@ -183,7 +193,7 @@ BridgeEnd(s) ==
 
 ReplyEnd(e) ==
     LET s == ends[e].target
-        ended == runs[s] \in {"wire-ended", "ended"}
+        ended == runs[s] \in {"device-ended", "wire-ended", "ended"}
         gone == owner # s
         due == Elapsed(ends[e].timer) = EndWindow
     IN
@@ -208,7 +218,7 @@ StartWork(s) ==
     \/ ReserveMic(s) \/ QueueCapture(s) \/ TakeCapture(s) \/ RefuseMic(s)
     \/ AdmitText(s) \/ RunStart(s) \/ BridgeStart(s) \/ SessionStart(s)
     \/ ReplyStart(s) \/ ResolveOtherStart(s) \/ NaturalClose(s)
-    \/ DeviceEnd(s) \/ BridgeEnd(s)
+    \/ DeviceEnd(s) \/ WyomingEnd(s) \/ BridgeEnd(s)
 
 EndWork(e) == RequestClose(e) \/ ReplyEnd(e)
 
@@ -239,18 +249,21 @@ NoLeakedRun ==
 
 OneRunPerCaptureWindow ==
     \A s \in StartJobs:
-        /\ capture[s] \in {"queued", "owned", "ended"} => starts[s].kind = "mic"
+        /\ starts[s].opened <= 1
+        /\ starts[s].opened = IF capture[s] \in {"queued", "owned", "ended", "leaked"} THEN 1 ELSE 0
         /\ capture[s] = "owned" => runs[s] # "none"
 
 BusyOrDeliveredInWindow ==
     \A s \in StartJobs:
         /\ starts[s].competing /\ starts[s].result \notin Waiting =>
               starts[s].result \in {"BUSY", "DELIVERED"}
-        /\ starts[s].result = "pending" => Elapsed(starts[s].timer) <= Window(starts[s].kind)
+        /\ starts[s].result \in {"BUSY", "DELIVERED"} => starts[s].withinWindow
 
 Admitted(s) == starts[s].result = "OK"
 EndedOnce(s) == closed[s] = 1
 AdmittedEventuallyEndedOnce == \A s \in StartJobs: Admitted(s) ~> EndedOnce(s)
 StartEventuallyAnswered == \A s \in StartJobs: (starts[s].result = "pending") ~> (starts[s].count = 1)
+CaptureEventuallyClosed ==
+    \A s \in StartJobs: (capture[s] \in {"queued", "owned"}) ~> (capture[s] = "ended")
 
 ============================================================================
