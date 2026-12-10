@@ -46,8 +46,9 @@ check exists, the coordinator checks it by hand.
   as a pull request, never as a patch carried here.
 - **Scripts and the screen page:** `shellcheck` and `shfmt` for `scripts/`; `prettier`, `eslint` and
   `tsc --noEmit` for `web/screen/`.
-- **Dependencies:** a new crate in `Cargo.lock` needs an ADR in `docs/adr/` named in the pull request.
-  `cargo-deny` checks licenses and advisories. Code taken from echo-dot-assist (MIT) keeps its notice.
+- **Dependencies:** `cargo-deny` checks licenses and advisories. A new direct dependency is named in the pull
+  request body with why it is needed; it needs no ADR (owner, 2026-12-10). Code taken from echo-dot-assist (MIT)
+  keeps its notice.
 
 ## Tests
 

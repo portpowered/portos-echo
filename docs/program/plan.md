@@ -758,7 +758,7 @@ Required on every pull request:
 | `lint-rust` | `make lint-rust` | clippy with the `el-f2` lint set and `-D warnings` |
 | `lint-shape` | `make lint-shape` | Undeclared crate, file over 500 lines, module directory over 10 files |
 | `lint-deps` | `make lint-deps` | A forbidden crate edge; `cargo-deny` licenses, advisories, duplicates, bans |
-| `lint-rules` | `make lint-rules` | Schema drift, a dependency without an ADR, a secret-shaped string, `Debug` on a secret type, an untagged network test |
+| `lint-rules` | `make lint-rules` | Schema drift, a secret-shaped string, `Debug` on a secret type, an untagged network test |
 | `lint-scripts-web` | `make lint-scripts-web` | shellcheck, eslint, `tsc --noEmit` |
 | `lint-docs` | `make lint-docs` | markdownlint, lychee, Mermaid compile, frontmatter |
 | `test-unit` | `make test-unit` | Any T1 failure. nextest runs each test once with no retries: a test that passes on retry is a failure |
