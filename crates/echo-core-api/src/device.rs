@@ -90,20 +90,21 @@ impl DeviceState {
                 self.view.link = if registered {
                     LinkState::Registered
                 } else {
+                    self.view.capture_open = false;
                     LinkState::Paused
                 };
             }
             DeviceEvent::RunOpened => {
                 self.view.run_open = true;
                 self.view.privacy.mute_latched = self.view.privacy.mic_muted;
-                self.view.capture_open = !self.view.privacy.mic_muted;
+                self.view.capture_open = self.capture_allowed();
             }
             DeviceEvent::RunClosed => {
                 self.view.run_open = false;
                 self.view.capture_open = false;
                 self.view.privacy.mute_latched = self.view.privacy.mic_muted;
             }
-            DeviceEvent::CaptureChanged { open } => self.view.capture_open = open,
+            DeviceEvent::CaptureChanged { open } => self.view.capture_open = open && self.capture_allowed(),
             DeviceEvent::MicMuteObserved { muted } => {
                 self.view.privacy.mic_muted = muted;
                 if muted {
@@ -117,5 +118,12 @@ impl DeviceState {
             }
         }
         Some(self.view)
+    }
+
+    fn capture_allowed(&self) -> bool {
+        self.view.run_open
+            && self.view.link != LinkState::Paused
+            && !self.view.privacy.mic_muted
+            && !self.view.privacy.mute_latched
     }
 }
