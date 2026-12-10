@@ -4,6 +4,8 @@ mod muse;
 mod session_parts;
 mod work;
 pub(crate) use muse::MuseTool;
+#[cfg(test)]
+pub(super) use muse::tests::{BACKEND as MUSE_BACKEND, HeldMuse};
 pub(crate) use session_parts::SessionWiring;
 pub use session_parts::{SessionCommand, SessionRequest, ToolBudget};
 
@@ -14,6 +16,7 @@ use echo_codex::codex_protocol::RequestId;
 use echo_core_api::{DelegationCommand, DelegationEvent, ToolWork};
 use echo_delegation::codex_dispatch::{Catalog, Dispatcher};
 use echo_media::{MediaPeer, PcmFrame};
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::{collections::VecDeque, future::Future, rc::Rc, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -21,7 +24,7 @@ use tokio::{
     time::Instant,
 };
 
-use work::{Work, cancellation_due, completed};
+use work::{Work, WorkResult, cancellation_due, completed};
 
 /// One connected thread, one dispatcher and one bounded pending attempt.
 /// The future is retained across cancelled `next` polls; no task is detached.
@@ -35,6 +38,8 @@ pub struct ToolSession<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: M
     port: &'p mut MediaCall<'a, R, W, P>,
     dispatcher: Rc<Mutex<Dispatcher<H>>>,
     work: Option<Work>,
+    // Expired Muse work still belongs to this run, without a reply slot.
+    muse_cleanup: FuturesUnordered<WorkResult>,
     request: Option<(u64, RequestId)>,
     cancel: Option<oneshot::Sender<()>>,
     thread: String,
@@ -69,6 +74,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
             port,
             dispatcher: Rc::new(Mutex::new(dispatcher)),
             work: None,
+            muse_cleanup: FuturesUnordered::new(),
             request: None,
             cancel: None,
             thread,
@@ -133,6 +139,7 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
                 self.settle(result)?;
                 Ok(other())
             },
+            Some(_) = self.muse_cleanup.next() => Ok(other()),
             // The pending dispatch awaits this answer; never block it on media.
             request = requested(&mut self.session) => {
                 self.delegation.send(|call| DelegationEvent::SessionRequested { call });
@@ -362,9 +369,19 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         if let Some(muse) = &mut self.muse {
             muse.finish_run();
         }
-        if self.work.as_ref().is_some_and(|work| work.kind == ToolWork::Muse) {
+        let active = self.work.as_ref().is_some_and(|work| work.kind == ToolWork::Muse);
+        if active {
             self.cancel_pending();
-            completed(&mut self.work).await;
+        }
+        tokio::join!(
+            async {
+                if active {
+                    completed(&mut self.work).await;
+                }
+            },
+            async { while self.muse_cleanup.next().await.is_some() {} },
+        );
+        if active {
             self.settle(None)?;
         }
         Ok(())

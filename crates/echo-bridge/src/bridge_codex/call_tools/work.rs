@@ -14,8 +14,10 @@ use tokio::{
 
 pub(super) struct Work {
     pub(super) kind: ToolWork,
-    result: Pin<Box<dyn Future<Output = Option<ToolResult>>>>,
+    result: WorkResult,
 }
+
+pub(super) type WorkResult = Pin<Box<dyn Future<Output = Option<ToolResult>>>>;
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 'static> ToolSession<'_, '_, R, W, P, H> {
     pub(super) fn dispatch(&mut self, id: RequestId, call: ToolCall) -> Result<(), Error> {
@@ -30,30 +32,27 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
         let (cancel, cancelled) = oneshot::channel();
         self.request = Some((request, id));
         self.cancel = Some(cancel);
-        let invocation = self
-            .muse
-            .as_ref()
-            .filter(|_| local)
-            .and_then(|muse| muse.invocation(&call.turn_id));
-        let dispatcher = self.dispatcher.clone();
-        let result = Box::pin(async move {
-            let mut dispatcher = dispatcher.lock().await;
-            if local {
-                Some(
-                    dispatcher
-                        .dispatch_local(&call, crate::bridge_muse::TOOL, async move |args| {
-                            muse::invoke(invocation, args, cancelled).await
-                        })
-                        .await,
-                )
-            } else {
+        let result: WorkResult = if local {
+            let invocation = self.muse.as_ref().and_then(|muse| muse.invocation(&call.turn_id));
+            let execute = self
+                .dispatcher
+                .try_lock()
+                .map_err(|_| Error::Unavailable)?
+                .dispatch_local(call, crate::bridge_muse::TOOL, async move |args| {
+                    muse::invoke(invocation, &args, cancelled).await
+                });
+            Box::pin(async move { Some(execute.await) })
+        } else {
+            let dispatcher = self.dispatcher.clone();
+            Box::pin(async move {
+                let mut dispatcher = dispatcher.lock().await;
                 tokio::select! {
                     biased;
                     _ = cancelled => None,
                     outcome = Box::pin(dispatcher.dispatch(&call)) => Some(outcome),
                 }
-            }
-        });
+            })
+        };
         self.work = Some(Work { kind, result });
         Ok(())
     }
@@ -84,10 +83,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
         }
         let (_, id) = self.request.take().ok_or(Error::Unavailable)?;
         self.cancel = None;
-        // Dropping dispatch releases the same dispatcher with its admission history.
-        // Muse must still join its remote cancellation before admitting new work.
-        if self.work.as_ref().is_some_and(|work| work.kind == ToolWork::Dispatch) {
-            self.work = None;
+        // Release the request slot now. Muse may still need to receive an
+        // admitted task ID and cancel it before the run owner can release it.
+        if let Some(work) = self.work.take()
+            && work.kind == ToolWork::Muse
+        {
+            self.muse_cleanup.push(work.result);
         }
         self.port.answer_tool(&id, &cancelled_result())
     }
@@ -96,7 +97,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
         self.work = None;
         self.cancel = None;
         self.expire_cancellation()?;
-        // Muse can finish cleanup after its wire request was already answered.
         let Some((request, id)) = self.request.take() else {
             return Ok(());
         };
