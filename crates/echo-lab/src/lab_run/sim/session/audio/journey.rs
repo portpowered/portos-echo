@@ -247,15 +247,26 @@ impl World {
     }
 
     async fn wait_for_voice(&mut self, phase: &str, before: &ReplyStart, frames: usize) -> Result<(), String> {
+        // A fresh stream has a full playout lead. A second utterance in the
+        // same reply needs paced steps to release frames beyond that lead.
+        let step = if before.signed_before == 0 { 0 } else { 20 };
         self.wait(
             phase,
             |w| {
                 w.voiced_frames() >= before.voiced_before + frames
                     && w.signed_frames(before.stream) >= before.signed_before + frames
             },
-            0,
+            step,
         )
         .await
+        .map_err(|error| {
+            let voiced = self.voiced_frames() - before.voiced_before;
+            let signed = self.signed_frames(before.stream) - before.signed_before;
+            format!(
+                "{error}; stream={} clock_frames={voiced} wire_frames={signed} required={frames}",
+                before.stream
+            )
+        })
     }
 
     async fn finish_voice(&mut self, text: &str, before: &ReplyStart) -> Result<(), String> {
