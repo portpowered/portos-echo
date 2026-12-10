@@ -47,6 +47,7 @@ pub(in crate::bridge_voice) struct Session<H> {
     connections: Option<mpsc::Sender<ConnectionRequest>>,
     /// The Codex Cloud tools; none outside `ChatGPT` mode.
     cloud: Option<Cloud>,
+    audio: Option<super::audio::Audio>,
 }
 
 impl<H> Session<H> {
@@ -66,6 +67,7 @@ impl<H> Session<H> {
             faces,
             connections: None,
             cloud: None,
+            audio: None,
         }
     }
 
@@ -80,6 +82,12 @@ impl<H> Session<H> {
         self.cloud = cloud;
         self
     }
+
+    #[must_use]
+    pub(in crate::bridge_voice) fn with_audio(mut self, audio: super::audio::Audio) -> Self {
+        self.audio = Some(audio);
+        self
+    }
 }
 
 impl<H: ToolHost + Sync> ToolHost for Session<H> {
@@ -87,6 +95,12 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         self.host.list_tools().await
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
+        if super::audio::NAMES.contains(&name)
+            && let Some(audio) = &self.audio
+            && let Some(result) = Box::pin(audio.call(name, &args)).await
+        {
+            return Ok(result);
+        }
         if let Some(a2ui) = &self.a2ui
             // Boxed: the screen tools stay off the stack of every other tool call.
             && let Some(result) = Box::pin(a2ui.call_tool(name, &args)).await

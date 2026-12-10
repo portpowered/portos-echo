@@ -49,6 +49,9 @@ impl<'a> SettingsLink<'a> {
 
     pub(super) fn tools(&self, options: &RuntimeOptions<'_>) -> Option<super::super::voice_tools::Tools> {
         options.delegation.map(|config| {
+            if let Some(home) = &config.home {
+                let _ = crate::bridge_speaker::alarm::prepare(&home.dir);
+            }
             // Only the Realtime API (v2) takes image items; a GPT-Live call never
             // streams the camera, and its prompt never mentions the camera view.
             let vision_allowed = config.live.protocol == echo_config::LiveProtocol::Realtime;

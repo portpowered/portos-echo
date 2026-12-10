@@ -8,6 +8,7 @@ use crate::{
     bridge_notes::{Local, NAMES, Notes},
     bridge_runtime::bridge_screen::Screen,
     bridge_settings::portos_permissions::PortosPermissions,
+    bridge_speaker::tools as audio,
     bridge_trace::{PortosReceipts, Trace},
 };
 use echo_agent_api::{ToolError, ToolHost, ToolResult, ToolSpec};
@@ -153,12 +154,12 @@ pub(super) struct Tools {
     portos_permissions: Option<PortosPermissions>,
     own_camera: Option<crate::bridge_endpoint::OwnCamera>,
     trace: Option<Trace>,
+    audio_home: Option<std::path::PathBuf>,
     a2ui: Option<A2ui>,
     faces: Option<emotion::Faces>,
     /// The connection tools' per-call owner; none without a home.
     connections: Option<Box<connections::Offer>>,
     cloud: Option<crate::bridge_cloud::Cloud>,
-    /// A page that draws A2UI was attached when this call started.
     screen_offered: bool,
 }
 
@@ -182,6 +183,7 @@ impl Tools {
             portos_permissions: None,
             own_camera: None,
             trace: None,
+            audio_home: config.home.as_ref().map(|home| home.dir.clone()),
             a2ui: None,
             faces: None,
             connections: None,
@@ -331,6 +333,7 @@ impl Tools {
             local.extend(a2ui.specs());
         }
         local.extend(self.faces.iter().flat_map(|_| emotion::Faces::specs()));
+        local.extend(audio::specs());
         local.extend(self.host.as_ref().ok_or(Error::Unavailable)?.notes.specs());
         local.extend(self.skills.spec());
         local.extend(self.muse_enabled().then(crate::bridge_muse::tool_spec));
@@ -405,7 +408,11 @@ pub(super) async fn open_portos(
 /// Append both builtins after discovery. A discovered tool may neither
 /// duplicate nor displace either builtin's exact alias.
 pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Result<Catalog, Error> {
-    local_catalog(specs, allowed, session_specs().to_vec())
+    local_catalog(
+        specs,
+        allowed,
+        session_specs().into_iter().chain(audio::specs()).collect(),
+    )
 }
 
 fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>) -> Result<Catalog, Error> {
@@ -414,6 +421,7 @@ fn local_catalog(specs: Vec<ToolSpec>, allowed: &[String], local: Vec<ToolSpec>)
     reserved.extend([crate::bridge_muse::TOOL].into_iter().chain(emotion::TOOLS));
     reserved.extend(crate::bridge_connections::tools::NAMES);
     reserved.extend(crate::bridge_cloud::NAMES);
+    reserved.extend(audio::NAMES);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
@@ -439,8 +447,6 @@ where
     crate::bridge_vision::prepare(tools.own_camera.as_ref(), &mut call);
     tokio::pin!(cancelled);
     let work = async {
-        // Discovery can outlast the chime. Keep its receipt, ordered mute and
-        // microphone capture supervised through both discovery and call start.
         let (catalog, run) = super::earcon::negotiating(
             device.1,
             super::earcon::capture_during(&mut device.2, async {
@@ -470,7 +476,6 @@ where
         observe(super::SessionNotice::Connected)?;
         let _vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
         let (session, wiring) = tools.session_parts()?;
-        // Keep the retained scheduler/run future off the Windows main stack.
         Box::pin(super::voice_session::session_conversation(
             device,
             &mut call,
@@ -482,7 +487,6 @@ where
         ))
         .await
     };
-    // The camera view follows the user's speech within this call only.
     let result = crate::bridge_vision::speech_scope(work).await;
     let cleanup =
         crate::bridge_world::close_call(call.close(tokio::time::Instant::now() + Duration::from_secs(2))).await;

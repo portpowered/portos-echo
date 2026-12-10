@@ -110,7 +110,7 @@ impl Context {
 
     pub(crate) fn submitted(&self, source: &'static str) -> Result<(), Error> {
         let mut state = self.0.state.lock().map_err(|_| Error::Control)?;
-        if !matches!(source, "reply" | "earcon") || state.sources.len() >= 8192 {
+        if !matches!(source, "reply" | "earcon" | "clip") || state.sources.len() >= 8192 {
             return Err(Error::Control);
         }
         state.submitted = state.submitted.checked_add(1).ok_or(Error::Control)?;

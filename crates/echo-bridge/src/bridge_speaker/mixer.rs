@@ -1,9 +1,12 @@
 //! One PCM clock for 20 ms frames of 24 kHz mono signed 16-bit audio.
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const SAMPLES: usize = 480;
 pub(super) type Frame = [i16; SAMPLES];
 pub(super) type ClipId = u64;
+pub(super) const MAX_CLIPS: usize = 4;
+static IDS: AtomicU64 = AtomicU64::new(1);
 
 const RELEASE_FRAMES: u8 = 15;
 const ATTACK_STEP: u8 = 5;
@@ -11,12 +14,11 @@ const DUCK_GAIN: f32 = 0.251;
 
 pub(super) enum Source {
     Earcon(Arc<[i16]>),
-    // Clip admission attaches to this mixer in the next story.
-    #[cfg(test)]
     Clip(Decoded),
+    #[cfg(test)]
+    Alarm,
 }
 
-#[cfg(test)]
 pub(super) struct Decoded {
     pub(super) pcm: Arc<[i16]>,
     pub(super) looping: bool,
@@ -30,14 +32,16 @@ struct Track {
     looping: bool,
     gain: f32,
     duckable: bool,
+    lifecycle: Option<super::Lifecycle>,
 }
 
 impl Track {
     fn new(id: ClipId, source: Source) -> Self {
         let (pcm, looping, gain, duckable) = match source {
             Source::Earcon(pcm) => (pcm, false, 1.0, false),
-            #[cfg(test)]
             Source::Clip(clip) => (clip.pcm, clip.looping, clip.gain, true),
+            #[cfg(test)]
+            Source::Alarm => (super::alarm::samples().into(), true, 1.0, true),
         };
         Self {
             id,
@@ -46,6 +50,7 @@ impl Track {
             looping,
             gain,
             duckable,
+            lifecycle: None,
         }
     }
 
@@ -61,7 +66,6 @@ impl Track {
 
 pub(crate) struct Mixer {
     tracks: Vec<Track>,
-    next_id: ClipId,
     duck: u8,
     mix: [Sample; SAMPLES],
 }
@@ -70,7 +74,6 @@ impl Default for Mixer {
     fn default() -> Self {
         Self {
             tracks: Vec::new(),
-            next_id: 0,
             duck: 0,
             mix: [Sample::default(); SAMPLES],
         }
@@ -79,16 +82,39 @@ impl Default for Mixer {
 
 impl Mixer {
     pub(super) fn add(&mut self, source: Source) -> ClipId {
-        self.next_id += 1;
-        self.tracks.push(Track::new(self.next_id, source));
-        self.next_id
+        let id = IDS.fetch_add(1, Ordering::Relaxed);
+        self.tracks.push(Track::new(id, source));
+        id
+    }
+
+    pub(super) fn observe(&mut self, id: ClipId, lifecycle: super::Lifecycle) {
+        if let Some(track) = self.tracks.iter_mut().find(|track| track.id == id) {
+            track.lifecycle = Some(lifecycle);
+        }
     }
 
     pub(super) fn stop(&mut self, id: Option<ClipId>) {
-        self.tracks.retain(|track| match id {
-            Some(id) => track.id != id,
-            None => !track.duckable,
+        self.tracks.retain(|track| {
+            let keep = id.map_or(!track.duckable, |id| track.id != id);
+            if !keep && let Some(lifecycle) = &track.lifecycle {
+                lifecycle.end(track.id, "stop");
+            }
+            keep
         });
+    }
+
+    pub(super) fn stop_clip(&mut self, id: Option<ClipId>) {
+        if id.is_none() || self.tracks.iter().any(|track| track.duckable && Some(track.id) == id) {
+            self.stop(id);
+        }
+    }
+
+    pub(super) fn clip_count(&self) -> usize {
+        self.tracks.iter().filter(|track| track.duckable).count()
+    }
+
+    pub(super) fn cursor_fence(&self) -> ClipId {
+        self.tracks.last().map_or(0, |track| track.id)
     }
 
     fn next_duck(&self, reply: bool) -> u8 {
@@ -125,11 +151,18 @@ impl Mixer {
 
     /// Commit only after the bounded transport accepts the frame. A cancelled
     /// send leaves the source cursors and envelope in their previous state.
-    pub(super) fn advance(&mut self, reply: bool) {
+    pub(super) fn advance(&mut self, reply: bool, through: ClipId) {
         self.duck = self.next_duck(reply);
         self.tracks.retain_mut(|track| {
+            if track.id > through {
+                return true;
+            }
             track.cursor = track.position(SAMPLES);
-            track.cursor < track.pcm.len()
+            let keep = track.cursor < track.pcm.len();
+            if !keep && let Some(lifecycle) = &track.lifecycle {
+                lifecycle.end(track.id, "end");
+            }
+            keep
         });
     }
 
@@ -144,7 +177,7 @@ impl Mixer {
     #[cfg(test)]
     pub(super) fn next_frame(&mut self, reply: Option<&Frame>) -> Frame {
         let frame = self.render(reply);
-        self.advance(reply.is_some());
+        self.advance(reply.is_some(), self.cursor_fence());
         frame
     }
 }
@@ -177,7 +210,7 @@ impl Sample {
     }
 }
 
-fn pcm16(value: f32) -> i16 {
+pub(super) fn pcm16(value: f32) -> i16 {
     let rounded = value.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX));
     if rounded == 0.0 {
         return 0;

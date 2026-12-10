@@ -173,7 +173,8 @@ where
             cancelled.as_mut(),
             &mut publish,
         );
-        let Some(admission) = super::connection::idle_scope(client, Box::pin(admission)).await? else {
+        let idle = super::connection::idle_scope(client, Box::pin(admission));
+        let Some(admission) = crate::bridge_speaker::Speaker::idle_scope(client, Box::pin(idle)).await? else {
             return Ok(());
         };
         let stopped = std::cell::Cell::new(false);
