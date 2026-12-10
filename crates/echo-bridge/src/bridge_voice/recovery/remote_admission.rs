@@ -14,6 +14,10 @@ use std::{cell::Cell, future::Future, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+#[cfg(test)]
+#[path = "tests/remote_capture_cases.rs"]
+mod remote_capture_cases;
+
 type DeviceRun<L> = <<L as EchoLink>::Events as LinkEvents>::Run;
 
 pub(super) struct Options<R> {
@@ -118,7 +122,14 @@ pub(super) async fn prepare<L: EchoLink>(
         return Ok(None);
     }
     let id = endpoint.begin_remote(AssistantState::Listening)?;
-    let capture = capture((link.0, &mut *link.1), &start, (muted, gate), observe).await;
+    let capture = capture(
+        (link.0, &mut *link.1),
+        &start,
+        (muted, gate),
+        crate::bridge_endpoint::voice::ending(),
+        observe,
+    )
+    .await;
     match capture {
         Ok(Capture::Matched((microphone, frames))) if !start.cancelled() => {
             let followup = start.payload.listen;
@@ -167,6 +178,7 @@ async fn capture<L: EchoLink>(
     (client, events): (&L, &mut L::Events),
     start: &Start,
     (muted, gate): (&mut bool, &mut Gate<'_>),
+    ending: impl Future<Output = ()>,
     observe: &mut impl FnMut(ServeNotice) -> Result<(), Error>,
 ) -> Result<Capture<DeviceRun<L>>, Error> {
     let request: Arc<str> = echo_mcp_auth::new_request_id().map_err(|_| Error::Unavailable)?.into();
@@ -175,7 +187,7 @@ async fn capture<L: EchoLink>(
         deadline,
         client.request_remote_capture(Arc::downgrade(&request), deadline.into_std()),
     );
-    tokio::pin!(send);
+    tokio::pin!(send, ending);
     let mut lease = start.lease();
     let mut matched = None;
     let mut issued = false;
@@ -187,7 +199,7 @@ async fn capture<L: EchoLink>(
                 gate.sync(observe)?;
                 break refusal("DISABLED");
             }
-            () = crate::bridge_endpoint::voice::ending() => break no_capture(),
+            () = &mut ending => break no_capture(),
             () = sleep_until(deadline) => {
                 if let Some(run) = matched.take() {
                     return Ok(Capture::Matched(run));
