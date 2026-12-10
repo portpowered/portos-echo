@@ -366,7 +366,7 @@ pub(super) async fn cut_generation(
     source: &Source,
     sink_open: bool,
 ) -> Result<(), Error> {
-    let cut = tokio::time::timeout(std::time::Duration::from_secs(1), client.cut_with_stats()).await;
+    let cut = tokio::time::timeout(std::time::Duration::from_secs(1), crate::bridge_speaker::cut(client)).await;
     let settled = async {
         let stats = cut.map_err(|_| Error::Deadline)??;
         // The cut discarded reply frames the paused clock counted as accepted.

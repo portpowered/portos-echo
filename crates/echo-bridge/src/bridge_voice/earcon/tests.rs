@@ -3,6 +3,7 @@ use echo_link::{
     LinkConnector,
     fake::{Command, FakeConnector, Observer},
 };
+use std::num::NonZeroUsize;
 
 struct PreemptAfterSend<S>(S, Context);
 
