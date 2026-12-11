@@ -57,6 +57,7 @@ impl Upload {
             .await
             .map_err(|_| ToolError::Transport)??;
         let builder = Client::builder()
+            .use_rustls_tls()
             .https_only(true)
             .no_proxy()
             .referer(false)
