@@ -53,7 +53,13 @@ const CURATED: [&str; 4] = [
 ];
 
 fn declared(first: &[&str]) -> Value {
-    json!(first.iter().chain(CURATED.iter()).collect::<Vec<_>>())
+    json!(
+        first
+            .iter()
+            .chain(CURATED.iter())
+            .chain([&"image_gen"])
+            .collect::<Vec<_>>()
+    )
 }
 
 /// With `ChatGPT` sign-in the trace under `root` holds one `call.apps_declared`
@@ -239,9 +245,15 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
                 .await;
                 let params = start(&mut server).await;
                 let mut expected = declared(&["web", "functions", "mcp__notion"]);
-                let more = ["mcp__codex_apps__spoof_mail", "mcp__codex_apps__team_calendar"];
-                expected.as_array_mut().unwrap().extend(more.map(Value::from));
-                assert_eq!(namespaces(&params), &expected);
+                let more = [
+                    "mcp__codex_apps__spoof_mail",
+                    "mcp__codex_apps__team_calendar",
+                    "image_gen",
+                ];
+                let expected = expected.as_array_mut().unwrap();
+                assert_eq!(expected.pop(), Some(json!("image_gen")));
+                expected.extend(more.map(Value::from));
+                assert_eq!(namespaces(&params), &json!(expected));
                 params
             } else {
                 assert_eq!(apps, None);
