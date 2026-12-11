@@ -38,7 +38,7 @@ newest release read locally. Crate counts are closures over that release's `Carg
 | 5 | `org.hassmic.home`, a codeless HOME activity | Android | Lets boot complete once Alexa's launcher is gone (fork `tools/mkhome.py`) |
 | 6 | `bridge.sh run` (root) | process 2 | Starts and restarts the bridge, honouring the installer's stop markers (fork `scripts/device/bridge.sh`) |
 | 7 | `echo-bridge` (uid `nobody`, groups 3990, `inet`, `input`, own session) | process 6, or `echo-setup start` | Wyoming client, media peer, screen server, Port OS grant and tools, traces (launch contract in [architecture](../architecture.md#history)) |
-| 8 | `codex-app-server` (same user) | process 7, stdio child ([supervisor](../../crates/echo-codex/src/codex_supervisor/mod.rs)) | ChatGPT sign-in and `auth.json`, Live call creation, sideband, delegated turns ([plan 3.3](../program/plan.md#33-the-codex-app-server)) |
+| 8 | `codex-app-server` (same user) | process 7, stdio child ([supervisor](https://github.com/portpowered/portos-rs/blob/cc63deffa4c50f7e5d524c77d59a1047923d76e6/crates/portos-codex/src/supervisor/mod.rs)) | ChatGPT sign-in and `auth.json`, Live call creation, sideband, delegated turns ([plan 3.3](../program/plan.md#33-the-codex-app-server)) |
 | 9 | `org.portos.echoscreen` WebView | hassmic's `screen_home` setting ([echo-screen README](../../apps/echo-screen/README.md)) | Shows the bridge's page; about 220 MB of RAM ([decisions](../program/decisions.md), 2026-11-15) |
 
 ### 1.2 On the PC
@@ -103,7 +103,7 @@ futures nested in it run on one task at a time, never in parallel.
 | Run, `bridge_voice.rs` `drive` (314–370) and `step` (372–414) | main | Endpoint end; earcon done; reply deadline; barge-in due; mouth due; then `step`: uplink space, Wyoming events, microphone frames, `port.next()` (Codex events and call PCM), the paced next reply frame, forwarding it |
 | Between replies, `voice_listen.rs` `listen` (305–352) | main | Cancel; endpoint end; settings restart; the listen deadline; device events, microphone and call events |
 | Tools, `bridge_codex/call_tools.rs` `next` (177–206) | main | The one in-flight tool future; a session-tool request; the nested call events |
-| Codex app server, `echo-codex/src/codex_io.rs` `progress` (140–190) | main | One 4096-byte stdout read, one stdin write, the next request deadline. It has no task: whoever awaits `next_event` drives it |
+| Codex app server, `portos-rs:portos-jsonrpc/src/io.rs` `progress` | main | One 4096-byte stdout read, one stdin write, the next request deadline. It has no task: whoever awaits `next_event` drives it |
 | Port OS gateway, `bridge_endpoint/transport.rs` `serve`, `receive`, `respond` (167, 284, 308) | main | Socket frames versus a 45 s keepalive; commands, session ends and up to 16 in-flight replies |
 | Wyoming session, `echo-wyoming/src/wyoming_session.rs` `run` (143–168) | own | Playback cancel; commands; frames from the reader; the next reply frame to write |
 | Wyoming reader (`wyoming_session.rs` 83–92) and playback pump (`wyoming_playback.rs` 45–66) | own | One frame off the socket; one reply frame from the voice owner |
@@ -159,7 +159,7 @@ flowchart LR
 | Bridge reply buffer `ReplyAudio` (`bridge_codex/call_audio.rs` 143) | 128 frames, 2.56 s | Drops the oldest, counted in `reply_dropped` |
 | Media send, receive and RTP ingress (`echo-media/src/media_queue.rs`, `PeerConfig::default`) | 10 each | `push` drops the oldest; `try_push` refuses |
 | Uplink backlog `Source::uplink` (`voice_source.rs`, `UPLINK_BACKLOG`) | 1500 frames, 30 s | Holds what `try_send` refused, in order; evicts the oldest past 1500 |
-| Codex notifications and pending calls (`echo-codex/src/codex_rpc.rs` `Limits`) | 256 and 128; 10 s per call | `EventsFull` or `PendingFull` closes the app-server generation |
+| Codex notifications and pending calls (`portos-rs:portos-jsonrpc/src/state.rs` `Limits`) | 256 and 128; 10 s per call | `EventsFull` or `PendingFull` closes the app-server generation |
 | Early call events during ICE (`call_media.rs` 206) | 32 | Fails the call |
 | `UiState` → screen (`bridge_screen.rs` 87, `try_send` in `bridge_presentation.rs`) | 32 | `Error::Screen` |
 | Screen → each SSE client (`screen_core.rs`) | 32, at most 32 clients | A client that falls behind is disconnected; mouth batches skip it |

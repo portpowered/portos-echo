@@ -5714,11 +5714,9 @@ dependencies = [
 name = "echo-codex"
 version = "0.1.0"
 dependencies = [
- "echo-contracts",
- "echo-core-api",
- "serde",
+ "portos-codex",
+ "portos-jsonrpc",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -10385,7 +10383,7 @@ dependencies = [
 [[package]]
 name = "portos-auth"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
 dependencies = [
  "base64 0.22.1",
  "p256 0.14.0",
@@ -10401,9 +10399,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "portos-codex"
+version = "0.1.0"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
+dependencies = [
+ "portos-jsonrpc",
+ "portos-types",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "portos-cron"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
 dependencies = [
  "jiff",
  "portos-timers",
@@ -10414,7 +10424,7 @@ dependencies = [
 [[package]]
 name = "portos-device"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
 dependencies = [
  "futures-util",
  "portos-auth",
@@ -10432,9 +10442,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "portos-jsonrpc"
+version = "0.1.0"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "portos-session"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
 dependencies = [
  "portos-types",
  "serde",
@@ -10444,7 +10464,7 @@ dependencies = [
 [[package]]
 name = "portos-timers"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
 dependencies = [
  "portos-types",
 ]
@@ -10456,7 +10476,7 @@ version = "0.1.0"
 [[package]]
 name = "portos-types"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=c5011c44e880fb55664bd6a5d234366cb0a1d897#c5011c44e880fb55664bd6a5d234366cb0a1d897"
+source = "git+https://github.com/portpowered/portos-rs?rev=77082f196cae275497729c769310f5233710ff39#77082f196cae275497729c769310f5233710ff39"
 dependencies = [
  "schemars 1.2.1",
  "serde",

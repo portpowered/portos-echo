@@ -235,7 +235,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
     async fn prepare_thread(&mut self, options: &Options<'_>, tools: Vec<DynamicTool>) -> Result<(), Error> {
         let settings = call_host::thread_settings(self.io, options, tools, self.tool_trace.as_mut()).await?;
         let mut params =
-            serde_json::to_value(settings.with_exec_environment(options.exec_cwd)).map_err(|_| Error::Decode)?;
+            serde_json::to_value(settings.with_exec_environment(echo_codex::EXEC_ENVIRONMENT_ID, options.exec_cwd)).map_err(|_| Error::Decode)?;
         self.images = options.connections.and_then(call_events::images::Images::configured);
         call_host::declare_imagegen(&mut params, options.connections);
         params["baseInstructions"] = options.instructions.into();

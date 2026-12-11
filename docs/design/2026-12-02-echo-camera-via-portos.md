@@ -53,7 +53,7 @@ Two things, one mechanism:
 | The Echo's endpoint id | `remember_endpoint` in `bridge_endpoint/mod.rs`, stored after pairing | Known to the bridge |
 | Agent's Port OS calls | `Mcp::call` in `bridge_voice/controls/voice_tools.rs` | Forwards every call to Port OS |
 | Tool result to the model | `Dispatcher::dispatch` in `echo-delegation/src/codex_dispatch.rs` | Stringifies the whole MCP result into one `InputText`; an image arrives as base64 text |
-| Image content for Codex | `ToolContent::InputImage { image_url }` in `echo-codex/src/codex_protocol.rs` | Defined, never used |
+| Image content for Codex | `ToolContent::InputImage { image_url }` in `portos-rs:portos-codex/src/protocol.rs` | Defined, never used |
 | Trace of tool results | `bridge_trace/native_tools.rs` copies `contentItems` into the trace | Would record a frame once images pass through |
 
 Port OS's `control` tool returns a snapshot (`waitForResult: true`) as "a separate image content block in the tool
