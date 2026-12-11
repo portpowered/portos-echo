@@ -90,6 +90,15 @@ impl Fixture {
     async fn connect(&mut self, settings: &Settings) {
         settings.save(true, "Hall Echo").await;
         self.gateway.assert_upgrade(CLAIMED).await;
+        // Port OS's Device profile does not admit reminders-provider yet, so the
+        // Echo does not declare it (`commands::capabilities`). These tests stand
+        // in for a Port OS that does: the declared route also lists it.
+        self.gateway.declared().await;
+        let reminders = format!("{CAPABILITY_PREFIX}reminders-provider");
+        let mut state = self.mock.state.lock().unwrap();
+        for interfaces in state.endpoint.declared_routes.values_mut() {
+            interfaces.insert(reminders.clone());
+        }
     }
 
     async fn close_owner(&mut self, owner: Owner) {
@@ -208,15 +217,10 @@ async fn create_reminder_arms_timer() {
         let listed = fixture.request(LIST_REMINDERS, "read", &json!({"listId":"echo"})).await;
         assert_eq!(listed, list(&[timer("1", DUE, NOTES)]));
         let raw = declaration(&fixture.mock);
-        let names: Vec<_> = [
-            "speaker",
-            "snapshot",
-            "assistant-session",
-            "reminders-provider",
-            "connectivity",
-        ]
-        .map(|name| json!({"name":format!("{CAPABILITY_PREFIX}{name}"),"version":"1.0"}))
-        .into();
+        // Answered, but not declared: Port OS's Device profile refuses it.
+        let names: Vec<_> = ["speaker", "snapshot", "assistant-session", "connectivity"]
+            .map(|name| json!({"name":format!("{CAPABILITY_PREFIX}{name}"),"version":"1.0"}))
+            .into();
         assert_eq!(raw["payload"]["routes"][0]["interfaces"], json!(names));
         fixture.close_owner(owner).await;
         assert_eq!(receipts(&fixture.mock).len(), 3);

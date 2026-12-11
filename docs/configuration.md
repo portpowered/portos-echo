@@ -245,7 +245,10 @@ Surface commands run `screen_render` and `screen_close`, and a face runs `show_e
 trace rows (`a2ui.tool`, `a2ui.surface`, `a2ui.sent`, `emotion.shown`, `emotion.skipped`,
 `emotion.cleared`) and what the page shows match a voice turn's. Every command is audited as
 `endpoint.command` with its name and code, and each declaration as `endpoint.declared` with its
-`outcome` (`accepted`, `unchanged`, `refused`, `unsaved`, `unrouted` or `expired`).
+`outcome` (`accepted`, `unchanged`, `refused`, `unsaved`, `unrouted` or `expired`). When Port OS refuses
+it, the row adds `http_status` and `refusal`: the error `code` and, for up to 4 refused items, each one's
+`code`, short `interface` name and violation `message`. Quoted text and words holding digits are removed from
+each message, and each message is cut at 160 characters, so no ids are recorded.
 
 To downgrade, remove this section from the base file and Settings overlay.
 

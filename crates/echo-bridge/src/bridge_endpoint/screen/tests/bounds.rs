@@ -1,5 +1,46 @@
 use super::*;
 
+/// The interfaces (all at 1.0) of the Port OS Device plugin's `device`
+/// profile, the profile the declaration names (`pluginProfileId`). Port OS
+/// refuses the whole declaration with a 400 when any declared interface is
+/// outside it (`UNDECLARED_CAPABILITY` / `UNKNOWN_INTERFACE`), so the Echo
+/// stops registering at all. Pinned from portos-backend
+/// `integrations/portos-plugins/devices/portos-device/plugin.manifest.yaml`;
+/// add an interface here only once Port OS's manifest declares it.
+const DEVICE_PROFILE: [&str; 9] = [
+    "speaker",
+    "media-player",
+    "snapshot",
+    "printer",
+    "rtc-session",
+    "assistant-session",
+    "generative-ui",
+    "facial-expression",
+    "connectivity",
+];
+
+#[tokio::test]
+async fn the_declaration_names_only_interfaces_the_port_os_device_profile_admits() {
+    let world = world().await;
+    let capabilities = commands::capabilities(&world.screen).await;
+    for capability in &capabilities {
+        let short = capability.name.strip_prefix(CAPABILITY_PREFIX).unwrap();
+        assert!(DEVICE_PROFILE.contains(&short), "{short} is outside the device profile");
+        assert_eq!(capability.version, "1.0", "{short}");
+    }
+    let identity = wire::RouteIdentity {
+        device_id: "5e1ec7ed-0000-4000-8000-00000000ec40",
+        device_name: "Hall Echo",
+        model: echo_contracts::endpoint::ECHO_MODEL,
+    };
+    let sent = serde_json::to_value(wire::declaration(identity, &capabilities)).unwrap();
+    let route = &sent["payload"]["routes"][0];
+    assert_eq!(
+        (&route["pluginProfileId"], &route["ontologicalTypes"]),
+        (&json!("device"), &json!(["VOICE_ASSISTANT"]))
+    );
+}
+
 #[test]
 fn the_configurations_stay_inside_port_os_bounds() {
     let faces = FacialExpressionConfiguration {
