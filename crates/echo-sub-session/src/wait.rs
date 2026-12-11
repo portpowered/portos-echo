@@ -96,7 +96,10 @@ impl Run {
                 None => (self.run_cap(knobs), SessionWait::Ceiling),
             }
         } else {
-            (Some(self.listen_due(idle, self.run_cap(knobs))), SessionWait::Listen)
+            (
+                Some(self.listen_due(idle, self.speech_deferred_ceiling(knobs))),
+                SessionWait::Listen,
+            )
         }
     }
 
@@ -105,8 +108,12 @@ impl Run {
         self.loop_hold.map_or(normal, |hold| normal.max(hold))
     }
 
-    /// Speech defers the run cap by at most one latch expiry.
     fn run_cap(&self, knobs: SessionKnobs) -> Option<Instant> {
+        self.speech_deferred_ceiling(knobs).max(self.loop_hold)
+    }
+
+    /// Speech defers the ordinary ceiling by at most one latch expiry.
+    fn speech_deferred_ceiling(&self, knobs: SessionKnobs) -> Option<Instant> {
         let cap = self.ceiling?;
         Some(if self.turn.speaking() {
             cap.checked_add(knobs.expiry).unwrap_or(cap)

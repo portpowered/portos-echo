@@ -152,11 +152,14 @@ async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String
     }
     settle(world).await?;
     if outcome == Outcome::Voice {
-        let observed = world.provider.observed.borrow();
-        if !voice_completed(&observed) || observed["realtime_inputs"].as_array().map(Vec::len) != Some(outcome.ticks())
-        {
-            return Err("loop: wrong receipt or unexpected extra realtime tick".into());
-        }
+        check_voice_stop(&world.provider.observed.borrow(), outcome.ticks())?;
+    }
+    Ok(())
+}
+
+fn check_voice_stop(observed: &Value, ticks: usize) -> Result<(), String> {
+    if !voice_completed(observed) || observed["realtime_inputs"].as_array().map(Vec::len) != Some(ticks) {
+        return Err("loop: wrong receipt or unexpected extra realtime tick".into());
     }
     Ok(())
 }

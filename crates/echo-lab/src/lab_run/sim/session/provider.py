@@ -267,7 +267,7 @@ def time_reply(instructions, question, latest=None):
 
 
 def send_delegation(connection, value):
-    if script.realtime:
+    if getattr(script, 'realtime', False):
         realtime_delegate(connection, value['item'], frame)
     else:
         frame(connection, value)
@@ -337,7 +337,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
-        if self.path == '/v1/realtime/calls' and script.realtime:
+        if self.path == '/v1/realtime/calls' and getattr(script, 'realtime', False):
             sdp = realtime_offer(self.headers['Content-Type'], raw)
             observed['calls'] += 1
             emit({'event': 'provider.offer', 'offer': sdp})
@@ -386,7 +386,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if getattr(script, 'photo', None) and (data := photo_edit.account(self.path)) is not None:
             self.respond(200, json.dumps(data).encode())
             return
-        if self.path != ('/v1/realtime?call_id=rtc_local' if script.realtime else '/v1/live/rtc_local'):
+        realtime = getattr(script, 'realtime', False)
+        if self.path != ('/v1/realtime?call_id=rtc_local' if realtime else '/v1/live/rtc_local'):
             self.do_CONNECT()
             return
         observed['sidebands'] += 1
@@ -396,7 +397,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Connection', 'Upgrade')
         self.send_header('Sec-WebSocket-Accept', base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
         self.end_headers()
-        if script.realtime:
+        if realtime:
             for kind in ('session.created', 'session.updated'):
                 frame(self.connection, {'type': kind, 'session': {'id': 'local-session', 'type': 'realtime'}})
         else:

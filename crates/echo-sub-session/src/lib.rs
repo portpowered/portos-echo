@@ -292,7 +292,7 @@ impl State {
 
     #[must_use]
     pub fn run_ceiling(&self) -> Option<Instant> {
-        self.run.as_ref().and_then(|run| run.ceiling)
+        self.run.as_ref().and_then(Run::effective_ceiling)
     }
 
     #[must_use]

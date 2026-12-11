@@ -16,7 +16,6 @@ pub(super) async fn deliver(
     cancelled: impl Future<Output = ()>,
 ) -> Result<bool, Error> {
     let ceiling = source.controller.run_ceiling().ok_or(Error::Deadline)?;
-    let ceiling = source.controller.loop_hold().map_or(ceiling, |hold| ceiling.max(hold));
     let deadline = (Instant::now() + Duration::from_secs(5)).min(ceiling);
     let stopping = async {
         tokio::select! {

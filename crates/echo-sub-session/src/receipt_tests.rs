@@ -1,5 +1,5 @@
 use super::*;
-use echo_core_api::SessionTurnEvent;
+use echo_core_api::{SessionTimer, SessionTurnEvent};
 use std::num::NonZeroU64;
 
 fn step(state: &mut State, event: SessionEvent) -> SessionCommands {
@@ -55,6 +55,67 @@ fn loop_holds_session_past_max() {
         Some(Err(SessionError::Control))
     );
     assert_eq!((state.view().session, state.loop_hold()), (Some(next), None));
+}
+
+#[test]
+fn loop_holds_session_past_max_during_delegation() {
+    let opened = tokio::time::Instant::now().into_std();
+    let mut state = State::new(opened);
+    let session = SessionHandle {
+        index: 0,
+        generation: NonZeroU64::MIN,
+    };
+    step(&mut state, loop_run(session, opened));
+    step_at(
+        &mut state,
+        SessionEvent::Turn(SessionTurnEvent::DispatchStarted { session }),
+        1,
+    );
+    let normal = opened + Duration::from_secs(12);
+    assert_eq!(
+        state.reply_wait(None, false, false),
+        (Some(normal), SessionWait::Ceiling)
+    );
+    step_at(
+        &mut state,
+        SessionEvent::LoopHold {
+            session,
+            until: Some(Duration::from_secs(59)),
+        },
+        1,
+    );
+    let held = opened + Duration::from_secs(60);
+    assert_eq!(state.reply_wait(None, false, false), (Some(held), SessionWait::Ceiling));
+    assert_eq!(state.view().next_deadline, Some((held, SessionTimer::RunCeiling)));
+    let expire = SessionEvent::Run {
+        session,
+        change: SessionChange::WaitExpired {
+            wait: SessionWait::Ceiling,
+            due: Some(normal),
+            voiced: false,
+            listening: false,
+        },
+    };
+    assert_eq!(
+        step_at(&mut state, expire, 12).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    assert_eq!(
+        step_at(&mut state, expire, 30).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    assert_eq!(state.view().session, Some(session));
+    assert!(state.dispatch_waiting());
+
+    step_at(&mut state, SessionEvent::LoopHold { session, until: None }, 30);
+    assert_eq!(
+        state.reply_wait(None, false, false),
+        (Some(normal), SessionWait::Ceiling)
+    );
+    assert_eq!(
+        step_at(&mut state, expire, 30).outcome,
+        Some(Ok(SessionOutcome::WaitExpired))
+    );
 }
 
 fn loop_run(session: SessionHandle, opened: Instant) -> SessionEvent {

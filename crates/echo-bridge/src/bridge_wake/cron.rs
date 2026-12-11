@@ -169,7 +169,7 @@ impl Timers {
                 .iter()
                 .any(|entry| &entry.id == id && entry.kind == "timer")
             {
-                schedule.cron.try_cancel(id)
+                schedule.cron.try_cancel(id, None)
             } else {
                 Ok(false)
             }

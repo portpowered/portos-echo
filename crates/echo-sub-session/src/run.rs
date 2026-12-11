@@ -288,6 +288,10 @@ impl Run {
         }
     }
 
+    pub(crate) fn effective_ceiling(&self) -> Option<Instant> {
+        self.ceiling.max(self.loop_hold)
+    }
+
     pub(crate) fn projected_listen(&self, now: Instant) -> Option<Instant> {
         let window = now.checked_add(self.tools.as_ref()?.listen)?;
         Some(self.granted.map_or(window, |grant| window.max(grant)))
@@ -368,7 +372,7 @@ impl Run {
         match timer {
             SessionTimer::Listen => idle.is_some_and(|idle| now >= due && due <= idle),
             SessionTimer::Response => now >= due && (due >= self.response_due || self.quiet_due() == Some(due)),
-            SessionTimer::RunCeiling => self.ceiling.is_some_and(|cap| now >= due && due >= cap),
+            SessionTimer::RunCeiling => self.effective_ceiling().is_some_and(|cap| now >= due && due >= cap),
             SessionTimer::Playback => self
                 .playback
                 .played_due
