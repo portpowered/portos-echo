@@ -33,6 +33,16 @@ pub(super) async fn isolated(case: &str, run: impl Future<Output = ()>) {
     assert!(status.success(), "isolated {case}: {status}");
 }
 
+/// A hard link, not a copy: four cases copying the debug bridge (about 780 MB) at once on a loaded
+/// runner queued behind the disk's writeback, past nextest's timeout before the role started.
+fn stage_bridge(alias: &Path) {
+    match fs::hard_link(BRIDGE, alias) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => fs::copy(BRIDGE, alias).map(drop),
+        linked => linked,
+    }
+    .unwrap();
+}
+
 pub(super) struct Fixture {
     root: tempfile::TempDir,
     pub(super) socket: PathBuf,
@@ -44,7 +54,7 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
-        fs::copy(BRIDGE, dir.join("hassmic")).unwrap();
+        stage_bridge(&dir.join("hassmic"));
         fs::write(dir.join("cap"), SAMPLE.repeat(400)).unwrap();
         fs::write(dir.join("addrs"), "127.0.0.1\n").unwrap();
         fs::create_dir(dir.join("state")).unwrap();
