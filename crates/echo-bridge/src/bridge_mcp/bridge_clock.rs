@@ -27,7 +27,6 @@ use serde_json::{Value, json};
 use std::{
     future::Future,
     io::{Read, Write},
-    task::Poll,
     time::{Duration, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -133,8 +132,8 @@ async fn finish(
     control: Result<(), Error>,
     context: &receipt::Context,
 ) -> Result<(), Error> {
-    // No more clock controls can arrive. The always-ready driver prevents
-    // paused time from auto-advancing, so teardown deadlines need real time.
+    // No more clock controls can arrive. The held driver prevents paused time
+    // from auto-advancing, so teardown deadlines need real time.
     // Scenario deadlines (a shown face) end with scenario time, before it resumes.
     context.end();
     tokio::time::resume();
@@ -143,16 +142,20 @@ async fn finish(
     control.and(result)
 }
 
+/// Runs `future` with paused time moving only on explicit controls. While a
+/// blocking task is in flight the current-thread runtime never auto-advances
+/// paused time, so one held blocking task pins the clock and the runtime still
+/// parks on its I/O and wakers, instead of a driver that is always ready and
+/// keeps a core busy.
 async fn drive<F: Future>(future: F) -> F::Output {
-    tokio::pin!(future);
-    std::future::poll_fn(|cx| match future.as_mut().poll(cx) {
-        Poll::Ready(output) => Poll::Ready(output),
-        Poll::Pending => {
-            cx.waker().wake_by_ref();
-            Poll::Pending
-        }
-    })
-    .await
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let pin = tokio::task::spawn_blocking(move || {
+        let _ = released.recv();
+    });
+    let output = future.await;
+    drop(release);
+    let _ = pin.await;
+    output
 }
 
 async fn advance(milliseconds: u64) -> Result<(), Error> {
