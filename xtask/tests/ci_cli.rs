@@ -228,6 +228,10 @@ mod tests {
             "lanes.toml",
             "[[crate]]\nname = 'echo-fixture'\npath = 'echo-fixture'\nkind = 'bin'\n",
         );
+        session.write("crate-budgets.toml", "[lines]
+src = 100
+tests = 100
+");
         session.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         for command in ["lint-deps", "lint-rules", "lint-shape"] {
             let (code, text) = session.run(&[command]);
