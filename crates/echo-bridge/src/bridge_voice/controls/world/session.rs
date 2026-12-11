@@ -344,8 +344,8 @@ impl SessionPort {
         self.dispatch(SessionChange::Cut);
     }
 
-    pub(crate) fn cut_settled(&self) {
-        self.dispatch(SessionChange::CutSettled);
+    pub(crate) fn cut_settled(&self, receipt_owed: bool) {
+        self.dispatch(SessionChange::CutSettled { receipt_owed });
     }
 
     pub(crate) fn cut_played(&self) {

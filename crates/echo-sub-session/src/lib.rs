@@ -11,6 +11,9 @@ mod dispatch;
 mod run;
 mod turn;
 mod wait;
+
+#[cfg(test)]
+mod receipt_tests;
 pub use barge::{BARGE_QUIET, BARGE_WINDOW};
 use run::Run;
 pub use wait::{HANDBACK_GRACE, QUIET_HANDBACK_GRACE};
@@ -360,7 +363,7 @@ impl Run {
             SessionChange::ConfigureTools { listen, max } => self.configure_tools(listen, max, now),
             SessionChange::RenewIdle => self.renew_idle(idle, now),
             SessionChange::Cut => self.cut(),
-            SessionChange::CutSettled => self.cut_settled(),
+            SessionChange::CutSettled { receipt_owed } => self.cut_settled(receipt_owed),
             SessionChange::CutPlayed => self.cut_played(),
             SessionChange::Playback(playback) => {
                 self.playback = playback;

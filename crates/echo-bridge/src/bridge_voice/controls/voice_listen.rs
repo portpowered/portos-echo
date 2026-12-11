@@ -1,5 +1,5 @@
 //! Keep capture and the run owned while a settled reply waits for activity.
-use super::{Error, Event, MediaEvent, Notice, Options, Source, VoicePort};
+use super::{Error, Event, GenerationOutcome, MediaEvent, Notice, Options, Source, VoicePort};
 use crate::bridge_speaker::Speaker;
 use echo_core_api::{ReplyFrame, SessionOutcome, SessionTurnEvent, SessionWait};
 use echo_link::{EchoLink, LinkEvent, LinkEvents, ReplySink};
@@ -70,7 +70,7 @@ async fn reply_loop<L: EchoLink>(
     let mut previous = super::Stats::default();
     tokio::pin!(cancelled);
     loop {
-        let result = super::generation(
+        let outcome = super::generation(
             client,
             (events, microphone),
             port,
@@ -79,17 +79,18 @@ async fn reply_loop<L: EchoLink>(
             cancelled.as_mut(),
             observe,
         )
-        .await;
-        if result == Err(Error::Control) && source.controller.cutting() {
+        .await?;
+        if let GenerationOutcome::Cut { receipt_owed } = outcome {
+            if !source.controller.cutting() {
+                return Err(Error::Control);
+            }
             // An applied end cut the reply: it settles and the run closes.
-            let ending = source.controller.ending();
-            if !settle_cut(source, options.listen_timeout.is_some() || ending, observe)? {
+            let followup = options.listen_timeout.is_some() || source.controller.ending();
+            if !settle_cut(source, receipt_owed, followup, observe)? {
                 generation_options.response_deadline = source.controller.replacement_deadline()?;
                 source.controller.set_response_due(generation_options.response_deadline);
                 continue;
             }
-        } else {
-            result?;
         }
         if source.controller.follow_up() == echo_core_api::FollowUp::Unanswered {
             break;
@@ -131,10 +132,11 @@ async fn flush_end(port: &mut impl VoicePort) -> Result<(), Error> {
 
 fn settle_cut(
     source: &mut Source,
+    receipt_owed: bool,
     followup: bool,
     observe: &mut impl FnMut(Notice) -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    source.controller.cut_settled();
+    source.controller.cut_settled(receipt_owed);
     observe(Notice::ReplyPaused)?;
     if followup {
         // The cut reply settles with no playback left open, even if the

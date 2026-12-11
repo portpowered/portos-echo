@@ -273,7 +273,7 @@ mod tests {
         tokio::time::advance(Duration::from_secs(9)).await;
         controller.reply_started();
         controller.cut();
-        controller.cut_settled();
+        controller.cut_settled(false);
         let deadline = controller.replacement_deadline().unwrap();
         assert_eq!(deadline, start + Duration::from_secs(19));
         tokio::time::sleep_until(deadline).await;
@@ -356,7 +356,7 @@ mod tests {
         controller.reply_started();
         controller.cut();
         assert!(!controller.accepts_audio());
-        controller.cut_settled();
+        controller.cut_settled(true);
         assert!(controller.retired());
         assert!(!controller.accepts_audio());
         controller.reply_started();
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(controller.played(true), Ok(true));
         controller.cut();
         assert!(!controller.complete(true, true));
-        controller.cut_settled();
+        controller.cut_settled(true);
         assert_eq!(controller.pending_cut_receipts(), 0);
         assert!(!controller.has_played());
         controller.reply_started();
@@ -393,7 +393,7 @@ mod tests {
         assert!(controller.speaking());
         controller.cut();
         assert!(!controller.speaking());
-        controller.cut_settled();
+        controller.cut_settled(false);
         assert!(!controller.speaking());
         controller.reply_started();
         assert!(controller.speaking());

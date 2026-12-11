@@ -181,9 +181,9 @@ impl Run {
         self.turn.stale = true;
     }
 
-    pub(crate) fn cut_settled(&mut self) {
+    pub(crate) fn cut_settled(&mut self, receipt_owed: bool) {
         self.state = Phase::Retired;
-        self.cut_receipts += usize::from(!self.has_played());
+        self.cut_receipts += usize::from(receipt_owed && !self.has_played());
         self.receipt = match self.receipt {
             Receipt::Retired { .. } => Receipt::Retired { acknowledged: false },
             _ => Receipt::Waiting,

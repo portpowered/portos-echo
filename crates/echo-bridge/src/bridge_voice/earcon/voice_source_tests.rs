@@ -439,7 +439,7 @@ async fn reply_is_not_held_by_a_question_transcribed_after_its_first_audio() {
     assert_eq!((quality.cuts, quality.holds), (1, 1));
     // The turn that cut it is the next reply's question: the rest of its
     // transcript holds nothing, and the turn after it does.
-    source.controller.cut_settled();
+    source.controller.cut_settled(false);
     source.resume_reply(false).unwrap();
     answering(&mut source, &port).await;
     source.heard_user(BargeTrigger::UserTranscript, "Stop.", true);
