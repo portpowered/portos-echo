@@ -29,6 +29,8 @@ COMMIT = 'a' * 40
 CARGO_ARGS = ['nextest', 'run', '--workspace', '--tests', '--benches', '--examples', '--locked',
               '--config-file', '.github/nextest.toml', '--profile', 'ci', '--partition', 'count:2/4',
               '--no-tests=pass']
+# test-unit-rust then checks each crate's unit-test seconds against crate-budgets.toml (ADR 0055).
+BUDGET_ARGS = ['xtask', 'test-budget', 'target/nextest/ci/junit.xml']
 
 
 def http_error(status, retry_after=None):
@@ -443,10 +445,10 @@ class MakeProvisionTests(LoopbackCase):
         result = self.make('test-unit-rust')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(str(self.cache), result.stdout)
-        self.assertEqual(self.cargo_calls.read_text().splitlines(), CARGO_ARGS)
+        self.assertEqual(self.cargo_calls.read_text().splitlines(), CARGO_ARGS + BUDGET_ARGS)
         self.assertEqual(self.server.requests, before)
         print(f'Make cache hit: cold HTTP requests={len(before)}, warm HTTP requests=0, same path; '
-              'test-unit-rust without the cache: Cargo calls=1', flush=True)
+              'test-unit-rust without the cache: Cargo calls=2 (nextest, test-budget)', flush=True)
 
     def test_make_rejects_missing_mismatched_and_corrupt_cache_without_network(self):
         binary = self.provision()

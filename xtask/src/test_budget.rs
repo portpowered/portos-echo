@@ -150,7 +150,7 @@ mod tests {
             &sums(JUNIT).unwrap(),
             &super::caps("[test_seconds]\ndefault = 4\n").unwrap(),
         );
-        assert!(over.is_empty());
+        assert_eq!(over, Vec::<String>::new());
     }
 
     #[test]
