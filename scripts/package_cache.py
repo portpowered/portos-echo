@@ -132,7 +132,10 @@ def match_source_times(target, root):
     A checkout gives every file the current time, newer than any cached build, so Cargo would rebuild every
     workspace crate. Tracked files that are the same as in the recorded commit get one old time; files that
     differ, in a later commit or in the working tree, get the current time, and untracked files keep theirs.
-    Without a record of a commit in this history nothing changes. Returns how many files differ, or None."""
+    A build script's `rerun-if-changed` on a directory also reads the directories' own times, so the
+    directories holding tracked files get the old time too, except the nearest existing directory of each
+    changed or deleted file, which gets the current time. Without a record of a commit in this history
+    nothing changes. Returns how many files differ, or None."""
     record = target / SOURCE_RECORD
     if not record.is_file():
         return None
@@ -141,11 +144,24 @@ def match_source_times(target, root):
     if known.returncode != 0:
         return None
     changed = set(git(root, "diff", "-z", "--name-only", "--no-renames", commit).decode().split("\0")) - {""}
+    directories = set()
     for name in git(root, "ls-files", "-z").decode().split("\0"):
+        if not name:
+            continue
         path = root / name
+        directories.update(path.parents[: len(Path(name).parents) - 1])
         # Cargo reads through links; a tracked link's target is set itself.
-        if name and not path.is_symlink() and path.is_file():
+        if not path.is_symlink() and path.is_file():
             os.utime(path, None if name in changed else (SHARED_TIME, SHARED_TIME))
+    for directory in directories:
+        if directory.is_dir() and not directory.is_symlink():
+            os.utime(directory, (SHARED_TIME, SHARED_TIME))
+    for name in changed:
+        directory = (root / name).parent
+        while not directory.is_dir() and directory != root:
+            directory = directory.parent
+        if directory != root:
+            os.utime(directory)
     return len(changed)
 
 

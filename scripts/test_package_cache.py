@@ -241,6 +241,24 @@ class SourceTimesTests(unittest.TestCase):
         self.assertEqual(times['a'], package_cache.SHARED_TIME)
         self.assertTrue(times['b'] > OLD + 1 and times['c'] > OLD + 1, times)
 
+    def test_directories_get_the_old_time_unless_a_file_in_them_changed(self):
+        for name in ('kept/deep', 'edited', 'emptied'):
+            (self.root / name).mkdir(parents=True)
+        for name in ('kept/deep/x.c', 'edited/y.c', 'emptied/z.c', 'emptied/w.c'):
+            (self.root / name).write_text('1\n')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'directories')
+        package_cache.record_source(self.target, self.root)
+        (self.root / 'edited/y.c').write_text('2\n')
+        (self.root / 'emptied/z.c').unlink()
+        for name in ('kept', 'kept/deep', 'edited', 'emptied'):
+            os.utime(self.root / name, (OLD, OLD + 1))
+        self.assertEqual(package_cache.match_source_times(self.target, self.root), 2)
+        self.assertEqual(mtime(self.root / 'kept'), package_cache.SHARED_TIME)
+        self.assertEqual(mtime(self.root / 'kept/deep'), package_cache.SHARED_TIME)
+        self.assertGreater(mtime(self.root / 'edited'), OLD + 1)
+        self.assertGreater(mtime(self.root / 'emptied'), OLD + 1)
+
     def test_without_a_usable_record_no_time_changes(self):
         before = self.checkout_times()
         self.assertIsNone(package_cache.match_source_times(self.target, self.root))
