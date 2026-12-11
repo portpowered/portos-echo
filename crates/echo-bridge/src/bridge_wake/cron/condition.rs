@@ -2,7 +2,7 @@ use super::{management::bad_arguments, timer_tool::refusal};
 use crate::{bridge_cloud::Cloud, bridge_operator::codex_host::exec_capability};
 use echo_agent_api::ToolResult;
 use echo_codex_embed::{ExecMetadata, FileMetadata};
-use echo_config::BridgeConfig;
+use echo_config::{BridgeConfig, CodexExec};
 use echo_svc_cron::{FileChange, WakeId, WatchSpec};
 use futures_util::future::{AbortHandle, Abortable};
 use rustix::{
@@ -18,7 +18,7 @@ use std::{
     pin::Pin,
     time::Duration,
 };
-use tokio::time::Instant;
+use tokio::{sync::OnceCell, time::Instant};
 
 const FILE_PERIOD: Duration = Duration::from_secs(1);
 const EXEC_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,7 +32,23 @@ const DIRECTORY: OFlags = OFlags::PATH
 pub(super) struct Conditions {
     pub(super) home: Option<PathBuf>,
     pub(super) cloud: Option<Cloud>,
-    pub(super) workspace: Option<ExecMetadata>,
+    pub(super) workspace: Option<ExecWorkspace>,
+}
+
+pub(super) struct ExecWorkspace {
+    config: CodexExec,
+    client: OnceCell<ExecMetadata>,
+}
+
+impl ExecWorkspace {
+    async fn client(&self) -> Result<&ExecMetadata, ToolResult> {
+        self.client
+            .get_or_try_init(|| async {
+                let capability = exec_capability(&self.config).map_err(|_| unavailable())?;
+                ExecMetadata::new(capability).map_err(|_| unavailable())
+            })
+            .await
+    }
 }
 
 pub(super) struct Condition {
@@ -147,10 +163,10 @@ impl Conditions {
         let home = config.home.as_ref().map(|home| home.dir.clone());
         let workspace = home.as_ref().and_then(|home| {
             let exec = config.codex.exec.as_ref()?;
-            if exec.workspace != home.join("workspace") {
-                return None;
-            }
-            ExecMetadata::new(exec_capability(exec).ok()?).ok()
+            (exec.workspace == home.join("workspace")).then(|| ExecWorkspace {
+                config: exec.clone(),
+                client: OnceCell::new(),
+            })
         });
         Self { home, cloud, workspace }
     }
@@ -159,7 +175,13 @@ impl Conditions {
         let probe = match serde_json::from_value(value).map_err(|_| bad_arguments())? {
             Args::File { path, change } => {
                 let home = self.home.as_deref().ok_or_else(unavailable)?;
-                let target = FileTarget::new(home, path, self.workspace.as_ref())?;
+                let mut target = FileTarget::new(home, path)?;
+                if target.relative.starts_with("workspace")
+                    && let Some(workspace) = &self.workspace
+                {
+                    // Boot can start the core before the exec launcher creates the capability.
+                    target.exec = Some(workspace.client().await?.clone());
+                }
                 let previous = target.clone().read().await.map_err(file_error)?;
                 Probe::File {
                     target,
@@ -303,7 +325,7 @@ fn change_name(change: FileChange) -> &'static str {
 }
 
 impl FileTarget {
-    fn new(home: &Path, path: String, workspace: Option<&ExecMetadata>) -> Result<Self, ToolResult> {
+    fn new(home: &Path, path: String) -> Result<Self, ToolResult> {
         let requested = Path::new(&path);
         if path.is_empty() || path.chars().any(char::is_control) {
             return Err(bad_arguments());
@@ -320,12 +342,11 @@ impl FileTarget {
         {
             return Err(outside_roots());
         }
-        let exec = workspace.filter(|_| relative.starts_with("workspace")).cloned();
         Ok(Self {
             home: home.into(),
             relative,
             path,
-            exec,
+            exec: None,
         })
     }
 

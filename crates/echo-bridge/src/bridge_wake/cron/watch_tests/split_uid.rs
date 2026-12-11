@@ -38,14 +38,17 @@ async fn t3_watch_workspace_split_uids() {
     let workspace = home.path().join("workspace");
     let _restore = prepare(home.path(), &workspace);
     let token_file = home.path().join("exec-token");
-    fs::write(&token_file, token()).unwrap();
-    fs::set_permissions(&token_file, fs::Permissions::from_mode(0o600)).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let listen = listener.local_addr().unwrap();
     drop(listener);
     let mut role = launch(listen);
     wait_ready(listen).await;
-    exercise(&config(home.path(), &workspace, &token_file, listen), &workspace).await;
+    exercise(
+        &config(home.path(), &workspace, &token_file, listen),
+        &workspace,
+        &token_file,
+    )
+    .await;
     drop(role.stdin.take());
     assert!(role.wait().await.unwrap().success());
 }
@@ -134,10 +137,16 @@ async fn wait_ready(listen: SocketAddr) {
     .unwrap();
 }
 
-async fn exercise(config: &BridgeConfig, workspace: &Path) {
+async fn exercise(config: &BridgeConfig, workspace: &Path, token_file: &Path) {
     fixture_with(
         |_| Conditions::configured(config, None),
         async |_, timers, voice, port, inbox| {
+            assert_eq!(
+                arm(&timers, &port, &file("ready.txt", "created"), 30).await["error"],
+                "unavailable"
+            );
+            fs::write(token_file, token()).unwrap();
+            fs::set_permissions(token_file, fs::Permissions::from_mode(0o600)).unwrap();
             assert_eq!(
                 arm(&timers, &port, &file("escape/ready.txt", "created"), 30).await["error"],
                 "outside_roots"
