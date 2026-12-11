@@ -186,3 +186,99 @@ test("components: camera_stream_connecting and camera_stream_error on the side c
     for (const line of findings) console.log(line);
     assert.deepEqual(findings, []);
 });
+
+test("image_from_local_media", async (t) => {
+    const page = await openScreen(t, { pack: PACK });
+    const imagePath = "/media/photos/test.jpg";
+    const paired = `http://127.0.0.1:4173${imagePath}?token=render`;
+    const galleryImage =
+        "http://127.0.0.1:4173/media/images/test.jpg?token=render";
+    const jpeg = await readFile(
+        new URL("./fixtures/local-media.jpg", import.meta.url),
+    );
+    await page.route("**/media/*/test.jpg*", (route) =>
+        route.fulfill({
+            status: [paired, galleryImage].includes(route.request().url())
+                ? 200
+                : 401,
+            body: jpeg,
+            contentType: "image/jpeg",
+        }),
+    );
+    await emit(page, { state: "ready", message: "Echo Live ready" });
+    const gear = page.getByRole("button", { name: "Settings", exact: true });
+    await gear.focus();
+    const { createSurface } = componentSurface("Image");
+    const component = createSurface.components.find(
+        (part) => part.component === "Image",
+    );
+    component.description = "Saved camera picture";
+    component.url = { path: "/photo" };
+    createSurface.dataModel = { photo: imagePath };
+    const reading = page.waitForResponse((response) =>
+        response.url().includes(imagePath),
+    );
+    await send(page, { createSurface });
+    const response = await reading;
+    assert.equal(response.url(), paired);
+    assert.equal(response.status(), 200);
+    const picture = page.getByRole("img", { name: "Saved camera picture" });
+    const dimensions = await picture.evaluate(async (image) => {
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight];
+    });
+    assert.deepEqual(dimensions, [320, 180]);
+    assert.equal(
+        await gear.evaluate((button) => document.activeElement === button),
+        true,
+    );
+    await page
+        .locator('.pack-surface[data-placed="side"]:not(.surface-measuring)')
+        .waitFor();
+    await hold(page, PACK.manifest.character.states.idle.clip.webm, 0);
+    await matchReference(
+        "image_from_local_media",
+        await shoot(page, "image_from_local_media"),
+        "a2ui/",
+    );
+
+    await send(page, { deleteSurface: { surfaceId: createSurface.surfaceId } });
+    const gallery = componentSurface("Gallery").createSurface;
+    gallery.components[0].images = [
+        { url: "/media/images/test.jpg" },
+        { url: "https://example.invalid/camera.jpg?size=320" },
+        { url: "/media/photos/missing.jpg" },
+    ];
+    const requests = gallery.components[0].images.map(({ url }) =>
+        page.waitForRequest((request) => request.url().includes(url)),
+    );
+    await send(page, { createSurface: gallery });
+    const observed = await Promise.all(requests);
+    assert.deepEqual(
+        observed.map((request) => request.url()),
+        [
+            galleryImage,
+            "https://example.invalid/camera.jpg?size=320",
+            "http://127.0.0.1:4173/media/photos/missing.jpg?token=render",
+        ],
+    );
+    assert.equal(observed[1].headers().referer, undefined);
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    await next.focus();
+    await page.keyboard.press("Enter");
+    await page.getByText("2 of 3", { exact: true }).waitFor();
+    await page.keyboard.press("Enter");
+    assert.equal(
+        await page.locator(".echo-gallery-count").textContent(),
+        "3 of 3",
+    );
+    assert.equal(
+        await page
+            .locator(".echo-gallery-image:not([hidden])")
+            .evaluate(async (image) => {
+                await image.decode().catch(() => {});
+                return image.naturalWidth;
+            }),
+        0,
+    );
+});

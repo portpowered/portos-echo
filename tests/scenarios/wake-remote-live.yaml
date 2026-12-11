@@ -1,0 +1,16 @@
+id: wake-remote-live
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - press: wake
+  - say: "What time is it?"
+  - endpoint: start-session
+  - expect_trace:
+      - run.started
+      - "reply.played {outcome: played, count: 2}"
+  - expect_trace:
+      - "wake.delivered {origin: portos, via: inject}"
+  - expect_speech_contains: [Wake marker]
+budgets: {}
+negative: []

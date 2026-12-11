@@ -4,6 +4,7 @@ mod camera_stream;
 #[path = "caption/screen_caption.rs"]
 mod caption;
 mod emotes;
+pub mod media;
 mod packs;
 mod screen_assets;
 mod screen_core;
@@ -79,6 +80,7 @@ pub struct ScreenServer {
     tasks: Vec<JoinHandle<()>>,
     downloads_started: bool,
     pack_files: Arc<packs::Files>,
+    media: Arc<std::sync::OnceLock<media::Providers>>,
     camera: Option<Camera>,
     emotes: emotes::Shelf,
 }
@@ -90,6 +92,12 @@ pub struct PackInstallResult {
 }
 
 impl ScreenServer {
+    /// Install the runtime's read-only media providers once.
+    #[must_use]
+    pub fn set_media(&self, providers: media::Providers) -> bool {
+        self.media.set(providers).is_ok()
+    }
+
     /// The camera exchange owned by this listener, if explicitly enabled.
     #[must_use]
     pub fn camera(&self) -> Option<Camera> {
@@ -321,8 +329,17 @@ pub async fn serve_with_wifi(
     serve_with_camera_streams(bind, pairing_token, states, settings, enable_camera, wifi, None).await
 }
 
-/// Start the screen; with `camera_streams`, the page's `/camera-stream/...`
-/// routes answer through it, and without, they answer 404.
+fn admit(bind: SocketAddr, pairing_token: &Secret<String>) -> Result<(), ScreenServerError> {
+    if !bind.ip().is_loopback() {
+        return Err(ScreenServerError::InvalidBind);
+    }
+    if pairing_token.expose().is_empty() {
+        return Err(ScreenServerError::InvalidToken);
+    }
+    Ok(())
+}
+
+/// Start the screen; `camera_streams` answers the page's `/camera-stream/...` routes (404 without).
 ///
 /// # Errors
 /// Returns the same fixed input/bind diagnostics as `serve`.
@@ -335,12 +352,7 @@ pub async fn serve_with_camera_streams(
     wifi: Option<WifiRelay>,
     camera_streams: Option<Arc<dyn CameraStreams>>,
 ) -> Result<ScreenServer, ScreenServerError> {
-    if !bind.ip().is_loopback() {
-        return Err(ScreenServerError::InvalidBind);
-    }
-    if pairing_token.expose().is_empty() {
-        return Err(ScreenServerError::InvalidToken);
-    }
+    admit(bind, &pairing_token)?;
     let core = Arc::new(Mutex::new(Core::new(&pairing_token)));
     drop(pairing_token);
     let listener = TcpListener::bind(bind).await.map_err(|_| ScreenServerError::Bind)?;
@@ -351,6 +363,7 @@ pub async fn serve_with_camera_streams(
     let (stop, stop_rx) = watch::channel(false);
     let (drain, drain_rx) = watch::channel(None);
     let pack_files = Arc::new(packs::Files::default());
+    let media = Arc::new(std::sync::OnceLock::new());
     let camera = enable_camera.then(Camera::default);
     let emotes = emotes::Shelf::default();
     if let Some(host) = &settings {
@@ -371,6 +384,7 @@ pub async fn serve_with_camera_streams(
         camera_streams,
         wifi,
         emotes: emotes.clone(),
+        media: media.clone(),
     });
     let listener_task = tokio::spawn(screen_listener::run(listener, app, stop_rx, drain_rx));
     let (publication_requests, requests) = mpsc::channel(32);
@@ -388,6 +402,7 @@ pub async fn serve_with_camera_streams(
         tasks: vec![state_task],
         downloads_started: false,
         pack_files,
+        media,
         camera,
         emotes,
     })
@@ -425,6 +440,7 @@ mod tests {
                 tasks: vec![],
                 downloads_started: false,
                 pack_files: Arc::default(),
+                media: Arc::default(),
                 camera: None,
                 emotes: emotes::Shelf::default(),
             },

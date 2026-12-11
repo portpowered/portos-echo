@@ -129,7 +129,7 @@ pub struct Call<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> {
     interrupt: Option<(RequestId, Instant, bool)>,
     interrupted: Option<TurnInterrupt>,
     /// A screen action's appended text whose reply `next` still reads.
-    queued_text: Option<(RequestId, Instant)>,
+    queued_text: Option<call_text::QueuedText>,
     /// The connections owner's request and awaited login (`call_text/owned.rs`).
     owned: call_text::Owned,
     handoffs: std::collections::HashSet<String>,
@@ -459,7 +459,7 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'a, R, W> {
         self.early.clear();
         let interrupt = self.interrupt.take().map(|(id, ..)| id);
         let owned = self.owned.request.take().map(|(id, _)| id);
-        for id in [interrupt, self.queued_text.take().map(|(id, _)| id), owned]
+        for id in [interrupt, self.queued_text.take().map(|text| text.id.clone()), owned]
             .into_iter()
             .flatten()
         {

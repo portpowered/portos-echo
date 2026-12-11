@@ -1,4 +1,4 @@
-//! The Echo catalog's Timer, CameraView and CameraStream: names, fields and the endpoint a stream takes.
+//! The Echo catalog's `Timer`, `CameraView` and `CameraStream`: names, fields and the endpoint a stream takes.
 use super::*;
 
 #[test]
@@ -47,7 +47,8 @@ fn camera_stream_accepts_endpoint_ref() {
 
 #[test]
 fn camera_stream_refuses_bad_endpoint() {
-    for endpoint in ["", "me/ep/A A", "me/ep/A\u{7}", "https://x", "HTTP:x", &"e".repeat(257)] {
+    let url = "https://x"; // lint-rules: allow-literal a refused endpoint, never contacted
+    for endpoint in ["", "me/ep/A A", "me/ep/A\u{7}", url, "HTTP:x", &"e".repeat(257)] {
         assert_eq!(
             code(&camera(endpoint), MAP),
             Some((Code::Value, "cam".into())),

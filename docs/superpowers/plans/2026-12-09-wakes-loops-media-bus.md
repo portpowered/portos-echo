@@ -818,8 +818,28 @@ flowchart TD
     bridge calls `save_image`. It then appends a developer note to the runner turn: `Edited image saved:
     <home>/media/images/<name>, show it with Image url /media/images/<name>`.
   - A `savedPath` outside `codex_home` is ignored and traced `media.saved {outcome: refused}`.
-  - The prompt line: "To edit a photo, call image_gen with `referenced_image_paths` set to the photo's `path`; then
-    show the saved image with `screen_render`."
+  - The prompt line: "To edit a photo you just took, call image_gen with `num_last_images_to_include: 1` and no
+    `referenced_image_paths`, straight after the snapshot; then show the saved image with `screen_render`."
+
+**Amended 2026-12-11 (coordinator), after two plan failures:** the edit is pathless.
+
+- **Why:** the pinned Codex reads `referenced_image_paths` through the thread's filesystem environment
+  (`ext/image-generation/src/tool.rs` `request_for_call_args`). With exec off, the embedded runner has no
+  filesystem environment. With exec on, that environment runs as the shell UID, which cannot read the
+  core-owned 0600 photo. Widening either would breach ADR 0049.
+- **What works instead:** `num_last_images_to_include` (1..=5, no paths) takes the images from history
+  (`recent_images`). That includes image content in `FunctionCallOutput` / `CustomToolCallOutput` items, so no
+  file read is needed.
+- **The snapshot already returns the photo:** Task 10's own snapshot (`bridge_endpoint/snapshot/own.rs`
+  `answer`) returns it to the runner as image content, besides saving `<home>/media/photos/<name>`.
+  - First check, in the journey test, that the snapshot's image reaches the runner's history as an output image
+    item.
+  - If it reaches history only as a path or text, make the snapshot tool output carry the image as well, at the
+    size the vision path already uses. Do not add a file reader.
+- **Unchanged:** private media permissions. Exec stays off for this, and nothing new reads `<home>/media`.
+- **The acceptance proves the read:** the scripted completion must check, on the loopback image backend's side,
+  that the imagegen request is an **Edit** with exactly one input image. Its bytes or data URL equal the
+  snapshot's, and no request field names a path. Add the test `edit_uses_last_snapshot_image_without_paths`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `thread_tools_include_image_gen`: the journey's `thread/start` tool list contains `image_gen` under ChatGPT

@@ -5,6 +5,7 @@
 // page, which reports `echo.gallery` so the bridge keeps the data model.
 import { A2uiLitElement } from "@a2ui/lit";
 import { html, nothing } from "lit";
+import { imageUrl } from "./basic/image";
 
 export interface GalleryImage {
     url: string;
@@ -105,7 +106,8 @@ export class EchoGallery extends A2uiLitElement {
                 (image, index) =>
                     html`<img
                         class="echo-gallery-image"
-                        src=${image.url}
+                        src=${imageUrl(image.url)}
+                        referrerpolicy="no-referrer"
                         alt=${image.caption ?? ""}
                         draggable="false"
                         style="object-fit: ${fit}"

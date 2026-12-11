@@ -7,7 +7,11 @@
 //! to Port OS unchanged. The frame is never traced: only its size and outcome.
 use super::Camera;
 use crate::bridge_trace::Trace;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use crate::media::{MediaFiles, MediaPath};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use echo_agent_api::ToolResult;
 use echo_contracts::endpoint::{CAPABILITY_PREFIX, GetSnapshot, SnapshotReply, VERSION};
 use serde_json::{Value, json};
@@ -50,6 +54,7 @@ const STREAMED_FRESH: Duration = Duration::from_secs(2);
 pub(crate) struct OwnCamera {
     camera: Camera,
     endpoint: watch::Receiver<Option<String>>,
+    media: Option<MediaFiles>,
     /// The call's camera view settings, only while it may stream.
     vision: Option<echo_config::VisionConfig>,
 }
@@ -59,8 +64,14 @@ impl OwnCamera {
         Self {
             camera,
             endpoint,
+            media: None,
             vision: None,
         }
+    }
+
+    pub(crate) fn with_media(mut self, media: MediaFiles) -> Self {
+        self.media = Some(media);
+        self
     }
 
     /// Stream the camera into the realtime call when `[vision] stream` is on
@@ -133,7 +144,7 @@ impl OwnCamera {
     /// `STREAMED_FRESH` old, answers the agent's own snapshot at once instead
     /// of a still capture, as long as the shutter is still open. The frame is
     /// never traced: only its size and age.
-    fn streamed(&self, target: &str, payload: &Value, trace: Option<&Trace>) -> Option<ToolResult> {
+    fn streamed(&self, payload: &Value, trace: Option<&Trace>) -> Option<(SnapshotReply, i64)> {
         let (frame, age) = self.camera.streamed.fresh(STREAMED_FRESH)?;
         let source = self.camera.source.as_ref()?;
         let request = payload.is_object() && serde_json::from_value::<GetSnapshot>(payload.clone()).is_ok();
@@ -154,13 +165,13 @@ impl OwnCamera {
                 "seq": frame.seq, "age_ms": age_ms});
             let _ = trace.clone().record("endpoint.snapshot_streamed", None, fields);
         }
-        Some(answer(target, &snapshot, sampled_at_ms))
+        Some((snapshot, sampled_at_ms))
     }
 
     /// Capture under the endpoint camera's rules and answer as Port OS would.
     pub(crate) async fn serve(&self, target: &str, payload: Value, trace: Option<&Trace>) -> ToolResult {
-        if let Some(streamed) = self.streamed(target, &payload, trace) {
-            return streamed;
+        if let Some((snapshot, sampled_at_ms)) = self.streamed(&payload, trace) {
+            return self.answer(target, snapshot, sampled_at_ms, trace).await;
         }
         let received = Instant::now();
         let captured = self
@@ -183,9 +194,49 @@ impl OwnCamera {
             );
         }
         match captured {
-            Ok((snapshot, sampled_at_ms)) => answer(target, &snapshot, sampled_at_ms),
+            Ok((snapshot, sampled_at_ms)) => self.answer(target, snapshot, sampled_at_ms, trace).await,
             Err(reply) => refused(reply.code()),
         }
+    }
+
+    async fn answer(
+        &self,
+        target: &str,
+        snapshot: SnapshotReply,
+        sampled_at_ms: i64,
+        trace: Option<&Trace>,
+    ) -> ToolResult {
+        let time = u64::try_from(sampled_at_ms)
+            .ok()
+            .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
+            .and_then(|at| Some((at, crate::bridge_voice::endpoint_timestamp(at).ok()?)));
+        let Some((at, time_of_sample)) = time else {
+            return refused("CAMERA_ERROR");
+        };
+        let (snapshot, saved) = if let Some(media) = self.media.clone() {
+            let result = tokio::task::spawn_blocking(move || {
+                let jpeg = STANDARD.decode(&snapshot.data).ok()?;
+                let saved = media.save_photo(&jpeg, at).ok()?;
+                Some((snapshot, saved))
+            })
+            .await;
+            let Ok(Some((snapshot, saved))) = result else {
+                return refused("CAMERA_ERROR");
+            };
+            super::super::note(trace, "media.saved", json!({"kind":"photo"}));
+            (snapshot, Some(saved))
+        } else {
+            (snapshot, None)
+        };
+        answer(target, &snapshot, &time_of_sample, saved.as_ref())
+    }
+}
+
+impl echo_screen_server::media::LatestFrame for OwnCamera {
+    fn latest(&self) -> Option<Vec<u8>> {
+        let frame = self.camera.streamed.newest(STREAMED_FRESH)?;
+        let source = self.camera.source.as_ref()?;
+        (source.shutter_now() == super::Shutter::Open).then(|| frame.jpeg.clone())
     }
 }
 
@@ -251,19 +302,17 @@ fn decoded(base64: &str) -> usize {
 }
 
 /// The body Port OS relays for a snapshot, with the image moved to its own block.
-fn answer(target: &str, snapshot: &SnapshotReply, sampled_at_ms: i64) -> ToolResult {
-    let time = u64::try_from(sampled_at_ms)
-        .ok()
-        .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
-        .and_then(|at| crate::bridge_voice::endpoint_timestamp(at).ok());
-    let Some(time_of_sample) = time else {
-        return refused("CAMERA_ERROR");
-    };
+fn answer(target: &str, snapshot: &SnapshotReply, time_of_sample: &str, saved: Option<&MediaPath>) -> ToolResult {
     let image = json!({"mimeType":"image/jpeg","byteLength":decoded(&snapshot.data),
         "width":snapshot.width,"height":snapshot.height});
+    let mut receipt = json!({"image":image,"timeOfSample":time_of_sample});
+    if let Some(saved) = saved {
+        receipt["path"] = json!(saved.file);
+        receipt["url"] = json!(saved.url);
+    }
     let body = json!({"status":"SUCCEEDED","results":[{"targetId":target,"status":"SUCCEEDED","message":{
         "header":{"namespace":format!("{CAPABILITY_PREFIX}{INTERFACE}"),"version":VERSION,"name":"get-snapshot-response"},
-        "body":{"image":image,"timeOfSample":time_of_sample}}}]});
+        "body":receipt}}]});
     ToolResult {
         content: json!([{"type":"text","text":body.to_string()},
             {"type":"image","data":snapshot.data,"mimeType":"image/jpeg"}]),

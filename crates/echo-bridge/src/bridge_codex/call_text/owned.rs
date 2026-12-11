@@ -22,7 +22,7 @@ pub(in crate::bridge_codex) struct Owned {
 }
 
 enum Read {
-    Message(Result<Message, RpcError>),
+    Message(Result<Result<Message, RpcError>, Box<Event>>),
     Reply(Result<Value, RpcError>),
 }
 
@@ -39,17 +39,17 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// The next message, or the owner's reply as an event.
     pub(in crate::bridge_codex) async fn next_owned(&mut self) -> Result<Result<Message, RpcError>, Box<Event>> {
         let Some((id, deadline)) = self.owned.request.clone() else {
-            return Ok(if self.queued_text.is_some() || self.agent_first.pending().is_some() {
+            return if self.queued_text.is_some() || self.agent_first.pending().is_some() {
                 Box::pin(self.next_message()).await
             } else {
-                self.io.next_event().await
-            });
+                Ok(self.io.next_event().await)
+            };
         };
         // A queued text's own deadline is checked whenever its read is polled.
         let wake = self
             .queued_text
             .as_ref()
-            .map_or(deadline, |(_, queued)| deadline.min(*queued));
+            .map_or(deadline, |queued| deadline.min(queued.deadline));
         let read = tokio::select! {
             biased;
             read = std::future::poll_fn(|cx| {
@@ -61,7 +61,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             () = tokio::time::sleep_until(wake) => None,
         };
         match read {
-            Some(Read::Message(message)) => Ok(message),
+            Some(Read::Message(message)) => message,
             Some(Read::Reply(reply)) => {
                 self.io.cancel(&id);
                 self.owned.request = None;
@@ -72,7 +72,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
                 self.owned.request = None;
                 Err(Box::new(Event::ConnectionReply(Err(Error::Deadline))))
             }
-            None => Ok(Box::pin(self.next_message()).await),
+            None => Box::pin(self.next_message()).await,
         }
     }
 

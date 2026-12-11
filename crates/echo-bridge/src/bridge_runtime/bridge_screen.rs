@@ -44,6 +44,20 @@ impl Screen {
         self.server.as_ref().map(|server| server.bound_addr)
     }
 
+    pub(crate) fn set_media(
+        &self,
+        home: Option<&echo_config::BridgeConfig>,
+        camera: Option<crate::bridge_endpoint::OwnCamera>,
+    ) {
+        if let Some(server) = &self.server {
+            let files = home.and_then(|config| config.home.as_ref()).map(|home| {
+                Arc::new(crate::media::MediaFiles::new(&home.dir)) as Arc<dyn echo_screen_server::media::MediaReader>
+            });
+            let camera = camera.map(|camera| Arc::new(camera) as Arc<dyn echo_screen_server::media::LatestFrame>);
+            let _ = server.set_media(echo_screen_server::media::Providers { files, camera });
+        }
+    }
+
     /// Which emotes the served screen's active pack draws; none without a screen.
     pub(crate) fn emote_art(&self) -> Option<echo_screen_server::EmoteArt> {
         Some(self.server.as_ref()?.emotes())

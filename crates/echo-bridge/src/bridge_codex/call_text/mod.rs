@@ -1,10 +1,13 @@
 //! Bounded appendText operations on the existing call and event owner.
 mod agent_first;
 mod owned;
+mod wake;
 pub(super) use agent_first::{AgentFirst, renewal, setup_observer};
 pub(super) use owned::Owned;
 
-use super::{Call, Error, Phase, rpc_error};
+use super::{Call, Error, Phase, RpcIo, rpc_error};
+use crate::bridge_wake::{PendingWake, Settlement};
+use echo_codex::codex_protocol::RequestId;
 use echo_codex::{codex_protocol::Message, codex_rpc::RpcError};
 use serde_json::json;
 use std::{future::Future, task::Poll};
@@ -50,30 +53,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
 
     pub(super) async fn realtime_text_turn(&mut self, events: &dyn echo_media::EventChannel) -> Result<(), Error> {
         let text = self.first_text.clone().ok_or(Error::Input)?;
-        let chars = text.chars().count();
-        let item = json!({"type": "conversation.item.create", "item": {"type": "message", "role": "user",
-            "content": [{"type": "input_text", "text": text}]}});
-        let sends = [
-            (item, "call.text_sent", json!({"chars": chars, "via": "data_channel"})),
-            (
-                json!({"type": "response.create"}),
-                "call.response_requested",
-                json!({"via": "data_channel"}),
-            ),
-        ];
-        for (event, row, fields) in sends {
-            if !events
-                .send_event(event.to_string())
-                .await
-                .map_err(|_| Error::Unavailable)?
-            {
-                return Err(Error::Unavailable);
-            }
-            self.note_turn(row, fields)?;
-            if self.text_reply == TextReply::Hold {
-                self.text_reply = TextReply::Held;
-                return Ok(());
-            }
+        let speak = self.text_reply != TextReply::Hold;
+        self.realtime_text(events, &text, speak).await?;
+        if !speak {
+            self.text_reply = TextReply::Held;
         }
         Ok(())
     }
@@ -91,15 +74,26 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
         deadline: Instant,
         cancelled: impl Future<Output = ()>,
     ) -> Result<(), Error> {
+        let params = json!({"threadId":self.thread, "role":role, "text":text});
+        self.append_request("thread/realtime/appendText", params, deadline, cancelled)
+            .await
+    }
+
+    async fn append_request(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        deadline: Instant,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<(), Error> {
         tokio::pin!(cancelled);
         if self.phase != Phase::Active {
             return Err(Error::Unavailable);
         }
-        let params = json!({"threadId":self.thread, "role":role, "text":text});
-        let id = self
-            .io
-            .begin_request("thread/realtime/appendText", &params)
-            .map_err(rpc_error)?;
+        if Instant::now() >= deadline {
+            return Err(Error::Deadline);
+        }
+        let id = self.io.begin_request(method, &params).map_err(rpc_error)?;
         let mut replied = false;
         let result = tokio::select! {
             biased;
@@ -176,10 +170,30 @@ enum Read {
     Late,
 }
 
+pub(super) struct QueuedText {
+    pub(super) id: RequestId,
+    deadline: Instant,
+    screen: Option<PendingWake>,
+}
+
+impl QueuedText {
+    fn settle(&mut self, outcome: Settlement) {
+        if let Some(screen) = self.screen.take() {
+            screen.settle(outcome);
+        }
+    }
+}
+
+impl Drop for QueuedText {
+    fn drop(&mut self) {
+        self.settle(Settlement::Cancelled);
+    }
+}
+
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
     /// Queue one user text without awaiting it: `next` reads its reply with
     /// the call's events, so a cancelled poll keeps both.
-    pub(super) fn queue_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
+    fn queue_text(&mut self, text: &str, deadline: Instant) -> Result<&mut QueuedText, Error> {
         if self.phase != Phase::Active || self.queued_text.is_some() {
             return Err(Error::Unavailable);
         }
@@ -191,13 +205,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             .io
             .begin_request("thread/realtime/appendText", &params)
             .map_err(rpc_error)?;
-        self.queued_text = Some((id, deadline));
-        Ok(())
+        Ok(self.queued_text.insert(QueuedText {
+            id,
+            deadline,
+            screen: None,
+        }))
     }
 
     /// The next event. A queued text's reply is read alongside; a refusal or
     /// a missed reply drops the text and keeps the call, a transport error ends it.
-    pub(super) async fn next_message(&mut self) -> Result<Message, RpcError> {
+    async fn next_message(&mut self) -> Result<Result<Message, RpcError>, Box<super::Event>> {
         if let Some(id) = self.agent_first.pending() {
             let read = std::future::poll_fn(|cx| {
                 if let Poll::Ready(message) = std::pin::pin!(self.io.next_event()).poll(cx) {
@@ -207,35 +224,53 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Call<'_, R, W> {
             })
             .await;
             match read {
-                Read::Reply(reply) => self.agent_reply(reply)?,
-                Read::Event(message) => return message,
+                Read::Reply(reply) => {
+                    if let Err(error) = self.agent_reply(reply) {
+                        return Ok(Err(error));
+                    }
+                }
+                Read::Event(message) => return Ok(message),
                 Read::Late => {}
             }
         }
-        if let Some((id, deadline)) = self.queued_text.clone() {
-            let read = tokio::select! {
-                biased;
-                read = std::future::poll_fn(|cx| {
-                    if let Poll::Ready(message) = std::pin::pin!(self.io.next_event()).poll(cx) {
-                        return Poll::Ready(Read::Event(message));
-                    }
-                    std::pin::pin!(self.io.wait_reply(&id)).poll(cx).map(Read::Reply)
-                }) => read,
-                () = tokio::time::sleep_until(deadline) => Read::Late,
-            };
-            match read {
-                Read::Event(message) => return message,
-                Read::Reply(Err(error)) if !matches!(error, RpcError::Remote(_)) => {
-                    self.queued_text = None;
-                    return Err(error);
-                }
-                Read::Reply(_) | Read::Late => {
-                    self.io.cancel(&id);
-                    self.queued_text = None;
+        if let Some(text) = &self.queued_text {
+            let read = read_text(self.io, &text.id, text.deadline).await;
+            if let Read::Event(message) = read {
+                return Ok(message);
+            }
+            if let Some(mut text) = self.queued_text.take() {
+                self.io.cancel(&text.id);
+                match read {
+                    Read::Reply(Ok(_)) => text.settle(Settlement::Delivered),
+                    _ => text.settle(Settlement::Failed),
                 }
             }
+            if let Read::Reply(Err(error)) = read
+                && !matches!(error, RpcError::Remote(_))
+            {
+                return Ok(Err(error));
+            }
+            // Admit the next queued screen text even if IO is otherwise idle.
+            return Err(Box::new(super::Event::Other));
         }
-        self.io.next_event().await
+        Ok(self.io.next_event().await)
+    }
+}
+
+async fn read_text<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    io: &mut RpcIo<R, W>,
+    id: &RequestId,
+    deadline: Instant,
+) -> Read {
+    tokio::select! {
+        biased;
+        read = std::future::poll_fn(|cx| {
+            if let Poll::Ready(message) = std::pin::pin!(io.next_event()).poll(cx) {
+                return Poll::Ready(Read::Event(message));
+            }
+            std::pin::pin!(io.wait_reply(id)).poll(cx).map(Read::Reply)
+        }) => read,
+        () = tokio::time::sleep_until(deadline) => Read::Late,
     }
 }
 
@@ -301,9 +336,32 @@ impl<'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> 
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> super::MediaCall<'_, R, W, P> {
+    pub(super) fn queue_screen_text(&mut self, pending: PendingWake, deadline: Instant) {
+        match self.call.queue_text(&pending.wake.text, deadline) {
+            Ok(text) => text.screen = Some(pending),
+            Err(_) => pending.settle(Settlement::Failed),
+        }
+    }
+
+    pub(super) fn text_pending(&self) -> bool {
+        self.call.queued_text.is_some()
+    }
+
     /// Open the call with a text start's text as the user's turn.
     pub fn open_with_text(&mut self, text: &str) {
         self.call.first_text = Some(text.to_owned());
+    }
+
+    pub(crate) fn trace_wake_started(&mut self, origin: crate::bridge_wake::WakeOrigin) -> Result<(), Error> {
+        if let Some(trace) = &mut self.call.setup_trace {
+            let run = trace.current_run()?;
+            trace.record(
+                "wake.delivered",
+                run.as_deref(),
+                json!({"origin":origin.name(),"via":"start"}),
+            )?;
+        }
+        Ok(())
     }
 
     /// Trace the opened text turn once the call is live. A realtime (v2) call
@@ -354,16 +412,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> supe
             text.push('.');
         }
         self.call.append_text("developer", &text, deadline, cancelled).await
-    }
-
-    /// Queue a screen action's text on the running call (design 4.4).
-    pub(crate) fn queue_endpoint_text(&mut self, text: &str, deadline: Instant) -> Result<(), Error> {
-        self.call.queue_text(text, deadline)
-    }
-
-    /// The last queued text still waits for its reply.
-    pub(crate) fn text_pending(&self) -> bool {
-        self.call.queued_text.is_some()
     }
 }
 

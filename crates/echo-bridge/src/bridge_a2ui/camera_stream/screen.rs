@@ -158,6 +158,17 @@ impl A2ui {
         shown(&*self.inner.store.lock().await).into_iter().next()
     }
 
+    /// What the screen shows now, for the voice: with its note while the
+    /// screen shows a camera's live view, so a question about what it sees
+    /// goes to the runner.
+    pub(crate) async fn screen_now_for_voice(&self) -> String {
+        let now = self.screen_now().await;
+        match self.camera_shown().await {
+            Some(camera) => format!("{now}. {}", voice_note(&camera).trim_end_matches('.')),
+            None => now,
+        }
+    }
+
     /// Whether `screen_camera_frame` is offered: the screen serves camera streams.
     pub(in crate::bridge_a2ui) fn camera_offered(&self) -> bool {
         self.inner.camera.get().is_some()

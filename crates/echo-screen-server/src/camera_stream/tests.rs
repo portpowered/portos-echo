@@ -91,6 +91,7 @@ fn state(streams: Option<Arc<dyn CameraStreams>>) -> (HttpState, watch::Sender<b
         camera_streams: streams,
         wifi: None,
         emotes: crate::emotes::Shelf::default(),
+        media: Arc::default(),
     };
     (state, stop)
 }

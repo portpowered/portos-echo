@@ -32,10 +32,13 @@ pub mod bridge_trace;
 mod bridge_vision;
 #[path = "bridge_voice/bridge_voice.rs"]
 pub mod bridge_voice;
+mod bridge_wake;
 #[path = "bridge_voice/controls/world/mod.rs"]
 mod bridge_world;
 #[doc(hidden)]
 pub mod device_wifi;
+#[path = "bridge_wake/media.rs"]
+mod media;
 #[doc(hidden)]
 pub use bridge_connections::witness as connections_witness;
 #[doc(hidden)]

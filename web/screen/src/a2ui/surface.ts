@@ -34,6 +34,7 @@ import {
 } from "./layout/place";
 import { screenCatalog } from "./text";
 import { ingest } from "./basic/ingest";
+import { setImagePairing } from "./basic/image";
 import { shape } from "./basic/pictures";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
 import {
@@ -109,6 +110,7 @@ export function mountA2ui(
     stream: StreamEvents,
 ) {
     const target = a2uiActions(actions);
+    setImagePairing(actions);
     setSettingsUrl(a2uiSettings(actions));
     setCameraBase(target);
     let disposed = false;
