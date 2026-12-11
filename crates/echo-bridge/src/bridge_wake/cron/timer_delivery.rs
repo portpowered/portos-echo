@@ -1,4 +1,4 @@
-use super::{Claimed, CronError, Schedule, Scope, Timers, WakeInbox, record_missed};
+use super::{Claimed, Cron, CronError, FileStore, Schedule, Scope, Timers, WakeInbox, record_missed};
 use crate::bridge_wake::{Settlement, WakeId, WakeRefused};
 use jiff::Timestamp;
 use serde_json::json;
@@ -12,7 +12,6 @@ enum Outcome {
 }
 
 pub(super) struct PendingSettlement {
-    id: WakeId,
     outcome: Outcome,
     pub(super) retry_at: Instant,
 }
@@ -29,7 +28,11 @@ impl Timers {
                 return Ok(None);
             };
             // Preserve the existing settle-before-dispatch behavior for schedules, watches and loops.
-            if durable_timer(claim) || schedule.cron.settle_delivered(&claim.due.id)? {
+            if durable_timer(claim) {
+                schedule.claimed_timers.insert(claim.due.id.clone(), None);
+                return Ok(schedule.deferred_due.take());
+            }
+            if schedule.cron.settle_delivered(&claim.due.id)? {
                 return Ok(schedule.deferred_due.take());
             }
             schedule.deferred_due = None;
@@ -56,13 +59,17 @@ impl Timers {
                 Err(WakeRefused::NotReady) => self.failed_start(claim.attempt, wall),
                 _ => Outcome::Refused,
             };
-            if self.settle_timer(schedule, &id, &outcome).is_err() {
-                schedule.timer_settlements.push(PendingSettlement {
+            if self.settle_timer(&mut schedule.cron, &id, &outcome).is_err() {
+                schedule.claimed_timers.insert(
                     id,
-                    outcome,
-                    retry_at: now + Duration::from_secs(1),
-                });
+                    Some(PendingSettlement {
+                        outcome,
+                        retry_at: now + Duration::from_secs(1),
+                    }),
+                );
                 self.record_store_failed("settle");
+            } else {
+                schedule.claimed_timers.remove(&id);
             }
             Ok(())
         });
@@ -81,11 +88,11 @@ impl Timers {
             .map_or(Outcome::Exhausted, Outcome::Retry)
     }
 
-    fn settle_timer(&self, schedule: &mut Schedule, id: &WakeId, outcome: &Outcome) -> Result<(), CronError> {
+    fn settle_timer(&self, cron: &mut Cron<FileStore>, id: &WakeId, outcome: &Outcome) -> Result<(), CronError> {
         let settled = match *outcome {
-            Outcome::Delivered => schedule.cron.settle_delivered(id),
-            Outcome::Retry(at) => schedule.cron.retry_claim(id, at),
-            Outcome::Refused | Outcome::Exhausted => schedule.cron.abandon_claim(id),
+            Outcome::Delivered => cron.settle_delivered(id),
+            Outcome::Retry(at) => cron.retry_claim(id, at),
+            Outcome::Refused | Outcome::Exhausted => cron.abandon_claim(id),
         }?;
         if settled && matches!(outcome, Outcome::Exhausted) {
             let _ =
@@ -98,16 +105,17 @@ impl Timers {
     }
 
     pub(super) fn flush_timer_settlements(&self, schedule: &mut Schedule, now: Instant) {
-        for mut pending in std::mem::take(&mut schedule.timer_settlements) {
-            if now >= pending.retry_at {
-                if self.settle_timer(schedule, &pending.id, &pending.outcome).is_ok() {
-                    continue;
-                }
-                pending.retry_at = now + Duration::from_secs(1);
-                self.record_store_failed("settle");
+        schedule.claimed_timers.retain(|id, pending| {
+            let Some(pending) = pending.as_mut().filter(|pending| now >= pending.retry_at) else {
+                return true;
+            };
+            if self.settle_timer(&mut schedule.cron, id, &pending.outcome).is_ok() {
+                return false;
             }
-            schedule.timer_settlements.push(pending);
-        }
+            pending.retry_at = now + Duration::from_secs(1);
+            self.record_store_failed("settle");
+            true
+        });
     }
 
     pub(super) fn record_store_failed(&self, operation: &str) {

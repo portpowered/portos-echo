@@ -69,7 +69,8 @@ struct State {
 struct Schedule {
     cron: Cron<FileStore>,
     deferred_due: Option<Claimed>,
-    timer_settlements: Vec<timer_delivery::PendingSettlement>,
+    // An active delivery has no settlement decision until the inbox replies.
+    claimed_timers: BTreeMap<super::WakeId, Option<timer_delivery::PendingSettlement>>,
     loops: BTreeMap<super::WakeId, session_loop::Loop>,
     watches: BTreeMap<super::WakeId, session_watch::Watch>,
     pending: VecDeque<(PendingWake, RemoteEnd)>,
@@ -175,7 +176,7 @@ impl Timers {
             Schedule {
                 cron,
                 deferred_due: None,
-                timer_settlements: Vec::new(),
+                claimed_timers: BTreeMap::new(),
                 loops: BTreeMap::new(),
                 watches: BTreeMap::new(),
                 pending: VecDeque::new(),
@@ -288,7 +289,13 @@ impl Timers {
         let deadline = deadline
             .into_iter()
             .chain(presence)
-            .chain(schedule.timer_settlements.iter().map(|pending| pending.retry_at))
+            .chain(
+                schedule
+                    .claimed_timers
+                    .values()
+                    .flatten()
+                    .map(|pending| pending.retry_at),
+            )
             .chain(schedule.loops.values().map(|entry| entry.cap))
             .chain(
                 schedule
