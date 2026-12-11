@@ -11,12 +11,12 @@ license = "Apache-2.0"
 # commit. To move them, change the six revs together and run
 # `cargo update -p portos-types -p portos-auth -p portos-device -p portos-session -p portos-timers -p portos-cron`.
 [workspace.dependencies]
-portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "865bbba6889cbc59cbda53bfa5fc73b51f3f8cae" }
-portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "865bbba6889cbc59cbda53bfa5fc73b51f3f8cae" }
-portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "865bbba6889cbc59cbda53bfa5fc73b51f3f8cae" }
-portos-session = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "865bbba6889cbc59cbda53bfa5fc73b51f3f8cae" }
-portos-timers = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "865bbba6889cbc59cbda53bfa5fc73b51f3f8cae" }
-portos-cron = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "865bbba6889cbc59cbda53bfa5fc73b51f3f8cae" }
+portos-types = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "c5011c44e880fb55664bd6a5d234366cb0a1d897" }
+portos-auth = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "c5011c44e880fb55664bd6a5d234366cb0a1d897" }
+portos-device = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "c5011c44e880fb55664bd6a5d234366cb0a1d897" }
+portos-session = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "c5011c44e880fb55664bd6a5d234366cb0a1d897" }
+portos-timers = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "c5011c44e880fb55664bd6a5d234366cb0a1d897" }
+portos-cron = { version = "0.1.0", git = "https://github.com/portpowered/portos-rs", rev = "c5011c44e880fb55664bd6a5d234366cb0a1d897" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
