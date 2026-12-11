@@ -24,7 +24,7 @@ const READ: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 const PRIVATE_FILE: Mode = Mode::RUSR.union(Mode::WUSR);
 const CAPACITY: u64 = 64 * 1024 * 1024;
-const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_AGE: Duration = Duration::from_hours(24);
 static STAGING: AtomicU64 = AtomicU64::new(0);
 const SWEEP_PERIOD: Duration = Duration::from_secs(60);
 

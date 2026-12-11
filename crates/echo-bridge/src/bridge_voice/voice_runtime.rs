@@ -140,11 +140,7 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     );
     let muse = open_muse(&options, &trace);
     let service = service.map(|host| host.with_muse(muse.clone()).with_trace(trace.clone()));
-    let service = service.map(|host| host.with_screen_camera(&screen).with_screen_commands(&screen, &trace));
-    screen.set_media(
-        options.delegation,
-        service.as_ref().and_then(SettingsService::own_camera),
-    );
+    let service = configure_screen_services(&screen, service, options.delegation, &trace);
     let world = trace.world();
     if let Some(config) = options.delegation {
         world.configure_session(echo_core_api::SessionKnobs {
@@ -186,6 +182,17 @@ async fn execute_runtime<C: LinkConnector, P: MediaPeer>(
     };
     link.close().await;
     finish(screen, health, trace, result, settings, requested.get()).await
+}
+
+fn configure_screen_services(
+    screen: &Screen,
+    service: Option<SettingsService>,
+    config: Option<&echo_config::BridgeConfig>,
+    trace: &Trace,
+) -> Option<SettingsService> {
+    let service = service.map(|host| host.with_screen_camera(screen).with_screen_commands(screen, trace));
+    screen.set_media(config, service.as_ref().and_then(SettingsService::own_camera));
+    service
 }
 
 async fn open_screen(
