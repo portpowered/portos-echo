@@ -611,6 +611,17 @@ saved roughly 2 to 4 job-minutes, against a target of 18. The PR wall clock went
 against a target of 5. Each job's own setup takes 0.7 to 1.5 minutes, and the remaining time is spent in real
 processes: the T3 sim scenarios and host tests, the echo-lab `run_cli` sessions, and the screen's browser tests.
 
+The sim jobs on 2026-12-11, branch `claude/ci-speed-sim2` (dispatched runs, warm caches). Main's run 48713400592
+took 471 s for `test-sim-suites` (step 372 s) and 445 s for `test-sim-host` (step 382 s). Each `sim-prereqs` built
+its binaries with `-p` selections, which unify features differently from the warm workspace cache, so about 180
+dependencies recompiled (42 to 45 s); the host job then built and ran `sim_host` and echo-lab's own tests as two
+nextest runs (63 s + 126 s and 17 s + 126 s), and the suites ran the scenarios alone (168 s) before the bridge and
+component parts. Run 48731427108 built the sim binaries with the workspace's features, kept hard links of them for
+the scenarios, ran the host tests in one nextest run and the suites' parts side by side, the scenarios as two
+partitions: `test-sim-suites` took 319 s (step 223 s: build 38 s, then the bridge part's 68 s test build and
+105 s run as the longest part, the scenario partitions 117 s and 157 s) and `test-sim-host` 297 s (step 184 s:
+build 46 s, test build 14 s, run 120 s). Each job's setup took 92 to 110 s of that.
+
 ## Milestones
 
 | Fact | Value | Measured |
