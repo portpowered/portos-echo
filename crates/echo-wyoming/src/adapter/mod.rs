@@ -4,9 +4,9 @@ use echo_contracts::wyoming::{AudioFormat, WyomingEvent};
 use echo_core_api::DeviceControl;
 use echo_link::{
     CutStats, EchoLink, Error, LinkConnector, LinkEvent, LinkEvents, MicFrame, MicrophoneRun, PcmFormat, PlayOutcome,
-    ReplySink, RunFailure, RunStats, SpeakerRequest, SpeakerState,
+    PlaybackTimeout, ReplySink, RunFailure, RunStats, SpeakerRequest, SpeakerState,
 };
-use std::{net::SocketAddr, num::NonZeroUsize, sync::Arc, time::Duration};
+use std::{net::SocketAddr, num::NonZeroUsize, sync::Arc};
 use tokio::sync::mpsc;
 
 /// Configured transport selection; retry ownership remains in `WyomingClient`.
@@ -165,7 +165,7 @@ impl EchoLink for WyomingClient {
         &self,
         format: PcmFormat,
         source: Self::ReplySource,
-        deadline: Duration,
+        deadline: impl Into<PlaybackTimeout> + Send,
     ) -> Result<PlayOutcome, Error> {
         Self::play_with_timeout(self, wire(format), source, deadline)
             .await

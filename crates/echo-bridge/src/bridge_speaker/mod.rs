@@ -20,7 +20,6 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
 };
 
 #[cfg(test)]
@@ -225,7 +224,11 @@ pub(crate) struct Output<'a, L> {
 }
 
 impl<L: EchoLink> Output<'_, L> {
-    pub(crate) async fn play(&self, source: L::ReplySource, budget: Duration) -> Result<PlayOutcome, echo_link::Error> {
+    pub(crate) async fn play(
+        &self,
+        source: L::ReplySource,
+        budget: impl Into<echo_link::PlaybackTimeout> + Send,
+    ) -> Result<PlayOutcome, echo_link::Error> {
         self.client
             .play_with_timeout(crate::bridge_audio::format(24_000), source, budget)
             .await

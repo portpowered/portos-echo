@@ -330,7 +330,7 @@ async fn listen<E: LinkEvents>(
     tokio::pin!(cancelled);
     let mut turn_started = false;
     let mut held = false;
-    let loop_hold_changed = source.controller.loop_hold_changed();
+    let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
         super::voice_wait::run_marks::report(source, observe)?;
         // A connection's sign-in waits for the phone: only the session's
@@ -371,7 +371,7 @@ async fn listen<E: LinkEvents>(
                 false
             },
             () = wake_ready, if wake_boundary => true,
-            () = loop_hold_changed.notified() => false,
+            _ = loop_hold_changed.changed() => false,
             // Keep the same clock owner across replies. Acknowledge only after
             // due idle expiry, cancellation and ready capture/control work.
             () = clock_step(drain) => false,

@@ -102,7 +102,7 @@ impl Controller {
         let until = until.map(|deadline| deadline.saturating_duration_since(now));
         let result = self.session_step(&mut state, SessionEvent::LoopHold { session, until });
         self.tick_needed.notify_one();
-        self.loop_hold_changed.notify_one();
+        self.loop_hold_changed.send_replace(());
         result.outcome == Some(Ok(SessionOutcome::Applied))
     }
 
@@ -281,8 +281,39 @@ impl SessionPort {
         self.read(echo_sub_session::State::loop_hold).map(Instant::from_std)
     }
 
-    pub(crate) fn loop_hold_changed(&self) -> Arc<tokio::sync::Notify> {
-        self.world.loop_hold_changed.clone()
+    pub(crate) fn loop_hold_changed(&self) -> tokio::sync::watch::Receiver<()> {
+        self.world.loop_hold_changed.subscribe()
+    }
+
+    pub(crate) fn playback_timeout(&self, now: Instant, grace: Duration) -> echo_link::PlaybackTimeout {
+        let (world, session) = (self.world.clone(), self.handle);
+        let mut changed = self.loop_hold_changed();
+        let initial = self.run_ceiling().unwrap_or(now);
+        echo_link::PlaybackTimeout::Managed(Box::pin(async move {
+            let mut ceiling = Instant::now()
+                .checked_add(initial.saturating_duration_since(now))
+                .unwrap_or(initial);
+            loop {
+                let hold = {
+                    let state = world.state();
+                    let owner = &state.world.pacer.session;
+                    owner.loop_hold().filter(|_| owner.view().session == Some(session))
+                };
+                // Releasing the hold restores the session waits. Leave this transport
+                // guard enough time for those waits to settle or cut the active Play.
+                if let Some(hold) = hold.map(Instant::from_std) {
+                    ceiling = ceiling.max(hold);
+                }
+                let remaining = ceiling
+                    .checked_add(grace)
+                    .map_or(Duration::MAX, |due| due.saturating_duration_since(Instant::now()));
+                tokio::select! {
+                    biased;
+                    _ = changed.changed() => {},
+                    () = tokio::time::sleep(remaining) => return,
+                }
+            }
+        }))
     }
 
     pub(crate) fn follow_up(&self) -> FollowUp {

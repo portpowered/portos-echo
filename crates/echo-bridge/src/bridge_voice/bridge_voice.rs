@@ -237,17 +237,15 @@ async fn generation<L: EchoLink>(
     let mut sink = Some(sink);
     // Leave room for active media after the delegated waiting cutoff.
     let now = Instant::now();
-    let run_ceiling = source.controller.run_ceiling().unwrap_or(now);
-    let ceiling = run_ceiling.saturating_duration_since(now)
-        + options.response_deadline.saturating_duration_since(now)
-        + options.played_timeout;
+    let grace = options.response_deadline.saturating_duration_since(now) + options.played_timeout;
+    let budget = source.controller.playback_timeout(now, grace);
     let playback_result = std::cell::Cell::new(None);
     let playback_started = std::cell::Cell::new(false);
     let playback = async {
         earcon::idle().await?;
         let owner = speaker.claim(client).await;
         playback_started.set(true);
-        let result = owner.play(reply, ceiling).await;
+        let result = owner.play(reply, budget).await;
         playback_result.set(Some(result));
         result.map_err(Error::from).and_then(|outcome| match outcome {
             PlayOutcome::Played => Ok(()),
@@ -306,7 +304,7 @@ async fn drive<L: EchoLink>(
     let mut pending = None;
     let mut bed_due = Instant::now();
     let mut played = None;
-    let loop_hold_changed = source.controller.loop_hold_changed();
+    let mut loop_hold_changed = source.controller.loop_hold_changed();
     loop {
         if source.controller.cutting() {
             return Err(Error::Control);
@@ -327,7 +325,7 @@ async fn drive<L: EchoLink>(
             () = crate::bridge_endpoint::voice::ending() => return voice_listen::remote_cut(port, source),
             duration = earcon::completed() => observe(Notice::EarconPlayed(duration))?,
             () = voice_listen::until(deadline) => voice_wait::expired(source, deadline, on_timeout)?,
-            () = loop_hold_changed.notified() => {},
+            _ = loop_hold_changed.changed() => {},
             () = voice_listen::until(barge) => source.interrupt(port)?,
             () = voice_listen::until(source.reply.mouth_due()) => {
                 if let Some(notice) = voice_listen::playout_notice(&source.reply, source.controller.dispatch_in_flight()) {

@@ -178,7 +178,7 @@ impl<L: EchoLink> EchoLink for Handle<L> {
         &self,
         format: PcmFormat,
         source: Self::ReplySource,
-        deadline: Duration,
+        deadline: impl Into<echo_link::PlaybackTimeout> + Send,
     ) -> Result<PlayOutcome, Error> {
         self.0.link.play_with_timeout(format, source, deadline).await
     }

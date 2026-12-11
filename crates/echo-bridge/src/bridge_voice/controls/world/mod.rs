@@ -9,7 +9,7 @@ use echo_link::LinkConnector;
 use echo_sub_device::Device;
 use echo_wyoming::{ClientOptions, Endpoint};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
 mod call;
@@ -84,7 +84,7 @@ pub(crate) struct Controller {
     state: Mutex<State>,
     pub(crate) tick_needed: Notify,
     pub(crate) timer_due: Notify,
-    loop_hold_changed: Arc<Notify>,
+    loop_hold_changed: watch::Sender<()>,
     witness: Option<Witness>,
     // Written under the World lock and retained for the life of the controller.
     first_violation: OnceLock<Broken>,
@@ -150,7 +150,7 @@ impl Controller {
             }),
             tick_needed: Notify::new(),
             timer_due: Notify::new(),
-            loop_hold_changed: Arc::new(Notify::new()),
+            loop_hold_changed: watch::channel(()).0,
             witness,
             first_violation: OnceLock::new(),
             #[cfg(test)]
