@@ -25,6 +25,16 @@ fn wake_text_formats_params() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn live_wake_is_injected_once() {
+    let voice = Voice::default();
+    voice.observe(&ServeNotice::Ready).unwrap();
+    voice.observe(&ServeNotice::Listening).unwrap();
+    let (_lease, receiver) = watch::channel(());
+    let inbox = WakeInbox::new(voice, receiver, None);
+    assert_eq!(inbox.post(wake(WakeMode::InjectOnly)).await.is_ok(), true);
+}
+
+#[tokio::test(start_paused = true)]
 async fn idle_wake_starts_a_session_with_params_block() {
     let voice = Voice::default();
     voice.observe(&ServeNotice::Ready).unwrap();
