@@ -227,6 +227,14 @@ export function readEmote(value: unknown): Emote | undefined {
     };
 }
 
+// How long an emote takes to leave the pose under it: until its first
+// keyframe that names a channel, and at least its blend-in. An emote that
+// replaces another holds the old one under it this long (docs/emotes.md).
+export function lead(emote: Emote): number {
+    const first = emote.keyframes.find((frame) => !empty(frame));
+    return Math.max(BLEND_IN_MS, first?.t_ms ?? 0);
+}
+
 // A keyframe that names no channel returns every channel to the state pose.
 function empty(frame: Keyframe): boolean {
     const none = (value: object | undefined) =>

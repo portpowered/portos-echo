@@ -108,7 +108,13 @@ returns every channel to the character's own state pose, so `{ "t_ms": 0 }` is "
 Legs are left out on purpose: the stage frames a VTuber bust, from just above the hair to the upper chest
 ([screen packs](screen-packs.md#vrm-characters)). A hand below the chest leaves the picture, so the built-in gestures
 hold every hand by her face or shoulder: from the arms at her sides, `rightUpperArm` about [0, 56, 39] with
-`rightLowerArm` about [-67, 152, 0] puts the right hand beside her face.
+`rightLowerArm` about [25, 1, -152] and `rightHand` [0, 4, 20] puts the right hand beside her face, palm to the
+viewer.
+
+**Keep the wrist straight.** A VRoid sleeve is skinned only to the forearm and the hand, so a hand bent far on its
+own x folds the cuff rim through the palm and fingers. Turn the palm with the forearm's twist instead and keep the
+hand's x near 0: the built-ins do. The same pose written as `rightLowerArm` [-67, 152, 0] with `rightHand`
+[88, 4, 20] puts the hand in the same place but clips.
 
 **Rotations** are local Euler angles, applied in the order XYZ, on three-vrm's normalized humanoid bones. Their
 zero is the model's T-pose: the character faces the viewer (+Z) with her arms straight out to her sides. With her
@@ -128,13 +134,15 @@ left on the viewer's right:
 
 The page runtime's tests pin each row of this table, so the agent can trust it.
 
-**Playing.** A show blends the emote in over 200 ms from the moment its definition arrives. The page does not know
-the show's duration (`show_emotion`'s `duration_ms`, 500–8000, default 4000): the emotion frame carries none. When
-the bridge replaces the frame, the emote blends out over the next 300 ms, so a show looks about 300 ms longer than
-its `duration_ms`. A new emotion while one plays starts at once and the old one blends out under it. A definition
-that fails to load, or does not parse, leaves the state pose. Bones the emote names replace the state pose's rotation for
-those bones. Breathing and spring bones go on. While the voice speaks, lip sync owns `aa`, `ih`, `ou`, `ee` and
-`oh`, and the emote's weights for them are ignored. A blink is skipped while an emote sets `blink`.
+**Playing.** A show blends the emote in over 200 ms from the moment its definition arrives. The page does not know the
+show's duration (`show_emotion`'s `duration_ms`, 500–8000, default 4000): the emotion frame carries none. When the
+bridge replaces the frame, the emote blends out over the next 300 ms, so a show looks about 300 ms longer than its
+`duration_ms`. A new emotion while one plays starts at once. The old one holds under it until the new one reaches its
+first keyframe that names a channel (at least the 200 ms blend-in), then blends out over 300 ms, so a run of emotes,
+such as a count, never drops to the state pose between two of them. A definition that fails to load, or does not parse,
+leaves the state pose. Bones the emote names replace the state pose's rotation for those bones. Breathing and spring
+bones go on. While the voice speaks, lip sync owns `aa`, `ih`, `ou`, `ee` and `oh`, and the emote's weights for them are
+ignored. A blink is skipped while an emote sets `blink`.
 
 **Talking under an emote.** The emotion frame covers the speaking frame, but a VRM face keeps taking lip samples
 under it, and she takes the speaking pose when one arrives. While the mouth moves, every expression's
@@ -164,10 +172,11 @@ The screen server owns the library under the bridge home:
 - A definition is at most 16 KiB. Writes are atomic (a temporary file and a rename), so a restart never sees half a
   file.
 - The ten names `show_emotion` always had (`happy`, `sad`, `angry`, `surprised`, `laughing`, `love`, `confused`,
-  `sleepy`, `wink`, `thinking`) and thirteen gestures ship as built-in definitions compiled into the bridge, so
+  `sleepy`, `wink`, `thinking`) and eighteen gestures ship as built-in definitions compiled into the bridge, so
   no one installs them. The gestures are `wave`, `nod`, `shake_head`, `thumbs_up`, `one` to `five` (fingers held up
-  by her face, palm to the viewer), `rock`, `paper` and `scissors` (two fist shakes, then the throw) and
-  `middle_finger`, which the agent makes only when the user asks or gives one first. A saved emote with one of
+  by her face, palm to the viewer), `six` to `ten` (her right hand open and her left showing the rest),
+  `rock`, `paper` and `scissors` (two fist shakes, then the throw) and `middle_finger`, which the agent makes
+  only when the user asks or gives one first. A saved emote with one of
   those names overrides the built-in. Removing it brings the built-in back; a built-in itself cannot be removed.
   A built-in's own definition is version 0, so an unchanged built-in lists as version 0 and an overridden one
   lists `0` among its `versions`.
@@ -197,7 +206,7 @@ The runner gets these tools when a screen is served.
 | `get_emote` | `name`, optional `version` | `{"emote": definition, "version": n, "versions": [n, …]}`. Version 0 is a built-in's own definition. |
 | `save_emote` | `emote`: a definition | `{"saved": name, "version": n, "created": bool}`. A refusal is a tool error, `{"error":"invalid_emote","field":"keyframes[2].bones.head[0]","reason":"out_of_range"}`. It names the field and never echoes the value back. |
 | `remove_emote` | `name` | `{"removed": name, "builtin_restored": bool}`. |
-| `show_emotion` | `name`, optional `duration_ms` | As before, but `name` may be any emote the screen draws, not only the ten. A name the library has but the pack cannot draw is skipped with `no_art`. A name known nowhere fails with `unknown_emotion`. |
+| `show_emotion` | `name`, optional `duration_ms`; or `steps` | As before, but `name` may be any emote the screen draws, not only the ten. `steps` instead of `name` shows 2 to 12 faces one after another, each `{name, duration_ms}` for its own 500–8000 ms and 20000 ms in all: the agent picks a fitting emote for each step and times it, such as counting to ten on her fingers. Every name is checked before the first face goes up; each step stays up 1 s past its turn so the next replaces it, and any later call or a clear stops the rest. The trace has `emotion.sequence`, then an `emotion.shown` per step with its `step` and `at_ms`. A name the library has but the pack cannot draw is skipped with `no_art`. A name known nowhere fails with `unknown_emotion`. |
 
 The declared schema of `save_emote` takes `emote` as a plain object, and its description carries the rotation
 conventions. The rules come from `list_emotes`, and the screen server checks each one, so the declaration stays

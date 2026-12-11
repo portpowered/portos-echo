@@ -10,7 +10,11 @@
 //! 2026-12-08), traced first as `emotion.direct`. A refused call is a tool
 //! error and never ends the turn. Under a
 //! VRM pack the face may be any emote in the library, which the runner reads
-//! and writes with the tools in `emotes/library.rs` (ADR 0054).
+//! and writes with the tools in `emotes/library.rs` (ADR 0054). A call with
+//! `steps` instead of `name` shows faces one after another, each for its own
+//! duration (owner, 2026-12-11: the agent picks a fitting emote for each
+//! count and times them, such as counting to ten on her fingers); any later
+//! call or a clear ends what is left of it.
 use super::Tools;
 use crate::{
     bridge_mcp::bridge_presentation::Presentation,
@@ -20,6 +24,7 @@ use crate::{
 use echo_agent_api::{ToolResult, ToolSpec};
 use echo_screen_server::{EmoteArt, EmoteChanges};
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -41,6 +46,12 @@ pub(crate) const NOT_SHOWN_NEXT: &str = "Nothing was shown. If the user asked on
 /// A face is a moment, never a state: requests are clamped into this range.
 pub(super) const MIN_MS: u64 = 500;
 pub(super) const MAX_MS: u64 = 8_000;
+/// A sequence: at most this many steps, and this long in all.
+pub(super) const MAX_STEPS: usize = 12;
+pub(super) const MAX_SEQUENCE_MS: u64 = 20_000;
+/// A step's face outlasts its turn by this much, so the next step replaces
+/// it rather than the screen dropping back between the two.
+const STEP_OVERLAP: Duration = Duration::from_millis(1_000);
 
 /// Which emotes the screen can draw.
 #[derive(Clone)]
@@ -99,6 +110,16 @@ pub(crate) struct Faces {
     art: Art,
     /// The voice calls `show_emotion` itself: a Realtime API (v2) call.
     direct: bool,
+    /// Bumped by every call and clear: a sequence plays on only while it is
+    /// the last thing asked for. Held while a step goes up.
+    latest: Arc<Mutex<u64>>,
+}
+
+/// One face of a call: its name, the duration asked for, the one shown.
+struct Step<'a> {
+    name: &'a str,
+    requested: Option<u64>,
+    duration: u64,
 }
 
 impl Faces {
@@ -108,6 +129,7 @@ impl Faces {
             trace,
             art,
             direct: false,
+            latest: Arc::default(),
         }
     }
 
@@ -150,47 +172,148 @@ impl Faces {
                         "An emote's name. Built in: {}. list_emotes also lists those saved on this Echo.",
                         echo_screen_server::BUILTIN_EMOTES.join(", "))},
                     "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
-                        "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
-                "required":["name"],"additionalProperties":false}),
+                        "description":"Milliseconds the face shows, 500 to 8000; default 4000."},
+                    "steps":{"type":"array","minItems":2,"maxItems":MAX_STEPS,
+                        "description":"Instead of name: faces shown one after another, such as counting on her \
+                            fingers or a short routine. Pick the emote for each step and how long it shows, 500 to \
+                            8000 ms; at most 20000 ms in all. A later call stops the rest.",
+                        "items":{"type":"object","properties":{
+                                "name":{"type":"string","description":"An emote's name, as for name."},
+                                "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS}},
+                            "required":["name","duration_ms"],"additionalProperties":false}}},
+                "additionalProperties":false}),
         }
     }
 
-    /// Show one face. The name reaches the trace as `emotion.shown`, with the
-    /// duration shown and the one asked for (null when the call named none),
-    /// or with the reason as `emotion.skipped` when no face goes up.
+    /// Show one face, or the faces of `steps` in turn. Each face reaches the
+    /// trace as `emotion.shown`, with the duration shown and the one asked for
+    /// (null when the call named none), and a step's index; a sequence is
+    /// traced first as `emotion.sequence`. When no face goes up, the reason
+    /// is traced as `emotion.skipped`. Every name is checked before the first
+    /// face goes up.
     pub(crate) async fn call(&self, args: &Value) -> ToolResult {
-        let (name, requested, duration) = match read(args) {
-            Ok(request) => request,
+        let steps = match read(args) {
+            Ok(steps) => steps,
             Err(error) => return failure(error),
         };
-        let Some(state) = emotion::face(name) else {
-            return failure("unknown_emotion");
-        };
-        if !self.art.knows(name).await {
-            return failure("unknown_emotion");
+        if steps.len() > 1 && steps.iter().map(|step| step.duration).sum::<u64>() > MAX_SEQUENCE_MS {
+            return failure("sequence_too_long");
         }
-        let Some(deadline) = Instant::now().checked_add(Duration::from_millis(duration)) else {
-            return failure("invalid_arguments");
+        for step in &steps {
+            if emotion::face(step.name).is_none() || !self.art.knows(step.name).await {
+                return failure("unknown_emotion");
+            }
+        }
+        for step in &steps {
+            // No clip: the pack's face stays, never a text face (owner, 2026-12-04).
+            if !self.art.draws(step.name).await {
+                return self.skipped(step.name, "no_art");
+            }
+        }
+        let start = Instant::now();
+        let Some(generation) = self.ask() else {
+            return failure("screen_unavailable");
         };
-        // No clip: the pack's face stays, never a text face (owner, 2026-12-04).
-        if !self.art.draws(name).await {
-            return self.skipped(name, "no_art");
+        if let [step] = steps.as_slice() {
+            if let Err(refused) = self.put(step, None, start, start, generation) {
+                return refused;
+            }
+            let capped = step.requested.is_some_and(|requested| requested != step.duration);
+            return ToolResult {
+                content: json!({ "shown": step.name, "duration_ms": step.duration, "capped": capped }),
+                is_error: false,
+            };
+        }
+        let rows: Vec<Value> = steps
+            .iter()
+            .map(|step| json!({ "name": step.name, "duration_ms": step.duration }))
+            .collect();
+        self.record("emotion.sequence", json!({ "steps": rows }));
+        let last = steps.len() - 1;
+        if let Err(refused) = self.put(&steps[0], Some((0, last)), start, start, generation) {
+            return refused;
+        }
+        let total: u64 = steps.iter().map(|step| step.duration).sum();
+        let capped = steps
+            .iter()
+            .any(|step| step.requested.is_some_and(|requested| requested != step.duration));
+        let names: Vec<&str> = steps.iter().map(|step| step.name).collect();
+        let owned: Vec<(String, Option<u64>, u64)> = steps
+            .iter()
+            .map(|step| (step.name.to_owned(), step.requested, step.duration))
+            .collect();
+        let faces = self.clone();
+        tokio::spawn(async move { faces.play_on(owned, start, generation).await });
+        ToolResult {
+            content: json!({ "shown": names, "duration_ms": total, "capped": capped }),
+            is_error: false,
+        }
+    }
+
+    /// The steps after the first, each at its turn, while nothing newer was asked.
+    async fn play_on(self, steps: Vec<(String, Option<u64>, u64)>, start: Instant, generation: u64) {
+        let last = steps.len() - 1;
+        let mut at = start;
+        for (index, (name, requested, duration)) in steps.iter().enumerate().skip(1) {
+            at += Duration::from_millis(steps[index - 1].2);
+            tokio::time::sleep_until(at).await;
+            let step = Step {
+                name,
+                requested: *requested,
+                duration: *duration,
+            };
+            if self.put(&step, Some((index, last)), start, at, generation).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// A new request: whatever sequence is playing stops at its next step.
+    fn ask(&self) -> Option<u64> {
+        let mut latest = self.latest.lock().ok()?;
+        *latest += 1;
+        Some(*latest)
+    }
+
+    /// Put one face up at `at` while `generation` is the latest request. A
+    /// step that is not the last stays up past its turn, for the next to
+    /// replace. The error is the call's result: a skip, or a failure.
+    fn put(
+        &self,
+        step: &Step<'_>,
+        place: Option<(usize, usize)>,
+        start: Instant,
+        at: Instant,
+        generation: u64,
+    ) -> Result<(), ToolResult> {
+        let state = emotion::face(step.name).ok_or_else(|| failure("unknown_emotion"))?;
+        let overlap = match place {
+            Some((index, last)) if index < last => STEP_OVERLAP,
+            _ => Duration::ZERO,
+        };
+        let deadline = at
+            .checked_add(Duration::from_millis(step.duration) + overlap)
+            .ok_or_else(|| failure("invalid_arguments"))?;
+        let latest = self.latest.lock().map_err(|_| failure("screen_unavailable"))?;
+        if *latest != generation {
+            return Err(failure("superseded"));
         }
         match self.presentation.show_emotion(state, deadline) {
             Ok(true) => (),
             // Muted, or a card is up: not an error, so the turn does not retry it.
-            Ok(false) => return self.skipped(name, "screen_busy"),
-            Err(_) => return failure("screen_unavailable"),
+            Ok(false) => return Err(self.skipped(step.name, "screen_busy")),
+            Err(_) => return Err(failure("screen_unavailable")),
         }
-        self.record(
-            "emotion.shown",
-            json!({ "name": name, "duration_ms": duration, "requested_ms": requested }),
-        );
-        let capped = requested.is_some_and(|requested| requested != duration);
-        ToolResult {
-            content: json!({ "shown": name, "duration_ms": duration, "capped": capped }),
-            is_error: false,
+        drop(latest);
+        let mut row = json!({ "name": step.name, "duration_ms": step.duration, "requested_ms": step.requested });
+        if let Some((index, _)) = place {
+            row["step"] = index.into();
+            row["at_ms"] = u64::try_from(at.duration_since(start).as_millis())
+                .unwrap_or(u64::MAX)
+                .into();
         }
+        self.record("emotion.shown", row);
+        Ok(())
     }
 
     /// The voice's own `show_emotion` call: its arguments as the model sent
@@ -200,7 +323,13 @@ impl Faces {
     pub(crate) async fn direct(&self, arguments: &str) -> String {
         let args = serde_json::from_str::<Value>(arguments).unwrap_or(Value::Null);
         let name = args["name"].as_str().filter(|name| emotion::face(name).is_some());
-        self.record("emotion.direct", json!({ "name": name }));
+        let steps = args["steps"].as_array().map(|steps| {
+            steps
+                .iter()
+                .map(|step| step["name"].as_str().filter(|name| emotion::face(name).is_some()))
+                .collect::<Vec<_>>()
+        });
+        self.record("emotion.direct", json!({ "name": name, "steps": steps }));
         let mut result = self.call(&args).await.content;
         let next = if result.get("shown").is_some() {
             SHOWN_NEXT
@@ -216,7 +345,7 @@ impl Faces {
     /// End the face early, if one is up: the screen returns to what the call
     /// is doing. Traced as `emotion.cleared`; false when the screen is gone.
     pub(crate) fn clear(&self) -> bool {
-        if self.presentation.clear_emotion().is_err() {
+        if self.ask().is_none() || self.presentation.clear_emotion().is_err() {
             return false;
         }
         self.record("emotion.cleared", json!({}));
@@ -288,19 +417,52 @@ impl Tools {
     }
 }
 
-/// The name, the duration asked for (if any), and the clamped duration shown.
-fn read(args: &Value) -> Result<(&str, Option<u64>, u64), &'static str> {
+/// The faces a call asks for: one for `name`, or each of `steps` in order,
+/// with the duration asked for (if any) and the clamped duration shown.
+fn read(args: &Value) -> Result<Vec<Step<'_>>, &'static str> {
     let object = args.as_object().ok_or("invalid_arguments")?;
-    if object.keys().any(|key| key != "name" && key != "duration_ms") {
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "name" | "duration_ms" | "steps"))
+    {
         return Err("invalid_arguments");
     }
+    match (object.get("name"), object.get("steps")) {
+        (Some(_), None) => Ok(vec![one(object, false)?]),
+        (None, Some(steps)) if !object.contains_key("duration_ms") => {
+            let steps = steps.as_array().ok_or("invalid_arguments")?;
+            if !(2..=MAX_STEPS).contains(&steps.len()) {
+                return Err("invalid_arguments");
+            }
+            steps
+                .iter()
+                .map(|step| {
+                    let step = step.as_object().ok_or("invalid_arguments")?;
+                    if step.keys().any(|key| key != "name" && key != "duration_ms") {
+                        return Err("invalid_arguments");
+                    }
+                    one(step, true)
+                })
+                .collect()
+        }
+        _ => Err("invalid_arguments"),
+    }
+}
+
+/// One face's name and duration; a step must name its duration.
+fn one(object: &serde_json::Map<String, Value>, timed: bool) -> Result<Step<'_>, &'static str> {
     let name = object.get("name").and_then(Value::as_str).ok_or("invalid_arguments")?;
     let requested = match object.get("duration_ms") {
+        None if timed => return Err("invalid_arguments"),
         None => None,
         Some(value) => Some(value.as_u64().ok_or("invalid_arguments")?),
     };
     let duration = requested.unwrap_or(DEFAULT_MS).clamp(MIN_MS, MAX_MS);
-    Ok((name, requested, duration))
+    Ok(Step {
+        name,
+        requested,
+        duration,
+    })
 }
 
 fn failure(error: &str) -> ToolResult {
