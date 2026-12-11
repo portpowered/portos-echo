@@ -5972,6 +5972,7 @@ name = "echo-sub-session"
 version = "0.1.0"
 dependencies = [
  "echo-core-api",
+ "tokio",
 ]
 
 [[package]]

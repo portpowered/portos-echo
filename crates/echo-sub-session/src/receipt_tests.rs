@@ -14,7 +14,7 @@ fn step(state: &mut State, event: SessionEvent) -> SessionCommands {
 }
 
 fn admitted() -> (State, SessionHandle, Duration) {
-    let opened = Instant::now();
+    let opened = tokio::time::Instant::now().into_std();
     let mut state = State::new(opened);
     let listen = Duration::from_secs(15);
     let session = SessionHandle {
