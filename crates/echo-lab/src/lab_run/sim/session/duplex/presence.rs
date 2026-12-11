@@ -251,3 +251,21 @@ fn startup_facts(observed: &Value) -> Result<Value, String> {
     }
     Ok(facts)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presence_facts_failure_is_private() {
+        let facts = json!({"fired":{"presence":{
+            "state":"fixture-invalid","method":"motion","absent_seconds":40,"people":null
+        }}});
+        let observed = json!({"realtime_inputs":[format!("[Wake w_1 · watch \"{LABEL}\" · fired fixture]\n{PROMPT}\n```json\n{facts}\n```")]});
+        let error = startup_facts(&observed).unwrap_err();
+        assert!(
+            error == "presence: wrong startup item or motion facts",
+            "unexpected presence diagnostic"
+        );
+    }
+}
