@@ -70,6 +70,9 @@ impl World {
         let mut command = tokio::process::Command::new(bridge);
         crate::lab_run::sim::m3::configure(&mut command, &root.0, satellite.address.port(), &provider.origin)?;
         configure(&root.0)?;
+        if script.get("photo_edit").is_some() {
+            super::photo_edit::configure(&root.0, &provider.origin)?;
+        }
         if let Some(epoch) = settings_epoch {
             command.args(["--sim-epoch", &epoch.to_string()]);
         }
