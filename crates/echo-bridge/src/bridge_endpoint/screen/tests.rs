@@ -430,13 +430,17 @@ async fn get_components_answers_every_descriptor_from_the_catalogs() {
     assert_eq!(extra, invalid("/all"));
 }
 
+#[path = "tests/bounds.rs"]
+mod bounds;
+
 #[tokio::test]
 async fn the_capabilities_list_every_interface_with_the_screen_configured_from_the_catalogs() {
     let world = world().await;
     let capabilities = commands::capabilities(&world.screen).await;
     assert!(capability::within_bounds(&capabilities));
     let capabilities = serde_json::to_value(capabilities).unwrap();
-    let interfaces = "speaker snapshot assistant-session generative-ui facial-expression connectivity";
+    let interfaces =
+        "speaker snapshot assistant-session generative-ui facial-expression reminders-provider connectivity";
     let interfaces: Vec<_> = interfaces.split(' ').collect();
     assert_eq!(capabilities.as_array().unwrap().len(), interfaces.len());
     for (capability, name) in capabilities.as_array().unwrap().iter().zip(&interfaces) {
@@ -444,6 +448,10 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
     }
     let speaker = json!({"name":format!("{CAPABILITY_PREFIX}speaker"),"version":"1.0"});
     assert_eq!(capabilities[0], speaker, "no configuration");
+    assert_eq!(
+        capabilities[5],
+        json!({"name":format!("{CAPABILITY_PREFIX}reminders-provider"),"version":"1.0"})
+    );
     let ui = &capabilities[3]["configuration"];
     assert_eq!(ui["catalogVersion"], "1.0");
     assert_eq!(ui["catalogIds"], json!([BASIC, "urn:portos:echo:a2ui:catalog:v1"]));
@@ -466,35 +474,4 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
         json!({"supportedExpressions":["HAPPY","NEUTRAL"]}),
         "only the faces the pack draws, and NEUTRAL"
     );
-}
-
-#[test]
-fn the_configurations_stay_inside_port_os_bounds() {
-    let faces = FacialExpressionConfiguration {
-        supported_expressions: Expression::ALL.to_vec(),
-    };
-    for map in [false, true] {
-        let components = generative_ui(map);
-        // Every catalog component fits: none is dropped for the 32-component bound.
-        assert_eq!(components.components.len(), NAMES.len() - usize::from(!map));
-        assert_eq!(
-            components.components.iter().any(|component| component.name == "Map"),
-            map
-        );
-        assert!(components.within_bounds() && faces.within_bounds());
-        let ui = Configuration::GenerativeUi(components.configuration());
-        let all = [
-            RouteInterface::new(GENERATIVE_UI, Some(ui)),
-            RouteInterface::new(FACIAL_EXPRESSION, Some(Configuration::FacialExpression(faces.clone()))),
-        ];
-        let identity = wire::RouteIdentity {
-            device_id: "5e1ec7ed-0000-4000-8000-00000000ec40",
-            device_name: "Hall Echo",
-            model: echo_contracts::endpoint::ECHO_MODEL,
-        };
-        assert!(wire::declaration_within_bounds(
-            &wire::declaration(identity, &all),
-            &all
-        ));
-    }
 }
