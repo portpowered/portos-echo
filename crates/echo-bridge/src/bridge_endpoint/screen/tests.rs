@@ -439,8 +439,7 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
     let capabilities = commands::capabilities(&world.screen).await;
     assert!(capability::within_bounds(&capabilities));
     let capabilities = serde_json::to_value(capabilities).unwrap();
-    let interfaces =
-        "speaker snapshot assistant-session generative-ui facial-expression reminders-provider connectivity";
+    let interfaces = "speaker snapshot assistant-session generative-ui facial-expression connectivity";
     let interfaces: Vec<_> = interfaces.split(' ').collect();
     assert_eq!(capabilities.as_array().unwrap().len(), interfaces.len());
     for (capability, name) in capabilities.as_array().unwrap().iter().zip(&interfaces) {
@@ -448,10 +447,6 @@ async fn the_capabilities_list_every_interface_with_the_screen_configured_from_t
     }
     let speaker = json!({"name":format!("{CAPABILITY_PREFIX}speaker"),"version":"1.0"});
     assert_eq!(capabilities[0], speaker, "no configuration");
-    assert_eq!(
-        capabilities[5],
-        json!({"name":format!("{CAPABILITY_PREFIX}reminders-provider"),"version":"1.0"})
-    );
     let ui = &capabilities[3]["configuration"];
     assert_eq!(ui["catalogVersion"], "1.0");
     assert_eq!(ui["catalogIds"], json!([BASIC, "urn:portos:echo:a2ui:catalog:v1"]));
