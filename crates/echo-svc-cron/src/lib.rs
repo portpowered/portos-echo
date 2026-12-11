@@ -5,7 +5,7 @@
 mod store;
 
 pub use portos_cron::{
-    Arm, ArmedBy, Cron, CronError, CronExpr, Due, Entry, EntryEdit, EntryView, FileChange, Kind, Limits, Missed,
-    PortosTarget, Scope, Store, StoreError, WakeId, WatchSpec, presence,
+    Arm, ArmedBy, Claimed, Cron, CronError, CronExpr, Due, Entry, EntryEdit, EntryView, FileChange, Kind, Limits,
+    Missed, PortosTarget, Scope, Store, StoreError, WakeId, WatchSpec, presence,
 };
 pub use store::FileStore;

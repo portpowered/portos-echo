@@ -44,6 +44,37 @@ fn restart_reloads_durable_drops_session() {
 }
 
 #[test]
+fn pre_claim_snapshot_reloads_and_settles_the_saved_alarm() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = FileStore::new(directory.path());
+    store
+        .write(
+            br#"{"version":1,"next_id":7,"entries":[{"id":"w_7","scope":"durable",
+        "kind":{"type":"at","at":"1970-01-01T00:10:00Z"},"prompt":"Synthetic timer",
+        "speak":true,"armed_at":"1970-01-01T00:00:00Z","armed_by":"runner",
+        "next_due":"1970-01-01T00:10:00Z","fires":0,"revision":1}]}"#,
+        )
+        .unwrap();
+    let (mut cron, missed) = Cron::load(FileStore::new(directory.path()), Limits::default(), instant(0));
+    assert!(missed.is_empty());
+    assert_eq!(cron.next_due(), Some(instant(600)));
+    assert!(cron.try_claim_due(instant(599)).unwrap().0.is_none());
+    let claim = cron.try_claim_due(instant(600)).unwrap().0.unwrap();
+    assert_eq!(
+        (
+            claim.due.id.0.as_str(),
+            claim.due.prompt.as_str(),
+            claim.due.at,
+            claim.attempt
+        ),
+        ("w_7", "Synthetic timer", instant(600), 1)
+    );
+    assert!(cron.settle_delivered(&claim.due.id).unwrap());
+    let (reloaded, _) = Cron::load(store, Limits::default(), instant(600));
+    assert!(reloaded.list().is_empty());
+}
+
+#[test]
 fn torn_store_keeps_last_good() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("cron");
