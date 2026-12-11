@@ -80,7 +80,7 @@ fn t3_show_emotion_spec_names_any_emote_and_bounds_the_duration() {
         json!({"type":"object","properties":{
                 "name":{"type":"string","description":"An emote's name. Built in: happy, sad, angry, surprised, laughing, love, confused, sleepy, wink, thinking, wave, nod, shake_head, thumbs_up, one, two, three, four, five, rock, paper, scissors, middle_finger. list_emotes also lists those saved on this Echo."},
                 "duration_ms":{"type":"integer","minimum":500,"maximum":8000,
-                    "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
+                    "description":"Milliseconds the face shows, 500 to 8000; default 4000, or the emote's own length when longer."}},
             "required":["name"],"additionalProperties":false})
     );
     let names: Vec<_> = Faces::specs().map(|spec| spec.name).collect();
@@ -153,6 +153,27 @@ async fn t3_show_emotion_clamps_its_duration_into_the_cap() {
         tokio::time::advance(Duration::from_millis(1)).await;
         world.presentation.expire_emotion().unwrap();
         assert_eq!(world.states.try_recv().unwrap(), ready(), "{requested}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_show_emotion_by_default_plays_a_long_emote_to_its_end() {
+    let root = tempfile::tempdir().unwrap();
+    let (send, _states) = mpsc::channel(8);
+    let faces = Faces::new(
+        Presentation::new(Some(send)),
+        Trace::open(&root.path().join("trace"), "api_key").unwrap(),
+        Art::Pack(echo_screen_server::EmoteArt::fixed(&[], true, None)),
+    );
+    // count_to_ten lasts 8000 ms; a short gesture keeps the 4000 ms default,
+    // and a duration the call names wins.
+    for (args, duration) in [
+        (json!({"name":"count_to_ten"}), 8000),
+        (json!({"name":"one"}), 4000),
+        (json!({"name":"count_to_ten","duration_ms":2000}), 2000),
+    ] {
+        let shown = faces.call(&args).await.content;
+        assert_eq!(shown["duration_ms"], duration, "{args}");
     }
 }
 

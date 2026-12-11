@@ -14,7 +14,7 @@ use super::format::Emote;
 use std::sync::LazyLock;
 
 /// The built-in names, in the order `show_emotion` always listed them.
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 29] = [
     "happy",
     "sad",
     "angry",
@@ -34,13 +34,19 @@ pub const NAMES: [&str; 23] = [
     "three",
     "four",
     "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "count_to_ten",
     "rock",
     "paper",
     "scissors",
     "middle_finger",
 ];
 
-pub(super) const DEFINITIONS: [&str; 23] = [
+pub(super) const DEFINITIONS: [&str; 29] = [
     r#"{"format":1,"name":"happy","description":"A bright smile, chin up and a small bounce: glad, pleased.","duration_ms":1200,"loop":false,"keyframes":[
         {"t_ms":0},
         {"t_ms":350,"ease":"out","bones":{"head":[-6,0,-6],"spine":[-4,0,0]},"expressions":{"happy":0.9}},
@@ -133,6 +139,40 @@ pub(super) const DEFINITIONS: [&str; 23] = [
         {"t_ms":0},
         {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,56,39],"rightLowerArm":[-67,152,0],"rightHand":[88,4,20],"head":[0,0,-4]},"hands":{"right":"open"},"expressions":{"happy":0.4}},
         {"t_ms":1500,"bones":{"rightUpperArm":[0,56,39],"rightLowerArm":[-67,149,0],"rightHand":[88,4,20],"head":[0,0,-2]}}]}"#,
+    r#"{"format":1,"name":"six","description":"Both hands up by her face, five fingers and one: six.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,144,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-140,0],"leftHand":[88,-4,-20],"head":[-2,0,0]},"hands":{"right":"open","left":"point"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,141,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-137,0],"leftHand":[88,-4,-20],"head":[-1,0,0]}}]}"#,
+    r#"{"format":1,"name":"seven","description":"Both hands up by her face, five fingers and two: seven.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,144,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-140,0],"leftHand":[88,-4,-20],"head":[-2,0,0]},"hands":{"right":"open","left":"peace"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,141,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-137,0],"leftHand":[88,-4,-20],"head":[-1,0,0]}}]}"#,
+    r#"{"format":1,"name":"eight","description":"Both hands up by her face, five fingers and three: eight.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,144,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-140,0],"leftHand":[88,-4,-20],"head":[-2,0,0]},"hands":{"right":"open","left":"three"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,141,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-137,0],"leftHand":[88,-4,-20],"head":[-1,0,0]}}]}"#,
+    r#"{"format":1,"name":"nine","description":"Both hands up by her face, five fingers and four: nine.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,144,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-140,0],"leftHand":[88,-4,-20],"head":[-2,0,0]},"hands":{"right":"open","left":"four"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,141,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-137,0],"leftHand":[88,-4,-20],"head":[-1,0,0]}}]}"#,
+    r#"{"format":1,"name":"ten","description":"Both hands up by her face, all ten fingers: ten.","duration_ms":1500,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":350,"ease":"out","bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,144,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-140,0],"leftHand":[88,-4,-20],"head":[-2,0,0]},"hands":{"right":"open","left":"open"},"expressions":{"happy":0.4}},
+        {"t_ms":1500,"bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,141,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-137,0],"leftHand":[88,-4,-20],"head":[-1,0,0]}}]}"#,
+    r#"{"format":1,"name":"count_to_ten","description":"Counts from one to ten on her fingers, a finger every 0.7 s: her right hand shows one to five, then her left adds six to ten.","duration_ms":8000,"loop":false,"keyframes":[
+        {"t_ms":0},
+        {"t_ms":400,"ease":"out","bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,144,0],"rightHand":[88,4,20],"head":[-2,0,-4]},"hands":{"right":"point"},"expressions":{"happy":0.35}},
+        {"t_ms":1100,"bones":{"head":[-2,0,4]},"hands":{"right":"peace"}},
+        {"t_ms":1800,"bones":{"head":[-2,0,-4]},"hands":{"right":"three"}},
+        {"t_ms":2500,"bones":{"head":[-2,0,4]},"hands":{"right":"four"}},
+        {"t_ms":3200,"bones":{"head":[-2,0,-4]},"hands":{"right":"open"}},
+        {"t_ms":3600,"bones":{"leftUpperArm":[-6,0,-76],"leftLowerArm":[0,-18,0],"leftHand":[0,0,0]}},
+        {"t_ms":3900,"ease":"out","bones":{"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-140,0],"leftHand":[88,-4,-20],"head":[-2,0,4]},"hands":{"left":"point"}},
+        {"t_ms":4600,"bones":{"head":[-2,0,-4]},"hands":{"left":"peace"}},
+        {"t_ms":5300,"bones":{"head":[-2,0,4]},"hands":{"left":"three"}},
+        {"t_ms":6000,"bones":{"head":[-2,0,-4]},"hands":{"left":"four"}},
+        {"t_ms":6700,"bones":{"head":[-2,0,4]},"hands":{"left":"open"},"expressions":{"happy":0.6}},
+        {"t_ms":8000,"bones":{"rightUpperArm":[0,56,42],"rightLowerArm":[-67,141,0],"rightHand":[88,4,20],"leftUpperArm":[0,-56,-45],"leftLowerArm":[-67,-137,0],"leftHand":[88,-4,-20],"head":[-2,0,0]}}]}"#,
     r#"{"format":1,"name":"rock","description":"Rock, paper, scissors: her fist shakes twice, then shows rock, a fist.","duration_ms":1700,"loop":false,"keyframes":[
         {"t_ms":0},
         {"t_ms":250,"ease":"out","bones":{"rightUpperArm":[0,56,39],"rightLowerArm":[-67,152,0],"rightHand":[88,4,20]},"hands":{"right":"fist"}},

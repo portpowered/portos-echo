@@ -29,7 +29,8 @@ mod library;
 pub(crate) const TOOL: &str = "show_emotion";
 /// Every face tool, `show_emotion` first.
 pub(crate) const TOOLS: [&str; 5] = [TOOL, library::LIST, library::GET, library::SAVE, library::REMOVE];
-/// How long a face shows when the call names no duration.
+/// How long a face shows when the call names no duration, unless one pass
+/// of its emote lasts longer (such as `count_to_ten`).
 pub(super) const DEFAULT_MS: u64 = 4_000;
 /// What a realtime voice does after its own call shows a face: the reply
 /// asked for next answers the rest of the turn, or stays silent.
@@ -73,6 +74,15 @@ impl Art {
     fn pack(&self) -> Option<&EmoteArt> {
         match self {
             Self::Pack(art) => Some(art),
+            #[cfg(test)]
+            Self::Drawn(_) => None,
+        }
+    }
+
+    /// One pass of the emote `name`; none when no definition is known.
+    fn length_ms(&self, name: &str) -> Option<u64> {
+        match self {
+            Self::Pack(art) => art.length_ms(name).map(u64::from),
             #[cfg(test)]
             Self::Drawn(_) => None,
         }
@@ -150,7 +160,7 @@ impl Faces {
                         "An emote's name. Built in: {}. list_emotes also lists those saved on this Echo.",
                         echo_screen_server::BUILTIN_EMOTES.join(", "))},
                     "duration_ms":{"type":"integer","minimum":MIN_MS,"maximum":MAX_MS,
-                        "description":"Milliseconds the face shows, 500 to 8000; default 4000."}},
+                        "description":"Milliseconds the face shows, 500 to 8000; default 4000, or the emote's own length when longer."}},
                 "required":["name"],"additionalProperties":false}),
         }
     }
@@ -159,10 +169,12 @@ impl Faces {
     /// duration shown and the one asked for (null when the call named none),
     /// or with the reason as `emotion.skipped` when no face goes up.
     pub(crate) async fn call(&self, args: &Value) -> ToolResult {
-        let (name, requested, duration) = match read(args) {
+        let (name, requested) = match read(args) {
             Ok(request) => request,
             Err(error) => return failure(error),
         };
+        let length = self.art.length_ms(name).unwrap_or_default();
+        let duration = requested.unwrap_or(DEFAULT_MS.max(length)).clamp(MIN_MS, MAX_MS);
         let Some(state) = emotion::face(name) else {
             return failure("unknown_emotion");
         };
@@ -282,8 +294,8 @@ impl Tools {
     }
 }
 
-/// The name, the duration asked for (if any), and the clamped duration shown.
-fn read(args: &Value) -> Result<(&str, Option<u64>, u64), &'static str> {
+/// The name and the duration asked for, if any.
+fn read(args: &Value) -> Result<(&str, Option<u64>), &'static str> {
     let object = args.as_object().ok_or("invalid_arguments")?;
     if object.keys().any(|key| key != "name" && key != "duration_ms") {
         return Err("invalid_arguments");
@@ -293,8 +305,7 @@ fn read(args: &Value) -> Result<(&str, Option<u64>, u64), &'static str> {
         None => None,
         Some(value) => Some(value.as_u64().ok_or("invalid_arguments")?),
     };
-    let duration = requested.unwrap_or(DEFAULT_MS).clamp(MIN_MS, MAX_MS);
-    Ok((name, requested, duration))
+    Ok((name, requested))
 }
 
 fn failure(error: &str) -> ToolResult {

@@ -129,7 +129,7 @@ left on the viewer's right:
 The page runtime's tests pin each row of this table, so the agent can trust it.
 
 **Playing.** A show blends the emote in over 200 ms from the moment its definition arrives. The page does not know
-the show's duration (`show_emotion`'s `duration_ms`, 500–8000, default 4000): the emotion frame carries none. When
+the show's duration (`show_emotion`'s `duration_ms`, 500–8000, default 4000 or the emote's own length when longer): the emotion frame carries none. When
 the bridge replaces the frame, the emote blends out over the next 300 ms, so a show looks about 300 ms longer than
 its `duration_ms`. A new emotion while one plays starts at once and the old one blends out under it. A definition
 that fails to load, or does not parse, leaves the state pose. Bones the emote names replace the state pose's rotation for
@@ -164,10 +164,12 @@ The screen server owns the library under the bridge home:
 - A definition is at most 16 KiB. Writes are atomic (a temporary file and a rename), so a restart never sees half a
   file.
 - The ten names `show_emotion` always had (`happy`, `sad`, `angry`, `surprised`, `laughing`, `love`, `confused`,
-  `sleepy`, `wink`, `thinking`) and thirteen gestures ship as built-in definitions compiled into the bridge, so
+  `sleepy`, `wink`, `thinking`) and nineteen gestures ship as built-in definitions compiled into the bridge, so
   no one installs them. The gestures are `wave`, `nod`, `shake_head`, `thumbs_up`, `one` to `five` (fingers held up
-  by her face, palm to the viewer), `rock`, `paper` and `scissors` (two fist shakes, then the throw) and
-  `middle_finger`, which the agent makes only when the user asks or gives one first. A saved emote with one of
+  by her face, palm to the viewer), `six` to `ten` (her right hand open and her left showing the rest),
+  `count_to_ten` (8 s: a finger every 0.7 s, one to five on her right hand, then six to ten on her left),
+  `rock`, `paper` and `scissors` (two fist shakes, then the throw) and `middle_finger`, which the agent makes
+  only when the user asks or gives one first. A saved emote with one of
   those names overrides the built-in. Removing it brings the built-in back; a built-in itself cannot be removed.
   A built-in's own definition is version 0, so an unchanged built-in lists as version 0 and an overridden one
   lists `0` among its `versions`.
@@ -197,7 +199,7 @@ The runner gets these tools when a screen is served.
 | `get_emote` | `name`, optional `version` | `{"emote": definition, "version": n, "versions": [n, …]}`. Version 0 is a built-in's own definition. |
 | `save_emote` | `emote`: a definition | `{"saved": name, "version": n, "created": bool}`. A refusal is a tool error, `{"error":"invalid_emote","field":"keyframes[2].bones.head[0]","reason":"out_of_range"}`. It names the field and never echoes the value back. |
 | `remove_emote` | `name` | `{"removed": name, "builtin_restored": bool}`. |
-| `show_emotion` | `name`, optional `duration_ms` | As before, but `name` may be any emote the screen draws, not only the ten. A name the library has but the pack cannot draw is skipped with `no_art`. A name known nowhere fails with `unknown_emotion`. |
+| `show_emotion` | `name`, optional `duration_ms` | As before, but `name` may be any emote the screen draws, not only the ten. Without `duration_ms` it shows for 4000 ms, or for one pass of the emote when that is longer, so `count_to_ten` plays to ten. A name the library has but the pack cannot draw is skipped with `no_art`. A name known nowhere fails with `unknown_emotion`. |
 
 The declared schema of `save_emote` takes `emote` as a plain object, and its description carries the rotation
 conventions. The rules come from `list_emotes`, and the screen server checks each one, so the declaration stays
