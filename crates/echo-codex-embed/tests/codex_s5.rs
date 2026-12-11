@@ -44,6 +44,24 @@ fn t3_embedded_codex_local_call_and_delegation() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[test]
+fn thread_tools_include_image_gen() -> Result<(), Box<dyn Error>> {
+    image_probe("thread_tools_include_image_gen")
+}
+
+#[test]
+fn edit_uses_last_snapshot_image_without_paths() -> Result<(), Box<dyn Error>> {
+    image_probe("edit_uses_last_snapshot_image_without_paths")
+}
+
+fn image_probe(case: &str) -> Result<(), Box<dyn Error>> {
+    if let Ok(config) = std::env::var("ECHO_CODEX_JOURNEY") {
+        return journey::run(&config);
+    }
+    let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
+    run_probe(&support, case)
+}
+
 fn run_probe(support: &Path, case: &str) -> Result<(), Box<dyn Error>> {
     let output = Command::new("python3")
         .arg(support.join("codex_probe.py"))

@@ -10,6 +10,15 @@ mod connections;
 pub(super) use connections::thread_settings;
 pub(crate) use connections::{CURATED_APPS, config_edits};
 
+pub(super) fn declare_imagegen(params: &mut serde_json::Value, config: Option<&echo_config::BridgeConfig>) {
+    if config.is_some_and(|config| config.live.mode == LiveMode::Chatgpt)
+        && let Some(names) = params["config"]["features.code_mode.direct_only_tool_namespaces"].as_array_mut()
+        && !names.iter().any(|name| name == "image_gen")
+    {
+        names.push("image_gen".into());
+    }
+}
+
 #[derive(Clone)]
 pub struct HostOptions<'a> {
     pub config: &'a CodexConfig,

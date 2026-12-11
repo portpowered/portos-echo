@@ -367,7 +367,13 @@ fn admitted_instructions(
 ) -> Result<(String, String), Error> {
     let prompts = super::prompts::snapshot(call.instructions, call.prompt, trace)?;
     // A call with tools advertises end_session, so it carries its guidance.
-    let (runner, mut voice) = super::voice_config::session_guidance(prompts, tools.is_some());
+    let (mut runner, mut voice) = super::voice_config::session_guidance(prompts, tools.is_some());
+    if call
+        .connections
+        .is_some_and(|config| config.live.mode == echo_config::LiveMode::Chatgpt && config.home.is_some())
+    {
+        runner.push_str("\nTo edit a photo you just took, call image_gen with `num_last_images_to_include: 1` and no `referenced_image_paths`, straight after the snapshot; then show the saved image with `screen_render`.");
+    }
     let (now, zone) = (clock(), call.time_zone);
     let mut runner = super::voice_config::call_instructions(&runner, now, zone)?;
     if let Some(tools) = tools {
