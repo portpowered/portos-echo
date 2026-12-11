@@ -20,8 +20,8 @@ fn catalog() -> Catalog {
         input_schema: json!({"type":"object"}),
     };
     Catalog::new(
-        vec![spec("test.echo"), spec("screen_render")],
-        &["test.echo".into(), "screen_render".into()],
+        vec![spec("test.echo"), spec("screen_render"), spec("update_wake")],
+        &["test.echo".into(), "screen_render".into(), "update_wake".into()],
     )
     .unwrap()
 }

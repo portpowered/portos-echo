@@ -182,7 +182,7 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
     output
 }
 
-fn local_time(at: Timestamp, zone: &TimeZone) -> String {
+pub(super) fn local_time(at: Timestamp, zone: &TimeZone) -> String {
     let local = at.to_zoned(zone.clone());
     format!("{}, {}", local.strftime("%H:%M %a"), zone.iana_name().unwrap_or("UTC"))
 }

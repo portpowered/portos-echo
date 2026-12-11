@@ -1,5 +1,9 @@
 use crate::CronError;
-use jiff::{Zoned, civil::Date};
+use jiff::{
+    Timestamp, Zoned,
+    civil::{Date, DateTime},
+    tz::TimeZone,
+};
 use serde::{Deserialize, Serialize};
 
 /// A five-field civil-time schedule, with Sunday numbered 0 or 7.
@@ -52,12 +56,15 @@ impl CronExpr {
     /// Return the first existing civil match strictly after `at`.
     #[must_use]
     pub fn next_after(&self, at: Zoned) -> Option<Zoned> {
-        let mut date = at.date();
+        let civil = at.datetime();
+        let zone = at.time_zone().clone();
+        let after = Timestamp::from(at);
+        let mut date = civil.date();
         // The Gregorian calendar repeats after 400 years. This also bounds
         // the search for an expression such as February 30.
         for _ in 0..=146_097 {
             if self.matches_date(date)
-                && let Some(next) = self.next_on(date, &at)
+                && let Some(next) = self.next_on(date, &zone, civil, after)
             {
                 return Some(next);
             }
@@ -78,18 +85,18 @@ impl CronExpr {
         self.month.contains(date.month()) && day
     }
 
-    fn next_on(&self, date: Date, at: &Zoned) -> Option<Zoned> {
+    fn next_on(&self, date: Date, zone: &TimeZone, civil: DateTime, after: Timestamp) -> Option<Zoned> {
         for hour in (0..=23).filter(|&hour| self.hour.contains(hour)) {
             for minute in (0..=59).filter(|&minute| self.minute.contains(minute)) {
-                let civil = date.at(hour, minute, 0, 0);
-                if civil <= at.datetime() {
+                let matching = date.at(hour, minute, 0, 0);
+                if matching <= civil {
                     continue;
                 }
                 // Use the first instant in a fold. The round trip excludes
                 // gaps, where the resolved instant has a different civil time.
-                if let Ok(candidate) = at.time_zone().to_ambiguous_zoned(civil).earlier()
-                    && candidate.datetime() == civil
-                    && candidate.timestamp() > at.timestamp()
+                if let Ok(candidate) = zone.to_ambiguous_zoned(matching).earlier()
+                    && candidate.datetime() == matching
+                    && candidate.timestamp() > after
                 {
                     return Some(candidate);
                 }

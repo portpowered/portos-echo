@@ -30,12 +30,15 @@ fn wake_text_formats_params() {
 fn trusted_watch_facts_share_the_private_params_block() {
     let mut wake = wake(WakeMode::InjectOrStart);
     wake.params = super::text::wake_params(wake.params, Some(json!({"timedOut":true})));
+    let text = wake_text(&wake);
+    let payload = text
+        .strip_prefix("Wake marker\n\nParameters (for you, never read aloud):\n```json\n")
+        .unwrap()
+        .strip_suffix("\n```")
+        .unwrap();
     assert_eq!(
-        wake_text(&wake),
-        concat!(
-            "Wake marker\n\nParameters (for you, never read aloud):\n```json\n",
-            "{\n  \"fired\": {\n    \"timedOut\": true\n  },\n  \"kind\": \"synthetic alarm\"\n}\n```"
-        )
+        serde_json::from_str::<Value>(payload).unwrap(),
+        json!({"kind":"synthetic alarm","fired":{"timedOut":true}}),
     );
 }
 

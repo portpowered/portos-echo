@@ -1,6 +1,6 @@
-use super::{ArmedBy, Timers, local_time};
+use super::{Timers, local_time};
 use echo_agent_api::{ToolError, ToolResult, ToolSpec};
-use echo_svc_cron::{Arm, CronError, Entry, Kind, Scope};
+use echo_svc_cron::{Arm, ArmedBy, Entry, Kind, Scope};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
@@ -108,9 +108,42 @@ pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializ
 }
 
 pub(super) fn absolute(at: &str) -> Option<Timestamp> {
-    let bytes = at.as_bytes();
-    // Jiff also accepts ISO forms without seconds and zone annotations.
-    if bytes.len() < 20 || !matches!(bytes[10], b'T' | b't') || bytes[16] != b':' || at.contains(['[', ']']) {
+    // Jiff also accepts ISO forms outside the tool's RFC 3339 schema.
+    let [
+        _,
+        _,
+        _,
+        _,
+        b'-',
+        _,
+        _,
+        b'-',
+        _,
+        _,
+        b'T' | b't',
+        _,
+        _,
+        b':',
+        _,
+        _,
+        b':',
+        _,
+        _,
+        offset @ ..,
+    ] = at.as_bytes()
+    else {
+        return None;
+    };
+    let suffix = if let [b'.', digits @ ..] = offset {
+        let count = digits.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        digits.get(count..).filter(|_| count > 0)?
+    } else {
+        offset
+    };
+    if !matches!(
+        suffix,
+        [b'Z' | b'z'] | [b'+' | b'-', b'0'..=b'9', b'0'..=b'9', b':', b'0'..=b'9', b'0'..=b'9']
+    ) {
         return None;
     }
     at.parse().ok()

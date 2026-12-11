@@ -53,7 +53,7 @@ fn wake_tool_names_and_aliases_are_reserved_even_when_disabled() {
     );
     for spec in specs {
         assert_eq!(spec.input_schema["additionalProperties"], false);
-        for name in [spec.name.clone(), format!("{}.service", spec.name)] {
+        for name in [spec.name.clone(), spec.name.replace('_', ".")] {
             let mut collision = spec.clone();
             collision.name = name;
             assert!(matches!(session_catalog(vec![collision], &[]), Err(Error::Input)));

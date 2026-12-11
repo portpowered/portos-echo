@@ -279,6 +279,11 @@ async fn management_refusals_arm_nothing() {
             json!({"label":"Morning","cron":"0 7 * * *","prompt":"private","speak":false}),
             "bad_arguments",
         ),
+        (
+            "set_schedule",
+            json!({"label":"Morning","cron":"0 7 * * *","prompt":"private","until":"2026-12-08T07:00:00+0000"}),
+            "bad_arguments",
+        ),
         ("update_wake", json!({"id":"w_7","prompt":"private"}), "bad_arguments"),
         (
             "update_wake",
