@@ -1,8 +1,9 @@
 //! T3: the real exec server probes its workspace under a different Linux UID.
-use super::{Conditions, arm, file, fixture_with, tool};
+use super::{Conditions, Timers, arm, file, fixture_with, tool};
+use crate::bridge_endpoint::voice::Voice;
 use echo_config::BridgeConfig;
 use rustix::process::{getegid, geteuid};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs,
@@ -43,12 +44,9 @@ async fn t3_watch_workspace_split_uids() {
     drop(listener);
     let mut role = launch(listen);
     wait_ready(listen).await;
-    exercise(
-        &config(home.path(), &workspace, &token_file, listen),
-        &workspace,
-        &token_file,
-    )
-    .await;
+    let config = config(home.path(), &workspace, &token_file, listen);
+    exercise(&config, &workspace, &token_file).await;
+    exercise_modified(&config, &workspace).await;
     drop(role.stdin.take());
     assert!(role.wait().await.unwrap().success());
 }
@@ -175,13 +173,7 @@ async fn exercise(config: &BridgeConfig, workspace: &Path, token_file: &Path) {
                         .unwrap()
                         .success()
                 );
-                tokio::time::pause();
-                tokio::time::advance(Duration::from_secs(1)).await;
-                let mut reads = timers.start_conditions();
-                tokio::time::resume();
-                assert_eq!(reads.len(), 1);
-                let (id, reading) = reads.pop().unwrap().await.unwrap();
-                timers.condition_read(&voice, &id, reading);
+                assert_eq!(poll_due(&timers, &voice).await, 1);
                 let wake = inbox.take().unwrap().wake;
                 assert_eq!(wake.origin.name(), "watch");
                 assert_eq!(wake.params.unwrap()["fired"], json!({"path":path,"change":"created"}));
@@ -191,4 +183,66 @@ async fn exercise(config: &BridgeConfig, workspace: &Path, token_file: &Path) {
         },
     )
     .await;
+}
+
+async fn exercise_modified(config: &BridgeConfig, workspace: &Path) {
+    let path = "modified.txt";
+    let marker = workspace.join(path);
+    write_at(&marker, "old", "@1700000000.123");
+    fixture_with(
+        |_| Conditions::configured(config, None),
+        async |_, timers, voice, port, inbox| {
+            assert_eq!(
+                arm(&timers, &port, &file(path, "modified"), 30).await,
+                json!({"id":"w_1","label":"Marker","state":"armed"})
+            );
+            assert_eq!(poll_due(&timers, &voice).await, 1);
+            assert!(!inbox.pending());
+
+            write_at(&marker, "new", "@1700000000.124");
+            assert_eq!(poll_due(&timers, &voice).await, 1);
+            let wake = inbox
+                .take()
+                .expect("an equal-length rewrite with a new mtime must fire")
+                .wake;
+            assert_eq!(wake.origin.name(), "watch");
+            assert_eq!(
+                Value::Object(wake.params.unwrap()),
+                json!({"job":"synthetic","fired":{"path":path,"change":"modified"}})
+            );
+            assert_eq!(poll_due(&timers, &voice).await, 0);
+            assert!(!inbox.pending());
+        },
+    )
+    .await;
+}
+
+fn write_at(marker: &Path, content: &str, modified: &str) {
+    assert!(
+        exec_command()
+            .args([
+                "sh",
+                "-c",
+                "umask 077; printf '%s' \"$2\" > \"$1\" && touch -m -d \"$3\" -- \"$1\"",
+                "watch-fixture",
+            ])
+            .arg(marker)
+            .args([content, modified])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+async fn poll_due(timers: &Timers, voice: &Voice) -> usize {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let reads = timers.start_conditions();
+    tokio::time::resume();
+    let count = reads.len();
+    for read in reads {
+        let (id, reading) = read.await.unwrap();
+        timers.condition_read(voice, &id, reading);
+    }
+    count
 }

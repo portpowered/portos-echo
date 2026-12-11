@@ -143,6 +143,8 @@ impl PartialEq for Stamp {
                     && a.st_mtime_nsec == b.st_mtime_nsec
                     && a.st_size == b.st_size
             }
+            // Exec timestamps have millisecond precision. An in-place, same-size rewrite
+            // with both mtimes in the same millisecond can leave the stamp unchanged.
             (Self::Exec(a), Self::Exec(b)) => a == b,
             _ => false,
         }
