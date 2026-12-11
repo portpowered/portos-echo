@@ -62,6 +62,19 @@ fn declared(first: &[&str]) -> Value {
     )
 }
 
+fn assert_installed_namespaces(params: &Value) {
+    let expected: Vec<_> = ["web", "functions", "mcp__notion"]
+        .into_iter()
+        .chain(CURATED)
+        .chain([
+            "mcp__codex_apps__spoof_mail",
+            "mcp__codex_apps__team_calendar",
+            "image_gen",
+        ])
+        .collect();
+    assert_eq!(namespaces(params), &json!(expected));
+}
+
 /// With `ChatGPT` sign-in the trace under `root` holds one `call.apps_declared`
 /// row: names only, as the runner's tool rows spell them, each once, so a
 /// wrong-service call shows whether the named one was declared. Else none.
@@ -244,17 +257,7 @@ async fn chatgpt_apps_render_and_declare_only_with_chatgpt_sign_in() {
                 )
                 .await;
                 let params = start(&mut server).await;
-                assert_eq!(
-                    namespaces(&params),
-                    &json!([
-                        "web",
-                        "functions",
-                        "mcp__notion",
-                        "mcp__codex_apps__spoof_mail",
-                        "mcp__codex_apps__team_calendar",
-                        "image_gen"
-                    ])
-                );
+                assert_installed_namespaces(&params);
                 params
             } else {
                 assert_eq!(apps, None);

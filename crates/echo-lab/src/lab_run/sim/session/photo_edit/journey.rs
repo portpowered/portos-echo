@@ -124,6 +124,7 @@ async fn snapshot(options: &Options, artifacts: &mut Artifacts) -> Result<(), St
     let root = artifacts.root.join("photo-history.private");
     let script = json!({"photo_edit":{"leg":"snapshot","jpeg":STANDARD.encode(JPEG)}});
     let mut world = World::start(options, root, &script, |_| Ok(())).await?;
+    let _page = screen::Page::connect(&world.trace.records).await?;
     let outcome = async {
         delegate(&mut world).await?;
         world
