@@ -208,6 +208,9 @@ impl Connections {
         let cert = load_or_create_cert(&self.private)?;
         let bind = SocketAddr::from((Ipv4Addr::UNSPECIFIED, self.options.phone_port));
         let front = CallbackFront::open(&cert, bind, self.options.codex_port).await?;
+        if let Some(fronts) = &self.options.fronts {
+            let _ = fronts.send(front.watch());
+        }
         app.await_login(Some(name));
         let timeout = (self.options.timeout + CODEX_SLACK).as_secs();
         let reply = app

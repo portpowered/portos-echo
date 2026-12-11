@@ -1,11 +1,12 @@
 //! The owner's world for T3: a fake app server that records each request with
-//! what was true when it came (the overlay, the phone port, stored tokens), a
+//! what was true when it came (the overlay, a listening front, stored tokens), a
 //! fake Codex listener for cancellations, the screen's states and a trace.
 use super::super::{
     credentials,
     driver::{ConnectionDriver, Outgoing},
     owner::{AppServer, Connections, ConnectionsOptions},
     tools::ConnectionTool,
+    witness::{Fronts, PhonePort},
 };
 use crate::{Error, bridge_mcp::bridge_presentation::Presentation, bridge_trace::Trace};
 use echo_agent_api::ToolResult;
@@ -13,7 +14,6 @@ use echo_config::{AgentTools, BridgeConfig, HomeConfig, LiveMode, SettingsConnec
 use echo_screen_contract::UiState;
 use serde_json::{Value, json};
 use std::{
-    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -53,7 +53,7 @@ pub(super) struct FakeApp {
     pub(super) installed: Vec<Value>,
     home: PathBuf,
     codex_home: PathBuf,
-    phone_port: u16,
+    fronts: Fronts,
 }
 
 impl AppServer for FakeApp {
@@ -66,7 +66,7 @@ impl AppServer for FakeApp {
             method: method.into(),
             params,
             overlay: std::fs::read_to_string(self.home.join("settings.toml")).unwrap_or_default(),
-            phone_open: port_open(self.phone_port),
+            phone_open: self.fronts.listening(),
             notion_tokens: credentials::has_server_tokens(&self.codex_home, "notion"),
         });
         std::future::ready(Ok(match method {
@@ -84,7 +84,7 @@ impl AppServer for FakeApp {
 }
 
 impl FakeApp {
-    fn new(home: PathBuf, codex_home: PathBuf, phone_port: u16) -> Self {
+    fn new(home: PathBuf, codex_home: PathBuf, fronts: Fronts) -> Self {
         Self {
             seen: Vec::new(),
             logins: Vec::new(),
@@ -94,7 +94,7 @@ impl FakeApp {
             installed: Vec::new(),
             home,
             codex_home,
-            phone_port,
+            fronts,
         }
     }
 
@@ -124,19 +124,6 @@ impl FakeApp {
     }
 }
 
-/// Whether something listens on the phone port: binding it fails.
-pub(super) fn port_open(port: u16) -> bool {
-    std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_err()
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// One value of a `config/batchWrite` edit.
 pub(super) fn edit<'a>(params: &'a Value, key: &str) -> Option<&'a Value> {
     params["edits"]
@@ -157,6 +144,7 @@ pub(super) struct World {
     pub(super) saves: Arc<AtomicU32>,
     codex_home: PathBuf,
     root: tempfile::TempDir,
+    _phone: PhonePort,
 }
 
 /// The directory the bridge gives embedded Codex as `CODEX_HOME`: where Codex
@@ -196,13 +184,16 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
     config.codex.home = Some(codex_home);
     let codex_home = resolved_codex_home(&config);
     let (codex_port, codex) = super::front::fake_codex(200).await;
-    let phone_port = free_port();
+    let phone = PhonePort::reserve().unwrap();
+    let phone_port = phone.port();
+    let (sender, fronts) = Fronts::new();
     let options = ConnectionsOptions {
         phone_port,
         codex_port,
         timeout,
         poll: Duration::from_millis(100),
         address: Arc::new(move || address.map(String::from).ok_or(Error::Unavailable)),
+        fronts: Some(sender),
     };
     let saves = Arc::new(AtomicU32::new(0));
     let counted = Arc::clone(&saves);
@@ -221,7 +212,7 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
         .with_screen(Some(presentation.clone()), Some(trace));
     World {
         owner: Some(owner),
-        app: FakeApp::new(home, codex_home.clone(), phone_port),
+        app: FakeApp::new(home, codex_home.clone(), fronts),
         presentation,
         screen,
         codex,
@@ -229,6 +220,7 @@ async fn world_in(mode: LiveMode, address: Option<&'static str>, timeout: Durati
         saves,
         codex_home,
         root,
+        _phone: phone,
     }
 }
 
@@ -240,6 +232,11 @@ impl World {
     pub(super) async fn call(&mut self, tool: ConnectionTool, args: Value) -> ToolResult {
         let owner = self.owner.as_mut().unwrap();
         owner.call(&mut self.app, tool, &args).await
+    }
+
+    /// Whether a callback front the owner opened still listens for the phone.
+    pub(super) fn phone_open(&mut self) -> bool {
+        self.app.fronts.listening()
     }
 
     pub(super) fn text(result: &ToolResult) -> &str {
