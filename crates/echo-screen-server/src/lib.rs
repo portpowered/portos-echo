@@ -462,3 +462,6 @@ mod tests {
         assert!(server.flush(Instant::now() + Duration::from_secs(5)).await.is_err());
     }
 }
+#[cfg(test)]
+#[path = "media/tests.rs"]
+mod media;
