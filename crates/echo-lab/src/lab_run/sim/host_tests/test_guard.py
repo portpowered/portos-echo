@@ -90,13 +90,13 @@ class Guard(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'linux', 'Linux staging ownership')
     def test_stage_and_exec_failures_never_emit_ready_and_release_owned_resources(self):
         for module, cls in ((CONTROLLER, CONTROLLER.Host), (CAPTURE, CAPTURE.Session)):
-            for fault in ('hash', 'exec', 'prctl'):
+            for fault in ('exec', 'prctl'):
                 with self.subTest(module=module.__name__, fault=fault), tempfile.TemporaryDirectory() as folder:
                     owner = cls(folder)
                     stages = []
                     original_stage = owner.stage
                     def stage():
-                        # The real stage acquisition and hash verification still run.
+                        # The real pin resolution and working folder still run.
                         try:
                             return original_stage()
                         finally:
@@ -104,8 +104,6 @@ class Guard(unittest.TestCase):
                                 stages.append(Path(owner.staged.name))
                     pinned = Path(folder) / 'pin'
                     pinned.write_bytes(b'prebuilt test input')
-                    def copy(_source, destination):
-                        destination.write_bytes(b'bad copy' if fault == 'hash' else pinned.read_bytes())
                     def launch(*args, **kwargs):
                         if fault == 'prctl':
                             raise subprocess.SubprocessError('Exception occurred in preexec_fn')
@@ -113,7 +111,6 @@ class Guard(unittest.TestCase):
                     import subprocess
                     with mock.patch.object(owner, 'stage', side_effect=stage), \
                             mock.patch.object(module.subprocess, 'check_output', return_value=str(pinned)), \
-                            mock.patch.object(module.shutil, 'copy2', side_effect=copy), \
                             mock.patch.object(module.socket, 'socket'), \
                             mock.patch.object(module.threading, 'Thread'), \
                             mock.patch.object(module.subprocess, 'Popen', side_effect=launch), \

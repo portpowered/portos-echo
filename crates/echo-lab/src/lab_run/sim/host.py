@@ -3,7 +3,7 @@
 Native Linux process owner. The upstream audio-file backend has a real
 clock; FIFO consumption and log markers provide readiness without sleep oracles.
 """
-import contextlib, ctypes, hashlib, json, os, queue, runpy, select, shutil
+import contextlib, ctypes, json, os, queue, runpy, select
 from pathlib import Path
 import signal, socket, struct, subprocess
 import sys
@@ -107,15 +107,11 @@ class Host:
         pinned = Path(subprocess.check_output(
             ["sh", str(ROOT / "scripts/hassmic-host.sh"), "path"], text=True,
             timeout=20).strip())
+        # Runs in place: a copy of the 377 MiB debug host per launch cost seconds on a busy runner.
+        if pinned.resolve() == Path("/mnt") or Path("/mnt") in pinned.resolve().parents:
+            raise RuntimeError("host requires Linux storage")
         self.staged = tempfile.TemporaryDirectory(prefix="hassmic-exec-", dir="/tmp")
-        folder = Path(self.staged.name).resolve()
-        if folder == Path("/mnt") or Path("/mnt") in folder.parents:
-            raise RuntimeError("stage requires Linux storage")
-        binary = folder / "hassmic-host"
-        shutil.copy2(pinned, binary)
-        if hashlib.sha256(binary.read_bytes()).digest() != hashlib.sha256(pinned.read_bytes()).digest():
-            raise RuntimeError("stage hash mismatch")
-        return binary
+        return pinned
     def logs(self):
         while not self.stop.is_set():
             if not select.select([self.proc.stderr], [], [], 0.1)[0]:
@@ -186,7 +182,7 @@ class Host:
             port = self.port = reservation.getsockname()[1]
             self.proc = subprocess.Popen(
                 [str(binary), "-P", "wyoming", "-D", "-p", str(port),
-                 "-b", str(self.folder / "keys"), "-n", "Lab Sim " + self.folder.name], cwd=binary.parent, env=env,
+                 "-b", str(self.folder / "keys"), "-n", "Lab Sim " + self.folder.name], cwd=self.staged.name, env=env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True,
                 preexec_fn=parent_death_guard())
             for target in [self.logs, self.feed]:
