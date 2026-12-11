@@ -199,7 +199,11 @@ async fn t3_settings_configured_saved_prompts_reach_next_call_without_restart() 
     let spoof = echo_spoof_mcp::Spoof::start(echo_spoof_mcp::Options::default())
         .await
         .unwrap();
-    let startup = settings_startup(&fixture, Some(spoof.url()));
+    let mut startup = settings_startup(&fixture, Some(spoof.url()));
+    // The run's listen window after the reply is not under test; on this
+    // real-time runtime it would hold the run three wall seconds.
+    startup.base.voice.session_listen_enabled = false;
+    startup.config.voice.session_listen_enabled = false;
     let path = fixture.directory.path().join("prompt-settings-trace");
     let owner = Configured::from_effective(startup, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();

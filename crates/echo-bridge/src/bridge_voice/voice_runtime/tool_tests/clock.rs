@@ -62,6 +62,9 @@ async fn t3_clock_configured_call_tells_the_models_the_measured_time() {
         .unwrap();
     let mut config = fixture.config(Some(spoof.url()));
     config.clock.servers = Some(vec![time_server().await, time_server().await, time_server().await]);
+    // The run's listen window after the reply is not under test; on this
+    // real-time runtime it would hold the run three wall seconds.
+    config.voice.session_listen_enabled = false;
     let path = fixture.directory.path().join("clock-trace");
     let owner = Configured::new(config, path.clone(), ([127, 0, 0, 1], 0).into()).unwrap();
     let observer = Observer::default();
