@@ -99,6 +99,7 @@ async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
     let retained = Retained::new(connector);
     let (mut link, mut satellite) = registered(&retained, &listener).await;
     let mut events = link.events().unwrap();
+    assert!(matches!(events.recv().await.unwrap(), Some(LinkEvent::Other)));
     satellite.wake().await;
     let mic = microphone(&mut events).await;
 
@@ -119,7 +120,6 @@ async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
     .await
     .unwrap();
     let token = session.token().clone();
-    let handle = world.loop_session(&token).unwrap();
     let (played, mut played_rx) = mpsc::channel(1);
     send(&tx, [turn(true)]).await;
     let work = scope(
@@ -140,42 +140,43 @@ async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
             },
         ),
     );
-    let script = async {
-        extend_open_playback(&mut satellite, &world, handle, opened).await;
-        assert_eq!(world.loop_session(&token), Some(handle));
-        send(&tx, [turn(false)]).await;
-        send(&tx, answer()).await;
-        let wire = satellite.until("audio-stop").await;
-        assert!(
-            !wire
-                .iter()
-                .any(|kind| matches!(kind.as_str(), "audio-start" | "hassmic-flush" | "hassmic-end"))
-        );
-        satellite.send("played", json!({})).await;
-        assert_eq!(played_rx.recv().await, Some(()));
-        assert_eq!(world.loop_session(&token), Some(handle));
-        assert!(world.set_loop_hold(handle, None));
-        assert_eq!(satellite.until("hassmic-end").await, ["hassmic-end"]);
-        Ok(())
-    };
+    let script = settle_held_playback(&mut satellite, &world, (&token, opened), &tx, &mut played_rx);
     let (stats, ()) = tokio::try_join!(work, script).unwrap();
     assert_eq!((stats.reply_received, stats.reply_sent), (12, 12));
+    assert!(played_rx.try_recv().is_err());
     assert_eq!(world.loop_session(&token), None);
 }
 
-async fn extend_open_playback(
+async fn settle_held_playback(
     satellite: &mut Satellite,
     world: &crate::bridge_world::Controller,
-    handle: echo_core_api::SessionHandle,
-    opened: Instant,
-) {
+    (token, opened): (&Arc<()>, Instant),
+    tx: &mpsc::Sender<Result<MediaEvent, Error>>,
+    played: &mut mpsc::Receiver<()>,
+) -> Result<(), Error> {
     assert_eq!(satellite.until("audio-start").await, ["audio-start"]);
+    let handle = world.loop_session(token).unwrap();
     assert!(world.set_loop_hold(handle, Some(opened + Duration::from_secs(40))));
     tokio::time::advance(Duration::from_secs(30)).await;
     assert!(world.set_loop_hold(handle, Some(opened + Duration::from_secs(120))));
     // Cross both the original 77 s Play budget and the first hold's 105 s
     // budget while the same delegated turn is still pending.
     tokio::time::advance(Duration::from_secs(78)).await;
+    assert_eq!(world.loop_session(token), Some(handle));
+    send(tx, [turn(false)]).await;
+    send(tx, answer()).await;
+    let wire = satellite.until("audio-stop").await;
+    assert!(
+        !wire
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "audio-start" | "hassmic-flush" | "hassmic-end"))
+    );
+    satellite.send("played", json!({})).await;
+    played.recv().await.ok_or(Error::Wyoming)?;
+    assert_eq!(world.loop_session(token), Some(handle));
+    assert!(world.set_loop_hold(handle, None));
+    assert_eq!(satellite.until("hassmic-end").await, ["hassmic-end"]);
+    Ok(())
 }
 
 async fn registered<C: LinkConnector>(retained: &Retained<C>, listener: &TcpListener) -> (Handle<C::Link>, Satellite) {
