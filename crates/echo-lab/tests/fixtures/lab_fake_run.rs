@@ -1,6 +1,8 @@
 //! T3 fixture-only tool. Never forwards to a real executable or service.
 #[path = "lab_device_bridge.rs"]
 mod device_bridge;
+#[path = "lab_m5_relay.rs"]
+mod m5_relay;
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -322,7 +324,13 @@ fn device_wake(address: &str, args: &[String]) -> Result<(), Box<dyn std::error:
 }
 
 fn main() -> std::process::ExitCode {
-    match run() {
+    let result = if let Some(root) = std::env::var_os("ECHO_M5_ROOT") {
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        m5_relay::relay(std::path::Path::new(&root), &args)
+    } else {
+        run()
+    };
+    match result {
         Ok(code) => std::process::ExitCode::from(code),
         Err(_) => std::process::ExitCode::FAILURE,
     }

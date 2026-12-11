@@ -4,7 +4,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use p256::ecdsa::{Signature, SigningKey, signature::Verifier};
 use std::{
     io::{BufRead, BufReader},
-    os::unix::fs::PermissionsExt,
     process::{Child, Stdio},
 };
 
@@ -20,9 +19,8 @@ impl Peer {
     fn new(mode: &str) -> Self {
         let session = Session::new(&json!({}));
         let root = &session.0;
-        let tool = root.join("tool");
-        fs::write(&tool, include_str!("m5_peer.py")).unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        let peer = root.join("peer.py");
+        fs::write(&peer, include_str!("m5_peer.py")).unwrap();
         fs::write(root.join("bridge.toml"), CONFIG).unwrap();
         fs::write(root.join("grant.json"), grant().to_string()).unwrap();
         fs::write(
@@ -38,8 +36,7 @@ impl Peer {
         )
         .unwrap();
         let mut child = Command::new("python3")
-            .arg(&tool)
-            .args(["--serve"])
+            .arg(&peer)
             .arg(root)
             .arg(mode)
             .stdout(Stdio::piped())
@@ -74,11 +71,11 @@ impl Peer {
                 "--live",
                 "real",
                 "--port",
-                "./tool",
+                FAKE,
                 "--adb",
-                "./tool",
+                FAKE,
                 "--stt",
-                "./tool",
+                FAKE,
                 "--python",
                 "python3",
                 "--bridge-config",
@@ -354,7 +351,7 @@ fn refuses_collision(name: &str) {
         fs::write(remote.join(name), bytes).unwrap();
         if name == "lab-stdin" && !bytes.is_empty() {
             // An existing file forces mkfifo to fail through the same fake adb transport.
-            let refusal = Command::new(root.join("tool"))
+            let refusal = Command::new(FAKE)
                 .env("ECHO_M5_ROOT", root)
                 .args([
                     "shell",
