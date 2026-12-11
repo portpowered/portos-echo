@@ -50,9 +50,11 @@ def lower_bounds(expected):
     for tool in expected:
         if tool['name'] == 'extend_session':
             tool['parameters']['properties']['seconds'].pop('minimum')
-        if tool['name'] == 'show_emotion':
-            for bound in ('minimum', 'maximum'):
-                tool['parameters']['properties']['duration_ms'].pop(bound)
+        if tool['name'] == 'show_emotion':  # Its steps keep minItems but lose maxItems.
+            properties = tool['parameters']['properties']
+            for bounded in (properties['duration_ms'], properties['steps']['items']['properties']['duration_ms']):
+                bounded.pop('minimum'), bounded.pop('maximum')
+            properties['steps'].pop('maxItems')
 
 
 def reserves_web_run(declaration):
