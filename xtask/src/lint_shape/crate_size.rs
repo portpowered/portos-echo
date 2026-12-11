@@ -174,7 +174,7 @@ mod tests {
             "factory/x.rs",
         ]
         .iter()
-        .map(|p| p.to_string())
+        .map(ToString::to_string)
         .collect();
         let got = count(&members(), &paths, |path| {
             Ok(match path {
