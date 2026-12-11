@@ -1,6 +1,7 @@
 use super::{PERIOD, Samples, difference, gray};
 use crate::bridge_endpoint::presence_fixture::{Input, decode};
 use echo_svc_cron::presence::PresenceState;
+use std::time::Duration;
 use tokio::time::Instant;
 
 #[tokio::test(start_paused = true)]
@@ -24,6 +25,6 @@ fn seen(frames: &[&super::Luma], threshold: f64) -> bool {
     }
     samples
         .presence
-        .check(PresenceState::Present, Default::default(), Default::default())
+        .check(PresenceState::Present, Duration::ZERO, Duration::ZERO)
         .is_some()
 }

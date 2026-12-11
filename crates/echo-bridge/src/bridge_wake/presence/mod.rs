@@ -184,7 +184,7 @@ impl Timers {
             self.0.wakes.park_presence_camera && schedule.watches.values().any(|watch| watch.condition.presence())
         } else {
             schedule.watches.values().any(|watch| watch.condition.presence())
-                || schedule.loops.values().any(|entry| entry.presence())
+                || schedule.loops.values().any(super::session_loop::Loop::presence)
         };
         if !enabled {
             schedule.presence = None;

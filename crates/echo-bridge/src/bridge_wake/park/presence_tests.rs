@@ -1,6 +1,6 @@
 use super::*;
 use crate::bridge_endpoint::{
-    camera_stream::FrameBus,
+    camera_stream::{FrameBus, FrameRequest},
     presence_fixture::{FakeCamera, Input},
 };
 
@@ -115,14 +115,14 @@ async fn shutter_pauses_presence() {
         assert_eq!(fixture.listed().await[0]["id"], "w_1");
         assert_eq!(bus.reader_count(), 0);
         assert!(!camera.streaming());
-        assert!(fixture.rows("watch.fired").is_empty());
+        assert_eq!(fixture.rows("watch.fired"), Vec::<Value>::new());
         camera.apply(Input::Open).unwrap();
         tick(&fixture).await;
         assert_eq!(fixture.timers.screen_waiting().unwrap().label, ready.label);
         for input in [Input::Flat, Input::Shifted, Input::Flat] {
             frame(&fixture, &camera, &bus, input).await;
         }
-        assert!(fixture.rows("watch.fired").is_empty());
+        assert_eq!(fixture.rows("watch.fired"), Vec::<Value>::new());
     }
     absent(&fixture, &camera, &bus).await;
     frame(&fixture, &camera, &bus, Input::Shifted).await;
@@ -155,7 +155,7 @@ async fn camera_released_after_last_watch() {
     drop(run);
     tick(&fixture).await;
     assert_eq!(bus.reader_count(), 0);
-    assert!(fixture.listed().await.is_empty());
+    assert_eq!(fixture.listed().await, Vec::<Value>::new());
     assert_eq!(fixture.rows("watch.fired").len(), 1);
 }
 
@@ -190,7 +190,7 @@ async fn presence_timeout_ignores_unusable_frames() {
     camera.invalid_frame();
     for _ in 0..28 {
         tick(&fixture).await;
-        assert!(fixture.rows("watch.fired").is_empty());
+        assert_eq!(fixture.rows("watch.fired"), Vec::<Value>::new());
     }
     tick(&fixture).await;
     assert_eq!(
@@ -217,9 +217,9 @@ async fn presence_parking_respects_camera_policy() {
     advance(Duration::from_secs(29)).await;
     fixture.timers.poll(&fixture.voice);
     assert_eq!(fixture.timers.screen_waiting().unwrap().ends_at_ms, waiting.ends_at_ms);
-    assert!(fixture.rows("watch.fired").is_empty());
+    assert_eq!(fixture.rows("watch.fired"), Vec::<Value>::new());
     assert!(fixture.timers.stop_from_screen(&waiting.id));
-    assert!(fixture.listed().await.is_empty());
+    assert_eq!(fixture.listed().await, Vec::<Value>::new());
     assert_eq!(camera.requests().len(), 1);
 }
 
@@ -240,10 +240,10 @@ async fn looking_refused_without_head_model() {
             );
         }
     }
-    assert!(fixture.listed().await.is_empty());
+    assert_eq!(fixture.listed().await, Vec::<Value>::new());
     assert_eq!(run.loop_hold(), None);
     assert_eq!(bus.reader_count(), 0);
-    assert!(camera.requests().is_empty());
+    assert_eq!(camera.requests(), Vec::<FrameRequest>::new());
 }
 
 #[tokio::test(start_paused = true)]
@@ -255,7 +255,7 @@ async fn presence_argument_and_fixture_validation() {
         assert_eq!(watch(&fixture, &run, on.clone(), 30).await["error"], "bad_arguments");
         assert_eq!(start_loop(&fixture, &run, on).await["error"], "bad_arguments");
     }
-    assert!(fixture.listed().await.is_empty());
-    assert!(camera.requests().is_empty());
+    assert_eq!(fixture.listed().await, Vec::<Value>::new());
+    assert_eq!(camera.requests(), Vec::<FrameRequest>::new());
     assert_eq!(bus.reader_count(), 0);
 }
