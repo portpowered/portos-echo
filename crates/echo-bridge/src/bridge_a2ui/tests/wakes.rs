@@ -43,12 +43,8 @@ async fn screen_stop_action_stops_loop() {
         world.a2ui.attach_voice(voice.clone());
         let mut watch = TimerWatch::new(timers.clone());
         let call = async |name, args| {
-            timers
-                .runner_tool(name, &args, Some(port.token()))
-                .await
-                .unwrap()
-                .unwrap()
-                .content
+            let run = Some(port.token());
+            timers.runner_tool(name, &args, run).await.unwrap().unwrap().content
         };
         let alarm = json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic","max_fires":1});
         assert_eq!(call("start_loop", alarm).await["id"], "w_1");

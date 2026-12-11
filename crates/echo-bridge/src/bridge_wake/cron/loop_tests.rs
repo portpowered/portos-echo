@@ -264,14 +264,7 @@ async fn loop_file_changes_emit_one_final_tick_with_facts() {
                     .unwrap()
                     .unwrap();
                 assert_eq!(stopped.content, json!({"stopped":[]}));
-                let tick = inbox.take().unwrap();
-                assert_eq!(tick.wake.loop_id.as_ref().unwrap().0, "w_1");
-                assert!(tick.wake.text.ends_with("Marker (tick 1)"));
-                assert_eq!(
-                    tick.wake.params.as_ref().unwrap()["fired"],
-                    json!({"path":"fixture","change":change})
-                );
-                tick.settle(Settlement::Delivered);
+                assert_final_file_tick(&inbox, change);
                 timers.poll(&voice);
                 assert!(port.loop_hold().is_some());
                 assert_eq!(read_conditions(&timers, &voice, 5).await, 0);
@@ -289,6 +282,17 @@ async fn loop_file_changes_emit_one_final_tick_with_facts() {
         .await;
         assert_eq!(stops, [("w_1".into(), "condition".into())]);
     }
+}
+
+fn assert_final_file_tick(inbox: &CallInbox, change: &str) {
+    let tick = inbox.take().unwrap();
+    assert_eq!(tick.wake.loop_id.as_ref().unwrap().0, "w_1");
+    assert!(tick.wake.text.ends_with("Marker (tick 1)"));
+    assert_eq!(
+        tick.wake.params.as_ref().unwrap()["fired"],
+        json!({"path":"fixture","change":change})
+    );
+    tick.settle(Settlement::Delivered);
 }
 
 #[tokio::test(start_paused = true)]
