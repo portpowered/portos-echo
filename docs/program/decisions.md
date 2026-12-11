@@ -14,6 +14,15 @@ one place.
 
 ## Decided
 
+On 2026-12-10 the coordinator merged CI's short gates into one job, within the owner's CI speed lane
+("merging small jobs"). The `checks` job runs `make checks`: `fmt-check`, `lint-shape`, `lint-deps`, `lint-rules`,
+`lint-scripts-web`, `lint-docs`, `lint-ci-parity` and `lint-self-tests`, side by side with `make -k -j4 -O`, so
+each runs, and prints its output whole, even when another fails. The two that run `npm ci` in `web/screen` run
+one after the other. `test-contract` and `test-concurrency` leave CI: `test-unit-rust` runs every test they
+run, with the same features, and the Make targets stay for local use. A PR run drops from 24 jobs to 15, so no gate
+waits for `build-host-workspace` any more, and each merged job no longer pays its own runner start, checkout and
+setup (30 to 60 s each, PR run 48711391816). The required check names in `branch-protection.md` change with it.
+
 On 2026-12-10 the coordinator changed how CI's two embedded build caches are kept, within the owner's CI speed
 lane ("caches that actually hit"). Main now saves one entry per commit. Every job restores the newest entry with
 its build inputs, and a pull request whose inputs changed restores main's newest entry of the same family. Main's
