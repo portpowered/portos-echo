@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 mod crate_size;
+mod module_layers;
+mod module_scan;
 #[path = "shape_json.rs"]
 mod shape_json;
 
@@ -214,6 +216,21 @@ where
     Ok(lines)
 }
 
+fn check_layers(actual: &Members) -> Result<Vec<String>, String> {
+    let bytes = read(module_layers::CONFIG)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: invalid UTF-8", module_layers::CONFIG))?;
+    let mut lines = Vec::new();
+    for (name, layers) in module_layers::parse(text)? {
+        let dir = actual
+            .get(&name)
+            .ok_or(format!("{}: {name} is not a workspace crate", module_layers::CONFIG))?;
+        let root = format!("{dir}/src/lib.rs");
+        let scan = module_scan::scan(&root, &mut read)?;
+        lines.extend(module_layers::check(&name, &root, &layers, &scan));
+    }
+    Ok(lines)
+}
+
 pub fn run() -> Result<Vec<String>, String> {
     let paths = tracked(&command("git", &["ls-files", "-z"])?)?;
     let metadata = command(
@@ -241,6 +258,7 @@ pub fn run() -> Result<Vec<String>, String> {
         &budgets,
         &actual,
     ));
+    lines.extend(check_layers(&actual)?);
     lines.sort();
     Ok(lines)
 }

@@ -100,6 +100,11 @@ A pull request that finds an edge this table misses follows the same order of pr
   a bridge change still rebuilds install's test target. Moving `bridge_state` below it removes that.
 - `targeted.yml` runs the native install transaction tests from `echo-bridge-install`'s lib test target.
 - No module of `echo-bridge` may gain a new upward reference: a new feature that needs one moves the item first.
+  `cargo xtask lint-shape` enforces it from `module-layers.toml`: the layer order of the crate's top-level modules,
+  one module per layer, and the exact list of upward references that existed when the lint landed. The lint reads
+  `crate::` and `super::` paths and `use` trees outside `#[cfg(test)]` items, so tests may reach any layer. A new
+  upward reference fails, and so does a listed one that no longer occurs; the list only shrinks. Each split pull
+  request moves its modules' entries out with them, and a crate split from `echo-bridge` keeps no list.
 - `echo-bridge-core`'s `fake` feature gives `echo-bridge`'s tests the offline health listener. The bridge's own
   tests of its kill marker and trace file modes stay in `echo-bridge`, beside the code they cover.
 

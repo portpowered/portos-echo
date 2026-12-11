@@ -33,6 +33,8 @@ check exists, the coordinator checks it by hand.
   `crate-budgets.toml` ([ADR 0055](../adr/0055-crate-budgets.md)).
 - **Layering:** `echo-contracts`, `echo-config` and `echo-screen-contract` have no network, hardware or
   async-runtime dependencies. `echo-wyoming`, `echo-audio` and `echo-live` never depend on `agent-*` or `mcp-*`.
+  Inside a crate that `module-layers.toml` lists, a top-level module references only modules in lower layers; the
+  upward references listed there may only go away ([ADR 0056](../adr/0056-echo-bridge-library-crates.md)).
   Port OS OAuth types live only in `echo-mcp-auth`; the ChatGPT sign-in runs only through the Codex app server.
   Only `echo-mcp-auth` may depend on OAuth packages (`oauth2`, `openidconnect`).
   [Single-binary plan section 2.4](../design/2026-11-22-single-binary-plan.md#24-world-state-and-subsystems)
