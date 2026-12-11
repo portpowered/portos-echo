@@ -112,14 +112,14 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
             .await?;
         call.close(deadline()).await
     };
-    let (closed, items) = scope(Some((timers, &admission)), async {
+    let (closed, items) = Box::pin(scope(Some((timers, &admission)), async {
         let result = tokio::join!(client, quiet_call_items(&mut server));
         timeout(Duration::from_secs(1), screen.wait_for(|wakes| wakes.timers.is_empty()))
             .await
             .unwrap()
             .unwrap();
         result
-    })
+    }))
     .await;
     assert_eq!(closed, Ok(()));
     let text = concat!(

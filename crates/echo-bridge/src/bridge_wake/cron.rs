@@ -391,7 +391,7 @@ impl Timers {
                         self.condition_read(voice, &id, reading);
                     }
                 }
-                Some(_) = deliveries.next() => {}
+                Some(()) = deliveries.next() => {}
                 Some(owner) = scoped.next() => self.watch_delivered(&owner),
             }
             // A scoped wake owns the opening attempt until it settles. Later
