@@ -1,0 +1,18 @@
+# Per-crate budgets: docs/adr/0055-crate-budgets.md. `cargo xtask lint-shape` checks [lines].
+
+# Rust lines per workspace crate: `src` is every tracked .rs file outside tests/ (inline test modules
+# included), `tests` is tests/. A file whose first five lines say @generated is not counted.
+# 20,000 src lines compiles as a test target in about 13 s on a hosted runner (echo-bridge measured
+# 80 s for 120,422 lines, 2026-12-11).
+[lines]
+src = 20000
+tests = 20000
+
+# Crates over a cap when it landed, at their count then. A count may only go down: lower it as a
+# crate shrinks, and drop the entry once the crate is within the cap.
+[ratchet.echo-bridge]
+src = 120422
+tests = 20191
+
+[ratchet.echo-lab]
+src = 46034

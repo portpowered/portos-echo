@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
+mod crate_size;
 #[path = "shape_json.rs"]
 mod shape_json;
 
@@ -232,6 +233,14 @@ pub fn run() -> Result<Vec<String>, String> {
     let declared = lanes(text)?;
     let mut lines = check_members(&actual, &declared);
     lines.extend(check_files(&paths, read)?);
+    let bytes = read(crate_size::CONFIG)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{}: invalid UTF-8", crate_size::CONFIG))?;
+    let budgets = crate_size::parse(text)?;
+    lines.extend(crate_size::check(
+        &crate_size::count(&actual, &paths, read)?,
+        &budgets,
+        &actual,
+    ));
     lines.sort();
     Ok(lines)
 }

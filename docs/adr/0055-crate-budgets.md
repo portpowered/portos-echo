@@ -1,0 +1,52 @@
+---
+author: Port OS Team
+owner: Port OS Team
+last modified: 2026, december, 11
+status: accepted
+---
+
+# Size caps for workspace crates
+
+## Context
+
+A crate is one compilation unit. Cargo compiles a crate's front end on one thread, so a change anywhere in a
+crate rebuilds all of it, its unit-test target included. On 2026-12-11 a one-line change in
+`echo-bridge/src/bridge_voice` rebuilt 81 s of test binaries on a hosted runner. Of that, 80 s was the
+`echo_bridge` lib test target, which has 120,422 Rust lines. Every pull request that touches the bridge pays
+this before a single test runs, and it was the largest piece of the about 6 min PR CI time left after the cache
+work.
+
+The owner asked for a lint that keeps any one crate from taking too long to build or test: "we should consider a
+per crate size limit/unit test time such that we force via lints a mechanism to ensure that indvidiual crates
+never take too long to test or buiild, due to them being packages of compilation".
+
+Compile time on shared runners varies too much to gate on directly. A timing gate that trips at random is a
+flake. Line counts are deterministic and track compile time closely enough.
+
+## Decision
+
+- **One config file.** `crate-budgets.toml` at the repository root holds every per-crate budget.
+- **A line cap.** `cargo xtask lint-shape`, already in `make lint`, counts tracked Rust lines per workspace crate.
+  - `src` counts everything outside `tests/`, inline test modules included. `tests` counts `tests/`.
+  - Vendored roots and files marked `@generated` in their first five lines are not counted.
+  - A file in a nested crate counts toward the innermost crate.
+  - The lint fails when a crate is over the cap of 20,000 lines for either part.
+  - The cap comes from the measurement above: 80 s for 120,422 lines is about 0.67 s per thousand lines. At
+    20,000 lines one crate's test target compiles in about 13 s, which leaves room for the 5 min target.
+- **A ratchet.** Crates already over a cap when it landed (`echo-bridge`, and `echo-lab` for `src`) are listed at
+  their count then.
+  - A listed count is the crate's own cap. It may only go down: the crate split lowers it, and the entry goes
+    once the crate is within the cap.
+  - The lint fails on an entry that is within the cap or names no crate, so stale entries do not linger.
+  - Raising an entry is a reviewed change to this file, against this ADR.
+- **No compile-time gate.** The line cap is the enforcement.
+
+## Consequences
+
+- A crate that grows past 20,000 lines must be split before it can merge.
+- Pull requests that add lines to `echo-bridge` or `echo-lab` must take the same number out of the crate, until
+  the split brings them under the cap.
+
+## Packages covered
+
+None.
