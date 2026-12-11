@@ -622,6 +622,14 @@ partitions: `test-sim-suites` took 319 s (step 223 s: build 38 s, then the bridg
 105 s run as the longest part, the scenario partitions 117 s and 157 s) and `test-sim-host` 297 s (step 184 s:
 build 46 s, test build 14 s, run 120 s). Each job's setup took 92 to 110 s of that.
 
+Main's warm host build compiled only `cargo build --workspace`, so every pull request's `test-unit-rust` rebuilt
+all of the workspace's test targets and the test-only dependencies. On an unchanged tree at main 85501428 that took
+126 to 168 s (probe runs 48783058323 and 48784196333). With the test binaries built too (`make build-unit-rust`),
+an unchanged tree built its tests in 2.6 s, touching echo-bridge in 79 s (77 s of it the bridge's own lib test
+target) and touching echo-config in 90 s; nextest reused the `cargo test --no-run` artifacts for both the unit and
+`sim_host` selections (probe 48787436006: 4 s and 1 s). The warm cache grew from about 1.76 GB to 2.55 GB packed
+(6.1 to 13 GB on disk).
+
 ## Milestones
 
 | Fact | Value | Measured |
