@@ -52,13 +52,14 @@ async fn tick(fixture: &Fixture) {
 }
 
 async fn frame(fixture: &Fixture, camera: &FakeCamera, bus: &FrameBus, input: Input) {
+    let mut updates = bus.frame_updates().unwrap();
     let previous = bus.newest(Duration::MAX);
     camera.apply(input).unwrap();
     while bus
         .newest(Duration::MAX)
         .is_none_or(|frame| previous.as_ref().is_some_and(|old| Arc::ptr_eq(old, &frame)))
     {
-        tokio::task::yield_now().await;
+        updates.changed().await.unwrap();
     }
     tick(fixture).await;
 }
@@ -123,8 +124,12 @@ async fn shutter_pauses_presence() {
         }
         assert!(fixture.rows("watch.fired").is_empty());
     }
-    assert!(fixture.timers.stop_from_screen(&ready.id));
-    assert!(fixture.listed().await.is_empty());
+    absent(&fixture, &camera, &bus).await;
+    frame(&fixture, &camera, &bus, Input::Shifted).await;
+    frame(&fixture, &camera, &bus, Input::Flat).await;
+    assert_eq!(fixture.rows("watch.fired")[0]["method"], "motion");
+    assert!(fixture.timers.take_parked_wake().is_some());
+    assert!(fixture.timers.take_parked_wake().is_none());
     assert_eq!(bus.reader_count(), 0);
 }
 

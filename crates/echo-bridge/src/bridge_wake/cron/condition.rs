@@ -153,6 +153,8 @@ enum Observation {
     Cloud(Option<&'static str>),
 }
 
+type ProbeRead = Pin<Box<dyn Future<Output = Result<Observation, Errno>> + Send>>;
+
 pub(super) type Poll = Pin<Box<dyn Future<Output = Option<(WakeId, Reading)>> + Send>>;
 
 impl Conditions {
@@ -271,11 +273,11 @@ impl Condition {
         if self.deadline().is_none_or(|at| at > now) {
             return None;
         }
+        let read = self.probe.read()?;
         let id = id.clone();
         let (abort, registration) = AbortHandle::new_pair();
         self.pending = Some(abort);
         self.next = now + self.probe.period();
-        let read = self.probe.read()?;
         Some(Box::pin(async move {
             let result = Abortable::new(read, registration).await.ok()?;
             Some((id, Reading(result)))
@@ -324,8 +326,8 @@ impl Probe {
         }
     }
 
-    fn read(&self) -> Option<Pin<Box<dyn Future<Output = Result<Observation, Errno>> + Send>>> {
-        let read: Pin<Box<dyn Future<Output = Result<Observation, Errno>> + Send>> = match self {
+    fn read(&self) -> Option<ProbeRead> {
+        let read: ProbeRead = match self {
             Self::File { target, .. } => {
                 let target = target.clone();
                 Box::pin(async move { target.read().await.map(Observation::File) })

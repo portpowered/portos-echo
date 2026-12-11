@@ -59,22 +59,21 @@ impl Timers {
         let (owner, run, deadline) = self.0.voice.get()?.waiting_park()?;
         let label = schedule.cron.list().into_iter().find_map(|entry| {
             let watch = schedule.watches.get(&entry.id)?;
-            watch.belongs_to(&owner).then(|| {
-                let label = entry.label.unwrap_or(entry.id.0);
-                if watch.condition.presence() && schedule.presence.as_ref().is_some_and(|motion| motion.covered) {
-                    format!("{label} (camera covered)")
-                } else {
-                    label
-                }
-            })
+            watch.belongs_to(&owner).then_some(entry.label.unwrap_or(entry.id.0))
         })?;
+        let covered = schedule.presence.as_ref().is_some_and(|motion| motion.covered)
+            && schedule
+                .watches
+                .values()
+                .any(|watch| watch.belongs_to(&owner) && watch.condition.presence());
+        let status = if covered { " (camera covered)" } else { "" };
         let ends = timestamp(self.0.clock)
             .ok()?
             .checked_add(deadline.saturating_duration_since(Instant::now()))
             .ok()?;
         Some(ScreenTimer {
             id: WakeId(format!("park-{run}")),
-            label: format!("Waiting: {label}"),
+            label: format!("Waiting: {label}{status}"),
             ends_at_ms: ends.as_millisecond(),
         })
     }
@@ -313,6 +312,12 @@ impl Timers {
             Ok(lines.trim_end().to_owned())
         })
         .unwrap_or_default()
+    }
+
+    pub(in crate::bridge_wake) fn refresh_presence_after_resume(&self) {
+        if self.0.presence_camera.is_some() {
+            self.world().timer_due.notify_one();
+        }
     }
 
     pub(in crate::bridge_wake) fn resume_watches(&self, owner: &RemoteEnd) {

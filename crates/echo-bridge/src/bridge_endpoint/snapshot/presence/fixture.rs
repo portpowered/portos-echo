@@ -142,7 +142,10 @@ impl CameraSource for FakeCamera {
         Box::pin(async { Err(CaptureError::Unavailable) })
     }
 
-    fn stream(&self, _request: stream::FrameRequest) -> Result<stream::RawStream, CaptureError> {
+    fn stream(&self, request: stream::FrameRequest) -> Result<stream::RawStream, CaptureError> {
+        if !request.frames {
+            return Err(CaptureError::Unavailable);
+        }
         let mut active = self.active.lock().map_err(|_| CaptureError::Camera)?;
         if active.is_some() {
             return Err(CaptureError::Busy);
@@ -151,7 +154,7 @@ impl CameraSource for FakeCamera {
         let (end, ended) = watch::channel(None);
         *active = Some(Feed { frames, _end: end });
         #[cfg(test)]
-        self.requests.lock().unwrap().push(_request);
+        self.requests.lock().unwrap().push(request);
         Ok(stream::RawStream {
             frames: frames_rx,
             ended,

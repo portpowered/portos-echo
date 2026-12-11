@@ -160,3 +160,22 @@ fn m2_missing_scenario_returns_the_runner_error_without_success() {
     assert_eq!(error.trim(), "echo-lab: scenario: cannot read or parse YAML");
     assert_eq!(fs::read_dir(&session.0).unwrap().count(), 0);
 }
+
+#[test]
+fn presence_scenarios_validate_with_the_shipped_cli() {
+    let session = Session::new().unwrap();
+    let motion = "tests/scenarios/wake-presence-back.yaml";
+    let looking = "tests/scenarios/wake-loop-until-looking.yaml";
+    session
+        .write(motion, include_str!("../../../tests/scenarios/wake-presence-back.yaml"))
+        .unwrap();
+    session
+        .write(
+            looking,
+            include_str!("../../../tests/scenarios/wake-loop-until-looking.yaml"),
+        )
+        .unwrap();
+    let (output, text) = session.run(&["validate", motion, looking]).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, format!("{motion}: ok\n{looking}: ok\n"));
+}

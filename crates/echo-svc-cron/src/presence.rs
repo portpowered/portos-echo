@@ -87,7 +87,9 @@ impl Presence {
                 let gap = now.saturating_sub(self.sighted_at?.max(armed_at));
                 (gap >= minimum).then_some((Method::Motion, gap))?
             }
-            PresenceState::Looking if now - self.engaged_since? >= ENGAGEMENT => (Method::Looking, Duration::ZERO),
+            PresenceState::Looking if now.saturating_sub(self.engaged_since?) >= ENGAGEMENT => {
+                (Method::Looking, Duration::ZERO)
+            }
             _ => return None,
         };
         Some(Facts {

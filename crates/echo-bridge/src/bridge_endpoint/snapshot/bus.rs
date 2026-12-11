@@ -131,6 +131,11 @@ impl FrameBus {
             .map_or(0, |active| active.readers.len())
     }
 
+    #[cfg(test)]
+    pub(crate) fn frame_updates(&self) -> Option<watch::Receiver<Option<StreamEnd>>> {
+        Some(self.newest.0.lock().ok()?.active.as_ref()?.updates.subscribe())
+    }
+
     pub(crate) fn newest(&self, max_age: Duration) -> Option<Arc<StreamFrame>> {
         self.newest.newest(max_age)
     }

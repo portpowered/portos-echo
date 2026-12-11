@@ -9,7 +9,7 @@ mod park_tests;
 #[cfg(test)]
 pub(crate) use loop_tests::{fixture_run as with_loop_fixture, poll_fixture as poll_loop_fixture};
 mod management;
-#[path = "presence.rs"]
+#[path = "presence/mod.rs"]
 mod presence;
 mod session_loop;
 mod session_watch;

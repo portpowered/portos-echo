@@ -18,7 +18,7 @@ const PERIOD: Duration = Duration::from_millis(500);
 const MAX_GAP: Duration = Duration::from_secs(2);
 const WIDTH: usize = 80;
 const HEIGHT: usize = 60;
-type Luma = [u8; WIDTH * HEIGHT];
+type Luma = Box<[u8]>;
 
 pub(super) fn bus(camera: &OwnCamera) -> Option<FrameBus> {
     Some(FrameBus::new(
@@ -108,7 +108,13 @@ impl Motion {
                 return false;
             }
         }
-        self.samples.update(now, now - self.anchor, revision, pixels, threshold);
+        self.samples.update(
+            now,
+            now.saturating_duration_since(self.anchor),
+            revision,
+            pixels,
+            threshold,
+        );
         true
     }
 
@@ -121,7 +127,12 @@ impl Motion {
 
 impl Samples {
     fn update(&mut self, now: Instant, at: Duration, revision: u64, pixels: Luma, threshold: f64) {
-        if self.revision != revision || self.previous.as_ref().is_some_and(|(last, _)| now - *last >= MAX_GAP) {
+        if self.revision != revision
+            || self
+                .previous
+                .as_ref()
+                .is_some_and(|(last, _)| now.saturating_duration_since(*last) >= MAX_GAP)
+        {
             *self = Self {
                 revision,
                 ..Self::default()
@@ -149,14 +160,18 @@ fn gray(jpeg: &[u8]) -> Option<Luma> {
     if width == 0 || height == 0 || width * height != pixels.len() {
         return None;
     }
-    Some(std::array::from_fn(|i| {
-        let x = (i % WIDTH) * width / WIDTH;
-        let y = (i / WIDTH) * height / HEIGHT;
-        pixels[y * width + x]
-    }))
+    Some(
+        (0..WIDTH * HEIGHT)
+            .map(|i| {
+                let x = (i % WIDTH) * width / WIDTH;
+                let y = (i / WIDTH) * height / HEIGHT;
+                pixels[y * width + x]
+            })
+            .collect(),
+    )
 }
 
-fn difference(old: &Luma, new: &Luma) -> f64 {
+fn difference(old: &[u8], new: &[u8]) -> f64 {
     let total: u32 = old.iter().zip(new).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
     f64::from(total) / 4800.0
 }
@@ -183,7 +198,7 @@ impl Timers {
             return;
         };
         let Some(motion) = &mut schedule.presence else { return };
-        if !motion.sample(bus, now, self.0.wakes.motion_threshold) {
+        if !motion.sample(bus, now, self.0.wakes.motion_threshold.value()) {
             return;
         }
         let watches: Vec<_> = schedule
@@ -209,5 +224,4 @@ impl Timers {
 }
 
 #[cfg(test)]
-#[path = "presence/tests.rs"]
 mod tests;

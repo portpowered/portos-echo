@@ -36,7 +36,7 @@ pub use config_settings::{
     EffectiveConfig, SettingsLive, SettingsOptions, SettingsOverlay, SettingsScreen, SettingsServerTools,
 };
 pub use config_voice::VoiceConfig;
-pub use config_wakes::WakesConfig;
+pub use config_wakes::{MotionThreshold, WakesConfig};
 
 #[cfg(test)]
 mod config_rule_tests;
@@ -134,7 +134,7 @@ impl BridgeConfig {
 pub const DEFAULT_DELEGATE_MODEL: &str = "gpt-6.2-sol";
 
 /// A fully validated result from a loader. Public fields may subsequently be mutated.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgeConfig {
     pub home: Option<HomeConfig>,
     pub wake_earcon: bool,
