@@ -10,21 +10,44 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub const ID: &str = "wake-loop-capped";
+pub const ALARM_ID: &str = "wake-loop-alarm";
 const LABEL: &str = "Synthetic loop";
 const PROMPT: &str = "Synthetic loop marker.";
 const OPENING: &str = "The loop is armed.";
 const PERIOD_MS: u64 = 5_000;
 const CLOCK_STEP_MS: u64 = 100;
-const TICKS: usize = 3;
 
-pub struct CappedLoop<'a> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Cap,
+    Voice,
+}
+
+impl Outcome {
+    fn ticks(self) -> usize {
+        match self {
+            Self::Cap => 3,
+            Self::Voice => 4,
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Cap => "cap",
+            Self::Voice => "voice",
+        }
+    }
+}
+
+pub struct LoopJourney<'a> {
     options: &'a Options,
+    outcome: Outcome,
     runtime: tokio::runtime::Runtime,
     trace: Option<Trace>,
 }
 
-impl<'a> CappedLoop<'a> {
-    pub fn new(options: &'a Options) -> Result<Self, String> {
+impl<'a> LoopJourney<'a> {
+    pub fn new(options: &'a Options, id: &Value) -> Result<Self, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -32,17 +55,18 @@ impl<'a> CappedLoop<'a> {
             .map_err(|_| "capped loop: runtime unavailable")?;
         Ok(Self {
             options,
+            outcome: if id == ALARM_ID { Outcome::Voice } else { Outcome::Cap },
             runtime,
             trace: None,
         })
     }
 }
 
-impl Driver for CappedLoop<'_> {
+impl Driver for LoopJourney<'_> {
     fn execute(&mut self, step: &Step, _: usize, _: Option<&Step>, artifacts: &mut Artifacts) -> Result<(), String> {
         match step {
             Step::Press(key) if key == "wake" && self.trace.is_none() => {
-                self.trace = Some(self.runtime.block_on(journey(self.options, artifacts))?);
+                self.trace = Some(self.runtime.block_on(journey(self.options, self.outcome, artifacts))?);
                 Ok(())
             }
             Step::Trace(values) => {
@@ -59,10 +83,11 @@ impl Driver for CappedLoop<'_> {
     }
 }
 
-async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, String> {
+async fn journey(options: &Options, outcome: Outcome, artifacts: &mut Artifacts) -> Result<Trace, String> {
+    let max_fires = if outcome == Outcome::Cap { outcome.ticks() } else { 8 };
     let fixture = json!({"loop_marker":PROMPT,"turns":[[
         {"call":"start_loop","arguments":{
-            "label":LABEL,"every_seconds":PERIOD_MS / 1_000,"prompt":PROMPT,"max_fires":TICKS
+            "label":LABEL,"every_seconds":PERIOD_MS / 1_000,"prompt":PROMPT,"max_fires":max_fires
         }}, {"say":OPENING}
     ]]});
     let mut world = World::start_configured(
@@ -74,7 +99,7 @@ async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, 
         Some(1_796_626_200),
     )
     .await?;
-    let result = tokio::time::timeout(wake::PHASE_CEILING, turn_sequence(&mut world)).await;
+    let result = tokio::time::timeout(wake::PHASE_CEILING, turn_sequence(&mut world, outcome)).await;
     if !matches!(&result, Ok(Ok(()))) {
         wake::retain_trace(&mut world, artifacts)?;
     }
@@ -83,7 +108,7 @@ async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Trace, 
     let (snapshot, trace) = closed?;
     wake::save_trace(&trace, &artifacts.root)?;
     artifacts.evidence.push("wake.trace.jsonl".into());
-    check_outcome(&snapshot, &trace, artifacts)?;
+    check_outcome(&snapshot, &trace, outcome, artifacts)?;
     Ok(trace)
 }
 
@@ -96,7 +121,7 @@ fn configure(root: &Path) -> Result<(), String> {
     std::fs::write(path, text).map_err(|_| "capped loop: cannot configure session windows".into())
 }
 
-async fn turn_sequence(world: &mut World) -> Result<(), String> {
+async fn turn_sequence(world: &mut World, outcome: Outcome) -> Result<(), String> {
     world.satellite.wake().await?;
     world.connected().await?;
     world.provider.control(Control::Delegate(0)).await?;
@@ -108,7 +133,7 @@ async fn turn_sequence(world: &mut World) -> Result<(), String> {
         return Err("capped loop: wrong provider arm result".into());
     }
     play(world, 0, OPENING).await?;
-    for index in 1..=TICKS {
+    for index in 1..=outcome.ticks() {
         // Service both RTC peers between fake clock steps so the idle gap
         // exercises the live run while its transport is still connected.
         world
@@ -123,6 +148,9 @@ async fn turn_sequence(world: &mut World) -> Result<(), String> {
             return Err("capped loop: wrong provider tick response".into());
         }
         play(world, index, &reply).await?;
+    }
+    if outcome == Outcome::Voice {
+        stop_from_voice(world).await?;
     }
     world
         .wait(
@@ -141,6 +169,22 @@ async fn turn_sequence(world: &mut World) -> Result<(), String> {
         .await
 }
 
+async fn stop_from_voice(world: &mut World) -> Result<(), String> {
+    world
+        .provider
+        .control(Control::Events(
+            "fourth-tick-stop",
+            vec![json!({
+                "type":"response.output_item.done",
+                "item":{"type":"function_call","name":"stop_loop","call_id":"alarm-stop","arguments":"{\"id\":\"w_1\"}"}
+            })],
+        ))
+        .await?;
+    world
+        .wait("voice stop settlement", |world| world.count("loop.stopped") == 1, 0)
+        .await
+}
+
 async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
     if index == 0 {
         world
@@ -153,14 +197,21 @@ async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String
     world.played(index, reply).await
 }
 
-fn check_outcome(snapshot: &Value, trace: &Trace, artifacts: &mut Artifacts) -> Result<(), String> {
-    if snapshot["calls"] != 1 || snapshot["wake_items"] != TICKS || snapshot["wake_speech_requests"] != TICKS {
-        return Err("capped loop: expected three provider ticks and speech requests in one call".into());
+fn check_outcome(snapshot: &Value, trace: &Trace, outcome: Outcome, artifacts: &mut Artifacts) -> Result<(), String> {
+    let ticks = outcome.ticks();
+    let reason = outcome.reason();
+    if snapshot["calls"] != 1 || snapshot["wake_items"] != ticks || snapshot["wake_speech_requests"] != ticks {
+        return Err(format!(
+            "loop: expected {ticks} provider ticks and speech requests in one call"
+        ));
+    }
+    if outcome == Outcome::Voice && !voice_completed(snapshot) {
+        return Err("loop: the provider did not receive exactly one matching stop result".into());
     }
     let selectors = json!([
         "loop.started {id: w_1, every_s: 5}",
-        "wake.delivered {id: w_1, origin: loop, via: inject, count: 3}",
-        "loop.stopped {id: w_1, by: cap}",
+        format!("wake.delivered {{id: w_1, origin: loop, via: inject, count: {ticks}}}"),
+        format!("loop.stopped {{id: w_1, by: {reason}}}"),
         "session.ended"
     ]);
     selectors::check(
@@ -172,11 +223,35 @@ fn check_outcome(snapshot: &Value, trace: &Trace, artifacts: &mut Artifacts) -> 
         .records
         .iter()
         .filter(|row| row["event"] == "wake.delivered" && row["origin"] == "loop");
-    if loop_wakes.count() != TICKS {
-        return Err("capped loop: unexpected extra loop wake".into());
+    if loop_wakes.count() != ticks
+        || trace
+            .records
+            .iter()
+            .filter(|row| row["event"] == "loop.stopped")
+            .count()
+            != 1
+    {
+        return Err("loop: unexpected extra wake or stop".into());
     }
-    let evidence = json!({"id":"w_1","every_seconds":5,"deliveries":TICKS,"stopped_by":"cap","session_ended":1,"post_cap_ticks":0});
-    artifacts.event("sim.capped_loop", None, Some(&evidence.to_string()))?;
-    artifacts.checks.insert("capped_loop".into(), true);
+    let evidence = json!({"id":"w_1","every_seconds":5,"deliveries":ticks,"stopped_by":reason,"session_ended":1,"post_stop_ticks":0});
+    let check = if outcome == Outcome::Cap {
+        "capped_loop"
+    } else {
+        "alarm_loop"
+    };
+    artifacts.event(&format!("sim.{check}"), None, Some(&evidence.to_string()))?;
+    artifacts.checks.insert(check.into(), true);
     Ok(())
+}
+
+fn voice_completed(snapshot: &Value) -> bool {
+    let results = snapshot["time_wire"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| &row["item"]["item"])
+        .filter(|item| item["type"] == "function_call_output" && item["call_id"] == "alarm-stop")
+        .map(|item| oracle::decode(&item["output"]))
+        .collect::<Vec<_>>();
+    results == [Some(json!({"stopped":["w_1"]}))]
 }

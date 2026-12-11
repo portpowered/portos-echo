@@ -42,6 +42,7 @@ pub(super) enum StopReason {
     Condition,
     Delegate,
     PortOs,
+    Screen,
     Session,
     Voice,
 }
@@ -53,6 +54,7 @@ impl StopReason {
             Self::Condition => "condition",
             Self::Delegate => "delegate",
             Self::PortOs => "portos",
+            Self::Screen => "screen",
             Self::Session => "session",
             Self::Voice => "voice",
         }

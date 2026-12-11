@@ -12,6 +12,7 @@ mod skill;
 mod store;
 mod tools;
 mod validate;
+mod wakes;
 
 pub(crate) use camera_stream::Streams as CameraStreams;
 pub(crate) use skill::ScreenSkill;
@@ -27,7 +28,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, mpsc},
+    sync::{Mutex as AsyncMutex, Notify, mpsc, watch},
     time::{Duration, Instant},
 };
 
@@ -46,6 +47,7 @@ struct Inner {
     open: AtomicBool,
     trace: Mutex<Option<Trace>>,
     changed: Notify,
+    timer_owner: watch::Sender<Option<crate::bridge_wake::cron::Timers>>,
     routes: Mutex<route::Routes>,
     /// Google Maps, while a key is configured: `Map` and `maps_route` are offered.
     maps: Mutex<Option<Arc<maps::Maps>>>,
@@ -104,6 +106,7 @@ impl A2ui {
                 open: AtomicBool::new(false),
                 trace: Mutex::new(None),
                 changed: Notify::new(),
+                timer_owner: watch::channel(None).0,
                 routes: Mutex::new(route::Routes::default()),
                 maps: Mutex::new(None),
                 seen: Seen::default(),
@@ -184,7 +187,20 @@ impl A2ui {
         let replay = store.replay();
         self.inner.open.store(store.open().is_some(), Ordering::Relaxed);
         self.camera_follow(store, None);
-        let _ = self.inner.sender.send(message, &replay).await;
+        let augmented = match message {
+            ServerMessage::CreateSurface(create) => store.timers.augment(create.clone()),
+            _ => None,
+        };
+        let replay = if matches!(message, ServerMessage::DeleteSurface(_)) {
+            &[][..]
+        } else {
+            &replay
+        };
+        let _ = self
+            .inner
+            .sender
+            .send(augmented.as_ref().unwrap_or(message), replay)
+            .await;
         self.trace(
             "a2ui.sent",
             json!({ "kind": message.kind(), "surface_id": message.surface_id() }),
@@ -232,6 +248,9 @@ impl A2ui {
             json!({ "op": "deleted", "surface_id": open, "reason": reason.as_str() }),
         );
         self.send(store, &message).await;
+        if reason != Reason::Replaced {
+            self.show_timer_surface(store).await;
+        }
         self.inner.changed.notify_one();
         Some(open)
     }
@@ -239,6 +258,9 @@ impl A2ui {
     /// Read the page's messages and close a surface at its deadline (idle,
     /// ended or capped), until the screen server drops its sender.
     pub(crate) async fn run(self, mut messages: mpsc::Receiver<ClientMessage>) {
+        let mut owners = self.inner.timer_owner.subscribe();
+        owners.mark_changed();
+        let mut timers = None;
         loop {
             let deadline = self
                 .inner
@@ -254,6 +276,11 @@ impl A2ui {
                 },
                 () = self.inner.changed.notified() => {}
                 () = expiry(deadline) => self.expire().await,
+                Ok(()) = owners.changed() => {
+                    timers = owners.borrow_and_update().clone().map(wakes::TimerWatch::new);
+                    self.sync_timers(timers.as_mut()).await;
+                }
+                () = wakes::timers_changed(timers.as_mut()) => self.sync_timers(timers.as_mut()).await,
             }
         }
     }

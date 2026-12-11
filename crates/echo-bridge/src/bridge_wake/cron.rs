@@ -37,6 +37,7 @@ pub(crate) struct Timers(Arc<State>);
 
 struct State {
     entries: Mutex<Result<Schedule, CronError>>,
+    screen: watch::Sender<Vec<ScreenTimer>>,
     trace: Trace,
     zone: TimeZone,
     loop_max: Duration,
@@ -49,6 +50,28 @@ struct State {
 struct Schedule {
     cron: Cron<FileStore>,
     loops: BTreeMap<super::WakeId, session_loop::Loop>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ScreenTimer {
+    pub(crate) id: super::WakeId,
+    pub(crate) label: String,
+    pub(crate) ends_at_ms: i64,
+}
+
+impl Schedule {
+    fn screen_timers(&self) -> Vec<ScreenTimer> {
+        self.cron
+            .list()
+            .into_iter()
+            .filter(|entry| matches!(entry.kind, "timer" | "loop"))
+            .map(|entry| ScreenTimer {
+                id: entry.id,
+                label: entry.label.unwrap_or_default(),
+                ends_at_ms: entry.next.as_millisecond(),
+            })
+            .collect()
+    }
 }
 
 impl Timers {
@@ -101,8 +124,10 @@ impl Timers {
                 loops: BTreeMap::new(),
             }
         });
+        let screen = entries.as_ref().map(Schedule::screen_timers).unwrap_or_default();
         Self(Arc::new(State {
             entries: Mutex::new(entries),
+            screen: watch::channel(screen).0,
             trace: trace.clone(),
             zone,
             clock,
@@ -114,6 +139,32 @@ impl Timers {
 
     fn world(&self) -> Arc<Controller> {
         self.0.trace.world()
+    }
+
+    pub(crate) fn screen_timers(&self) -> watch::Receiver<Vec<ScreenTimer>> {
+        self.0.screen.subscribe()
+    }
+
+    pub(crate) fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn stop_from_screen(&self, id: &super::WakeId) -> bool {
+        self.modify(|schedule, _, now| {
+            self.retire_loops(schedule, now);
+            let Some(entry) = schedule.cron.list().into_iter().find(|entry| &entry.id == id) else {
+                return Ok(false);
+            };
+            match entry.kind {
+                "loop" if schedule.loops.contains_key(id) => {
+                    self.retire_loop(schedule, id, session_loop::StopReason::Screen);
+                    Ok(true)
+                }
+                "timer" => schedule.cron.try_cancel(id),
+                _ => Ok(false),
+            }
+        })
+        .unwrap_or_default()
     }
 
     fn change<T>(
@@ -157,6 +208,14 @@ impl Timers {
             )
             .min();
         self.world().set_timer_deadline(deadline);
+        let projected = schedule.screen_timers();
+        self.0.screen.send_if_modified(|current| {
+            if *current == projected {
+                return false;
+            }
+            *current = projected;
+            true
+        });
         result
     }
 

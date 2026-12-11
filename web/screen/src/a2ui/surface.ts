@@ -11,8 +11,6 @@ import {
     type SurfaceModel,
 } from "@a2ui/web_core";
 import { injectBasicCatalogStyles } from "@a2ui/web_core/catalogs/basic/v1";
-// Defines the `a2ui-surface` element.
-import "@a2ui/lit";
 import type { A2uiSurface } from "@a2ui/lit";
 import type { UiState } from "../model";
 import type { StreamEvents } from "../transport";
@@ -37,6 +35,7 @@ import { ingest } from "./basic/ingest";
 import { setImagePairing } from "./basic/image";
 import { shape } from "./basic/pictures";
 import { MEDIA_EVENT, REFUSED_EVENT } from "./webvideo";
+import { showTimers, takeTimers, timerOnly } from "./wakes";
 import {
     VERSION,
     a2uiActions,
@@ -304,7 +303,11 @@ export function mountA2ui(
         node.className = "pack-surface surface-measuring";
         node.dataset.packPersistent = "";
         node.dataset.surfaceId = id;
-        node.setAttribute("aria-label", "Agent content");
+        node.setAttribute(
+            "aria-label",
+            timerOnly(id) ? "Timers" : "Agent content",
+        );
+        node.classList.toggle("timer-surface", timerOnly(id));
         const view = document.createElement("a2ui-surface") as A2uiSurface;
         // The Lit element types its surface by its own component API.
         view.surface = surface as A2uiSurface["surface"];
@@ -357,6 +360,8 @@ export function mountA2ui(
     }
     function hide(surfaceId: string): void {
         if (open?.id !== surfaceId) return;
+        if (timerOnly(surfaceId) && open.node.contains(document.activeElement))
+            document.querySelector<HTMLElement>(".corner-control")?.focus();
         open.node.remove();
         open = undefined;
         held.clear();
@@ -376,17 +381,18 @@ export function mountA2ui(
         const call = message.callRendererFunction as Body | undefined;
         if (call && ownFunction(call)) return;
         const removal = message.deleteSurface as Body | undefined;
-        // A surface the page already let go (closed, or failed to draw) is
-        // gone here; the bridge's delete for it is not an error.
         if (removal && !processor.getSurface(String(removal.surfaceId))) return;
-        // An update to the open surface changes smoothly from how it looks.
+        const timers = takeTimers(message);
         const before =
             open &&
             !COVERED.has(state) &&
             (message.updateDataModel || message.updateComponents)
                 ? capture(open.node, open.view)
                 : undefined;
-        processor.processMessages(message as never);
+        if (!timers || message.createSurface)
+            processor.processMessages(message as never);
+        if (timers && open?.id === timers.surface)
+            showTimers(open.node, timers, post);
         // Icon names the catalog lacks, drawn as nothing: a count only.
         if (dropped && open)
             open.node.dataset.droppedIcons = String(

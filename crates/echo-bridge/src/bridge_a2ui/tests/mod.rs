@@ -262,7 +262,6 @@ async fn a_touch_moves_a_bound_gallery_index_in_the_replay() {
         .await;
     let replay = world.replay().await;
     assert_eq!(replay[0]["createSurface"]["dataModel"], json!({"at":2}));
-    // The screen server keeps it for a page that opens now; the touch sent nothing.
     assert_eq!(world.served_replay().await, replay[0]);
     let updated = world.rows("a2ui.surface");
     assert_eq!(updated.last().unwrap()["images"], 3);
@@ -498,3 +497,4 @@ mod placement;
 mod recipes;
 mod route_witness;
 mod scroll;
+mod wakes;

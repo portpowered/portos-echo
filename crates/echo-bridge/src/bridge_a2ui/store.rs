@@ -228,17 +228,18 @@ impl Surface {
     }
 
     /// The one `createSurface` that rebuilds this surface as it is now.
-    fn replay(&self) -> ServerMessage {
+    fn replay(&self) -> CreateSurface {
         let mut create = self.header.clone();
         create.components = (!self.components.is_empty()).then(|| self.components.clone());
         create.data_model = (!self.model.is_empty()).then(|| self.model.clone());
-        ServerMessage::CreateSurface(create)
+        create
     }
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Store {
     open: Option<Surface>,
+    pub(super) timers: super::wakes::Projection,
 }
 
 impl Store {
@@ -259,6 +260,7 @@ impl Store {
     /// about a surface that is not open, which then changes nothing.
     pub(super) fn apply(&mut self, message: &ServerMessage) -> bool {
         if let ServerMessage::CreateSurface(create) = message {
+            self.timers.replace_surface();
             self.open = Some(Surface::new(create));
             return true;
         }
@@ -274,7 +276,10 @@ impl Store {
             ServerMessage::UpdateDataModel(UpdateDataModel { path, value, .. }) => {
                 set(&mut surface.model, path.as_deref(), value.clone());
             }
-            ServerMessage::DeleteSurface(_) => self.open = None,
+            ServerMessage::DeleteSurface(_) => {
+                self.open = None;
+                self.timers.replace_surface();
+            }
             ServerMessage::CreateSurface(_) | ServerMessage::CallRendererFunction(_) => return true,
         }
         if let Some(surface) = &mut self.open {
@@ -285,7 +290,16 @@ impl Store {
 
     /// What a stream that opens now must receive: the open surface, or nothing.
     pub(super) fn replay(&self) -> Vec<ServerMessage> {
-        self.open.iter().map(Surface::replay).collect()
+        match self.open.as_ref().map(Surface::replay) {
+            Some(create) => {
+                vec![
+                    self.timers
+                        .augment(create.clone())
+                        .unwrap_or(ServerMessage::CreateSurface(create)),
+                ]
+            }
+            _ => self.timers.standalone().into_iter().collect(),
+        }
     }
 }
 

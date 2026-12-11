@@ -91,6 +91,8 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
         "update_wake",
         "list_wakes",
         "cancel_wake",
+        "start_loop",
+        "stop_loop",
     ]);
     bridge.codex.speak("Hello.");
     await bridge.satellite.received("audio-stop");
@@ -104,6 +106,102 @@ test("a spoken turn runs through the Live and runner seams", async (t) => {
             "reply.played",
         ].map(count),
         [1, 1, 1, 1],
+    );
+    assert.deepEqual(aborted, []);
+    await bridge.stop();
+});
+
+test("armed Timer tiles show a countdown and stop only their own wake", async (t) => {
+    const bridge = await world(t);
+    const { page, aborted, posted } = await openPage(t, browser, bridge, {
+        fakeTimers: true,
+    });
+    bridge.satellite.wake();
+    await bridge.codex.connected();
+    const results = await bridge.codex.delegate(
+        "show and arm an alarm and a timer",
+        [
+            [
+                "screen_render",
+                {
+                    messages: [
+                        {
+                            version: "1.0",
+                            createSurface: {
+                                surfaceId: "reading",
+                                catalogId:
+                                    "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                                components: [
+                                    {
+                                        id: "root",
+                                        component: "Text",
+                                        text: "Reading list",
+                                    },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            ],
+            [
+                "start_loop",
+                { label: "Alarm", every_seconds: 90, prompt: "Synthetic tick" },
+            ],
+            ["set_timer", { label: "Tea", in_seconds: 120 }],
+        ],
+    );
+    assert.equal(results.length, 3);
+    const panel = page.getByRole("region", { name: "Agent content" });
+    const alarm = panel.locator("echo-countdown").filter({ hasText: "Alarm" });
+    const tea = panel.locator("echo-countdown").filter({ hasText: "Tea" });
+    const alarmStop = alarm.getByRole("button", { name: "Stop", exact: true });
+    const teaStop = tea.getByRole("button", { name: "Stop", exact: true });
+    await alarmStop.waitFor();
+    await teaStop.waitFor();
+    assert.equal(await panel.getAttribute("data-placed"), "side");
+    const endsAtMs = await alarm.evaluate((element) => element.endsAtMs);
+    for (const seconds of [4, 3]) {
+        await page.clock.setFixedTime(endsAtMs - seconds * 1000);
+        await page.clock.runFor(1000);
+        assert.equal(
+            await alarm.getByRole("timer").textContent(),
+            `0:0${seconds}`,
+        );
+    }
+    await page.reload();
+    await alarmStop.waitFor();
+    assert.equal(await alarm.getByRole("timer").textContent(), "0:03");
+    await page.setViewportSize({ width: 360, height: 600 });
+    const box = await teaStop.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 360);
+    await alarmStop.tap();
+    const first = await posted((body) => body.action?.name === "echo.stopWake");
+    assert.equal(first.action.surfaceId, "reading");
+    assert.match(first.action.sourceComponentId, /-w_1$/);
+    await alarm.waitFor({ state: "detached" });
+    await teaStop.focus();
+    assert.equal(
+        await teaStop.evaluate((button) => button === document.activeElement),
+        true,
+    );
+    await teaStop.press("Enter");
+    await tea.waitFor({ state: "detached" });
+    assert.equal(
+        await panel.getByText("Reading list").textContent(),
+        "Reading list",
+    );
+    assert.equal(
+        await panel
+            .getByRole("button", { name: "Close" })
+            .evaluate((button) => button === document.activeElement),
+        true,
+    );
+    const rows = await bridge.trace();
+    assert.deepEqual(
+        rows
+            .filter((row) => row.event === "loop.stopped")
+            .map(({ id, by }) => ({ id, by })),
+        [{ id: "w_1", by: "screen" }],
     );
     assert.deepEqual(aborted, []);
     await bridge.stop();

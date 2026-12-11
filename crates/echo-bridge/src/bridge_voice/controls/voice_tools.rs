@@ -293,6 +293,9 @@ impl Tools {
         self.connections = connections::Offer::open(config, screen, trace);
         self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());
         self.timers = cron::Timers::configured(config, trace, self.cloud.clone());
+        if let Some(a2ui) = &self.a2ui {
+            a2ui.attach_timers(self.timers.clone());
+        }
         if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
             a2ui.attach_voice(voice);
         }
