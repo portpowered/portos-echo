@@ -120,7 +120,7 @@ async fn t3_show_emotion_refuses_a_bad_sequence_before_any_face() {
     assert!(world.states.try_recv().is_err());
 }
 
-/// The voice's own `steps`: nothing shows until her reply's audio starts.
+/// The voice's own `steps`: nothing shows until she starts a word.
 async fn voiced(world: &World) -> String {
     let faces = world.faces.clone().voiced(echo_config::LiveProtocol::Realtime);
     let steps = r#"{"steps":[{"name":"angry","duration_ms":1000},{"name":"sad","duration_ms":1000}]}"#;
@@ -138,15 +138,13 @@ async fn t3_a_voiced_sequence_follows_her_voice_one_face_per_word() {
     assert!(SEQUENCE_NEXT.contains("each next one with your next word after a pause"));
     after(600).await;
     assert!(world.states.try_recv().is_err());
-    world.presentation.publish(UiState::Speaking).unwrap();
+    world.presentation.spoke();
     after(0).await;
-    assert_eq!(world.states.try_recv().unwrap(), UiState::Speaking);
     assert_eq!(world.states.try_recv().unwrap(), angry());
     // Past its duration, the face holds for her next word.
     after(1500).await;
     assert!(world.states.try_recv().is_err());
-    // Her next word; the held face keeps Speaking off the screen.
-    world.presentation.publish(UiState::Speaking).unwrap();
+    world.presentation.spoke();
     after(0).await;
     assert_eq!(world.states.try_recv().unwrap(), face("sad"));
     let sequence = &rows(&world.trace, "emotion.sequence")[0];

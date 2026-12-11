@@ -39,7 +39,7 @@ type Owned = Vec<(String, Option<u64>, u64)>;
 
 impl Faces {
     /// Faces in turn: the first now and the rest each at its turn, or, with
-    /// `voice` (her replies' audio starts), each with her voice.
+    /// `voice` (her words, `Spoken`), each with her next word.
     pub(super) fn sequence(
         &self,
         steps: &[Step<'_>],
@@ -77,9 +77,9 @@ impl Faces {
         }
     }
 
-    /// A voiced sequence: the first face when her voice starts (or after
-    /// [`VOICE_WAIT`]), then each next one with her next word: her mouth
-    /// opening again after a pause, on the Echo's playout clock. A step she
+    /// A voiced sequence: each face with her next word (`Spoken`: her mouth
+    /// opening after a pause, from the screen's lip sync, a little ahead of
+    /// the sound). The first waits at most [`VOICE_WAIT`]; a later step she
     /// leaves unspoken goes on [`VOICE_WAIT`] after its own duration.
     async fn follow(self, steps: Owned, mut voice: watch::Receiver<u64>, generation: u64) {
         let asked = Instant::now();

@@ -21,8 +21,7 @@ pub(crate) struct Presentation {
     face: Arc<watch::Sender<Face>>,
     /// The connect attempt the screen asked to cancel (`bridge_connections`).
     connect_cancels: Arc<watch::Sender<Option<String>>>,
-    /// Counts the replies whose audio started (`Speaking`), for faces timed
-    /// to her voice.
+    /// Counts her spoken words (`Spoken`), for faces that follow her voice.
     voice: Arc<watch::Sender<u64>>,
 }
 
@@ -179,13 +178,15 @@ impl Presentation {
     }
 
     pub fn publish(&self, state: UiState) -> Result<(), Error> {
-        if state == UiState::Speaking {
-            self.voice.send_modify(|replies| *replies = replies.wrapping_add(1));
-        }
         self.publish_activity(Activity::State(state))
     }
 
-    /// Changes each time a reply's audio starts.
+    /// She starts a word: her mouth opens after a pause.
+    pub(crate) fn spoke(&self) {
+        self.voice.send_modify(|words| *words = words.wrapping_add(1));
+    }
+
+    /// Changes each time she starts a word.
     pub(crate) fn voice(&self) -> watch::Receiver<u64> {
         self.voice.subscribe()
     }
