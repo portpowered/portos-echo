@@ -12,6 +12,7 @@ use echo_svc_cron::{CronExpr, Entry, Kind, Scope, WakeId};
 use jiff::tz::TimeZone;
 use tokio::sync::oneshot;
 
+#[path = "reminders/refusals.rs"]
 mod refusals;
 
 const NOW: &str = "2026-12-11T12:00:00Z";
