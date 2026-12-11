@@ -14,6 +14,16 @@ one place.
 
 ## Decided
 
+On 2026-12-10 the coordinator changed how CI's two embedded build caches are kept, within the owner's CI speed
+lane ("caches that actually hit"). Main now saves one entry per commit. Every job restores the newest entry with
+its build inputs, and a pull request whose inputs changed restores main's newest entry of the same family. Main's
+warm builds therefore recompile only what changed, and build from scratch only when their inputs change; the setup
+action is one of those inputs. Each build records its commit in `target/.echo-build-source`. After a restore,
+`scripts/package_cache.py source-times` gives every tracked file that is unchanged since that commit one old
+time (2000-01-01), and Cargo rebuilds only the crates whose sources changed. Before this, a checkout gave every
+file a new time, and every job rebuilt all workspace crates: about 45 s per job (probe run 48727272457: 47 s,
+and 1 s with the old times).
+
 On 2026-12-10 the owner, through the coordinator, approved a cheap ARMv7 profile for pull request and main CI,
 toward a PR CI wall clock of about 5 minutes with less compute. CI builds `echo-bridge` for ARMv7 in the `ci`
 profile of `.cargo/config.toml`: the release cfg and features without optimisation. `release.yml` and the

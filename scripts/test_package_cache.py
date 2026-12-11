@@ -12,6 +12,7 @@ import package_cache
 from package_screen import BundleError
 
 OLD = 1_000_000_000
+USAGE = 'usage: package_cache.py armv7-dir <cache directory> | record-source <target> | source-times <target>'
 LOCK = '''version = 4
 
 [[package]]
@@ -187,7 +188,84 @@ class DistDirsTests(unittest.TestCase):
         self.assertFalse(work.exists())
         with self.assertRaises(SystemExit) as usage:
             package_cache.main(['armv7-dir'])
-        self.assertEqual(str(usage.exception), 'usage: package_cache.py armv7-dir <cache directory>')
+        self.assertEqual(str(usage.exception), USAGE)
+
+
+class SourceTimesTests(unittest.TestCase):
+    """A restored CI build: sources unchanged since its recorded commit look older than it, the rest newer."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root, self.target = Path(directory.name) / 'checkout', Path(directory.name) / 'checkout/target'
+        self.root.mkdir()
+        self.git('init', '-q')
+        self.write(a='a 1', b='b 1')
+        self.commit()
+
+    def git(self, *arguments):
+        package_cache.git(self.root, '-c', 'user.name=ci', '-c', 'user.email=ci@example.invalid', *arguments)
+
+    def write(self, **files):
+        for name, text in files.items():
+            (self.root / f'{name}.rs').write_text(text + '\n')
+
+    def commit(self):
+        self.git('add', '-A', '--', '*.rs')
+        self.git('commit', '-q', '-m', 'change')
+
+    def checkout_times(self):
+        """A fresh checkout: every file newer than any cached build."""
+        for path in self.root.glob('*.rs'):
+            os.utime(path, (OLD, OLD + 1))
+        return {path.stem: mtime(path) for path in self.root.glob('*.rs')}
+
+    def times(self):
+        return {path.stem: mtime(path) for path in self.root.glob('*.rs')}
+
+    def test_unchanged_files_get_the_old_time_and_changed_ones_stay_newer(self):
+        self.assertEqual(package_cache.record_source(self.target, self.root),
+                         package_cache.git(self.root, 'rev-parse', 'HEAD').decode().strip())
+        self.write(b='b 2', c='c 1')
+        self.commit()
+        self.write(a='a edited in the working tree', u='untracked')
+        self.checkout_times()
+        self.assertEqual(package_cache.match_source_times(self.target, self.root), 3)
+        times = self.times()
+        self.assertEqual(times['u'], OLD + 1)
+        self.assertTrue(all(times[name] > OLD + 1 for name in 'abc'), times)
+        self.git('checkout', '-q', '--', 'a.rs')
+        self.checkout_times()
+        self.assertEqual(package_cache.match_source_times(self.target, self.root), 2)
+        times = self.times()
+        self.assertEqual(times['a'], package_cache.SHARED_TIME)
+        self.assertTrue(times['b'] > OLD + 1 and times['c'] > OLD + 1, times)
+
+    def test_without_a_usable_record_no_time_changes(self):
+        before = self.checkout_times()
+        self.assertIsNone(package_cache.match_source_times(self.target, self.root))
+        self.target.mkdir()
+        (self.target / package_cache.SOURCE_RECORD).write_text('0' * 40 + '\n')
+        self.assertIsNone(package_cache.match_source_times(self.target, self.root))
+        self.assertEqual(self.times(), before)
+
+    def test_ci_entry_points_report_what_they_did(self):
+        previous = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+
+        def run(*arguments):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                package_cache.main(list(arguments))
+            return printed.getvalue()
+
+        self.assertIn('no recorded build commit', run('source-times', 'target'))
+        self.assertTrue(run('record-source', 'target').startswith('build source: '))
+        self.assertEqual(run('source-times', 'target'), "source times: 0 files differ from the restored build's commit\n")
+        with self.assertRaises(SystemExit) as usage:
+            package_cache.main(['source-times'])
+        self.assertEqual(str(usage.exception), USAGE)
 
 
 if __name__ == '__main__':
