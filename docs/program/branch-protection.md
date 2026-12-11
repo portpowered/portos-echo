@@ -1,7 +1,7 @@
 ---
 author: Port OS Team
 owner: Port OS Team
-last modified: 2026, december, 10
+last modified: 2026, december, 11
 status: owner action requested after the CI pull request merges
 ---
 
@@ -26,13 +26,12 @@ This document requests settings; it does not apply them.
 
 Each required check in `.github/workflows/ci.yml` has one corresponding Make target.
 `make ci` executes all 7 targets in the same order, enforced by `cargo xtask ci-parity`.
-Four slow gates (`test-unit`, `test-sim-suites`, `test-sim-host`, `build-host`) run as parallel
-part jobs, which split their Make target into prerequisite targets or nextest partitions; the job
-named after the gate passes only when every part passed. The part jobs (`test-unit-rust`,
-`test-unit-screen`, `test-sim-scenarios` (scenarios and components), `test-sim-bridge`,
-`test-sim-host K/2`, `build-host-workspace`, `test-echo-install K/2`) are not required checks
-themselves. Each part job builds its test binaries once, so a gate is split only where its tests,
-not its build, take the time (owner, 2026-12-04: least total compute first). The short gates run
+Two gates (`test-unit`, `build-host`) run as part jobs; the job named after the gate passes only
+when every part passed. The part jobs (`test-unit-rust`, `test-unit-screen`, and
+`build-host-workspace`, which runs all of `make build-host`) are not required checks themselves.
+`test-sim-suites`, `test-sim-host` and `build-echo` each run as one job; `build-echo` compiles the
+ARMv7 bridge itself. Each part job builds its test binaries once, so a gate is split only where its
+tests, not its build, take the time (owner, 2026-12-04: least total compute first). The short gates run
 in one `checks` job (`make checks`): `fmt-check`, `lint-shape`, `lint-deps`, `lint-rules`,
 `lint-scripts-web`, `lint-docs`, `lint-ci-parity` and `lint-self-tests`, side by side, each run
 even when another fails. `test-contract` and `test-concurrency` are not CI gates: `test-unit-rust`

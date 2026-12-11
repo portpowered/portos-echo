@@ -19,7 +19,8 @@ pub const GATES: &[(&str, &str)] = &[
 // dispatched run is grouped by its commit, like a push to main, and is never cancelled.
 const PREFIX: &str = "name: CI\non:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\nconcurrency:\n  group: ci-${{ github.event.pull_request.number || github.sha }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\npermissions:\n  contents: read\ndefaults:\n  run:\n    shell: sh\njobs:\n";
 // Only the reviewed job grammar is accepted; aliases, matrices and conditional gates are not
-// equivalent. The split, single-job sim and deferred gates in `shards` are the reviewed exceptions.
+// equivalent. The split, single-job (sim and build-echo) and deferred gates in `shards` are the
+// reviewed exceptions.
 fn job(name: &str, target: &str) -> String {
     if let Some(parts) = shards::parts(name) {
         return shards::gate(name, parts);
@@ -28,30 +29,18 @@ fn job(name: &str, target: &str) -> String {
         return block;
     }
     let timeout = if name == "checks" { 15 } else { 10 };
-    let setup = if name == "build-echo" {
-        [shards::CHECKOUT, shards::ARMV7_DOWNLOAD].concat()
-    } else {
-        shards::setup(target, false)
-    };
-    let environment = if name == "build-echo" {
-        "        env:\n          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt\n          ECHO_CARGO_PROFILE: ci\n"
-    } else {
-        ""
-    };
     let mut block = format!(
-        "  {name}:\n    name: {name}\n{}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n    steps:\n{setup}      - name: {name}\n{environment}        run: make {target}\n",
-        shards::deferral(name)
+        "  {name}:\n    name: {name}\n{}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n    steps:\n{}      - name: {name}\n        run: make {target}\n",
+        shards::deferral(name),
+        shards::setup(target, false)
     );
     let step = format!("      - name: {name}\n");
     if name == "checks" {
         block = block.replace(&step, &format!("{}{step}", shards::SCREEN));
     }
-    if name == "build-echo" {
-        block.push_str("      - name: Publish Echo bridge\n        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: echo-bridge-armv7-android-ci-${{ github.sha }}\n          path: target/armv7-linux-androideabi/ci/echo-bridge\n          if-no-files-found: error\n");
-    }
     block
 }
-// The path filter and the warm builds come first, then the part jobs, so their runners are
+// The path filter and the warm host build come first, then the part jobs, so their runners are
 // requested before the short gates'.
 fn canonical() -> Vec<(String, String)> {
     let parts = GATES
@@ -64,7 +53,7 @@ fn canonical() -> Vec<(String, String)> {
         .map(|(name, target)| ((*name).to_string(), job(name, target)));
     let changes = ("changes".to_string(), shards::CHANGES.to_string());
     std::iter::once(changes)
-        .chain(shards::warm_builds())
+        .chain(std::iter::once(shards::warm_host()))
         .chain(parts)
         .chain(gates)
         .collect()

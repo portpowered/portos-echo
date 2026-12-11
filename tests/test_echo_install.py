@@ -293,7 +293,7 @@ def main(part="1/1"):
     from test_echo_install_prompts import prompt_seed_cases
     from test_echo_install_release import release_cases, time_zone_hint_cases
     from test_echo_install_status import status_cases
-    # CI runs the two groups as parallel jobs (--part 1/2 and 2/2); together they run every case once.
+    # --part 1/2 or 2/2 runs one group alone; together they run every case once. CI runs both in one job.
     groups = ((cli_cases, prerequisite_cases, retention_cases, failure_cases, lifecycle_cases, setup_operator_cases),
               (modes_and_defaults, release_cases, status_cases, nonroot_cases, setup_wake_cases,
                prompt_seed_cases, time_zone_hint_cases))

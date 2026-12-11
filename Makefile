@@ -226,7 +226,7 @@ deps-fresh:
 	cargo deny fetch
 	$(MAKE) lint-deps
 
-# CI runs the two halves of build-host as parallel jobs; `make build-host` runs both.
+# CI's build-host-workspace job runs all of build-host: the workspace build, then the installer tests.
 .PHONY: build-host-workspace
 build-host: build-host-workspace test-echo-install
 
@@ -235,11 +235,9 @@ build-host-workspace:
 	git diff --exit-code HEAD -- Cargo.lock
 	$(MAKE) check-echo-screen ECHO_SCREEN_INSTALL_PREBUILT=1
 
-# ECHO_INSTALL_PART=K/2 runs one of the installer test's two case groups; unset, it runs both.
-ECHO_INSTALL_PART ?=
 .PHONY: test-echo-install
 test-echo-install:
-	python tests/test_echo_install.py $(if $(ECHO_INSTALL_PART),--part $(ECHO_INSTALL_PART))
+	python tests/test_echo_install.py
 
 .PHONY: build-echo-screen test-echo-screen-jvm test-echo-screen-url
 build-echo-screen:

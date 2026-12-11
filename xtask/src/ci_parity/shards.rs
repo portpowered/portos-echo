@@ -54,25 +54,26 @@ const CAPTIONS_EVIDENCE: &str = "      - name: Publish captions e2e screenshot e
           path: web/screen/test-results/e2e-captions/**
           if-no-files-found: error
 ";
-const PYTHON: &str = "      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065\n        with:\n          python-version: '3.12'\n";
+// build-echo compiles the ARMv7 bridge in its warm setup, stages it with its commit and digest, and
+// `make build-echo` verifies and installs the staged copy, all in one job.
 const ARMV7_STAGE: &str = "      - name: Record ARMv7 build identity
         run: |
           stage=\"$RUNNER_TEMP/echo-armv7-prebuilt\"
           install -D -m 755 target/armv7-linux-androideabi/ci/echo-bridge \"$stage/echo-bridge\"
           git rev-parse HEAD > \"$stage/source\"
           sha256sum \"$stage/echo-bridge\" | cut -d ' ' -f 1 > \"$stage/sha256\"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: build-echo
+        env:
+          ECHO_ARMV7_PREBUILT_DIR: ${{ runner.temp }}/echo-armv7-prebuilt
+          ECHO_CARGO_PROFILE: ci
+        run: make build-echo
+      - name: Publish Echo bridge
+        if: hashFiles('crates/echo-bridge/Cargo.toml') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: prepared-echo-bridge-armv7-${{ github.sha }}
-          path: ${{ runner.temp }}/echo-armv7-prebuilt/
+          name: echo-bridge-armv7-android-ci-${{ github.sha }}
+          path: target/armv7-linux-androideabi/ci/echo-bridge
           if-no-files-found: error
-          retention-days: 1
-";
-pub(super) const ARMV7_DOWNLOAD: &str =
-    "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: prepared-echo-bridge-armv7-${{ github.sha }}
-          path: ${{ runner.temp }}/echo-armv7-prebuilt
 ";
 
 // The Make target of each split gate must be exactly its parts, so `make <gate>` runs what the
@@ -92,13 +93,14 @@ pub(super) const MAKE_SPLITS: [&str; 13] = [
     "test-sim-scenarios: sim-prereqs\n\t\"$${CARGO_TARGET_DIR:-target}/debug/echo-lab\" validate\n\t\"$${CARGO_TARGET_DIR:-target}/debug/echo-lab\" run --all --driver sim $(SCENARIO_SHARD)\n\n",
     "test-sim-host: sim-prereqs\n\tcargo nextest run -p echo-lab --test sim_host --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)\n\tcargo nextest run -p echo-lab --bin echo-lab --run-ignored only --locked --config-file .github/nextest.toml --profile ci --test-threads 2 --success-output immediate $(NEXTEST_SHARD)\n\n",
     "build-host: build-host-workspace test-echo-install\n",
-    "test-echo-install:\n\tpython tests/test_echo_install.py $(if $(ECHO_INSTALL_PART),--part $(ECHO_INSTALL_PART))\n",
+    "test-echo-install:\n\tpython tests/test_echo_install.py\n",
 ];
 
-// Split gates and their part job ids, in workflow order.
+// Split gates and their part job ids, in workflow order. build-host has one part, which runs the
+// whole gate: the installer tests take about two minutes, too little to pay for their own runners.
 pub(super) const SPLIT: [(&str, &[&str]); 2] = [
     ("test-unit", &["test-unit-rust", "test-unit-screen"]),
-    ("build-host", &["build-host-workspace", "test-echo-install-parts"]),
+    ("build-host", &["build-host-workspace"]),
 ];
 
 // A pull request that changes only `docs/` skips the Rust, simulation and Echo jobs. A skipped job
@@ -150,50 +152,37 @@ const AFTER_WARM_HOST: &str =
 
 // Every gate job starts at once: with the short gates in one job, the first wave fits the runners.
 pub(super) fn deferral(name: &str) -> &'static str {
-    if name == "build-echo" {
-        "    needs: [changes, warm-embedded-armv7]\n    if: ${{ !cancelled() && needs.changes.outputs.armv7 != 'false' }}\n"
-    } else if name == "lint-rust" {
-        FILTERED
-    } else {
-        ""
-    }
+    if name == "lint-rust" { FILTERED } else { "" }
 }
 
-pub(super) fn warm_builds() -> [(String, String); 2] {
-    [("host", 30, "build-host", "host"), ("armv7", 45, "build-echo", "ARMv7")]
-    .map(|(id, timeout, target, label)| {
-        let name = format!("warm-embedded-{id}");
-        let mut block = header(&name, &format!("Warm embedded {label} build"), timeout, None)
-            + CHECKOUT
-            + &format!(
-                "      - uses: ./.github/actions/setup\n        with:\n          target: {target}\n          warm: 'true'\n"
-            );
-        if id == "armv7" {
-            block.push_str(ARMV7_STAGE);
-        }
-        (name, block)
-    })
+// The setup action compiles the embedded build of `target` and, on main, saves its cache.
+fn warm(target: &str) -> String {
+    format!(
+        "{CHECKOUT}      - uses: ./.github/actions/setup\n        with:\n          target: {target}\n          warm: 'true'\n"
+    )
+}
+
+pub(super) fn warm_host() -> (String, String) {
+    let name = "warm-embedded-host";
+    let block = header(name, "Warm embedded host build", 30) + &warm("build-host");
+    (name.to_string(), block)
 }
 
 pub(super) fn parts(gate: &str) -> Option<&'static [&'static str]> {
     SPLIT.iter().find(|(name, _)| *name == gate).map(|(_, parts)| *parts)
 }
 
-fn header(id: &str, name: &str, timeout: u32, matrix: Option<(&str, &str)>) -> String {
-    let strategy = matrix.map_or_else(String::new, |(key, values)| {
-        format!("    strategy:\n      fail-fast: false\n      matrix:\n        {key}: [{values}]\n")
-    });
+fn header(id: &str, name: &str, timeout: u32) -> String {
     let needs = match id {
         "test-unit-rust" | "test-unit-screen" | "test-sim-suites" | "test-sim-host" | "build-host-workspace" => {
             AFTER_WARM_HOST
         }
         "warm-embedded-host" => WARM_HOST,
-        "test-echo-install-parts" => FILTERED,
-        "warm-embedded-armv7" => ARMV7_FILTERED,
+        "build-echo" => ARMV7_FILTERED,
         _ => "",
     };
     format!(
-        "  {id}:\n    name: {name}\n{needs}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n{strategy}    steps:\n"
+        "  {id}:\n    name: {name}\n{needs}    runs-on: ubuntu-latest\n    timeout-minutes: {timeout}\n    steps:\n"
     )
 }
 
@@ -206,44 +195,37 @@ fn step(name: &str, run: &str) -> String {
     format!("      - name: {name}\n        run: {run}\n")
 }
 
-// A matrix job named `<label> K/N` with one entry per partition K from 1 to N.
-fn sharded(id: &str, label: &str, count: u32, timeout: u32) -> String {
-    let values: Vec<_> = (1..=count).map(|shard| shard.to_string()).collect();
-    let name = format!("{label} ${{{{ matrix.shard }}}}/{count}");
-    header(id, &name, timeout, Some(("shard", &values.join(", "))))
-}
-
 // One canonical part job per id; every partition from 1 to N appears exactly once. A job builds its
 // test binaries once, so a gate is split only where its tests, not its build, take the time.
 pub(super) fn part(id: &str) -> String {
     match id {
-        "test-unit-rust" => header(id, id, 20, None) + &setup(id, false) + NAMESPACE + &step(id, "make test-unit-rust"),
+        "test-unit-rust" => header(id, id, 20) + &setup(id, false) + NAMESPACE + &step(id, "make test-unit-rust"),
         "test-unit-screen" => {
             let run = step(id, "make test-unit-python test-unit-screen");
             let page = [SCREEN, CHROMIUM, SANDBOX, PACKS].concat();
-            header(id, id, 20, None) + &setup(id, false) + &page + &run + EVIDENCE + E2E_EVIDENCE
+            header(id, id, 20) + &setup(id, false) + &page + &run + EVIDENCE + E2E_EVIDENCE
         }
+        // The workspace build, then the installer tests, which use the setup action's Python 3.12
+        // and none of the built binaries.
         "build-host-workspace" => {
-            header(id, id, 10, None) + &setup("build-host", false) + &step(id, "make build-host-workspace")
-        }
-        "test-echo-install-parts" => {
-            let run = "make test-echo-install ECHO_INSTALL_PART=${{ matrix.shard }}/2";
-            sharded(id, "test-echo-install", 2, 10) + CHECKOUT + PYTHON + &step("test-echo-install", run)
+            header(id, id, 15) + &setup("build-host", false) + &step("build-host", "make build-host")
         }
         _ => String::new(),
     }
 }
 
-// The sim gates, each one job that runs the whole Make target after one shared setup. `-k` keeps
-// test-sim-suites running its bridge and component parts after a scenario fails.
+// The sim gates and build-echo, each one job that runs the whole Make target after one shared
+// setup. `-k` keeps test-sim-suites running its bridge and component parts after a scenario fails.
+// build-echo's timeout fits a cold ARMv7 build.
 pub(super) fn single(gate: &str) -> Option<String> {
     match gate {
         "test-sim-suites" => {
             let page = [SCREEN, CHROMIUM, SANDBOX].concat();
             let run = step(gate, "make -k test-sim-suites");
-            Some(header(gate, gate, 25, None) + &setup(gate, true) + &page + &run + CAPTIONS_EVIDENCE)
+            Some(header(gate, gate, 25) + &setup(gate, true) + &page + &run + CAPTIONS_EVIDENCE)
         }
-        "test-sim-host" => Some(header(gate, gate, 20, None) + &setup(gate, true) + &step(gate, "make test-sim-host")),
+        "test-sim-host" => Some(header(gate, gate, 20) + &setup(gate, true) + &step(gate, "make test-sim-host")),
+        "build-echo" => Some(header(gate, gate, 45) + &warm(gate) + ARMV7_STAGE),
         _ => None,
     }
 }

@@ -23,6 +23,19 @@ follow the effected sound the Echo plays, and the lip analyser sees the dry repl
 mouth's shapes stay in step. Three silent frames after the reply's end flush what the effect holds, and a cut, a
 reply reset or a run close drops it. No default is chosen until the owner hears it on the Echo.
 
+On 2026-12-11 the coordinator merged two more pairs of CI jobs, within the owner's CI speed lane ("merging small
+jobs"). The organisation is on GitHub Free, whose 20 concurrent job slots its repositories share, and one
+portos-echo run held 13 to 20 of them, so other repositories' jobs queued. `build-host-workspace` now runs `make
+build-host`: the workspace build, then the installer tests, which ran as a two-part matrix (`test-echo-install
+K/2`, about 60 s of tests each) and use none of the built binaries. `ECHO_INSTALL_PART` leaves the Makefile;
+`tests/test_echo_install.py --part` stays for local use. `build-echo` now compiles the ARMv7 bridge in its own warm
+setup, stages and verifies it, and publishes `echo-bridge-armv7-android-ci-<sha>` as before; the `Warm embedded
+ARMv7 build` job and its `prepared-echo-bridge-armv7-<sha>` hand-off artifact are gone. Main still saves the
+embedded ARMv7 cache: the setup action keys it on the target and `warm`, not on the job. A pull request run drops
+from 14 jobs to 11, and a main run from 15 to 12. Neither merged job is on the critical path: in main run
+48760760579 the two installer halves took 69 s and 64 s, `build-host-workspace` 150 s, the warm ARMv7 build 151 s
+and `build-echo` 24 s, against 438 s for `test-sim-suites`.
+
 On 2026-12-10 the coordinator merged CI's short gates into one job, within the owner's CI speed lane
 ("merging small jobs"). The `checks` job runs `make checks`: `fmt-check`, `lint-shape`, `lint-deps`, `lint-rules`,
 `lint-scripts-web`, `lint-docs`, `lint-ci-parity` and `lint-self-tests`, side by side with `make -k -j4 -O`, so
