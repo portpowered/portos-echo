@@ -91,3 +91,10 @@ opt-level = 3
 
 [profile.dev.package.crc32fast]
 opt-level = 3
+
+# Release and install tests hash the Cargo-built debug installer (about 31 MB) several times, and the
+# spawned debug binaries hash their bundles the same way. Unoptimized, sha2 runs near 100 MB/s
+# instead of about 2 GB/s; echo-setup's quickstart_release tests took about 1.8 s each on hosted CI
+# (MEASURE_SHA).
+[profile.dev.package.sha2]
+opt-level = 3
