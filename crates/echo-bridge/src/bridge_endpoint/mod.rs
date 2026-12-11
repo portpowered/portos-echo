@@ -182,6 +182,9 @@ impl Runtime {
         let camera = snapshot::observe(self.transport.camera.source.clone(), trace.clone());
         let observed = async { tokio::join!(status, camera).0 };
         self.transport.trace = trace;
+        // Both task-local scopes hold the supervised future by value. Box the
+        // Settings generation before wrapping it so they only carry a pointer to it.
+        let work = Box::pin(work);
         let supervised = commands::reminder_owner::scope(
             voice::CURRENT.scope(voice::Voice::default(), self.supervise(work, current_grant)),
         );
