@@ -32,6 +32,8 @@ mod bridge_wire_screen;
 mod caption_e2e;
 #[path = "device_support/hassmic_name.rs"]
 mod hassmic_name;
+#[path = "device_support/staged_bridge.rs"]
+mod staged_bridge;
 // Observation ceiling for slow instrumented loopback runs; product deadlines stay unchanged.
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Gap between re-reads of a trace file or health endpoint while waiting for the bridge.  A bare `yield_now` loop

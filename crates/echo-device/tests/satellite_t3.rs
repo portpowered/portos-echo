@@ -1,10 +1,14 @@
-//! T3 against a prebuilt echo-bridge copied as hassmic in an isolated namespace.
+//! T3 against a prebuilt echo-bridge linked as hassmic in an isolated namespace.
 
 #![cfg(target_os = "linux")]
 #![cfg(test)]
 
+#[path = "satellite_t3/namespace.rs"]
+mod namespace;
 #[path = "satellite_t3/stalled_peer.rs"]
 mod stalled_peer;
+
+use namespace::{isolated, stage_bridge};
 
 use std::{
     env,
@@ -19,7 +23,6 @@ use std::{
 };
 
 const NAME: &str = "Lab-Sat";
-const NETNS: &str = "ECHO_DEVICE_T3_PARENT_NETNS";
 const TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION: &str = include_str!("../../../third_party/hassmic/version");
 const START: &str = r#"{"start_stage":"asr","end_stage":"tts","restart_on_end":false,"wake_word_name":"alexa"}"#;
@@ -182,42 +185,6 @@ fn t3_reconnect_fences_old_playback() {
     });
 }
 
-fn isolated(test: &str, run: impl FnOnce()) {
-    let current = fs::read_link("/proc/self/ns/net").unwrap();
-    if let Some(parent) = env::var_os(NETNS) {
-        assert_ne!(current.as_os_str(), parent);
-        let devices = fs::read_to_string("/proc/self/net/dev").unwrap();
-        let interfaces: Vec<_> = devices
-            .lines()
-            .skip(2)
-            .filter_map(|line| line.split_once(':').map(|(name, _)| name.trim()))
-            .collect();
-        assert_eq!(interfaces, ["lo"]);
-        run();
-        return;
-    }
-    let status = Command::new("unshare")
-        .args([
-            "--user",
-            "--map-root-user",
-            "--net",
-            "--",
-            "/bin/sh",
-            "-c",
-            "ip link set lo up && exec \"$@\"",
-            "sh",
-        ])
-        .arg(env::current_exe().unwrap())
-        .args(["--exact", test, "--ignored", "--nocapture"])
-        .env(NETNS, current)
-        .status()
-        .unwrap();
-    assert!(
-        status.success(),
-        "{test} inside the loopback namespace exited with {status}"
-    );
-}
-
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -254,9 +221,7 @@ impl Satellite {
         let dir = TempDir::new();
         let root = &dir.0;
         let alias = root.join("hassmic");
-        fs::copy(&bridge, &alias)
-            .map_err(|error| format!("prebuilt {}: {error}", bridge.display()))
-            .expect("copy the prebuilt bridge ELF");
+        stage_bridge(&bridge, &alias);
         fs::write(root.join("capture"), [0x0a, 0x02, 0xf6, 0xfd].repeat(400)).unwrap();
         fs::write(root.join("addrs"), "127.0.0.1\n").unwrap();
         fs::create_dir(root.join("state")).unwrap();
@@ -361,7 +326,15 @@ fn make_fifo(path: &Path) {
 impl Drop for Satellite {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let status = self.child.wait();
+        if thread::panicking() {
+            // What the satellite printed after the last checkpoint the case passed.
+            let tail: Vec<_> = std::iter::from_fn(|| self.logs.recv_timeout(TIMEOUT).ok()).collect();
+            let _ = writeln!(
+                io::stderr(),
+                "satellite {status:?}; stderr after its last checkpoint: {tail:#?}"
+            );
+        }
     }
 }
 

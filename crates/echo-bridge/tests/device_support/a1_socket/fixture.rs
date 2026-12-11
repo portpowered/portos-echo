@@ -1,11 +1,11 @@
 use super::*;
+use crate::staged_bridge::stage_bridge;
 use std::{
     fs::{File, OpenOptions},
     os::unix::fs::PermissionsExt,
 };
 use tokio::process::{Child, ChildStderr};
 
-const BRIDGE: &str = env!("CARGO_BIN_EXE_echo-bridge");
 pub(super) const NAME: &str = "Lab-Sat";
 pub(super) const PORT: &str = "16700";
 pub(super) const TCP: &str = "127.0.0.1:16700";
@@ -44,7 +44,7 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
-        fs::copy(BRIDGE, dir.join("hassmic")).unwrap();
+        stage_bridge(&dir.join("hassmic"));
         fs::write(dir.join("cap"), SAMPLE.repeat(400)).unwrap();
         fs::write(dir.join("addrs"), "127.0.0.1\n").unwrap();
         fs::create_dir(dir.join("state")).unwrap();
