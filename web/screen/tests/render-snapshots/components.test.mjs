@@ -133,6 +133,60 @@ for (const [name, cases] of Object.entries(SHEETS))
         assert.deepEqual(findings, []);
     });
 
+// CameraStream on the side card while it connects (the screen server never
+// answers) and once it could not (the screen server refuses with 404): the
+// tile, its label and the state line. One reference each, in references/a2ui/.
+test("components: camera_stream_connecting and camera_stream_error on the side card", async (t) => {
+    const page = await openScreen(t, { pack: PACK });
+    await emit(page, { state: "ready", message: "Echo Live ready" });
+    const held = () => {};
+    await page.route("**/camera-stream/**", held);
+    const findings = [];
+    for (const [name, line] of [
+        ["camera_stream_connecting", "Connecting..."],
+        ["camera_stream_error", "Couldn't connect to the camera"],
+    ]) {
+        if (name === "camera_stream_error")
+            await page.unroute("**/camera-stream/**", held);
+        await send(page, {
+            createSurface: {
+                surfaceId: name,
+                catalogId: "urn:portos:echo:a2ui:catalog:v1",
+                metadata: { extensions: { echo_placement: "side" } },
+                components: [
+                    {
+                        id: "root",
+                        component: "CameraStream",
+                        endpoint: "me/ep/AAAAAAAAAAAAAAAAAAAAAA",
+                        label: "Front door",
+                    },
+                ],
+            },
+        });
+        await page.waitForFunction(
+            ([id, line]) =>
+                document
+                    .querySelector(
+                        `.pack-surface[data-surface-id="${id}"][data-placed="side"]:not(.surface-measuring)`,
+                    )
+                    ?.querySelector(".echo-camera-state")
+                    ?.textContent.trim() === line,
+            [name, line],
+        );
+        await hold(page, PACK.manifest.character.states.idle.clip.webm, 0);
+        findings.push(
+            ...describeFindings(name, await checkLook(page, { face: false })),
+        );
+        await matchReference(
+            name,
+            await sheet([await shoot(page, name)]),
+            "a2ui/",
+        );
+    }
+    for (const line of findings) console.log(line);
+    assert.deepEqual(findings, []);
+});
+
 test("image_from_local_media", async (t) => {
     const page = await openScreen(t, { pack: PACK });
     const imagePath = "/media/photos/test.jpg";

@@ -276,5 +276,12 @@
     "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
     "corner": "top_right",
     "size": "medium"
+  },
+  {
+    "id": "porch",
+    "component": "CameraStream",
+    "@catalogId": "urn:portos:echo:a2ui:catalog:v1",
+    "endpoint": "me/ep/AAAAAAAAAAAAAAAAAAAAAA",
+    "label": "Front door"
   }
 ]

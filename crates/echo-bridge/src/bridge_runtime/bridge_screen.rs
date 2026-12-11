@@ -118,12 +118,14 @@ impl Screen {
         let wifi = crate::device_wifi::screen_socket(local_provider)
             .filter(|_| settings.is_some())
             .map(|path| crate::device_wifi::relay(Some(&path)));
-        let server =
-            echo_screen_server::serve_with_wifi(bind, Secret::new(token.into()), input, settings, camera, wifi)
-                .await
-                .map_err(|_| Error::Screen)?;
+        let streams = crate::bridge_a2ui::CameraStreams::new();
+        let pages = Some(streams.clone() as Arc<dyn echo_screen_server::CameraStreams>);
+        let token = Secret::new(token.into());
+        let server = echo_screen_server::serve_with_camera_streams(bind, token, input, settings, camera, wifi, pages)
+            .await
+            .map_err(|_| Error::Screen)?;
         server.set_clock(config.clock).await;
-        let a2ui = A2ui::new(server.a2ui(), config.surface_idle_seconds);
+        let a2ui = A2ui::new(server.a2ui(), config.surface_idle_seconds).with_camera(streams);
         let screen = Self {
             mute: Arc::default(),
             server: Some(Arc::new(server)),
@@ -364,6 +366,9 @@ impl Screen {
         for task in [self.actions.take(), self.a2ui_task.take()].into_iter().flatten() {
             task.abort();
             let _ = task.await;
+        }
+        if let Some(a2ui) = &self.a2ui {
+            a2ui.end_camera_stream().await;
         }
         let stage = self.stage.take();
         let closed = match self.server.take().map(Arc::try_unwrap) {

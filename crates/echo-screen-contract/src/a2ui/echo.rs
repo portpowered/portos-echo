@@ -16,6 +16,9 @@ pub const FUNCTIONS: [&str; 6] = [
     "surface.scrollUp",
 ];
 
+/// The longest Port OS endpoint reference a `CameraStream` names.
+pub const CAMERA_ENDPOINT_MAX: usize = 256;
+
 /// The most pictures one `Gallery` holds.
 pub const GALLERY_MAX_IMAGES: usize = 24;
 
@@ -147,4 +150,15 @@ pub struct Timer {
 pub struct CameraView {
     pub corner: Corner,
     pub size: SelfViewSize,
+}
+
+/// A camera's live video: the page opens a receive-only WebRTC stream through
+/// the screen server, which signals the camera's Port OS endpoint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraStream {
+    /// A Port OS endpoint reference as `endpoint_query` returns it, never a URL.
+    pub endpoint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<DynamicString>,
 }

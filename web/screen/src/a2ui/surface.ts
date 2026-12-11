@@ -16,6 +16,7 @@ import "@a2ui/lit";
 import type { A2uiSurface } from "@a2ui/lit";
 import type { UiState } from "../model";
 import type { StreamEvents } from "../transport";
+import { setCameraBase } from "./camera/session";
 import { echoCatalog } from "./catalog";
 import { GALLERY_EVENT, type EchoGallery } from "./gallery";
 import { FAILED_EVENT, setSettingsUrl } from "./map";
@@ -111,6 +112,7 @@ export function mountA2ui(
     const target = a2uiActions(actions);
     setImagePairing(actions);
     setSettingsUrl(a2uiSettings(actions));
+    setCameraBase(target);
     let disposed = false;
     let state = "ready";
     let open: Open | undefined;

@@ -17,8 +17,9 @@ pub(crate) const RENDER: &str = "screen_render";
 pub(crate) const CLOSE: &str = "screen_close";
 pub(crate) const CONTROL: &str = "screen_control";
 pub(crate) const MAPS_ROUTE: &str = "maps_route";
+pub(crate) const CAMERA_FRAME: &str = "screen_camera_frame";
 /// Reserved for the bridge: no MCP tool may take one of these names.
-pub(crate) const NAMES: [&str; 4] = [RENDER, CLOSE, CONTROL, MAPS_ROUTE];
+pub(crate) const NAMES: [&str; 5] = [RENDER, CLOSE, CONTROL, MAPS_ROUTE, CAMERA_FRAME];
 const MESSAGES_MAX: usize = 16;
 const ACTIONS: [&str; 7] = ["next", "previous", "close", "pause", "play", "scroll_down", "scroll_up"];
 
@@ -81,6 +82,12 @@ impl A2ui {
             },
         ];
         specs.extend(self.maps_offered().then(super::maps::spec));
+        specs.extend(self.camera_offered().then(|| ToolSpec {
+            name: CAMERA_FRAME.into(),
+            description: "Look at the live camera view on the Echo's screen (a CameraStream): returns its newest frame as an image, or says why there is none and what to do instead."
+                .into(),
+            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+        }));
         specs
     }
 
@@ -91,6 +98,7 @@ impl A2ui {
             CLOSE => self.close(args).await,
             CONTROL => self.control(args).await,
             MAPS_ROUTE => self.maps_route(args).await,
+            CAMERA_FRAME => Ok(self.camera_frame().await),
             _ => return None,
         };
         Some(match outcome {

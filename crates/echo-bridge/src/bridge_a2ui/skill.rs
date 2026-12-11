@@ -373,23 +373,50 @@ For a place without a route, give `center`, `zoom` (1 to 20) and a marker. A map
 the whole screen.
 ";
 
+const CAMERA: &str = "
+## CameraStream
+
+A camera's live view, for a user who asks to watch one. Find the camera with `endpoint_query`:
+its endpoint accepts `rtc-session/initiate-session-with-offer`. Give its endpoint id as given and
+a short label.
+
+```json
+{\"id\":\"root\",\"component\":\"CameraStream\",\"endpoint\":\"<endpoint id>\",\"label\":\"Front door\"}
+```
+
+A live view takes the whole screen; show one camera at a time. To look at what it shows, call
+`screen_camera_frame` (no arguments): it returns the newest frame. While the live view is open
+that is the only way to look: never `snapshot/get-snapshot` that endpoint then. Snapshot it only
+when no live view of it is open.
+";
+
 impl A2ui {
-    /// The skill for this call: it names `Map` only while a Maps key is configured.
+    /// The skill for this call: it names `Map` only while a Maps key is
+    /// configured, and `CameraStream` only while the screen serves live views.
     pub(crate) fn skill(&self) -> ScreenSkill {
         let maps = self.maps_offered();
-        let description = if maps {
-            "How to use the Echo's screen: layout, Gallery, WebVideo, Map, finding pictures, pictures in a list, and recipes for emails, pages and calendars. Read before the first screen_render."
-        } else {
-            "How to use the Echo's screen: layout, Gallery, WebVideo, finding pictures, pictures in a list, and recipes for emails, pages and calendars. Read before the first screen_render."
-        };
+        let camera = self.camera_offered();
+        let mut parts = String::from("layout, Gallery, WebVideo");
+        if maps {
+            parts.push_str(", Map");
+        }
+        if camera {
+            parts.push_str(", CameraStream (a camera's live view)");
+        }
+        let description = format!(
+            "How to use the Echo's screen: {parts}, finding pictures, pictures in a list, and recipes for emails, pages and calendars. Read before the first screen_render."
+        );
         let mut body = String::from(SCREEN);
         body.push_str(RECIPES);
         if maps {
             body.push_str(MAP);
         }
+        if camera {
+            body.push_str(CAMERA);
+        }
         ScreenSkill {
             name: NAME,
-            description: description.into(),
+            description,
             body,
             runner: String::new(),
             voice: String::new(),
@@ -397,12 +424,19 @@ impl A2ui {
     }
 
     /// The skill with this call's screen rules and what the screen shows as
-    /// the call starts.
+    /// the call starts, with a shown live view's notes.
     pub(crate) async fn call_skill(&self) -> ScreenSkill {
         let now = self.screen_now().await;
+        let (runner, voice) = match self.camera_shown().await {
+            Some(shown) => (
+                format!(" {}", super::camera_stream::runner_note(&shown)),
+                format!(" {}", super::camera_stream::voice_note(&shown)),
+            ),
+            None => (String::new(), String::new()),
+        };
         ScreenSkill {
-            runner: format!("\n\n{RUNNER_RULE}\nScreen at call start: {now}."),
-            voice: format!("\n\n{VOICE_RULE}\nScreen at call start: {now}."),
+            runner: format!("\n\n{RUNNER_RULE}\nScreen at call start: {now}.{runner}"),
+            voice: format!("\n\n{VOICE_RULE}\nScreen at call start: {now}.{voice}"),
             ..self.skill()
         }
     }

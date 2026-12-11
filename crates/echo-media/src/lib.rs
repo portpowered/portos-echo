@@ -1,6 +1,7 @@
 // Copyright 2025 OpenAI. SPDX-License-Identifier: Apache-2.0
 // Adapted from Codex voice-host at a956835; Modified by Port OS.
-//! Frame-based WebRTC audio. Signaling and authentication belong to the caller.
+//! Frame-based WebRTC audio, and a camera's video RTP fanned out to local peers
+//! (`rtp_fanout`). Signaling and authentication belong to the caller.
 use std::{future::Future, net::IpAddr, num::NonZeroUsize, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
@@ -13,7 +14,11 @@ mod media_runtime;
 mod media_signal;
 mod media_state;
 mod media_track;
+mod rtp_fanout;
 pub use media_peer::Peer;
+/// RTP packets as the fan-out forwards them.
+pub use rtc::rtp::Packet as RtpPacket;
+pub use rtp_fanout::{Fanout, Feed, Line, Media, Subscriber, Upstream};
 
 #[cfg(test)]
 #[path = "media_tests/media_tests.rs"]

@@ -353,6 +353,7 @@ fn rendering(name: &str, catalog: Catalog) -> &'static str {
         ("Gallery", _) => "Echo catalog: 1 to 24 https pictures, one at a time; voice and swipes move it.",
         ("Map", _) => "Echo catalog: a Google map with markers or a route; offered while a Maps key is set.",
         ("WebVideo", _) => "Echo catalog: a YouTube video by videoId in an embedded player.",
+        ("CameraStream", _) => "Echo catalog: live video from a camera, by its Port OS endpoint id.",
         (_, Catalog::Echo) => "Echo catalog component.",
         (_, Catalog::Basic) => {
             "A2UI basic catalog, drawn by the Echo's screen page at 960x600 CSS px for arm's length; \

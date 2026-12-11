@@ -432,6 +432,7 @@ fn state(shelf: Shelf) -> crate::screen_http::HttpState {
         media: Arc::default(),
         packs: Arc::default(),
         camera: None,
+        camera_streams: None,
     }
 }
 

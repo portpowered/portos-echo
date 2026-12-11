@@ -9,7 +9,8 @@ export interface Playable {
     play(): Promise<void> | void;
 }
 
-const PLAYABLE = "video, audio, echo-web-video";
+// A camera's live view is muted and live: nothing to hold while anyone talks.
+const PLAYABLE = "video:not(.echo-camera-video), audio, echo-web-video";
 
 export function playables(node: ParentNode): Playable[] {
     return [...node.querySelectorAll(PLAYABLE)] as unknown as Playable[];

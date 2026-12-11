@@ -1,4 +1,5 @@
 use crate::{
+    camera_stream::http as camera_stream,
     cancelled, screen_assets,
     screen_core::Core,
     screen_settings::{SettingsDispatch, SettingsOperation, SettingsRequest},
@@ -33,6 +34,7 @@ pub(super) struct HttpState {
     pub(crate) build: Arc<str>,
     pub(crate) settings: Option<mpsc::Sender<SettingsRequest>>,
     pub(crate) camera: Option<crate::Camera>,
+    pub(crate) camera_streams: Option<Arc<dyn crate::CameraStreams>>,
     pub(crate) wifi: Option<crate::WifiRelay>,
     pub(crate) emotes: crate::emotes::Shelf,
     pub(crate) media: Arc<std::sync::OnceLock<crate::media::Providers>>,
@@ -58,6 +60,10 @@ pub(crate) fn router(state: HttpState) -> Router {
         .route("/camera/v1/events", get(crate::camera::http::events))
         .route("/camera/v1/results/{id}", post(crate::camera::http::result))
         .route("/camera/v1/frames/{id}", post(crate::camera::stream::frame))
+        .route(camera_stream::CONFIG_PATH, get(camera_stream::config))
+        .route(camera_stream::SESSION_PATH, post(camera_stream::session))
+        .route(camera_stream::END_PATH, post(camera_stream::end))
+        .route(camera_stream::FRAME_PATH, post(camera_stream::frame))
         .route("/media/{dir}/{name}", get(crate::media::file))
         .route("/camera/latest.jpg", get(crate::media::latest))
         .route("/settings/v1", get(settings_http::snapshot).post(settings_http::save))
@@ -211,7 +217,7 @@ async fn a2ui_post(State(state): State<HttpState>, request: Request) -> Response
 }
 
 /// An authorized, same-origin JSON body of at most 64 KiB, or the refusal.
-async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
+pub(crate) async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::body::Bytes), StatusCode> {
     {
         let core = state.core.lock().await;
         if !authorized(&core, request.uri()) {
@@ -253,7 +259,10 @@ async fn json_body(state: &HttpState, request: Request) -> Result<(Uri, axum::bo
 mod tests {
     use super::*;
     use echo_contracts::secret::Secret;
-    use echo_screen_contract::UiState;
+    use echo_screen_contract::{
+        UiState,
+        mouth::{MouthBatch, MouthSample, MouthVowel},
+    };
     use futures_util::StreamExt;
 
     fn sse_state(stop: watch::Receiver<bool>, drain: watch::Receiver<Option<tokio::time::Instant>>) -> HttpState {
@@ -272,12 +281,12 @@ mod tests {
             media: Arc::default(),
             packs: Arc::default(),
             camera: None,
+            camera_streams: None,
         }
     }
 
     #[tokio::test]
     async fn mouth_payloads_keep_sse_bytes_and_frame_sequence_through_drain() {
-        use echo_screen_contract::mouth::{MouthBatch, MouthSample, MouthVowel};
         let (_stop, stop_rx) = watch::channel(false);
         let (drain, drain_rx) = watch::channel(None);
         let state = sse_state(stop_rx, drain_rx);

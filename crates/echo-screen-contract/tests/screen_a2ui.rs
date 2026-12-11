@@ -8,6 +8,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, error::Error};
 
+#[path = "screen_a2ui/echo_catalog.rs"]
+mod echo_catalog;
+
 const MAP: Offer = Offer { map: true };
 
 fn fixture(name: &str) -> Vec<Value> {
@@ -57,32 +60,7 @@ fn every_component_of_both_catalogs_round_trips() -> Result<(), Box<dyn Error>> 
     }
     let names: BTreeSet<_> = NAMES.iter().map(|(name, _)| *name).collect();
     assert_eq!(seen, names);
-    assert_eq!(names.len(), 23);
-    Ok(())
-}
-
-#[test]
-fn timer_and_camera_view_in_names() -> Result<(), Box<dyn Error>> {
-    let echo = a2ui::ECHO_CATALOG_ID;
-    for wire in [
-        json!({"id":"timer","component":"Timer","@catalogId":echo,"label":"Pasta","endsAtMs":12345,
-            "action":{"event":{"name":"stop"}}}),
-        json!({"id":"timer","component":"Timer","@catalogId":echo,"label":{"@path":"/label"},
-            "endsAtMs":{"@path":"/deadline"}}),
-        json!({"id":"preview","component":"CameraView","@catalogId":echo,"corner":"top_right","size":"medium"}),
-    ] {
-        let component: Component = round_trip(&wire)?;
-        assert!(NAMES.contains(&(component.kind.name(), a2ui::Catalog::Echo)));
-        assert_eq!(code(&create(&json!([wire])), MAP), None);
-    }
-    refused::<Component>(
-        json!({"id":"timer","component":"Timer","label":"Pasta"}),
-        &["`timer` (Timer)", "missing field `endsAtMs`"],
-    );
-    refused::<Component>(
-        json!({"id":"preview","component":"CameraView","corner":"top_right","size":"medium","url":"/camera/latest.jpg"}),
-        &["`preview` (CameraView)", "unknown field `url`"],
-    );
+    assert_eq!(names.len(), 24);
     Ok(())
 }
 

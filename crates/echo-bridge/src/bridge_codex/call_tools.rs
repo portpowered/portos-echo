@@ -308,7 +308,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolHost + 's
     async fn refresh_wake_time(&mut self, deadline: Instant, cancelled: impl Future<Output = ()>) -> Result<(), Error> {
         // The voice's instructions are from call start; the screen may have changed since.
         let screen = match &self.screen {
-            Some(screen) if screen.attached().await => Some(screen.screen_now().await),
+            Some(screen) if screen.attached().await => Some(screen.screen_now_for_voice().await),
             _ => None,
         };
         self.port
