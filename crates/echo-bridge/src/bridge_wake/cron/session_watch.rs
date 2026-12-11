@@ -42,7 +42,7 @@ const fn speak_by_default() -> bool {
 }
 
 impl Timers {
-    pub(super) fn start_watch(&self, args: Value, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
+    pub(super) async fn start_watch(&self, args: Value, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
         let Ok(args) = serde_json::from_value::<WatchArgs>(args) else {
             return Ok(bad_arguments());
         };
@@ -52,7 +52,7 @@ impl Timers {
         let Some(token) = run.filter(|token| self.watch_run_active(token)) else {
             return Ok(no_session());
         };
-        let condition = match self.0.conditions.arm(args.on) {
+        let condition = match self.0.conditions.arm(args.on).await {
             Ok(condition) => condition,
             Err(refused) => return Ok(refused),
         };

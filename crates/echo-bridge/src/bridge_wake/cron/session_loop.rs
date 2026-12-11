@@ -95,7 +95,7 @@ impl StartArgs {
 }
 
 impl Timers {
-    pub(super) fn start_loop(&self, args: Value, token: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
+    pub(super) async fn start_loop(&self, args: Value, token: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
         let mut args = match StartArgs::parse(args) {
             Ok(args) => args,
             Err(refused) => return Ok(refused),
@@ -104,9 +104,12 @@ impl Timers {
         if self.world().loop_session(token).is_none() {
             return Ok(no_session());
         }
-        let condition = match args.until.take().map(|until| self.0.conditions.arm(until)).transpose() {
-            Ok(condition) => condition,
-            Err(refused) => return Ok(refused),
+        let condition = match args.until.take() {
+            Some(until) => match self.0.conditions.arm(until).await {
+                Ok(condition) => Some(condition),
+                Err(refused) => return Ok(refused),
+            },
+            None => None,
         };
         let span = args.max_minutes.map_or(self.0.loop_max, |minutes| {
             self.0.loop_max.min(Duration::from_secs(u64::from(minutes) * 60))

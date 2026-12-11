@@ -108,7 +108,13 @@ impl Tool {
         }
     }
 
-    fn call(self, timers: &Timers, args: Value, by: ArmedBy, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
+    async fn call(
+        self,
+        timers: &Timers,
+        args: Value,
+        by: ArmedBy,
+        run: Option<&Arc<()>>,
+    ) -> Result<ToolResult, ToolError> {
         if !args.is_object() {
             return Ok(bad_arguments());
         }
@@ -118,9 +124,9 @@ impl Tool {
             Self::Update => timers.update(args, run),
             Self::List => timers.list(&args),
             Self::Cancel => timers.cancel(args, by, run),
-            Self::Loop => timers.start_loop(args, run),
+            Self::Loop => timers.start_loop(args, run).await,
             Self::StopLoop => timers.stop_loop(args, by, run),
-            Self::Watch => timers.start_watch(args, run),
+            Self::Watch => timers.start_watch(args, run).await,
         }
     }
 }
@@ -133,7 +139,7 @@ impl Timers {
                 let timers = timers.clone();
                 async move {
                     let args = serde_json::from_str(&arguments).unwrap_or(Value::Null);
-                    match tool.call(&timers, args, ArmedBy::Voice, run.as_ref()) {
+                    match tool.call(&timers, args, ArmedBy::Voice, run.as_ref()).await {
                         Ok(result) => result.content.to_string(),
                         Err(error) => json!(error.to_string()).to_string(),
                     }
@@ -142,14 +148,14 @@ impl Timers {
         })
     }
 
-    pub(crate) fn runner_tool(
+    pub(crate) async fn runner_tool(
         &self,
         name: &str,
         args: &Value,
         run: Option<&Arc<()>>,
     ) -> Option<Result<ToolResult, ToolError>> {
         let tool = RUNNER.into_iter().find(|tool| tool.name() == name)?;
-        Some(tool.call(self, args.clone(), ArmedBy::Runner, run))
+        Some(tool.call(self, args.clone(), ArmedBy::Runner, run).await)
     }
 
     fn schedule(&self, args: Value) -> Result<ToolResult, ToolError> {

@@ -116,6 +116,7 @@ async fn voice_stop_loop_client_tool() {
                 &json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic tick"}),
                 Some(port.token()),
             )
+            .await
             .unwrap()
             .unwrap()
             .content;

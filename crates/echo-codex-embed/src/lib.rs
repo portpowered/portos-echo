@@ -14,7 +14,7 @@ pub use cloud::{
 };
 pub use cloud_wham::Wham;
 pub use declarations::tool_declarations;
-pub use exec_server::{ExecServeError, helpers, serve};
+pub use exec_server::{ExecMetadata, ExecServeError, FileMetadata, helpers, serve};
 pub use generation::Embedded;
 
 /// The directory embedded Codex keeps MCP OAuth tokens (`.credentials.json`)

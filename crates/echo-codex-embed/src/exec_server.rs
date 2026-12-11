@@ -1,12 +1,46 @@
 //! The exec role's server: Codex's own exec-server, embedded in the one binary
 //! (B2, ADR 0049). The core connects to it over loopback with a capability token.
+pub use codex_exec_server::FileMetadata;
 use codex_exec_server::{
-    CODEX_ARG0_EXEC_HELPER_ARG1, CODEX_FS_HELPER_ARG1, ExecServerRuntimeOptions, ExecServerTelemetry,
-    RequestDispatchMode, run_arg0_exec_helper_main, run_fs_helper_main, run_main_with_telemetry,
+    CODEX_ARG0_EXEC_HELPER_ARG1, CODEX_FS_HELPER_ARG1, EnvironmentManager, ExecServerRuntimeOptions,
+    ExecServerTelemetry, ExecutorFileSystem, GetMetadataOptions, RequestDispatchMode, run_arg0_exec_helper_main,
+    run_fs_helper_main, run_main_with_telemetry,
 };
 use codex_http_client::{HttpClientFactory, OutboundProxyPolicy};
 use codex_websocket_auth::{WebsocketAuthConfig, WebsocketAuthSettings, WebsocketCapabilityTokenSource};
-use std::{ffi::OsString, net::SocketAddr};
+use echo_codex::{codex_rpc::RpcError, codex_supervisor::ExecEnvironment};
+use std::{ffi::OsString, io, net::SocketAddr, sync::Arc};
+
+/// Read-only client of the existing exec role's filesystem.
+#[derive(Clone)]
+pub struct ExecMetadata(Arc<dyn ExecutorFileSystem>);
+
+impl ExecMetadata {
+    /// Register the capability-authenticated exec environment without connecting yet.
+    ///
+    /// # Errors
+    /// Returns an error if the environment cannot be registered.
+    pub fn new(exec: ExecEnvironment) -> Result<Self, RpcError> {
+        let manager =
+            EnvironmentManager::without_environments(HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault));
+        crate::startup::register_exec(&manager, exec)?;
+        let environment = manager
+            .get_environment(echo_codex::EXEC_ENVIRONMENT_ID)
+            .ok_or(RpcError::Malformed)?;
+        Ok(Self(environment.get_filesystem()))
+    }
+
+    /// Stat a file URI without following symlinks in any component.
+    ///
+    /// # Errors
+    /// Returns the transport or filesystem error.
+    pub async fn read(&self, uri: &str) -> io::Result<FileMetadata> {
+        let path = serde_json::from_value(serde_json::Value::String(uri.into()))?;
+        self.0
+            .get_metadata(&path, GetMetadataOptions { follow_symlinks: false }, None)
+            .await
+    }
+}
 
 /// Why the exec-server stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

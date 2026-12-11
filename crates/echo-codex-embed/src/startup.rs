@@ -79,7 +79,7 @@ pub(crate) async fn start(
 }
 
 /// The exec role's loopback exec-server, the one environment a thread may select.
-fn register_exec(manager: &EnvironmentManager, exec: ExecEnvironment) -> Result<(), RpcError> {
+pub(crate) fn register_exec(manager: &EnvironmentManager, exec: ExecEnvironment) -> Result<(), RpcError> {
     let options = RemoteEnvironmentOptions {
         exec_server_url: exec.url,
         connect_timeout: Some(Duration::from_secs(5)),

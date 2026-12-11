@@ -1,6 +1,8 @@
 use super::{management::bad_arguments, timer_tool::refusal};
-use crate::bridge_cloud::Cloud;
+use crate::{bridge_cloud::Cloud, bridge_operator::codex_host::exec_capability};
 use echo_agent_api::ToolResult;
+use echo_codex_embed::{ExecMetadata, FileMetadata};
+use echo_config::BridgeConfig;
 use echo_svc_cron::{FileChange, WakeId, WatchSpec};
 use futures_util::future::{AbortHandle, Abortable};
 use rustix::{
@@ -11,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     future::Future,
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
     pin::Pin,
     time::Duration,
@@ -18,6 +21,7 @@ use std::{
 use tokio::time::Instant;
 
 const FILE_PERIOD: Duration = Duration::from_secs(1);
+const EXEC_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const CLOUD_PERIOD: Duration = Duration::from_secs(15);
 const DIRECTORY: OFlags = OFlags::PATH
     .union(OFlags::DIRECTORY)
@@ -28,6 +32,7 @@ const DIRECTORY: OFlags = OFlags::PATH
 pub(super) struct Conditions {
     pub(super) home: Option<PathBuf>,
     pub(super) cloud: Option<Cloud>,
+    pub(super) workspace: Option<ExecMetadata>,
 }
 
 pub(super) struct Condition {
@@ -104,18 +109,27 @@ struct FileTarget {
     home: PathBuf,
     relative: PathBuf,
     path: String,
+    exec: Option<ExecMetadata>,
 }
 
-struct Stamp(fs::Stat);
+enum Stamp {
+    Local(fs::Stat),
+    Exec(FileMetadata),
+}
 
 impl PartialEq for Stamp {
     fn eq(&self, other: &Self) -> bool {
-        let (a, b) = (&self.0, &other.0);
-        a.st_dev == b.st_dev
-            && a.st_ino == b.st_ino
-            && a.st_mtime == b.st_mtime
-            && a.st_mtime_nsec == b.st_mtime_nsec
-            && a.st_size == b.st_size
+        match (self, other) {
+            (Self::Local(a), Self::Local(b)) => {
+                a.st_dev == b.st_dev
+                    && a.st_ino == b.st_ino
+                    && a.st_mtime == b.st_mtime
+                    && a.st_mtime_nsec == b.st_mtime_nsec
+                    && a.st_size == b.st_size
+            }
+            (Self::Exec(a), Self::Exec(b)) => a == b,
+            _ => false,
+        }
     }
 }
 
@@ -129,12 +143,24 @@ enum Observation {
 pub(super) type Poll = Pin<Box<dyn Future<Output = Option<(WakeId, Reading)>> + Send>>;
 
 impl Conditions {
-    pub(super) fn arm(&self, value: Value) -> Result<Condition, ToolResult> {
+    pub(super) fn configured(config: &BridgeConfig, cloud: Option<Cloud>) -> Self {
+        let home = config.home.as_ref().map(|home| home.dir.clone());
+        let workspace = home.as_ref().and_then(|home| {
+            let exec = config.codex.exec.as_ref()?;
+            if exec.workspace != home.join("workspace") {
+                return None;
+            }
+            ExecMetadata::new(exec_capability(exec).ok()?).ok()
+        });
+        Self { home, cloud, workspace }
+    }
+
+    pub(super) async fn arm(&self, value: Value) -> Result<Condition, ToolResult> {
         let probe = match serde_json::from_value(value).map_err(|_| bad_arguments())? {
             Args::File { path, change } => {
                 let home = self.home.as_deref().ok_or_else(unavailable)?;
-                let target = FileTarget::new(home, path)?;
-                let previous = target.read().map_err(file_error)?;
+                let target = FileTarget::new(home, path, self.workspace.as_ref())?;
+                let previous = target.clone().read().await.map_err(file_error)?;
                 Probe::File {
                     target,
                     change,
@@ -244,11 +270,7 @@ impl Probe {
         match self {
             Self::File { target, .. } => {
                 let target = target.clone();
-                Box::pin(async move {
-                    tokio::task::spawn_blocking(move || target.read().map(Observation::File))
-                        .await
-                        .map_err(|_| Errno::IO)?
-                })
+                Box::pin(async move { target.read().await.map(Observation::File) })
             }
             Self::Cloud { cloud, task_id } => {
                 let (cloud, task_id) = (cloud.clone(), task_id.clone());
@@ -281,7 +303,7 @@ fn change_name(change: FileChange) -> &'static str {
 }
 
 impl FileTarget {
-    fn new(home: &Path, path: String) -> Result<Self, ToolResult> {
+    fn new(home: &Path, path: String, workspace: Option<&ExecMetadata>) -> Result<Self, ToolResult> {
         let requested = Path::new(&path);
         if path.is_empty() || path.chars().any(char::is_control) {
             return Err(bad_arguments());
@@ -298,14 +320,56 @@ impl FileTarget {
         {
             return Err(outside_roots());
         }
+        let exec = workspace.filter(|_| relative.starts_with("workspace")).cloned();
         Ok(Self {
             home: home.into(),
             relative,
             path,
+            exec,
         })
     }
 
-    fn read(&self) -> Result<Option<Stamp>, Errno> {
+    async fn read(self) -> Result<Option<Stamp>, Errno> {
+        if let Some(exec) = &self.exec {
+            let path = self.home.join(&self.relative);
+            return tokio::time::timeout(EXEC_READ_TIMEOUT, Self::read_exec(exec, &path, &self.home))
+                .await
+                .map_err(|_| Errno::TIMEDOUT)?;
+        }
+        tokio::task::spawn_blocking(move || self.read_local())
+            .await
+            .map_err(|_| Errno::IO)?
+    }
+
+    async fn read_exec(exec: &ExecMetadata, path: &Path, home: &Path) -> Result<Option<Stamp>, Errno> {
+        match Self::exec_metadata(exec, path).await {
+            Ok(metadata) if metadata.is_file && !metadata.is_symlink => Ok(Some(Stamp::Exec(metadata))),
+            Ok(_) => Err(Errno::LOOP),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) if error.kind() == ErrorKind::InvalidInput => Err(Errno::LOOP),
+            Err(error) => {
+                if error.kind() == ErrorKind::Other {
+                    // The exec server reports a blocked directory traversal as an internal
+                    // error. Stat the prefixes without following links to classify it.
+                    for ancestor in path.ancestors().skip(1).take_while(|ancestor| *ancestor != home) {
+                        match Self::exec_metadata(exec, ancestor).await {
+                            Ok(metadata) if !metadata.is_directory || metadata.is_symlink => return Err(Errno::NOTDIR),
+                            Err(error) if error.kind() == ErrorKind::InvalidInput => return Err(Errno::LOOP),
+                            _ => (),
+                        }
+                    }
+                }
+                Err(Errno::IO)
+            }
+        }
+    }
+
+    async fn exec_metadata(exec: &ExecMetadata, path: &Path) -> std::io::Result<FileMetadata> {
+        let uri = reqwest::Url::from_file_path(path).map_err(|()| std::io::Error::from(ErrorKind::InvalidInput))?;
+        exec.read(uri.as_str()).await
+    }
+
+    fn read_local(&self) -> Result<Option<Stamp>, Errno> {
         let Some((parent, leaf)) = self.relative.parent().zip(self.relative.file_name()) else {
             return Err(Errno::INVAL);
         };
@@ -320,7 +384,7 @@ impl FileTarget {
             }
         }
         match fs::statat(&dir, leaf, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => Ok(Some(Stamp(stat))),
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => Ok(Some(Stamp::Local(stat))),
             Ok(_) => Err(Errno::LOOP),
             Err(Errno::NOENT) => Ok(None),
             Err(error) => Err(error),

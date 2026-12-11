@@ -42,16 +42,20 @@ async fn screen_stop_action_stops_loop() {
         world.a2ui.attach_timers(Some(timers.clone()));
         world.a2ui.attach_voice(voice.clone());
         let mut watch = TimerWatch::new(timers.clone());
-        let call = |name, args| {
+        let call = async |name, args| {
             timers
                 .runner_tool(name, &args, Some(port.token()))
+                .await
                 .unwrap()
                 .unwrap()
                 .content
         };
         let alarm = json!({"label":"Alarm","every_seconds":5,"prompt":"Synthetic","max_fires":1});
-        assert_eq!(call("start_loop", alarm)["id"], "w_1");
-        assert_eq!(call("set_timer", json!({"label":"Tea","in_seconds":120}))["id"], "w_2");
+        assert_eq!(call("start_loop", alarm).await["id"], "w_1");
+        assert_eq!(
+            call("set_timer", json!({"label":"Tea","in_seconds":120})).await["id"],
+            "w_2"
+        );
         world.a2ui.sync_timers(Some(&mut watch)).await;
         let standalone = world.served_replay().await;
         let old_surface = standalone["createSurface"]["surfaceId"].as_str().unwrap();
@@ -89,7 +93,7 @@ async fn screen_stop_action_stops_loop() {
         world.a2ui.received(stop("pandas", timer_id)).await;
         world.a2ui.sync_timers(Some(&mut watch)).await;
         assert_eq!(tiles(&world.served_replay().await).len(), 0);
-        assert_eq!(call("list_wakes", json!({})), json!({"wakes":[]}));
+        assert_eq!(call("list_wakes", json!({})).await, json!({"wakes":[]}));
         assert!(inbox.take().is_none());
         assert_routes(&world);
     })

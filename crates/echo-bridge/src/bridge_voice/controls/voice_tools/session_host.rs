@@ -165,7 +165,7 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
         if let Some(timers) = &self.timers {
             let run = self.run.borrow().clone();
-            if let Some(result) = timers.runner_tool(name, &args, run.as_ref()) {
+            if let Some(result) = Box::pin(timers.runner_tool(name, &args, run.as_ref())).await {
                 return result;
             }
         }

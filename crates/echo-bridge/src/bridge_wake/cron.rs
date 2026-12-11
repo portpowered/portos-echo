@@ -108,10 +108,7 @@ impl Timers {
             zone.unwrap_or_else(TimeZone::system),
             clock,
             Duration::from_secs(u64::from(config.wakes.loop_max_minutes) * 60),
-            condition::Conditions {
-                home: config.home.as_ref().map(|home| home.dir.clone()),
-                cloud,
-            },
+            condition::Conditions::configured(config, cloud),
         ))
     }
 
