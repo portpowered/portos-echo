@@ -1,0 +1,214 @@
+//! A paired text wake through the prebuilt bridge, pinned Codex and Wyoming.
+use super::{duplex::World, provider::Control};
+use crate::lab_run::{
+    Driver, EndpointAction, Step,
+    run_options::Options,
+    run_oracles,
+    run_report::Artifacts,
+    sim::{admission, controlled, m2::codex::config::Root, process::Process, selectors, trace::Trace},
+};
+use serde_json::{Value, json};
+use std::{fs, io::Write, path::Path, time::Duration};
+use tokio::time::Instant;
+
+pub const ID: &str = "wake-remote-idle";
+const TEXT: &str = "Wake marker";
+const CONTEXT: &str = "context-only-fixture";
+
+pub struct RemoteWake<'a> {
+    options: &'a Options,
+    runtime: tokio::runtime::Runtime,
+    deadline: Instant,
+    outcome: Option<Outcome>,
+}
+
+struct Outcome {
+    trace: Trace,
+    transcript: String,
+}
+
+impl<'a> RemoteWake<'a> {
+    pub fn new(options: &'a Options) -> Result<Self, String> {
+        if options.scenarios.len() != 1 {
+            return Err("wake: expected one paired endpoint scenario".into());
+        }
+        Ok(Self {
+            options,
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .map_err(|_| "wake: runtime unavailable")?,
+            deadline: Instant::now() + Duration::from_secs(120),
+            outcome: None,
+        })
+    }
+}
+
+impl Driver for RemoteWake<'_> {
+    fn execute(&mut self, step: &Step, _: usize, _: Option<&Step>, artifacts: &mut Artifacts) -> Result<(), String> {
+        match (step, &self.outcome) {
+            (Step::Endpoint(EndpointAction::Start), None) => {
+                self.outcome = Some(self.runtime.block_on(controlled(
+                    journey(self.options, artifacts),
+                    self.options.cancel.as_deref(),
+                    self.deadline,
+                ))?);
+                Ok(())
+            }
+            (Step::Trace(values), Some(outcome)) => {
+                selectors::check(&outcome.trace.records, &selectors::parse(values)?, Some("run-1"))
+            }
+            (Step::Speech(phrases), Some(outcome)) => run_oracles::speech(outcome.transcript.as_bytes(), phrases),
+            _ => Err("wake: expected one text start followed by trace and speech checks".into()),
+        }
+    }
+
+    fn close(&mut self, _: &mut Artifacts) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+async fn journey(options: &Options, artifacts: &mut Artifacts) -> Result<Outcome, String> {
+    let root = Root::new()?;
+    let (mut gateway, ready) = admission::open_peer(&options.python, &root.0).await?;
+    let origin = ready["origin"].as_str().ok_or("wake: missing endpoint issuer")?;
+    let script = json!({"remote_start":{"text":TEXT,"context":{"kind":CONTEXT}}});
+    let mut world = World::start_audio(
+        options,
+        artifacts.root.join("wake.private"),
+        &script,
+        |bridge| {
+            fs::copy(root.0.join("endpoint.crt"), bridge.join("endpoint.crt"))
+                .map_err(|_| "wake: cannot copy the fixture CA")?;
+            admission::configure(bridge, origin)
+        },
+        true,
+    )
+    .await?;
+    world.step(500).await?;
+    gateway.send(&json!({"action":"ready"})).await?;
+    gateway.expect("gateway.ready").await?;
+    gateway.send(&script).await?;
+    gateway.expect("gateway.remote_sent").await?;
+    let transcript = playback(&mut world).await?;
+    let session = gateway_outcome(&mut gateway).await?;
+    let frames = world.satellite.observed.borrow().session_observation();
+    let (snapshot, trace) = world.close().await?;
+    gateway.close().await?;
+    save_trace(&trace, &artifacts.root)?;
+    artifacts.evidence.push("wake.trace.jsonl".into());
+    verify(&snapshot, &trace, &frames, &transcript, &session, artifacts)?;
+    Ok(Outcome { trace, transcript })
+}
+
+async fn playback(world: &mut World) -> Result<String, String> {
+    world
+        .wait(
+            "opening wake response",
+            |world| world.provider.count("wake_responses") == 1,
+            0,
+        )
+        .await?;
+    let transcript = world.provider.observed.borrow()["wake_responses"][0]
+        .as_str()
+        .ok_or("wake: missing provider transcript")?
+        .to_owned();
+    let pcm = world.start_pcm(0).await?;
+    world.tail_pcm(pcm).await?;
+    world.played(0, &transcript).await?;
+    world.provider.control(Control::ExpectItems(1)).await?;
+    world
+        .wait(
+            "one provider wake item",
+            |world| world.provider.count("wake_item_checks") == 1,
+            0,
+        )
+        .await?;
+    world
+        .wait(
+            "completed text-only run",
+            |world| world.count("bridge.run_completed") == 1,
+            20,
+        )
+        .await?;
+    Ok(transcript)
+}
+
+async fn gateway_outcome(gateway: &mut Process) -> Result<String, String> {
+    gateway.send(&json!({"action":"wake_ended"})).await?;
+    let outcome = gateway.expect("gateway.wake_ended").await?;
+    let reply = &admission::replies(&outcome, 1)?[0];
+    let payload = admission::answer(reply, "start-session", "THINKING")?;
+    let session = payload["sessionId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("wake: missing session ID")?;
+    let ended = outcome["ended"]
+        .as_array()
+        .ok_or("wake: missing session-ended report")?;
+    if payload["delivery"] != "STARTED"
+        || ended.len() != 1
+        || ended[0]["payload"]["sessionId"] != session
+        || ended[0]["payload"]["origin"] != "REMOTE"
+        || ended[0]["payload"]["reason"] != "COMPLETED"
+    {
+        return Err("wake: expected STARTED/THINKING and a matching REMOTE/COMPLETED".into());
+    }
+    Ok(session.to_owned())
+}
+
+fn save_trace(trace: &Trace, root: &Path) -> Result<(), String> {
+    let mut file = fs::File::create(root.join("wake.trace.jsonl")).map_err(|_| "wake: cannot retain trace")?;
+    for row in &trace.records {
+        writeln!(file, "{row}").map_err(|_| "wake: cannot write trace")?;
+    }
+    Ok(())
+}
+
+fn verify(
+    snapshot: &Value,
+    trace: &Trace,
+    wire: &Value,
+    transcript: &str,
+    session: &str,
+    artifacts: &mut Artifacts,
+) -> Result<(), String> {
+    let streams = wire["streams"].as_array().ok_or("wake: missing Wyoming streams")?;
+    let [stream] = streams.as_slice() else {
+        return Err("wake: expected one Wyoming playback stream".into());
+    };
+    if stream["ending"] != "stop"
+        || stream["played_us"].as_u64().is_none()
+        || stream["audible_samples"].as_u64().is_none_or(|samples| samples < 2_400)
+    {
+        return Err("wake: expected audible PCM and one Played acknowledgement".into());
+    }
+    if wire["run_opened_us"] != json!([]) {
+        return Err("wake: the text-only start opened microphone capture".into());
+    }
+    if snapshot["calls"] != 1
+        || snapshot["sidebands"] != 1
+        || snapshot["external"] != 0
+        || snapshot["wake_items"] != 1
+        || snapshot["wake_agent_inputs"] != 1
+    {
+        return Err("wake: expected one local call, one formatted agent input and one Live wake item".into());
+    }
+    if transcript.contains(CONTEXT)
+        || trace.records.iter().any(|row| {
+            let row = row.to_string();
+            row.contains(CONTEXT) || row.contains(TEXT)
+        })
+    {
+        return Err("wake: fixture input leaked into the spoken response or trace".into());
+    }
+    artifacts.measurement(
+        json!({"event":"sim.remote_wake", "delivery":"STARTED", "state":"THINKING",
+        "session_id":session,"run_id":"run-1","starts":1,"provider_wake_items":1,"agent_inputs":1,
+        "reply_played":1,"transcript":transcript,"audible_samples":stream["audible_samples"],
+        "exact_provider_context":true,"context_in_transcript_or_trace":false}),
+    )?;
+    artifacts.checks.insert("remote_wake".into(), true);
+    Ok(())
+}

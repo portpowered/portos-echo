@@ -18,6 +18,7 @@ pub(super) enum Control {
     TimeQuestionOnAudio(&'static str, oneshot::Sender<()>),
     MediaQuestion(&'static str),
     ReleaseGoodbye,
+    ExpectItems(usize),
     Quiesce(oneshot::Sender<()>),
     Close,
 }
@@ -46,7 +47,7 @@ impl Provider {
         let (commands, receiver) = mpsc::channel(2);
         let (ticks, clock) = mpsc::channel(1);
         let (observe, observed) = watch::channel(
-            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[]}),
+            json!({"delegations":[],"appends":[],"models":[],"requests":[],"events_sent":[],"waiting":[],"time_turns":[],"wake_responses":[],"wake_item_checks":[]}),
         );
         let task = tokio::spawn(owned(process, receiver, ticks, observe));
         Ok(Self {
@@ -231,6 +232,7 @@ async fn control(
         Some(Control::MediaQuestion(text)) => process.send(&json!({"media_question":text})).await?,
         Some(Control::TimeQuestionOnAudio(text, armed)) => arm(question, text, armed)?,
         Some(Control::ReleaseGoodbye) => process.send(&json!({"release_goodbye":true})).await?,
+        Some(Control::ExpectItems(count)) => process.send(&json!({"expect_items":{"count":count}})).await?,
         Some(Control::Audio(indices)) => sequence.send(peer, indices).await?,
         Some(Control::Quiesce(done)) => {
             *quiesced = true;
@@ -279,6 +281,8 @@ fn observation(observed: &watch::Sender<Value>, value: &Value) -> Result<(), Str
         Some("provider.events_sent") => ("events_sent", value["tag"].clone()),
         Some("provider.waiting") => ("waiting", value["turn"].clone()),
         Some("provider.time_turn") => ("time_turns", value.clone()),
+        Some("provider.wake_response") => ("wake_responses", value["transcript"].clone()),
+        Some("provider.wake_items_checked") => ("wake_item_checks", value["count"].clone()),
         _ => return Err("session: provider contract failure".into()),
     };
     observed.send_modify(|state| {

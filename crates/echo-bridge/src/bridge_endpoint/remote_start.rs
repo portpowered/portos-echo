@@ -1,5 +1,5 @@
 //! Command deadlines and one first text turn owned by a voice run.
-use crate::Error;
+use crate::{Error, bridge_wake::WakeOrigin};
 use echo_contracts::endpoint::{AssistantState, Reply, StartSession, StartSessionReply};
 use std::{
     future::Future,
@@ -27,6 +27,7 @@ pub(crate) struct Start {
     lease: watch::Receiver<()>,
     reply: oneshot::Sender<Reply>,
     window: Option<Duration>,
+    wake: Option<WakeOrigin>,
 }
 
 impl Start {
@@ -34,7 +35,7 @@ impl Start {
         payload: StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
-        window: Option<Duration>,
+        (window, wake): (Option<Duration>, Option<WakeOrigin>),
     ) -> (Self, oneshot::Receiver<Reply>) {
         let (reply, outcome) = oneshot::channel();
         (
@@ -44,6 +45,7 @@ impl Start {
                 lease,
                 reply,
                 window,
+                wake,
             },
             outcome,
         )
@@ -85,7 +87,11 @@ impl Start {
             None
         };
         Run {
-            initial: Mutex::new(text.zip(reply).map(|(text, reply)| TextTurn { text, reply })),
+            initial: Mutex::new(text.zip(reply).map(|(text, reply)| TextTurn {
+                text,
+                reply,
+                wake: self.wake,
+            })),
             id: id.into(),
             deadline,
             lease: self.lease,
@@ -109,6 +115,7 @@ pub(crate) struct Run {
 struct TextTurn {
     text: String,
     reply: oneshot::Sender<Reply>,
+    wake: Option<WakeOrigin>,
 }
 
 tokio::task_local! { static INITIAL: Run; }
@@ -198,6 +205,9 @@ where
         return Err(Error::Deadline);
     }
     call.text_turn_opened().await?;
+    if let Some(origin) = turn.wake {
+        call.trace_wake_started(origin)?;
+    }
     turn.reply
         .send(Reply::StartSession(StartSessionReply::admitted(
             &id,
