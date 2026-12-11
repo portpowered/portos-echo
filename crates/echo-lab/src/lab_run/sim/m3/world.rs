@@ -352,9 +352,14 @@ impl World {
     fn retain_trace(&self) -> Result<(), String> {
         let parent = self.root.parent().ok_or("M3: missing artifact parent")?;
         // The bridge's own stderr diagnostics (for example its Wyoming stage)
-        // sit beside the trace, so a failed case can name its cause.
-        std::fs::copy(self.root.join(BRIDGE_STDERR), parent.join("m3.stderr.log"))
-            .map_err(|_| "M3: cannot retain bridge stderr")?;
+        // sit beside the trace, so a failed case can name its cause. A world
+        // whose bridge never launched has none.
+        match std::fs::copy(self.root.join(BRIDGE_STDERR), parent.join("m3.stderr.log")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err("M3: cannot retain bridge stderr".into());
+            }
+            _ => {}
+        }
         std::fs::copy(self.root.join("bridge.private.jsonl"), parent.join("m3.trace.jsonl"))
             .map(|_| ())
             .map_err(|_| "M3: cannot retain payload-free bridge trace".into())
