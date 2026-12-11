@@ -9,10 +9,13 @@ use super::{
     VOICE_WAIT,
 };
 use crate::{
-    bridge_endpoint::{remote_start, voice::Voice as Admission},
+    bridge_endpoint::{
+        remote_start,
+        voice::{Voice as Admission, unavailable},
+    },
     bridge_trace::Trace,
     bridge_voice::ServeNotice,
-    bridge_wake::{Via, WakeInbox, cron::quiet_timer_fixture},
+    bridge_wake::cron::{quiet_timer_fixture, scope},
 };
 use echo_contracts::endpoint::AssistantState;
 use echo_media::{DropCounts, MediaPeer, PcmFrame, PeerConfig, PeerState, Renewal, SetupObserver};
@@ -78,15 +81,28 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("trace");
     let trace = Trace::open(&path, "api_key").unwrap();
-    let wake = quiet_timer_fixture(&trace, directory.path()).await;
+    let timers = quiet_timer_fixture(&trace, directory.path()).await;
+    let saved = directory.path().join("cron/wakes.json");
     let admission = Admission::default();
     admission.observe(&ServeNotice::Ready).unwrap();
-    let (_lease, receiver) = watch::channel(());
-    let inbox = WakeInbox::new(admission.clone(), receiver, Some(&trace));
     let (mut io, mut server) = fixture();
     let (peer, _frames) = voice(None);
     let client = async {
-        let start = admission.next_start().await;
+        let mut next = Instant::now() + Duration::from_secs(60);
+        for attempt in 1..=2 {
+            let start = timeout_at(next + Duration::from_secs(1), admission.next_start())
+                .await
+                .unwrap();
+            assert_eq!(start.received, next);
+            assert_quiet_claim(&saved, attempt);
+            start.refuse(unavailable());
+            next += Duration::from_secs([10, 30][attempt - 1]);
+        }
+        let start = timeout_at(next + Duration::from_secs(1), admission.next_start())
+            .await
+            .unwrap();
+        assert_eq!(start.received, next);
+        assert_quiet_claim(&saved, 3);
         assert_eq!(start.text_state(), AssistantState::Listening);
         let run = start.admit("quiet-session", false);
         let mut call = MediaCall::new(&mut io, peer);
@@ -95,12 +111,12 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
             .await?;
         call.close(deadline()).await
     };
-    let (delivery, closed, items) = tokio::join!(inbox.post(wake), client, quiet_call_items(&mut server));
-    let delivery = delivery.unwrap();
-    assert_eq!(
-        (delivery.session_id.as_str(), delivery.via),
-        ("quiet-session", Via::Start)
-    );
+    let (closed, items) = scope(Some((timers, &admission)), async {
+        let result = tokio::join!(client, quiet_call_items(&mut server));
+        tokio::task::yield_now().await;
+        result
+    })
+    .await;
     assert_eq!(closed, Ok(()));
     let text = concat!(
         "[Wake w_1 · timer \"Tea\" · fired 06:51 · armed 06:50 by the voice]\n", // lint-rules: allow-literal synthetic time fixture
@@ -112,9 +128,40 @@ async fn quiet_timer_starts_idle_call_with_stored_item_and_no_response_request()
         json!([{"role":"developer","text":"Live prompt"},{"role":"user","text":text}])
     );
     let rows = std::fs::read_to_string(path).unwrap();
-    assert_eq!(rows.matches("wake.delivered").count(), 1);
+    let outcomes = rows
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| {
+            matches!(
+                row["event"].as_str(),
+                Some("wake.start_failed" | "wake.delivered" | "wake.dropped")
+            )
+        })
+        .map(|row| json!([row["event"], row["origin"], row["attempt"], row["via"]]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes,
+        [
+            json!(["wake.start_failed", "timer", 1, null]),
+            json!(["wake.start_failed", "timer", 2, null]),
+            json!(["wake.delivered", "timer", null, "start"])
+        ]
+    );
+    assert_eq!(timer_entries(&saved), json!([]));
     assert_eq!(rows.matches("call.response_requested").count(), 0);
     assert!(!rows.contains("Timer \"Tea\" is done."));
+}
+
+fn assert_quiet_claim(path: &std::path::Path, attempt: usize) {
+    let entries = timer_entries(path);
+    assert_eq!(entries.as_array().unwrap().len(), 1);
+    assert_eq!(entries[0]["id"], "w_1");
+    assert_eq!(entries[0]["claim"]["attempt"], attempt);
+    assert!(entries[0]["claim"]["since"].is_string());
+}
+
+fn timer_entries(path: &std::path::Path) -> Value {
+    serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()["entries"].clone()
 }
 
 async fn quiet_call_items(server: &mut Server) -> Value {
