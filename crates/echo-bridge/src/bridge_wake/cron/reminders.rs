@@ -202,6 +202,8 @@ pub(crate) fn test_timers(private: &std::path::Path, trace: &crate::bridge_trace
         echo_svc_cron::Limits::default(),
         jiff::tz::TimeZone::UTC,
         Some(clock),
+        std::time::Duration::from_mins(30),
+        super::condition::Conditions::default(),
     )
 }
 
