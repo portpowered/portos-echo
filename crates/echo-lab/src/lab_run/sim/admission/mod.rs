@@ -84,14 +84,7 @@ impl World {
         let private = Root::new()?;
         self.root.clone_from(&private.0);
         self.private = Some(private);
-        let scope = echo_contracts::endpoint::ENDPOINT_SCOPES.join(" ");
-        let mut peer = Process::start(
-            Command::new(&options.python)
-                .args(["-u", "-c", include_str!("peer.py")])
-                .arg(&self.root)
-                .args([DEVICE, &scope]),
-        )?;
-        let ready = peer.expect("peers.ready").await?;
+        let (peer, ready) = open_peer(&options.python, &self.root).await?;
         self.peer = Some(peer);
         let origin = ready["origin"].as_str().ok_or("admission: missing issuer")?;
         let port = ready["wyoming_port"]
@@ -103,7 +96,7 @@ impl World {
         let live = self.live.as_ref().ok_or("admission: missing provider")?;
         let mut command = Command::new(bridge);
         m3::configure(&mut command, &self.root, port, &live.origin)?;
-        configure(&self.root, origin, &scope)?;
+        configure(&self.root, origin)?;
         command.args(["--sim-epoch", &EPOCH.to_string()]);
         self.bridge = Some(Process::start_bridge(&mut command, true)?);
         self.bridge()?.expect("bridge.ready").await?;
@@ -304,7 +297,7 @@ async fn step_clock(bridge: &mut Process, milliseconds: u64) -> Result<(), Strin
     Ok(())
 }
 
-fn replies(outcome: &Value, count: usize) -> Result<&[Value], String> {
+pub(super) fn replies(outcome: &Value, count: usize) -> Result<&[Value], String> {
     outcome["reports"]
         .as_array()
         .filter(|rows| rows.len() == count)
@@ -312,7 +305,7 @@ fn replies(outcome: &Value, count: usize) -> Result<&[Value], String> {
         .ok_or_else(|| format!("admission: expected {count} correlated final replies"))
 }
 
-fn answer<'a>(report: &'a Value, command: &str, state: &str) -> Result<&'a Value, String> {
+pub(super) fn answer<'a>(report: &'a Value, command: &str, state: &str) -> Result<&'a Value, String> {
     let request = format!("admission-{}", command.trim_end_matches("-session"));
     if report["header"]["name"] != format!("{command}-response")
         || report["target"]["value"] != DEVICE
@@ -351,7 +344,19 @@ fn lifecycle(trace: &Trace) -> Result<u64, String> {
     command_ms("end-session", 1000)
 }
 
-fn configure(root: &Path, origin: &str, scope: &str) -> Result<(), String> {
+pub(super) async fn open_peer(python: &str, root: &Path) -> Result<(Process, Value), String> {
+    let scope = echo_contracts::endpoint::ENDPOINT_SCOPES.join(" ");
+    let mut peer = Process::start(
+        Command::new(python)
+            .args(["-u", "-c", include_str!("peer.py")])
+            .arg(root)
+            .args([DEVICE, &scope]),
+    )?;
+    let ready = peer.expect("peers.ready").await?;
+    Ok((peer, ready))
+}
+
+pub(super) fn configure(root: &Path, origin: &str) -> Result<(), String> {
     let path = root.join("configured.private/bridge.toml");
     let config = fs::read_to_string(&path).map_err(|_| "admission: missing configuration")?;
     let home = root.join("portos");
@@ -368,7 +373,12 @@ fn configure(root: &Path, origin: &str, scope: &str) -> Result<(), String> {
         .replace("payloads = true", "payloads = false");
     fs::write(path, format!("{config}\nca_file='{}'\n[portos_endpoint]\nenabled=true\ndevice_name='{NAME}'\nremote_mic=true\napi_base='{origin}'\ngateway_url='{gateway}/devices/{{authLinkId}}'\n[clock]\nservers=[]\n[home]\ndir='{}'\n",
         root.join("endpoint.crt").display(), settings.display())).map_err(|_| "admission: cannot write configuration")?;
-    seed_installation(&home, origin, &resource, scope)
+    seed_installation(
+        &home,
+        origin,
+        &resource,
+        &echo_contracts::endpoint::ENDPOINT_SCOPES.join(" "),
+    )
 }
 
 fn seed_installation(home: &Path, origin: &str, resource: &str, scope: &str) -> Result<(), String> {

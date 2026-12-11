@@ -1,8 +1,9 @@
 //! Projection of the existing voice admission owner.
 use crate::bridge_voice::{Notice, ServeNotice, SessionNotice};
+use crate::bridge_wake::{Via, Wake, WakeInbox, WakeMode, WakeOrigin};
 use echo_contracts::endpoint::{
     AssistantReport, AssistantState, EndSessionReply, EndedReason, Reply, Report, SessionEnded, SessionOrigin,
-    SpeakerReport,
+    SpeakerReport, StartSessionReply,
 };
 use std::collections::VecDeque;
 use tokio::{
@@ -12,7 +13,7 @@ use tokio::{
 
 const RECENT_ENDS: usize = 32;
 /// How long a screen action's start may take to open a call and append its text.
-const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
+pub(crate) const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
 
 tokio::task_local! {
     pub(super) static CURRENT: Voice;
@@ -136,31 +137,47 @@ impl Voice {
         payload: echo_contracts::endpoint::StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
+        trace: Option<&crate::bridge_trace::Trace>,
     ) -> Reply {
-        Box::pin(self.submit(payload, received, lease, None)).await
+        Box::pin(WakeInbox::new(self.clone(), lease, trace).portos(payload, received)).await
     }
 
     /// A screen action with no call open: its text is a new session's first
     /// text. The voice run opens the call first, so it gets longer to answer.
     pub(crate) async fn start_for_screen(
         &self,
-        payload: echo_contracts::endpoint::StartSession,
+        mut payload: echo_contracts::endpoint::StartSession,
         lease: watch::Receiver<()>,
     ) -> Reply {
-        Box::pin(self.submit(payload, Instant::now(), lease, Some(SCREEN_START_WINDOW))).await
+        let Some(text) = payload.initial_text.take() else {
+            return Box::pin(self.submit(payload, Instant::now(), lease, (Some(SCREEN_START_WINDOW), None))).await;
+        };
+        let wake = Wake {
+            origin: WakeOrigin::Screen,
+            text,
+            params: payload.context,
+            mode: WakeMode::InjectOrStart,
+        };
+        match Box::pin(WakeInbox::new(self.clone(), lease, None).post(wake)).await {
+            Ok(delivered) if delivered.via == Via::Start => Reply::StartSession(StartSessionReply::admitted(
+                &delivered.session_id,
+                AssistantState::Thinking,
+            )),
+            _ => unavailable(),
+        }
     }
 
-    async fn submit(
+    pub(crate) async fn submit(
         &self,
         payload: echo_contracts::endpoint::StartSession,
         received: Instant,
         lease: watch::Receiver<()>,
-        window: Option<Duration>,
+        (window, wake): (Option<Duration>, Option<WakeOrigin>),
     ) -> Reply {
         if let Some(refusal) = self.start_refusal() {
             return refusal;
         }
-        let (start, reply) = super::remote_start::Start::new(payload, received, lease, window);
+        let (start, reply) = super::remote_start::Start::new(payload, received, lease, (window, wake));
         let deadline = start.reply_deadline();
         if Instant::now() >= deadline || self.starts.try_send(start).is_err() {
             return unavailable();
