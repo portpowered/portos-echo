@@ -2,10 +2,10 @@ use axum::body::{Body, to_bytes};
 use futures_util::stream;
 use hyper::{HeaderMap, Method, Request, Response, StatusCode, Uri, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
 use rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
 use std::{
-    io,
+    io::{self, Write},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -69,6 +69,7 @@ impl Drop for Peer {
 fn tls() -> (TlsAcceptor, reqwest::Certificate) {
     let mut root = CertificateParams::new(Vec::new()).unwrap();
     root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    root.distinguished_name.push(DnType::CommonName, "Upload fixture CA");
     let ca = rcgen::CertifiedIssuer::self_signed(root, KeyPair::generate().unwrap()).unwrap();
     let key = KeyPair::generate().unwrap();
     let leaf = CertificateParams::new(vec!["127.0.0.1".into()])
@@ -108,9 +109,12 @@ async fn serve(
                 connections.fetch_add(1, Ordering::SeqCst);
                 let (tls, observed, reply, released) = (tls.clone(), observed.clone(), reply.clone(), released.clone());
                 tasks.spawn(async move {
-                    if let Ok(stream) = tls.accept(socket).await {
-                        let serve = service_fn(|request| observe(request, observed.clone(), reply.clone()));
-                        let _ = http1::Builder::new().keep_alive(false).serve_connection(TokioIo::new(stream), serve).await;
+                    match tls.accept(socket).await {
+                        Ok(stream) => {
+                            let serve = service_fn(|request| observe(request, observed.clone(), reply.clone()));
+                            let _ = http1::Builder::new().keep_alive(false).serve_connection(TokioIo::new(stream), serve).await;
+                        }
+                        Err(error) => { let _ = writeln!(io::stderr(), "fixture TLS handshake: {error}"); }
                     }
                     released.add_permits(1);
                 });
