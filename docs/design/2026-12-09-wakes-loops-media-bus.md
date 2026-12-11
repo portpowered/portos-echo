@@ -467,8 +467,8 @@ Presence is computed locally on the Echo. The `method` fact identifies the signa
 - The proposed `looking` signal would require engagement in at least two of three samples for one second.
 
 **Rate and heat.** Motion uses the shared JPEG stream while a motion condition is armed. The bus releases the
-camera when its last subscriber leaves. `frames: false` is reserved for future look-only sampling with the
-[follow-user detector](2026-12-09-agent-follows-user.md).
+camera when its last subscriber leaves. `frames: false` is reserved for future look-only sampling, as specified
+in the [presence watcher plan](../superpowers/plans/2026-12-09-wakes-loops-media-bus.md#task-19-the-presence-watcher).
 
 **Privacy.** These rules hold whatever the level:
 
