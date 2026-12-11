@@ -650,6 +650,32 @@ flowchart TD
 - [ ] **Step 4: Run** and expect PASS.
 - [ ] **Step 5: Commit** `feat: file and cloud-task watchers`.
 
+**Amended 2026-12-11 (coordinator), after a plan question from the watch lane.**
+
+**Why:** Port OS has no way to deliver a watched change to the Echo today.
+
+- Its event subscriptions deliver only by webhook to a public HTTPS address, and they refuse localhost and
+  private addresses.
+- A route subscription delivers only messages of an interface the Echo declares.
+- A public receiver on the Echo would widen what the Echo exposes, and this plan does not do that.
+
+**So this task builds the `file` and `cloud_task` sources only:**
+
+- `WatchSpec::Portos` and `PortosTarget` stay as written, and the condition schema keeps `portos`.
+- Arming a `portos` watch is refused `unavailable`, the same way `presence` is.
+- No `bridge_mcp` subscription is built. Drop that file from the list.
+- Replace the test `portos_attribute_equals_fires` with `portos_watch_refused_unavailable`. That test arms
+  `{source: portos, route, attribute}` and expects the refusal, with no entry stored.
+
+The `portos` source returns as a later task once portos-backend offers a delivery that the Echo opens itself. The
+delivery must:
+
+- run over the Echo's existing Port OS connection;
+- carry attribute changes and event occurrences, each with its route, name and value;
+- be bound to the Echo's grant.
+
+`decisions.md` (Open) records the request.
+
 ### Task 8: The mixer, `play_audio` and the alarm clip
 
 **Files:**
