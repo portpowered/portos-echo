@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'm4' / 'codex'))
 from tools_provider import bridge_tools, function_tools, homed_tools, read_frame
+from duplex.loop_ticks import accept_live_wake, realtime_delegate, realtime_offer
 from photo_edit import provider as photo_edit
 
 answers = queue.Queue()
@@ -64,9 +65,11 @@ class Script:
         self.photo = photo_edit.Journey(turns['photo_edit'], observed) if isinstance(turns, dict) and 'photo_edit' in turns else None
         if self.photo:
             turns = [[{}, {'say': photo_edit.ANSWER}]]
-        self.wake = turns['remote_start'] if isinstance(turns, dict) else None
-        self.turns = [] if self.wake else turns
-        self.live_wake = bool(self.wake and turns.get('live'))
+        self.wake = turns.get('remote_start') if isinstance(turns, dict) else None
+        self.loop_marker = turns.get('loop_marker') if isinstance(turns, dict) else None
+        self.realtime = isinstance(turns, dict) and turns.get('realtime_loop', False)
+        self.turns = turns.get('turns', []) if isinstance(turns, dict) else turns
+        self.live_wake = bool(self.loop_marker or (self.wake and turns.get('live')))
         self.step = 0
         self.instructions = ''
         self.initial_history = ''
@@ -169,26 +172,6 @@ class Script:
         observed['wake_items'] = observed.get('wake_items', 0) + 1
         return answers[0]
 
-    def accept_live_wake(self, connection, value):
-        if value.get('type') != 'session.context.append':
-            return False
-        content = value.get('content')
-        if value.get('channel') is None and any(part['text'].startswith(self.wake['text']) for part in content):
-            assert content == [{'type': 'input_text', 'text': self.wake_input()}], 'wrong live wake input'
-            observed['wake_items'] = observed.get('wake_items', 0) + 1
-            assert observed['wake_items'] == 1, 'duplicate live wake input'
-            return True
-        if value.get('channel') == 'speakable':
-            assert observed.get('wake_items', 0) == 1, 'speech request before live wake input'
-            assert content == [{'type': 'input_text', 'text': self.wake['text']}], 'wrong speakable text'
-            observed['wake_speech_requests'] = observed.get('wake_speech_requests', 0) + 1
-            assert observed['wake_speech_requests'] == 1, 'duplicate wake speech request'
-            text = self.wake['text'] + ' received.'
-            frame(connection, {'type': 'output_transcript.added', 'item': {'text': text}})
-            emit({'event': 'provider.wake_response', 'transcript': text})
-            return True
-        return False
-
     @staticmethod
     def native_tools(body):
         """The session catalog a code-mode-only model can call without `exec`.
@@ -284,7 +267,10 @@ def time_reply(instructions, question, latest=None):
 
 
 def send_delegation(connection, value):
-    frame(connection, value)
+    if getattr(script, 'realtime', False):
+        realtime_delegate(connection, value['item'], frame)
+    else:
+        frame(connection, value)
     emit({'event': 'provider.delegation', 'delegation_id': value['item']['id'],
           'request': value['item']['content'][0]['text']})
 
@@ -350,7 +336,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(403, b'{}')
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
+        raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        if self.path == '/v1/realtime/calls' and getattr(script, 'realtime', False):
+            sdp = realtime_offer(self.headers['Content-Type'], raw)
+            observed['calls'] += 1
+            emit({'event': 'provider.offer', 'offer': sdp})
+            self.respond(201, answers.get(timeout=20).encode(), 'application/sdp', '/v1/realtime/calls/rtc_local')
+            return
+        body = json.loads(raw)
         photo = getattr(script, 'photo', None)
         if photo and (self.path == '/mcp' or self.path.startswith('/v1/images/')):
             try:
@@ -393,7 +386,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if getattr(script, 'photo', None) and (data := photo_edit.account(self.path)) is not None:
             self.respond(200, json.dumps(data).encode())
             return
-        if self.path != '/v1/live/rtc_local':
+        realtime = getattr(script, 'realtime', False)
+        if self.path != ('/v1/realtime?call_id=rtc_local' if realtime else '/v1/live/rtc_local'):
             self.do_CONNECT()
             return
         observed['sidebands'] += 1
@@ -403,7 +397,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Connection', 'Upgrade')
         self.send_header('Sec-WebSocket-Accept', base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
         self.end_headers()
-        frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
+        if realtime:
+            for kind in ('session.created', 'session.updated'):
+                frame(self.connection, {'type': kind, 'session': {'id': 'local-session', 'type': 'realtime'}})
+        else:
+            frame(self.connection, {'type': 'session.started', 'session': {'id': 'local-session'}})
         try:
             if getattr(script, 'wake', None) and not script.live_wake:
                 text = script.wake_answer
@@ -419,7 +417,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         break
                     if opcode == 1:
                         value = json.loads(data)
-                        if getattr(script, 'live_wake', False) and script.accept_live_wake(self.connection, value):
+                        if getattr(script, 'live_wake', False) and accept_live_wake(script, self.connection, value, observed, frame, emit):
                             continue
                         if value.get('type') == 'delegation.context.append':
                             try:

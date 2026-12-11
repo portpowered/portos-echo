@@ -1,9 +1,9 @@
 //! A Port OS text start: the run has no device microphone and no device run.
 //! T1 on memory ports, and T3 on the real Wyoming wire to a fake hassmic on
-//! 127.0.0.1. Both on paused time.
+//! 127.0.0.1. The same Wyoming peer also witnesses wake-run playback holds.
 use super::*;
 use crate::bridge_endpoint::remote_start;
-use crate::bridge_voice::retained_link::{Capture, Retained};
+use crate::bridge_voice::retained_link::{Capture, Handle, Retained};
 use echo_contracts::wyoming::{Decoder, Event as Frame, Header, encode};
 use serde_json::{Value, json};
 use tokio::{
@@ -58,19 +58,7 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let (connector, _) = crate::bridge_world::connector(listener.local_addr().unwrap().into(), false).unwrap();
     let retained = Retained::new(connector);
-    let (mut link, mut satellite) = tokio::join!(
-        async {
-            let link = retained.connect().await.unwrap();
-            link.enable_capture(30).await.unwrap();
-            link
-        },
-        async {
-            let mut satellite = Satellite::accept(&listener).await;
-            satellite.until("run-satellite").await;
-            satellite.send("info", json!({})).await;
-            satellite
-        },
-    );
+    let (mut link, mut satellite) = registered(&retained, &listener).await;
     let mut events = link.events().unwrap();
     let (mut port, tx) = port();
     let work = remote_start::text_fixture().scope(run(
@@ -102,6 +90,118 @@ async fn t3_text_start_whose_call_fails_mid_reply_leaves_hassmic_ready_for_the_n
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn t3_loop_hold_keeps_an_open_wyoming_reply_past_its_original_timeout() {
+    crate::bridge_mcp::bridge_clock::drive(Box::pin(held_wyoming_reply())).await;
+}
+
+async fn held_wyoming_reply() {
+    use crate::bridge_world::{SessionPort, connector, scope};
+
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let (connector, world) = connector(listener.local_addr().unwrap().into(), false).unwrap();
+    let retained = Retained::new(connector);
+    let (mut link, mut satellite) = registered(&retained, &listener).await;
+    let mut events = link.events().unwrap();
+    assert!(matches!(events.recv().await.unwrap(), Some(LinkEvent::Other)));
+    satellite.wake().await;
+    let mic = microphone(&mut events).await;
+
+    let (mut port, tx) = port();
+    let options = Options {
+        session_max: Duration::from_secs(12),
+        ..guard(Some(Duration::from_secs(15)))
+    };
+    let opened = Instant::now();
+    let session = scope(world.clone(), None, async {
+        SessionPort::on_connected_call(
+            opened,
+            options.listen_timeout,
+            options.session_max,
+            options.response_deadline,
+        )
+    })
+    .await
+    .unwrap();
+    let token = session.token().clone();
+    let (played, mut played_rx) = mpsc::channel(1);
+    send(&tx, [turn(true)]).await;
+    let work = scope(
+        world.clone(),
+        None,
+        run_opened(
+            &link,
+            &mut events,
+            mic,
+            &mut port,
+            (options, opened, Some(session)),
+            std::future::pending(),
+            |notice| {
+                if matches!(notice, Notice::ReplyPlayed) {
+                    played.try_send(()).unwrap();
+                }
+                Ok(())
+            },
+        ),
+    );
+    let script = settle_held_playback(&mut satellite, &world, (&token, opened), &tx, &mut played_rx);
+    let (stats, ()) = tokio::try_join!(work, script).unwrap();
+    assert_eq!((stats.reply_received, stats.reply_sent), (0, 0));
+    assert_eq!(opened.elapsed(), Duration::from_secs(108));
+    assert!(played_rx.try_recv().is_err());
+    assert_eq!(world.loop_session(&token), None);
+}
+
+async fn settle_held_playback(
+    satellite: &mut Satellite,
+    world: &crate::bridge_world::Controller,
+    (token, opened): (&Arc<()>, Instant),
+    tx: &mpsc::Sender<Result<MediaEvent, Error>>,
+    played: &mut mpsc::Receiver<()>,
+) -> Result<(), Error> {
+    assert_eq!(satellite.until("audio-start").await, ["audio-start"]);
+    assert_eq!(satellite.until("hassmic-thinking").await, ["hassmic-thinking"]);
+    let handle = world.loop_session(token).unwrap();
+    advance_loop_hold(world, handle, opened).await;
+    assert_eq!(world.loop_session(token), Some(handle));
+    send(tx, [turn(false), said("The loop is ready."), done()]).await;
+    satellite.acknowledge_playback().await;
+    played.recv().await.ok_or(Error::Wyoming)?;
+    assert_eq!(world.loop_session(token), Some(handle));
+    assert!(world.set_loop_hold(handle, None));
+    assert_eq!(satellite.until("hassmic-end").await, ["hassmic-end"]);
+    Ok(())
+}
+
+async fn advance_loop_hold(
+    world: &crate::bridge_world::Controller,
+    session: echo_core_api::SessionHandle,
+    opened: Instant,
+) {
+    assert!(world.set_loop_hold(session, Some(opened + Duration::from_secs(40))));
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert!(world.set_loop_hold(session, Some(opened + Duration::from_secs(120))));
+    // Cross both the original 77 s Play budget and the first hold's 105 s
+    // budget while the same delegated turn is still pending.
+    tokio::time::advance(Duration::from_secs(78)).await;
+}
+
+async fn registered<C: LinkConnector>(retained: &Retained<C>, listener: &TcpListener) -> (Handle<C::Link>, Satellite) {
+    tokio::join!(
+        async {
+            let link = retained.connect().await.unwrap();
+            link.enable_capture(30).await.unwrap();
+            link
+        },
+        async {
+            let mut satellite = Satellite::accept(listener).await;
+            satellite.until("run-satellite").await;
+            satellite.send("info", json!({})).await;
+            satellite
+        },
+    )
+}
+
 /// The reply rules of hassmic -D (`third_party/hassmic/src/hassmic/main.c`).
 /// audio-start speaks. hassmic-flush aborts the audio, but outside a run the
 /// Echo stays SPEAKING (`playback_thread`, `Q_ABORT`). hassmic-end and audio-stop
@@ -117,6 +217,11 @@ struct Satellite {
 }
 
 impl Satellite {
+    async fn acknowledge_playback(&mut self) {
+        assert_eq!(self.until("audio-stop").await, ["audio-stop"]);
+        self.send("played", json!({})).await;
+    }
+
     async fn accept(listener: &TcpListener) -> Self {
         Self {
             wire: listener.accept().await.unwrap().0,

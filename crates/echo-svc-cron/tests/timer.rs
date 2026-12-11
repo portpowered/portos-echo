@@ -89,6 +89,35 @@ fn period_below_5s_refused() {
     assert_eq!(cron.next_due(), Some(instant(5)));
 }
 
+#[test]
+fn loop_ticks_every_period() {
+    let store = Memory::default();
+    let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;
+    let repeating = Kind::Every {
+        period: Duration::from_secs(5),
+        max_fires: Some(6),
+        until: None,
+    };
+    let id = cron.arm(entry(repeating, Scope::Session), instant(0)).unwrap();
+    for tick in 1..=4 {
+        let deadline = instant(i64::from(tick) * 5);
+        assert!(cron.take_due(instant(i64::from(tick) * 5 - 1)).is_empty());
+        let due = cron.take_due(deadline);
+        assert_eq!(due.len(), 1, "occurrences at tick {tick}");
+        let due = &due[0];
+        assert_eq!(
+            (due.at, &due.id, due.loop_id.as_ref(), due.tick, due.last_tick),
+            (deadline, &id, Some(&id), Some(tick), false)
+        );
+    }
+    let due = cron.take_due(instant(33));
+    assert_eq!(due.len(), 1, "delayed poll should coalesce to the last occurrence");
+    let due = &due[0];
+    assert_eq!((due.at, due.tick, due.last_tick), (instant(30), Some(6), true));
+    assert!(cron.take_due(instant(40)).is_empty());
+    assert!(store.bytes.borrow().is_none());
+}
+
 fn capped(scope: Scope, limit: u32) {
     let store = Memory::default();
     let mut cron = Cron::load(&store, Limits::default(), instant(0)).0;

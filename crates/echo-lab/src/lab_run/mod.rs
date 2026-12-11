@@ -415,14 +415,8 @@ fn driver<'a>(
     if scenario["id"] == sim::admission::ID {
         return Ok(Box::new(sim::admission::Admission::new(options)?));
     }
-    if scenario["id"] == sim::session::wake::ID {
-        return Ok(Box::new(sim::session::wake::RemoteWake::new(options)?));
-    }
-    if scenario["id"] == sim::session::wake_live::ID {
-        return Ok(Box::new(sim::session::wake_live::RemoteLive::new(options)?));
-    }
-    if scenario["id"] == sim::session::timer::ID {
-        return Ok(Box::new(sim::session::timer::DurableTimer::new(options)?));
+    if let Some(wake) = sim::session::wake_driver(options, scenario["id"].as_str()) {
+        return wake;
     }
     if scenario["id"] == "m2-live-connect" {
         return Ok(Box::new(sim::m2::M2::new(options)?));

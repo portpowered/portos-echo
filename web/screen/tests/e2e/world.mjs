@@ -203,7 +203,12 @@ export async function world(t, { extra, screen } = {}) {
  * `posted` resolves to the first message the page posted to /a2ui/actions
  * that `match` accepts. `init` runs in the page before its own scripts.
  */
-export async function openPage(t, browser, bridge, { stubs = {}, init } = {}) {
+export async function openPage(
+    t,
+    browser,
+    bridge,
+    { stubs = {}, init, fakeTimers = false } = {},
+) {
     const context = await browser.newContext({
         viewport: { width, height },
         locale: "en-US",
@@ -213,7 +218,9 @@ export async function openPage(t, browser, bridge, { stubs = {}, init } = {}) {
     });
     t.after(() => context.close());
     // The page's date is fixed for screenshots; timers and media keep running.
-    await context.clock.setFixedTime(Date.parse("2026-11-21T09:41:00Z"));
+    const time = Date.parse("2026-11-21T09:41:00Z");
+    if (fakeTimers) await context.clock.install({ time });
+    else await context.clock.setFixedTime(time);
     if (init) await context.addInitScript(init);
     const aborted = [];
     const streams = [];

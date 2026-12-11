@@ -1,5 +1,5 @@
 //! Protocol-neutral device capture and acknowledged, bounded reply playback.
-use std::{future::Future, num::NonZeroUsize, sync::Weak, time::Duration};
+use std::{future::Future, num::NonZeroUsize, pin::Pin, sync::Weak, time::Duration};
 
 mod mic_payload;
 pub use mic_payload::{MicPayload, MicPool};
@@ -99,6 +99,18 @@ pub trait ReplySink: Send + Sync {
     /// Returns a fixed category on failure; no peer data enters diagnostics.
     fn send(&self, frame: Vec<u8>) -> impl Future<Output = Result<(), Error>> + Send;
 }
+/// Bounds a single Play from command admission through the device receipt.
+pub enum PlaybackTimeout {
+    Fixed(Duration),
+    Managed(Pin<Box<dyn Future<Output = ()> + Send>>),
+}
+
+impl From<Duration> for PlaybackTimeout {
+    fn from(duration: Duration) -> Self {
+        Self::Fixed(duration)
+    }
+}
+
 /// A single device connection owner, including its transport-specific recovery.
 /// Playback completes only after acknowledgment, including empty and cut replies.
 /// Cutting discards retained complete frames once and never replays them.
@@ -149,7 +161,7 @@ pub trait EchoLink: Send + Sync {
         &self,
         format: PcmFormat,
         source: Self::ReplySource,
-        deadline: Duration,
+        deadline: impl Into<PlaybackTimeout> + Send,
     ) -> impl Future<Output = Result<PlayOutcome, Error>> + Send;
     /// # Errors
     /// Returns a fixed category on failure; no peer data enters diagnostics.

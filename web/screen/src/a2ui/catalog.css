@@ -215,3 +215,43 @@ echo-camera-stream {
     border-radius: 50%;
     background: #e5484d;
 }
+.echo-wake-tiles {
+    display: grid;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 45%;
+    overflow: auto;
+}
+.timer-surface > .echo-wake-tiles {
+    max-height: none;
+}
+.timer-surface > :is(a2ui-surface, .surface-close) {
+    display: none;
+}
+echo-countdown {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: var(--a2ui-color-surface);
+}
+.echo-countdown-label {
+    flex: 1 1 8ch;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.echo-countdown-clock {
+    font-variant-numeric: tabular-nums;
+}
+echo-countdown button {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--a2ui-color-secondary);
+    color: var(--a2ui-color-on-secondary);
+    font: inherit;
+}

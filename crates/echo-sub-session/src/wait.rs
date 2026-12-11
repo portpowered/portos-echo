@@ -97,14 +97,23 @@ impl Run {
             }
         } else {
             (
-                Some(self.run_cap(knobs).map_or(idle, |cap| idle.min(cap))),
+                Some(self.listen_due(idle, self.speech_deferred_ceiling(knobs))),
                 SessionWait::Listen,
             )
         }
     }
 
-    /// Speech defers the run cap by at most one latch expiry.
+    fn listen_due(&self, idle: Instant, cap: Option<Instant>) -> Instant {
+        let normal = cap.map_or(idle, |cap| idle.min(cap));
+        self.loop_hold.map_or(normal, |hold| normal.max(hold))
+    }
+
     fn run_cap(&self, knobs: SessionKnobs) -> Option<Instant> {
+        self.speech_deferred_ceiling(knobs).max(self.loop_hold)
+    }
+
+    /// Speech defers the ordinary ceiling by at most one latch expiry.
+    fn speech_deferred_ceiling(&self, knobs: SessionKnobs) -> Option<Instant> {
         let cap = self.ceiling?;
         Some(if self.turn.speaking() {
             cap.checked_add(knobs.expiry).unwrap_or(cap)
@@ -144,7 +153,15 @@ impl Run {
             SessionWait::Playback => None,
         };
         if let Some(timer) = timer
-            && !due.is_some_and(|due| self.deadline_reached(timer, due, now, idle))
+            && !due.is_some_and(|due| {
+                if timer == SessionTimer::Listen {
+                    return idle.is_some_and(|idle| {
+                        let (current, kind) = self.listen_deadline(idle, knobs);
+                        kind == SessionWait::Listen && current == Some(due) && now >= due
+                    });
+                }
+                self.deadline_reached(timer, due, now, idle)
+            })
         {
             return SessionOutcome::Applied;
         }

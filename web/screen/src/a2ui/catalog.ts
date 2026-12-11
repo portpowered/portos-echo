@@ -8,6 +8,7 @@ import { Catalog, type ComponentApi } from "@a2ui/web_core";
 import { EchoCameraStream } from "./camera/stream";
 import { EchoGallery } from "./gallery";
 import { EchoMap } from "./map";
+import { EchoTimer } from "./wakes/timer";
 import { EchoWebVideo } from "./webvideo";
 
 export const ECHO_CATALOG = "urn:portos:echo:a2ui:catalog:v1";
@@ -114,6 +115,15 @@ const DOCUMENT = {
             },
             ["endpoint"],
         ),
+        Timer: component(
+            "Timer",
+            {
+                label: { $ref: "common_types.json#/$defs/DynamicString" },
+                endsAtMs: { $ref: "common_types.json#/$defs/DynamicNumber" },
+                action: { $ref: "common_types.json#/$defs/Action" },
+            },
+            ["label", "endsAtMs"],
+        ),
     },
     functions: {},
 };
@@ -130,6 +140,7 @@ const ELEMENTS: Record<string, { tagName: string } & CustomElementConstructor> =
         WebVideo: EchoWebVideo,
         Map: EchoMap,
         CameraStream: EchoCameraStream,
+        Timer: EchoTimer,
     };
 
 /** Our catalog with its elements, for the page's message processor. */

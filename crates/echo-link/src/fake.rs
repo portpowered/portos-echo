@@ -348,13 +348,15 @@ impl EchoLink for FakeLink {
         &self,
         format: PcmFormat,
         source: Source,
-        deadline: Duration,
+        deadline: impl Into<crate::PlaybackTimeout> + Send,
     ) -> Result<PlayOutcome, Error> {
         {
             let mut state = lock(&self.observer.0);
-            if deadline.is_zero() {
-                return Err(Error::InvalidOptions);
-            }
+            let deadline = match deadline.into() {
+                crate::PlaybackTimeout::Fixed(deadline) if deadline.is_zero() => return Err(Error::InvalidOptions),
+                crate::PlaybackTimeout::Fixed(deadline) => deadline,
+                crate::PlaybackTimeout::Managed(_) => Duration::MAX,
+            };
             if state.closed {
                 return Err(Error::Closed);
             }
@@ -367,8 +369,6 @@ impl EchoLink for FakeLink {
             state.stopped = false;
             state.outcome = None;
         }
-        // An abandoned playback releases the speaker, as the device adapter
-        // does by ending that reply's connection state before another reply.
         let _abandoned = Abandoned(&self.observer, source.0.clone());
         poll_fn(|cx| {
             let mut state = lock(&self.observer.0);

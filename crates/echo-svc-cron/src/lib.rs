@@ -200,6 +200,20 @@ impl<S: Store> Cron<S> {
         u32::try_from(before - self.snapshot.entries.len()).unwrap_or(u32::MAX)
     }
 
+    /// Retire a session loop on an external condition and return its final
+    /// tick using the current entry, including any edits since arming.
+    pub fn finish_loop(&mut self, id: &WakeId, now: Timestamp) -> Option<Due> {
+        let armed = self.snapshot.entries.get(&id.0)?;
+        if armed.entry.scope != Scope::Session || !matches!(armed.entry.kind, Kind::Every { .. }) {
+            return None;
+        }
+        let mut armed = self.snapshot.entries.remove(&id.0)?;
+        armed.coalesce_loop(now);
+        let mut due = Due::from_armed(id.clone(), &armed, now);
+        due.last_tick = true;
+        Some(due)
+    }
+
     #[must_use]
     pub fn next_due(&self) -> Option<Timestamp> {
         self.snapshot.entries.values().map(|armed| armed.next).min()
@@ -250,10 +264,16 @@ impl<S: Store> Cron<S> {
                 });
                 false
             } else {
+                armed.coalesce_loop(now);
                 due.push(Due::from_armed(id, armed, restarted_at.unwrap_or(now)));
                 true
             };
-            armed.advance(now, fired)
+            let base = if !durable && matches!(armed.entry.kind, Kind::Every { .. }) {
+                armed.next
+            } else {
+                now
+            };
+            armed.advance(base, fired)
         });
         due.sort_by_key(|due| due.at);
         if changed_durable {

@@ -2,6 +2,13 @@
 
 STRING = {'type': 'string'}
 PARAMS = {'type': 'object', 'properties': {}}
+LOOP_CONDITION = {'oneOf': [
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'path', 'change'],
+     'properties': {'source': {'type': 'string', 'enum': ['file']}, 'path': STRING,
+                    'change': {'type': 'string', 'enum': ['created', 'modified', 'removed']}}},
+    {'type': 'object', 'additionalProperties': False, 'required': ['source', 'task_id'],
+     'properties': {'source': {'type': 'string', 'enum': ['cloud_task']}, 'task_id': STRING}},
+]}
 
 
 def tool(name, description, properties, required=None):
@@ -25,4 +32,10 @@ WAKE_TOOLS = [
     }, ['id']),
     tool('list_wakes', 'List armed wakes and their next times.', {}, []),
     tool('cancel_wake', 'Cancel an armed wake by ID.', {'id': STRING}, ['id']),
+    tool('start_loop', 'Repeat a wake in the current voice session until its cap.', {
+        'label': STRING, 'every_seconds': {'type': 'integer'}, 'prompt': STRING,
+        'params': PARAMS, 'max_minutes': {'type': 'integer'}, 'max_fires': {'type': 'integer'},
+        'until': LOOP_CONDITION,
+    }, ['label', 'every_seconds', 'prompt']),
+    tool('stop_loop', 'Stop one loop by ID or all loops in the current voice session.', {'id': STRING}, []),
 ]

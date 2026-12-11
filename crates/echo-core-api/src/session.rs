@@ -55,6 +55,10 @@ pub enum SessionEvent {
     RunReleased {
         session: SessionHandle,
     },
+    LoopHold {
+        session: SessionHandle,
+        until: Option<Duration>,
+    },
     Tool(SessionToolEvent),
     Turn(SessionTurnEvent),
     /// Additional playback observations available at the bridge's media fence.
@@ -83,6 +87,7 @@ impl SessionEvent {
             | Self::Deadline { session, .. }
             | Self::ExplicitEnd { session }
             | Self::RunReleased { session }
+            | Self::LoopHold { session, .. }
             | Self::Run { session, .. }
             | Self::Tool(SessionToolEvent::Started { session, .. } | SessionToolEvent::Ended { session, .. }) => {
                 Some(session)

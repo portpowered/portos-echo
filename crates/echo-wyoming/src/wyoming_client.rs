@@ -5,6 +5,7 @@ use crate::{
 };
 use echo_contracts::wyoming::{AudioFormat, WyomingEvent};
 use echo_core_api::DeviceControl;
+use echo_link::PlaybackTimeout;
 use std::{
     future::Future,
     net::SocketAddr,
@@ -143,28 +144,31 @@ impl WyomingClient {
     }
 
     async fn request<T>(&self, command: Command, reply: oneshot::Receiver<Result<T, Error>>) -> Result<T, Error> {
-        self.request_timed(command, reply, self.deadline).await
+        self.request_timed(command, reply, tokio::time::sleep(self.deadline))
+            .await
     }
 
     async fn request_timed<T>(
         &self,
         command: Command,
         reply: oneshot::Receiver<Result<T, Error>>,
-        deadline: Duration,
+        expired: impl Future<Output = ()>,
     ) -> Result<T, Error> {
         let work = async {
             self.commands.send(command).await.map_err(|_| self.failure())?;
             reply.await.map_err(|_| self.failure())?
         };
-        if let Ok(result) = timeout(deadline, work).await {
-            result
-        } else {
-            if let Some(reset) = &self.reset {
-                reset.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
-            } else {
-                self.task.abort();
+        tokio::select! {
+            biased;
+            result = work => result,
+            () = expired => {
+                if let Some(reset) = &self.reset {
+                    reset.send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+                } else {
+                    self.task.abort();
+                }
+                Err(Error::Timeout)
             }
-            Err(Error::Timeout)
         }
     }
     fn failure(&self) -> Error {
@@ -235,14 +239,15 @@ impl WyomingClient {
         &self,
         format: AudioFormat,
         frames: mpsc::Receiver<Vec<u8>>,
-        deadline: Duration,
+        deadline: impl Into<PlaybackTimeout> + Send,
     ) -> Result<PlayOutcome, Error> {
-        if deadline.is_zero() {
-            return Err(Error::InvalidOptions);
-        }
         let (tx, rx) = oneshot::channel();
-        self.request_timed(Command::Play(format, frames, tx), rx, deadline)
-            .await
+        let command = Command::Play(format, frames, tx);
+        match deadline.into() {
+            PlaybackTimeout::Fixed(deadline) if deadline.is_zero() => Err(Error::InvalidOptions),
+            PlaybackTimeout::Fixed(deadline) => self.request_timed(command, rx, tokio::time::sleep(deadline)).await,
+            PlaybackTimeout::Managed(expired) => self.request_timed(command, rx, expired).await,
+        }
     }
 
     /// Discard unsent reply audio and send one early stop. Playback still waits

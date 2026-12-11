@@ -47,7 +47,8 @@ impl Controller {
         reuse_call: bool,
     ) -> Result<SessionPort, Error> {
         let mut state = self.state();
-        let (index, generation) = state.runs.insert(()).ok_or(Error::Control)?;
+        let token = Arc::new(());
+        let (index, generation) = state.runs.insert(token.clone()).ok_or(Error::Control)?;
         let session = SessionHandle { index, generation };
         let event = SessionEvent::Wake {
             session,
@@ -79,8 +80,30 @@ impl Controller {
         Ok(SessionPort {
             world: self,
             handle: session,
-            token: Arc::new(()),
+            token,
         })
+    }
+
+    pub(crate) fn loop_session(&self, token: &Arc<()>) -> Option<SessionHandle> {
+        let state = self.state();
+        let owner = &state.world.pacer.session;
+        let view = owner.view();
+        let session = view.session?;
+        let matches = state
+            .runs
+            .get(session.index, session.generation)
+            .is_some_and(|current| Arc::ptr_eq(current, token));
+        (matches && !view.closing && !owner.ending()).then_some(session)
+    }
+
+    pub(crate) fn set_loop_hold(&self, session: SessionHandle, until: Option<Instant>) -> bool {
+        let mut state = self.state();
+        let now = Instant::now();
+        let until = until.map(|deadline| deadline.saturating_duration_since(now));
+        let result = self.session_step(&mut state, SessionEvent::LoopHold { session, until });
+        self.tick_needed.notify_one();
+        self.loop_hold_changed.send_replace(());
+        result.outcome == Some(Ok(SessionOutcome::Applied))
     }
 
     #[cfg(test)]
@@ -252,6 +275,45 @@ impl SessionPort {
 
     pub(crate) fn run_ceiling(&self) -> Option<Instant> {
         self.read(echo_sub_session::State::run_ceiling).map(Instant::from_std)
+    }
+
+    pub(crate) fn loop_hold(&self) -> Option<Instant> {
+        self.read(echo_sub_session::State::loop_hold).map(Instant::from_std)
+    }
+
+    pub(crate) fn loop_hold_changed(&self) -> tokio::sync::watch::Receiver<()> {
+        self.world.loop_hold_changed.subscribe()
+    }
+
+    pub(crate) fn playback_timeout(&self, now: Instant, grace: Duration) -> echo_link::PlaybackTimeout {
+        let (world, session) = (self.world.clone(), self.handle);
+        let mut changed = self.loop_hold_changed();
+        let initial = self.run_ceiling().unwrap_or(now);
+        echo_link::PlaybackTimeout::Managed(Box::pin(async move {
+            let mut ceiling = Instant::now()
+                .checked_add(initial.saturating_duration_since(now))
+                .unwrap_or(initial);
+            loop {
+                let hold = {
+                    let state = world.state();
+                    let owner = &state.world.pacer.session;
+                    owner.loop_hold().filter(|_| owner.view().session == Some(session))
+                };
+                // Releasing the hold restores the session waits. Leave this transport
+                // guard enough time for those waits to settle or cut the active Play.
+                if let Some(hold) = hold.map(Instant::from_std) {
+                    ceiling = ceiling.max(hold);
+                }
+                let remaining = ceiling
+                    .checked_add(grace)
+                    .map_or(Duration::MAX, |due| due.saturating_duration_since(Instant::now()));
+                tokio::select! {
+                    biased;
+                    _ = changed.changed() => {},
+                    () = tokio::time::sleep(remaining) => return,
+                }
+            }
+        }))
     }
 
     pub(crate) fn follow_up(&self) -> FollowUp {

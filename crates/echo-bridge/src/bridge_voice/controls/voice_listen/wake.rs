@@ -15,8 +15,8 @@ pub(super) async fn deliver(
     source: &mut Source,
     cancelled: impl Future<Output = ()>,
 ) -> Result<bool, Error> {
-    let deadline =
-        (Instant::now() + Duration::from_secs(5)).min(source.controller.run_ceiling().ok_or(Error::Deadline)?);
+    let ceiling = source.controller.run_ceiling().ok_or(Error::Deadline)?;
+    let deadline = (Instant::now() + Duration::from_secs(5)).min(ceiling);
     let stopping = async {
         tokio::select! {
             () = cancelled => {},

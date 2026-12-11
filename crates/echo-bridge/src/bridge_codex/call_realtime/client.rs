@@ -24,7 +24,7 @@ use tokio::{
 type Output = Pin<Box<dyn Future<Output = String> + Send>>;
 /// One call's run: its arguments as the model sent them (a JSON string), to
 /// the output text the model reads.
-type Run = Arc<dyn Fn(String) -> Output + Send + Sync>;
+type Run = Arc<dyn Fn(String, Option<Arc<()>>) -> Output + Send + Sync>;
 
 /// Calls still running when another arrives; any more are not run.
 const RUNNING: usize = 8;
@@ -46,11 +46,19 @@ impl ClientTool {
         F: Fn(String) -> R + Send + Sync + 'static,
         R: Future<Output = String> + Send + 'static,
     {
+        Self::scoped(spec, move |arguments, _| run(arguments))
+    }
+
+    pub(crate) fn scoped<F, R>(spec: ToolSpec, run: F) -> Self
+    where
+        F: Fn(String, Option<Arc<()>>) -> R + Send + Sync + 'static,
+        R: Future<Output = String> + Send + 'static,
+    {
         Self {
             spec: json!({"type": "function", "name": spec.name, "description": spec.description,
                 "parameters": spec.input_schema}),
             name: spec.name,
-            run: Arc::new(move |arguments| -> Output { Box::pin(run(arguments)) }),
+            run: Arc::new(move |arguments, token| -> Output { Box::pin(run(arguments, token)) }),
         }
     }
 
@@ -62,7 +70,7 @@ impl ClientTool {
 
     #[cfg(test)]
     pub(crate) async fn tool_output(&self, arguments: String) -> String {
-        (self.run)(arguments).await
+        (self.run)(arguments, None).await
     }
 }
 
@@ -97,6 +105,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: echo_media::MediaPeer> Medi
     /// of a realtime (v2) call while the file is fresh.
     pub(crate) fn handoff_image(&mut self, path: Option<&std::path::Path>) {
         self.call.client.handoff_image = path.and_then(std::path::Path::to_str).map(str::to_owned);
+    }
+
+    pub(in crate::bridge_codex) fn bind_client_run(&mut self, token: Option<Arc<()>>) {
+        self.realtime.run_token = token;
     }
 }
 
@@ -144,8 +156,9 @@ impl Realtime {
         if let Some(response) = event["response_id"].as_str() {
             self.sent.push((response.to_owned(), output_sent));
         }
+        let token = self.run_token.clone();
         self.running.spawn(async move {
-            let output = run(arguments).await;
+            let output = run(arguments, token).await;
             let item = json!({"type": "conversation.item.create",
                 "item": {"type": "function_call_output", "call_id": call_id, "output": output}});
             // A full or closed channel loses the output and the reply after

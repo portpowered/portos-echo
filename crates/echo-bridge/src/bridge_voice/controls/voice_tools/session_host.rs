@@ -163,10 +163,11 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         self.host.list_tools().await
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
-        if let Some(timers) = &self.timers
-            && let Some(result) = timers.runner_tool(name, &args)
-        {
-            return result;
+        if let Some(timers) = &self.timers {
+            let run = self.run.borrow().clone();
+            if let Some(result) = timers.runner_tool(name, &args, run.as_ref()) {
+                return result;
+            }
         }
         if super::audio::NAMES.contains(&name)
             && let Some(audio) = &self.audio

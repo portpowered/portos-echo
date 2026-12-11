@@ -138,6 +138,7 @@ impl A2ui {
         for message in &messages {
             if let ServerMessage::CreateSurface(_) = message {
                 self.flush(&store, pending.take());
+                self.hide_timer_surface(&store).await;
                 self.delete(&mut store, None, Reason::Replaced).await;
             }
             if let ServerMessage::DeleteSurface(delete) = message {
@@ -283,6 +284,9 @@ fn check(store: &Store, messages: &[ServerMessage], offer: Offer, seen: &Seen) -
         .map(|open| (open.id().to_owned(), open.catalog().map(str::to_owned)));
     for (index, message) in messages.iter().enumerate() {
         let at = format!("messages[{index}]");
+        if super::wakes::reserved(message) {
+            return Err(Refusal::new("arguments", at, "reserved bridge surface or component id"));
+        }
         let surface = if let ServerMessage::CreateSurface(_) = message {
             None
         } else {

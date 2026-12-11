@@ -110,7 +110,7 @@ impl EchoLink for Link {
         &self,
         _: PcmFormat,
         (): (),
-        _: Duration,
+        _: impl Into<echo_link::PlaybackTimeout> + Send,
     ) -> impl Future<Output = Result<PlayOutcome, LinkError>> + Send {
         poll_fn(|_| unreachable!())
     }

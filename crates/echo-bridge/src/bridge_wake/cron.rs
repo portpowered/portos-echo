@@ -1,6 +1,12 @@
 //! The generation's timer owner. World decides when to wake it and authorizes
 //! each delivery, while the inbox owns live and idle admission.
+mod condition;
+#[cfg(test)]
+mod loop_tests;
+#[cfg(test)]
+pub(crate) use loop_tests::{fixture_run as with_loop_fixture, poll_fixture as poll_loop_fixture};
 mod management;
+mod session_loop;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -18,9 +24,10 @@ use echo_svc_cron::{Cron, CronError, Due, FileStore, Limits, Scope};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use jiff::{Timestamp, tz::TimeZone};
 use std::{
+    collections::BTreeMap,
     future::Future,
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, SystemTime},
 };
 use tokio::{sync::watch, time::Instant};
@@ -29,15 +36,54 @@ use tokio::{sync::watch, time::Instant};
 pub(crate) struct Timers(Arc<State>);
 
 struct State {
-    entries: Mutex<Result<Cron<FileStore>, CronError>>,
+    entries: Mutex<Result<Schedule, CronError>>,
+    screen: watch::Sender<Vec<ScreenTimer>>,
     trace: Trace,
     zone: TimeZone,
+    loop_max: Duration,
+    voice: OnceLock<Voice>,
+    conditions: condition::Conditions,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
     clock: Option<(SystemTime, Instant)>,
 }
 
+struct Schedule {
+    cron: Cron<FileStore>,
+    loops: BTreeMap<super::WakeId, session_loop::Loop>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ScreenTimer {
+    pub(crate) id: super::WakeId,
+    pub(crate) label: String,
+    pub(crate) ends_at_ms: i64,
+}
+
+impl Schedule {
+    fn screen_timers(&self) -> Vec<ScreenTimer> {
+        let mut timers: Vec<_> = self
+            .cron
+            .list()
+            .into_iter()
+            .filter(|entry| matches!(entry.kind, "timer" | "loop"))
+            .map(|entry| ScreenTimer {
+                id: entry.id,
+                label: entry.label.unwrap_or_default(),
+                ends_at_ms: entry.next.as_millisecond(),
+            })
+            .chain(self.loops.values().filter_map(session_loop::Loop::screen_final_tick))
+            .collect();
+        timers.sort_unstable_by(|left, right| left.id.0.cmp(&right.id.0));
+        timers
+    }
+}
+
 impl Timers {
-    pub(crate) fn configured(config: &BridgeConfig, trace: &Trace) -> Option<Self> {
+    pub(crate) fn configured(
+        config: &BridgeConfig,
+        trace: &Trace,
+        cloud: Option<crate::bridge_cloud::Cloud>,
+    ) -> Option<Self> {
         let private = crate::bridge_state::private_dir()?;
         let limits = Limits {
             max_durable: config.wakes.max_durable,
@@ -57,6 +103,11 @@ impl Timers {
             limits,
             zone.unwrap_or_else(TimeZone::system),
             clock,
+            Duration::from_secs(u64::from(config.wakes.loop_max_minutes) * 60),
+            condition::Conditions {
+                home: config.home.as_ref().map(|home| home.dir.clone()),
+                cloud,
+            },
         ))
     }
 
@@ -66,17 +117,27 @@ impl Timers {
         limits: Limits,
         zone: TimeZone,
         clock: Option<(SystemTime, Instant)>,
+        loop_max: Duration,
+        conditions: condition::Conditions,
     ) -> Self {
         let entries = timestamp(clock).map(|now| {
             let (cron, missed) = Cron::load(FileStore::new(private), limits, now);
             record_missed(trace.clone(), missed);
-            cron
+            Schedule {
+                cron,
+                loops: BTreeMap::new(),
+            }
         });
+        let screen = entries.as_ref().map_or_else(|_| Vec::new(), Schedule::screen_timers);
         Self(Arc::new(State {
             entries: Mutex::new(entries),
+            screen: watch::channel(screen).0,
             trace: trace.clone(),
             zone,
             clock,
+            loop_max,
+            conditions,
+            voice: OnceLock::new(),
         }))
     }
 
@@ -84,17 +145,56 @@ impl Timers {
         self.0.trace.world()
     }
 
+    pub(crate) fn screen_timers(&self) -> watch::Receiver<Vec<ScreenTimer>> {
+        self.0.screen.subscribe()
+    }
+
+    pub(crate) fn same_owner(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn stop_from_screen(&self, id: &super::WakeId) -> bool {
+        self.modify(|schedule, _, now| {
+            self.retire_loops(schedule, now);
+            if let Some(entry) = schedule.loops.get(id) {
+                if entry.condition_fired() {
+                    return Ok(false);
+                }
+                self.retire_loop(schedule, id, session_loop::StopReason::Screen);
+                return Ok(true);
+            }
+            if schedule
+                .cron
+                .list()
+                .iter()
+                .any(|entry| &entry.id == id && entry.kind == "timer")
+            {
+                schedule.cron.try_cancel(id, None)
+            } else {
+                Ok(false)
+            }
+        })
+        .unwrap_or_default()
+    }
+
     fn change<T>(
         &self,
         operation: impl FnOnce(&mut Cron<FileStore>, Timestamp) -> Result<T, CronError>,
     ) -> Result<T, CronError> {
+        self.modify(|schedule, now, _| operation(&mut schedule.cron, now))
+    }
+
+    fn modify<T>(
+        &self,
+        operation: impl FnOnce(&mut Schedule, Timestamp, Instant) -> Result<T, CronError>,
+    ) -> Result<T, CronError> {
         let mut entries = self.0.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let cron = entries.as_mut().map_err(|error| error.clone())?;
-        cron.check_loaded()?;
+        let schedule = entries.as_mut().map_err(|error| error.clone())?;
+        schedule.cron.check_loaded()?;
         let now = timestamp(self.0.clock)?;
         let instant = Instant::now();
-        let result = operation(cron, now);
-        let deadline = cron.next_due().and_then(|due| {
+        let result = operation(schedule, now, instant);
+        let deadline = schedule.cron.next_due().and_then(|due| {
             let wait = if due > now {
                 due.duration_since(now).unsigned_abs()
             } else {
@@ -107,12 +207,34 @@ impl Timers {
             };
             instant.checked_add(wait)
         });
+        let deadline = deadline
+            .into_iter()
+            .chain(schedule.loops.values().map(|entry| entry.cap))
+            .chain(
+                schedule
+                    .loops
+                    .values()
+                    .filter_map(session_loop::Loop::condition_deadline),
+            )
+            .min();
         self.world().set_timer_deadline(deadline);
+        let projected = schedule.screen_timers();
+        self.0.screen.send_if_modified(|current| {
+            if *current == projected {
+                return false;
+            }
+            *current = projected;
+            true
+        });
         result
     }
 
+    #[cfg(test)]
     fn due(&self) -> Vec<Due> {
-        let result = self.change(Cron::try_take_due);
+        self.report_due(self.change(Cron::try_take_due))
+    }
+
+    fn report_due(&self, result: Result<(Vec<Due>, Vec<echo_svc_cron::Missed>), CronError>) -> Vec<Due> {
         let mut trace = self.0.trace.clone();
         let Ok((due, missed)) = result else {
             let _ = trace.record("wake.store_failed", None, serde_json::json!({"operation":"due"}));
@@ -122,6 +244,7 @@ impl Timers {
         due
     }
 
+    #[cfg(test)]
     fn end_session(&self) {
         if self.world().timer_event(TimersEvent::SessionEnded) == Some(TimersCommand::CancelSession) {
             let _ = self.change(|cron, _| Ok(cron.cancel_session()));
@@ -160,16 +283,28 @@ impl Timers {
                 .record("wake.store_failed", None, serde_json::json!({"operation":"load"}));
         }
         let mut deliveries = FuturesUnordered::new();
+        let mut readings = FuturesUnordered::new();
         loop {
             tokio::select! {
                 biased;
                 ended = ends.recv() => match ended {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.end_session(),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = self.modify(|schedule, _, now| {
+                            self.retire_loops(schedule, now);
+                            Ok(())
+                        });
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 },
                 () = world.timer_due.notified() => {
-                    for wake in self.due().into_iter().filter_map(|due| self.wake(due)) {
+                    for wake in self.poll(voice).into_iter().filter_map(|due| self.wake(due)) {
                         deliveries.push(inbox.post(wake));
+                    }
+                    readings.extend(self.start_conditions());
+                }
+                Some(reading) = readings.next() => {
+                    if let Some((id, reading)) = reading {
+                        self.condition_read(voice, &id, reading);
                     }
                 }
                 Some(_) = deliveries.next() => {}
@@ -210,10 +345,12 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
         return work.await;
     };
     let _reminders = crate::bridge_endpoint::bind_reminder_owner(&timers);
+    let _ = timers.0.voice.set(voice.clone());
     let output = tokio::select! {
         output = work => output,
         () = timers.run(voice) => std::future::pending().await,
     };
+    timers.shutdown_loops();
     timers.world().set_timer_deadline(None);
     output
 }

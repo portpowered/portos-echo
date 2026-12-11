@@ -1,0 +1,13 @@
+id: wake-loop-alarm
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - press: wake
+  - expect_trace:
+      - "loop.started {id: w_1, every_s: 5}"
+      - "wake.delivered {id: w_1, origin: loop, via: inject, count: 4}"
+      - "loop.stopped {id: w_1, by: voice}"
+      - session.ended
+budgets: {}
+negative: []

@@ -6,12 +6,19 @@ use echo_contracts::endpoint::{
     SpeakerReport, StartSessionReply,
 };
 use std::collections::VecDeque;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     sync::{Mutex, Notify, broadcast, mpsc, watch},
     time::{Duration, Instant},
 };
 
 const RECENT_ENDS: usize = 32;
+#[cfg(test)]
+#[path = "voice/loop_tests.rs"]
+mod loop_tests;
 /// How long a screen action's start may take to open a call and append its text.
 pub(crate) const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
 
@@ -52,9 +59,20 @@ struct Session {
     id: String,
     origin: SessionOrigin,
     state: AssistantState,
-    ending: bool,
+    ending: RemoteEnd,
     user_ended: bool,
     admitted: bool,
+}
+
+/// The authorized end request belongs to this endpoint session, even after
+/// its voice run and the endpoint's active projection have retired.
+#[derive(Clone, Default)]
+pub(crate) struct RemoteEnd(Arc<AtomicBool>);
+
+impl RemoteEnd {
+    pub(crate) fn requested(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 #[derive(Clone)]
@@ -134,6 +152,14 @@ impl Voice {
         self.ended.subscribe()
     }
 
+    pub(crate) fn remote_end(&self) -> Option<RemoteEnd> {
+        self.state
+            .borrow()
+            .active
+            .as_ref()
+            .map(|session| session.ending.clone())
+    }
+
     pub(super) async fn start(
         &self,
         payload: echo_contracts::endpoint::StartSession,
@@ -149,7 +175,11 @@ impl Voice {
     }
 
     /// Return the wake only when there is no session and idle admission may run.
-    pub(crate) fn inject(&self, mut wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
+    pub(crate) fn inject(&self, wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
+        self.inject_for(wake, None)
+    }
+
+    pub(crate) fn inject_for(&self, mut wake: PendingWake, run: Option<&Arc<()>>) -> Result<Reply, Box<PendingWake>> {
         let view = self.state.borrow();
         let Some(active) = &view.active else {
             return Err(Box::new(wake));
@@ -159,8 +189,8 @@ impl Voice {
         } else if view.disabled {
             super::commands::refusal("DISABLED")
         } else {
-            if active.admitted && !active.ending && !active.user_ended && view.ready {
-                match self.wakes.enqueue(wake) {
+            if active.admitted && !active.ending.requested() && !active.user_ended && view.ready {
+                match self.wakes.enqueue_for(wake, run) {
                     Ok(()) => {
                         return Ok(Reply::StartSession(StartSessionReply::delivered(
                             &active.id,
@@ -177,6 +207,7 @@ impl Voice {
             "wake.dropped",
             serde_json::json!({"reason":reply.code().to_ascii_lowercase()}),
         );
+        wake.resolve(crate::bridge_wake::Settlement::Failed);
         Ok(reply)
     }
 
@@ -217,7 +248,7 @@ impl Voice {
                 id: id.clone(),
                 origin: SessionOrigin::Remote,
                 state,
-                ending: false,
+                ending: RemoteEnd::default(),
                 user_ended: false,
                 admitted: false,
             });
@@ -248,7 +279,7 @@ impl Voice {
             .borrow()
             .active
             .as_ref()
-            .is_some_and(|session| session.ending)
+            .is_some_and(|session| session.ending.requested())
     }
 
     pub(crate) fn close_finished(&self) {
@@ -285,7 +316,7 @@ impl Voice {
                             id,
                             origin: SessionOrigin::Wake,
                             state: AssistantState::Listening,
-                            ending: false,
+                            ending: RemoteEnd::default(),
                             user_ended: false,
                             admitted: true,
                         });
@@ -357,7 +388,7 @@ impl Voice {
                 return true;
             }
             let reason = match reason {
-                EndedReason::Completed if session.ending => EndedReason::Remote,
+                EndedReason::Completed if session.ending.requested() => EndedReason::Remote,
                 EndedReason::Completed if session.user_ended => EndedReason::User,
                 _ if view.muted => EndedReason::Muted,
                 _ => reason,
@@ -388,7 +419,7 @@ impl Voice {
                 return false;
             };
             found = true;
-            !std::mem::replace(&mut active.ending, true)
+            !active.ending.0.swap(true, Ordering::AcqRel)
         });
         if let Some(result) = ended(&states.borrow(), id, found) {
             return result;
@@ -403,7 +434,7 @@ impl Voice {
     pub(crate) async fn ending(&self) {
         let mut states = self.subscribe();
         let _ = states
-            .wait_for(|view| view.active.as_ref().is_some_and(|session| session.ending))
+            .wait_for(|view| view.active.as_ref().is_some_and(|session| session.ending.requested()))
             .await;
     }
 }

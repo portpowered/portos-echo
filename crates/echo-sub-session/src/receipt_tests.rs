@@ -1,16 +1,161 @@
 use super::*;
-use echo_core_api::SessionTurnEvent;
+use echo_core_api::{SessionTimer, SessionTurnEvent};
 use std::num::NonZeroU64;
 
 fn step(state: &mut State, event: SessionEvent) -> SessionCommands {
+    step_at(state, event, 0)
+}
+
+fn step_at(state: &mut State, event: SessionEvent, seconds: u64) -> SessionCommands {
     let mut commands = Commands::default();
     let now = Now {
-        monotonic: Duration::ZERO,
+        monotonic: Duration::from_secs(seconds),
         wall: std::time::UNIX_EPOCH,
     };
     Session::on_event(state, &mut Event::Session(event), now, &mut commands);
     assert_eq!(Session::check(state), Ok(()));
     commands.take_session()
+}
+
+#[test]
+fn loop_holds_session_past_max() {
+    let (mut state, session, idle) = settled_loop_fixture();
+    let opened = state.epoch;
+    let hold = Duration::from_secs(60);
+    let hold_event = |until| SessionEvent::LoopHold { session, until };
+    step(&mut state, hold_event(Some(hold)));
+    assert_eq!(state.listening_wait(idle), (Some(opened + hold), SessionWait::Listen));
+    let expire = |due| SessionEvent::Run {
+        session,
+        change: SessionChange::WaitExpired {
+            wait: SessionWait::Listen,
+            due: Some(due),
+            voiced: false,
+            listening: true,
+        },
+    };
+    assert_eq!(
+        step_at(&mut state, expire(idle), 30).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    assert_eq!(state.view().session, Some(session));
+    step_at(&mut state, hold_event(None), 60);
+    assert_eq!(
+        step_at(&mut state, expire(idle), 60).outcome,
+        Some(Ok(SessionOutcome::WaitExpired))
+    );
+    step_at(&mut state, SessionEvent::RunReleased { session }, 60);
+    let next = SessionHandle {
+        generation: session.generation.checked_add(1).unwrap(),
+        ..session
+    };
+    step_at(&mut state, loop_run(next, opened + hold), 60);
+    assert_eq!(
+        step_at(&mut state, hold_event(Some(hold)), 60).outcome,
+        Some(Err(SessionError::Control))
+    );
+    assert_eq!((state.view().session, state.loop_hold()), (Some(next), None));
+}
+
+#[test]
+fn loop_holds_session_past_max_during_delegation() {
+    let opened = tokio::time::Instant::now().into_std();
+    let mut state = State::new(opened);
+    let session = SessionHandle {
+        index: 0,
+        generation: NonZeroU64::MIN,
+    };
+    step(&mut state, loop_run(session, opened));
+    step_at(
+        &mut state,
+        SessionEvent::Turn(SessionTurnEvent::DispatchStarted { session }),
+        1,
+    );
+    let normal = opened + Duration::from_secs(12);
+    assert_eq!(
+        state.reply_wait(None, false, false),
+        (Some(normal), SessionWait::Ceiling)
+    );
+    step_at(
+        &mut state,
+        SessionEvent::LoopHold {
+            session,
+            until: Some(Duration::from_secs(59)),
+        },
+        1,
+    );
+    let held = opened + Duration::from_secs(60);
+    assert_eq!(state.reply_wait(None, false, false), (Some(held), SessionWait::Ceiling));
+    assert_eq!(state.view().next_deadline, Some((held, SessionTimer::RunCeiling)));
+    let expire = || SessionEvent::Run {
+        session,
+        change: SessionChange::WaitExpired {
+            wait: SessionWait::Ceiling,
+            due: Some(normal),
+            voiced: false,
+            listening: false,
+        },
+    };
+    assert_eq!(
+        step_at(&mut state, expire(), 12).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    assert_eq!(
+        step_at(&mut state, expire(), 30).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    assert_eq!(state.view().session, Some(session));
+    assert!(state.dispatch_waiting());
+
+    step_at(&mut state, SessionEvent::LoopHold { session, until: None }, 30);
+    assert_eq!(
+        state.reply_wait(None, false, false),
+        (Some(normal), SessionWait::Ceiling)
+    );
+    assert_eq!(
+        step_at(&mut state, expire(), 30).outcome,
+        Some(Ok(SessionOutcome::WaitExpired))
+    );
+}
+
+fn loop_run(session: SessionHandle, opened: Instant) -> SessionEvent {
+    SessionEvent::Wake {
+        session,
+        opened,
+        listen: Some(Duration::from_secs(5)),
+        max: Duration::from_secs(12),
+        response_due: opened + Duration::from_secs(4),
+        reuse_call: true,
+    }
+}
+
+fn settled_loop_fixture() -> (State, SessionHandle, Instant) {
+    let opened = tokio::time::Instant::now().into_std();
+    let mut state = State::new(opened);
+    let session = SessionHandle {
+        index: 0,
+        generation: NonZeroU64::MIN,
+    };
+    assert_eq!(
+        step(&mut state, loop_run(session, opened)).outcome,
+        Some(Ok(SessionOutcome::Applied))
+    );
+    step(
+        &mut state,
+        SessionEvent::ReplyPlayed {
+            session,
+            output_stopped: true,
+        },
+    );
+    step(
+        &mut state,
+        SessionEvent::Run {
+            session,
+            change: SessionChange::Listen(Duration::from_secs(5)),
+        },
+    );
+    let idle = state.view().idle_deadline.unwrap();
+    (state, session, idle)
 }
 
 fn admitted() -> (State, SessionHandle, Duration) {

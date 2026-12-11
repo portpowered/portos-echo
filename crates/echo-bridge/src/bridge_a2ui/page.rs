@@ -1,7 +1,7 @@
 //! What the page posts to `/a2ui/actions`: its own `echo.*` reports, the
 //! agent's actions and renderer errors. Close, gallery moves and scrolls stay
 //! in the bridge; an agent action goes to a model (design 4.4).
-use super::{A2ui, Reason};
+use super::{A2ui, Reason, wakes};
 use echo_screen_contract::a2ui::{
     ActionReport, ClientMessage, RendererError,
     page::{EMBED_REFUSED, MediaState, PageReport, PlacedAt, RENDER_FAILED, Shape},
@@ -12,6 +12,7 @@ use tokio::time::Instant;
 impl A2ui {
     pub(super) async fn received(&self, message: ClientMessage) {
         match message {
+            ClientMessage::Action(action) if action.name == wakes::STOP => self.stop_timer(&action).await,
             ClientMessage::Action(action) => match PageReport::read(&action) {
                 None => self.agent_action(action).await,
                 Some(Ok(report)) => self.report(&action, report).await,
