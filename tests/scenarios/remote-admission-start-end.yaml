@@ -1,0 +1,14 @@
+id: remote-admission-start-end
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - endpoint: start-session
+  - endpoint: end-session
+  - expect_trace:
+      - run.started
+      - "endpoint.session_started {reason: requested}"
+      - wyoming.run_ended
+      - bridge.run_completed
+budgets: {}
+negative: []

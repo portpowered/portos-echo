@@ -49,6 +49,12 @@ struct McpControl {
     action: McpAction,
 }
 
+#[derive(Clone, Copy)]
+pub enum EndpointAction {
+    Start,
+    End,
+}
+
 /// One step representation and dispatcher, shared by future drivers.
 pub enum Step {
     SayFile(PathBuf),
@@ -63,6 +69,7 @@ pub enum Step {
     Restart { process: String, count: u64, say: PathBuf },
     LinkCounts(LinkCounts),
     Mcp(McpAction),
+    Endpoint(EndpointAction),
     Inject,
     TraceAbsent(Vec<serde_json::Value>),
     Unsupported,
@@ -161,6 +168,9 @@ fn load(options: &Options) -> Result<(String, String, Vec<Step>), String> {
             tier = "T3".into();
         }
         for step in scenario["steps"].as_array().ok_or("scenario: missing steps")? {
+            if !options.sim && step.get("endpoint").is_some() {
+                return Err("run: endpoint step requires the sim driver".into());
+            }
             steps.push(match step["say"].as_str() {
                 Some(value) => say(value, path, options)?,
                 None if options.sim => sim::parse_step(step, path)?,
@@ -395,6 +405,9 @@ fn driver<'a>(
         return Ok(Box::new(run_device::Device::new(options)));
     }
     let scenario = crate::lab_validate::load(&options.scenarios[0])?;
+    if scenario["id"] == sim::admission::ID {
+        return Ok(Box::new(sim::admission::Admission::new(options)?));
+    }
     if scenario["id"] == "m2-live-connect" {
         return Ok(Box::new(sim::m2::M2::new(options)?));
     }

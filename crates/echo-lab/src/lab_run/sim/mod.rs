@@ -1,3 +1,4 @@
+pub(super) mod admission;
 pub mod m2;
 pub mod m3;
 pub mod m4;
@@ -355,6 +356,16 @@ pub(super) fn run_budget(scenarios: &[Value]) -> Duration {
 }
 
 pub fn parse_step(value: &Value, scenario: &str) -> Result<Step, String> {
+    if let Some(command) = value["endpoint"].as_str() {
+        if crate::lab_validate::load(scenario)?["id"] != admission::ID {
+            return Err("sim: endpoint step requires the remote admission scenario".into());
+        }
+        return match command {
+            "start-session" => Ok(Step::Endpoint(super::EndpointAction::Start)),
+            "end-session" => Ok(Step::Endpoint(super::EndpointAction::End)),
+            _ => Err("sim: unknown endpoint command".into()),
+        };
+    }
     if let Some(restart) = value.get("restart") {
         let process = restart["process"]
             .as_str()

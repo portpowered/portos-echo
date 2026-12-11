@@ -1,7 +1,7 @@
 //! Continuous M3 scenario, using the delivered bridge and native host only.
-mod live;
+pub(super) mod live;
 mod oracle;
-mod wire;
+pub(super) mod wire;
 mod world;
 use super::{controlled, selectors};
 use crate::lab_run::{Driver, Step, run_options::Options, run_report::Artifacts};
