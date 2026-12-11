@@ -155,7 +155,7 @@ fn declarations(namespaces: &Value) -> impl Iterator<Item = &Value> {
 
 /// The served screen's face tools: `show_emotion` and the emote library (ADR 0054).
 const FACES: [&str; 5] = ["show_emotion", "list_emotes", "get_emote", "save_emote", "remove_emote"];
-const WAKES: [&str; 6] = [
+const WAKES: [&str; 7] = [
     "set_timer",
     "set_schedule",
     "update_wake",
