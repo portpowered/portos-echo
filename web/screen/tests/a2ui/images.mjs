@@ -11,7 +11,7 @@
 // Pictures are data: URLs; the clock is paused, so nothing waits on time.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { a2ui, until } from "./catalog.mjs";
+import { a2ui, until } from "./fixture.mjs";
 import { rendered, sidePage } from "./side.mjs";
 import {
     BASIC,

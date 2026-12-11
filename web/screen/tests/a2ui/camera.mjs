@@ -3,7 +3,7 @@
 // RTCPeerConnection and the routes are fakes, so every wait is page time.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { a2ui, create, open, picture, until } from "./catalog.mjs";
+import { a2ui, create, open, picture, until } from "./fixture.mjs";
 
 const ENDPOINT = "me/ep/AAAAAAAAAAAAAAAAAAAAAA";
 const TOKEN = "synthetic-screen-pair";

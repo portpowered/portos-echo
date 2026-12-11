@@ -1,107 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { verifyMuseSettings } from "./muse.mjs";
-import { calls as allCalls, pageFor } from "../browser.mjs";
-import { response, snapshot } from "./page.mjs";
+import {
+    calls,
+    open,
+    portosStatus,
+    response,
+    scopes,
+    section,
+    snapshot,
+    tools,
+    v2Snapshot,
+} from "../support/settings.mjs";
 import { snapshot as pixelSnapshot } from "../support/snapshot.mjs";
-
-const query =
-    "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair";
-const scopes = [
-    "endpoint:read",
-    "endpoint:write",
-    "message:send",
-    "group:read",
-    "group:manage",
-    "subscription:read",
-    "subscription:write",
-];
-const tools = [
-    "control",
-    "endpoint_query",
-    "endpoint_show",
-    "endpoint_manage",
-    "group_query",
-    "group_manage",
-    "guide",
-    "subscription_list",
-    "subscription_inspect",
-    "subscription_cancel",
-    "subscription_label_edit",
-];
-
-export function v2Snapshot() {
-    const { link_status: linkStatus, ...base } = snapshot;
-    return {
-        ...base,
-        version: 2,
-        settings: {
-            ...base.settings,
-            codex: {
-                voice: "maple",
-                web_search: "cached",
-                delegate_model: "synthetic-runner",
-                delegate_effort: "low",
-                delegate_speed: "standard",
-            },
-            agent: {
-                daily_request_cap: base.settings.agent.daily_request_cap,
-            },
-            home: { agent_tools: ["notes", "prompts"] },
-        },
-        portos: {
-            link_status: linkStatus,
-            operation_state: "idle",
-            link_waiting_for_restart: false,
-            scope_choices: scopes,
-            tool_choices: tools,
-            server: {
-                name: "portos",
-                url: "https://127.0.0.1/mcp",
-                requested_scopes: ["endpoint:read", "message:send"],
-                granted_scopes: [
-                    "endpoint:read",
-                    "message:send",
-                    "endpoint:write",
-                ],
-                allow_tools: ["endpoint_query", "control"],
-            },
-        },
-    };
-}
-
-export async function calls(page) {
-    return (await allCalls(page)).filter(
-        ({ url }) => new URL(url).pathname !== "/settings/v2/openai",
-    );
-}
-
-export async function open(
-    t,
-    settingsV2Body,
-    settingsV2Status = 200,
-    options = {},
-) {
-    const page = await pageFor(t, query, true, undefined, {
-        viewport: { width: 960, height: 480 },
-        hasTouch: true,
-        ...options.context,
-    });
-    await response(page, snapshot);
-    await page.evaluate(
-        ({ settingsV2Body, settingsV2Status, openAIAccount }) => {
-            window.settingsV2Body = settingsV2Body;
-            window.settingsV2Status = settingsV2Status;
-            window.openAIAccount = openAIAccount;
-        },
-        { settingsV2Body, settingsV2Status, openAIAccount: options.openAI },
-    );
-    await page.getByRole("button", { name: "Settings", exact: true }).tap();
-    return page;
-}
-
-export const section = (page, name) =>
-    page.getByText(name, { exact: true }).and(page.locator("summary"));
 
 test("paired Muse settings support keyboard test and unpair without private inputs", async (t) => {
     const page = await open(t, {
@@ -474,12 +385,6 @@ test("settings V2 leaves a failed replacement pending when Settings reopens", as
         ["GET"],
     );
 });
-
-export async function portosStatus(page, updates) {
-    await page.evaluate((updates) => {
-        Object.assign(window.settingsV2Body.portos, updates);
-    }, updates);
-}
 
 test("settings V2 shows Port OS approval and confirms unlink exactly once", async (t) => {
     const data = v2Snapshot();

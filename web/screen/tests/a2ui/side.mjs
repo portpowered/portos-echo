@@ -9,8 +9,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { manifest, send } from "../packs/page.mjs";
-import { a2ui, open, until } from "./catalog.mjs";
+import { manifest, send } from "../packs/fixture.mjs";
+import { a2ui, open, until } from "./fixture.mjs";
 import { EMBED, MAPS, embedRoute, mapsRoute } from "../support/google.mjs";
 import {
     BASIC_COMPONENTS,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { packPage, send, loaded, end, visible } from "./page.mjs";
+import { packPage, send, loaded, end, visible } from "./fixture.mjs";
 
 const all = (page) =>
     page.evaluate(() => window.stageReports.map((report) => report.body));

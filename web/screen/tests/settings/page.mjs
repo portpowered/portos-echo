@@ -2,45 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { pageFor, emit, calls } from "../browser.mjs";
 import { frame, states } from "../fixtures.mjs";
+import { response, settingsPage, snapshot } from "../support/settings.mjs";
 
-const query =
-    "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair";
-export const snapshot = {
-    version: 1,
-    settings: {
-        voice: { session_listen_enabled: true, session_listen_seconds: 15 },
-        codex: { voice: "cove" },
-        agent: { daily_request_cap: "9223372036854775807", max_tool_calls: 8 },
-    },
-    allowed_voices: ["cove", "maple", "ember"],
-    prompts: { voice: "Voice instructions", runner: "Runner instructions" },
-    link_status: "linked",
-    bridge_version: "0.1.0",
-    restart_pending: false,
-    warnings: ["Settings overlay was ignored"],
-};
-export async function response(page, body, status = 200) {
-    await page.evaluate(
-        ({ body, status }) => {
-            window.responseBody = body;
-            window.postStatus = status;
-        },
-        { body, status },
-    );
-}
-export async function settingsPage(t) {
-    const page = await pageFor(t, query, true);
-    await emit(page, frame(1));
-    await response(page, snapshot);
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.locator('.settings-fields[aria-busy="false"]').waitFor();
-    // A successful load needs no message: the status line stays empty.
-    assert.equal(
-        await page.locator(".settings-panel [role=status]").textContent(),
-        "",
-    );
-    return page;
-}
 test("settings: gear/back preserves the exact authoritative frame and focus, with no action", async (t) => {
     const page = await settingsPage(t);
     assert.equal(

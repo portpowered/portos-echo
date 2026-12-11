@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emit, pageFor } from "../../browser.mjs";
 import { frame } from "../../fixtures.mjs";
-import { snapshot } from "../page.mjs";
+import { snapshot } from "../../support/settings.mjs";
 
 const query =
     "?events=%2Fevents%3Ftoken%3Dsynthetic-screen-pair&actions=%2Factions%3Ftoken%3Dsynthetic-screen-pair";

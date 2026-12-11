@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { response } from "./page.mjs";
+import { response } from "../support/settings.mjs";
 
 // Muse pairs on the bridge host; the screen only reports, tests and unpairs.
 export async function verifyMuseSettings(page, calls) {

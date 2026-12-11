@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { response } from "./page.mjs";
+import { response } from "../support/settings.mjs";
 import { calls } from "../browser.mjs";
 import {
     base,

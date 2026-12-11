@@ -5,106 +5,29 @@ import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
     armPlayback,
-    checkCompanionDisplay,
     checkHandoffs,
-    checkHeldLinkCode,
-    checkSteadyColour,
-    checkStillBody,
     playbackTrace,
     visibleCharacterBoxes,
-    viewport as displayViewport,
-} from "./companion-geometry.mjs";
-import { checkCompanionLips } from "./companion-lips.mjs";
-import { activeVideo, open, playing, refresh, token } from "./pack-session.mjs";
+} from "../companion-geometry.mjs";
+import { activeVideo, playing, refresh, token } from "../pack-session.mjs";
+import {
+    approval,
+    back,
+    download,
+    id,
+    installCompanion,
+    openCompanion,
+    presentations,
+    save,
+    saved,
+    selection,
+    settings,
+    template,
+    useCompanion,
+} from "./session.mjs";
 
-const id = "companion@0.2.3";
-const template = "template@0.1.0";
 const screenshots = "test-results/screenshots";
 const viewport = { width: 960, height: 600 };
-const approval = {
-    state: "approval",
-    id: "companion-approval",
-    prompt: "Allow the local action?",
-    accept_label: "Allow",
-    deny_label: "Deny",
-};
-const presentations = [
-    [{ state: "ready", message: "Ready" }, "idle"],
-    [{ state: "connecting" }, "connecting"],
-    [{ state: "connected" }, "listening"],
-    [{ state: "listening" }, "listening"],
-    [{ state: "thinking" }, "thinking"],
-    [{ state: "speaking" }, "speaking"],
-    [{ state: "muted" }, "muted"],
-    [
-        {
-            state: "link_code",
-            user_code: "TEST-CODE",
-            verification_uri: "https://127.0.0.1/activate",
-            expires_at_unix: 1795174200,
-        },
-        "setup",
-    ],
-    [approval, "approval"],
-    [{ state: "error", message: "Local action failed", relink: true }, "error"],
-];
-
-const settings = (page) =>
-    page.getByRole("button", { name: "Settings", exact: true });
-const back = (page) => page.getByRole("button", { name: "Back", exact: true });
-const selection = (page) => page.getByLabel("Screen pack", { exact: true });
-const save = (page) =>
-    page.getByRole("button", { name: "Use screen pack", exact: true });
-
-async function download(f, sha256) {
-    await f.page.getByText("Advanced", { exact: true }).click();
-    await f.page.getByLabel("Pack HTTPS URL", { exact: true }).fill(f.peer.url);
-    await f.page.getByLabel("Pack SHA-256", { exact: true }).fill(sha256);
-    await f.page
-        .getByRole("button", { name: "Download pack", exact: true })
-        .click();
-}
-
-async function saved(page) {
-    await page
-        .getByText(
-            "Screen pack saved. Appearance updates without restarting the bridge.",
-            { exact: true },
-        )
-        .waitFor();
-}
-
-function openCompanion(t, viewport) {
-    const archivePath = process.env.SCREEN_COMPANION_ARCHIVE;
-    const initialState = presentations[0][0];
-    assert.ok(archivePath, "suite owner must supply a Companion archive");
-    return open(t, { archivePath, template, viewport, initialState });
-}
-
-async function installCompanion(f) {
-    const { page } = f;
-    await playing(page, "idle.webm", template);
-    await settings(page).click();
-    await refresh(page);
-    await download(f, f.sha256);
-    await page.waitForFunction(() => window.packRevision === 1);
-    await refresh(page);
-}
-
-async function useCompanion(page) {
-    await selection(page).selectOption(id);
-    await save(page).click();
-    await saved(page);
-    await back(page).click();
-    await playing(page, "idle.webm", id);
-}
-
-const withSelected = (check) => async (t) => {
-    const f = await openCompanion(t, displayViewport);
-    await installCompanion(f);
-    await useCompanion(f.page);
-    await check(f);
-};
 
 async function installedBytes(home) {
     const pack = join(home, "screens", id);
@@ -512,28 +435,3 @@ test("T3 Companion installs, selects, decodes, preserves selection on failure, a
         "B5 keyboard=visible selection=empty navigation=0 restart_requests=0",
     );
 });
-
-test(
-    "T3 Companion visible art fills the display while leaving room for native content",
-    withSelected(checkCompanionDisplay),
-);
-
-test(
-    "T3 Companion keeps one colour through the blink, the mouth shapes and the still",
-    withSelected(checkSteadyColour),
-);
-
-test(
-    "T3 Companion changes only her mouth while she speaks",
-    withSelected(checkStillBody),
-);
-
-test(
-    "T3 Companion Link Code stays centered through natural replays",
-    withSelected(checkHeldLinkCode),
-);
-
-test(
-    "T3 Companion moves her mouth with lip-sync samples from the screen server",
-    withSelected(checkCompanionLips),
-);

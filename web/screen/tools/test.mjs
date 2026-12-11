@@ -1,43 +1,57 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir, writeFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const root = new URL("../../../", import.meta.url);
+
+// A child process's exit, with its stdout and stderr when they are piped.
+function finished(child) {
+    let output = "";
+    child.stdout?.setEncoding("utf8").on("data", (data) => (output += data));
+    child.stderr?.setEncoding("utf8").on("data", (data) => (output += data));
+    return new Promise((resolve) => {
+        child.on("error", (error) => resolve({ error, output }));
+        child.on("close", (status) => resolve({ status, output }));
+    });
+}
+
 await mkdir("test-results", { recursive: true });
-const fixture = spawnSync(
-    "cargo",
-    [
-        "build",
-        "--offline",
-        "--locked",
-        "-p",
-        "echo-screen-server",
-        "--example",
-        "screen_fixture",
-        "-p",
-        "echo-bridge",
-        "--bin",
-        "echo-bridge",
-        "--example",
-        "screen_pack_fixture",
-        // The A2UI e2e tests (make e2e-a2ui) run this bridge too.
-        "--example",
-        "live_remote",
-    ],
-    {
-        cwd: new URL("../../../", import.meta.url),
-        stdio: "inherit",
-        env: {
-            ...process.env,
-            ECHO_SCREEN_BUNDLE: fileURLToPath(
-                new URL("../dist/screen.js", import.meta.url),
-            ),
+// The page tests need no binary, so they run while Cargo builds the fixtures.
+const fixture = finished(
+    spawn(
+        "cargo",
+        [
+            "build",
+            "--offline",
+            "--locked",
+            "-p",
+            "echo-screen-server",
+            "--example",
+            "screen_fixture",
+            "-p",
+            "echo-bridge",
+            "--bin",
+            "echo-bridge",
+            "--example",
+            "screen_pack_fixture",
+            // The A2UI e2e tests (make e2e-a2ui) run this bridge too.
+            "--example",
+            "live_remote",
+        ],
+        {
+            cwd: root,
+            stdio: "inherit",
+            env: {
+                ...process.env,
+                ECHO_SCREEN_BUNDLE: fileURLToPath(
+                    new URL("../dist/screen.js", import.meta.url),
+                ),
+            },
         },
-    },
+    ),
 );
-if (fixture.error) throw fixture.error;
-if (fixture.status !== 0) process.exit(fixture.status ?? 1);
 // Fixture preparation belongs to the suite owner. Integration tests consume
 // prebuilt executables and generated data; they never compile a binary.
 // Each generated pack comes from its environment variable when that is set,
@@ -56,7 +70,7 @@ if (Object.values(staged).includes(undefined)) {
         "python3",
         ["-B", "scripts/screen_fixture_packs.py"],
         {
-            cwd: new URL("../../../", import.meta.url),
+            cwd: root,
             encoding: "utf8",
             stdio: ["ignore", "pipe", "inherit"],
         },
@@ -79,8 +93,23 @@ const fixtures = {
         SCREEN_COMPANION_FIXTURE: join(shared, "companion"),
     }),
 };
+// Test files are independent: each has its own browser, server, ports and
+// temporary directories, so one runs on each processor.
+const suite = (env, files) =>
+    finished(
+        spawn(
+            process.execPath,
+            [
+                "--test",
+                "--test-timeout=30000",
+                `--test-concurrency=${availableParallelism()}`,
+                ...files,
+            ],
+            { env, stdio: ["ignore", "pipe", "pipe"] },
+        ),
+    );
 const packRoot = await mkdtemp(join(tmpdir(), "screen-pack-test-"));
-let result;
+const results = [];
 try {
     const galleryAssets = join(packRoot, "gallery");
     const gallery = spawnSync(
@@ -97,37 +126,38 @@ try {
             "--browse-assets",
             galleryAssets,
         ],
-        { cwd: new URL("../../../", import.meta.url), stdio: "inherit" },
+        { cwd: root, stdio: "inherit" },
     );
     if (gallery.error) throw gallery.error;
     if (gallery.status !== 0) throw new Error("Release gallery fixture failed");
-    result = spawnSync(
-        process.execPath,
-        [
-            "--test",
-            "--test-timeout=30000",
-            "--test-concurrency=2",
-            "tests/*.test.mjs",
-            "tests/captions/*.test.mjs",
-            "tests/vrm/*.test.mjs",
-            "tests/integration/**/*.test.mjs",
-            "tests/render-snapshots/*.test.mjs",
-        ],
-        {
-            encoding: "utf8",
-            env: {
-                ...process.env,
-                ...fixtures,
-                SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
-            },
-        },
-    );
+    const env = {
+        ...process.env,
+        ...fixtures,
+        SCREEN_PACK_GALLERY_FIXTURE: galleryAssets,
+    };
+    const page = suite(env, [
+        "tests/*.test.mjs",
+        "tests/groups/*.test.mjs",
+        "tests/captions/*.test.mjs",
+        "tests/vrm/*.test.mjs",
+        "tests/render-snapshots/*.test.mjs",
+    ]);
+    const built = await fixture;
+    if (built.error) throw built.error;
+    // The integration tests start the fixture binaries.
+    const integration =
+        built.status === 0
+            ? suite(env, ["tests/integration/**/*.test.mjs"])
+            : Promise.resolve({ status: built.status ?? 1, output: "" });
+    results.push(await page, await integration);
 } finally {
     await rm(packRoot, { recursive: true, force: true });
 }
-const transcript = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+const transcript = results.map(({ output }) => output).join("");
 process.stdout.write(transcript);
 await writeFile("test-results/summary.txt", transcript);
-if (result.error) throw result.error;
-if (result.status !== 0) process.exit(result.status ?? 1);
+for (const { error, status } of results) {
+    if (error) throw error;
+    if (status !== 0) process.exit(status ?? 1);
+}
 await import("./coverage.mjs");

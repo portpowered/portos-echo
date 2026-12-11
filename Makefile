@@ -79,18 +79,36 @@ test-unit-rust:
 test-alloc:
 	cargo nextest run --locked -p echo-bridge --test world_alloc_t3 $(ECHO_FEATURE_ARGS) --run-ignored only --config-file .github/nextest.toml --profile ci --success-output immediate
 
+# The Python suites are independent, so they run side by side, longest first; each one's
+# output is printed together when it ends.
+PYTHON_UNIT := companion-holds companion-masks screen-pack-css codex-release sim-host screenpacks-carry dots-faces companion-shown clips package-cache package-screen camera-t5
+.PHONY: $(addprefix test-python-,$(PYTHON_UNIT))
 test-unit-python:
-	python -m unittest discover -s crates/echo-lab/src/lab_run/sim/host_tests
-	python -m unittest discover -s crates/echo-lab/src/lab_run/device/clip_tests
-	python -B tests/test_companion_screen_pack.py CompanionMasks
+	$(MAKE) --no-print-directory -j$$(nproc) --output-sync=target $(addprefix test-python-,$(PYTHON_UNIT))
+
+test-python-companion-holds:
 	python -B tests/test_companion_holds.py
-	python -B tests/test_companion_shown.py
+test-python-companion-masks:
+	python -B tests/test_companion_screen_pack.py CompanionMasks
+test-python-screen-pack-css:
 	python -B tests/test_screen_pack_css.py
-	python -B tests/test_screenpacks_carry.py
-	python -B tests/test_dots_faces.py
+test-python-codex-release:
 	python -B -m unittest discover -v -s scripts -p test_codex_release.py
+test-python-sim-host:
+	python -m unittest discover -s crates/echo-lab/src/lab_run/sim/host_tests
+test-python-screenpacks-carry:
+	python -B tests/test_screenpacks_carry.py
+test-python-dots-faces:
+	python -B tests/test_dots_faces.py
+test-python-companion-shown:
+	python -B tests/test_companion_shown.py
+test-python-clips:
+	python -m unittest discover -s crates/echo-lab/src/lab_run/device/clip_tests
+test-python-package-cache:
 	python -B -m unittest discover -v -s scripts -p test_package_cache.py
+test-python-package-screen:
 	python -B -m unittest discover -v -s scripts -p test_package_screen.py
+test-python-camera-t5:
 	python -B -m unittest discover -v -s scripts/e2e -p test_camera_t5.py
 
 # The A2UI e2e tests reuse the page bundle, bridge and generated packs that `npm test` prepared.
@@ -122,7 +140,7 @@ e2e-a2ui:
 # The e2e tests alone, on a page bundle and bridge already built; the default pack is the shared
 # generated one (scripts/screen_fixture_packs.py).
 e2e-a2ui-tests:
-	packs=$$(python3 -B scripts/screen_fixture_packs.py) && cd web/screen && E2E_SCREEN_PACK="$$packs/0.3.0/default@0.3.0" node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
+	packs=$$(python3 -B scripts/screen_fixture_packs.py) && cd web/screen && E2E_SCREEN_PACK="$$packs/0.3.0/default@0.3.0" node --test --test-concurrency=$$(nproc) --test-timeout=120000 tests/e2e/*.test.mjs tests/e2e/catalog/*.test.mjs
 
 # CI runs the two halves as parallel jobs; `make test-sim` still runs both.
 test-sim: test-sim-suites test-sim-host

@@ -4,8 +4,8 @@
 // the surface closes. The page's clock is paused: time moves only here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { send } from "../packs/page.mjs";
-import { a2ui, open, until } from "./catalog.mjs";
+import { send } from "../packs/fixture.mjs";
+import { a2ui, open, until } from "./fixture.mjs";
 
 const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
 const note = {

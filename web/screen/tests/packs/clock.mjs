@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emit } from "../browser.mjs";
-import { packPage } from "./page.mjs";
+import { packPage } from "./fixture.mjs";
 
 const ready = '{"state":"ready","message":"Ready"}';
 const frame = (seq, state, hidden) =>

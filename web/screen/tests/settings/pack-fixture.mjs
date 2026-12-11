@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { settingsPage as basePage, response } from "./page.mjs";
+import { settingsPage as basePage, response } from "../support/settings.mjs";
 
 export async function settingsPage(t) {
     let page;

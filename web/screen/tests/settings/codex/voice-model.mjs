@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { response } from "../page.mjs";
-import { calls, open, section, v2Snapshot } from "../page-v2.mjs";
+import {
+    response,
+    calls,
+    open,
+    section,
+    v2Snapshot,
+} from "../../support/settings.mjs";
 
 const gptLive = {
     protocol: "live",
