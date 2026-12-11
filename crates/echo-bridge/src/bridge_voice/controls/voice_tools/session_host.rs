@@ -27,7 +27,7 @@ pub(super) fn local_catalog(
     reserved.extend(crate::bridge_connections::tools::NAMES);
     reserved.extend(crate::bridge_cloud::NAMES);
     reserved.extend(super::audio::NAMES);
-    reserved.push(cron::SET_TIMER);
+    reserved.extend(cron::NAMES);
     if local.iter().any(|spec| spec.name == READ_SKILL) {
         reserved.push(READ_SKILL);
     }
@@ -123,10 +123,10 @@ impl<H: ToolHost + Sync> ToolHost for Session<H> {
         self.host.list_tools().await
     }
     async fn call_tool(&self, name: &str, args: Value, key: &str) -> Result<ToolResult, ToolError> {
-        if name == cron::SET_TIMER
-            && let Some(timers) = &self.timers
+        if let Some(timers) = &self.timers
+            && let Some(result) = timers.runner_tool(name, &args)
         {
-            return timers.runner_timer(args);
+            return result;
         }
         if super::audio::NAMES.contains(&name)
             && let Some(audio) = &self.audio

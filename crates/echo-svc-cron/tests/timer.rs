@@ -1,5 +1,5 @@
-use echo_svc_cron::{Cron, CronError, Entry, Kind, Limits, Scope, Store, StoreError, WakeId};
-use jiff::Timestamp;
+use echo_svc_cron::{Cron, CronError, CronExpr, Entry, EntryEdit, Kind, Limits, Scope, Store, StoreError, WakeId};
+use jiff::{Timestamp, Zoned, tz::TimeZone};
 use std::{
     cell::{Cell, RefCell},
     time::Duration,
@@ -143,4 +143,119 @@ fn failed_write_preserves_accepted_arm_and_sequence() {
         cron.arm(entry(Kind::At(instant(2)), Scope::Durable), instant(0)),
         Ok(WakeId("w_2".into()))
     );
+}
+
+fn next(expr: &str, from: &str) -> String {
+    CronExpr::parse(expr)
+        .unwrap()
+        .next_after(from.parse::<Zoned>().unwrap())
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn cron_every_weekday_7am_london() {
+    assert_eq!(
+        next("0 7 * * 1-5", "2026-03-06T08:00:00+00:00[Europe/London]"),
+        "2026-03-09T07:00:00+00:00[Europe/London]"
+    );
+}
+
+#[test]
+fn cron_dst_gap_skips_to_next_valid() {
+    let midnight = "2026-03-08T00:00:00-05:00[America/New_York]";
+    for (expr, start, expected) in [
+        ("30 1 * * *", midnight, "2026-03-08T01:30:00-05:00[America/New_York]"),
+        (
+            "30 1 * * *",
+            "2026-03-08T01:31:00-05:00[America/New_York]",
+            "2026-03-09T01:30:00-04:00[America/New_York]",
+        ),
+        ("30 2 * * *", midnight, "2026-03-09T02:30:00-04:00[America/New_York]"),
+    ] {
+        assert_eq!(next(expr, start), expected);
+    }
+}
+
+#[test]
+fn cron_dst_repeat_fires_once() {
+    let zone = TimeZone::get("America/New_York").unwrap();
+    let store = Memory::default();
+    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let kind = Kind::Cron {
+        expr: CronExpr::parse("30 1 * * *").unwrap(),
+        tz: zone,
+        max_fires: None,
+        until: None,
+    };
+    let at = |time: &str| time.parse::<Timestamp>().unwrap();
+    let early = at("2026-11-01T05:30:00Z");
+    let late = at("2026-11-01T06:30:00Z");
+    let id = cron
+        .arm(entry(kind, Scope::Durable), at("2026-11-01T04:00:00Z"))
+        .unwrap();
+    assert_eq!(cron.next_due(), Some(early));
+    let due = cron.take_due(early).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].id.clone(), due[0].at), (id, early));
+    assert!(cron.take_due(late).unwrap().is_empty());
+    assert_eq!(cron.next_due(), Some(at("2026-11-02T06:30:00Z")));
+}
+
+#[test]
+fn cron_expr_rejects() {
+    for bad in ["0 0 0 * * *", "61 * * * *", "*/0 * * * *", "0 0 * * 6-2", "0 0 * * 1,"] {
+        assert!(matches!(CronExpr::parse(bad), Err(CronError::BadExpr(_))), "{bad}");
+    }
+    assert_eq!(
+        next(
+            "10,30-40/5 8 * JAN,MAR MON-FRI",
+            "2026-03-06T08:30:01+00:00[Europe/London]"
+        ),
+        "2026-03-06T08:35:00+00:00[Europe/London]"
+    );
+}
+
+#[test]
+fn recurring_schedule_respects_bounds_without_replaying_missed_matches() {
+    for (max_fires, until) in [(Some(2), None), (None, Some(instant(240)))] {
+        let store = Memory::default();
+        let mut cron = Cron::load(&store, Limits::default()).unwrap();
+        let kind = Kind::Cron {
+            expr: CronExpr::parse("* * * * *").unwrap(),
+            tz: TimeZone::UTC,
+            max_fires,
+            until,
+        };
+        let id = cron.arm(entry(kind, Scope::Durable), instant(0)).unwrap();
+        let due = cron.take_due(instant(195)).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!((&due[0].id, due[0].at), (&id, instant(60)));
+        assert_eq!(cron.next_due(), Some(instant(240)));
+        assert_eq!(cron.take_due(instant(240)).unwrap().len(), 1);
+        assert_eq!(cron.next_due(), None);
+        assert!(cron.take_due(instant(300)).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn failed_edit_and_cancel_keep_the_last_good_entry() {
+    let store = Memory::default();
+    let mut cron = Cron::load(&store, Limits::default()).unwrap();
+    let id = cron
+        .arm(entry(Kind::At(instant(60)), Scope::Durable), instant(0))
+        .unwrap();
+    let before = (&store).read().unwrap();
+    store.refused.set(true);
+    let edit = EntryEdit {
+        prompt: Some("Uncommitted prompt".into()),
+        label: None,
+        params: None,
+    };
+    assert_eq!(cron.update(&id, edit), Err(CronError::Store));
+    assert_eq!(cron.cancel(&id), Err(CronError::Store));
+    assert_eq!((&store).read().unwrap(), before);
+    assert_eq!(cron.next_due(), Some(instant(60)));
+    store.refused.set(false);
+    assert_eq!(cron.take_due(instant(60)).unwrap()[0].prompt, "Synthetic timer");
 }

@@ -349,7 +349,9 @@ impl Tools {
                 .flat_map(|_| crate::bridge_connections::tools::specs()),
         );
         local.extend(self.cloud.iter().flat_map(|_| crate::bridge_cloud::specs()));
-        local.extend(self.timers.as_ref().map(|_| cron::timer_spec()));
+        if self.timers.is_some() {
+            local.extend(cron::runner_specs());
+        }
         local_catalog(self.specs.clone().unwrap_or_default(), &self.allowed, local)
     }
 

@@ -270,7 +270,7 @@ impl Tools {
         if self.realtime
             && let Some(timers) = &self.timers
         {
-            tools.push(timers.client_tool());
+            tools.extend(timers.client_tools());
         }
         let Some(faces) = self.faces.clone().filter(|faces| faces.direct) else {
             return tools;

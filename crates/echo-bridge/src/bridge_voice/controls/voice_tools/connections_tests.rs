@@ -43,3 +43,20 @@ fn connection_tool_names_are_reserved() {
     collision.name = "connect.service".into();
     assert!(matches!(session_catalog(vec![collision], &[]), Err(Error::Input)));
 }
+
+#[test]
+fn wake_tool_names_and_aliases_are_reserved_even_when_disabled() {
+    let specs = cron::runner_specs();
+    assert_eq!(
+        specs.each_ref().map(|spec| spec.name.as_str()),
+        ["set_timer", "set_schedule", "update_wake", "list_wakes", "cancel_wake"]
+    );
+    for spec in specs {
+        assert_eq!(spec.input_schema["additionalProperties"], false);
+        for name in [spec.name.clone(), format!("{}.service", spec.name)] {
+            let mut collision = spec.clone();
+            collision.name = name;
+            assert!(matches!(session_catalog(vec![collision], &[]), Err(Error::Input)));
+        }
+    }
+}

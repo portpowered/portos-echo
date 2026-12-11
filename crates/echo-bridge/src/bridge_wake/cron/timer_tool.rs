@@ -1,5 +1,4 @@
 use super::{ArmedBy, Timers, local_time};
-use crate::bridge_codex::ClientTool;
 use echo_agent_api::{ToolError, ToolResult, ToolSpec};
 use echo_svc_cron::{Arm, CronError, Entry, Kind, Scope};
 use jiff::Timestamp;
@@ -7,11 +6,9 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-pub(crate) const SET_TIMER: &str = "set_timer";
-
-pub(crate) fn timer_spec() -> ToolSpec {
+pub(super) fn timer_spec() -> ToolSpec {
     ToolSpec {
-        name: SET_TIMER.into(),
+        name: "set_timer".into(),
         description: "Set a timer that wakes the Echo at a given time or after a duration.".into(),
         input_schema: json!({
             "type": "object", "additionalProperties": false, "required": ["label"],
@@ -29,33 +26,12 @@ pub(crate) fn timer_spec() -> ToolSpec {
 }
 
 impl Timers {
-    pub(crate) fn client_tool(&self) -> ClientTool {
-        let timers = self.clone();
-        ClientTool::new(timer_spec(), move |arguments: String| {
-            let timers = timers.clone();
-            async move {
-                let args = serde_json::from_str(&arguments).unwrap_or(Value::Null);
-                match timers.set_timer(args, ArmedBy::Voice) {
-                    Ok(result) => result.content.to_string(),
-                    Err(error) => json!(error.to_string()).to_string(),
-                }
-            }
-        })
-    }
-
-    pub(crate) fn runner_timer(&self, arguments: Value) -> Result<ToolResult, ToolError> {
-        self.set_timer(arguments, ArmedBy::Runner)
-    }
-
-    fn set_timer(&self, arguments: Value, by: ArmedBy) -> Result<ToolResult, ToolError> {
+    pub(super) fn set_timer(&self, arguments: Value, by: ArmedBy) -> Result<ToolResult, ToolError> {
         let Some(args) = serde_json::from_value::<TimerArgs>(arguments)
             .ok()
             .filter(TimerArgs::valid)
         else {
-            return Ok(refusal(
-                "bad_arguments",
-                "Give a label and either a time or a duration.",
-            ));
+            return Ok(refusal("bad_arguments", "Give either a time or a duration."));
         };
         let result = self.change(|cron, now| {
             let Some(at) = args.deadline(now) else {
@@ -77,7 +53,7 @@ impl Timers {
                 params: args.params,
                 label: Some(label.clone()),
             };
-            let id = cron.arm_with(entry, now, arm)?;
+            let (id, _) = cron.arm_with(entry, now, arm)?;
             let content = json!({
                 "id": id.0, "label": label, "due": local_time(at, &self.0.zone),
                 "in": spoken_duration(at.duration_since(now).unsigned_abs())
@@ -87,12 +63,7 @@ impl Timers {
                 is_error: false,
             })
         });
-        match result {
-            Ok(result) => Ok(result),
-            Err(CronError::InPast) => Ok(refusal("in_past", "That time has already passed.")),
-            Err(CronError::TooMany) => Ok(refusal("too_many", "There are already too many timers armed.")),
-            Err(_) => Err(ToolError::Server("The timer could not be saved.".into())),
-        }
+        super::management::tool_result(result)
     }
 }
 
@@ -114,10 +85,7 @@ struct TimerArgs {
 
 impl TimerArgs {
     fn valid(&self) -> bool {
-        (self.in_seconds.is_some() != self.at.is_some())
-            && self.params.as_ref().is_none_or(|params| {
-                !params.contains_key("fired") && serde_json::to_vec(params).is_ok_and(|bytes| bytes.len() <= 8192)
-            })
+        (self.in_seconds.is_some() != self.at.is_some()) && valid_params(self.params.as_ref())
     }
 
     fn deadline(&self, now: Timestamp) -> Option<Timestamp> {
@@ -129,11 +97,17 @@ impl TimerArgs {
     }
 }
 
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+pub(super) fn valid_params(params: Option<&Map<String, Value>>) -> bool {
+    params.is_none_or(|params| {
+        !params.contains_key("fired") && serde_json::to_vec(params).is_ok_and(|bytes| bytes.len() <= 8192)
+    })
+}
+
+pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
-fn absolute(at: &str) -> Option<Timestamp> {
+pub(super) fn absolute(at: &str) -> Option<Timestamp> {
     let bytes = at.as_bytes();
     // Jiff also accepts ISO forms without seconds and zone annotations.
     if bytes.len() < 20 || !matches!(bytes[10], b'T' | b't') || bytes[16] != b':' || at.contains(['[', ']']) {
@@ -142,14 +116,14 @@ fn absolute(at: &str) -> Option<Timestamp> {
     at.parse().ok()
 }
 
-fn refusal(code: &str, reason: &str) -> ToolResult {
+pub(super) fn refusal(code: &str, reason: &str) -> ToolResult {
     ToolResult {
         content: json!({"error":code,"reason":reason}),
         is_error: true,
     }
 }
 
-fn spoken_duration(duration: Duration) -> String {
+pub(super) fn spoken_duration(duration: Duration) -> String {
     let mut seconds = duration
         .as_secs()
         .saturating_add(u64::from(duration.subsec_nanos() != 0));

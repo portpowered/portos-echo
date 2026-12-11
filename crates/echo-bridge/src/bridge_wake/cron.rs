@@ -1,16 +1,17 @@
 //! The generation's timer owner. World decides when to wake it and authorizes
 //! each delivery, while the inbox owns live and idle admission.
+mod management;
 #[cfg(test)]
 mod tests;
 mod timer_tool;
 
-pub(crate) use timer_tool::{SET_TIMER, timer_spec};
+pub(crate) use management::{NAMES, runner_specs};
 
 use super::{Wake, WakeInbox, WakeMode, WakeOrigin};
 use crate::{bridge_endpoint::voice::Voice, bridge_trace::Trace, bridge_world::Controller};
 use echo_config::BridgeConfig;
 use echo_core_api::{TimersCommand, TimersEvent};
-use echo_svc_cron::{ArmedBy, Cron, CronError, Due, FileStore, Limits, Scope};
+use echo_svc_cron::{Cron, CronError, Due, FileStore, Limits, Scope};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use jiff::{Timestamp, tz::TimeZone};
 use std::{
@@ -79,7 +80,7 @@ impl Timers {
         operation: impl FnOnce(&mut Cron<FileStore>, Timestamp) -> Result<T, CronError>,
     ) -> Result<T, CronError> {
         let mut entries = self.0.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let cron = entries.as_mut().map_err(|error| *error)?;
+        let cron = entries.as_mut().map_err(|error| error.clone())?;
         let time = self.0.clock.map_or_else(crate::bridge_time::now, |(epoch, start)| {
             epoch.checked_add(start.elapsed()).unwrap_or(epoch)
         });
@@ -129,13 +130,15 @@ impl Timers {
         if command != Some(TimersCommand::DeliverWake { id: due.id.clone() }) {
             return None;
         }
-        let label = due.label.as_deref().unwrap_or_default();
-        let set = local_time(due.arm.at, &self.0.zone);
-        let text = format!("{}\n(set {set}, label {label})", due.prompt);
+        let origin = match due.kind {
+            "schedule" => WakeOrigin::Schedule,
+            "loop" => WakeOrigin::Loop,
+            _ => WakeOrigin::Timer,
+        };
         Some(Wake {
-            origin: WakeOrigin::Timer,
-            text,
-            params: due.params,
+            origin,
+            text: super::text::scheduled_text(&due, due.zone.as_ref().unwrap_or(&self.0.zone)),
+            params: super::text::wake_params(due.params, None),
             speak: due.arm.speak,
             mode: WakeMode::InjectOrStart,
             loop_id: due.loop_id,

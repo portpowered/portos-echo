@@ -1,9 +1,11 @@
 //! Timer entries and persistence. The owner supplies the wall clock at each operation.
+mod cron_expr;
 mod entry;
 mod store;
 
+pub use cron_expr::CronExpr;
 pub use echo_core_api::WakeId;
-pub use entry::{Arm, ArmedBy, Due, Entry, Kind, Scope, WatchSpec};
+pub use entry::{Arm, ArmedBy, Due, Entry, EntryEdit, EntryView, Kind, Scope, WatchSpec};
 pub use store::{FileStore, Store, StoreError};
 
 use entry::Armed;
@@ -28,11 +30,13 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CronError {
     TooMany,
     PeriodTooShort,
     InPast,
+    BadExpr(String),
+    BadZone,
     Unavailable,
     Store,
 }
@@ -77,11 +81,12 @@ impl<S: Store> Cron<S> {
                 speak: true,
             },
         )
+        .map(|(id, _)| id)
     }
 
     /// # Errors
     /// The scope is full, the deadline or period is invalid, or the store rejected the write.
-    pub fn arm_with(&mut self, entry: Entry, now: Timestamp, arm: Arm) -> Result<WakeId, CronError> {
+    pub fn arm_with(&mut self, entry: Entry, now: Timestamp, arm: Arm) -> Result<(WakeId, Timestamp), CronError> {
         let next = entry.kind.next_after(now, self.limits.min_period)?;
         let scope = entry.scope;
         let limit = match scope {
@@ -103,7 +108,46 @@ impl<S: Store> Cron<S> {
         let id = format!("w_{}", snapshot.next_id);
         snapshot.entries.insert(id.clone(), Armed { entry, arm, next });
         self.commit(snapshot, scope == Scope::Durable)?;
-        Ok(WakeId(id))
+        Ok((WakeId(id), next))
+    }
+
+    /// # Errors
+    /// A failed write preserves both the previous entry and its deadline.
+    pub fn update(&mut self, id: &WakeId, edit: EntryEdit) -> Result<bool, CronError> {
+        let mut snapshot = self.snapshot.clone();
+        let Some(armed) = snapshot.entries.get_mut(&id.0) else {
+            return Ok(false);
+        };
+        if let Some(prompt) = edit.prompt {
+            armed.entry.prompt = prompt;
+        }
+        if let Some(params) = edit.params {
+            armed.entry.params = Some(params);
+        }
+        if let Some(label) = edit.label {
+            armed.entry.label = Some(label);
+        }
+        let durable = armed.entry.scope == Scope::Durable;
+        self.commit(snapshot, durable)?;
+        Ok(true)
+    }
+
+    /// # Errors
+    /// A failed write leaves the entry armed.
+    pub fn cancel(&mut self, id: &WakeId) -> Result<bool, CronError> {
+        let mut snapshot = self.snapshot.clone();
+        let Some(armed) = snapshot.entries.remove(&id.0) else {
+            return Ok(false);
+        };
+        self.commit(snapshot, armed.entry.scope == Scope::Durable)?;
+        Ok(true)
+    }
+
+    #[must_use]
+    pub fn list(&self) -> Vec<EntryView> {
+        let mut entries: Vec<_> = self.snapshot.entries.iter().map(EntryView::from).collect();
+        entries.sort_by_key(|entry| entry.next);
+        entries
     }
 
     pub fn cancel_session(&mut self) -> u32 {
@@ -135,7 +179,7 @@ impl<S: Store> Cron<S> {
                 return true;
             }
             changed_durable |= armed.entry.scope == Scope::Durable;
-            due.push(Due::from_armed(WakeId(id.clone()), armed));
+            due.push(Due::from_armed(WakeId(id.clone()), armed, now));
             armed.advance(now)
         });
         due.sort_by_key(|due| due.at);
