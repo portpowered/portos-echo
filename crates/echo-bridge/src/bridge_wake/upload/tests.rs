@@ -14,6 +14,7 @@ use crate::{
     media::MediaFiles,
 };
 use axum::{body::Body, http::StatusCode};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use echo_codex::codex_protocol::{RequestId, ToolCall, ToolContent};
 use echo_config::BridgeConfig;
 use echo_delegation::codex_dispatch::Dispatcher;
@@ -322,13 +323,23 @@ async fn upload_file_transport_failures() {
 
 #[tokio::test]
 async fn trace_has_no_url() {
+    const LATE: &str = "R8fK";
+    const OFFSET: usize = 16 * 1024 - 2;
+    let mut fixture = vec![0xfa; OFFSET];
+    fixture[..BYTES.len()].copy_from_slice(BYTES);
+    fixture.extend_from_slice(LATE.as_bytes());
+    let encoded = STANDARD.encode(LATE);
+    let hex = hex::encode(LATE);
     let reflected = r#"{"path":"\/fixture-upload","query":"fixture-\u0071uery",
         "header":"fixture-\u0068eader","literal":"fixture-header","raw":"Z7mQ","encoded":"data:image/jpeg;base64,WjdtUQ==",
-        "hex":"5a376d51","bytes":[90, 55, 109, 81],"kept":"ok"}"#;
-    let peer = Peer::start(Reply::Complete(StatusCode::CREATED, Body::from(reflected), None)).await;
+        "hex":"5a376d51","bytes":[90, 55, 109, 81],"kept":"ok""#;
+    let late =
+        json!({"late":format!("echo: {LATE}"), "late_b64":encoded, "late_hex":hex, "late_array":LATE.as_bytes()});
+    let reflected = format!("{reflected},{}", &late.to_string()[1..]);
+    let mut peer = Peer::start(Reply::Complete(StatusCode::CREATED, Body::from(reflected), None)).await;
     let mut runner = Runner::new(Some(peer.ca.clone())).await;
     let photo = MediaFiles::new(runner.root.path())
-        .save_photo(BYTES, SystemTime::UNIX_EPOCH)
+        .save_photo(&fixture, SystemTime::UNIX_EPOCH)
         .unwrap();
     runner
         .receipts
@@ -350,35 +361,45 @@ async fn trace_has_no_url() {
     let body: Value = serde_json::from_str(answer["body"].as_str().unwrap()).unwrap();
     assert_eq!(
         body,
-        json!({"path":"", "query":"", "header":"", "literal":"", "raw":"", "encoded":"", "hex":"", "bytes":[], "kept":"ok"})
+        json!({"path":"", "query":"", "header":"", "literal":"", "raw":"", "encoded":"", "hex":"", "bytes":[],
+        "late":"", "late_b64":"", "late_hex":"", "late_array":[], "kept":"ok"})
     );
-    let trace = runner.raw_trace();
+    assert_eq!(
+        peer.requests
+            .try_recv()
+            .unwrap()
+            .body
+            .windows(fixture.len())
+            .filter(|part| *part == fixture.as_slice())
+            .count(),
+        1
+    );
     let basename = photo.file.file_name().unwrap().to_str().unwrap();
-    for marker in [
-        "/fixture-upload",
-        "fixture-query",
-        HEADER,
-        "Z7mQ",
-        "WjdtUQ",
-        "5a376d51",
-        basename,
-    ] {
+    assert_private_trace(&runner.raw_trace(), fixture.len(), &[basename, LATE, &encoded, &hex]);
+    output(&format!(
+        "media.uploaded=1 host=127.0.0.1 bytes={} status=201 native_content_free=true receipt_reflections=0 late_source_offset={OFFSET} body.kept=ok",
+        fixture.len()
+    ));
+}
+
+fn assert_private_trace(trace: &str, length: usize, markers: &[&str]) {
+    for marker in ["/fixture-upload", "fixture-query", HEADER, "Z7mQ", "WjdtUQ", "5a376d51"]
+        .into_iter()
+        .chain(markers.iter().copied())
+    {
         assert!(!trace.contains(marker));
     }
-    let uploads = rows(&trace, "media.uploaded");
+    let uploads = rows(trace, "media.uploaded");
     assert_eq!(uploads.len(), 1);
     assert_eq!(
         uploads[0],
-        json!({"event":"media.uploaded","host":"127.0.0.1","bytes":4,"status":201,
+        json!({"event":"media.uploaded","host":"127.0.0.1","bytes":length,"status":201,
         "elapsed_ms":uploads[0]["elapsed_ms"],"provider_auth_mode":"api_key"})
     );
-    let tools = rows(&trace, "delegation.tool");
+    let tools = rows(trace, "delegation.tool");
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "upload_file");
     assert_eq!(tools[0]["content_free"], true);
     assert!(tools[0].get("request").is_none());
     assert!(tools[0].get("response").is_none());
-    output(
-        "media.uploaded=1 host=127.0.0.1 bytes=4 status=201 native_content_free=true receipt_reflections=0 body.kept=ok",
-    );
 }

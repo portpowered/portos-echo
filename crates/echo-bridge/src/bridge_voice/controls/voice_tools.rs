@@ -409,15 +409,11 @@ pub(super) async fn open_portos(
 
 /// The operator CLI uses the same authored session, speaker and upload declarations.
 pub(super) fn session_catalog(specs: Vec<ToolSpec>, allowed: &[String]) -> Result<Catalog, Error> {
-    local_catalog(
-        specs,
-        allowed,
-        session_specs()
-            .into_iter()
-            .chain(audio::specs())
-            .chain([upload::spec()])
-            .collect(),
-    )
+    let local = session_specs()
+        .into_iter()
+        .chain(audio::specs())
+        .chain([upload::spec()]);
+    local_catalog(specs, allowed, local.collect())
 }
 
 pub(super) async fn conversation<L, R, W, P>(
