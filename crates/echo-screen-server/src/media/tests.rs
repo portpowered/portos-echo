@@ -1,6 +1,6 @@
 use super::{LatestFrame, MediaReader, Providers};
 use echo_contracts::secret::Secret;
-use reqwest::StatusCode;
+use reqwest::{StatusCode, Url};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -72,26 +72,27 @@ async fn route_needs_pairing_token() {
 }
 
 async fn denied(server: &crate::ScreenServer, client: &reqwest::Client, path: &str) {
-    let response = client
-        .get(format!("http://{}{path}", server.bound_addr))
-        .send()
-        .await
-        .unwrap();
+    let response = client.get(loopback_url(server, path)).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
     assert!(response.bytes().await.unwrap().is_empty());
+}
+
+fn loopback_url(server: &crate::ScreenServer, path: &str) -> Url {
+    let mut base = Url::parse("http://127.0.0.1").unwrap();
+    base.set_port(Some(server.bound_addr.port())).unwrap();
+    base.join(path).unwrap()
 }
 
 // T3: both admitted image formats have exact bodies and private cache policy.
 #[tokio::test]
 async fn route_serves_photo() {
     let (mut server, client, media, _states) = listener().await;
-    let base = format!("http://{}", server.bound_addr);
     for (path, mime, bytes) in [
         ("/media/photos/test.jpg", "image/jpeg", &[0xff, 0xd8, 0xff, 0xd9][..]),
         ("/media/images/test.png", "image/png", &b"synthetic PNG bytes"[..]),
     ] {
         let result = client
-            .get(format!("{base}{path}?token=synthetic-media-pair"))
+            .get(loopback_url(&server, &format!("{path}?token=synthetic-media-pair")))
             .send()
             .await
             .unwrap();
@@ -109,7 +110,7 @@ async fn route_serves_photo() {
         "/media/photos/%74est.jpg",
     ] {
         let result = client
-            .get(format!("{base}{path}?token=synthetic-media-pair"))
+            .get(loopback_url(&server, &format!("{path}?token=synthetic-media-pair")))
             .send()
             .await
             .unwrap();

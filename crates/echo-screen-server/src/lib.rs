@@ -91,6 +91,7 @@ pub struct PackInstallResult {
 
 impl ScreenServer {
     /// Install the runtime's read-only media providers once.
+    #[must_use]
     pub fn set_media(&self, providers: media::Providers) -> bool {
         self.media.set(providers).is_ok()
     }

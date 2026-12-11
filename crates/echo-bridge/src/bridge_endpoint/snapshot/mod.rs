@@ -19,6 +19,7 @@ use tokio::{
 };
 
 #[cfg(test)]
+#[path = "tests/media.rs"]
 mod media_tests;
 #[cfg(target_os = "android")]
 mod native;

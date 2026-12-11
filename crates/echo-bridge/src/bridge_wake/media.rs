@@ -1,7 +1,7 @@
 //! Private, read-only screen publication of committed local media.
 use rustix::{
     fd::OwnedFd,
-    fs::{self, AtFlags, CWD, Mode, OFlags},
+    fs::{self, AtFlags, CWD, FlockOperation, Mode, OFlags},
     io::Errno,
 };
 use std::{
@@ -108,17 +108,14 @@ impl MediaFiles {
 
     pub(crate) fn sweep(&self, now: Timestamp) -> SweepReport {
         let roots = DIRECTORIES.map(|dir| self.directory(dir, false).ok());
-        let mut files: Vec<_> = DIRECTORIES
-            .iter()
-            .zip(&roots)
-            .filter_map(|(name, root)| Some((*name, root.as_ref()?)))
-            .flat_map(|(name, root)| inventory(name, root))
-            .collect();
+        let mut files = Vec::new();
+        let mut report = SweepReport::default();
+        for (name, root) in DIRECTORIES.into_iter().zip(&roots) {
+            if let Some(root) = root {
+                inventory(name, root, &mut files, &mut report);
+            }
+        }
         files.sort_unstable_by(|a, b| (a.modified, a.dir, &a.name).cmp(&(b.modified, b.dir, &b.name)));
-        let mut report = SweepReport {
-            bytes: files.iter().fold(0u64, |total, file| total.saturating_add(file.bytes)),
-            ..SweepReport::default()
-        };
         for file in files {
             let expired = now.duration_since(file.modified).is_ok_and(|age| age > MAX_AGE);
             if (expired || report.bytes > CAPACITY) && fs::unlinkat(file.root, file.name, AtFlags::empty()).is_ok() {
@@ -213,6 +210,9 @@ struct Staged<'a> {
 
 impl<'a> Staged<'a> {
     fn new(dir: &'a OwnedFd) -> io::Result<Self> {
+        // Keep the sweep out until the staging name has its own lifetime lock.
+        let creation = fs::openat(dir, ".", DIRECTORY, Mode::empty())?;
+        fs::flock(&creation, FlockOperation::LockShared)?;
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let (name, file) = loop {
             let name = format!(
@@ -227,6 +227,7 @@ impl<'a> Staged<'a> {
             }
         };
         let staged = Self { dir, name, file };
+        fs::flock(&staged.file, FlockOperation::NonBlockingLockExclusive)?;
         fs::fchmod(&staged.file, PRIVATE_FILE)?;
         Ok(staged)
     }
@@ -255,23 +256,53 @@ struct Stored<'a> {
     bytes: u64,
 }
 
-fn inventory<'a>(dir: &'a str, root: &'a OwnedFd) -> impl Iterator<Item = Stored<'a>> {
-    fs::Dir::read_from(root).into_iter().flatten().filter_map(move |entry| {
-        let entry = entry.ok()?;
-        let name = entry.file_name().to_str().ok()?;
-        if !permitted(dir, name) {
-            return None;
+fn inventory<'a>(dir: &'a str, root: &'a OwnedFd, files: &mut Vec<Stored<'a>>, report: &mut SweepReport) {
+    // The directory lock also keeps a staging name from being reused during reclamation.
+    if fs::flock(root, FlockOperation::LockExclusive).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::Dir::read_from(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        let staged = staging_name(name);
+        if !staged && !permitted(dir, name) {
+            continue;
         }
-        let fd = fs::openat(root, name, READ, Mode::empty()).ok()?;
-        let metadata = regular(File::from(fd)).ok()?.metadata().ok()?;
-        Some(Stored {
-            dir,
-            root,
-            name: name.into(),
-            modified: metadata.modified().ok()?,
-            bytes: metadata.len(),
-        })
-    })
+        let Ok(file) = fs::openat(root, name, READ, Mode::empty()).map(File::from) else {
+            continue;
+        };
+        let Ok(metadata) = file.metadata() else { continue };
+        if !metadata.is_file() {
+            continue;
+        }
+        if staged {
+            // A writer holds this lock through publication and unlink. A process exit releases it.
+            if fs::flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok()
+                && fs::unlinkat(root, name, AtFlags::empty()).is_ok()
+            {
+                report.removed += 1;
+            }
+        } else if let Ok(modified) = metadata.modified() {
+            report.bytes = report.bytes.saturating_add(metadata.len());
+            files.push(Stored {
+                dir,
+                root,
+                name: name.into(),
+                modified,
+                bytes: metadata.len(),
+            });
+        }
+    }
+}
+
+fn staging_name(name: &str) -> bool {
+    name.strip_prefix(".media-")
+        .and_then(|suffix| suffix.split_once('-'))
+        .is_some_and(|(pid, sequence)| pid.parse::<u32>().is_ok() && sequence.parse::<u64>().is_ok())
 }
 
 #[cfg(test)]
