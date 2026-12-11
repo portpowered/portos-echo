@@ -252,7 +252,7 @@ impl TimerRetry {
             Box::pin(async { tokio::join!(Box::pin(work), remote) }),
         )
         .await
-        .unwrap_or_else(|_| panic!("timer attempt {attempt} at {due:?} stalled: {:?}", self.rows()));
+        .unwrap();
         assert_eq!(result, Err(crate::Error::Unavailable));
         let rows = self.rows();
         let failed = rows.iter().rfind(|row| row["event"] == "call.start_failed").unwrap();
