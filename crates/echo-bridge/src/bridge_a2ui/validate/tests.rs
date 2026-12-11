@@ -1,5 +1,5 @@
-//! A bound media URL is `https`, and a picture from a connection result in
-//! this runner turn is refused, literal or bound (MCP connections, Task 13).
+//! Bound media follows the literal URL rules. Images from connection results
+//! in this runner turn are refused, whether the URL is literal or bound.
 use super::super::{A2ui, tools};
 use super::CONNECTOR_IMAGE;
 use crate::bridge_trace::Trace;
@@ -93,7 +93,7 @@ fn refused(content: &Value, code: &str) {
 }
 
 #[tokio::test]
-async fn bound_image_url_must_be_https() {
+async fn bound_media_rejects_plain_http_and_accepts_local_images() {
     let world = world().await;
     let bound = json!({"@path":"/picture/url"});
     let (content, failed) = world
@@ -124,6 +124,14 @@ async fn bound_image_url_must_be_https() {
     assert!(failed);
     refused(&content, "url");
     assert_eq!(world.shown().await["createSurface"]["dataModel"]["picture"]["url"], OWN);
+    let local = "/media/images/fixture.png";
+    let update = json!([{"version":"1.0","updateDataModel":{"surfaceId":"d","path":"/picture/url","value":local}}]);
+    let (_, failed) = world.render(update).await;
+    assert!(!failed);
+    assert_eq!(
+        world.shown().await["createSurface"]["dataModel"]["picture"]["url"],
+        local
+    );
 }
 
 #[tokio::test]
