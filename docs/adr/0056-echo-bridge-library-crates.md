@@ -33,6 +33,12 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
 - **The order.** First the binary's own roles, which use the library only in two places: `boot`, `install`,
   `exec` and the embedded screen APK move to `echo-bridge-install`. Then the core types and the layers above them,
   each within the cap.
+- **The bottom layer, `echo-bridge-core`.** The `Error` type, the time the models are told (`bridge_time::now`, its
+  measured anchor and the simulation time), the UTC timestamp format, the health listener, owner-only file creation,
+  Wi-Fi setup and local media move to `echo-bridge-core`. The health listener reads the MCP grant through the
+  `McpGrant` trait, which the bridge's grant service implements. The trace, the SNTP measurement that reports to it
+  and the Codex Cloud tools stay in `echo-bridge` for now: the trace owns the session World
+  (`bridge_world::Controller`), which sits above this layer.
 
 ## Consequences
 
@@ -40,8 +46,11 @@ The owner's standing rule is one `echo-bridge` binary, with no separate binaries
 - `echo-bridge-install`'s one dev-dependency on `echo-bridge` (a migration test that reads the boot repair) means
   a bridge change still rebuilds install's test target. Moving `bridge_state` below it removes that.
 - `targeted.yml` runs the native install transaction tests from `echo-bridge-install`'s lib test target.
+- `echo-bridge-core`'s `fake` feature gives `echo-bridge`'s tests the offline health listener. The bridge's own
+  tests of its kill marker and trace file modes stay in `echo-bridge`, beside the code they cover.
 
 ## Packages covered
 
 - `echo-bridge`
+- `echo-bridge-core`
 - `echo-bridge-install`

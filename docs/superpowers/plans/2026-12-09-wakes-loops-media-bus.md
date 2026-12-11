@@ -783,7 +783,7 @@ delivery must:
 
 - Create:
   - `crates/echo-screen-server/src/media/mod.rs` and `tests.rs` (the routes);
-  - `crates/echo-bridge/src/bridge_wake/media.rs` (the store: save, sweep, resolve).
+  - `crates/echo-bridge-core/src/media.rs` (the store: save, sweep, resolve).
 - Modify:
   - `crates/echo-screen-server/src/screen_http.rs` (two routes in `router`, behind the pairing-token admission);
   - `crates/echo-bridge/src/bridge_endpoint/snapshot/own.rs` (save the frame and add `path` to the result).

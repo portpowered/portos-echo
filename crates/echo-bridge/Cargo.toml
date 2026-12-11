@@ -14,6 +14,7 @@ codex-embed = ["echo-codex-embed/embedded"]
 
 [dependencies]
 echo-boot = { version = "0.1.0", path = "../echo-boot" }
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core" }
 echo-bridge-install = { version = "0.1.0", path = "../echo-bridge-install" }
 echo-core-api = { version = "0.1.0", path = "../echo-core-api" }
 echo-sub-call = { version = "0.1.0", path = "../echo-sub-call" }
@@ -75,6 +76,7 @@ tempfile = "3"
 
 [dev-dependencies]
 allocation-counter = "0.8"
+echo-bridge-core = { version = "0.1.0", path = "../echo-bridge-core", features = ["fake"] }
 hmac = "0.13"
 echo-lab = { version = "0.1.0", path = "../echo-lab" }
 p256 = { version = "0.14", features = ["ecdsa"] }
