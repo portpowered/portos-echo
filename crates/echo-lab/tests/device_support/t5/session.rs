@@ -113,34 +113,43 @@ fn session_command(session: &Session, id: &str) -> Command {
     command
 }
 
+// Each authored session waits out the bridge's real 3 s listen window on the wire clock,
+// so every journey is its own test and nextest runs them side by side.
 #[test]
 fn t3_device_t5_listen_sessions_execute_authored_speech_with_one_wire_run() {
-    for (id, replies) in [("session-two-turns", 2), ("session-idle-timeout", 1)] {
-        let (session, peer) = prepare_session(replies, json!({}));
-        let original = fs::read(session.0.join("bridge.toml")).unwrap();
-        let output = session_command(&session, id).output().unwrap();
-        peer.join().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(session.report()["result"], "pass");
-        assert_eq!(session.report()["checks"]["device_session"], true);
-        assert_wake_attempts(&session.report(), replies);
-        assert_eq!(fs::read(session.0.join("bridge.toml")).unwrap(), original);
-        let rows = observations(&session);
-        let timing = rows.iter().find(|row| row["event"] == "device.session_timing").unwrap();
-        assert_eq!(timing["replies"], replies);
-        assert_eq!(timing["session_listen_seconds"], 3);
-        assert!(timing["idle_offset_us"].as_u64().unwrap() <= 100_000);
-        assert_eq!(rows.iter().filter(|row| row["kind"] == "run-pipeline").count(), 1);
-        assert_plays(&session, replies);
-        assert_eq!(session.operations().iter().filter(|op| *op == "release").count(), 1);
-        assert!(!session.operations().iter().any(|op| op == "record"));
-        assert!(!session.0.join("artifacts/configured.private").exists());
-    }
+    authored_session("session-two-turns", 2);
+}
+
+#[test]
+fn t3_device_t5_listen_session_idle_timeout_executes_authored_speech_with_one_wire_run() {
+    authored_session("session-idle-timeout", 1);
+}
+
+fn authored_session(id: &str, replies: u64) {
+    let (session, peer) = prepare_session(replies, json!({}));
+    let original = fs::read(session.0.join("bridge.toml")).unwrap();
+    let output = session_command(&session, id).output().unwrap();
+    peer.join().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(session.report()["result"], "pass");
+    assert_eq!(session.report()["checks"]["device_session"], true);
+    assert_wake_attempts(&session.report(), replies);
+    assert_eq!(fs::read(session.0.join("bridge.toml")).unwrap(), original);
+    let rows = observations(&session);
+    let timing = rows.iter().find(|row| row["event"] == "device.session_timing").unwrap();
+    assert_eq!(timing["replies"], replies);
+    assert_eq!(timing["session_listen_seconds"], 3);
+    assert!(timing["idle_offset_us"].as_u64().unwrap() <= 100_000);
+    assert_eq!(rows.iter().filter(|row| row["kind"] == "run-pipeline").count(), 1);
+    assert_plays(&session, replies);
+    assert_eq!(session.operations().iter().filter(|op| *op == "release").count(), 1);
+    assert!(!session.operations().iter().any(|op| op == "record"));
+    assert!(!session.0.join("artifacts/configured.private").exists());
 }
 
 fn assert_wake_attempts(report: &Value, replies: u64) {
@@ -183,24 +192,33 @@ fn assert_plays(session: &Session, replies: u64) {
 }
 
 #[test]
-fn t3_device_t5_listen_sessions_missing_end_and_late_error_revoke_success() {
-    for (fixture, error) in [
-        (
-            json!({"missing_end":true}),
-            "device: unmet prerequisite: one complete wire session identity",
-        ),
-        (json!({"late_error":true}), "device: bridge errors observed"),
-        (
-            json!({"idle_ms":3105}),
-            "device: session idle expected 3000 ms +/-100 ms",
-        ),
-    ] {
-        let (session, peer) = prepare_session(1, fixture);
-        let output = session_command(&session, "session-idle-timeout").output().unwrap();
-        peer.join().unwrap();
-        failed(&output, error);
-        assert_eq!(session.report()["result"], "fail");
-        assert_eq!(session.operations().iter().filter(|op| *op == "release").count(), 1);
-        assert!(!session.0.join("artifacts/configured.private").exists());
-    }
+fn t3_device_t5_listen_session_missing_end_revokes_success() {
+    // No hassmic-end ever arrives, so the bridge's listen window has nothing to time.
+    revoked(
+        json!({"missing_end":true,"idle_ms":0}),
+        "device: unmet prerequisite: one complete wire session identity",
+    );
+}
+
+#[test]
+fn t3_device_t5_listen_session_late_error_revokes_success() {
+    revoked(json!({"late_error":true}), "device: bridge errors observed");
+}
+
+#[test]
+fn t3_device_t5_listen_session_idle_off_budget_revokes_success() {
+    revoked(
+        json!({"idle_ms":3105}),
+        "device: session idle expected 3000 ms +/-100 ms",
+    );
+}
+
+fn revoked(fixture: Value, error: &str) {
+    let (session, peer) = prepare_session(1, fixture);
+    let output = session_command(&session, "session-idle-timeout").output().unwrap();
+    peer.join().unwrap();
+    failed(&output, error);
+    assert_eq!(session.report()["result"], "fail");
+    assert_eq!(session.operations().iter().filter(|op| *op == "release").count(), 1);
+    assert!(!session.0.join("artifacts/configured.private").exists());
 }
