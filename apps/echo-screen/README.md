@@ -76,5 +76,6 @@ the real installer with isolated per-case PATH, APK, fixture and argv ledger.
 These controlled CLI tests never execute an installed adb or contact hardware.
 `make check-echo-screen` builds the APK, runs the JVM, URL and installer tests,
 then inspects the prebuilt package with aapt2, zipalign and apksigner. The
-existing unconditional `build-host` CI job runs this same target; missing SDK
+unconditional `build-host` CI job runs `make check-echo-screen-apk`, the same
+target without the URL tests, which `test-unit-rust` runs; missing SDK
 inputs fail rather than installing packages or skipping checks.
