@@ -116,3 +116,24 @@ async fn media_tick_sweeps_at_each_minute() {
     }
     assert_eq!(store.read("/media/images/second.png"), None);
 }
+
+#[test]
+fn sweep_reclaims_abandoned_media_but_preserves_active_write() {
+    let home = tempfile::tempdir().unwrap();
+    let store = MediaFiles::new(home.path());
+    let now = SystemTime::UNIX_EPOCH + MAX_AGE;
+    let photo = file(&store, "photos", ".media-0-0", CAPACITY, now);
+    let image = file(&store, "images", ".media-0-1", 1, now);
+    let retained = store.save_photo(b"keep", now).unwrap();
+    let dir = store.directory("photos", false).unwrap();
+    let mut active = Staged::new(&dir).unwrap();
+    active.file.write_all(b"new").unwrap();
+
+    assert_eq!(store.sweep(now), SweepReport { removed: 2, bytes: 4 });
+    assert!(!photo.exists());
+    assert!(!image.exists());
+    assert_eq!(store.read(&retained.url).as_deref(), Some(&b"keep"[..]));
+    active.commit("new.jpg").unwrap();
+    drop(active);
+    assert_eq!(store.read("/media/photos/new.jpg").as_deref(), Some(&b"new"[..]));
+}
