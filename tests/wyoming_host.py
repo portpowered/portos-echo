@@ -6,12 +6,10 @@ Only fixed status lines cross stdout. Temporary synthetic audio is deleted.
 import contextlib
 from concurrent.futures import Future
 import ctypes
-import hashlib
 import json
 import os
 from pathlib import Path
 import select
-import shutil
 import signal
 import socket
 import subprocess
@@ -23,7 +21,7 @@ import time
 import weakref
 
 ROOT = Path(__file__).resolve().parents[1]
-# A fork must not inherit another start's writable executable descriptor.
+# Forks run one at a time: no child holds another start's descriptors at exec.
 # Release before readiness: independent children still start concurrently.
 LAUNCH_GUARD = threading.Lock()
 TAIL = 8192
@@ -260,7 +258,7 @@ class Host:
                     self.launch(
                         [str(binary), "-P", "wyoming", "-D", "-p", str(self.port),
                          "-n", "Wyoming Test", *failure],
-                        cwd=binary.parent, env=env, stdout=subprocess.DEVNULL,
+                        cwd=self.staged.name, env=env, stdout=subprocess.DEVNULL,
                         stderr=subprocess.PIPE, start_new_session=True,
                         preexec_fn=parent_death_guard())
                 self.logged(b"wyoming on ")
@@ -297,20 +295,18 @@ class Host:
             raise
 
     def stage(self):
+        # Runs in place: a copy of the 377 MiB debug host per start, read twice
+        # to hash, cost seconds on a busy runner inside the startup deadline.
         pinned = Path(subprocess.check_output(
             ["sh", str(ROOT / "scripts/hassmic-host.sh"), "path"], text=True,
             timeout=max(0, self.deadline - time.monotonic())).strip())
-        # /tmp is Linux storage under WSL even when TMPDIR points at Windows.
-        self.staged = tempfile.TemporaryDirectory(prefix="hassmic-exec-", dir="/tmp")
-        folder = Path(self.staged.name).resolve()
-        if folder == Path('/mnt') or Path('/mnt') in folder.parents:
+        resolved = pinned.resolve()
+        if resolved == Path('/mnt') or Path('/mnt') in resolved.parents:
             raise self.failure("stage-requires-linux-storage")
-        binary = folder / "hassmic-host"
-        shutil.copy2(pinned, binary)
-        with binary.open('rb') as staged, pinned.open('rb') as original:
-            if hashlib.file_digest(staged, 'sha256').digest() != hashlib.file_digest(original, 'sha256').digest():
-                raise self.failure("stage-hash-mismatch")
-        return binary
+        # The private working folder; /tmp is Linux storage under WSL even
+        # when TMPDIR points at Windows.
+        self.staged = tempfile.TemporaryDirectory(prefix="hassmic-exec-", dir="/tmp")
+        return pinned
 
     def unstage(self):
         staged = getattr(self, 'staged', None)

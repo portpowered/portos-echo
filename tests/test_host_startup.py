@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from unittest import mock
 
@@ -46,7 +47,16 @@ def component(kind):
     host.observed = collections.deque(maxlen=8192)
     host.deadline = 20
     host.reservation = mock.Mock()
+    host.staged = None
     return host
+
+
+def unopened_stage(host):
+    """Stage double: a pin path and a private working folder, neither opened."""
+    def stage():
+        host.staged = types.SimpleNamespace(name='unopened-synthetic-stage')
+        return Path('host')
+    return stage
 
 
 class Readiness(unittest.TestCase):
@@ -132,7 +142,7 @@ class Readiness(unittest.TestCase):
             host.proc = proc
             return proc
 
-        with mock.patch.object(host, 'stage', return_value=Path('host')), \
+        with mock.patch.object(host, 'stage', side_effect=unopened_stage(host)), \
                 mock.patch('wyoming_host.subprocess.Popen', side_effect=launch), \
                 mock.patch.object(host, 'logged', side_effect=original), \
                 mock.patch.object(host, 'stop', side_effect=PermissionError):
@@ -146,7 +156,7 @@ class Readiness(unittest.TestCase):
         host.proc = None
         host.folder = Path('unopened-synthetic-folder')
         host.port = 123
-        with mock.patch.object(host, 'stage', return_value=Path('host')), \
+        with mock.patch.object(host, 'stage', side_effect=unopened_stage(host)), \
                 mock.patch('wyoming_host.subprocess.Popen',
                            side_effect=OSError(26, 'secret canary', '/tmp/canary')), \
                 mock.patch.object(host, 'stop') as stop:
@@ -300,70 +310,56 @@ with tempfile.TemporaryDirectory(prefix='endpoint-peer-') as folder:
         with socket.create_connection(('127.0.0.1', host.port), timeout=2) as conn:
             self.assertEqual(wyoming_host.describe(conn)['satellite']['name'], 'Wyoming Test')
 
-    def test_copy_and_fork_cannot_overlap_writable_executable(self):
-        # Rendezvous, not load/timing: a sibling fork inherits A's open writer.
-        # That child stays alive until A's exec result, deterministically causing
-        # ETXTBSY on original Host.start. The guard prevents that inheritance.
+    def test_concurrent_starts_run_pin_in_place_beside_a_live_fork(self):
+        # A fork alive across another start's exec once made ETXTBSY possible on
+        # a per-start copy. The pin now runs in place and nothing opens it to
+        # write; the fork, taken inside the first start's stage, outlives its exec.
+        pinned = Path(subprocess.check_output(
+            ['sh', str(ROOT / 'scripts/hassmic-host.sh'), 'path'], text=True).strip()).resolve()
         for kind in KINDS:
             with self.subTest(kind=kind.__name__):
                 first, sibling = self.host(kind), self.host(kind)
-                writer_open, second_attempt = threading.Event(), threading.Event()
                 release_read, release_write = os.pipe()
                 children = []
-                original_stage, original_copy = Host.stage, wyoming_host.shutil.copy2
-                lock = threading.Lock()
-
-                class Rendezvous:
-                    def __enter__(guard):
-                        if threading.current_thread().name == 'sibling-start':
-                            second_attempt.set()
-                        self.assertTrue(lock.acquire(timeout=5))
-
-                    def __exit__(guard, *exc):
-                        lock.release()
-
-                def copy(source, destination):
-                    result = original_copy(source, destination)
-                    if threading.current_thread().name == 'first-start':
-                        with open(destination, 'ab'):
-                            writer_open.set()
-                            self.assertTrue(second_attempt.wait(5))
-                    return result
+                original_stage = Host.stage
 
                 def stage(host):
-                    if host is sibling:
+                    binary = original_stage(host)
+                    if host is first:
                         pid = os.fork()
                         if pid == 0:
                             os.close(release_write)
                             os.read(release_read, 1)
                             os._exit(0)
                         children.append(pid)
-                        second_attempt.set()
-                    return original_stage(host)
-
-                def start(host, name):
-                    threading.current_thread().name = name
-                    host.start()
-                    self.describe(host)
+                    return binary
 
                 try:
-                    with mock.patch.object(wyoming_host, 'LAUNCH_GUARD', Rendezvous(), create=True), \
-                            mock.patch.object(Host, 'stage', stage), \
-                            mock.patch('wyoming_host.shutil.copy2', side_effect=copy), \
+                    with mock.patch.object(Host, 'stage', stage), \
                             concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                        a = pool.submit(start, first, 'first-start')
-                        self.assertTrue(writer_open.wait(5))
-                        b = pool.submit(start, sibling, 'sibling-start')
+                        futures = [pool.submit(host.start) for host in (first, sibling)]
                         failures = []
-                        for future in (a, b):
+                        for future in futures:
                             try:
                                 future.result(timeout=20)
                             except Exception as error:
                                 failures.append(error)
                         self.assertEqual(failures, [], [str(error) for error in failures])
                     self.assertEqual(len(children), 1)
-                    self.assertIsNone(sibling.proc.poll())
+                    folders = []
+                    for host in (first, sibling):
+                        self.assertIsNone(host.proc.poll())
+                        self.assertEqual(Path(f'/proc/{host.proc.pid}/exe').resolve(), pinned)
+                        folder = Path(f'/proc/{host.proc.pid}/cwd').resolve()
+                        self.assertEqual(folder, Path(host.staged.name).resolve())
+                        self.assertEqual(folder.parent, Path('/tmp'))
+                        self.assertTrue(folder.name.startswith('hassmic-exec-'))
+                        self.describe(host)
+                        folders.append(folder)
+                    self.assertNotEqual(folders[0], folders[1])
                     first.stop()
+                    self.assertFalse(folders[0].exists())
+                    self.assertTrue(folders[1].exists())
                     self.describe(sibling)
                 finally:
                     os.close(release_write)
@@ -382,7 +378,7 @@ with tempfile.TemporaryDirectory(prefix='endpoint-peer-') as folder:
                     def launch(args, **kwargs):
                         if args[-1] == 'path':
                             return real_launch(args, **kwargs)
-                        staged.append(Path(args[0]).parent)
+                        staged.append(Path(kwargs['cwd']))
                         script = ('import os; os.write(2, b"synthetic startup rejected\\n"); '
                                   'os._exit(7)' if mode == 'exit' else
                                   'import os; os.close(2); os.read(0, 1)')
@@ -427,7 +423,7 @@ children, stages = [], []
 def launch(args, **kwargs):
     if args[-1] == 'path':
         return original(args, **kwargs)
-    stages.append(Path(args[0]).parent)
+    stages.append(Path(kwargs['cwd']))
     proc = original([sys.executable, '-c',
         'import os; os.write(2, b"synthetic startup rejected\\n"); os._exit(7)'], **kwargs)
     children.append(proc)
