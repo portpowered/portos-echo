@@ -212,14 +212,14 @@ fn verify(trace: &Trace, snapshot: &Value, observed: &Value, artifacts: &mut Art
     {
         return Err("presence: wrong method, call order, session identity, or delivery".into());
     }
-    let facts = startup_facts(observed)?;
+    startup_facts(observed)?;
     artifacts.event(
         "sim.parked_presence_watch",
         None,
         Some(
             &json!({
                 "calls":2,"parked_ms":PARK_MS,"method":"motion","delivered_via":"start",
-                "same_session":true,"wake_deliveries":1,"parked_audio":0,"parked_images":0,"facts":facts
+                "same_session":true,"wake_deliveries":1,"parked_audio":0,"parked_images":0,"presence_facts_checked":true
             })
             .to_string(),
         ),
@@ -228,7 +228,7 @@ fn verify(trace: &Trace, snapshot: &Value, observed: &Value, artifacts: &mut Art
     Ok(())
 }
 
-fn startup_facts(observed: &Value) -> Result<Value, String> {
+fn startup_facts(observed: &Value) -> Result<(), String> {
     let item = observed["realtime_inputs"]
         .as_array()
         .filter(|items| items.len() == 1)
@@ -247,7 +247,25 @@ fn startup_facts(observed: &Value) -> Result<Value, String> {
         || presence["absent_seconds"].as_u64().is_none_or(|seconds| seconds < 40)
         || presence.get("people") != Some(&Value::Null)
     {
-        return Err(format!("presence: wrong startup item or motion facts {facts}"));
+        return Err("presence: wrong startup item or motion facts".into());
     }
-    Ok(facts)
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presence_facts_failure_is_private() {
+        let facts = json!({"fired":{"presence":{
+            "state":"fixture-invalid","method":"motion","absent_seconds":40,"people":null
+        }}});
+        let observed = json!({"realtime_inputs":[format!("[Wake w_1 · watch \"{LABEL}\" · fired fixture]\n{PROMPT}\n```json\n{facts}\n```")]});
+        let error = startup_facts(&observed).unwrap_err();
+        assert!(
+            error == "presence: wrong startup item or motion facts",
+            "unexpected presence diagnostic"
+        );
+    }
 }

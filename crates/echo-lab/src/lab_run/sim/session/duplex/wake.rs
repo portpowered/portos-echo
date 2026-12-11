@@ -14,6 +14,7 @@ use tokio::time::{Instant, timeout};
 pub const ID: &str = "wake-remote-idle";
 pub(super) const TEXT: &str = "Wake marker";
 pub(super) const CONTEXT: &str = "context-only-fixture";
+pub(super) const REPLY: &str = "Wake marker received.";
 pub(super) const PHASE_CEILING: Duration = Duration::from_secs(15);
 
 pub struct RemoteWake<'a> {
@@ -244,9 +245,12 @@ fn verify(
     {
         return Err("wake: fixture input leaked into the spoken response or trace".into());
     }
+    if transcript != REPLY {
+        return Err("wake: recorded reply did not match".into());
+    }
     let evidence = json!({"delivery":"STARTED", "state":"THINKING",
         "session_id":session,"run_id":"run-1","starts":1,"provider_wake_items":1,"agent_inputs":1,
-        "reply_played":1,"transcript":transcript,"audible_samples":stream["audible_samples"],
+        "reply_played":1,"reply_text_matched":true,"audible_samples":stream["audible_samples"],
         "exact_provider_context":true,"context_in_transcript_or_trace":false});
     artifacts.event("sim.remote_wake", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("remote_wake".into(), true);

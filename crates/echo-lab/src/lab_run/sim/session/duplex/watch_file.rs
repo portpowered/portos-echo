@@ -168,8 +168,12 @@ fn configure(root: &Path, home: &Path, listen: SocketAddr) -> Result<(), String>
     let path = root.join("configured.private/bridge.toml");
     let text = fs::read_to_string(&path).map_err(|_| "file watch: missing fixture config")?;
     let text = text
+        .replace("[trace]\npayloads = true\n", "[trace]\npayloads = false\n")
         .replace("[live]\n", "[live]\nprotocol = \"realtime\"\n")
         .replace("delegate_model = 'gpt-5.4'", "delegate_model = 'gpt-6.1-sol'");
+    if !text.contains("[trace]\npayloads = false\n") {
+        return Err("file watch: missing fixture trace payload opt-out".into());
+    }
     fs::write(path, format!("{text}\n[codex.exec]\nlisten = '{listen}'\ntoken_file = '{}'\nworkspace = '{}'\n\n[home]\ndir = '{}'\nagent_tools = false\n",
         home.join("exec-token.txt").display(), home.join("workspace").display(), home.display(),
     )).map_err(|_| "file watch: cannot configure the exec role".into())
@@ -303,7 +307,7 @@ fn verify_park(observed: &Value, snapshot: &Value, trace: &Trace, artifacts: &mu
         return Err("file park: wrong startup text, private parameters or speech intent".into());
     }
     let evidence = json!({"calls":snapshot["calls"],"parked":1,"watches":1,"unparked_by":"wake","delivered_via":"start",
-        "same_session":true,"park_run":park["run_id"],"resume_run":resume["run_id"],"params":expected});
+        "same_session":true,"park_run":park["run_id"],"resume_run":resume["run_id"],"exact_provider_params":true});
     artifacts.event("sim.parked_file_watch", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("parked_file_watch".into(), true);
     Ok(())
@@ -367,7 +371,7 @@ fn verify(
         ));
     }
     let evidence = json!({"run_id":"run-1","armed":armed,"fired":fired,"delivered":delivered,
-        "items":items.len(),"speech_requests":0,"params":expected,"marker":MARKER});
+        "items":items.len(),"speech_requests":0,"exact_provider_params":true,"marker_matched":true});
     artifacts.event("sim.file_watch", None, Some(&evidence.to_string()))?;
     artifacts.checks.insert("file_watch".into(), true);
     Ok(())

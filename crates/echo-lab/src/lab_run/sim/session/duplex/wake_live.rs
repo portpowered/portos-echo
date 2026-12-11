@@ -221,7 +221,8 @@ async fn finish(
     verify(&provider, &trace, &wire, &transcript)?;
     let proof = json!({"delivery":"DELIVERED","state":"LISTENING","same_session":true,
         "run_id":"run-1","starts":1,"wake_items_before_played":0,"provider_wake_items":1,
-        "speakable_requests":1,"reply_played":2,"reply_cut":0,"transcript":transcript});
+        "speakable_requests":1,"reply_played":2,"reply_cut":0,"reply_text_matched":true,
+        "exact_provider_context":true});
     artifacts.event("sim.remote_live_wake", None, Some(&proof.to_string()))?;
     artifacts.checks.insert("remote_live_wake".into(), true);
     Ok((trace, transcript))
@@ -277,6 +278,9 @@ fn verify(provider: &Value, trace: &Trace, wire: &Value, transcript: &str) -> Re
         })
     {
         return Err("live wake: private wake content reached speech or trace".into());
+    }
+    if transcript != wake::REPLY {
+        return Err("live wake: recorded reply did not match".into());
     }
     Ok(())
 }
