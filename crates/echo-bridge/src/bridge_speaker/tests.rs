@@ -47,10 +47,18 @@ fn decode_refuses_oversize() {
         decode(&vec![0; 11 * 1024 * 1024], DURATION).err(),
         Some(ClipError::TooLarge)
     );
-    let long = super::alarm::wav(&vec![0; 601 * 8000], 8000);
+    // The header's frame count refuses a clip one second over the ten-minute cap.
+    assert_eq!(DURATION, std::time::Duration::from_secs(600));
+    let long = super::alarm::wav(&vec![0; 601 * 1000], 1000);
     assert_eq!(decode(&long, DURATION).err(), Some(ClipError::TooLong));
-    let exact = super::alarm::wav(&vec![0; 600 * 8000], 8000);
-    assert_eq!(decode(&exact, DURATION).unwrap().pcm.len(), 600 * 24_000);
+    // The same boundary under a 30 s cap: a clip of exactly the cap decodes whole,
+    // one sample more is refused. Like a ten-minute clip, its resampling phase
+    // (input samples times 24 kHz) passes 32 bits.
+    let cap = std::time::Duration::from_secs(30);
+    let exact = super::alarm::wav(&vec![0; 30 * 8000], 8000);
+    assert_eq!(decode(&exact, cap).unwrap().pcm.len(), 30 * 24_000);
+    let over = super::alarm::wav(&vec![0; 30 * 8000 + 1], 8000);
+    assert_eq!(decode(&over, cap).err(), Some(ClipError::TooLong));
 }
 
 #[test]
