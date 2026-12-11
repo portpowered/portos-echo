@@ -1,7 +1,7 @@
 use super::{management::bad_arguments, timer_tool::refusal};
 use crate::bridge_cloud::Cloud;
 use echo_agent_api::ToolResult;
-use echo_svc_cron::WakeId;
+use echo_svc_cron::{FileChange, WakeId, WatchSpec};
 use futures_util::future::{AbortHandle, Abortable};
 use rustix::{
     fs::{self, AtFlags, FileType, Mode, OFlags},
@@ -39,7 +39,7 @@ pub(super) struct Condition {
 enum Probe {
     File {
         target: FileTarget,
-        change: Change,
+        change: FileChange,
         previous: Option<Stamp>,
     },
     Cloud {
@@ -51,16 +51,52 @@ enum Probe {
 #[derive(Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 enum Args {
-    File { path: String, change: Change },
-    CloudTask { task_id: String },
+    File {
+        path: String,
+        change: FileChange,
+    },
+    CloudTask {
+        task_id: String,
+    },
+    Portos(PortosArgs),
+    Presence {
+        #[serde(rename = "state")]
+        _state: PresenceState,
+        #[serde(
+            rename = "min_absent_seconds",
+            default,
+            deserialize_with = "super::timer_tool::present"
+        )]
+        _min_absent_seconds: Option<u64>,
+    },
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum PortosArgs {
+    Attribute {
+        #[serde(rename = "route")]
+        _route: String,
+        #[serde(rename = "attribute")]
+        _attribute: String,
+        #[serde(rename = "equals")]
+        _equals: Option<Value>,
+    },
+    Event {
+        #[serde(rename = "route")]
+        _route: String,
+        #[serde(rename = "event")]
+        _event: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Change {
-    Created,
-    Modified,
-    Removed,
+enum PresenceState {
+    Present,
+    Arrived,
+    Left,
+    Looking,
 }
 
 #[derive(Clone)]
@@ -94,11 +130,6 @@ pub(super) type Poll = Pin<Box<dyn Future<Output = Option<(WakeId, Reading)>> + 
 
 impl Conditions {
     pub(super) fn arm(&self, value: Value) -> Result<Condition, ToolResult> {
-        match value.get("source").and_then(Value::as_str) {
-            Some("file" | "cloud_task") => {}
-            Some(_) => return Err(unavailable()),
-            None => return Err(bad_arguments()),
-        }
         let probe = match serde_json::from_value(value).map_err(|_| bad_arguments())? {
             Args::File { path, change } => {
                 let home = self.home.as_deref().ok_or_else(unavailable)?;
@@ -117,6 +148,9 @@ impl Conditions {
                 let cloud = self.cloud.clone().ok_or_else(unavailable)?;
                 Probe::Cloud { cloud, task_id }
             }
+            Args::Portos(PortosArgs::Attribute { .. } | PortosArgs::Event { .. }) | Args::Presence { .. } => {
+                return Err(unavailable());
+            }
         };
         Ok(Condition {
             next: Instant::now() + probe.period(),
@@ -127,6 +161,25 @@ impl Conditions {
 }
 
 impl Condition {
+    pub(super) fn spec(&self) -> WatchSpec {
+        match &self.probe {
+            Probe::File { target, change, .. } => WatchSpec::File {
+                path: PathBuf::from(&target.path),
+                on: *change,
+            },
+            Probe::Cloud { task_id, .. } => WatchSpec::CloudTask {
+                task_id: task_id.clone(),
+            },
+        }
+    }
+
+    pub(super) fn source(&self) -> &'static str {
+        match self.probe {
+            Probe::File { .. } => "file",
+            Probe::Cloud { .. } => "cloud_task",
+        }
+    }
+
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.pending.is_none().then_some(self.next)
     }
@@ -146,7 +199,7 @@ impl Condition {
         }))
     }
 
-    pub(super) fn complete(&mut self, reading: Reading) -> Option<Value> {
+    pub(super) fn complete(&mut self, reading: Reading, watch: bool) -> Option<Value> {
         self.pending.take()?;
         match (&mut self.probe, reading.0.ok()?) {
             (
@@ -157,11 +210,13 @@ impl Condition {
                 },
                 Observation::File(current),
             ) => {
-                let fired = change.matches(previous.as_ref(), current.as_ref());
+                let fired = changed(*change, previous.as_ref(), current.as_ref());
                 *previous = current;
-                fired.then(|| json!({"path":target.path,"change":change.name()}))
+                fired.then(|| json!({"path":target.path,"change":change_name(*change)}))
             }
-            (Probe::Cloud { task_id, .. }, Observation::Cloud(Some(status @ ("ready" | "applied" | "error")))) => {
+            (Probe::Cloud { task_id, .. }, Observation::Cloud(Some(status)))
+                if matches!(status, "ready" | "applied" | "error") || (watch && status == "completed") =>
+            {
                 Some(json!({"taskId":task_id,"status":status}))
             }
             _ => None,
@@ -209,21 +264,19 @@ impl Probe {
     }
 }
 
-impl Change {
-    fn matches(self, before: Option<&Stamp>, after: Option<&Stamp>) -> bool {
-        match self {
-            Self::Created => before.is_none() && after.is_some(),
-            Self::Modified => matches!((before, after), (Some(a), Some(b)) if a != b),
-            Self::Removed => before.is_some() && after.is_none(),
-        }
+fn changed(change: FileChange, before: Option<&Stamp>, after: Option<&Stamp>) -> bool {
+    match change {
+        FileChange::Created => before.is_none() && after.is_some(),
+        FileChange::Modified => matches!((before, after), (Some(a), Some(b)) if a != b),
+        FileChange::Removed => before.is_some() && after.is_none(),
     }
+}
 
-    fn name(self) -> &'static str {
-        match self {
-            Self::Created => "created",
-            Self::Modified => "modified",
-            Self::Removed => "removed",
-        }
+fn change_name(change: FileChange) -> &'static str {
+    match change {
+        FileChange::Created => "created",
+        FileChange::Modified => "modified",
+        FileChange::Removed => "removed",
     }
 }
 

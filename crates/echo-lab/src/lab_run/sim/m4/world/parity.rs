@@ -163,6 +163,7 @@ const WAKES: [&str; 7] = [
     "cancel_wake",
     "start_loop",
     "stop_loop",
+    "watch",
 ];
 
 /// Drop the screen's face tool declarations; returns how many were dropped.

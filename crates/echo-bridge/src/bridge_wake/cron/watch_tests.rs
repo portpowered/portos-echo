@@ -1,0 +1,420 @@
+use super::{
+    Timers,
+    condition::Conditions,
+    loop_tests::{
+        cloud::{Status, reader},
+        fixture_run, fixture_with, read_conditions,
+    },
+};
+use crate::bridge_world::SessionPort;
+use serde_json::{Value, json};
+use std::{fs, time::Duration};
+use tokio::time::advance;
+
+fn tool(timers: &Timers, port: &SessionPort, name: &str, args: Value) -> Value {
+    timers
+        .runner_tool(name, &args, Some(port.token()))
+        .unwrap_or_else(|| panic!("missing {name} tool"))
+        .unwrap()
+        .content
+}
+
+fn arm(timers: &Timers, port: &SessionPort, on: Value, seconds: u32) -> Value {
+    tool(
+        timers,
+        port,
+        "watch",
+        json!({"label":"Marker","on":on,"prompt":"Marker observed","timeout_seconds":seconds,"params":{"job":"synthetic"}}),
+    )
+}
+
+fn file(path: &str, change: &str) -> Value {
+    json!({"source":"file","path":path,"change":change})
+}
+
+fn cloud_task() -> Value {
+    json!({"source":"cloud_task","task_id":"task_1"})
+}
+
+#[tokio::test(start_paused = true)]
+async fn file_created_fires_once() {
+    file_transition("created").await;
+}
+
+async fn file_transition(change: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join("workspace/ready.txt");
+    fs::create_dir(marker.parent().unwrap()).unwrap();
+    if change != "created" {
+        fs::write(&marker, "first").unwrap();
+    }
+    fixture_with(
+        |_| Conditions {
+            home: Some(home.path().into()),
+            cloud: None,
+        },
+        async |_, timers, voice, port, inbox| {
+            assert_eq!(
+                arm(&timers, &port, file("ready.txt", change), 10),
+                json!({"id":"w_1","label":"Marker","state":"armed"})
+            );
+            assert!(!inbox.pending());
+            assert_eq!(port.loop_hold(), None);
+            if change != "created" {
+                assert_eq!(read_conditions(&timers, &voice, 1).await, 1);
+                assert!(!inbox.pending());
+            }
+            if change == "removed" {
+                fs::remove_file(&marker).unwrap();
+            } else {
+                fs::write(&marker, "new contents").unwrap();
+            }
+            assert_eq!(read_conditions(&timers, &voice, 1).await, 1);
+            let wake = inbox.take().unwrap().wake;
+            assert_eq!(wake.origin.name(), "watch");
+            assert_eq!(
+                Value::Object(wake.params.unwrap()),
+                json!({"job":"synthetic","fired":{"path":"ready.txt","change":change}})
+            );
+            assert_eq!(read_conditions(&timers, &voice, 1).await, 0);
+            assert!(!inbox.pending());
+        },
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn file_path_outside_roots_refused() {
+    fixture_with(
+        |home| Conditions {
+            home: Some(home.into()),
+            cloud: None,
+        },
+        async |_, timers, _, port, _| {
+            for path in ["../x", "/etc/hosts"] {
+                assert_eq!(arm(&timers, &port, file(path, "created"), 10)["error"], "outside_roots");
+            }
+            assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+        },
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cloud_task_terminal_fires() {
+    cloud_transition(
+        [
+            Status::Read("running"),
+            Status::Read("running"),
+            Status::Read("completed"),
+        ],
+        "completed",
+    )
+    .await;
+}
+
+async fn cloud_transition(statuses: [Status; 3], terminal: &str) {
+    let (conditions, fake) = reader(statuses);
+    fixture_with(
+        |_| conditions,
+        async |_, timers, voice, port, inbox| {
+            assert_eq!(arm(&timers, &port, cloud_task(), 60)["state"], "armed");
+            assert_eq!(read_conditions(&timers, &voice, 14).await, 0);
+            for (seconds, fired) in [(1, false), (15, false), (15, true)] {
+                assert_eq!(read_conditions(&timers, &voice, seconds).await, 1);
+                assert_eq!(inbox.pending(), fired);
+            }
+            assert_eq!(
+                inbox.take().unwrap().wake.params.unwrap()["fired"],
+                json!({"taskId":"task_1","status":terminal})
+            );
+            assert_eq!(read_conditions(&timers, &voice, 15).await, 0);
+            assert!(!inbox.pending());
+        },
+    )
+    .await;
+    assert_eq!(*fake.reads.lock().unwrap(), ["task_1"; 3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_timeout_fires_timed_out() {
+    let (conditions, fake) = reader([Status::Pending]);
+    fixture_with(
+        |_| conditions,
+        async |_, timers, voice, port, inbox| {
+            let args =
+                json!({"label":"Marker","on":cloud_task(),"prompt":"Expired","timeout_seconds":30,"speak":false});
+            assert_eq!(tool(&timers, &port, "watch", args)["state"], "armed");
+            advance(Duration::from_secs(15)).await;
+            let mut read = timers.start_conditions().pop().unwrap();
+            assert!(futures_util::poll!(&mut read).is_pending());
+            advance(Duration::from_secs(14)).await;
+            assert!(timers.start_conditions().is_empty());
+            advance(Duration::from_secs(1)).await;
+            timers.poll(&voice);
+            let wake = inbox.take().unwrap().wake;
+            assert!(!wake.speak);
+            assert_eq!(wake.params.unwrap()["fired"], json!({"timedOut":true}));
+            assert!(read.await.is_none());
+            assert_eq!(read_conditions(&timers, &voice, 15).await, 0);
+            assert!(!inbox.pending());
+        },
+    )
+    .await;
+    assert_eq!(*fake.reads.lock().unwrap(), ["task_1"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_cancelled_at_session_end() {
+    let (conditions, _) = reader([Status::Read("ready")]);
+    fixture_with(
+        |_| conditions,
+        async |_, timers, voice, port, inbox| {
+            assert_eq!(arm(&timers, &port, cloud_task(), 60)["state"], "armed");
+            advance(Duration::from_secs(15)).await;
+            let (id, reading) = timers.start_conditions().pop().unwrap().await.unwrap();
+            port.begin_close(true).unwrap();
+            port.microphone_ended();
+            port.finish_close(true).unwrap();
+            timers.condition_read(&voice, &id, reading);
+            assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+            assert!(!inbox.pending());
+        },
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn portos_watch_refused_unavailable() {
+    fixture_run(async |_, timers, _, port, _| {
+        let result = arm(
+            &timers,
+            &port,
+            json!({"source":"portos","route":"light","attribute":"on"}),
+            10,
+        );
+        assert_eq!(result["error"], "unavailable");
+        assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_file_modified_and_removed_settle_once() {
+    file_transition("modified").await;
+    file_transition("removed").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_cloud_read_errors_and_mismatches_do_not_settle() {
+    for terminal in ["ready", "applied", "error"] {
+        cloud_transition([Status::Error, Status::WrongId, Status::Read(terminal)], terminal).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_rechecks_symlinked_ancestors_without_firing() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("ready.txt"), "outside").unwrap();
+    fixture_with(
+        |home| {
+            fs::create_dir_all(home.join("workspace/original")).unwrap();
+            symlink(outside.path(), home.join("workspace/link")).unwrap();
+            Conditions {
+                home: Some(home.into()),
+                cloud: None,
+            }
+        },
+        async |_, timers, voice, port, inbox| {
+            assert_eq!(
+                arm(&timers, &port, file("link/ready.txt", "created"), 10)["error"],
+                "outside_roots"
+            );
+            let home = timers.0.conditions.home.as_ref().unwrap();
+            assert_eq!(
+                arm(&timers, &port, file("original/ready.txt", "created"), 10)["id"],
+                "w_1"
+            );
+            let original = home.join("workspace/original");
+            fs::rename(&original, original.with_file_name("moved")).unwrap();
+            symlink(outside.path(), original).unwrap();
+            assert_eq!(read_conditions(&timers, &voice, 1).await, 1);
+            assert!(!inbox.pending());
+            assert_eq!(tool(&timers, &port, "list_wakes", json!({}))["wakes"][0]["id"], "w_1");
+        },
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_refuses_deferred_and_malformed_inputs() {
+    fixture_run(async |_, timers, _, port, _| {
+        for (on, code) in [
+            (
+                json!({"source":"portos","route":"light","attribute":"on","equals":null}),
+                "unavailable",
+            ),
+            (
+                json!({"source":"portos","route":"light","event":"changed"}),
+                "unavailable",
+            ),
+            (
+                json!({"source":"presence","state":"left","min_absent_seconds":0}),
+                "unavailable",
+            ),
+            (cloud_task(), "unavailable"),
+            (
+                json!({"source":"portos","route":"light","event":"changed","attribute":"on"}),
+                "bad_arguments",
+            ),
+            (json!({"source":"presence","state":"other"}), "bad_arguments"),
+            (json!({"source":"cloud_task","task_id":"../task"}), "bad_arguments"),
+        ] {
+            let result = arm(&timers, &port, on, 10);
+            assert_eq!(result["error"], code, "{result}");
+            assert!(result["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+        }
+        for (key, value) in [
+            ("params", json!([])),
+            ("params", json!({"fired":{}})),
+            ("params", json!({"large":"a".repeat(8192)})),
+            ("timeout_seconds", json!(9)),
+            ("timeout_seconds", json!(7201)),
+            ("speak", json!(null)),
+            ("other", json!(true)),
+        ] {
+            let mut args = json!({"label":"Marker","on":cloud_task(),"prompt":"Wait","timeout_seconds":10});
+            args[key] = value;
+            assert_eq!(tool(&timers, &port, "watch", args)["error"], "bad_arguments");
+        }
+        assert_eq!(tool(&timers, &port, "list_wakes", json!({})), json!({"wakes":[]}));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_session_quota_is_shared_and_stale_tokens_are_refused() {
+    let (conditions, fake) = reader([]);
+    fixture_with(
+        |_| conditions,
+        async |_, timers, _, port, _| {
+            let args = json!({"label":"Marker","on":cloud_task(),"prompt":"Wait","timeout_seconds":10});
+            let stale = std::sync::Arc::new(());
+            for run in [None, Some(&stale)] {
+                assert_eq!(
+                    timers.runner_tool("watch", &args, run).unwrap().unwrap().content["error"],
+                    "no_session"
+                );
+            }
+            for index in 1..=7 {
+                assert_eq!(arm(&timers, &port, cloud_task(), 10)["id"], format!("w_{index}"));
+            }
+            let loop_args = json!({"label":"Loop","every_seconds":60,"prompt":"Tick"});
+            assert_eq!(tool(&timers, &port, "start_loop", loop_args)["id"], "w_8");
+            assert_eq!(arm(&timers, &port, cloud_task(), 10)["error"], "too_many");
+            assert_eq!(
+                tool(&timers, &port, "list_wakes", json!({}))["wakes"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                8
+            );
+        },
+    )
+    .await;
+    assert!(fake.reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_management_preserves_deadline_and_durable_timer() {
+    let (conditions, fake) = reader([Status::Read("ready")]);
+    fixture_with(
+        |private| Conditions {
+            home: Some(private.into()),
+            ..conditions
+        },
+        async |trace, timers, voice, port, inbox| {
+            let timer = tool(&timers, &port, "set_timer", json!({"label":"Tea","in_seconds":120}));
+            assert_eq!(arm(&timers, &port, cloud_task(), 60)["id"], "w_2");
+            let before = tool(&timers, &port, "list_wakes", json!({}));
+            assert_eq!(before["wakes"][0]["kind"], "watch");
+            assert_eq!(before["wakes"][0]["state"], "armed");
+            assert_eq!(before["wakes"][0]["id"], "w_2");
+            assert_eq!(before["wakes"].as_array().unwrap().len(), 2);
+            advance(Duration::from_secs(5)).await;
+            let edit = json!({"id":"w_2","label":"Edited","prompt":"New prompt","params":{"edited":true}});
+            assert_eq!(tool(&timers, &port, "update_wake", edit), json!({"id":"w_2"}));
+            let after = tool(&timers, &port, "list_wakes", json!({}));
+            assert_eq!(before["wakes"][0]["next"], after["wakes"][0]["next"]);
+            assert_eq!(after["wakes"][0]["label"], "Edited");
+            assert_eq!(read_conditions(&timers, &voice, 10).await, 1);
+            let wake = inbox.take().unwrap().wake;
+            assert!(wake.text.contains("\"Edited\"") && wake.text.lines().any(|line| line == "New prompt"));
+            assert_eq!(
+                Value::Object(wake.params.unwrap()),
+                json!({"edited":true,"fired":{"taskId":"task_1","status":"ready"}})
+            );
+            assert_eq!(arm(&timers, &port, cloud_task(), 60)["id"], "w_3");
+            for cancelled in [true, false] {
+                assert_eq!(
+                    tool(&timers, &port, "cancel_wake", json!({"id":"w_3"})),
+                    json!({"id":"w_3","cancelled":cancelled})
+                );
+            }
+            assert_eq!(read_conditions(&timers, &voice, 15).await, 0);
+            assert!(!inbox.pending());
+            let listed = tool(&timers, &port, "list_wakes", json!({}));
+            assert_eq!(listed["wakes"].as_array().unwrap().len(), 1);
+            assert_eq!(listed["wakes"][0]["id"], timer["id"]);
+            assert_eq!(arm(&timers, &port, cloud_task(), 60)["id"], "w_4");
+            let private = timers.0.conditions.home.as_deref().unwrap();
+            let restored = super::tests::fixture(&trace, private);
+            assert_eq!(tool(&restored, &port, "list_wakes", json!({})), listed);
+            advance(Duration::from_secs(120)).await;
+            assert_eq!(
+                restored.due().iter().map(|due| due.id.0.as_str()).collect::<Vec<_>>(),
+                ["w_1"]
+            );
+            assert!(restored.due().is_empty());
+        },
+    )
+    .await;
+    assert_eq!(*fake.reads.lock().unwrap(), ["task_1"]);
+}
+
+#[test]
+fn watch_tool_condition_schema() {
+    let specs = super::runner_specs();
+    let watch = specs.iter().find(|spec| spec.name == "watch").unwrap();
+    let args = &watch.input_schema;
+    assert_eq!(args["required"], json!(["label", "on", "prompt", "timeout_seconds"]));
+    assert_eq!(args["additionalProperties"], false);
+    assert_eq!(
+        args["properties"]["timeout_seconds"],
+        json!({"type":"integer","minimum":10,"maximum":7200})
+    );
+    assert_eq!(args["properties"]["speak"], json!({"type":"boolean","default":true}));
+    let condition = &args["properties"]["on"];
+    let variants = condition["oneOf"].as_array().unwrap();
+    let sources: Vec<_> = variants
+        .iter()
+        .map(|schema| &schema["properties"]["source"]["const"])
+        .collect();
+    assert_eq!(sources, ["file", "cloud_task", "portos", "portos", "presence"]);
+    assert_eq!(variants[2]["required"], json!(["source", "route", "attribute"]));
+    assert_eq!(variants[2]["properties"]["equals"], json!({}));
+    assert_eq!(variants[3]["required"], json!(["source", "route", "event"]));
+    assert_eq!(
+        variants[4]["properties"]["state"]["enum"],
+        json!(["present", "arrived", "left", "looking"])
+    );
+    assert_eq!(
+        &specs
+            .iter()
+            .find(|spec| spec.name == "start_loop")
+            .unwrap()
+            .input_schema["properties"]["until"],
+        condition
+    );
+}

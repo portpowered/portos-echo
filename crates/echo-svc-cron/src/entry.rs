@@ -1,4 +1,4 @@
-use super::{CronError, CronExpr, WakeId};
+use super::{CronError, CronExpr, WakeId, WatchSpec};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -27,9 +27,6 @@ pub enum Kind {
     },
     Watch(WatchSpec),
 }
-
-#[derive(Clone)]
-pub struct WatchSpec;
 
 impl Kind {
     #[must_use]

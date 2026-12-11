@@ -1,0 +1,12 @@
+id: wake-watch-file
+milestone: M3
+tiers: [T3]
+setup: {}
+steps:
+  - press: wake
+  - expect_trace:
+      - "watch.armed {id: w_1, source: file, count: 1}"
+      - "watch.fired {id: w_1, source: file, count: 1}"
+      - "wake.delivered {origin: watch, via: inject, count: 1}"
+budgets: {}
+negative: []

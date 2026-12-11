@@ -7,11 +7,14 @@ mod loop_tests;
 pub(crate) use loop_tests::{fixture_run as with_loop_fixture, poll_fixture as poll_loop_fixture};
 mod management;
 mod session_loop;
+mod session_watch;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::quiet_timer_fixture;
 mod timer_tool;
+#[cfg(test)]
+mod watch_tests;
 
 pub(crate) use management::{NAMES, runner_specs};
 pub(crate) mod reminders;
@@ -50,6 +53,7 @@ struct State {
 struct Schedule {
     cron: Cron<FileStore>,
     loops: BTreeMap<super::WakeId, session_loop::Loop>,
+    watches: BTreeMap<super::WakeId, session_watch::Watch>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -126,6 +130,7 @@ impl Timers {
             Schedule {
                 cron,
                 loops: BTreeMap::new(),
+                watches: BTreeMap::new(),
             }
         });
         let screen = entries.as_ref().map_or_else(|_| Vec::new(), Schedule::screen_timers);
@@ -216,6 +221,7 @@ impl Timers {
                     .values()
                     .filter_map(session_loop::Loop::condition_deadline),
             )
+            .chain(schedule.watches.values().filter_map(|watch| watch.condition.deadline()))
             .min();
         self.world().set_timer_deadline(deadline);
         let projected = schedule.screen_timers();
@@ -291,6 +297,7 @@ impl Timers {
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         let _ = self.modify(|schedule, _, now| {
                             self.retire_loops(schedule, now);
+                            self.retire_watches(schedule);
                             Ok(())
                         });
                     }
@@ -350,7 +357,7 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
         output = work => output,
         () = timers.run(voice) => std::future::pending().await,
     };
-    timers.shutdown_loops();
+    timers.shutdown_session_wakes();
     timers.world().set_timer_deadline(None);
     output
 }

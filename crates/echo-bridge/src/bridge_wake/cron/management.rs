@@ -1,6 +1,7 @@
 use super::{
     Timers, local_time,
     session_loop::StopReason,
+    session_watch::{MAX_TIMEOUT, MIN_TIMEOUT},
     timer_tool::{absolute, present, refusal, spoken_duration, timer_spec, valid_params},
 };
 use crate::bridge_codex::ClientTool;
@@ -20,9 +21,10 @@ enum Tool {
     Cancel,
     Loop,
     StopLoop,
+    Watch,
 }
 
-const RUNNER: [Tool; 7] = [
+const RUNNER: [Tool; 8] = [
     Tool::Timer,
     Tool::Schedule,
     Tool::Update,
@@ -30,6 +32,7 @@ const RUNNER: [Tool; 7] = [
     Tool::Cancel,
     Tool::Loop,
     Tool::StopLoop,
+    Tool::Watch,
 ];
 const VOICE: [Tool; 4] = [Tool::Timer, Tool::List, Tool::Cancel, Tool::StopLoop];
 pub(crate) const NAMES: [&str; RUNNER.len()] = [
@@ -40,6 +43,7 @@ pub(crate) const NAMES: [&str; RUNNER.len()] = [
     Tool::Cancel.name(),
     Tool::Loop.name(),
     Tool::StopLoop.name(),
+    Tool::Watch.name(),
 ];
 
 pub(crate) fn runner_specs() -> [ToolSpec; RUNNER.len()] {
@@ -56,6 +60,7 @@ impl Tool {
             Self::Cancel => "cancel_wake",
             Self::Loop => "start_loop",
             Self::StopLoop => "stop_loop",
+            Self::Watch => "watch",
         }
     }
 
@@ -89,6 +94,7 @@ impl Tool {
                 json!(["label", "every_seconds", "prompt"]),
                 loop_properties(),
             ),
+            Self::Watch => return watch_spec(),
             Self::StopLoop => (
                 "Stop one loop by ID or all loops in the current voice session.",
                 json!([]),
@@ -109,11 +115,12 @@ impl Tool {
         match self {
             Self::Timer => timers.set_timer(args, by),
             Self::Schedule => timers.schedule(args),
-            Self::Update => timers.update(args),
+            Self::Update => timers.update(args, run),
             Self::List => timers.list(&args),
             Self::Cancel => timers.cancel(args, by, run),
             Self::Loop => timers.start_loop(args, run),
             Self::StopLoop => timers.stop_loop(args, by, run),
+            Self::Watch => timers.start_watch(args, run),
         }
     }
 }
@@ -192,21 +199,29 @@ impl Timers {
         tool_result(result)
     }
 
-    fn update(&self, args: Value) -> Result<ToolResult, ToolError> {
+    fn update(&self, args: Value, run: Option<&Arc<()>>) -> Result<ToolResult, ToolError> {
         let Ok(args) = serde_json::from_value::<UpdateArgs>(args) else {
             return Ok(bad_arguments());
         };
         if !valid_params(args.params.as_ref()) {
             return Ok(bad_arguments());
         }
-        tool_result(self.change(|cron, _| {
+        tool_result(self.modify(|schedule, _, _| {
+            self.retire_watches(schedule);
             let id = WakeId(args.id);
+            if schedule
+                .watches
+                .get(&id)
+                .is_some_and(|watch| !run.is_some_and(|token| Arc::ptr_eq(&watch.token, token)))
+            {
+                return Ok(refusal("no_session", "Update this watch from its owning voice call."));
+            }
             let edit = EntryEdit {
                 prompt: args.prompt,
                 params: args.params,
                 label: args.label,
             };
-            if cron.update(&id, edit)? {
+            if schedule.cron.update(&id, edit)? {
                 Ok(success(json!({"id":id.0})))
             } else {
                 Ok(refusal("bad_arguments", "That wake is no longer armed."))
@@ -218,8 +233,10 @@ impl Timers {
         if !args.as_object().is_some_and(Map::is_empty) {
             return Ok(bad_arguments());
         }
-        tool_result(self.change(|cron, _| {
-            let wakes: Vec<_> = cron
+        tool_result(self.modify(|schedule, _, _| {
+            self.retire_watches(schedule);
+            let wakes: Vec<_> = schedule
+                .cron
                 .list()
                 .into_iter()
                 .map(|wake| {
@@ -241,7 +258,13 @@ impl Timers {
         tool_result(self.modify(|schedule, _, now| {
             let id = WakeId(args.id);
             self.retire_loops(schedule, now);
-            let cancelled = if schedule.loops.contains_key(&id) {
+            self.retire_watches(schedule);
+            let cancelled = if let Some(watch) = schedule.watches.get(&id) {
+                run.is_some_and(|token| Arc::ptr_eq(&watch.token, token)) && {
+                    schedule.watches.remove(&id);
+                    schedule.cron.cancel(&id)
+                }
+            } else if schedule.loops.contains_key(&id) {
                 !self.stop_matching(schedule, Some(&id), run, stop_reason(by)).is_empty()
             } else {
                 schedule.cron.try_cancel(&id, None)?
@@ -280,14 +303,44 @@ fn loop_properties() -> Value {
         "prompt":{"type":"string"}, "params":{"type":"object"},
         "max_minutes":{"type":"integer","minimum":1,"maximum":30},
         "max_fires":{"type":"integer","minimum":1,"maximum":u32::MAX},
-        "until":{"oneOf":[
-            {"type":"object","additionalProperties":false,"required":["source","path","change"],
-             "properties":{"source":{"const":"file"},"path":{"type":"string"},
-                           "change":{"enum":["created","modified","removed"]}}},
-            {"type":"object","additionalProperties":false,"required":["source","task_id"],
-             "properties":{"source":{"const":"cloud_task"},"task_id":{"type":"string"}}}
-        ]}
+        "until":condition_schema()
     })
+}
+
+fn watch_spec() -> ToolSpec {
+    ToolSpec {
+        name: Tool::Watch.name().into(),
+        description:
+            "Wake the current voice session once when a file changes, a Cloud task finishes, or the watch expires."
+                .into(),
+        input_schema: json!({
+            "type":"object","additionalProperties":false,"required":["label","on","prompt","timeout_seconds"],
+            "properties":{
+                "label":{"type":"string"}, "on":condition_schema(),
+                "prompt":{"type":"string"}, "params":{"type":"object"},
+                "timeout_seconds":{"type":"integer","minimum":MIN_TIMEOUT,"maximum":MAX_TIMEOUT},
+                "speak":{"type":"boolean","default":true}
+            }
+        }),
+    }
+}
+
+fn condition_schema() -> Value {
+    json!({"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["source","path","change"],
+         "properties":{"source":{"const":"file"},"path":{"type":"string"},
+                       "change":{"enum":["created","modified","removed"]}}},
+        {"type":"object","additionalProperties":false,"required":["source","task_id"],
+         "properties":{"source":{"const":"cloud_task"},"task_id":{"type":"string"}}},
+        {"type":"object","additionalProperties":false,"required":["source","route","attribute"],
+         "properties":{"source":{"const":"portos"},"route":{"type":"string"},
+                       "attribute":{"type":"string"},"equals":{}}},
+        {"type":"object","additionalProperties":false,"required":["source","route","event"],
+         "properties":{"source":{"const":"portos"},"route":{"type":"string"},"event":{"type":"string"}}},
+        {"type":"object","additionalProperties":false,"required":["source","state"],
+         "properties":{"source":{"const":"presence"},"state":{"enum":["present","arrived","left","looking"]},
+                       "min_absent_seconds":{"type":"integer","minimum":0,"default":30}}}
+    ]})
 }
 
 pub(super) fn tool_result(result: Result<ToolResult, CronError>) -> Result<ToolResult, ToolError> {

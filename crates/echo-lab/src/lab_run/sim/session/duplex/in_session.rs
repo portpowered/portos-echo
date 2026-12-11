@@ -250,7 +250,7 @@ async fn play(world: &mut World, index: usize, reply: &str) -> Result<(), String
     world.played(index, reply).await
 }
 
-async fn play_realtime(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
+pub(super) async fn play_realtime(world: &mut World, index: usize, reply: &str) -> Result<(), String> {
     let id = format!("alarm-reply-{index}");
     world
         .provider

@@ -123,6 +123,8 @@ class Script:
             assert release_goodbye.wait(20), 'runner was not released at the scripted boundary'
             release_goodbye.clear()
         if 'call' in step:
+            if 'requires_receipt' in step:
+                assert json.loads(mine[-1]['output']) == step['requires_receipt'], 'wrong preceding tool receipt'
             arguments = step['arguments']
             if 'clip_from' in step:
                 source = json.loads(mine[step['clip_from']]['output'])

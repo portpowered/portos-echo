@@ -262,6 +262,7 @@ fn dialogue(world: &World, delegation: &str, negative: bool) -> Result<String, S
                 "cancel_wake",
                 "start_loop",
                 "stop_loop",
+                "watch",
             ]),
         )?;
         equal("model output count", &model["outputs"], &json!(index))?;
