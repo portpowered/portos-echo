@@ -81,7 +81,7 @@ pub const ERRORS: [(&str, &str, &str, &str); 13] = [
         "The command body is invalid; fix the request.",
     ),
     (
-        "STALE_REVISION",
+        reminders::STALE_REVISION,
         "INVALID_VALUE",
         "REQUEST_INVALID",
         "The reminder has changed. Refresh it and retry.",

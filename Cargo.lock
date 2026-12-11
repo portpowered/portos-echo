@@ -5720,6 +5720,7 @@ dependencies = [
 name = "echo-contracts"
 version = "0.1.0"
 dependencies = [
+ "portos-session",
  "portos-types",
  "proptest",
  "schemars 1.2.1",
@@ -10335,7 +10336,7 @@ dependencies = [
 [[package]]
 name = "portos-auth"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=cd72c151446ec39273be4657d30e4eed3acdfac3#cd72c151446ec39273be4657d30e4eed3acdfac3"
+source = "git+https://github.com/portpowered/portos-rs?rev=17c19d776b4ef4b585fc9ea027f0eae3df368264#17c19d776b4ef4b585fc9ea027f0eae3df368264"
 dependencies = [
  "base64 0.22.1",
  "p256 0.14.0",
@@ -10353,7 +10354,7 @@ dependencies = [
 [[package]]
 name = "portos-device"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=cd72c151446ec39273be4657d30e4eed3acdfac3#cd72c151446ec39273be4657d30e4eed3acdfac3"
+source = "git+https://github.com/portpowered/portos-rs?rev=17c19d776b4ef4b585fc9ea027f0eae3df368264#17c19d776b4ef4b585fc9ea027f0eae3df368264"
 dependencies = [
  "futures-util",
  "portos-auth",
@@ -10371,13 +10372,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "portos-session"
+version = "0.1.0"
+source = "git+https://github.com/portpowered/portos-rs?rev=17c19d776b4ef4b585fc9ea027f0eae3df368264#17c19d776b4ef4b585fc9ea027f0eae3df368264"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "portos-tokens"
 version = "0.1.0"
 
 [[package]]
 name = "portos-types"
 version = "0.1.0"
-source = "git+https://github.com/portpowered/portos-rs?rev=cd72c151446ec39273be4657d30e4eed3acdfac3#cd72c151446ec39273be4657d30e4eed3acdfac3"
+source = "git+https://github.com/portpowered/portos-rs?rev=17c19d776b4ef4b585fc9ea027f0eae3df368264#17c19d776b4ef4b585fc9ea027f0eae3df368264"
 dependencies = [
  "schemars 1.2.1",
  "serde",
