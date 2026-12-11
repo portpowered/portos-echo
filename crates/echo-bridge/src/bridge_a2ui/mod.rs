@@ -47,7 +47,7 @@ struct Inner {
     open: AtomicBool,
     trace: Mutex<Option<Trace>>,
     changed: Notify,
-    timer_owner: watch::Sender<Option<crate::bridge_wake::cron::Timers>>,
+    timer_owner: watch::Sender<Option<wakes::TimerOwner>>,
     routes: Mutex<route::Routes>,
     /// Google Maps, while a key is configured: `Map` and `maps_route` are offered.
     maps: Mutex<Option<Arc<maps::Maps>>>,

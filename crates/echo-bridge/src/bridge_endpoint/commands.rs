@@ -23,6 +23,8 @@ pub(super) enum Prepared<T> {
     Snapshot {
         body: T,
         timeout: T,
+        busy: T,
+        fence: super::snapshot::MediaFence,
         received: Instant,
     },
     /// A speaker ack, traced with its delivery; `code` is `OK` or the refusal.
@@ -75,6 +77,7 @@ pub(super) async fn reply<T>(
             }
         }
         (Some("snapshot"), "get-snapshot") => {
+            let fence = super::snapshot::MediaFence::new(trace);
             let prepared = camera
                 .reply(body, received, trace, |snapshot, sampled_at_ms| {
                     let mut report = Report::reply(&header.id, Reply::Snapshot(snapshot));
@@ -82,10 +85,12 @@ pub(super) async fn reply<T>(
                     prepare(report)
                 })
                 .await;
-            match prepared {
-                Ok(body) => Prepared::Snapshot {
+            match prepared.and_then(|body| Ok((body, fence?))) {
+                Ok((body, fence)) => Prepared::Snapshot {
                     body,
                     timeout: prepare(Report::reply(&header.id, refusal("TIMEOUT"))),
+                    busy: prepare(Report::reply(&header.id, refusal("CAMERA_BUSY"))),
+                    fence,
                     received,
                 },
                 Err(reply) => {

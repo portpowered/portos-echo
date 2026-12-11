@@ -28,6 +28,7 @@ pub(crate) struct Start {
     reply: oneshot::Sender<Reply>,
     window: Option<Duration>,
     wake: Option<WakeStart>,
+    pub(crate) owner: Option<super::voice::RemoteEnd>,
 }
 
 #[derive(Clone, Copy)]
@@ -62,6 +63,7 @@ impl Start {
                 reply,
                 window,
                 wake,
+                owner: None,
             },
             outcome,
         )
@@ -109,6 +111,7 @@ impl Start {
         Run {
             initial: Mutex::new(text.zip(reply).map(|(text, reply)| TextTurn {
                 text,
+                params: self.payload.context,
                 reply,
                 wake: self.wake,
             })),
@@ -134,6 +137,7 @@ pub(crate) struct Run {
 
 struct TextTurn {
     text: String,
+    params: Option<serde_json::Map<String, serde_json::Value>>,
     reply: oneshot::Sender<Reply>,
     wake: Option<WakeStart>,
 }
@@ -190,11 +194,16 @@ where
     W: tokio::io::AsyncWrite + Unpin,
     P: echo_media::MediaPeer,
 {
+    let resuming = super::voice::Voice::current().is_some_and(|voice| voice.park_opening());
     let opening = INITIAL
         .try_with(|run| {
             let turn = run.initial.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            turn.as_ref()
-                .map(|turn| (turn.text.clone(), turn.wake.is_none_or(|wake| wake.speak)))
+            turn.as_ref().map(|turn| {
+                (
+                    crate::bridge_wake::park::opening_text(&turn.text, turn.params.as_ref(), resuming),
+                    turn.wake.is_none_or(|wake| wake.speak),
+                )
+            })
         })
         .ok()
         .flatten();
@@ -203,6 +212,11 @@ where
             call.open_with_text(&text);
         } else {
             call.open_with_context(&text);
+        }
+    } else if resuming {
+        let summary = crate::bridge_wake::park::armed_summary();
+        if !summary.is_empty() {
+            call.open_with_context(&format!("Still armed:\n{summary}"));
         }
     }
     call.start(options, tools, deadline).await?;
@@ -224,22 +238,31 @@ where
         .ok()
         .flatten();
     let Some((turn, id, deadline)) = initial else {
+        if let Some(voice) = super::voice::Voice::current() {
+            crate::bridge_wake::park::resume(&voice, AssistantState::Listening)?;
+        }
         return Ok(());
     };
     if turn.reply.is_closed() || Instant::now() >= deadline {
         return Err(Error::Deadline);
     }
     call.text_turn_opened().await?;
+    if turn.reply.is_closed() || Instant::now() >= deadline {
+        return Err(Error::Deadline);
+    }
+    let voice = super::voice::Voice::current();
+    let resuming = voice.as_ref().is_some_and(super::voice::Voice::park_opening);
+    let state = WakeStart::state(turn.wake);
+    if let Some(voice) = &voice {
+        crate::bridge_wake::park::resume(voice, state)?;
+    }
     if let Some(wake) = turn.wake {
-        call.trace_wake_started(wake.origin)?;
+        call.trace_wake_started(wake.origin, resuming.then_some(id.as_str()))?;
     }
     turn.reply
-        .send(Reply::StartSession(StartSessionReply::admitted(
-            &id,
-            WakeStart::state(turn.wake),
-        )))
+        .send(Reply::StartSession(StartSessionReply::admitted(&id, state)))
         .map_err(|_| Error::Control)?;
-    if let Some(voice) = super::voice::Voice::current() {
+    if let Some(voice) = voice {
         voice.remote_admitted(&id);
     }
     Ok(())

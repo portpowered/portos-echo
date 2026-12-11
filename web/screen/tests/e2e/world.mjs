@@ -37,7 +37,7 @@ export async function launchBrowser() {
     });
 }
 
-function config({ wyoming, codexHome, home, extra, screen }) {
+function config({ wyoming, codexHome, home, extra, screen, idleSeconds }) {
     return [
         "wake_earcon = false",
         "[home]",
@@ -49,7 +49,7 @@ function config({ wyoming, codexHome, home, extra, screen }) {
         "[live]",
         "mode = 'api_key'",
         "credential_file = 'live-key'",
-        "session_idle_seconds = 120",
+        "session_idle_seconds = " + idleSeconds,
         "[agent]",
         "[mcp]",
         "[screen]",
@@ -96,7 +96,10 @@ export async function readTrace(path) {
  * Start the satellite, provider and embedded bridge, ready to pair.
  * `extra` appends lines to bridge.toml; `screen` adds lines to its [screen].
  */
-export async function world(t, { extra, screen } = {}) {
+export async function world(
+    t,
+    { extra, screen, simClock = false, idleSeconds = 120 } = {},
+) {
     const root = await mkdtemp(join(tmpdir(), "echo-e2e-a2ui-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const peer = await satellite(t);
@@ -115,7 +118,14 @@ export async function world(t, { extra, screen } = {}) {
     const configPath = join(root, "bridge.toml");
     await writeFile(
         configPath,
-        config({ wyoming: peer.port, codexHome, home, extra, screen }),
+        config({
+            wyoming: peer.port,
+            codexHome,
+            home,
+            extra,
+            screen,
+            idleSeconds,
+        }),
     );
     await writeFile(join(root, "screen-token"), PAIRING, { mode: 0o600 });
     await writeFile(join(root, "live-key"), "synthetic-api-key", {
@@ -135,6 +145,7 @@ export async function world(t, { extra, screen } = {}) {
             codex.origin,
             "--model-loopback",
             codex.origin,
+            ...(simClock ? ["--sim-clock", "--sim-epoch", "1795254060"] : []),
         ],
         {
             cwd: root,
@@ -168,13 +179,16 @@ export async function world(t, { extra, screen } = {}) {
         await exited;
     });
     const lines = createInterface({ input: child.stdout });
-    let ready = false;
-    for await (const line of lines)
-        if (JSON.parse(line).event === "bridge.ready") {
-            ready = true;
-            break;
+    const events = lines[Symbol.asyncIterator]();
+    async function expectEvent(name) {
+        for (let next; !(next = await events.next()).done;) {
+            const event = JSON.parse(next.value);
+            if (event.event === name) return event;
         }
-    assert.ok(ready, "the bridge exited before it was ready");
+        assert.fail("the bridge exited before " + name);
+    }
+    await expectEvent("bridge.ready");
+    if (!simClock) lines.close();
     await peer.ready;
     const rows = await readTrace(tracePath);
     const address = rows.find(
@@ -188,6 +202,17 @@ export async function world(t, { extra, screen } = {}) {
         satellite: peer,
         codex,
         trace: () => readTrace(tracePath),
+        async advance(milliseconds) {
+            assert.ok(simClock);
+            child.stdin.write(
+                JSON.stringify({ action: "advance_clock", milliseconds }) +
+                    "\n",
+            );
+            assert.equal(
+                (await expectEvent("bridge.clock_advanced")).milliseconds,
+                milliseconds,
+            );
+        },
         async stop() {
             child.stdin.end();
             assert.deepEqual(await exited, [0, null]);

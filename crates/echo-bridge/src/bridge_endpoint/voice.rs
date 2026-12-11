@@ -19,6 +19,9 @@ const RECENT_ENDS: usize = 32;
 #[cfg(test)]
 #[path = "voice/loop_tests.rs"]
 mod loop_tests;
+#[path = "voice/park.rs"]
+mod park;
+pub(crate) use park::ParkChanges;
 /// How long a screen action's start may take to open a call and append its text.
 pub(crate) const SCREEN_START_WINDOW: Duration = Duration::from_secs(12);
 
@@ -62,6 +65,8 @@ struct Session {
     ending: RemoteEnd,
     user_ended: bool,
     admitted: bool,
+    park: Option<crate::bridge_wake::park::Episode>,
+    awaiting_wake_queue: bool,
 }
 
 /// The authorized end request belongs to this endpoint session, even after
@@ -72,6 +77,10 @@ pub(crate) struct RemoteEnd(Arc<AtomicBool>);
 impl RemoteEnd {
     pub(crate) fn requested(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -174,14 +183,21 @@ impl Voice {
         self.wakes.clone()
     }
 
-    /// Return the wake only when there is no session and idle admission may run.
-    pub(crate) fn inject(&self, wake: PendingWake) -> Result<Reply, Box<PendingWake>> {
-        self.inject_for(wake, None)
+    pub(crate) fn inject_for(&self, wake: PendingWake, run: Option<&Arc<()>>) -> Result<Reply, Box<PendingWake>> {
+        self.inject_scoped(wake, run, None)
     }
 
-    pub(crate) fn inject_for(&self, mut wake: PendingWake, run: Option<&Arc<()>>) -> Result<Reply, Box<PendingWake>> {
+    pub(crate) fn inject_scoped(
+        &self,
+        mut wake: PendingWake,
+        run: Option<&Arc<()>>,
+        owner: Option<&RemoteEnd>,
+    ) -> Result<Reply, Box<PendingWake>> {
         let view = self.state.borrow();
-        let Some(active) = &view.active else {
+        let Some(active) = view.active.as_ref().filter(|session| {
+            session.park.is_none()
+                && owner.is_none_or(|owner| !session.awaiting_wake_queue && owner.same_session(&session.ending))
+        }) else {
             return Err(Box::new(wake));
         };
         let reply = if view.muted {
@@ -218,10 +234,23 @@ impl Voice {
         lease: watch::Receiver<()>,
         options: (Option<Duration>, Option<super::remote_start::WakeStart>),
     ) -> Reply {
-        if let Some(refusal) = self.start_refusal() {
+        self.submit_scoped(payload, received, lease, options, None).await
+    }
+
+    pub(crate) async fn submit_scoped(
+        &self,
+        payload: echo_contracts::endpoint::StartSession,
+        received: Instant,
+        lease: watch::Receiver<()>,
+        options: (Option<Duration>, Option<super::remote_start::WakeStart>),
+        owner: Option<RemoteEnd>,
+    ) -> Reply {
+        let owner = owner.or_else(|| self.park_scope());
+        if let Some(refusal) = self.start_refusal_for(owner.as_ref()) {
             return refusal;
         }
-        let (start, reply) = super::remote_start::Start::new(payload, received, lease, options);
+        let (mut start, reply) = super::remote_start::Start::new(payload, received, lease, options);
+        start.owner = owner;
         let deadline = start.reply_deadline();
         if Instant::now() >= deadline || self.starts.try_send(start).is_err() {
             return unavailable();
@@ -251,6 +280,8 @@ impl Voice {
                 ending: RemoteEnd::default(),
                 user_ended: false,
                 admitted: false,
+                park: None,
+                awaiting_wake_queue: false,
             });
         });
         Ok(id)
@@ -319,6 +350,8 @@ impl Voice {
                             ending: RemoteEnd::default(),
                             user_ended: false,
                             admitted: true,
+                            park: None,
+                            awaiting_wake_queue: false,
                         });
                     });
                 }
@@ -338,7 +371,9 @@ impl Voice {
                     EndedReason::Error
                 });
             }
-            ServeNotice::Session(SessionNotice::Completed(_)) => self.finish(EndedReason::Completed),
+            ServeNotice::Session(SessionNotice::Completed(_)) if !self.has_park() => {
+                self.finish(EndedReason::Completed);
+            }
             ServeNotice::Session(SessionNotice::Run(Notice::SessionTool(receipt)))
                 if receipt.tool == "end_session" && receipt.outcome == "applied" =>
             {
@@ -362,73 +397,6 @@ impl Voice {
             active.state = state;
             true
         });
-    }
-
-    pub(crate) fn start_refusal(&self) -> Option<Reply> {
-        let view = self.state.borrow();
-        if view.muted {
-            return Some(super::commands::refusal("MUTED"));
-        }
-        if view.disabled {
-            return Some(super::commands::refusal("DISABLED"));
-        }
-        if let Some(active) = &view.active {
-            return Some(Reply::busy(&active.id, active.origin));
-        }
-        (!view.ready).then(unavailable)
-    }
-
-    fn finish(&self, reason: EndedReason) {
-        let mut ended = None;
-        self.state.send_if_modified(|view| {
-            let Some(session) = view.active.take() else {
-                return false;
-            };
-            if !session.admitted {
-                return true;
-            }
-            let reason = match reason {
-                EndedReason::Completed if session.ending.requested() => EndedReason::Remote,
-                EndedReason::Completed if session.user_ended => EndedReason::User,
-                _ if view.muted => EndedReason::Muted,
-                _ => reason,
-            };
-            if view.recent.len() == RECENT_ENDS {
-                view.recent.pop_front();
-            }
-            view.recent.push_back((session.id.clone(), reason));
-            ended = Some(Ended {
-                session,
-                reason,
-                at: crate::bridge_time::now(),
-                instant: Instant::now(),
-            });
-            true
-        });
-        if let Some(ended) = ended {
-            let _ = self.ended.send(ended);
-        }
-    }
-
-    /// End the session at once, in every state, and answer within 1 s.
-    pub(super) async fn end(&self, id: &str, received: Instant) -> Reply {
-        let mut states = self.subscribe();
-        let mut found = false;
-        self.state.send_if_modified(|view| {
-            let Some(active) = view.active.as_mut().filter(|session| session.id == id) else {
-                return false;
-            };
-            found = true;
-            !active.ending.0.swap(true, Ordering::AcqRel)
-        });
-        if let Some(result) = ended(&states.borrow(), id, found) {
-            return result;
-        }
-        let result = states.wait_for(|view| view.active.as_ref().is_none_or(|session| session.id != id));
-        match tokio::time::timeout_at(received + Duration::from_secs(1), result).await {
-            Ok(Ok(view)) => ended(&view, id, true).unwrap_or_else(unavailable),
-            _ => unavailable(),
-        }
     }
 
     pub(crate) async fn ending(&self) {

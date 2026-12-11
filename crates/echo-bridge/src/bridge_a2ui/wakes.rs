@@ -1,6 +1,9 @@
-//! Project the cron owner's timers on the one paired A2UI surface.
+//! Project timers and the parked session on the one paired A2UI surface.
 use super::{A2ui, store::Store};
-use crate::bridge_wake::cron::{ScreenTimer, Timers};
+use crate::{
+    bridge_endpoint::voice::{ParkChanges, Voice},
+    bridge_wake::cron::{ScreenTimer, ScreenWakes, Timers},
+};
 use echo_screen_contract::a2ui::{
     ActionReport, Component, CreateSurface, DeleteSurface, ECHO_CATALOG_ID, Kind, ServerMessage, UpdateComponents,
     basic::Flex,
@@ -13,23 +16,44 @@ const PREFIX: &str = "echo-wake-";
 const LIST: &str = "echo-wake-list";
 pub(super) const STOP: &str = "echo.stopWake";
 
+#[derive(Clone)]
+pub(super) struct TimerOwner {
+    timers: Timers,
+    voice: Option<Voice>,
+}
+
 pub(super) struct TimerWatch {
     owner: Timers,
-    entries: watch::Receiver<Vec<ScreenTimer>>,
+    entries: watch::Receiver<ScreenWakes>,
+    park: Option<ParkChanges>,
 }
 
 impl TimerWatch {
-    pub(super) fn new(owner: Timers) -> Self {
+    pub(super) fn new(owner: TimerOwner) -> Self {
         Self {
-            entries: owner.screen_timers(),
-            owner,
+            entries: owner.timers.screen_wakes(),
+            park: owner.voice.as_ref().map(Voice::park_changes),
+            owner: owner.timers,
         }
+    }
+
+    fn entries(&mut self) -> Vec<ScreenTimer> {
+        let mut entries = self.entries.borrow_and_update().timers.clone();
+        entries.extend(self.owner.screen_waiting());
+        entries
     }
 }
 
 pub(super) async fn timers_changed(timers: Option<&mut TimerWatch>) {
     if let Some(timers) = timers {
-        let _ = timers.entries.changed().await;
+        if let Some(park) = &mut timers.park {
+            tokio::select! {
+                _ = timers.entries.changed() => {}
+                () = park.changed() => {}
+            }
+        } else {
+            let _ = timers.entries.changed().await;
+        }
     } else {
         std::future::pending::<()>().await;
     }
@@ -134,15 +158,17 @@ pub(super) fn reserved(message: &ServerMessage) -> bool {
 }
 
 impl A2ui {
-    pub(crate) fn attach_timers(&self, timers: Option<Timers>) {
-        self.inner.timer_owner.send_replace(timers);
+    pub(crate) fn attach_timers(&self, timers: Option<Timers>, voice: Option<Voice>) {
+        self.inner
+            .timer_owner
+            .send_replace(timers.map(|timers| TimerOwner { timers, voice }));
     }
 
     pub(super) async fn sync_timers(&self, timers: Option<&mut TimerWatch>) {
         let mut store = self.inner.store.lock().await;
         let (owner, entries) = timers.map_or_else(
             || (None, Vec::new()),
-            |timers| (Some(timers.owner.clone()), timers.entries.borrow_and_update().clone()),
+            |timers| (Some(timers.owner.clone()), timers.entries()),
         );
         let projection = &mut store.timers;
         let same_owner = match (&projection.owner, &owner) {
@@ -219,10 +245,10 @@ impl A2ui {
                 .as_ref()
                 .zip(projection.owner.as_ref())
                 .is_some_and(|(live, projected)| {
-                    live.same_owner(projected)
+                    live.timers.same_owner(projected)
                         && projection.entries.iter().any(|entry| {
                             projection.component_id(entry) == action.source_component_id
-                                && live.stop_from_screen(&entry.id)
+                                && live.timers.stop_from_screen(&entry.id)
                         })
                 });
         self.action_row(

@@ -361,6 +361,12 @@ impl<'p, 'a, R: AsyncRead + Unpin, W: AsyncWrite + Unpin, P: MediaPeer, H: ToolH
         self.wakes.bind_run(run.clone());
         self.port.bind_client_run(run.clone());
         self.current_run = run;
+        // The opening text can be acknowledged before the wake queue binds.
+        if self.current_run.is_some()
+            && let Some(voice) = crate::bridge_endpoint::voice::Voice::current()
+        {
+            voice.wake_queue_bound();
+        }
     }
     fn wake_pending(&self) -> bool {
         self.wakes.pending()

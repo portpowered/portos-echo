@@ -2,7 +2,9 @@
 // Step 3 proves the harness: the face at rest, measured and matched to its synthetic reference, and
 // one spoken turn through the real bridge, its Live seam and its runner seam.
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 import { after, before, test } from "node:test";
+import { join } from "node:path";
 import { holdFace, intersects, layout, matchReference } from "./rubric.mjs";
 import { height, launchBrowser, openPage, width, world } from "./world.mjs";
 
@@ -208,6 +210,215 @@ test("armed Timer tiles show a countdown and stop only their own wake", async (t
     assert.deepEqual(aborted, []);
     await bridge.stop();
 });
+
+async function clockUntil(bridge, event, count, step) {
+    for (let i = 0; i < 160; i++) {
+        const rows = (await bridge.trace()).filter(
+            (row) => row.event === event,
+        );
+        if (rows.length >= count) return rows[count - 1];
+        await bridge.advance(step);
+    }
+    assert.fail(`the bridge clock did not reach ${event} #${count}`);
+}
+
+async function replyAndPark(bridge, count) {
+    bridge.codex.speak("I will watch for the markers.");
+    await clockUntil(bridge, "reply.played", count, 20);
+    return clockUntil(bridge, "session.parked", count, 250);
+}
+
+async function connectParkedTestCall(bridge, count) {
+    await clockUntil(bridge, "call.live_connected", count, 20);
+    await bridge.codex.connected(count);
+}
+
+const watchFile = (label, path, timeout_seconds) => [
+    "watch",
+    {
+        label,
+        on: { source: "file", path, change: "created" },
+        prompt: "Marker observed.",
+        timeout_seconds,
+    },
+];
+
+const toolBody = (result) => {
+    assert.equal(result.success, true, JSON.stringify(result));
+    return JSON.parse(result.contentItems[0].text);
+};
+
+test("parked Waiting tile cancels its session", async (t) => {
+    const bridge = await world(t, {
+        simClock: true,
+        idleSeconds: 5,
+        screen: ["surface_idle_seconds = 300"],
+    });
+    await mkdir(join(bridge.root, "home", "workspace"), { recursive: true });
+    const { page, aborted } = await openPage(t, browser, bridge, {
+        fakeTimers: true,
+    });
+    const panel = page.getByRole("region", { name: "Agent content" });
+    const cancel = panel.getByRole("button", { name: "Cancel", exact: true });
+    const tea = panel.locator("echo-countdown").filter({ hasText: "Tea" });
+    const teaStop = tea.getByRole("button", { name: "Stop", exact: true });
+    const title = panel.getByText("Reading list", { exact: true });
+    const longLabel = "次のビルドマーカーを確認する".repeat(6);
+    bridge.satellite.wake();
+    await connectParkedTestCall(bridge, 1);
+    const armed = await bridge.codex.delegate("Keep watch for two markers.", [
+        [
+            "screen_render",
+            {
+                messages: [
+                    {
+                        version: "1.0",
+                        createSurface: {
+                            surfaceId: "reading",
+                            catalogId:
+                                "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                            components: [
+                                {
+                                    id: "root",
+                                    component: "Text",
+                                    text: "Reading list",
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+        ],
+        watchFile("Build marker", "build.txt", 600),
+        watchFile(longLabel, "backup.txt", 700),
+        ["set_timer", { label: "Tea", in_seconds: 900 }],
+    ]);
+    assert.deepEqual(
+        armed
+            .slice(1, 3)
+            .map(toolBody)
+            .map(({ id, state }) => [id, state]),
+        [
+            ["w_1", "armed"],
+            ["w_2", "armed"],
+        ],
+    );
+    const parked = await replyAndPark(bridge, 1);
+    assert.equal(parked.watches, 2);
+    await cancel.waitFor();
+    assert.equal(await panel.getAttribute("data-placed"), "side");
+    await page.reload();
+    await page.clock.runFor(1000);
+    await panel.getByText("Waiting: Build marker", { exact: true }).waitFor();
+    await cancel.waitFor();
+
+    // Capture the real page action without delivering it until the episode changes.
+    const path = "**/a2ui/actions?*";
+    const capture = (route) =>
+        isStopAction(route.request())
+            ? route.fulfill({ status: 204 })
+            : route.fallback();
+    await page.route(path, capture);
+    const [request] = await Promise.all([
+        page.waitForRequest(isStopAction),
+        cancel.tap(),
+    ]);
+    await page.unroute(path, capture);
+    const stale = request.postDataJSON();
+    assert.equal(stale.action.surfaceId, "reading");
+    assert.match(stale.action.sourceComponentId, /-park-run-1$/);
+
+    bridge.satellite.wake();
+    await connectParkedTestCall(bridge, 2);
+    const unparked = await clockUntil(bridge, "session.unparked", 1, 20);
+    assert.deepEqual(
+        [unparked.session_id, unparked.by],
+        [parked.session_id, "wake_word"],
+    );
+    await cancel.waitFor({ state: "detached" });
+    const replaced = await bridge.codex.delegate(
+        "Watch the backup and next marker.",
+        [
+            ["cancel_wake", { id: "w_1" }],
+            watchFile("Next marker", "next.txt", 900),
+        ],
+    );
+    assert.deepEqual(toolBody(replaced[1]), {
+        id: "w_4",
+        label: "Next marker",
+        state: "armed",
+    });
+    const parkedAgain = await replyAndPark(bridge, 2);
+    assert.deepEqual(
+        [parkedAgain.session_id, parkedAgain.watches],
+        [parked.session_id, 2],
+    );
+    const label = panel.getByText("Waiting: " + longLabel, { exact: true });
+    await label.waitFor();
+    await page.setViewportSize({ width: 360, height: 600 });
+    await panel.and(page.locator('[data-placed="full"]')).waitFor();
+    const panelBox = await panel.boundingBox();
+    for (const item of [label, cancel]) {
+        const box = await item.boundingBox();
+        assert.ok(
+            box &&
+                panelBox &&
+                box.x >= panelBox.x &&
+                box.x + box.width <= panelBox.x + panelBox.width,
+        );
+    }
+    const send = (token) =>
+        page.request.post(bridge.origin + "/a2ui/actions?token=" + token, {
+            headers: { Origin: bridge.origin },
+            data: stale,
+        });
+    assert.equal((await send("wrong-pairing")).status(), 401);
+    assert.equal((await send(bridge.pairing)).status(), 204);
+    await cancel.focus();
+    await cancel.press("Enter");
+    await cancel.waitFor({ state: "detached" });
+    assert.equal(
+        await teaStop.evaluate((button) => button === document.activeElement),
+        true,
+    );
+    await title.waitFor();
+    const rows = await bridge.trace();
+    const actions = rows.filter(
+        (row) => row.event === "a2ui.action" && row.name === "echo.stopWake",
+    );
+    assert.deepEqual(
+        actions.map((row) => row.routed),
+        ["refused", "bridge"],
+    );
+    const ends = rows.filter((row) => row.event === "session.ended");
+    assert.deepEqual(
+        ends.map(({ session_id, reason }) => [session_id, reason]),
+        [[parked.session_id, "explicit_end"]],
+    );
+
+    bridge.satellite.wake();
+    await connectParkedTestCall(bridge, 3);
+    const [listed] = await bridge.codex.delegate("List wakes.", [
+        ["list_wakes", {}],
+    ]);
+    assert.deepEqual(
+        toolBody(listed).wakes.map(({ label }) => label),
+        ["Tea"],
+    );
+    assert.deepEqual(aborted, []);
+    t.diagnostic(
+        "parked twice with 2 scoped watches and the same session ID, stale/unpaired refused, explicit_end=1, scoped=0, Tea retained and focused",
+    );
+    await bridge.stop();
+});
+
+function isStopAction(request) {
+    return (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/a2ui/actions" &&
+        request.postDataJSON()?.action?.name === "echo.stopWake"
+    );
+}
 
 test("the bridge's screen takes A2UI messages on /a2ui/actions", async (t) => {
     const bridge = await world(t);

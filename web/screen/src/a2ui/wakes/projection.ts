@@ -59,6 +59,9 @@ export function showTimers(
             (tile) =>
                 countdown({
                     ...tile,
+                    actionLabel: /^echo-wake-\d+-park-/.test(tile.id)
+                        ? "Cancel"
+                        : "Stop",
                     action: () =>
                         post({
                             version: VERSION,

@@ -293,13 +293,18 @@ impl Tools {
         self.connections = connections::Offer::open(config, screen, trace);
         self.cloud = crate::bridge_cloud::Cloud::offered(config, trace, self.cloud.take());
         self.timers = cron::Timers::configured(config, trace, self.cloud.clone());
-        if let Some(a2ui) = &self.a2ui {
-            a2ui.attach_timers(self.timers.clone());
-        }
-        if let (Some(a2ui), Some(voice)) = (&self.a2ui, crate::bridge_endpoint::voice::Voice::current()) {
-            a2ui.attach_voice(voice);
-        }
+        self.attach_screen_owners();
         Ok(())
+    }
+
+    fn attach_screen_owners(&self) {
+        if let Some(a2ui) = &self.a2ui {
+            let voice = crate::bridge_endpoint::voice::Voice::current();
+            a2ui.attach_timers(self.timers.clone(), voice.clone());
+            if let Some(voice) = voice {
+                a2ui.attach_voice(voice);
+            }
+        }
     }
 
     /// Offer this call the screen tools and the built-in echo-screen skill only while a page that draws A2UI is
@@ -445,10 +450,10 @@ where
         )
         .await?;
         observe(super::SessionNotice::Connected)?;
-        let _vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
+        let vision = crate::bridge_vision::start(tools.own_camera.as_ref(), &mut call, tools.trace.clone()).await;
         let (session, wiring) = tools.session_parts()?;
         // Keep the retained scheduler/run future off the main stack.
-        Box::pin(super::voice_session::session_conversation(
+        let result = Box::pin(super::voice_session::session_conversation(
             device,
             &mut call,
             (session, catalog, tools.budget.clone()),
@@ -457,7 +462,13 @@ where
             cancelled.as_mut(),
             &mut observe,
         ))
-        .await
+        .await;
+        if crate::bridge_endpoint::voice::Voice::current().is_some_and(|voice| voice.has_park())
+            && let Some(vision) = vision
+        {
+            vision.finish().await;
+        }
+        result
     };
     let result = crate::bridge_vision::speech_scope(work).await;
     let cleanup =

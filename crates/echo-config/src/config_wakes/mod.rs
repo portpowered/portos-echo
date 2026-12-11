@@ -8,6 +8,8 @@ pub struct WakesConfig {
     pub min_period_seconds: u32,
     pub loop_max_minutes: u32,
     pub missed_grace_seconds: u32,
+    pub park_max_minutes: u32,
+    pub park_presence_camera: bool,
 }
 
 impl Default for WakesConfig {
@@ -18,7 +20,17 @@ impl Default for WakesConfig {
             min_period_seconds: 5,
             loop_max_minutes: 30,
             missed_grace_seconds: 300,
+            park_max_minutes: 120,
+            park_presence_camera: true,
         }
+    }
+}
+
+impl WakesConfig {
+    /// Local presence capture permission within the current park episode.
+    #[must_use]
+    pub fn park_policy(self, parked: bool, presence_armed: bool, shutter_open: Option<bool>) -> bool {
+        self.park_presence_camera && parked && presence_armed && shutter_open == Some(true)
     }
 }
 
@@ -44,6 +56,14 @@ pub(super) fn decode(value: Option<toml::de::DeValue<'_>>) -> Result<WakesConfig
             "missed_grace_seconds",
             defaults.missed_grace_seconds,
         )?,
+        park_max_minutes: bounded(
+            fields.optional("park_max_minutes")?,
+            "park_max_minutes",
+            defaults.park_max_minutes,
+        )?,
+        park_presence_camera: fields
+            .optional("park_presence_camera")?
+            .unwrap_or(defaults.park_presence_camera),
     };
     fields.finish()?;
     Ok(result)

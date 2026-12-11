@@ -4,6 +4,9 @@ mod condition;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
+#[path = "park/park_tests.rs"]
+mod park_tests;
+#[cfg(test)]
 pub(crate) use loop_tests::{fixture_run as with_loop_fixture, poll_fixture as poll_loop_fixture};
 mod management;
 mod session_loop;
@@ -19,15 +22,19 @@ mod watch_tests;
 pub(crate) use management::{NAMES, runner_specs};
 pub(crate) mod reminders;
 
-use super::{Wake, WakeInbox, WakeMode, WakeOrigin};
-use crate::{bridge_endpoint::voice::Voice, bridge_trace::Trace, bridge_world::Controller};
+use super::{PendingWake, Wake, WakeInbox, WakeMode, WakeOrigin};
+use crate::{
+    bridge_endpoint::voice::{RemoteEnd, Voice},
+    bridge_trace::Trace,
+    bridge_world::Controller,
+};
 use echo_config::BridgeConfig;
 use echo_core_api::{TimersCommand, TimersEvent};
 use echo_svc_cron::{Cron, CronError, Due, FileStore, Limits, Scope};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use jiff::{Timestamp, tz::TimeZone};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     future::Future,
     path::Path,
     sync::{Arc, Mutex, OnceLock, PoisonError},
@@ -40,10 +47,11 @@ pub(crate) struct Timers(Arc<State>);
 
 struct State {
     entries: Mutex<Result<Schedule, CronError>>,
-    screen: watch::Sender<Vec<ScreenTimer>>,
+    screen: watch::Sender<ScreenWakes>,
     trace: Trace,
     zone: TimeZone,
     loop_max: Duration,
+    park_max: Duration,
     voice: OnceLock<Voice>,
     conditions: condition::Conditions,
     /// Captured when the owner starts, so tool tasks use the same fake clock.
@@ -54,7 +62,11 @@ struct Schedule {
     cron: Cron<FileStore>,
     loops: BTreeMap<super::WakeId, session_loop::Loop>,
     watches: BTreeMap<super::WakeId, session_watch::Watch>,
+    pending: VecDeque<(PendingWake, RemoteEnd)>,
+    watch_deliveries: Option<(RemoteEnd, usize)>,
 }
+
+tokio::task_local! { static CURRENT: Timers; }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ScreenTimer {
@@ -63,7 +75,20 @@ pub(crate) struct ScreenTimer {
     pub(crate) ends_at_ms: i64,
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct ScreenWakes {
+    pub(crate) timers: Vec<ScreenTimer>,
+    watched: Vec<super::WakeId>,
+}
+
 impl Schedule {
+    fn screen_wakes(&self) -> ScreenWakes {
+        ScreenWakes {
+            timers: self.screen_timers(),
+            watched: self.watches.keys().cloned().collect(),
+        }
+    }
+
     fn screen_timers(&self) -> Vec<ScreenTimer> {
         let mut timers: Vec<_> = self
             .cron
@@ -101,7 +126,7 @@ impl Timers {
             .as_deref()
             .and_then(|name| TimeZone::get(name).ok());
         let clock = crate::bridge_time::SIM_TIME.try_with(|anchor| *anchor).ok().flatten();
-        Some(Self::open(
+        let mut timers = Self::open(
             &private,
             trace,
             limits,
@@ -109,7 +134,9 @@ impl Timers {
             clock,
             Duration::from_secs(u64::from(config.wakes.loop_max_minutes) * 60),
             condition::Conditions::configured(config, cloud),
-        ))
+        );
+        Arc::get_mut(&mut timers.0)?.park_max = Duration::from_secs(u64::from(config.wakes.park_max_minutes) * 60);
+        Some(timers)
     }
 
     fn open(
@@ -128,9 +155,17 @@ impl Timers {
                 cron,
                 loops: BTreeMap::new(),
                 watches: BTreeMap::new(),
+                pending: VecDeque::new(),
+                watch_deliveries: None,
             }
         });
-        let screen = entries.as_ref().map_or_else(|_| Vec::new(), Schedule::screen_timers);
+        let screen = entries.as_ref().map_or_else(
+            |_| ScreenWakes {
+                timers: Vec::new(),
+                watched: Vec::new(),
+            },
+            Schedule::screen_wakes,
+        );
         Self(Arc::new(State {
             entries: Mutex::new(entries),
             screen: watch::channel(screen).0,
@@ -138,6 +173,7 @@ impl Timers {
             zone,
             clock,
             loop_max,
+            park_max: Duration::from_secs(u64::from(echo_config::WakesConfig::default().park_max_minutes) * 60),
             conditions,
             voice: OnceLock::new(),
         }))
@@ -147,7 +183,11 @@ impl Timers {
         self.0.trace.world()
     }
 
-    pub(crate) fn screen_timers(&self) -> watch::Receiver<Vec<ScreenTimer>> {
+    pub(crate) fn current() -> Option<Self> {
+        CURRENT.try_with(Clone::clone).ok()
+    }
+
+    pub(crate) fn screen_wakes(&self) -> watch::Receiver<ScreenWakes> {
         self.0.screen.subscribe()
     }
 
@@ -156,6 +196,9 @@ impl Timers {
     }
 
     pub(crate) fn stop_from_screen(&self, id: &super::WakeId) -> bool {
+        if let Some(run) = id.0.strip_prefix("park-") {
+            return self.0.voice.get().is_some_and(|voice| voice.cancel_park(run));
+        }
         self.modify(|schedule, _, now| {
             self.retire_loops(schedule, now);
             if let Some(entry) = schedule.loops.get(id) {
@@ -221,7 +264,7 @@ impl Timers {
             .chain(schedule.watches.values().filter_map(|watch| watch.condition.deadline()))
             .min();
         self.world().set_timer_deadline(deadline);
-        let projected = schedule.screen_timers();
+        let projected = schedule.screen_wakes();
         self.0.screen.send_if_modified(|current| {
             if *current == projected {
                 return false;
@@ -286,10 +329,17 @@ impl Timers {
                 .record("wake.store_failed", None, serde_json::json!({"operation":"load"}));
         }
         let mut deliveries = FuturesUnordered::new();
+        let mut scoped = FuturesUnordered::new();
         let mut readings = FuturesUnordered::new();
+        let expiry = voice.park_expired();
+        tokio::pin!(expiry);
         loop {
             tokio::select! {
                 biased;
+                owner = expiry.as_mut() => {
+                    voice.finish_park_cap(&owner);
+                    expiry.set(voice.park_expired());
+                }
                 ended = ends.recv() => match ended {
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         let _ = self.modify(|schedule, _, now| {
@@ -312,7 +362,20 @@ impl Timers {
                     }
                 }
                 Some(_) = deliveries.next() => {}
+                Some(owner) = scoped.next() => self.watch_delivered(&owner),
             }
+            // A scoped wake owns the opening attempt until it settles. Later
+            // results can then enter that call through its turn queue.
+            if scoped.is_empty()
+                && let Some((wake, owner)) = self.take_parked_wake()
+            {
+                let inbox = &inbox;
+                scoped.push(async move {
+                    let _ = inbox.post_scoped(wake, &owner).await;
+                    owner
+                });
+            }
+            self.finish_empty_park(voice);
         }
     }
 }
@@ -350,10 +413,14 @@ pub(crate) async fn scope<T>(timers: Option<(Timers, &Voice)>, work: impl Future
     };
     let _reminders = crate::bridge_endpoint::bind_reminder_owner(&timers);
     let _ = timers.0.voice.set(voice.clone());
-    let output = tokio::select! {
-        output = work => output,
-        () = timers.run(voice) => std::future::pending().await,
-    };
+    let output = CURRENT
+        .scope(timers.clone(), async {
+            tokio::select! {
+                output = work => output,
+                () = timers.run(voice) => std::future::pending().await,
+            }
+        })
+        .await;
     timers.shutdown_session_wakes();
     timers.world().set_timer_deadline(None);
     output
